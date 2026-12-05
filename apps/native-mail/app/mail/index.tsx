@@ -28,7 +28,7 @@ import { MailFilterSheet } from "../../src/components/mail/MailFilterSheet";
 import { MailAccountSheet } from "../../src/components/MailAccountSheet";
 import { MailListHeader } from "../../src/components/mail/MailListHeader";
 import { MailListBottomChrome } from "../../src/components/mail/MailListBottomChrome";
-import { MAIL_LIST_BAR_TOAST_OFFSET } from "../../src/components/mail/mail-bottom-action-bar-layout";
+import { MAIL_BAR_TOAST_OFFSET } from "../../src/components/mail/mail-bottom-action-bar-layout";
 import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
 import { MailSelectionAnimProvider } from "../../src/components/mail/mail-selection-anim";
 import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
@@ -45,7 +45,7 @@ import {
 
 export default function MailScreen() {
   const controller = useMailListController();
-  useToastBottomOffset(MAIL_LIST_BAR_TOAST_OFFSET);
+  useToastBottomOffset(MAIL_BAR_TOAST_OFFSET);
 
   return (
     <MailSelectionAnimProvider active={controller.selectionActive}>

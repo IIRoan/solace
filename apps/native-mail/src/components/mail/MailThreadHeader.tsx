@@ -1,4 +1,5 @@
 import {
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -6,41 +7,29 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import {
-  formatMailThreadDateRange,
-  type MailSenderKeyTrustState,
-  type MailReadState,
-  type MailMessageContext,
-  getMailThreadParticipants,
-  type MailThreadParticipant,
+import type {
+  MailSenderKeyTrustState,
+  MailReadState,
+  MailMessageContext,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
 import {
+  MAIL_LAYOUT,
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 import type { MailSignatureVerificationState } from "../../lib/mail/mail-crypto";
-import type {
-  JmapAttachment,
-  JmapEmailMessage,
-  KeyedAttachment,
-  LabelDef,
-  MessageEncryptionState,
-} from "../../lib/mail/types";
-import { formatFileCount } from "../../lib/mail/reader-recipients";
-import { MailAttachmentCards } from "./MailAttachmentCards";
+import type { LabelDef, MessageEncryptionState } from "../../lib/mail/types";
 import { MailLabelChip } from "./MailLabelChip";
 import { MailSecurityIndicator } from "./MailSecurityIndicator";
 
-const MAX_PARTICIPANT_CHIPS = 4;
+const CONVERSATION_HEIGHT = 26;
 
 type MailThreadHeaderProps = {
   subject: string;
-  messages: JmapEmailMessage[];
-  accountEmail?: string;
-  timezone?: string;
+  messageCount: number;
+  onOpenConversation: () => void;
   labels: LabelDef[];
   encryption: MessageEncryptionState;
   encryptedAtRest: boolean;
@@ -49,16 +38,13 @@ type MailThreadHeaderProps = {
   messageContext: MailMessageContext;
   senderKeyTrustState?: MailSenderKeyTrustState;
   onReviewSenderKey?: () => void;
-  attachments: KeyedAttachment[];
-  downloadingBlobId: string | null;
-  onOpenAttachment: (attachment: JmapAttachment, cacheKey: string) => void;
 };
 
+/** The subject, then its labels, how it is protected and, in a conversation, the way to its other messages. */
 export function MailThreadHeader({
   subject,
-  messages,
-  accountEmail,
-  timezone,
+  messageCount,
+  onOpenConversation,
   labels,
   encryption,
   encryptedAtRest,
@@ -67,22 +53,10 @@ export function MailThreadHeader({
   onReviewSenderKey,
   readState,
   messageContext,
-  attachments,
-  downloadingBlobId,
-  onOpenAttachment,
 }: MailThreadHeaderProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
-  const isThread = messages.length > 1;
-  const participants = isThread
-    ? getMailThreadParticipants(messages, accountEmail)
-    : [];
-  const shownParticipants = participants.slice(0, MAX_PARTICIPANT_CHIPS);
-  const hiddenParticipants = participants.length - shownParticipants.length;
-  const dateRange = isThread
-    ? formatMailThreadDateRange(messages, timezone)
-    : null;
 
   return (
     <View style={styles.root}>
@@ -91,6 +65,19 @@ export function MailThreadHeader({
       </Text>
 
       <View style={styles.metaRow}>
+        {messageCount > 1 ? (
+          <Pressable
+            testID="mail-conversation-open"
+            onPress={onOpenConversation}
+            hitSlop={(MAIL_LAYOUT.hitSize - CONVERSATION_HEIGHT) / 2}
+            style={({ pressed }) => [styles.conversation, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel={`${messageCount} messages in this conversation`}
+          >
+            <Text style={styles.conversationLabel}>{messageCount} messages</Text>
+            <Feather name="chevron-down" size={14} color={skin.textSecondary} />
+          </Pressable>
+        ) : null}
         {labels.map((label) => (
           <MailLabelChip key={label.id} name={label.name} color={label.color} />
         ))}
@@ -103,67 +90,10 @@ export function MailThreadHeader({
           readState={readState}
           messageContext={messageContext}
         />
-        {/* A conversation shows its files as cards below instead. */}
-        {!isThread && attachments.length > 0 ? (
-          <View style={styles.metaItem}>
-            <Feather name="paperclip" size={15} color={skin.textTertiary} />
-            <Text style={styles.metaLabel}>
-              {formatFileCount(attachments.length)}
-            </Text>
-          </View>
-        ) : null}
-        {dateRange ? (
-          <View style={styles.metaItem}>
-            <Feather name="calendar" size={15} color={skin.textTertiary} />
-            <Text style={styles.metaLabel}>{dateRange}</Text>
-          </View>
-        ) : null}
-        {shownParticipants.map((participant) => (
-          <ParticipantChip
-            key={participant.email}
-            participant={participant}
-            styles={styles}
-          />
-        ))}
-        {hiddenParticipants > 0 ? (
-          <Text style={styles.metaLabel}>+{hiddenParticipants}</Text>
-        ) : null}
       </View>
-
-      {isThread ? (
-        <MailAttachmentCards
-          attachments={attachments}
-          downloadingBlobId={downloadingBlobId}
-          onOpenAttachment={onOpenAttachment}
-        />
-      ) : null}
     </View>
   );
 }
-
-function ParticipantChip({
-  participant,
-  styles,
-}: {
-  participant: MailThreadParticipant;
-  styles: ThreadHeaderStyles;
-}) {
-  return (
-    <View style={styles.participant}>
-      <BlobatarAvatar
-        email={participant.email}
-        name={participant.name}
-        size={20}
-        borderRadius={6}
-      />
-      <Text style={styles.metaLabel} numberOfLines={1}>
-        {participant.isSelf ? "You" : participant.name || participant.email}
-      </Text>
-    </View>
-  );
-}
-
-type ThreadHeaderStyles = ReturnType<typeof createStyles>;
 
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
@@ -177,26 +107,28 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       columnGap: theme.spacing["4"],
       rowGap: theme.spacing["1"],
     },
-    metaItem: {
+    conversation: {
+      height: CONVERSATION_HEIGHT,
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: theme.spacing["2"],
+      gap: 3,
+      paddingLeft: 10,
+      paddingRight: 8,
+      borderRadius: CONVERSATION_HEIGHT / 2,
+      backgroundColor: theme.colors.muted,
     },
-    participant: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: 6,
-      maxWidth: 180,
+    pressed: {
+      opacity: 0.6,
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
     subject: skin.title,
-    metaLabel: {
-      flexShrink: 1,
-      fontSize: 14,
-      lineHeight: 20,
-      color: skin.textSecondary,
+    conversationLabel: {
+      fontSize: 13.5,
+      lineHeight: 18,
+      fontWeight: "600" as TextStyle["fontWeight"],
+      color: theme.colors.foreground,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
   } satisfies Record<string, TextStyle>;

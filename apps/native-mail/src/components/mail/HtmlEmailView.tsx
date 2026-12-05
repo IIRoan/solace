@@ -15,7 +15,7 @@ import {
   processEmailHtml,
 } from "@workspace/calendar-core/mail-html";
 
-import { READER_BLOCK_PADDING, readerBlockColor } from "./mail-reader-layout";
+import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
 type WebViewModule = typeof import("react-native-webview");
 type WebViewComponent = WebViewModule["WebView"];
@@ -123,8 +123,9 @@ export function HtmlEmailView({
   const [isLoaded, setIsLoaded] = useState(false);
   const styles = createStyles(theme);
 
-  // A mail kept light in the dark theme lies on a light sheet of the page.
-  const canvasColor = appIsDark && !isDark ? theme.colors.foreground : readerBlockColor(theme, appIsDark);
+  // The mail lies straight on the sheet; one kept light in the dark theme gets a light canvas of its own.
+  const ownCanvas = appIsDark && !isDark;
+  const canvasColor = ownCanvas ? theme.colors.foreground : theme.colors.card;
 
   if (!WebView) {
     return (
@@ -147,7 +148,7 @@ export function HtmlEmailView({
     blockRemoteImages,
     mobileViewport: true,
     canvasColor,
-    padding: `${READER_BLOCK_PADDING}px`,
+    padding: `${ownCanvas ? READER_BLOCK_PADDING : 0}px ${READER_BLOCK_PADDING}px`,
   });
 
   const onMessage = (event: WebViewMessageEvent) => {
@@ -232,7 +233,7 @@ function stripToPlainText(html: string): string {
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     fallback: {
-      padding: READER_BLOCK_PADDING,
+      paddingHorizontal: READER_BLOCK_PADDING,
     },
     fallbackText: {
       fontSize: 14,

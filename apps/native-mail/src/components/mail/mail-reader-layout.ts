@@ -1,10 +1,10 @@
 import type { ThemeTokens } from "@workspace/design-tokens";
 
-/** Every box in the reader is this one opaque surface, so a web view on it needs no transparency. */
-export function readerBlockColor(theme: ThemeTokens, isDark: boolean): string {
-  return isDark ? theme.colors.popover : theme.colors.background;
+/** The tone of what lies on the page beside the mail: event and SimpleLogin sections, files, the images prompt. */
+export function readerSectionColor(theme: ThemeTokens): string {
+  return theme.colors.foreground + "0b";
 }
 
-/** The space between a box's edge and what it holds, also inside the mail's own document. */
+/** The page's margin, which the mail's own document keeps too, and the padding inside a section. */
 export const READER_BLOCK_PADDING = 20;
 export const READER_BLOCK_GAP = 12;

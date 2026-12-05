@@ -8,8 +8,7 @@ appId: ${APP_ID}
     env:
       BODY_TEXT: ".*Maestro peer final note.*"
       OPEN_TIMEOUT_MS: 10000
-- assertVisible:
-    id: mail-thread-message-1
+- assertVisible: "3 messages.*"
 - runFlow: ../common/conversation-cycle.yaml
 - runFlow: ../common/conversation-cycle.yaml
 - takeScreenshot: ${SCREENSHOT_DIR}/conversation-cached-message-switching
@@ -21,7 +20,6 @@ appId: ${APP_ID}
     env:
       BODY_TEXT: ".*Maestro peer final note.*"
       OPEN_TIMEOUT_MS: 5000
-- assertVisible:
-    id: mail-thread-message-1
+- assertVisible: "3 messages.*"
 - takeScreenshot: ${SCREENSHOT_DIR}/conversation-reopened-without-restart
 - runFlow: ../common/go-back.yaml

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -6,20 +7,18 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, FontAwesome } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   MAIL_LAYOUT,
+  useMailPalette,
   useMailSkin,
-  type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 import type { MailMessageActions } from "../../hooks/use-mail-message-actions";
-import {
-  MAIL_READER_BAR_PADDING,
-  MAIL_READER_REPLY_HEIGHT,
-} from "./mail-bottom-action-bar-layout";
-import { READER_BLOCK_PADDING, readerBlockColor } from "./mail-reader-layout";
+import { mailBarBottomPadding } from "./mail-bottom-action-bar-layout";
+
+const REPLY_HEIGHT = 48;
 
 interface MailReaderToolbarProps {
   bottomInset: number;
@@ -28,117 +27,129 @@ interface MailReaderToolbarProps {
   replyTo: string | null;
 }
 
-/** Reply field, Move and Trash; every other action is in the header's More sheet. */
+/** Raised bar like the list's: Reply as its accent button filling the room the icons leave, then Forward, Star, Move, Trash and More. */
 export function MailReaderToolbar({
   bottomInset,
   actions,
   replyTo,
 }: MailReaderToolbarProps) {
-  const { theme, isDark } = useTheme();
+  const { theme } = useTheme();
   const skin = useMailSkin();
-  const styles = createStyles(theme, skin, isDark);
+  const palette = useMailPalette();
+  const styles = createStyles(theme);
   const busy = actions.isActionBusy;
   const isTrash = actions.currentMailboxRole === "trash";
-  const replyLabel = replyTo ? `Reply to ${replyTo}` : "Reply";
 
   return (
-    <View
-      style={[
-        styles.bar,
-        { paddingBottom: Math.max(bottomInset, MAIL_READER_BAR_PADDING) },
-      ]}
-    >
-      <Pressable
-        onPress={actions.handleReply}
-        disabled={busy}
-        style={({ pressed }) => [
-          styles.reply,
-          pressed && styles.replyPressed,
-          busy && styles.disabled,
-        ]}
-        accessibilityRole="button"
-        accessibilityLabel={replyLabel}
-        accessibilityState={{ disabled: busy }}
-      >
-        <Text style={styles.replyLabel} numberOfLines={1}>
-          {`${replyLabel}…`}
-        </Text>
-      </Pressable>
-      <BarButton
-        icon="folder"
-        label="Move"
-        disabled={busy || actions.moveTargets.length === 0}
-        onPress={() => actions.setActiveSheetView("move")}
-        skin={skin}
-        styles={styles}
-      />
-      <BarButton
-        icon="trash-2"
-        label={isTrash ? "Delete" : "Trash"}
-        disabled={busy}
-        onPress={actions.handleMoveToTrash}
-        skin={skin}
-        styles={styles}
-      />
+    <View style={[styles.dock, { paddingBottom: mailBarBottomPadding(bottomInset) }]}>
+      <View style={styles.bar}>
+        <Pressable
+          onPress={actions.handleReply}
+          disabled={busy}
+          style={({ pressed }) => [styles.reply, pressed && styles.replyPressed, busy && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityLabel={replyTo ? `Reply to ${replyTo}` : "Reply"}
+          accessibilityState={{ disabled: busy }}
+        >
+          <Feather name="corner-up-left" size={18} color={theme.colors.primaryForeground} />
+          <Text style={styles.replyLabel}>Reply</Text>
+        </Pressable>
+        <BarButton label="Forward" disabled={busy} onPress={actions.handleForward} styles={styles}>
+          <Feather name="corner-up-right" size={21} color={skin.textSecondary} />
+        </BarButton>
+        <BarButton
+          label={actions.isFlagged ? "Unstar" : "Star"}
+          disabled={actions.isStarPending}
+          onPress={actions.handleToggleStar}
+          styles={styles}
+        >
+          <FontAwesome
+            name={actions.isFlagged ? "star" : "star-o"}
+            size={20}
+            color={actions.isFlagged ? palette.star : skin.textSecondary}
+          />
+        </BarButton>
+        <BarButton
+          label="Move"
+          disabled={busy || actions.moveTargets.length === 0}
+          onPress={() => actions.setActiveSheetView("move")}
+          styles={styles}
+        >
+          <Feather name="folder" size={21} color={skin.textSecondary} />
+        </BarButton>
+        <BarButton
+          label={isTrash ? "Delete" : "Trash"}
+          disabled={busy}
+          onPress={actions.handleMoveToTrash}
+          styles={styles}
+        >
+          <Feather name="trash-2" size={21} color={skin.textSecondary} />
+        </BarButton>
+        <BarButton label="More" disabled={busy} onPress={() => actions.setActiveSheetView("menu")} styles={styles}>
+          <Feather name="more-horizontal" size={22} color={skin.textSecondary} />
+        </BarButton>
+      </View>
     </View>
   );
 }
 
 function BarButton({
-  icon,
   label,
   disabled,
   onPress,
-  skin,
   styles,
+  children,
 }: {
-  icon: keyof typeof Feather.glyphMap;
   label: string;
   disabled: boolean;
   onPress: () => void;
-  skin: MailSkin;
   styles: ReturnType<typeof createStyles>;
+  children: ReactNode;
 }) {
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [
-        styles.button,
-        pressed && styles.pressed,
-        disabled && styles.disabled,
-      ]}
+      style={({ pressed }) => [styles.button, pressed && styles.pressed, disabled && styles.disabled]}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
     >
-      <Feather name={icon} size={22} color={skin.textSecondary} />
+      {children}
     </Pressable>
   );
 }
 
-function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
+function createStyles(theme: ThemeTokens) {
   const view = {
-    bar: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: 3,
-      paddingTop: MAIL_READER_BAR_PADDING,
-      paddingLeft: theme.spacing["4"],
-      paddingRight: 10,
+    dock: {
+      paddingTop: MAIL_LAYOUT.bottomBarPaddingTop,
+      paddingHorizontal: MAIL_LAYOUT.bottomBarMargin,
       backgroundColor: theme.colors.card,
     },
+    bar: {
+      height: MAIL_LAYOUT.bottomBarHeight,
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      paddingLeft: 8,
+      paddingRight: 4,
+      borderRadius: 24,
+      backgroundColor: theme.colors.muted,
+    },
     reply: {
-      flex: 1,
-      height: MAIL_READER_REPLY_HEIGHT,
+      flexGrow: 1,
+      height: REPLY_HEIGHT,
+      marginRight: theme.spacing["2"],
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
       justifyContent: "center" as const,
-      marginRight: 7,
-      paddingHorizontal: READER_BLOCK_PADDING,
-      borderRadius: MAIL_LAYOUT.rowRadius,
-      backgroundColor: readerBlockColor(theme, isDark),
+      gap: theme.spacing["2"],
+      paddingHorizontal: 18,
+      borderRadius: 17,
+      backgroundColor: theme.colors.primaryBase,
     },
     replyPressed: {
-      opacity: 0.7,
+      transform: [{ scale: 0.96 }],
     },
     button: {
       width: MAIL_LAYOUT.hitSize,
@@ -156,9 +167,10 @@ function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
 
   const text = {
     replyLabel: {
-      fontSize: 16.5,
-      lineHeight: 22,
-      color: skin.textTertiary,
+      fontSize: 16,
+      lineHeight: 21,
+      fontWeight: "600" as TextStyle["fontWeight"],
+      color: theme.colors.primaryForeground,
     },
   } satisfies Record<string, TextStyle>;
 

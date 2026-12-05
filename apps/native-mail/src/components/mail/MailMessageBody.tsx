@@ -4,7 +4,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
   type TextStyle,
   type ViewStyle,
@@ -12,22 +11,19 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
-  resolveMailContentIsDark,
   resolveReaderRemoteContent,
   type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
-import { analyzeEmailHtml } from "@workspace/calendar-core/mail-html";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { useMailMessageContent } from "../../hooks/use-mail-message-content";
 import type { useMailMessageCalendar } from "../../hooks/use-mail-message-calendar";
 import { HtmlEmailView } from "./HtmlEmailView";
-import { MailTrackerRow } from "./MailTrackerRow";
 import { EventReminderSection } from "./EventReminderSection";
 import { CalendarInviteSection } from "./CalendarInviteSection";
 import { MailPage, MailPageActions, MailPageButton } from "./MailPage";
-import { READER_BLOCK_PADDING, readerBlockColor } from "./mail-reader-layout";
+import { READER_BLOCK_PADDING, readerSectionColor } from "./mail-reader-layout";
 import { MailSimpleLoginSection } from "./MailSimpleLoginSection";
 import { EventReminderMessageBody } from "./EventReminderMessageBody";
 import { EventReminderMessageBodyLoading } from "./EventReminderMessageBodyLoading";
@@ -40,14 +36,16 @@ import {
 import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
 import { useMailDisplaySettings } from "../../hooks/use-mail-settings";
 import { useMailLinkPress } from "../../hooks/use-mail-link-press";
-import { useQuotedText } from "../../hooks/use-quoted-text";
+import type { MailReaderBody } from "../../hooks/use-mail-reader-body";
+
+const QUOTE_DOTS_HEIGHT = 22;
 
 type MailMessageBodyProps = {
   messageId: string;
   content: ReturnType<typeof useMailMessageContent>;
   calendar: ReturnType<typeof useMailMessageCalendar>;
+  body: MailReaderBody;
   onOpenEvent: (eventId: string) => void;
-  showOriginalLook: boolean;
   identities: JmapIdentity[];
   simpleLoginPending: boolean;
   onSimpleLoginAction: (message: JmapEmailMessage, mode: SimpleLoginActionMode) => void;
@@ -57,17 +55,16 @@ export function MailMessageBody({
   messageId,
   content,
   calendar,
+  body,
   onOpenEvent,
-  showOriginalLook,
   identities,
   simpleLoginPending,
   onSimpleLoginAction,
 }: MailMessageBodyProps) {
   const { theme } = useTheme();
   const { toast } = useToast();
-  const isDark = useColorScheme() === "dark";
   const skin = useMailSkin();
-  const styles = createStyles(theme, skin, isDark);
+  const styles = createStyles(theme, skin);
   const {
     calendarInvitation,
     eventReminderView,
@@ -78,21 +75,15 @@ export function MailMessageBody({
     linkedCalendarEventId,
     linkedEventError,
   } = calendar;
-  const { decryptError, htmlContent, plainContent } = content;
+  const { decryptError } = content;
+  const { quoted, showsReminder, showsMailText, showsHtml } = body;
   const { settings: displaySettings, addTrustedSender } = useMailDisplaySettings();
   const onLinkPress = useMailLinkPress();
   const [loadedMessageId, setLoadedMessageId] = useState<string | null>(null);
-  const quoted = useQuotedText(messageId, htmlContent, plainContent);
   const senderEmail = content.message?.from?.[0]?.email ?? null;
-  const emailIsDark = isDark && resolveMailContentIsDark(displaySettings) && !showOriginalLook;
-  const { hasRemoteContent, trackers } = analyzeEmailHtml({
-    html: quoted.html ?? "",
-    isDark: emailIsDark,
-    blockTrackingPixels: displaySettings.blockTrackingPixels,
-  });
   const remoteContent = resolveReaderRemoteContent({
     settings: displaySettings,
-    hasRemoteContent,
+    hasRemoteContent: body.hasRemoteContent,
     senderEmail,
     loadedForMessage: loadedMessageId === messageId,
   });
@@ -103,15 +94,9 @@ export function MailMessageBody({
       .then((result) => (result.ok ? toast(result.message, "success") : toast(result.error, "error")))
       .catch(() => toast(failure, "error"));
   };
-  const showsReminder = isEventReminderEmail && eventReminderView !== null && isLinkedEventSuccess;
-  const showsMailText =
-    !content.isDecrypting && !decryptError && !showsReminder && !isReminderEventLoading &&
-    !(isEventReminderEmail && isLinkedEventSuccess);
-  const showsHtml = showsMailText && Boolean(quoted.html);
 
   return (
     <>
-      {showsHtml ? <MailTrackerRow trackers={trackers} /> : null}
       {showsHtml && remoteContent.prompt ? (
         <RemoteContentPrompt
           styles={styles}
@@ -174,30 +159,25 @@ export function MailMessageBody({
         ) : isReminderEventLoading ? (
           <EventReminderMessageBodyLoading />
         ) : isEventReminderEmail && isLinkedEventSuccess ? (
-          <View style={styles.bodyPadding}>
-            <Text style={styles.mutedText}>Event details couldn&apos;t be decrypted on this device.</Text>
-          </View>
+          <Text style={styles.mutedText}>Event details couldn&apos;t be decrypted on this device.</Text>
         ) : quoted.html ? (
           <HtmlEmailView
             key={messageId}
             html={quoted.html}
-            isDark={emailIsDark}
-            appIsDark={isDark}
+            isDark={body.emailIsDark}
+            appIsDark={body.isDark}
             theme={theme}
             blockRemoteImages={remoteContent.blockRemoteImages}
             blockTrackingPixels={displaySettings.blockTrackingPixels}
             onLinkPress={onLinkPress}
+            style={styles.fullWidth}
           />
+        ) : quoted.text ? (
+          <Text testID="mail-message-text" style={styles.bodyText} selectable>
+            {quoted.text}
+          </Text>
         ) : (
-          <View style={styles.bodyPadding}>
-            {quoted.text ? (
-              <Text testID="mail-message-text" style={styles.bodyText}>
-                {quoted.text}
-              </Text>
-            ) : (
-              <Text style={styles.mutedText}>This message has no content.</Text>
-            )}
-          </View>
+          <Text style={styles.mutedText}>This message has no content.</Text>
         )}
         {showsMailText && quoted.hasQuote ? (
           <QuoteToggle styles={styles} shown={quoted.shown} onToggle={quoted.toggle} />
@@ -217,18 +197,17 @@ function QuoteToggle({
   onToggle: () => void;
 }) {
   const skin = useMailSkin();
-  const label = shown ? "Hide quoted text" : "Show quoted text";
   return (
     <Pressable
       testID="mail-quote-toggle"
       onPress={onToggle}
+      hitSlop={(MAIL_LAYOUT.hitSize - QUOTE_DOTS_HEIGHT) / 2}
       style={({ pressed }) => [styles.quoteToggle, pressed && styles.quoteTogglePressed]}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={shown ? "Hide quoted text" : "Show quoted text"}
       accessibilityState={{ expanded: shown }}
     >
       <Feather name="more-horizontal" size={16} color={skin.textSecondary} />
-      <Text style={styles.quoteToggleText}>{label}</Text>
     </Pressable>
   );
 }
@@ -302,20 +281,19 @@ function RemoteContentPrompt({
   );
 }
 
-function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
+function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
-    bodyPadding: {
-      padding: READER_BLOCK_PADDING,
+    fullWidth: {
+      marginHorizontal: -READER_BLOCK_PADDING,
     },
     quoteToggle: {
       alignSelf: "flex-start" as const,
-      flexDirection: "row" as const,
+      width: 38,
+      height: QUOTE_DOTS_HEIGHT,
       alignItems: "center" as const,
-      gap: theme.spacing["2"],
-      minHeight: MAIL_LAYOUT.hitSize,
-      marginTop: -theme.spacing["3"],
-      marginBottom: theme.spacing["2"],
-      paddingHorizontal: READER_BLOCK_PADDING,
+      justifyContent: "center" as const,
+      borderRadius: 7,
+      backgroundColor: theme.colors.muted,
     },
     quoteTogglePressed: {
       opacity: 0.6,
@@ -323,13 +301,13 @@ function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
     error: {
       alignItems: "center" as const,
       gap: theme.spacing["3"],
-      padding: READER_BLOCK_PADDING,
+      paddingVertical: READER_BLOCK_PADDING,
     },
     prompt: {
       gap: theme.spacing["3"],
       padding: READER_BLOCK_PADDING,
       borderRadius: MAIL_LAYOUT.rowRadius,
-      backgroundColor: readerBlockColor(theme, isDark),
+      backgroundColor: readerSectionColor(theme),
     },
     promptMessage: {
       flexDirection: "row" as const,
@@ -345,12 +323,6 @@ function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
       fontSize: theme.typography.fontSize.sm.size,
       lineHeight: theme.typography.fontSize.sm.lineHeight,
       color: theme.colors.mutedForeground,
-    },
-    quoteToggleText: {
-      fontSize: 14.5,
-      lineHeight: 20,
-      fontWeight: "500" as TextStyle["fontWeight"],
-      color: skin.textSecondary,
     },
     errorTitle: {
       fontSize: theme.typography.fontSize.base.size,

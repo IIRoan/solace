@@ -5,22 +5,17 @@ import { isNamedCalendarColor } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { READER_BLOCK_PADDING, readerBlockColor } from "./mail-reader-layout";
+import { READER_BLOCK_GAP, READER_BLOCK_PADDING, readerSectionColor } from "./mail-reader-layout";
 
 const TILE_SIZE = 48;
 const CONTROL_RADIUS = 10;
 
-/** The one page a message is on: what Solace knows about it first, then the mail itself. */
+/** The one page a message is on: what Solace knows about it first, then the mail itself straight on the sheet. */
 export function MailPage({ children }: { children: ReactNode }) {
-  const { theme, isDark } = useTheme();
-  return (
-    <View style={{ overflow: "hidden", borderRadius: MAIL_LAYOUT.rowRadius, backgroundColor: readerBlockColor(theme, isDark) }}>
-      {children}
-    </View>
-  );
+  return <View style={{ gap: READER_BLOCK_GAP }}>{children}</View>;
 }
 
-/** A step lighter than the page, with the page's own padding, so both line up without a border. */
+/** A tinted card with the page's own padding, so its text lines up with the mail's. */
 export function MailPageSection({
   leading,
   title,
@@ -185,7 +180,8 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     section: {
       gap: theme.spacing["4"],
       padding: READER_BLOCK_PADDING,
-      backgroundColor: theme.colors.foreground + "0b",
+      borderRadius: MAIL_LAYOUT.rowRadius,
+      backgroundColor: readerSectionColor(theme),
     },
     summary: {
       flexDirection: "row" as const,

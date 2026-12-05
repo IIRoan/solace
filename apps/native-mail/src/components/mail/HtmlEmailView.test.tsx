@@ -100,7 +100,7 @@ describe("HtmlEmailView", () => {
     expect(mockWebViewHtml).toMatch(/img-src[^;"]*https:/);
   });
 
-  it("lays a mail kept light on a light sheet of the dark page", () => {
+  it("lays the mail on the sheet's own colour, and one kept light on a light canvas of the dark page", () => {
     const render = (isDark: boolean) =>
       act(() =>
         root.render(
@@ -111,7 +111,7 @@ describe("HtmlEmailView", () => {
     render(false);
     expect(mockWebViewHtml).toContain(`background:${nativeMailDarkTheme.colors.foreground}`);
     render(true);
-    expect(mockWebViewHtml).toContain(`background:${nativeMailDarkTheme.colors.popover}`);
+    expect(mockWebViewHtml).toContain(`background:${nativeMailDarkTheme.colors.card}`);
   });
 
   it("fits wide mail after Android lays out the WebView and restores it when it fits", () => {
