@@ -790,7 +790,7 @@ function assertConversationBodyFlow(parsed: unknown) {
   const commands = parsed[1];
   expect(commands[0]).toEqual({ extendedWaitUntil: {
     label: "Wait for the current HTML document",
-    visible: { id: "mail-expanded-message", containsDescendants: [{ id: "mail-html-body-ready" }] },
+    visible: { id: "mail-html-body-ready" },
     timeout: 10000,
   } });
   expect(commands[1]).toEqual({ extendedWaitUntil: {
@@ -852,7 +852,7 @@ it("conversation evidence separates document readiness without rebasing tap-to-b
   const root = journeyRoot();
   const ready = (status: string, timestamp: number) => entry(status, { assertConditionCommand: {
     label: "Wait for the current HTML document",
-    condition: { visible: { idRegex: "mail-expanded-message", containsDescendants: [{ idRegex: "mail-html-body-ready" }] } },
+    condition: { visible: { idRegex: "mail-html-body-ready" } },
     timeout: "10000",
   } }, { timestamp, duration: 6000 });
   runDeps.runMaestro = async (command, _env, log) => {
@@ -864,6 +864,9 @@ it("conversation evidence separates document readiness without rebasing tap-to-b
       entry("COMPLETED", { assertConditionCommand: { label: "Wait for the expanded message body", condition: { visible: { idRegex: "mail-html-body", containsDescendants: [{ textRegex: "private-body-sentinel" }] } }, timeout: "5000" } }, { timestamp: 7200, duration: 400 }),
       entry("COMPLETED", { tapOnElement: {} }, { timestamp: 8000, duration: 10 }),
       ready("FAILED", 8100),
+      ready("RUNNING", 15000),
+      { ...ready("COMPLETED", 16000), metadata: { ...ready("COMPLETED", 16000).metadata, duration: 1_200_001 } },
+      entry("COMPLETED", { assertConditionCommand: { label: "private-label-sentinel", condition: { visible: { idRegex: "private-id-sentinel" } }, timeout: "10000" } }, { timestamp: 17000, duration: 1 }),
     ]);
     return 1;
   };

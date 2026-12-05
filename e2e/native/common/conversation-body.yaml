@@ -3,9 +3,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     label: Wait for the current HTML document
     visible:
-      id: mail-expanded-message
-      containsDescendants:
-        - id: mail-html-body-ready
+      id: mail-html-body-ready
     timeout: 10000
 - extendedWaitUntil:
     label: Wait for the expanded message body

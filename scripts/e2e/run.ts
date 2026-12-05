@@ -274,7 +274,7 @@ function collectReaderDocumentTimings(traces: string) {
       const command = at(entry, "metadata", "evaluatedCommand") ?? at(entry, "command");
       if (status === "COMPLETED" && at(command, "tapOnElement") !== undefined) tap = timestamp;
       const assertion = at(command, "assertConditionCommand");
-      if (at(assertion, "label") !== "Wait for the current HTML document" || at(assertion, "condition", "visible", "idRegex") !== "mail-expanded-message" || at(assertion, "timeout") !== "10000") continue;
+      if (at(assertion, "label") !== "Wait for the current HTML document" || at(assertion, "condition", "visible", "idRegex") !== "mail-html-body-ready" || at(assertion, "timeout") !== "10000") continue;
       if (status !== "COMPLETED" && status !== "FAILED") continue;
       const key = `${timestamp} ${duration} ${status}`;
       if (observed.has(key)) continue;
