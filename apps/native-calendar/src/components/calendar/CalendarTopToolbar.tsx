@@ -8,31 +8,36 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { utcToPickerDate } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { layoutHeaderShell } from "@workspace/native-core/lib/app-layout";
 import { formatCalendarHeaderTitle } from "./calendar-header-utils";
+import { useCurrentDateTime } from "./useCurrentDateTime";
 
 interface CalendarTopToolbarProps {
   currentDate: Date;
+  timezone: string;
   onOpenDrawer: () => void;
   onOpenCalendars: () => void;
   onOpenAccount: () => void;
-  onNewEvent: () => void;
 }
 
 export function CalendarTopToolbar({
   currentDate,
+  timezone,
   onOpenDrawer,
   onOpenCalendars,
   onOpenAccount,
-  onNewEvent,
 }: CalendarTopToolbarProps) {
   const { theme } = useTheme();
+  const { user } = useAuth();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { month, year } = useMemo(
-    () => formatCalendarHeaderTitle(currentDate),
-    [currentDate],
+  const now = useCurrentDateTime();
+  const { month, year } = formatCalendarHeaderTitle(
+    currentDate,
+    utcToPickerDate(now, timezone),
   );
 
   return (
@@ -43,90 +48,72 @@ export function CalendarTopToolbar({
         accessibilityRole="button"
         accessibilityLabel="Choose date and view"
       >
-        <Text style={styles.titleText} numberOfLines={1}>
-          <Text style={styles.month}>{month}</Text>
-          <Text style={styles.year}> {year}</Text>
+        <Text
+          style={styles.titleText}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.7}
+          maxFontSizeMultiplier={1.4}
+        >
+          {month}
+          {year ? <Text style={styles.year}> {year}</Text> : null}
         </Text>
         <Feather
           name="chevron-down"
-          size={22}
+          size={24}
           color={theme.colors.mutedForeground}
         />
       </Pressable>
-      <View style={styles.actions}>
-        <ToolbarIconButton
-          name="layers"
-          onPress={onOpenCalendars}
-          accessibilityLabel="Calendars"
-          styles={styles}
-          color={theme.colors.foreground}
-        />
-        <ToolbarIconButton
-          name="plus"
-          onPress={onNewEvent}
-          accessibilityLabel="Create new event"
-          styles={styles}
-          color={theme.colors.foreground}
-        />
-        <ToolbarIconButton
-          name="settings"
-          onPress={onOpenAccount}
-          accessibilityLabel="Settings"
-          styles={styles}
-          color={theme.colors.foreground}
-        />
-      </View>
+      <Pressable
+        onPress={onOpenCalendars}
+        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel="Calendars"
+      >
+        <Feather name="layers" size={21} color={theme.colors.foreground} />
+      </Pressable>
+      <Pressable
+        onPress={onOpenAccount}
+        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel="Settings"
+      >
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <BlobatarAvatar
+            email={user?.email}
+            name={user?.name}
+            src={user?.image}
+            size={38}
+            borderRadius={theme.borderRadius.xl}
+          />
+        </View>
+      </Pressable>
     </View>
-  );
-}
-
-interface ToolbarIconButtonProps {
-  name: keyof typeof Feather.glyphMap;
-  onPress: () => void;
-  accessibilityLabel: string;
-  styles: ReturnType<typeof createStyles>;
-  color: string;
-}
-
-function ToolbarIconButton({
-  name,
-  onPress,
-  accessibilityLabel,
-  styles,
-  color,
-}: ToolbarIconButtonProps) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-    >
-      <Feather name={name} size={20} color={color} />
-    </Pressable>
   );
 }
 
 function createStyles(theme: ThemeTokens) {
   const view = {
     shell: {
-      ...layoutHeaderShell(theme, { bordered: false }),
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      paddingVertical: theme.spacing["2"],
+      gap: theme.spacing["1"],
+      minHeight: 56,
+      paddingLeft: theme.spacing["5"],
+      paddingRight: 17,
+      paddingBottom: 10,
+      backgroundColor: theme.colors.background,
     },
     title: {
       flex: 1,
       minWidth: 0,
-      minHeight: 44,
+      minHeight: 48,
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 6,
-    },
-    actions: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      marginRight: -theme.spacing["2"],
     },
     iconButton: {
       width: 44,
@@ -142,15 +129,14 @@ function createStyles(theme: ThemeTokens) {
   const text = {
     titleText: {
       flexShrink: 1,
-      fontSize: 28,
-      lineHeight: 34,
-    },
-    month: {
-      fontWeight: "700" as TextStyle["fontWeight"],
+      fontSize: 34,
+      lineHeight: 41,
+      letterSpacing: 0,
+      fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
       color: theme.colors.foreground,
     },
     year: {
-      fontWeight: "400" as TextStyle["fontWeight"],
+      fontWeight: theme.typography.fontWeight.normal as TextStyle["fontWeight"],
       color: theme.colors.mutedForeground,
     },
   } satisfies Record<string, TextStyle>;

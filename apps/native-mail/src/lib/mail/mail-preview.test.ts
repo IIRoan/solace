@@ -96,6 +96,24 @@ describe("buildMailPreviewSnippet", () => {
     ).toBe("Hello from the full body");
   });
 
+  it("reads the HTML part when the decrypted text is undecoded MIME source", () => {
+    const source = "Content-Type: text/html\r\n\r\n<p>Lunch at noon</p>";
+    expect(
+      buildMailPreviewSnippet(message({}), {
+        text: source,
+        html: "<p>Lunch at noon</p>",
+        rawMimeFallback: true,
+      }),
+    ).toBe("Lunch at noon");
+    expect(
+      buildMailPreviewSnippet(message({}), {
+        text: source,
+        html: null,
+        rawMimeFallback: true,
+      }),
+    ).toBe("");
+  });
+
   it("hides the encrypted placeholder in list snippets", () => {
     expect(
       listPreviewSnippet(

@@ -12,8 +12,10 @@ import type {
   MessageReaderController,
   MessageReaderViewModel,
 } from "../use-message-reader-controller";
-import { COMMON_EMOJI } from "./constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { COMMON_EMOJI, READER_BLOCK_CLASS, READER_COLUMN_CLASS } from "./constants";
 import { ReaderActionButton, ReaderActionIcon } from "./message-reader-action-button";
+import { MessageReaderMoveMenu } from "./message-reader-move-menu";
 
 const log = createLogger("message-reader-reply-bar");
 
@@ -39,14 +41,13 @@ export function MessageReaderReplyBar({
     autoResizeTextarea,
     isBusy,
     canReply,
-    props,
+    props: { onSendReply },
   } = controller;
-  const { onSendReply, onForward } = props;
   const { senderEmail, senderName } = view;
   const simpleLoginAlias = getSimpleLoginForward(controller.message)?.alias;
 
   return (
-    <div className="shrink-0">
+    <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>
       <input
         ref={fileInputRef}
         type="file"
@@ -61,7 +62,7 @@ export function MessageReaderReplyBar({
         <div
           ref={expandedWrapRef}
           data-field
-          className="flex flex-col rounded-xl border border-[var(--border-secondary)] px-3 pt-2.5 pb-2"
+          className={cn(READER_BLOCK_CLASS, "flex flex-col px-5 pt-4 pb-3")}
           onBlur={(e) => {
             // Emoji picker is portalled outside this container.
             if (emojiPickerOpen) return;
@@ -76,8 +77,8 @@ export function MessageReaderReplyBar({
           }}
         >
           <div className="flex min-w-0 items-center gap-1.5 pb-1">
-            <Reply className="size-3.5 shrink-0 text-[var(--icon-secondary)]" />
-            <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
+            <Reply aria-hidden className="size-4 shrink-0 text-[var(--icon-secondary)]" />
+            <span className="min-w-0 truncate text-[13.5px] text-[var(--text-secondary)]">
               Reply to{" "}
               <span className="font-medium text-[var(--text-primary)]">
                 {senderName || senderEmail}
@@ -116,7 +117,7 @@ export function MessageReaderReplyBar({
             placeholder="Write your reply…"
             rows={3}
             style={{ minHeight: "4.5rem" }}
-            className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+            className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
             aria-label={`Reply to ${senderName || senderEmail}`}
             disabled={isBusy || isSendingReply}
           />
@@ -125,7 +126,7 @@ export function MessageReaderReplyBar({
               {attachedFiles.map((file) => (
                 <span
                   key={`${file.name}-${file.size}-${file.lastModified}`}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-foreground/[0.06] px-2.5 py-1 text-[13px] text-[var(--text-secondary)]"
                 >
                   <Paperclip className="size-3 shrink-0" />
                   <span className="max-w-[120px] truncate">{file.name}</span>
@@ -169,7 +170,7 @@ export function MessageReaderReplyBar({
                 />
               }
             >
-                <div className="grid grid-cols-10 gap-0.5">
+                <div className="grid grid-cols-10 gap-1">
                   {COMMON_EMOJI.map((emoji) => (
                     <button
                       key={emoji}
@@ -217,25 +218,69 @@ export function MessageReaderReplyBar({
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5">
-          <ReaderActionButton
-            data-test="message-reply"
-            icon={Icon.Reply}
-            onClick={() =>
-              dispatchMessageUi({ type: "patch", patch: { isReplyExpanded: true } })
-            }
-          >
-            Reply
-          </ReaderActionButton>
-          <ReaderActionButton
-            disabled={!canReply}
-            icon={Icon.Forward}
-            onClick={onForward}
-          >
-            Forward
-          </ReaderActionButton>
-        </div>
+        <CollapsedReplyBar controller={controller} view={view} />
       )}
+    </div>
+  );
+}
+
+function CollapsedReplyBar({
+  controller,
+  view,
+}: {
+  controller: MessageReaderController;
+  view: MessageReaderViewModel;
+}) {
+  const { fileInputRef, dispatchMessageUi, isBusy, isMobile, canReply, props } = controller;
+  const { onForward, onMove, onDelete } = props;
+  const { senderEmail, senderName, otherMailboxes, isInTrash } = view;
+  const expandReply = () =>
+    dispatchMessageUi({ type: "patch", patch: { isReplyExpanded: true } });
+
+  return (
+    <div className="flex items-center gap-1">
+      <div className={cn(READER_BLOCK_CLASS, "flex h-14 min-w-0 flex-1 items-center gap-0.5 pr-2 max-md:h-12 max-md:pr-1")}>
+        <button
+          type="button"
+          data-test="message-reply"
+          onClick={expandReply}
+          className="h-full min-w-0 flex-1 cursor-text truncate rounded-[inherit] pl-5 text-left text-[15.5px] text-muted-foreground max-md:text-base"
+        >
+          Reply to {senderName || senderEmail}…
+        </button>
+        <ReaderActionIcon
+          disabled={!canReply}
+          icon={Icon.Forward}
+          onClick={onForward}
+          aria-label="Forward"
+        />
+        {isMobile ? null : (
+          <ReaderActionIcon
+            aria-label="Attach file to reply"
+            icon={Icon.PaperClip}
+            onClick={() => {
+              expandReply();
+              fileInputRef.current?.click();
+            }}
+          />
+        )}
+      </div>
+      {isMobile ? (
+        <>
+          <MessageReaderMoveMenu
+            mailboxes={otherMailboxes}
+            disabled={isBusy}
+            side="top"
+            onMove={onMove}
+          />
+          <ReaderActionIcon
+            disabled={isBusy}
+            icon={Icon.Trash}
+            onClick={onDelete}
+            aria-label={isInTrash ? "Delete permanently" : "Move to trash"}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

@@ -40,12 +40,12 @@ function button(text: string) {
 }
 
 it("names you first with the plus-tag you were reached at and counts everyone else", () => {
-  act(() => root.render(<MessageReaderRecipients summary={summary} compact={false} />));
-  expect(container.querySelector("button")?.textContent).toBe("Recipients: you+shopping & 2 others");
+  act(() => root.render(<MessageReaderRecipients summary={summary} />));
+  expect(container.querySelector("button")?.textContent).toBe("Recipients: to you+shopping & 2 others");
 });
 
 it("lists To and Cc, and opens a person's actions in place", () => {
-  act(() => root.render(<MessageReaderRecipients summary={summary} compact={false} />));
+  act(() => root.render(<MessageReaderRecipients summary={summary} />));
   act(() => container.querySelector("button")?.click());
   expect(document.body.textContent).toContain("To");
   expect(document.body.textContent).toContain("Cc");
@@ -60,9 +60,7 @@ it("lists To and Cc, and opens a person's actions in place", () => {
   expect(button("Send email")).toBeDefined();
 });
 
-it("shows only the count on narrow layouts and nothing without recipients", () => {
-  act(() => root.render(<MessageReaderRecipients summary={summary} compact />));
-  expect(container.querySelector("button")?.textContent).toBe("3 recipients");
-  act(() => root.render(<MessageReaderRecipients summary={summarizeMailRecipients({}, {})} compact={false} />));
+it("shows nothing without recipients", () => {
+  act(() => root.render(<MessageReaderRecipients summary={summarizeMailRecipients({}, {})} />));
   expect(container.querySelector("button")).toBeNull();
 });

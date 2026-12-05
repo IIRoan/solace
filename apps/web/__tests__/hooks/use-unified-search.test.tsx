@@ -67,25 +67,28 @@ const mailMessage = {
 function Harness({
   query,
   mailMessages,
+  limitEachSource,
 }: {
   query: string;
   mailMessages?: JmapEmailMessage[];
+  limitEachSource?: boolean;
 }) {
   const { results } = useUnifiedSearch({
     query,
     includeMail: Boolean(mailMessages),
     mailMessages,
     timezone: "Europe/Amsterdam",
+    ...(limitEachSource ? { limit: 1, limitEachSource } : {}),
   });
   return <p>{results.map((result) => result.id).sort().join(",")}</p>;
 }
 
-async function renderSearch(query: string, mailMessages?: JmapEmailMessage[]) {
+async function renderSearch(query: string, mailMessages?: JmapEmailMessage[], limitEachSource?: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
-        <Harness query={query} mailMessages={mailMessages} />
+        <Harness query={query} mailMessages={mailMessages} limitEachSource={limitEachSource} />
       </QueryClientProvider>,
     );
   });
@@ -122,6 +125,12 @@ it("keeps index stubs and mail for a plain query", async () => {
   await renderSearch("quarterly", [mailMessage]);
 
   expect(container.textContent).toBe("calendar:event-1,calendar:stub-1,mail:mail-1");
+});
+
+it("caps each source on its own, so events stay beside mail that scores higher", async () => {
+  await renderSearch("quarterly", [mailMessage], true);
+
+  expect(container.textContent).toMatch(/^calendar:[\w-]+,mail:mail-1$/);
 });
 
 it("applies calendar operators on the device and leaves out mail and index stubs", async () => {

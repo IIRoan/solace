@@ -57,15 +57,12 @@ jest.mock("lucide-react", () => ({
 jest.mock("@workspace/ui/components/layout", () => ({
   Logo: () => null,
   ThemeToggle: () => null,
-  AppSidebar: () => null,
 }));
 jest.mock("@workspace/ui/components/ui", () => ({
   FORCE_LOADING_DESIGN_PREVIEW: false,
   PageLoadingOverlay: ({ isLoading }: { isLoading: boolean }) =>
     isLoading ? <div data-testid="loading-overlay">Loading</div> : null,
   DashboardSkeleton: () => <div>Loading calendar</div>,
-  SidebarProvider: MockContainer,
-  SidebarInset: MockContainer,
 }));
 jest.mock("@workspace/ui/components/ui/button", () => ({
   Button: ({
@@ -115,7 +112,6 @@ jest.mock("@/components/command-palette-context", () => ({
   useCommandPalette: () => ({
     openCalendarManagement: jest.fn(),
     openPalette: jest.fn(),
-    openSearchPalette: jest.fn(),
     openEventEditor: jest.fn(),
   }),
 }));
@@ -131,6 +127,9 @@ jest.mock("@/hooks/use-subscriptions", () => ({
 }));
 jest.mock("@/components/calendar-provider-wrapper", () => ({
   CalendarProviderWrapper: MockContainer,
+}));
+jest.mock("@/components/calendar-search", () => ({
+  CalendarSearchDrawer: () => null,
 }));
 jest.mock("@/components/calendar-with-data", () => ({
   CalendarWithData: () => null,
@@ -152,9 +151,6 @@ jest.mock("@/hooks/use-calendar-url-sync", () => ({
 }));
 jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
   RecurringScopeModal: () => null,
-}));
-jest.mock("@/components/mobile-app-switcher", () => ({
-  MobileAppSwitcher: () => null,
 }));
 
 import { useSession } from "@/lib/auth-client";

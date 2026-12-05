@@ -20,8 +20,13 @@ import {
 import type { PaletteView } from "../command-palette/constants";
 
 import {
+  PaletteEmptyState,
+  PaletteNavRow,
+  PaletteSection,
+} from "../command-palette/palette-ui";
+import {
   SubscriptionStatusBadge,
-  SubscriptionViewHeader,
+  SubscriptionView,
 } from "./subscription-presentation";
 import type { SubscriptionViewProps } from "./subscription-shared";
 
@@ -55,89 +60,68 @@ export function SubscriptionListView({
   const handleSyncSubscription = (subscription: CalendarSubscription) =>
     syncMutation.mutate(subscription.id);
   return (
-    <>
-      <SubscriptionViewHeader
-        queryError={queryError}
-        onRetry={onRetry}
-        title="Subscriptions"
-        onBack={goBackToMain}
-      />
-      <div className="flex-1 overflow-y-auto min-h-0">
-        <div className="px-4 py-2 text-[13px] font-medium text-muted-foreground">
-          Actions
-        </div>
-        <div className="p-1">
-          <button
-            type="button"
-            onClick={() => goToSubView("subscriptions-add-feed")}
-            className="flex items-center gap-3 px-3 py-2 w-full rounded-md text-left hover:bg-hover/30 outline-none focus-visible:bg-hover/50 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
-          >
-            <Plus className="size-4 text-muted-foreground shrink-0" />
-            <span className="text-[15px] leading-[130%]">
-              Add External Feed
-            </span>
-            <ChevronRight className="ml-auto size-3.5 text-muted-foreground/40 shrink-0" />
-          </button>
-          <button
-            type="button"
-            onClick={() => goToSubView("subscriptions-holidays")}
-            className="flex items-center gap-3 px-3 py-2 w-full rounded-md text-left hover:bg-hover/30 outline-none focus-visible:bg-hover/50 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
-          >
-            <Globe className="size-4 text-muted-foreground shrink-0" />
-            <span className="text-[15px] leading-[130%] flex-1">
-              Browse Holiday Calendars
-            </span>
-            {publicHolidaySubscriptions.length > 0 && (
-              <span className="text-xs text-muted-foreground shrink-0">
-                {publicHolidaySubscriptions.length} added
-              </span>
-            )}
-            <ChevronRight className="size-3.5 text-muted-foreground/40 shrink-0" />
-          </button>
-          <button
-            type="button"
-            onClick={() => goToSubView("subscriptions-import-ics")}
-            className="flex items-center gap-3 px-3 py-2 w-full rounded-md text-left hover:bg-hover/30 outline-none focus-visible:bg-hover/50 focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
-          >
-            <FileText className="size-4 text-muted-foreground shrink-0" />
-            <span className="text-[15px] leading-[130%]">Import .ics File</span>
-            <ChevronRight className="ml-auto size-3.5 text-muted-foreground/40 shrink-0" />
-          </button>
-        </div>
+    <SubscriptionView
+      queryError={queryError}
+      onRetry={onRetry}
+      title="Subscriptions"
+      onBack={goBackToMain}
+    >
+      <PaletteSection label="Actions">
+        <PaletteNavRow
+          icon={Plus}
+          label="Add External Feed"
+          onClick={() => goToSubView("subscriptions-add-feed")}
+        />
+        <PaletteNavRow
+          icon={Globe}
+          label="Browse Holiday Calendars"
+          description={
+            publicHolidaySubscriptions.length > 0
+              ? `${publicHolidaySubscriptions.length} added`
+              : undefined
+          }
+          onClick={() => goToSubView("subscriptions-holidays")}
+        />
+        <PaletteNavRow
+          icon={FileText}
+          label="Import .ics File"
+          onClick={() => goToSubView("subscriptions-import-ics")}
+        />
+      </PaletteSection>
 
-        <div className="px-4 py-2 text-[13px] font-medium text-muted-foreground border-t border-border/50 mt-1">
-          Synced Calendars
-          {readOnlyCalendars.length > 0 && (
-            <span className="ml-1">· {readOnlyCalendars.length}</span>
-          )}
-        </div>
-
+      <PaletteSection
+        label={
+          readOnlyCalendars.length > 0
+            ? `Synced Calendars · ${readOnlyCalendars.length}`
+            : "Synced Calendars"
+        }
+      >
         {isLoadingSubscriptions ? (
-          <div className="flex flex-col items-center justify-center py-8 gap-2 text-muted-foreground">
+          <PaletteEmptyState>
             <Loader2 className="size-4 animate-spin" />
-            <span className="text-xs">Loading…</span>
-          </div>
+            Loading…
+          </PaletteEmptyState>
         ) : readOnlyCalendars.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-            No synced calendars yet.
-          </div>
+          <PaletteEmptyState>No synced calendars yet.</PaletteEmptyState>
         ) : (
-          <div className="p-1">
+          <>
             {readOnlyCalendars.map(({ subscription }) => {
               const isHoliday = subscription.calendar.kind === "public_holiday";
               return (
                 <div
                   key={subscription.id}
-                  className="flex items-center gap-2.5 px-3 py-2.5 rounded-md hover:bg-hover/20 group"
+                  className="flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted md:min-h-9"
                 >
-                  <div
-                    className="size-3.5 rounded-sm shrink-0"
-                    style={{
-                      backgroundColor: getColorSwatchValue(
-                        subscription.calendar.color,
-                      ),
-                    }}
-                  />
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <span
+                      className="size-3 rounded-full"
+                      style={{
+                        backgroundColor: getColorSwatchValue(
+                          subscription.calendar.color,
+                        ),
+                      }}
+                    />
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleOpenEdit(subscription)}
@@ -186,7 +170,7 @@ export function SubscriptionListView({
                             ? "Hide calendar"
                             : "Show calendar"
                         }
-                        className="p-1 rounded hover:bg-muted/60 transition-colors text-muted-foreground"
+                        className="flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
                       >
                         {isCalendarVisible(subscription.calendar.id) ? (
                           <Eye className="size-3.5" />
@@ -202,7 +186,7 @@ export function SubscriptionListView({
                           onClick={() => handleSyncSubscription(subscription)}
                           disabled={syncMutation.isPending}
                           aria-label="Sync now"
-                          className="p-1 rounded hover:bg-muted/60 transition-colors text-muted-foreground"
+                          className="flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
                         >
                           <RefreshCw
                             className={`size-3.5 ${syncMutation.isPending ? "animate-spin" : ""}`}
@@ -215,7 +199,7 @@ export function SubscriptionListView({
                         type="button"
                         onClick={() => handleOpenEdit(subscription)}
                         aria-label="Edit"
-                        className="p-1 rounded hover:bg-muted/60 transition-colors text-muted-foreground"
+                        className="flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
                       >
                         <ChevronRight className="size-3.5" />
                       </button>
@@ -224,9 +208,9 @@ export function SubscriptionListView({
                 </div>
               );
             })}
-          </div>
+          </>
         )}
-      </div>
-    </>
+      </PaletteSection>
+    </SubscriptionView>
   );
 }

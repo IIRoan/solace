@@ -47,7 +47,6 @@ jest.mock("./RecipientSheet", () => ({
   useRecipientActions: () => ({ copy: jest.fn(), compose: jest.fn() }),
 }));
 jest.mock("./MailAuthResultsBadge", () => ({ MailAuthResultsBadge: () => null }));
-jest.mock("./MailSimpleLoginRow", () => ({ MailSimpleLoginRow: () => null }));
 jest.mock("./MailUnsubscribeRow", () => ({ MailUnsubscribeRow: () => null }));
 jest.mock("../../lib/mail/mail-helpers", () => ({
   formatMessageDate: (_date: string, options: { style?: string }) => (options.style === "full" ? "Wed, Nov 26, 2026 at 17:16" : "17:16"),
@@ -80,8 +79,6 @@ function render() {
         accountEmail="sam@solace.onl"
         accountName="Sam Rivera"
         identities={[]}
-        simpleLoginPending={false}
-        onSimpleLoginAction={jest.fn()}
         unsubscribePending={false}
         onUnsubscribe={jest.fn()}
         timeFormat="24h"

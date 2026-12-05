@@ -16,8 +16,12 @@ function encode(linear: number): number {
 
 function oklchToRgba(l: number, c: number, h: number, alpha: number): Rgba {
   const rad = (h * Math.PI) / 180;
-  const a = c * Math.cos(rad);
-  const b = c * Math.sin(rad);
+  return oklabToRgba([l, c * Math.cos(rad), c * Math.sin(rad)], alpha);
+}
+
+type Oklab = [number, number, number];
+
+function oklabToRgba([l, a, b]: Oklab, alpha = 1): Rgba {
   const lc = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const mc = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const sc = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
@@ -26,6 +30,18 @@ function oklchToRgba(l: number, c: number, h: number, alpha: number): Rgba {
     encode(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc),
     encode(-0.0041960863 * lc - 0.7034186147 * mc + 1.707614701 * sc),
     alpha,
+  ];
+}
+
+function rgbaToOklab([r, g, b]: Rgba): Oklab {
+  const [lr, lg, lb] = [r, g, b].map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as Oklab;
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
   ];
 }
 
@@ -81,6 +97,10 @@ function contrast(vars: Vars, fg: string, bg: string, page: string): number {
   const base = parseColor(resolve(vars, page), vars);
   const background = composite(parseColor(resolve(vars, bg), vars), base);
   const foreground = composite(parseColor(resolve(vars, fg), vars), background);
+  return ratio(foreground, background);
+}
+
+function ratio(foreground: Rgba, background: Rgba): number {
   const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
   return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
 }
@@ -90,8 +110,6 @@ const webDark = { ...webLight, ...block(WEB_CSS, /^\.dark\s*\{/m) };
 const mailLightBlock = block(MAIL_CSS, /^html:has\(\[data-solace\]/m);
 const mailLight = { ...webLight, ...mailLightBlock };
 const mailDark = { ...webDark, ...mailLightBlock, ...block(MAIL_CSS, /^html\.dark:has/m) };
-
-const desktopMailPanes = { ...mailDark, ...block(MAIL_CSS, /^\.dark \.mail-panes\s*\{/m) };
 
 const EVENTS = ["sky", "violet", "orange", "rose", "emerald", "red", "cyan", "lime", "amber", "indigo", "pink", "teal"];
 const SURFACES = ["--background", "--card", "--popover", "--muted"];
@@ -108,17 +126,29 @@ const WEB_TEXT: Array<[string, string[]]> = [
   ["--success", SURFACES],
   ["--warning", SURFACES],
   ["--info", SURFACES],
-  ["--sidebar-foreground", ["--sidebar"]],
-  ["--sidebar-hover-foreground", ["--sidebar-hover"]],
-  ...EVENTS.map((e): [string, string[]] => [`--event-${e}-foreground`, [`--event-${e}`]]),
 ];
 const WEB_NON_TEXT: Array<[string, string[]]> = [
   ["--input-border", ["--background", "--card", "--popover"]],
   ["--ring", ["--background", "--card", "--popover"]],
 ];
-const MAIL_BACKGROUNDS = ["--bg-main-container", "--bg-sidepanel", "--bg-l2-solid", "--bg-l3-solid", "--bg-cell-unread", "--bg-cell-hover", "--bg-cell-active"];
+const MAIL_BACKGROUNDS = ["--bg-main-container", "--bg-l2-solid", "--bg-l3-solid", "--bg-cell-unread", "--bg-cell-hover", "--bg-cell-active"];
 const MAIL_TEXT = ["--text-primary", "--text-secondary", "--text-tertiary", "--text-link", "--text-destructive"];
 const MAIL_LABELS = ["orange", "green", "pink", "yellow", "blue", "red", "dark-blue"].map((c) => `--accent-${c}-primary`);
+
+/** One `property: color-mix(in oklab, var(--event-color) N%, other)` of an event chip rule, for a picked colour. */
+function chipColor(selector: string, property: string, color: Rgba, vars: Vars): Rgba {
+  const start = WEB_CSS.indexOf(`\n${selector} {`);
+  const rule = WEB_CSS.slice(start, WEB_CSS.indexOf("}", start));
+  const mix = new RegExp(`[\\s;{]${property}: color-mix\\(in oklab, var\\(--event-color\\) (\\d+)%, (.+)\\);`).exec(rule);
+  if (start < 0 || !mix?.[1] || !mix[2]) throw new Error(`Missing ${property} in ${selector}`);
+  const share = Number(mix[1]) / 100;
+  const from = rgbaToOklab(color);
+  const other = rgbaToOklab(parseColor(mix[2], vars));
+  return oklabToRgba(from.map((v, i) => v * share + (other[i] ?? 0) * (1 - share)) as Oklab);
+}
+
+// Feeds and old events carry any hex colour, so the corners of the gamut count as much as the palette.
+const PICKED = ["#000000", "#ffffff", "#ffff00", "#0000ff", "#00ff00", "#ff0000", "#00ffff", "#ff00ff", "#808080"];
 
 function cases(pairs: Array<[string, string[]]>) {
   return pairs.flatMap(([fg, bgs]) => bgs.map((bg) => [fg, bg] as const));
@@ -140,7 +170,6 @@ describe.each([
 describe.each([
   ["light", mailLight],
   ["dark", mailDark],
-  ["dark desktop panes", desktopMailPanes],
 ])("mail tokens (%s)", (_theme, vars) => {
   it.each(MAIL_BACKGROUNDS.flatMap((bg) => [...MAIL_TEXT, ...MAIL_LABELS].map((fg) => [fg, bg] as const)))(
     "%s on %s reaches 4.5:1 (1.4.3)",
@@ -148,4 +177,30 @@ describe.each([
       expect(contrast(vars, fg, bg, "--bg-main-container")).toBeGreaterThanOrEqual(4.5);
     },
   );
+});
+
+describe.each([
+  ["light", webLight, ""],
+  ["dark", webDark, ".dark "],
+])("event chips (%s)", (_theme, vars, prefix) => {
+  const colors = [...EVENTS.map((name) => `var(--event-${name})`), ...PICKED];
+
+  it.each(colors)("the title and time on a %s chip reach 4.5:1 (1.4.3)", (value) => {
+    const color = parseColor(value, vars);
+    const chip = chipColor(`${prefix}.event-chip`, "background-color", color, vars);
+    for (const text of [".event-chip", ".event-chip-time"]) {
+      expect(ratio(chipColor(`${prefix}${text}`, "color", color, vars), chip)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(colors)("the text on an open %s chip reaches 4.5:1 (1.4.3)", (value) => {
+    const start = WEB_CSS.indexOf("\n.event-chip[data-selected] {");
+    const rule = WEB_CSS.slice(start, WEB_CSS.indexOf("}", start));
+    const bounds = /clamp\(([\d.]+), l, ([\d.]+)\)/.exec(rule);
+    const text = /[\s;{]color: ([^;]+);/.exec(rule);
+    if (!bounds || !text?.[1]) throw new Error("Missing the open chip's colours");
+    const [l, a, b] = rgbaToOklab(parseColor(value, vars));
+    const lightness = Math.min(Number(bounds[2]), Math.max(Number(bounds[1]), l));
+    expect(ratio(parseColor(text[1], vars), oklabToRgba([lightness, a, b]))).toBeGreaterThanOrEqual(4.5);
+  });
 });

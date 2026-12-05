@@ -1,4 +1,15 @@
+import { isNamedIcsZone, resolveIcsEventZone } from "@workspace/calendar-ics/windows-zones";
+import { addDays } from "date-fns";
+import { fromZonedTime } from "date-fns-tz";
+import { formatEventDayLine, formatPickerDate } from "./event-date";
+import { icsFileZoneOffset } from "./ics-file-zone";
+import { findIcsProperty, readIcsComponents, unfoldIcsLines } from "./ics-lines";
 import type { JmapEmailMessage, MailAttachment } from "./mail-jmap-types";
+import { formatClockTime, formatClockTimeRange, formatDateTimeLabel, type TimeFormat } from "./time-format";
+import { isSamePickerDay, parseCalendarDayKey, utcToPickerDate } from "./timezone";
+
+/** A date ("2026-12-10") or wall-clock time as the invitation writes it; a null zone is the reader's own. */
+export type MailInviteTime = { wall: string; zone: string | null };
 
 export type MailCalendarInvite = {
   uid: string;
@@ -6,8 +17,8 @@ export type MailCalendarInvite = {
   title: string;
   description?: string;
   location?: string;
-  start?: Date;
-  end?: Date;
+  start?: MailInviteTime;
+  end?: MailInviteTime;
   icsContent: string;
 };
 
@@ -32,15 +43,6 @@ export type MailCalendarMessageShape = {
   } | null;
 };
 
-function unfoldIcsLines(content: string): string[] {
-  return content
-    .replace(/\r\n[ \t]/g, "")
-    .replace(/\n[ \t]/g, "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
 function unescapeIcsText(value: string): string {
   return value
     .replace(/\\n/gi, "\n")
@@ -50,54 +52,71 @@ function unescapeIcsText(value: string): string {
     .trim();
 }
 
-function readProperty(lines: string[], name: string): string | null {
-  const prefix = name.toUpperCase();
-  const line = lines.find((entry) => {
-    const [propertyName] = entry.split(/[:;]/, 1);
-    return propertyName?.toUpperCase() === prefix;
+function readProperty(lines: readonly string[], name: string): string | null {
+  const property = findIcsProperty(lines, name);
+  return property ? unescapeIcsText(property.value) : null;
+}
+
+/** An IANA zone is read as itself; any other name by the file's own VTIMEZONE first, as the server files it. */
+function readZone(lines: readonly string[], parameters: string, wall: string): string | null {
+  const tzid = parameters.match(/;TZID=("[^"]*"|[^;]*)/i)?.[1]?.replace(/^"(.*)"$/, "$1");
+  if (!tzid) return readProperty(lines, "X-WR-TIMEZONE");
+  return isNamedIcsZone(tzid) ? tzid : (icsFileZoneOffset(lines, tzid, wall) ?? tzid);
+}
+
+function readTime(lines: readonly string[], event: readonly string[], name: string): MailInviteTime | undefined {
+  const property = findIcsProperty(event, name);
+  const match = property?.value.match(/^(\d{4})-?(\d{2})-?(\d{2})(?:T(\d{2}):?(\d{2}):?(\d{2})?(Z)?)?$/i);
+  if (!property || !match) return undefined;
+  const [, year, month, day, hour, minute, second = "00", utc] = match;
+  const date = `${year}-${month}-${day}`;
+  if (!hour) return { wall: date, zone: null };
+  return {
+    wall: `${date}T${hour}:${minute}:${second}`,
+    zone: utc ? "UTC" : readZone(lines, property.parameters, `${year}${month}${day}T${hour}${minute}${second}`),
+  };
+}
+
+function inviteInstant(time: MailInviteTime, timezone: string): Date | null {
+  const zone = time.zone ? resolveIcsEventZone(time.zone, timezone).readIn : timezone;
+  const instant = fromZonedTime(time.wall, zone);
+  return Number.isNaN(instant.getTime()) ? null : instant;
+}
+
+/** The date tile and when it is, on one line or split over `lines`; null for an invitation without a start. */
+export function describeMailInviteTime(
+  invite: Pick<MailCalendarInvite, "start" | "end">,
+  timezone: string,
+  timeFormat: TimeFormat,
+  now: Date = new Date(),
+): { weekday: string; day: string; when: string; lines: string[] } | null {
+  if (!invite.start) return null;
+  const today = utcToPickerDate(now, timezone);
+  const describe = (day: Date, lines: string[], separator = ", ") => ({
+    weekday: formatPickerDate(day, "EEE"),
+    day: formatPickerDate(day, "d"),
+    when: lines.join(separator),
+    lines,
   });
-  if (!line) return null;
-  const separatorIndex = line.indexOf(":");
-  return separatorIndex >= 0
-    ? unescapeIcsText(line.slice(separatorIndex + 1))
-    : null;
-}
 
-function readComponentLines(lines: string[], componentName: string): string[] {
-  const upperName = componentName.toUpperCase();
-  const startIndex = lines.findIndex(
-    (line) => line.toUpperCase() === `BEGIN:${upperName}`,
-  );
-  if (startIndex < 0) {
-    return [];
+  // A date is the same day in every zone; only a time is moved to the reader's.
+  const firstDay = parseCalendarDayKey(invite.start.wall);
+  if (firstDay) {
+    const endDay = invite.end ? parseCalendarDayKey(invite.end.wall) : null;
+    const lastDay = endDay && endDay > firstDay ? addDays(endDay, -1) : firstDay;
+    return describe(firstDay, [formatEventDayLine(firstDay, lastDay, today)]);
   }
 
-  const endIndex = lines.findIndex(
-    (line, index) =>
-      index > startIndex && line.toUpperCase() === `END:${upperName}`,
-  );
-  if (endIndex < 0) {
-    return lines.slice(startIndex + 1);
+  const start = inviteInstant(invite.start, timezone);
+  if (!start) return null;
+  const end = invite.end ? inviteInstant(invite.end, timezone) : null;
+  const startDay = utcToPickerDate(start, timezone);
+  if (end && !isSamePickerDay(startDay, utcToPickerDate(end, timezone))) {
+    const from = formatDateTimeLabel(start, timezone, timeFormat);
+    return describe(startDay, [`${from} –`, formatDateTimeLabel(end, timezone, timeFormat)], " ");
   }
-
-  return lines.slice(startIndex + 1, endIndex);
-}
-
-function parseIcsDate(value: string | null): Date | undefined {
-  if (!value) return undefined;
-  const match = value.match(
-    /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?)?(Z)?$/,
-  );
-  if (!match) {
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-  }
-
-  const [, year, month, day, hour = "00", minute = "00", second = "00", z] =
-    match;
-  const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}${z ? "Z" : ""}`;
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  const time = end ? formatClockTimeRange(start, end, timezone, timeFormat) : formatClockTime(start, timezone, timeFormat);
+  return describe(startDay, [formatEventDayLine(startDay, startDay, today), time]);
 }
 
 export function looksLikeCalendarPayload(value: string): boolean {
@@ -199,7 +218,7 @@ export function parseMailCalendarInviteFromIcs(
 
   const lines = unfoldIcsLines(icsContent);
   const method = (readProperty(lines, "METHOD") ?? "REQUEST").toUpperCase();
-  const eventLines = readComponentLines(lines, "VEVENT");
+  const eventLines = readIcsComponents(lines, "VEVENT")[0] ?? [];
 
   const uid = readProperty(eventLines, "UID");
   if (!uid) return null;
@@ -213,8 +232,8 @@ export function parseMailCalendarInviteFromIcs(
       "Invitation",
     description: readProperty(eventLines, "DESCRIPTION") ?? undefined,
     location: readProperty(eventLines, "LOCATION") ?? undefined,
-    start: parseIcsDate(readProperty(eventLines, "DTSTART")),
-    end: parseIcsDate(readProperty(eventLines, "DTEND")),
+    start: readTime(lines, eventLines, "DTSTART"),
+    end: readTime(lines, eventLines, "DTEND"),
     icsContent,
   };
 }

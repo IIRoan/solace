@@ -1,12 +1,11 @@
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { Feather, FontAwesome } from "@expo/vector-icons";
+import { Feather } from "@expo/vector-icons";
 import {
   formatMailThreadDateRange,
   type MailSenderKeyTrustState,
@@ -19,8 +18,6 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
 import {
-  mailColors,
-  useMailPalette,
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
@@ -32,6 +29,7 @@ import type {
   LabelDef,
   MessageEncryptionState,
 } from "../../lib/mail/types";
+import { formatFileCount } from "../../lib/mail/reader-recipients";
 import { MailAttachmentCards } from "./MailAttachmentCards";
 import { MailLabelChip } from "./MailLabelChip";
 import { MailSecurityIndicator } from "./MailSecurityIndicator";
@@ -44,9 +42,6 @@ type MailThreadHeaderProps = {
   accountEmail?: string;
   timezone?: string;
   labels: LabelDef[];
-  isFlagged: boolean;
-  starDisabled?: boolean;
-  onToggleStar: () => void;
   encryption: MessageEncryptionState;
   encryptedAtRest: boolean;
   signatureVerificationState?: MailSignatureVerificationState;
@@ -65,9 +60,6 @@ export function MailThreadHeader({
   accountEmail,
   timezone,
   labels,
-  isFlagged,
-  starDisabled,
-  onToggleStar,
   encryption,
   encryptedAtRest,
   signatureVerificationState,
@@ -81,10 +73,8 @@ export function MailThreadHeader({
 }: MailThreadHeaderProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
-  const palette = useMailPalette();
   const styles = createStyles(theme, skin);
-  const count = messages.length;
-  const isThread = count > 1;
+  const isThread = messages.length > 1;
   const participants = isThread
     ? getMailThreadParticipants(messages, accountEmail)
     : [];
@@ -96,70 +86,49 @@ export function MailThreadHeader({
 
   return (
     <View style={styles.root}>
-      <View style={styles.subjectRow}>
-        <Text style={styles.subject} selectable>
-          {subject}
-          {isThread ? <Text style={styles.count}>{`  [${count}]`}</Text> : null}
-        </Text>
-        <View style={styles.subjectActions}>
-          <MailSecurityIndicator
-            encryption={encryption}
-            encryptedAtRest={encryptedAtRest}
-            signatureVerificationState={signatureVerificationState}
-            senderKeyTrustState={senderKeyTrustState}
-            onReviewSenderKey={onReviewSenderKey}
-            readState={readState}
-            messageContext={messageContext}
+      <Text style={styles.subject} selectable>
+        {subject}
+      </Text>
+
+      <View style={styles.metaRow}>
+        {labels.map((label) => (
+          <MailLabelChip key={label.id} name={label.name} color={label.color} />
+        ))}
+        <MailSecurityIndicator
+          encryption={encryption}
+          encryptedAtRest={encryptedAtRest}
+          signatureVerificationState={signatureVerificationState}
+          senderKeyTrustState={senderKeyTrustState}
+          onReviewSenderKey={onReviewSenderKey}
+          readState={readState}
+          messageContext={messageContext}
+        />
+        {/* A conversation shows its files as cards below instead. */}
+        {!isThread && attachments.length > 0 ? (
+          <View style={styles.metaItem}>
+            <Feather name="paperclip" size={15} color={skin.textTertiary} />
+            <Text style={styles.metaLabel}>
+              {formatFileCount(attachments.length)}
+            </Text>
+          </View>
+        ) : null}
+        {dateRange ? (
+          <View style={styles.metaItem}>
+            <Feather name="calendar" size={15} color={skin.textTertiary} />
+            <Text style={styles.metaLabel}>{dateRange}</Text>
+          </View>
+        ) : null}
+        {shownParticipants.map((participant) => (
+          <ParticipantChip
+            key={participant.email}
+            participant={participant}
+            styles={styles}
           />
-          <Pressable
-            onPress={onToggleStar}
-            disabled={starDisabled}
-            hitSlop={8}
-            style={styles.starButton}
-            accessibilityRole="button"
-            accessibilityLabel={isFlagged ? "Unstar" : "Star"}
-          >
-            <FontAwesome
-              name={isFlagged ? "star" : "star-o"}
-              size={18}
-              color={isFlagged ? palette.star : skin.textTertiary}
-            />
-          </Pressable>
-        </View>
+        ))}
+        {hiddenParticipants > 0 ? (
+          <Text style={styles.metaLabel}>+{hiddenParticipants}</Text>
+        ) : null}
       </View>
-
-      {labels.length > 0 ? (
-        <View style={styles.wrapRow}>
-          {labels.map((label) => (
-            <MailLabelChip
-              key={label.id}
-              name={label.name}
-              color={label.color}
-            />
-          ))}
-        </View>
-      ) : null}
-
-      {isThread ? (
-        <View style={styles.wrapRow}>
-          {dateRange ? (
-            <View style={styles.dateRange}>
-              <Feather name="calendar" size={12} color={skin.textTertiary} />
-              <Text style={styles.meta}>{dateRange}</Text>
-            </View>
-          ) : null}
-          {shownParticipants.map((participant) => (
-            <ParticipantChip
-              key={participant.email}
-              participant={participant}
-              styles={styles}
-            />
-          ))}
-          {hiddenParticipants > 0 ? (
-            <Text style={styles.meta}>+{hiddenParticipants}</Text>
-          ) : null}
-        </View>
-      ) : null}
 
       {isThread ? (
         <MailAttachmentCards
@@ -184,10 +153,10 @@ function ParticipantChip({
       <BlobatarAvatar
         email={participant.email}
         name={participant.name}
-        size={16}
-        borderRadius={8}
+        size={20}
+        borderRadius={6}
       />
-      <Text style={styles.participantName} numberOfLines={1}>
+      <Text style={styles.metaLabel} numberOfLines={1}>
         {participant.isSelf ? "You" : participant.name || participant.email}
       </Text>
     </View>
@@ -199,74 +168,36 @@ type ThreadHeaderStyles = ReturnType<typeof createStyles>;
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
     root: {
-      gap: theme.spacing["3"],
-      paddingBottom: theme.spacing["4"],
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: mailColors(theme).border,
+      gap: theme.spacing["2"],
     },
-    subjectRow: {
-      flexDirection: "row" as const,
-      alignItems: "flex-start" as const,
-      gap: theme.spacing["3"],
-    },
-    subjectActions: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: theme.spacing["1"],
-      paddingTop: 1,
-    },
-    starButton: {
-      width: 28,
-      height: 28,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-    },
-    wrapRow: {
+    metaRow: {
       flexDirection: "row" as const,
       flexWrap: "wrap" as const,
       alignItems: "center" as const,
-      gap: 6,
+      columnGap: theme.spacing["4"],
+      rowGap: theme.spacing["1"],
     },
-    dateRange: {
+    metaItem: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: theme.spacing["1"],
-      marginRight: theme.spacing["1"],
+      gap: theme.spacing["2"],
     },
     participant: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 6,
-      maxWidth: 160,
-      paddingVertical: 2,
-      paddingLeft: 2,
-      paddingRight: theme.spacing["2"],
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: skin.surface,
+      maxWidth: 180,
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    subject: {
-      ...skin.title,
-      fontSize: 24,
-      lineHeight: 30,
-      flex: 1,
-    },
-    count: {
-      fontWeight: "400" as TextStyle["fontWeight"],
-      color: skin.textTertiary,
-      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
-    },
-    meta: {
-      ...skin.meta,
-      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
-    },
-    participantName: {
+    subject: skin.title,
+    metaLabel: {
       flexShrink: 1,
-      fontSize: 13,
-      lineHeight: 17,
-      color: theme.colors.foreground,
+      fontSize: 14,
+      lineHeight: 20,
+      color: skin.textSecondary,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
   } satisfies Record<string, TextStyle>;
 

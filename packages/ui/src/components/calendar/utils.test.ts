@@ -3,7 +3,6 @@ import { describe, expect, it } from "@jest/globals";
 import {
   getColorSwatchBorderValue,
   getColorSwatchValue,
-  getEventColorClasses,
   getEventColorStyles,
   resolveEventColorValue,
   resolveInlineColorValue,
@@ -44,53 +43,28 @@ describe("inline color aliases", () => {
 });
 
 describe("getColorSwatchBorderValue", () => {
-  it("outlines named swatches with their own text token", () => {
-    expect(getColorSwatchBorderValue("blue")).toBe("var(--event-sky-foreground)");
-    expect(getColorSwatchBorderValue("teal")).toBe("var(--event-teal-foreground)");
-  });
-
-  it("pulls a picked hex toward the sidebar text so the outline keeps 3:1", () => {
+  it("pulls the color toward the text so the outline keeps 3:1", () => {
+    expect(getColorSwatchBorderValue("blue")).toBe(
+      "color-mix(in oklab, var(--event-sky) 40%, var(--foreground))",
+    );
     expect(getColorSwatchBorderValue("#ffff00")).toBe(
-      "color-mix(in oklab, #ffff00 40%, var(--sidebar-foreground))",
+      "color-mix(in oklab, #ffff00 40%, var(--foreground))",
     );
   });
 });
 
-describe("getEventColorClasses", () => {
-  it.each([
-    ["blue", "bg-event-sky"],
-    ["sky", "bg-event-sky"],
-    ["violet", "bg-event-violet"],
-    ["rose", "bg-event-rose"],
-    ["emerald", "bg-event-emerald"],
-    ["orange", "bg-event-orange"],
-    ["red", "bg-event-red"],
-    ["cyan", "bg-event-cyan"],
-    ["lime", "bg-event-lime"],
-    ["amber", "bg-event-amber"],
-    ["indigo", "bg-event-indigo"],
-    ["pink", "bg-event-pink"],
-    ["teal", "bg-event-teal"],
-    [undefined, "bg-event-default"],
-    ["", "bg-event-default"],
-    ["chartreuse", "bg-event-default"],
-  ])("maps %p to the expected utility class", (color, expectedClass) => {
-    expect(getEventColorClasses(color)).toContain(expectedClass);
-  });
-
-  it("uses the adaptive hex class for custom colors", () => {
-    expect(getEventColorClasses("#ff00aa")).toContain("event-hex-adaptive");
-  });
-});
-
 describe("getEventColorStyles", () => {
-  it("returns the css custom property for hex colors", () => {
-    expect(getEventColorStyles("#ff00aa")).toEqual({
-      "--event-hex-color": "#ff00aa",
-    });
-  });
-
-  it("returns no inline styles for named colors", () => {
-    expect(getEventColorStyles("teal")).toEqual({});
+  it.each([
+    ["blue", "var(--event-sky)"],
+    ["sky", "var(--event-sky)"],
+    ["violet", "var(--event-violet)"],
+    ["emerald", "var(--event-emerald)"],
+    ["teal", "var(--event-teal)"],
+    [undefined, "var(--event-default)"],
+    ["", "var(--event-default)"],
+    ["chartreuse", "var(--event-default)"],
+    ["#ff00aa", "#ff00aa"],
+  ])("gives the event block the base color of %p", (color, expected) => {
+    expect(getEventColorStyles(color)).toEqual({ "--event-color": expected });
   });
 });

@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
   EventCalendar,
+  SelectedEventProvider,
   useCalendarContext,
 } from "@workspace/ui/components/calendar";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
@@ -12,25 +13,24 @@ import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useEventDeletePrompt } from "@/hooks/use-event-delete-prompt";
+import { CalendarEventPanel } from "./calendar-event-panel";
 import { useCommandPalette } from "./command-palette-context";
 import { RecurringScopeModal } from "./command-palette/recurring-scope-modal";
 import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
 import { useCalendarWorkspaceReady } from "@/components/calendar-workspace-ready";
+import { CalendarSearchCard } from "./calendar-search";
 import {
   FORCE_LOADING_DESIGN_PREVIEW,
   PageLoadingOverlay,
 } from "@workspace/ui/components/ui";
 
-interface CalendarWithDataProps {
-  className?: string;
-}
-
-export function CalendarWithData({ className }: CalendarWithDataProps) {
+/** The calendar sheet with the opened event beside it. */
+export function CalendarWithData() {
   const { isCalendarVisible, currentDate, currentView } = useCalendarContext();
   const { settings, loading: settingsLoading } = useSettings();
   const timeFormat = useUserTimeFormat();
-  const { openEventEditor, openSearchPalette, previewEvent } =
-    useCommandPalette();
+  const { openEventEditor, panelEvent, previewEvent } = useCommandPalette();
+  const [searchOpen, setSearchOpen] = useState(false);
   const calendarData = useSharedCalendarData();
   const { openNewEventEditor } = useDashboardUserActions({
     defaultCalendarId: settings?.defaultCalendarId,
@@ -74,38 +74,45 @@ export function CalendarWithData({ className }: CalendarWithDataProps) {
 
   // Stays mounted under the workspace overlay so the view paints in parallel; the shell hides chrome until markReady().
   return (
-    <>
-      <EventCalendar
-        className={className}
-        initialView={initialView}
-        events={transformedEvents}
-        categories={calendarData.categories}
-        loading={settingsLoading}
-        eventsLoading={calendarData.eventsLoading}
-        error={calendarData.error}
-        onCreateEvent={calendarData.createEvent}
-        onUpdateEvent={calendarData.updateEvent}
-        onMoveRecurringEvent={moveRecurringEvent}
-        onEventDeleteRequest={requestDelete}
-        onCreateCategory={calendarData.createCategory}
-        onDateRangeChange={calendarData.setDateRange}
-        showWeekNumbers={settings?.showWeekNumbers}
-        compactView={settings?.compactView}
-        timeFormat={timeFormat}
-        defaultEventDuration={settings?.defaultEventDuration}
-        defaultCalendarId={defaultCalendarId}
-        weekStartDay={settings?.weekStartDay}
-        workingDays={workingDays}
-        timezone={settings?.timezone}
-        onLoadNotifications={calendarData.loadNotifications}
-        onUpdateNotifications={calendarData.updateNotifications}
-        onEventEdit={openEventEditor}
-        onSetPreview={handleSetPreview}
-        onPrefetchRange={calendarData.prefetchRange}
-        keyboardShortcuts={settings?.keyboardShortcuts !== false}
-        onCreateShortcut={openNewEventEditor}
-        onSearchShortcut={openSearchPalette}
-      />
+    <div className="@container/calendar relative flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-clip">
+      <SelectedEventProvider value={panelEvent?.id ?? null}>
+        <EventCalendar
+          className="isolate h-full min-w-0 flex-1"
+          initialView={initialView}
+          events={transformedEvents}
+          categories={calendarData.categories}
+          loading={settingsLoading}
+          eventsLoading={calendarData.eventsLoading}
+          error={calendarData.error}
+          onCreateEvent={calendarData.createEvent}
+          onUpdateEvent={calendarData.updateEvent}
+          onMoveRecurringEvent={moveRecurringEvent}
+          onEventDeleteRequest={requestDelete}
+          onCreateCategory={calendarData.createCategory}
+          onDateRangeChange={calendarData.setDateRange}
+          showWeekNumbers={settings?.showWeekNumbers}
+          compactView={settings?.compactView}
+          timeFormat={timeFormat}
+          defaultEventDuration={settings?.defaultEventDuration}
+          defaultCalendarId={defaultCalendarId}
+          weekStartDay={settings?.weekStartDay}
+          workingDays={workingDays}
+          timezone={settings?.timezone}
+          onLoadNotifications={calendarData.loadNotifications}
+          onUpdateNotifications={calendarData.updateNotifications}
+          onEventEdit={openEventEditor}
+          onSetPreview={handleSetPreview}
+          onPrefetchRange={calendarData.prefetchRange}
+          keyboardShortcuts={settings?.keyboardShortcuts !== false}
+          onCreateShortcut={openNewEventEditor}
+          search={{
+            open: searchOpen,
+            onOpenChange: setSearchOpen,
+            content: <CalendarSearchCard onClose={() => setSearchOpen(false)} />,
+          }}
+        />
+      </SelectedEventProvider>
+      <CalendarEventPanel events={transformedEvents} />
       <RecurringScopeModal action="edit" {...scopePrompt} />
       <EventConfirmDialog {...deleteConfirmPrompt} />
       <RecurringScopeModal {...deleteScopePrompt} />
@@ -116,6 +123,6 @@ export function CalendarWithData({ className }: CalendarWithDataProps) {
           enableCycling={true}
         />
       ) : null}
-    </>
+    </div>
   );
 }

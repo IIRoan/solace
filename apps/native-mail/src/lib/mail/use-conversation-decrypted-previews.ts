@@ -81,6 +81,7 @@ export function useConversationDecryptedPreviews(
         map.set(message.id, {
           text: shown.text,
           html: shown.html,
+          rawMimeFallback: data.rawMimeFallback,
           attachments: data.attachments ?? [],
         });
       }

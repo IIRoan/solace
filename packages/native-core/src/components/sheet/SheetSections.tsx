@@ -93,10 +93,25 @@ function rowDividerInset(row: ReactNode): number {
   return ROW_PADDING_X;
 }
 
-/** Rounded field-colored group; draws inset hairline dividers between its rows. */
-export function SheetGroup({ children }: { children: ReactNode }) {
+/** Rounded field-colored group with inset hairlines; `plain` lays the rows on the sheet itself. */
+export function SheetGroup({
+  children,
+  plain = false,
+}: {
+  children: ReactNode;
+  plain?: boolean;
+}) {
   const { styles } = useSheetListStyles();
   const rows = Children.toArray(children);
+  if (plain) {
+    return (
+      <View style={styles.plainGroup}>
+        {Children.map(rows, (row) => (
+          <View style={styles.plainRow}>{row}</View>
+        ))}
+      </View>
+    );
+  }
   return (
     <View style={styles.group}>
       {Children.map(rows, (row, index) => (
@@ -369,12 +384,14 @@ export function SheetSearchField({
   placeholder = "Search",
   accessibilityLabel,
   inputRef,
+  testID,
 }: {
   value: string;
   onChangeText: (value: string) => void;
   placeholder?: string;
   accessibilityLabel: string;
   inputRef?: Ref<TextInputInstance>;
+  testID?: string;
 }) {
   const { skin, styles } = useSheetListStyles();
   return (
@@ -382,6 +399,7 @@ export function SheetSearchField({
       <Feather name="search" size={16} color={skin.textTertiary} />
       <BottomSheetTextInput
         ref={inputRef}
+        testID={testID}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -512,6 +530,14 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       backgroundColor: skin.field,
       overflow: "hidden" as const,
       paddingVertical: theme.spacing["1"],
+    },
+    plainGroup: {
+      gap: theme.spacing["1"],
+      marginHorizontal: theme.spacing["1"] - ROW_PADDING_X,
+    },
+    plainRow: {
+      borderRadius: theme.borderRadius.xl,
+      overflow: "hidden" as const,
     },
     divider: {
       height: StyleSheet.hairlineWidth,

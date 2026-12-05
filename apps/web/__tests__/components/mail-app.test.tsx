@@ -13,7 +13,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { StalwartJmapClient } from "../../lib/mail/jmap-client";
 
-const mockToggleSidebar = jest.fn();
 let mockComposeAttachmentFiles: File[] = [];
 let mockQuickReplyFiles: File[] = [];
 let mockAuthNavigationPending = false;
@@ -90,18 +89,6 @@ jest.mock("@workspace/ui/components/ui/dropdown-menu", () => {
   };
 });
 
-jest.mock("@workspace/ui/components/ui/sidebar", () => ({
-  SidebarProvider: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
-  ),
-  SidebarInset: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  useSidebar: () => ({
-    toggleSidebar: mockToggleSidebar,
-  }),
-}));
-
 jest.mock("@workspace/ui/components/ui", () => ({
   PageLoadingOverlay: ({ isLoading }: { isLoading?: boolean }) =>
     isLoading ? <div>Loading…</div> : null,
@@ -133,8 +120,6 @@ jest.mock("@workspace/ui/hooks", () => ({
 
 jest.mock("@workspace/ui/components/ui/app-skeletons", () => ({
   DashboardSkeleton: () => <div>Loading…</div>,
-  MailSkeleton: () => <div>Loading…</div>,
-  MailContentSkeleton: () => <div>Loading…</div>,
 }));
 
 jest.mock("lucide-react", () => {
@@ -435,33 +420,48 @@ jest.mock("../../hooks/use-settings", () => ({
   }),
 }));
 
-jest.mock("../../components/mail/mail-sidebar", () => ({
-  MailSidebar: ({
-    activeMailbox,
-    onSelectMailbox,
-    onCompose,
-    onSignOut,
+jest.mock("@workspace/ui/components/layout", () => ({
+  Logo: () => null,
+  WorkspaceHeader: ({
+    primaryAction,
+    onLogout,
   }: {
-    activeMailbox: { mailboxes: { id: string; name: string }[] } | null;
+    primaryAction: { label: string; onClick: () => void };
+    onLogout: () => void;
+  }) => (
+    <header>
+      Mail and Calendar
+      <button onClick={primaryAction.onClick} aria-label={primaryAction.label} />
+      <button onClick={onLogout} aria-label="Sign out">
+        Sign out
+      </button>
+    </header>
+  ),
+}));
+
+jest.mock("@/components/workspace/next-event-card", () => ({
+  NextEventCard: () => null,
+}));
+
+jest.mock("../../components/mail/mailbox-menu", () => ({
+  MailboxMenu: ({
+    trigger,
+    mailboxes,
+    onSelectMailbox,
+  }: {
+    trigger: React.ReactNode;
+    mailboxes: { id: string; name: string }[];
     onSelectMailbox: (id: string) => void;
-    onCompose: () => void;
-    onSignOut: () => void;
-  }) =>
-    activeMailbox ? (
-      <nav>
-        {activeMailbox.mailboxes.map((m) => (
-          <button key={m.id} onClick={() => onSelectMailbox(m.id)}>
-            {m.name}
-          </button>
-        ))}
-        <button onClick={onCompose} aria-label="Compose">
-          Compose
+  }) => (
+    <nav>
+      {trigger}
+      {mailboxes.map((m) => (
+        <button key={m.id} onClick={() => onSelectMailbox(m.id)}>
+          {m.name}
         </button>
-        <button onClick={onSignOut} aria-label="Sign out">
-          Sign out
-        </button>
-      </nav>
-    ) : null,
+      ))}
+    </nav>
+  ),
 }));
 
 jest.mock("../../components/mail/message-list", () => ({
@@ -534,9 +534,10 @@ jest.mock("../../components/mail/message-reader", () => ({
     onSendReply,
     onClose,
     onPreviewAttachment,
+    loading,
   }: any) =>
     message ? (
-      <div data-mail-read-state={readState}>
+      <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
         <button type="button" aria-label="Preview image" onClick={() => onPreviewAttachment?.({ name: "synthetic.png", type: "image/png", content: new Uint8Array([1, 2, 3]) })}>
@@ -564,10 +565,6 @@ jest.mock("../../components/mail/message-reader", () => ({
         </button>
       </div>
     ) : null,
-}));
-
-jest.mock("../../components/mobile-app-switcher", () => ({
-  MobileAppSwitcher: () => <div>App switcher</div>,
 }));
 
 jest.mock("../../components/mail/attachment-preview-dialog", () => ({
@@ -841,7 +838,6 @@ describe("MailApp", () => {
     });
     mockToast.mockReset();
     mockToastError.mockReset();
-    mockToggleSidebar.mockReset();
     mockUseIsMobile.mockReturnValue(false);
     mockUseSmoothRouter.mockReset();
     mockUseSmoothRouter.mockReturnValue({
@@ -1926,7 +1922,7 @@ describe("MailApp", () => {
     expect(container.textContent).toContain("Encrypted hello");
   });
 
-  it("clears inline search when switching mailboxes", async () => {
+  it("clears inline search before another mailbox is opened", async () => {
     mockJmapClient.getMailboxMessages.mockImplementation(
       async (...args: unknown[]) => {
         const mailboxId = args[1] as string;
@@ -1974,6 +1970,10 @@ describe("MailApp", () => {
 
     await waitForExpectation(() => {
       expect(searchInput?.value).toBe("hello");
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Close search"]')?.click();
     });
 
     const sentMailboxButton = Array.from(
@@ -2084,7 +2084,7 @@ describe("MailApp", () => {
     expect(container.textContent).toContain("Select a conversation");
   });
 
-  it("keeps a conversation hidden until its earlier messages load, then reveals it", async () => {
+  it("shows a conversation's header at once and its body once the thread has loaded", async () => {
     const message = {
       id: "thread-latest",
       threadId: "thread-1",
@@ -2110,15 +2110,15 @@ describe("MailApp", () => {
         ?.click();
     });
     const layer = () => container.querySelector("[data-mail-reader-content]");
-    await waitForExpectation(() => expect(layer()).not.toBeNull());
-    expect(layer()?.hasAttribute("inert")).toBe(true);
-    expect(container.textContent).toContain("Loading conversation");
+    await waitForExpectation(() => expect(layer()?.querySelector("[data-conversation-loading]")).not.toBeNull());
+    expect(layer()?.hasAttribute("inert")).toBe(false);
+    expect(layer()?.textContent).toContain("Trip plans");
 
     await act(async () => {
       resolveThread([message]);
     });
-    await waitForExpectation(() => expect(layer()?.hasAttribute("inert")).toBe(false));
-    expect(container.textContent).not.toContain("Loading conversation");
+    await waitForExpectation(() => expect(layer()?.querySelector("[data-conversation-loading]")).toBeNull());
+    expect(layer()?.textContent).toContain("Trip plans");
   });
 
   it("does not auto-open the newest message on mobile", async () => {
@@ -2343,33 +2343,20 @@ describe("MailApp", () => {
     );
   });
 
-  it("shows the mobile app switcher and opens mailbox navigation on mobile", async () => {
+  it("offers the app switch, the mailbox menu and compose on a phone", async () => {
     mockUseIsMobile.mockReturnValue(true);
 
     await renderApp();
 
     await waitForExpectation(() => {
-      expect(container.textContent).toContain("App switcher");
+      expect(container.textContent).toContain("Mail and Calendar");
     });
-
-    const mailboxButton = container.querySelector(
-      'button[aria-label="Open mailboxes"]',
-    ) as HTMLButtonElement | null;
-    const composeButton = container.querySelector(
-      'button[aria-label="Compose message"]',
-    ) as HTMLButtonElement | null;
-
-    expect(mailboxButton).not.toBeNull();
-    expect(composeButton).not.toBeNull();
+    expect(
+      container.querySelector('button[data-test="mailbox-menu"]')?.textContent,
+    ).toMatch(/^Inbox.*, change mailbox$/);
 
     act(() => {
-      mailboxButton?.click();
-    });
-
-    expect(mockToggleSidebar).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      composeButton?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Compose"]')?.click();
     });
 
     await waitForExpectation(() => {
@@ -2385,7 +2372,7 @@ describe("MailApp", () => {
     await renderApp();
 
     const composeButton = container.querySelector(
-      'button[aria-label="Compose message"]',
+      'button[aria-label="Compose"]',
     ) as HTMLButtonElement | null;
 
     act(() => {
@@ -2406,7 +2393,7 @@ describe("MailApp", () => {
       ).not.toBe(null);
     });
 
-    expect(container.textContent).not.toContain("App switcher");
+    expect(container.querySelector("header")?.closest("[inert]")).not.toBeNull();
   });
 
   it("encrypts internal mail before sending it through the JMAP proxy", async () => {
@@ -2998,6 +2985,19 @@ describe("MailApp", () => {
       });
     }
 
+    async function refresh() {
+      await act(async () => {
+        container
+          .querySelector('[data-test="mailbox-filter"]')
+          ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+        (candidate) => candidate.textContent?.trim() === "Refresh",
+      );
+      if (!item) throw new Error("No Refresh item");
+      await act(async () => item.click());
+    }
+
     async function openInbox(
       messages: ReturnType<typeof row>[],
       strict = false,
@@ -3082,7 +3082,7 @@ describe("MailApp", () => {
       mockApi.syncAccount.mockReturnValueOnce(sync.promise as any);
 
       const loads = mockJmapClient.getMailboxMessages.mock.calls.length;
-      await press("Refresh");
+      await refresh();
       await waitForExpectation(() =>
         expect(mockJmapClient.getMailboxMessages).toHaveBeenCalledTimes(loads + 1),
       );
@@ -3164,7 +3164,7 @@ describe("MailApp", () => {
       );
 
       const loads = mockJmapClient.getMailboxMessages.mock.calls.length;
-      await press("Refresh");
+      await refresh();
       await waitForExpectation(() =>
         expect(mockJmapClient.getMailboxMessages).toHaveBeenCalledTimes(loads + 1),
       );

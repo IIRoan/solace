@@ -443,7 +443,8 @@ export function NativeMonthCalendar({
               pagesAnimatedStyle,
             ]}
           >
-            {pages.map((page) => (
+            {/* Drawn only once measured, so the grid never shows collapsed in the corner. */}
+            {pageSize.width > 1 && pages.map((page) => (
               <MonthPage
                 key={page.key}
                 page={page}
@@ -475,13 +476,12 @@ export function NativeMonthCalendar({
 }
 
 function createStyles(theme: ThemeTokens) {
-  const mutedHalf = theme.colors.mutedForeground + "80";
   const mutedThirty = theme.colors.mutedForeground + "4D";
 
   const view = {
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.colors.card,
     },
     weekdaysRow: {
       flexDirection: "row" as const,
@@ -517,7 +517,7 @@ function createStyles(theme: ThemeTokens) {
     dayNumberContainer: {
       width: 24,
       height: 24,
-      borderRadius: 12,
+      borderRadius: 8,
       alignItems: "center" as const,
       justifyContent: "center" as const,
       alignSelf: "center" as const,
@@ -530,7 +530,7 @@ function createStyles(theme: ThemeTokens) {
       borderColor: theme.colors.primaryBase,
     },
     chip: {
-      borderRadius: theme.borderRadius.sm,
+      borderRadius: 5,
       paddingHorizontal: 4,
       height: 16,
       justifyContent: "center" as const,
@@ -551,10 +551,9 @@ function createStyles(theme: ThemeTokens) {
 
   const text = {
     weekdayText: {
-      fontSize: 11,
-      fontWeight: "500" as TextStyle["fontWeight"],
-      color: mutedHalf,
-      textTransform: "uppercase" as const,
+      fontSize: 12,
+      lineHeight: 16,
+      color: theme.colors.mutedForeground,
       textAlign: "center" as const,
     },
     dayNumberText: {

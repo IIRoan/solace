@@ -3,7 +3,7 @@
 import { getErrorMessage } from "@/lib/calendar-ui-helpers";
 import { Badge } from "@workspace/ui/components/ui/badge";
 import { Button } from "@workspace/ui/components/ui/button";
-import { PaletteViewHeader } from "../command-palette/palette-ui";
+import { PaletteView } from "../command-palette/palette-ui";
 
 import { Alert, AlertDescription } from "@workspace/ui/components/ui/alert";
 import type { ComponentProps } from "react";
@@ -51,17 +51,18 @@ export function SubscriptionStatusBadge({
   }
 }
 
-export function SubscriptionViewHeader({
+/** A subscriptions page, with the load error above its content. */
+export function SubscriptionView({
   queryError,
   onRetry,
-  ...header
-}: ComponentProps<typeof PaletteViewHeader> &
+  children,
+  ...page
+}: ComponentProps<typeof PaletteView> &
   Pick<SubscriptionViewProps, "queryError" | "onRetry">) {
   return (
-    <>
-      <PaletteViewHeader {...header} />
+    <PaletteView {...page}>
       {queryError ? (
-        <Alert variant="destructive" className="mx-4 my-2 w-auto">
+        <Alert variant="destructive" className="mx-2 mb-2 w-auto">
           <AlertDescription>
             {getErrorMessage(queryError, "Failed to load subscriptions")}
             <Button type="button" variant="outline" size="sm" onClick={onRetry}>
@@ -70,6 +71,7 @@ export function SubscriptionViewHeader({
           </AlertDescription>
         </Alert>
       ) : null}
-    </>
+      {children}
+    </PaletteView>
   );
 }

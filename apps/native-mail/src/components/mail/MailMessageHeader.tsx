@@ -10,7 +10,6 @@ import {
   enrichSelfMailRecipient,
   getSimpleLoginForward,
   summarizeMailRecipients,
-  type SimpleLoginActionMode,
   type TimeFormat,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -20,11 +19,9 @@ import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
 import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
 import { MailAuthResultsBadge } from "./MailAuthResultsBadge";
 import { MailRecipientsButton } from "./MailRecipientsSheet";
-import { MailSimpleLoginRow } from "./MailSimpleLoginRow";
 import { MailUnsubscribeRow } from "./MailUnsubscribeRow";
 import { RecipientSheet } from "./RecipientSheet";
 import {
-  MAIL_LAYOUT,
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
@@ -34,23 +31,19 @@ export type MailMessageHeaderProps = {
   accountEmail?: string;
   accountName?: string | null;
   identities: JmapIdentity[];
-  simpleLoginPending: boolean;
-  onSimpleLoginAction: (message: JmapEmailMessage, mode: SimpleLoginActionMode) => void;
   unsubscribePending: boolean;
   onUnsubscribe: (message: JmapEmailMessage) => void;
   timeFormat: TimeFormat;
   timezone?: string;
 };
 
-const AVATAR_SIZE = MAIL_LAYOUT.avatarSize;
+const AVATAR_SIZE = 46;
 
 export function MailMessageHeader({
   message,
   accountEmail,
   accountName,
   identities,
-  simpleLoginPending,
-  onSimpleLoginAction,
   unsubscribePending,
   onUnsubscribe,
   timeFormat,
@@ -79,10 +72,10 @@ export function MailMessageHeader({
     <View style={styles.senderRow}>
       {sender ? (
         <RecipientSheet recipient={sender}>
-          <BlobatarAvatar email={sender.email} name={sender.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.md} />
+          <BlobatarAvatar email={sender.email} name={sender.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.xl} />
         </RecipientSheet>
       ) : (
-        <BlobatarAvatar size={AVATAR_SIZE} borderRadius={theme.borderRadius.md} />
+        <BlobatarAvatar size={AVATAR_SIZE} borderRadius={theme.borderRadius.xl} />
       )}
 
       <View style={styles.senderColumn}>
@@ -110,12 +103,6 @@ export function MailMessageHeader({
             <Text style={styles.tag}>+{recipients.selfTag}</Text>
           </View>
         ) : null}
-        <MailSimpleLoginRow
-          message={message}
-          identities={identities}
-          pending={simpleLoginPending}
-          onRun={onSimpleLoginAction}
-        />
         <MailUnsubscribeRow
           message={message}
           identities={identities}
@@ -135,6 +122,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       alignItems: "flex-start" as const,
       gap: theme.spacing["3"],
+      paddingBottom: theme.spacing["1"],
     },
     senderColumn: {
       flex: 1,
@@ -162,17 +150,21 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const text = {
     senderName: {
       flexShrink: 1,
-      fontSize: 16,
-      lineHeight: 21,
+      fontSize: 17,
+      lineHeight: 22,
       fontWeight: "600" as TextStyle["fontWeight"],
       color: theme.colors.foreground,
     },
     meta: {
       ...skin.meta,
+      fontSize: 14,
+      lineHeight: 19,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
     tag: {
       ...skin.meta,
+      fontSize: 14,
+      lineHeight: 19,
       color: theme.colors.primaryBase,
     },
   } satisfies Record<string, TextStyle>;

@@ -1,4 +1,4 @@
-/* Nightwatch tokens, scoped to the mail route via [data-solace]. Portals inherit from html:has() unless the root is [data-solace-scoped]. */
+/* Nightwatch tokens on the shared Sheets palette, scoped to the mail route via [data-solace]. Portals inherit from html:has() unless the root is [data-solace-scoped]. */
 
 html:has([data-solace]:not([data-solace-scoped])),
 [data-solace] {
@@ -15,64 +15,63 @@ html:has([data-solace]:not([data-solace-scoped])),
   --dark-blue-400: 135, 175, 255;
   --dark-blue-700: 13, 72, 191;
 
-  --text-primary: rgb(0, 0, 0);
-  --text-secondary: rgba(0, 0, 0, 0.64);
-  --text-tertiary: rgba(0, 0, 0, 0.58);
-  --text-disabled: rgba(0, 0, 0, 0.32);
+  --text-primary: var(--foreground);
+  --text-secondary: oklch(0.4 0.01 70);
+  --text-tertiary: var(--muted-foreground);
+  --text-disabled: oklch(0.22 0.008 70 / 0.36);
   --text-always-white: rgb(255, 255, 255);
   --text-always-black: rgb(0, 0, 0);
   --text-link: var(--accent);
   --text-destructive: rgb(203, 22, 29);
-  --text-inverse: rgb(255, 255, 255);
+  --text-inverse: oklch(0.993 0.002 80);
 
-  --icon-primary: rgb(0, 0, 0);
-  --icon-secondary: rgba(0, 0, 0, 0.56);
-  --icon-tertiary: rgba(0, 0, 0, 0.44);
-  --icon-disabled: rgba(0, 0, 0, 0.32);
+  --icon-primary: var(--foreground);
+  --icon-secondary: var(--text-secondary);
+  --icon-tertiary: var(--text-tertiary);
+  --icon-disabled: var(--text-disabled);
   --icon-always-white: rgb(255, 255, 255);
   --icon-always-black: rgb(0, 0, 0);
   --icon-link: var(--accent);
   --icon-destructive: rgb(215, 40, 40);
-  --icon-inverse: rgb(255, 255, 255);
+  --icon-inverse: var(--text-inverse);
 
-  --cta-primary-default: rgb(0, 0, 0);
-  --cta-primary-hover: #292929;
-  --cta-primary-active: #3d3d3d;
-  --cta-primary-disabled: rgba(0, 0, 0, 0.12);
-  --cta-secondary-default: rgb(255, 255, 255);
-  --cta-secondary-hover: rgba(0, 0, 0, 0.06);
-  --cta-secondary-active: rgba(0, 0, 0, 0.08);
+  --cta-primary-default: oklch(0.22 0.008 70);
+  --cta-primary-hover: oklch(0.3 0.009 70);
+  --cta-primary-active: oklch(0.36 0.01 70);
+  --cta-primary-disabled: oklch(0.3 0.02 70 / 0.12);
+  --cta-secondary-default: var(--muted);
+  --cta-secondary-hover: oklch(0.885 0.01 80);
+  --cta-secondary-active: oklch(0.865 0.011 80);
   --cta-secondary-disabled: transparent;
   --cta-tertiary-default: transparent;
-  --cta-tertiary-hover: rgba(0, 0, 0, 0.08);
-  --cta-tertiary-active: rgba(0, 0, 0, 0.08);
+  --cta-tertiary-hover: oklch(0.3 0.02 70 / 0.08);
+  --cta-tertiary-active: oklch(0.3 0.02 70 / 0.1);
   --cta-tertiary-disabled: transparent;
   --cta-destructive-default: transparent;
   --cta-destructive-hover: rgba(215, 40, 40, 0.08);
   --cta-destructive-active: rgba(215, 40, 40, 0.12);
   --cta-destructive-disabled: transparent;
 
-  --border-primary: rgba(0, 0, 0, 0.12);
-  --border-secondary: rgba(0, 0, 0, 0.08);
-  --border-tertiary: rgba(0, 0, 0, 0.04);
-  --border-hover: rgba(0, 0, 0, 0.48);
-  --border-active: rgb(0, 0, 0);
+  --border-primary: oklch(0.3 0.02 70 / 0.16);
+  --border-secondary: oklch(0.3 0.02 70 / 0.1);
+  --border-tertiary: oklch(0.3 0.02 70 / 0.06);
+  --border-hover: oklch(0.3 0.02 70 / 0.5);
+  --border-active: var(--foreground);
   --border-destructive: rgba(215, 40, 40, 0.12);
 
-  --bg-main-container: #fafafa;
-  --bg-sidepanel: #f5f5f5;
-  --bg-l1-solid: #fafafa;
-  --bg-l2-solid: #ffffff;
-  --bg-l3-solid: #ffffff;
-  --bg-emphasis: #292929;
-  --bg-scrim: rgba(255, 255, 255, 0.8);
-  --bg-cell-hover: rgba(0, 0, 0, 0.06);
-  --bg-cell-active: rgba(0, 0, 0, 0.08);
-  --bg-cell-unread: #ffffff;
-  --bg-field-default: rgba(0, 0, 0, 0.06);
-  --bg-overlay-primary: rgba(0, 0, 0, 0.1);
-  --bg-overlay-secondary: rgba(0, 0, 0, 0.08);
-  --bg-overlay-tertiary: rgba(0, 0, 0, 0.04);
+  --bg-main-container: var(--background);
+  --bg-l1-solid: var(--background);
+  --bg-l2-solid: var(--card);
+  --bg-l3-solid: var(--popover);
+  --bg-emphasis: oklch(0.28 0.009 70);
+  --bg-scrim: oklch(0.957 0.006 80 / 0.8);
+  --bg-cell-hover: oklch(0.3 0.02 70 / 0.05);
+  --bg-cell-active: var(--muted);
+  --bg-cell-unread: var(--background);
+  --bg-field-default: var(--input);
+  --bg-overlay-primary: oklch(0.3 0.02 70 / 0.1);
+  --bg-overlay-secondary: oklch(0.3 0.02 70 / 0.08);
+  --bg-overlay-tertiary: oklch(0.3 0.02 70 / 0.05);
   --bg-overlay-destructive: rgba(255, 143, 143, 0.24);
 
   --accent-orange-primary: rgb(188, 53, 25);
@@ -97,89 +96,56 @@ html:has([data-solace]:not([data-solace-scoped])),
   --shadow-primary-action: var(--shadow-l1);
   --shadow-primary-action-hover: 0px 3px 6px rgba(0, 0, 0, 0.24);
 
-  --background: var(--bg-main-container);
-  --foreground: var(--text-primary);
-  --card: var(--bg-l2-solid);
-  --card-foreground: var(--text-primary);
-  --popover: var(--bg-l2-solid);
-  --popover-foreground: var(--text-primary);
-  --muted: var(--bg-overlay-tertiary);
-  --muted-foreground: var(--text-secondary);
-  --hover: var(--bg-overlay-tertiary);
-  --hover-foreground: var(--text-primary);
-  --border: var(--border-secondary);
-  --input: var(--border-secondary);
-  --sidebar: var(--bg-sidepanel);
-  --sidebar-foreground: var(--text-primary);
-  --sidebar-hover: var(--bg-overlay-tertiary);
-  --sidebar-hover-foreground: var(--text-primary);
-  --sidebar-border: var(--border-tertiary);
-  --radius: 8px;
 
-  background: var(--bg-main-container);
-  color: var(--text-primary);
+  background: var(--background);
+  color: var(--foreground);
 }
 
 .dark html:has([data-solace]:not([data-solace-scoped])),
 html.dark:has([data-solace]:not([data-solace-scoped])),
 .dark [data-solace] {
-  --text-primary: rgb(255, 255, 255);
-  --text-secondary: #b0b0b0;
+  --text-secondary: oklch(0.79 0.008 78);
   --text-tertiary: #aaaaaa;
-  --text-disabled: rgba(255, 255, 255, 0.28);
+  --text-disabled: oklch(0.955 0.006 80 / 0.3);
   --text-destructive: rgb(255, 143, 143);
-  --text-inverse: rgb(0, 0, 0);
+  --text-inverse: oklch(0.2 0.01 70);
 
-  --icon-primary: rgb(255, 255, 255);
-  --icon-secondary: var(--text-secondary);
-  --icon-tertiary: var(--text-tertiary);
-  --icon-disabled: rgba(255, 255, 255, 0.28);
   --icon-destructive: rgb(255, 143, 143);
-  --icon-inverse: rgb(0, 0, 0);
 
-  --cta-primary-default: rgb(255, 255, 255);
-  --cta-primary-hover: #e6e6e6;
-  --cta-primary-active: #d6d6d6;
-  --cta-primary-disabled: rgba(255, 255, 255, 0.12);
-  --cta-secondary-default: rgba(255, 255, 255, 0.04);
-  --cta-secondary-hover: rgba(255, 255, 255, 0.08);
-  --cta-secondary-active: rgba(255, 255, 255, 0.12);
-  --cta-tertiary-hover: rgba(255, 255, 255, 0.08);
-  --cta-tertiary-active: rgba(255, 255, 255, 0.08);
-  --cta-destructive-default: rgba(255, 255, 255, 0.04);
+  --cta-primary-default: oklch(0.93 0.01 80);
+  --cta-primary-hover: oklch(0.88 0.011 80);
+  --cta-primary-active: oklch(0.83 0.012 80);
+  --cta-primary-disabled: oklch(0.95 0.02 80 / 0.12);
+  --cta-secondary-default: var(--muted);
+  --cta-secondary-hover: oklch(0.315 0.007 70);
+  --cta-secondary-active: oklch(0.345 0.007 70);
+  --cta-tertiary-hover: oklch(0.95 0.02 80 / 0.08);
+  --cta-tertiary-active: oklch(0.95 0.02 80 / 0.1);
+  --cta-destructive-default: oklch(0.95 0.02 80 / 0.04);
   --cta-destructive-hover: rgba(255, 143, 143, 0.12);
   --cta-destructive-active: rgba(255, 143, 143, 0.12);
 
-  --border-primary: rgba(255, 255, 255, 0.12);
-  --border-secondary: rgba(255, 255, 255, 0.08);
-  --border-tertiary: rgba(255, 255, 255, 0.04);
-  --border-hover: rgba(255, 255, 255, 0.48);
-  --border-active: rgb(255, 255, 255);
+  --border-primary: oklch(0.95 0.02 80 / 0.16);
+  --border-secondary: oklch(0.95 0.02 80 / 0.1);
+  --border-tertiary: oklch(0.95 0.02 80 / 0.06);
+  --border-hover: oklch(0.95 0.02 80 / 0.5);
   --border-destructive: rgba(255, 143, 143, 0.12);
 
-  --bg-main-container: #0d0d0d;
-  --bg-sidepanel: #111111;
-  --bg-l1-solid: var(--bg-sidepanel);
-  --bg-l2-solid: #191919;
-  --bg-l3-solid: #202020;
-  --bg-emphasis: #303030;
-  --bg-scrim: rgba(0, 0, 0, 0.42);
-  --bg-cell-hover: rgba(255, 255, 255, 0.06);
-  --bg-cell-active: #333333;
-  --bg-cell-unread: var(--bg-l3-solid);
-  --bg-field-default: rgba(255, 255, 255, 0.08);
-  --bg-overlay-primary: rgba(255, 255, 255, 0.1);
-  --bg-overlay-secondary: rgba(255, 255, 255, 0.08);
-  --bg-overlay-tertiary: rgba(255, 255, 255, 0.04);
+  --bg-emphasis: oklch(0.315 0.007 70);
+  --bg-scrim: oklch(0.158 0.004 70 / 0.5);
+  --bg-cell-hover: oklch(0.95 0.02 80 / 0.05);
+  --bg-overlay-primary: oklch(0.95 0.02 80 / 0.1);
+  --bg-overlay-secondary: oklch(0.95 0.02 80 / 0.08);
+  --bg-overlay-tertiary: oklch(0.95 0.02 80 / 0.05);
   --bg-overlay-destructive: rgba(255, 143, 143, 0.24);
 
-  --accent-orange-primary: rgba(255, 142, 120, 0.88);
-  --accent-green-primary: rgba(25, 199, 127, 0.88);
-  --accent-pink-primary: rgba(239, 149, 194, 0.88);
-  --accent-yellow-primary: rgba(223, 171, 14, 0.88);
-  --accent-blue-primary: rgba(74, 183, 238, 0.88);
-  --accent-red-primary: rgba(255, 143, 143, 0.88);
-  --accent-dark-blue-primary: rgba(135, 175, 255, 0.88);
+  --accent-orange-primary: rgb(255, 142, 120);
+  --accent-green-primary: rgb(25, 199, 127);
+  --accent-pink-primary: rgb(239, 149, 194);
+  --accent-yellow-primary: rgb(223, 171, 14);
+  --accent-blue-primary: rgb(74, 183, 238);
+  --accent-red-primary: rgb(255, 143, 143);
+  --accent-dark-blue-primary: rgb(135, 175, 255);
 
   --shadow-l1: 0px 1px 3px rgba(0, 0, 0, 0.3), 0px 1px 2px rgba(0, 0, 0, 0.26);
   --shadow-l2:
@@ -189,39 +155,6 @@ html.dark:has([data-solace]:not([data-solace-scoped])),
     1px 2px 0px rgba(255, 255, 255, 0.07),
     inset 1px 1px 0px rgba(255, 255, 255, 0.07);
 
-  --background: var(--bg-main-container);
-  --foreground: var(--text-primary);
-  --card: var(--bg-l2-solid);
-  --card-foreground: var(--text-primary);
-  --popover: var(--bg-l2-solid);
-  --popover-foreground: var(--text-primary);
-  --muted: var(--bg-overlay-tertiary);
-  --muted-foreground: var(--text-tertiary);
-  --hover: var(--bg-overlay-tertiary);
-  --hover-foreground: var(--text-primary);
-  --border: var(--border-secondary);
-  --input: var(--border-secondary);
-  --sidebar: var(--bg-sidepanel);
-  --sidebar-foreground: var(--text-primary);
-  --sidebar-hover: var(--bg-overlay-tertiary);
-  --sidebar-hover-foreground: var(--text-primary);
-  --sidebar-border: var(--border-tertiary);
-}
-
-.dark [data-solace].mail-desktop {
-  --bg-sidepanel: #1b1b1b;
-}
-
-.dark .mail-panes {
-  --bg-main-container: var(--bg-l2-solid);
-  --background: var(--bg-main-container);
-  --accent-orange-primary: rgb(255, 142, 120);
-  --accent-green-primary: rgb(25, 199, 127);
-  --accent-pink-primary: rgb(239, 149, 194);
-  --accent-yellow-primary: rgb(223, 171, 14);
-  --accent-blue-primary: rgb(74, 183, 238);
-  --accent-red-primary: rgb(255, 143, 143);
-  --accent-dark-blue-primary: rgb(135, 175, 255);
 }
 
 /* Fallback Nightwatch chrome for shared shadcn menus in mail (e.g. NavUser); mail menus use solace/dropdown. */
@@ -317,55 +250,4 @@ html:has([data-solace]:not([data-solace-scoped]))
   background: transparent;
   font-size: 12px;
   color: var(--text-disabled);
-}
-
-/* sidebar rows; unlayered so they win over shadcn sidebar utilities. */
-[data-solace] [data-sidebar="menu-button"] {
-  height: 32px;
-  gap: 8px;
-  padding-left: 8px;
-  border-radius: 6px;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--text-secondary);
-  background: transparent;
-  transition:
-    background-color 120ms,
-    color 120ms;
-}
-
-[data-solace] [data-sidebar="menu-button"] > svg {
-  color: var(--icon-secondary);
-}
-
-@media (hover: hover) {
-  [data-solace] [data-sidebar="menu-button"]:hover {
-    background: var(--bg-cell-hover);
-    color: var(--text-primary);
-  }
-
-  [data-solace] [data-sidebar="menu-button"]:hover > svg {
-    color: var(--icon-primary);
-  }
-}
-
-[data-solace] [data-sidebar="menu-button"][data-active="true"] {
-  background: var(--bg-cell-active);
-  color: var(--text-primary);
-  font-weight: 400;
-}
-
-[data-solace] [data-sidebar="menu-button"][data-active="true"] > svg {
-  color: var(--icon-primary);
-}
-
-[data-solace] [data-sidebar-heading] {
-  display: flex;
-  height: 28px;
-  align-items: center;
-  gap: 4px;
-  padding: 0 4px 0 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
 }

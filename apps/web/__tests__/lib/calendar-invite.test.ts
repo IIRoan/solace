@@ -37,8 +37,8 @@ describe("mail calendar invite parsing", () => {
       method: "REQUEST",
       title: "Planning sync",
       location: "Amsterdam",
-      start: new Date("2026-05-27T10:00:00.000Z"),
-      end: new Date("2026-05-27T11:00:00.000Z"),
+      start: { wall: "2026-05-27T10:00:00", zone: "UTC" },
+      end: { wall: "2026-05-27T11:00:00", zone: "UTC" },
       icsContent,
     });
   });
@@ -76,8 +76,8 @@ describe("mail calendar invite parsing", () => {
       method: "REQUEST",
       title: "Attachment invite",
       location: "Brussels",
-      start: new Date("2026-05-27T15:00:00.000Z"),
-      end: new Date("2026-05-27T16:00:00.000Z"),
+      start: { wall: "2026-05-27T15:00:00", zone: "UTC" },
+      end: { wall: "2026-05-27T16:00:00", zone: "UTC" },
       icsContent,
     });
   });
@@ -132,8 +132,8 @@ describe("mail calendar invite parsing", () => {
       method: "REQUEST",
       title: "Meet invite",
       location: "https://meet.google.com/jvo-kwba-ijs",
-      start: new Date("2026-05-29T15:15:00.000"),
-      end: new Date("2026-05-29T16:15:00.000"),
+      start: { wall: "2026-05-29T15:15:00", zone: "Europe/Brussels" },
+      end: { wall: "2026-05-29T16:15:00", zone: "Europe/Brussels" },
       icsContent,
     });
   });

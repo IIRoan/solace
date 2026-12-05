@@ -3,10 +3,10 @@ import { pickerDateToAllDayUtcRange } from "../timezone";
 import {
   eventOverlapsCalendarDay,
   formatEventCalendarDate,
+  formatEventDayLine,
   formatEventSpanLabel,
   formatPickerDate,
   getEventPickerDateRange,
-  getPickerDateRangeDisplay,
   getTimedTimelineEventsForDay,
 } from "../event-date";
 
@@ -22,34 +22,24 @@ describe("formatPickerDate", () => {
   });
 });
 
-describe("getPickerDateRangeDisplay", () => {
-  it("returns a single label for same-day picker ranges", () => {
-    expect(getPickerDateRangeDisplay(friday, friday)).toEqual({
-      isSameDay: true,
-      label: "Friday, June 19, 2026",
-      startLabel: "Fri, Jun 19",
-      endLabel: "Fri, Jun 19",
-    });
+describe("formatEventDayLine", () => {
+  it("writes out a single day without shifting it", () => {
+    expect(formatEventDayLine(saturday, saturday, friday)).toBe("Saturday 13 June");
   });
 
-  it("returns separate labels for multi-day picker ranges", () => {
-    expect(getPickerDateRangeDisplay(friday, new Date(2026, 5, 21))).toEqual({
-      isSameDay: false,
-      label: "Friday, June 19, 2026",
-      startLabel: "Fri, Jun 19",
-      endLabel: "Sun, Jun 21, 2026",
-    });
+  it("shortens both ends of a longer event", () => {
+    expect(formatEventDayLine(friday, new Date(2026, 5, 21), friday)).toBe(
+      "Fri 19 Jun – Sun 21 Jun",
+    );
   });
 
-  it("does not shift Saturday to Friday when a UTC timezone option would have", () => {
+  it("adds the year only outside the current one", () => {
+    expect(formatEventDayLine(friday, friday, new Date(2027, 0, 1))).toBe(
+      "Friday 19 June 2026",
+    );
     expect(
-      getPickerDateRangeDisplay(saturday, saturday),
-    ).toEqual({
-      isSameDay: true,
-      label: "Saturday, June 13, 2026",
-      startLabel: "Sat, Jun 13",
-      endLabel: "Sat, Jun 13",
-    });
+      formatEventDayLine(new Date(2026, 11, 31), new Date(2027, 0, 1), friday),
+    ).toBe("Thu 31 Dec – Fri 1 Jan 2027");
   });
 });
 
@@ -306,19 +296,15 @@ describe("create-to-view round trip", () => {
     };
 
     const pickerRange = getEventPickerDateRange(stored, timezone);
-    const display = getPickerDateRangeDisplay(
+    const line = formatEventDayLine(
       pickerRange.startDate,
       pickerRange.endDate,
+      saturday,
     );
 
     expect(pickerRange.startDate).toEqual(saturday);
     expect(pickerRange.endDate).toEqual(saturday);
-    expect(display).toEqual({
-      isSameDay: true,
-      label: "Saturday, June 13, 2026",
-      startLabel: "Sat, Jun 13",
-      endLabel: "Sat, Jun 13",
-    });
+    expect(line).toBe("Saturday 13 June");
     expect(formatEventCalendarDate(stored, timezone)).toBe(
       "Saturday, June 13, 2026",
     );

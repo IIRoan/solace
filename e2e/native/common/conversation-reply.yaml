@@ -2,7 +2,7 @@ appId: ${APP_ID}
 ---
 - waitForAnimationToEnd
 - tapOn:
-    text: Reply
+    text: "Reply( to .*)?"
     enabled: true
     retryTapIfNoChange: false
 - assertVisible: Send

@@ -24,7 +24,7 @@ export function getMonthDayEvents(
   return eventsByDay.get(formatCalendarDayKey(date)) ?? [];
 }
 
-/** Dot color for an event, matching the web swatch (named palette bg, raw hex, sky fallback). */
+/** Dot color for an event: the same swatch its calendar has in lists. */
 export function resolveEventDotColor(
   eventColor: string | undefined,
   theme: ThemeTokens,

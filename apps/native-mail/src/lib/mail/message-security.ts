@@ -16,6 +16,7 @@ export {
   extractMessageBodies,
   extractPgpMimeCiphertextBlobId,
   extractTextBodyBlobId,
+  messageHasVisibleAttachments,
   resolveInlinePgpArmoredCiphertext,
 } from "@workspace/calendar-core";
 
@@ -37,13 +38,6 @@ export function classifyMessageEncryption(
 
 export function isEncryptedState(state: MessageEncryptionState): boolean {
   return state !== "plain";
-}
-
-/** True for raw PGP control parts (`encrypted.asc`, `application/pgp-encrypted`) that must not show as attachments. */
-export function messageHasVisibleAttachments(message: {
-  attachments?: { name?: string | null; type?: string | null }[];
-}): boolean {
-  return (message.attachments ?? []).some((attachment) => !isHiddenAttachment(attachment));
 }
 
 /** Attachments to show in the reader; PGP/MIME shows decrypted attachments only. */

@@ -27,7 +27,10 @@ appId: ${APP_ID}
       BODY_TEXT: Maestro primary reply
       CHECK_QUOTE: "true"
       OPEN_TIMEOUT_MS: 10000
-- assertVisible: ".*Maestro conversation.*\\[2\\].*"
+- assertVisible:
+    id: mail-thread-message-0
+- assertNotVisible:
+    id: mail-thread-message-1
 - takeScreenshot: ${SCREENSHOT_DIR}/conversation-reply-delivered-to-peer
 - runFlow:
     file: ../common/conversation-reply.yaml
@@ -43,6 +46,7 @@ appId: ${APP_ID}
       BODY_TEXT: Maestro peer final note
       CHECK_QUOTE: "true"
       OPEN_TIMEOUT_MS: 10000
-- assertVisible: ".*Maestro conversation.*\\[3\\].*"
+- assertVisible:
+    id: mail-thread-message-1
 - takeScreenshot: ${SCREENSHOT_DIR}/conversation-three-messages
 - runFlow: ../common/go-back.yaml

@@ -55,8 +55,6 @@ export function CalendarManager({
           onNavigateTo("calendar-edit");
         }}
         onGoToSubscriptions={onGoToSubscriptions}
-        onGoToCategories={() => onNavigateTo("categories")}
-        onGoToTrash={() => onNavigateTo("trash")}
       />
     );
   }

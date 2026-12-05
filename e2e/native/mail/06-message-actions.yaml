@@ -5,9 +5,12 @@ appId: ${APP_ID}
 - tapOn: Inbox
 - tapOn: ".*Maestro round trip.*"
 - extendedWaitUntil:
-    visible: Unread
+    visible:
+      text: More
+      enabled: true
     timeout: 30000
-- tapOn: Unread
+- tapOn: More
+- tapOn: Mark as unread
 - extendedWaitUntil:
     visible:
       text: Move

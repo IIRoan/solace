@@ -29,12 +29,17 @@ jest.mock("../../components/event-editor/event-editor-body", () => ({
     eventForm,
     isViewMode,
   }: {
-    eventForm: { eventTitle: string; setEventTitle: (title: string) => void };
+    eventForm: {
+      eventTitle: string;
+      eventParticipants: { email: string }[];
+      setEventTitle: (title: string) => void;
+    };
     isViewMode: boolean;
   }) => (
     <div
       data-testid="event-editor-body"
       data-title={eventForm.eventTitle}
+      data-guests={eventForm.eventParticipants.map((guest) => guest.email).join(",")}
       data-view-mode={String(isViewMode)}
     >
       <button type="button" onClick={() => eventForm.setEventTitle("Lunch")}>
@@ -45,26 +50,18 @@ jest.mock("../../components/event-editor/event-editor-body", () => ({
 }));
 
 jest.mock("../../components/event-editor/event-editor-footer", () => ({
-  EventEditorFooter: ({
-    handleEventDelete,
-    onCancelEdit,
-    onClose,
-  }: {
-    handleEventDelete: () => void;
-    onCancelEdit?: () => void;
-    onClose?: () => void;
-  }) => (
-    <div data-testid="event-editor-footer">
-      <button type="button" onClick={handleEventDelete}>
-        Delete
-      </button>
-      <button type="button" onClick={onClose}>
-        Cancel
-      </button>
-      <button type="button" onClick={onCancelEdit}>
-        Cancel edit
-      </button>
-    </div>
+  EventEditorFooter: ({ onCancel }: { onCancel: () => void }) => (
+    <button type="button" onClick={onCancel}>
+      Cancel
+    </button>
+  ),
+}));
+
+jest.mock("../../components/event-editor/event-editor-read-header", () => ({
+  EventEditorReadHeader: ({ onDelete }: { onDelete: () => void }) => (
+    <button type="button" onClick={onDelete}>
+      Delete
+    </button>
   ),
 }));
 
@@ -86,7 +83,7 @@ jest.mock("../../components/event-editor/event-confirm-dialog", () => ({
 }));
 
 jest.mock("../../components/event-editor/event-editor-header", () => ({
-  EventEditorDesktopHeader: ({ dialogTitle }: { dialogTitle: string }) => (
+  EventEditorFormHeader: ({ dialogTitle }: { dialogTitle: string }) => (
     <div data-testid="event-editor-header">{dialogTitle}</div>
   ),
 }));
@@ -121,14 +118,6 @@ jest.mock("@workspace/logger", () => ({
 
 jest.mock("@workspace/ui/components/calendar", () => ({
   EncryptionStatusBadge: () => <div data-testid="encryption-status-badge" />,
-}));
-
-jest.mock("@workspace/ui/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DialogContent: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="dialog-content">{children}</div>
-  ),
-  DialogTitle: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
 jest.mock("@workspace/ui/components/ui/drawer", () => ({
@@ -174,12 +163,6 @@ jest.mock("@workspace/ui/components/ui/drawer", () => ({
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   DrawerClose: ({ children }: { children: React.ReactNode }) => (
     <button type="button">{children}</button>
-  ),
-}));
-
-jest.mock("@workspace/ui/components/ui/visually-hidden", () => ({
-  VisuallyHidden: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
   ),
 }));
 
@@ -467,6 +450,35 @@ describe("EventEditor", () => {
     expect(findButton("Discard event")).toBeUndefined();
   });
 
+  it("opens a new event with the guest it was asked for", async () => {
+    const draft = {
+      ...existingEvent,
+      id: undefined,
+      title: "",
+      participants: [
+        { id: "", eventId: "", email: "mara@example.com", displayName: "Mara", role: "attendee", status: "pending" },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <EventEditor
+            open={true}
+            onOpenChange={jest.fn()}
+            eventToEdit={draft as any}
+            onBack={() => {}}
+            localSettings={localSettings as any}
+          />
+        </QueryClientProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const body = document.querySelector<HTMLElement>('[data-testid="event-editor-body"]');
+    expect(body?.dataset.guests).toBe("mara@example.com");
+  });
+
   it("routes a host's close request through the discard check", async () => {
     const onOpenChange = jest.fn();
     const closeHandle = React.createRef<EventEditorCloseHandle>();
@@ -531,7 +543,7 @@ describe("EventEditor", () => {
     expect(body().dataset.title).toBe("Lunch");
 
     await act(async () => {
-      findButton("Cancel edit").click();
+      findButton("Cancel").click();
     });
     expect(findButton("Discard changes")).toBeDefined();
 

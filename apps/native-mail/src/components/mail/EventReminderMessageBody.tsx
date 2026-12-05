@@ -4,36 +4,28 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type TextStyle,
 } from "react-native";
 import type { EventReminderMailView } from "@workspace/calendar-core";
-import {
-  EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX,
-  EVENT_REMINDER_MAIL_MAX_WIDTH_PX,
-  EVENT_REMINDER_MAIL_MIN_FILL_RATIO,
-} from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
 const appUrl = APP_BASE_URL?.replace(/\/+$/, "");
 
 type EventReminderMessageBodyProps = {
   reminder: EventReminderMailView;
   onOpenEvent?: () => void;
-  attachedBelowBanner?: boolean;
 };
 
 export function EventReminderMessageBody({
   reminder,
   onOpenEvent,
-  attachedBelowBanner = false,
 }: EventReminderMessageBodyProps) {
   const { theme } = useTheme();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const styles = createStyles(theme, windowWidth, windowHeight);
+  const styles = createStyles(theme);
 
   const openFooterLink = (path: string) => {
     if (!appUrl) return;
@@ -46,12 +38,7 @@ export function EventReminderMessageBody({
   const openPrivacy = () => openFooterLink("/privacy");
 
   return (
-    <View
-      style={[
-        styles.container,
-        attachedBelowBanner && styles.containerAttached,
-      ]}
-    >
+    <View style={styles.container}>
       {appUrl ? (
         <Image
           source={{ uri: `${appUrl}/favicon-192x192.png` }}
@@ -143,39 +130,10 @@ function ReminderDetail({
   );
 }
 
-function createStyles(
-  theme: ThemeTokens,
-  windowWidth: number,
-  windowHeight: number,
-) {
-  const horizontalPadding = theme.spacing["5"] * 2 + theme.spacing["4"] * 2;
-  const contentWidth = Math.min(
-    windowWidth - horizontalPadding,
-    EVENT_REMINDER_MAIL_MAX_WIDTH_PX,
-  );
-  const aspectHeight =
-    contentWidth *
-    (EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX / EVENT_REMINDER_MAIL_MAX_WIDTH_PX);
-  const minFillHeight = windowHeight * EVENT_REMINDER_MAIL_MIN_FILL_RATIO;
-
+function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     container: {
-      flexGrow: 1,
-      width: "100%",
-      maxWidth: EVENT_REMINDER_MAIL_MAX_WIDTH_PX,
-      alignSelf: "center",
-      minHeight: Math.max(aspectHeight, minFillHeight),
-      paddingHorizontal: theme.spacing["5"],
-      paddingTop: theme.spacing["8"],
-      paddingBottom: theme.spacing["6"],
-      backgroundColor: theme.colors.background,
-    },
-    containerAttached: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderTopWidth: 0,
-      borderColor: theme.colors.primaryBase + "26",
-      borderBottomLeftRadius: theme.borderRadius.lg,
-      borderBottomRightRadius: theme.borderRadius.lg,
+      padding: READER_BLOCK_PADDING,
     },
     logo: {
       width: 36,

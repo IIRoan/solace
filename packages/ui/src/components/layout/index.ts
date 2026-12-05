@@ -1,8 +1,8 @@
 // Layout components
-export { AppSidebar } from "./app-sidebar";
-export { SidebarShell } from "./sidebar-shell";
-export { SidebarIconButton } from "./sidebar-icon-button";
-export type { SidebarShellProps } from "./sidebar-shell";
+export { CalendarList } from "./calendar-list";
+export { WorkspaceHeader } from "./workspace-header";
+export type { WorkspaceApp, WorkspaceHeaderProps } from "./workspace-header";
+export { NextCard } from "./next-card";
 export { ThemeToggle } from "./theme-toggle";
 export { default as Logo } from "./logo";
 export { LogoMark } from "./logo-mark";

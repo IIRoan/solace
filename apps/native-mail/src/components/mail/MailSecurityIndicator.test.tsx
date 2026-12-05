@@ -28,6 +28,7 @@ jest.mock("react-native", () => ({
     return props.children;
   },
   StyleSheet: { create: (styles: Record<string, unknown>) => styles },
+  Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 jest.mock("@expo/vector-icons", () => ({
   Feather: ({ name }: { name: string }) => {

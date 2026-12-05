@@ -60,7 +60,8 @@ function offsetMinutes(label: string): number | undefined {
   return match[1] === "-" ? -total : total;
 }
 
-function isNamedZone(zone: string): boolean {
+/** Whether the runtime knows this as a tz database zone. */
+export function isNamedIcsZone(zone: string): boolean {
   if (/^[+-]\d/.test(zone)) return false;
   try {
     Intl.DateTimeFormat(undefined, { timeZone: zone });
@@ -77,9 +78,9 @@ export function resolveIcsEventZone(
 ): IcsEventZone {
   const zone = normalizeIcsTimezone(tzid);
   if (!zone) return { timezone: fallback, readIn: fallback };
-  if (isNamedZone(zone)) return { timezone: zone, readIn: zone };
+  if (isNamedIcsZone(zone)) return { timezone: zone, readIn: zone };
   const mapped = windowsZone(zone);
-  if (mapped && isNamedZone(mapped))
+  if (mapped && isNamedIcsZone(mapped))
     return { timezone: mapped, readIn: mapped };
   const minutes = offsetMinutes(zone);
   if (minutes === undefined) return { timezone: fallback, readIn: fallback };

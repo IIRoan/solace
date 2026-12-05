@@ -1,21 +1,9 @@
-import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from "react";
-import {
-  EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX,
-  EVENT_REMINDER_MAIL_MAX_WIDTH_PX,
-  EVENT_REMINDER_MAIL_MIN_FILL_RATIO,
-  type EventReminderMailView,
-} from "@workspace/calendar-core";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import type { EventReminderMailView } from "@workspace/calendar-core";
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@workspace/ui/lib/utils";
-
-const REMINDER_FRAME_STYLE: CSSProperties = {
-  ["--event-reminder-max-width" as string]: `${EVENT_REMINDER_MAIL_MAX_WIDTH_PX}px`,
-  ["--event-reminder-height-ratio" as string]: String(
-    EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX / EVENT_REMINDER_MAIL_MAX_WIDTH_PX,
-  ),
-  ["--event-reminder-min-fill" as string]: `${EVENT_REMINDER_MAIL_MIN_FILL_RATIO * 100}%`,
-};
+import { READER_BLOCK_PADDING_CLASS } from "./message-reader/constants";
 
 type EventReminderBodyShellProps = {
   isDark?: boolean;
@@ -33,17 +21,12 @@ function EventReminderBodyShell({
     <div
       {...props}
       className={cn(
-        "flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-secondary)]",
-        "min-h-[max(var(--event-reminder-min-fill),calc(min(100cqw,var(--event-reminder-max-width))*var(--event-reminder-height-ratio)))]",
-        // repo-rules-allow theme-tokens-only: replica of the outgoing reminder email document; mail clients ignore CSS variables.
-        isDark ? "bg-[#1a1a1a] [color-scheme:dark]" : "bg-white [color-scheme:light]",
+        READER_BLOCK_PADDING_CLASS,
+        isDark ? "[color-scheme:dark]" : "[color-scheme:light]",
         className,
       )}
-      style={REMINDER_FRAME_STYLE}
     >
-      <div className="mx-auto flex h-full w-full max-w-[555px] flex-1 flex-col px-7 pt-12 pb-10">
-        {children}
-      </div>
+      {children}
     </div>
   );
 }

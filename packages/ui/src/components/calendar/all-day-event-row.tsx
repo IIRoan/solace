@@ -3,7 +3,6 @@
 import { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
-  formatCalendarDayKey,
   formatEventSpanLabel,
   isCancelledCalendarEvent,
   type TimeFormat,
@@ -39,33 +38,18 @@ export function AllDayEventRow({
 
   return (
     <div
-      className="relative z-30 grid w-full shrink-0 items-stretch overflow-hidden border-b border-border/40 [scrollbar-gutter:stable]"
+      className="relative z-30 grid w-full shrink-0 items-stretch overflow-hidden border-b border-border/80 pb-1 pe-[var(--calendar-room,0px)] [scrollbar-gutter:stable]"
       style={{
         gridTemplateColumns: columnTemplate,
-        gridTemplateRows: `repeat(${rows}, minmax(1.375rem, auto))`,
+        gridTemplateRows: `repeat(${rows}, minmax(1.625rem, auto))`,
       }}
     >
       <div
-        className="flex h-full flex-col bg-background"
+        className="flex min-h-[26px] items-center justify-end pe-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground sm:pe-3 sm:text-[13px]"
         style={{ gridColumn: 1, gridRow: `1 / span ${rows}` }}
       >
-        <div className="flex min-h-[24px] flex-1 flex-col items-center justify-center">
-          <span className="text-[11px] leading-none text-muted-foreground">
-            All day
-          </span>
-        </div>
+        All day
       </div>
-
-      {days.map((day, index) => (
-        <div
-          key={formatCalendarDayKey(day)}
-          className="pointer-events-none bg-background shadow-sm"
-          style={{
-            gridColumn: index + 2,
-            gridRow: `1 / span ${rows}`,
-          }}
-        />
-      ))}
 
       {placements.map((placement) => {
         const { event } = placement;
@@ -77,7 +61,7 @@ export function AllDayEventRow({
         return (
           <div
             key={event.id}
-            className="relative z-10 px-px py-px"
+            className="relative z-10 py-px pr-[5px] pl-1"
             style={{
               gridColumn: `${placement.startIndex + 2} / span ${placement.span}`,
               gridRow: placement.lane + 1,
@@ -90,7 +74,7 @@ export function AllDayEventRow({
               isFirstDay={!placement.continuesBefore}
               isLastDay={!placement.continuesAfter}
               connectAcrossCells={false}
-              className="mt-0 h-[22px] min-h-[20px] sm:min-h-[20px] items-center text-[11px] sm:text-xs"
+              className="mt-0 h-6 min-h-[20px] items-center text-[11px] sm:min-h-[20px] sm:text-[12.5px]"
               timezone={timezone}
               timeFormat={timeFormat}
               onEdit={handlers.onEventEdit}

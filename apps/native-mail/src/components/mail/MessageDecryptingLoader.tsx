@@ -3,13 +3,10 @@ import { Animated, StyleSheet, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useReduceMotion } from "@workspace/native-core/lib/use-reduce-motion";
+import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
 const BODY_LINE_WIDTHS = [1, 0.94, 0.82, 0.9, 0.68, 0.76, 0.58] as const;
 const PULSE_REST_OPACITY = 0.7;
-
-type MessageDecryptingSkeletonProps = {
-  attachedBelowBanner?: boolean;
-};
 
 function useSkeletonPulse() {
   const [opacity] = useState(() => new Animated.Value(0.45));
@@ -41,9 +38,7 @@ function useSkeletonPulse() {
   return opacity;
 }
 
-export function MessageDecryptingSkeleton({
-  attachedBelowBanner = false,
-}: MessageDecryptingSkeletonProps) {
+export function MessageDecryptingSkeleton() {
   const { theme } = useTheme();
   const styles = createStyles(theme);
   const pulse = useSkeletonPulse();
@@ -51,65 +46,34 @@ export function MessageDecryptingSkeleton({
 
   return (
     <View
-      style={[
-        styles.container,
-        attachedBelowBanner && styles.containerAttached,
-      ]}
+      style={styles.body}
       accessibilityRole="progressbar"
       accessibilityLabel="Decrypting message"
     >
-      <View style={styles.body}>
-        <View style={styles.lines}>
-          {BODY_LINE_WIDTHS.map((widthRatio) => (
-            <Animated.View
-              key={widthRatio}
-              style={[
-                styles.line,
-                {
-                  width: `${widthRatio * 100}%`,
-                  backgroundColor: barColor,
-                  opacity: pulse,
-                },
-              ]}
-            />
-          ))}
-        </View>
+      <View style={styles.lines}>
+        {BODY_LINE_WIDTHS.map((widthRatio) => (
+          <Animated.View
+            key={widthRatio}
+            style={[
+              styles.line,
+              {
+                width: `${widthRatio * 100}%`,
+                backgroundColor: barColor,
+                opacity: pulse,
+              },
+            ]}
+          />
+        ))}
       </View>
     </View>
   );
 }
 
-/** @deprecated Use MessageDecryptingSkeleton */
-export function MessageDecryptingLoader(props: MessageDecryptingSkeletonProps) {
-  return <MessageDecryptingSkeleton {...props} />;
-}
-
-/** @deprecated Use MessageDecryptingSkeleton */
-export function MessageDecryptingIndicator(
-  props: MessageDecryptingSkeletonProps,
-) {
-  return <MessageDecryptingSkeleton {...props} />;
-}
-
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
-    container: {
-      minHeight: 160,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-      borderRadius: theme.borderRadius.lg,
-      overflow: "hidden",
-      backgroundColor: theme.colors.background,
-    },
-    containerAttached: {
-      borderTopWidth: 0,
-      borderTopLeftRadius: 0,
-      borderTopRightRadius: 0,
-    },
     body: {
       minHeight: 160,
-      paddingHorizontal: theme.spacing["5"],
-      paddingVertical: theme.spacing["4"],
+      padding: READER_BLOCK_PADDING,
     },
     lines: {
       gap: theme.spacing["2.5"],

@@ -56,10 +56,9 @@ import { useReduceMotion } from "../lib/use-reduce-motion";
 import { splitSheetChildren } from "./sheet/sheet-children";
 import { SheetViewport } from "./sheet/SheetViewport";
 
-const SHEET_RADIUS = 20;
 const SHEET_TOP_GAP = 16;
-const HANDLE_PILL_WIDTH = 48;
-const HANDLE_PILL_HEIGHT = 6;
+const HANDLE_PILL_WIDTH = 38;
+const HANDLE_PILL_HEIGHT = 5;
 const FOOTER_BASE_PADDING = 16;
 const OVERLAY_LIGHT = 0.5;
 const OVERLAY_DARK = 0.75;
@@ -546,7 +545,7 @@ export function BottomSheet({
     () => splitSheetChildren(children),
     [children],
   );
-  const handleDivider = header == null;
+  const headerless = header == null;
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
@@ -572,13 +571,13 @@ export function BottomSheet({
       <View
         style={[
           styles.handleArea,
-          handleDivider ? styles.handleDivider : null,
+          headerless ? styles.headerless : null,
         ]}
       >
         <View style={styles.handlePill} />
       </View>
     ),
-    [styles, handleDivider],
+    [styles, headerless],
   );
 
   if (!mounted) return null;
@@ -645,16 +644,16 @@ function createStyles(theme: ThemeTokens) {
 
     background: {
       backgroundColor: theme.colors.card,
-      borderTopLeftRadius: SHEET_RADIUS,
-      borderTopRightRadius: SHEET_RADIUS,
+      borderTopLeftRadius: theme.borderRadius.sheet,
+      borderTopRightRadius: theme.borderRadius.sheet,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
       overflow: "hidden",
     },
 
     sheetShadow: {
-      borderTopLeftRadius: SHEET_RADIUS,
-      borderTopRightRadius: SHEET_RADIUS,
+      borderTopLeftRadius: theme.borderRadius.sheet,
+      borderTopRightRadius: theme.borderRadius.sheet,
       ...(Platform.OS === "ios"
         ? {
             shadowColor: theme.colors.overlay,
@@ -672,10 +671,8 @@ function createStyles(theme: ThemeTokens) {
       paddingBottom: 4,
     } as ViewStyle,
 
-    handleDivider: {
+    headerless: {
       paddingBottom: 12,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.colors.border,
     } as ViewStyle,
 
     handlePill: {

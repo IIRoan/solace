@@ -10,7 +10,7 @@ import { useState } from "react";
 import { PRESET_COLORS } from "../command-palette/navigation-config";
 import { SubscriptionFeedUrlInfo } from "../subscription-feed-url-info";
 
-import { SubscriptionViewHeader } from "./subscription-presentation";
+import { SubscriptionView } from "./subscription-presentation";
 import type { SubscriptionViewProps } from "./subscription-shared";
 import {
   customSubscriptionSchema,
@@ -62,14 +62,35 @@ export function AddFeedView({
     );
   };
   return (
-    <>
-      <SubscriptionViewHeader
-        queryError={queryError}
-        onRetry={onRetry}
-        title="Add External Feed"
-        onBack={goBackToMain}
-      />
-      <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4">
+    <SubscriptionView
+      queryError={queryError}
+      onRetry={onRetry}
+      title="Add External Feed"
+      onBack={goBackToMain}
+      footer={
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            onClick={handleCreateSubscription}
+            disabled={loading}
+            className="h-9"
+          >
+            {createMutation.isPending ? (
+              <>
+                <Loader2 className="mr-2 size-3.5 animate-spin" />
+                Adding…
+              </>
+            ) : (
+              <>
+                <Plus className="mr-2 size-3.5" />
+                Add feed
+              </>
+            )}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4 px-2 pt-1 pb-3">
         <div className="space-y-1.5">
           <Label
             htmlFor="subscription-name"
@@ -155,28 +176,7 @@ export function AddFeedView({
             presetColors={PRESET_COLORS}
           />
         </div>
-
-        <div className="flex justify-end pt-2">
-          <Button
-            type="button"
-            onClick={handleCreateSubscription}
-            disabled={loading}
-            className="h-9"
-          >
-            {createMutation.isPending ? (
-              <>
-                <Loader2 className="mr-2 size-3.5 animate-spin" />
-                Adding…
-              </>
-            ) : (
-              <>
-                <Plus className="mr-2 size-3.5" />
-                Add feed
-              </>
-            )}
-          </Button>
-        </div>
       </div>
-    </>
+    </SubscriptionView>
   );
 }

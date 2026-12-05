@@ -1,7 +1,7 @@
-import { playAfterPaint } from "@workspace/ui/lib/motion";
+import { DRAWER_SLIDE_MS, playAfterPaint } from "@workspace/ui/lib/motion";
 
 /** The desktop list column; the reader takes the rest of the row beside it. */
-export const MAIL_LIST_NARROW_WIDTH_CLASS = "w-[clamp(300px,32cqw,420px)]";
+export const MAIL_LIST_WIDTH_CLASS = "w-[clamp(320px,24vw,362px)]";
 
 export const MAIL_READER_CONTENT_FADE_KEYFRAMES: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 
@@ -12,7 +12,7 @@ export const MAIL_READER_CONTENT_FADE_OPTIONS: KeyframeAnimationOptions = {
 };
 
 /** Opening from the empty reader slides the conversation across like a drawer, and closing slides it off at the same pace. */
-export const MAIL_READER_DRAWER_MS = 240;
+export const MAIL_READER_DRAWER_MS = DRAWER_SLIDE_MS;
 
 /** Fades nested inside the conversation while it slides in would stack on a moving layer, which stutters in Firefox, so they are skipped then. */
 function isMailReaderContentMoving(element: Element) {

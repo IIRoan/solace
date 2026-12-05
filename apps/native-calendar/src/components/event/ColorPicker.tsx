@@ -10,6 +10,10 @@ import {
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import type { EventColor } from "@workspace/calendar-core";
+import {
+  resolveCalendarSwatchColor,
+  resolveCalendarSwatchForeground,
+} from "../../lib/calendar-color-utils";
 import { CALENDAR_COLORS } from "./color-picker-utils";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -43,7 +47,7 @@ export function ColorPicker({
       <View style={styles.grid}>
         {CALENDAR_COLORS.map((color) => {
           const isSelected = selectedColor === color;
-          const bgColor = theme.colors.calendar[color].bg;
+          const bgColor = resolveCalendarSwatchColor(color, theme);
 
           return (
             <Pressable
@@ -59,7 +63,16 @@ export function ColorPicker({
               accessibilityLabel={`${color} color${isSelected ? ", selected" : ""}`}
               accessibilityState={{ selected: isSelected }}
             >
-              {isSelected ? <Text style={styles.checkmark}>✓</Text> : null}
+              {isSelected ? (
+                <Text
+                  style={[
+                    styles.checkmark,
+                    { color: resolveCalendarSwatchForeground(color, theme) },
+                  ]}
+                >
+                  ✓
+                </Text>
+              ) : null}
             </Pressable>
           );
         })}
@@ -104,8 +117,6 @@ function createStyles(theme: ThemeTokens) {
     checkmark: {
       fontSize: 16,
       fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
-      // repo-rules-allow theme-tokens-only: white reads on every palette swatch; no theme token contrasts with arbitrary swatch colors.
-      color: "#ffffff",
     },
   } satisfies Record<string, TextStyle>;
 

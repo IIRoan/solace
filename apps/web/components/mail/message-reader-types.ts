@@ -17,6 +17,8 @@ import type {
 export interface MessageReaderLoadingState {
   messageBody?: boolean;
   decrypting?: boolean;
+  /** The conversation just opened and its thread, body or previews are still on their way. */
+  conversation?: boolean;
 }
 
 export interface MessageReaderNavigationState {
@@ -62,6 +64,8 @@ export interface MessageReaderProps {
   onDeleteLabel?: (labelId: string) => void;
   timeFormat: TimeFormat;
   timezone?: string;
+  /** Searches the list for mail from this address. */
+  onSearchAddress?: (email: string) => void;
   onClose?: () => void;
   onNavigatePrev?: () => void;
   onNavigateNext?: () => void;

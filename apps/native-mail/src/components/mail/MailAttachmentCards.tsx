@@ -15,7 +15,8 @@ import {
   readerAttachmentIcon,
 } from "../../lib/mail/reader-recipients";
 import type { JmapAttachment, KeyedAttachment } from "../../lib/mail/types";
-import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { READER_BLOCK_GAP, readerBlockColor } from "./mail-reader-layout";
 
 type MailAttachmentCardsProps = {
   attachments: KeyedAttachment[];
@@ -28,9 +29,9 @@ export function MailAttachmentCards({
   downloadingBlobId,
   onOpenAttachment,
 }: MailAttachmentCardsProps) {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const skin = useMailSkin();
-  const styles = createStyles(theme, skin);
+  const styles = createStyles(theme, skin, isDark);
 
   if (attachments.length === 0) return null;
 
@@ -90,7 +91,7 @@ export function MailAttachmentCards({
   );
 }
 
-function createStyles(theme: ThemeTokens, skin: MailSkin) {
+function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
   return StyleSheet.create({
     root: {
       gap: theme.spacing["2"],
@@ -99,7 +100,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row",
       flexWrap: "wrap",
       justifyContent: "space-between",
-      rowGap: theme.spacing["2"],
+      rowGap: READER_BLOCK_GAP,
     },
     card: {
       width: "48.5%",
@@ -107,15 +108,13 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row",
       alignItems: "center",
       gap: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["3"],
+      paddingHorizontal: theme.spacing["4"],
       paddingVertical: theme.spacing["2"],
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: skin.borderPrimary,
-      backgroundColor: skin.surface,
+      borderRadius: MAIL_LAYOUT.rowRadius,
+      backgroundColor: readerBlockColor(theme, isDark),
     },
     cardPressed: {
-      backgroundColor: skin.pressed,
+      opacity: 0.7,
     },
     copy: {
       flex: 1,

@@ -54,31 +54,6 @@ export {
   SheetTitle,
   SheetTrigger,
 } from "./sheet";
-export {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInput,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuAction,
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSkeleton,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
-  SidebarProvider,
-  SidebarRail,
-  SidebarSeparator,
-  SidebarTrigger,
-  useSidebar,
-} from "./sidebar";
 export { Skeleton } from "./skeleton";
 export { GlobalLoadingScreen } from "./global-loading-screen";
 export {
@@ -88,8 +63,6 @@ export {
   MobileCalendarSkeleton,
   ListSkeleton,
   FormSkeleton,
-  MailSkeleton,
-  MailContentSkeleton,
 } from "./app-skeletons";
 export { AppLoadingState } from "./app-loading-state";
 export {

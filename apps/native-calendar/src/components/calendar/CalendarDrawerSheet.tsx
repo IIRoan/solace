@@ -10,24 +10,36 @@ import { useUserWeekStartDay } from "@workspace/native-core/hooks/use-user-week-
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { SidebarMiniCalendar } from "../SidebarMiniCalendar";
 import { SheetButton, SheetScroll } from "@workspace/native-core/components/sheet/SheetSections";
+import { CalendarDateBar } from "./CalendarDateBar";
 import { CalendarViewToggle } from "./CalendarViewToggle";
+import { resolveCalendarSwitcherDate } from "./view-switcher-utils";
 
 interface CalendarDrawerSheetProps {
   visible: boolean;
   onDismiss: () => void;
   onTodayPress: () => void;
+  onForwardPress: () => void;
+  onBackwardPress: () => void;
 }
 
-/** Calendar drawer: mini month, view picker, and a jump to today. */
+/** Calendar drawer: mini month, view picker, page stepper, and a jump to today. */
 export function CalendarDrawerSheet({
   visible,
   onDismiss,
   onTodayPress,
+  onForwardPress,
+  onBackwardPress,
 }: CalendarDrawerSheetProps) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { activeView, selectedDate, setActiveView, setCurrentDate, setSelectedDate } =
-    useCalendarView();
+  const {
+    activeView,
+    currentDate,
+    selectedDate,
+    setActiveView,
+    setCurrentDate,
+    setSelectedDate,
+  } = useCalendarView();
   const { runAfterClose, onCloseComplete } = useDeferredSheetAction(onDismiss);
   const resolvedTimezone = useUserTimezone();
   const weekStartDay = useUserWeekStartDay();
@@ -77,6 +89,19 @@ export function CalendarDrawerSheet({
           </View>
           <SheetButton label="Today" variant="secondary" onPress={handleToday} />
         </View>
+
+        <CalendarDateBar
+          activeView={activeView}
+          currentDate={resolveCalendarSwitcherDate({
+            view: activeView,
+            currentDate,
+            selectedDate,
+          })}
+          weekStartDay={weekStartDay ?? 1}
+          timezone={resolvedTimezone}
+          onForwardPress={onForwardPress}
+          onBackwardPress={onBackwardPress}
+        />
       </SheetScroll>
     </BottomSheet>
   );

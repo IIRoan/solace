@@ -1,13 +1,10 @@
 "use client";
 
-import type { Ref } from "react";
-import type { CalendarEvent } from "@workspace/ui/components/calendar";
 import type { UserSettings } from "@/lib/types/calendar";
 import { parseWorkingDays } from "@/lib/calendar-view-model";
-import type { UseCommandPaletteSearchResult } from "@/hooks/use-command-palette-search";
+import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
 import { PasskeySettings } from "../passkey-settings";
 import { SubscriptionManagement } from "../subscription-management";
-import { PaletteNewEventEditor } from "./palette-new-event-editor";
 import { CalendarManager } from "../calendar-manager";
 import { CategoryManager } from "../category-manager";
 import { AppearanceSettings } from "./appearance-settings";
@@ -20,10 +17,8 @@ import { AccountSettings } from "./account-settings";
 import { SecuritySettings } from "./security-settings";
 import { InviteSettings } from "./invite-settings";
 import type { PaletteView } from "./constants";
-import { CommandPaletteMainSearchView } from "./main-search-view";
+import { CommandPaletteSettingsList } from "./settings-list";
 import { Settings } from "lucide-react";
-import type { EventEditorMode } from "../command-palette-context";
-import type { EventEditorCloseHandle } from "../event-editor";
 import { PaletteViewHeader } from "./palette-ui";
 
 const CALENDAR_MANAGER_VIEWS = new Set<PaletteView>([
@@ -43,7 +38,6 @@ const SUBSCRIPTION_VIEWS = new Set<PaletteView>([
 
 type CommandPaletteViewContentProps = {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
   currentView: PaletteView;
   localSettings: UserSettings;
   updateSetting: <K extends keyof UserSettings>(
@@ -55,7 +49,7 @@ type CommandPaletteViewContentProps = {
     next: PaletteView,
     options?: { preservePasskeyAddMode?: boolean },
   ) => void;
-  paletteSearch: UseCommandPaletteSearchResult;
+  paletteList: UseCommandPaletteListResult;
   saving: boolean;
   handleReset: () => void;
   deletingAccount: boolean;
@@ -75,23 +69,16 @@ type CommandPaletteViewContentProps = {
   passkeyAddMode: boolean;
   setSubscriptionEditCalendarId: (calendarId: string | undefined) => void;
   activeSubscriptionEditCalendarId: string | undefined;
-  onEventSaved?: () => void;
-  eventEditorMode: EventEditorMode;
-  popoverAnchorPosition: { x: number; y: number } | null;
-  updatePreviewEvent?: (updates: Partial<CalendarEvent>) => void;
-  calendars: Array<{ id: string }> | undefined;
-  eventEditorCloseRef: Ref<EventEditorCloseHandle>;
 };
 
 export function CommandPaletteViewContent({
   open,
-  onOpenChange,
   currentView,
   localSettings,
   updateSetting,
   goBack,
   goForward,
-  paletteSearch,
+  paletteList,
   saving,
   handleReset,
   deletingAccount,
@@ -108,17 +95,11 @@ export function CommandPaletteViewContent({
   passkeyAddMode,
   setSubscriptionEditCalendarId,
   activeSubscriptionEditCalendarId,
-  onEventSaved,
-  eventEditorMode,
-  popoverAnchorPosition,
-  updatePreviewEvent,
-  calendars,
-  eventEditorCloseRef,
 }: CommandPaletteViewContentProps) {
   const workingDaysList = parseWorkingDays(localSettings.workingDays);
 
-  if (currentView === "main" || currentView === "search") {
-    return <CommandPaletteMainSearchView search={paletteSearch} />;
+  if (currentView === "main") {
+    return <CommandPaletteSettingsList list={paletteList} listRef={paletteList.listRef} inputRef={paletteList.inputRef} />;
   }
 
   if (currentView === "appearance") {
@@ -261,25 +242,6 @@ export function CommandPaletteViewContent({
         currentView={currentView}
         onNavigateTo={goForward}
         initialEditCalendarId={activeSubscriptionEditCalendarId}
-      />
-    );
-  }
-
-  if (currentView === "events") {
-    return (
-      <PaletteNewEventEditor
-        defaultCalendarId={localSettings.defaultCalendarId}
-        fallbackCalendarId={calendars?.[0]?.id}
-        open={open}
-        onOpenChange={onOpenChange}
-        onEventSaved={onEventSaved}
-        onBack={() => goBack()}
-        localSettings={localSettings}
-        editorMode={eventEditorMode}
-        anchorPosition={popoverAnchorPosition}
-        updatePreviewEvent={updatePreviewEvent}
-        showBackButton
-        closeHandleRef={eventEditorCloseRef}
       />
     );
   }

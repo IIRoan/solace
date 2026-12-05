@@ -1,35 +1,26 @@
 "use client";
 
-import { useEffect, useReducer, useState, type KeyboardEvent } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { UnifiedSearchResult } from "@workspace/calendar-core";
 import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
 import { authClient, useSession } from "@/lib/auth-client";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useSettings } from "@/hooks/use-settings";
 import { usePrivateSearchIndexControls } from "@/hooks/use-private-search-index-controls";
-import { useUnifiedSearch } from "@/hooks/use-unified-search";
-import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
+import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
+import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import type { UserSettings } from "@/lib/types/calendar";
 import {
   initialBusyState,
   paletteBusyReducer,
 } from "../command-palette/command-palette-ui-state";
 import {
-  handleMailPaletteKeyDown,
   runMailAccountDeletion,
   runMailPasswordChange,
   runMailProfileUpdate,
   runMailSettingUpdate,
-  selectMailPaletteItem,
-  selectUnifiedMailPaletteResult,
 } from "./mail-command-palette-actions";
-import {
-  buildMailBrowseItems,
-  buildMailSearchableItems,
-  filterMailPaletteItems,
-  MARK_ALL_READ_PALETTE_ITEM,
-} from "./mail-command-palette-items";
+import { buildMailPaletteSearchItems, buildMailPaletteSections } from "./mail-command-palette-items";
 import {
   createInitialMailChromeState,
   mailPaletteChromeReducer,
@@ -39,8 +30,6 @@ import {
 export type UseMailCommandPaletteControllerOptions = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCompose: () => void;
-  onMarkAllRead?: () => void;
   mailboxes: JmapMailbox[];
   onCreateMailbox?: (name: string) => Promise<void>;
   onDeleteMailbox?: (id: string) => Promise<void>;
@@ -54,14 +43,13 @@ export type UseMailCommandPaletteControllerOptions = {
   ) => Promise<void>;
   onDeleteLabel?: (id: string) => Promise<void>;
   initialView?: string;
-  onSelectMessage?: (id: string) => void;
+  /** The list stays beside the pages, so a click shows a page and a double click enters it. */
+  beside: boolean;
 };
 
 export function useMailCommandPaletteController({
   open,
   onOpenChange,
-  onCompose,
-  onMarkAllRead,
   mailboxes,
   onCreateMailbox,
   onDeleteMailbox,
@@ -72,7 +60,7 @@ export function useMailCommandPaletteController({
   onUpdateLabel,
   onDeleteLabel,
   initialView,
-  onSelectMessage,
+  beside,
 }: UseMailCommandPaletteControllerOptions) {
   const [chrome, dispatchChrome] = useReducer(
     mailPaletteChromeReducer,
@@ -109,16 +97,6 @@ export function useMailCommandPaletteController({
       cancelled = true;
     };
   }, [settings]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      dispatchChrome({
-        type: "setDebouncedSearchQuery",
-        query: chrome.query,
-      });
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [chrome.query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,68 +181,16 @@ export function useMailCommandPaletteController({
         dispatchBusy({ type: "setLocalImageOverride", value: image }),
     });
 
-  const actionItems = onMarkAllRead ? [MARK_ALL_READ_PALETTE_ITEM] : [];
-  const searchableItems = buildMailSearchableItems(
-    settings?.timezone,
-    actionItems,
-  );
-  const items = filterMailPaletteItems(searchableItems, chrome.query);
-  const mainListItems = chrome.query.trim()
-    ? items
-    : buildMailBrowseItems(settings?.timezone, actionItems);
-
-  const showUnifiedSearch =
-    currentView === "main" && chrome.debouncedSearchQuery.trim().length >= 2;
-  const { results: rawUnifiedResults, isFetching: unifiedSearchLoading } =
-    useUnifiedSearch({
-      query: chrome.debouncedSearchQuery,
-      enabled: open && showUnifiedSearch,
-      includeMail: true,
-      includeCalendar: true,
-      limit: 15,
-      timezone: settings?.timezone,
-    });
-
-  // Palette renders messages before events; keyboard indices must follow that order.
-  const unifiedResults = [
-    ...rawUnifiedResults.filter((result) => result.source === "mail"),
-    ...rawUnifiedResults.filter((result) => result.source === "calendar"),
-  ];
-
-  const handleSelect = (item: (typeof mainListItems)[number]) => {
-    selectMailPaletteItem({
-      item,
-      onOpenChange,
-      onCompose,
-      onMarkAllRead,
-      goForward,
-    });
-  };
-
-  const handleUnifiedResultSelect = (
-    result: UnifiedSearchResult<JmapEmailMessage>,
-  ) => {
-    selectUnifiedMailPaletteResult({
-      result,
-      onOpenChange,
-      onSelectMessage,
-    });
-  };
-
-  const handleKeyDown = (event: KeyboardEvent) => {
-    handleMailPaletteKeyDown({
-      event,
-      currentView,
-      showUnifiedSearch,
-      unifiedResults,
-      mainListItems,
-      selectedIndex: chrome.selectedIndex,
-      onMoveSelection: (delta, maxIndex) =>
-        dispatchChrome({ type: "moveSelection", delta, maxIndex }),
-      onSelectUnified: handleUnifiedResultSelect,
-      onSelectItem: handleSelect,
-    });
-  };
+  const sections = buildMailPaletteSections({ timezone: settings?.timezone, beside });
+  const paletteList = useCommandPaletteList({
+    items: sections.flatMap((section) => section.items),
+    searchItems: buildMailPaletteSearchItems({ timezone: settings?.timezone }),
+    open,
+    atList: currentView === "main",
+    openItem: (item) => goForward(item.id as MailPaletteView),
+    showList: () => dispatchChrome({ type: "showMain" }),
+    beside,
+  });
 
   return {
     chrome,
@@ -291,13 +217,7 @@ export function useMailCommandPaletteController({
     handleDeleteAccount,
     handleChangePassword,
     handleUpdateProfile,
-    mainListItems,
-    showUnifiedSearch,
-    unifiedResults,
-    unifiedSearchLoading,
-    handleSelect,
-    handleUnifiedResultSelect,
-    handleKeyDown,
-    setQuery: (query: string) => dispatchChrome({ type: "setQuery", query }),
+    sections,
+    paletteList,
   };
 }

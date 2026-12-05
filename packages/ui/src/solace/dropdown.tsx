@@ -141,6 +141,8 @@ export interface DropdownItemProps {
   startElement?: React.ReactNode;
   endElement?: React.ReactNode;
   active?: boolean;
+  /** One of a set where exactly one is active, announced as a radio item. */
+  radio?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   onSelect?: (event: Event) => void;
@@ -152,6 +154,7 @@ export function DropdownItem({
   startElement,
   endElement,
   active = false,
+  radio = false,
   destructive = false,
   disabled,
   onSelect,
@@ -159,6 +162,7 @@ export function DropdownItem({
   const Primitive = PRIMITIVES[React.use(MenuKindContext)];
   return (
     <Primitive.Item
+      {...(radio ? { role: "menuitemradio", "aria-checked": active } : undefined)}
       disabled={disabled}
       onSelect={onSelect}
       className={cn(ITEM_CLASS, destructive && DESTRUCTIVE_ITEM_CLASS)}

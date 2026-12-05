@@ -21,7 +21,7 @@ export function MessageReaderTrackerLine({
   const notice = getMailTrackerNotice(trackers);
 
   return (
-    <div className="flex shrink-0 border-b border-[var(--border-tertiary)] px-4 py-1.5">
+    <div className="flex">
       <DropdownPanel
         open={open}
         onOpenChange={setOpen}
@@ -31,8 +31,8 @@ export function MessageReaderTrackerLine({
           <button
             type="button"
             className={cn(
-              "-my-0.5 flex min-w-0 max-w-full cursor-pointer items-center gap-1 self-start py-0.5 text-muted-foreground transition-colors hover:text-accent",
-              isMobile ? "text-[11px]" : "text-xs",
+              "flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground",
+              isMobile ? "text-xs" : "text-[13px]",
             )}
           >
             <ShieldCheck

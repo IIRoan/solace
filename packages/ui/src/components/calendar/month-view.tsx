@@ -120,23 +120,23 @@ export function MonthView({
   return (
     <div data-slot="month-view" className="contents">
       <div
-        className={`border-border/70 grid ${showWeekNumbers ? "grid-cols-8" : "grid-cols-7"} border-y uppercase`}
+        className={`grid ${showWeekNumbers ? "grid-cols-8" : "grid-cols-7"} border-b border-border/80 pe-[var(--calendar-room,0px)]`}
       >
         {showWeekNumbers && (
-          <div className="text-muted-foreground py-2 text-center text-xs font-medium">
+          <div className="py-2.5 text-center text-xs text-muted-foreground sm:text-sm">
             W
           </div>
         )}
         {weekdays.map((day) => (
           <div
             key={day}
-            className="text-muted-foreground py-2 text-center text-xs"
+            className="py-2.5 text-center text-xs text-muted-foreground sm:text-sm"
           >
             {day}
           </div>
         ))}
       </div>
-      <div className="grid flex-1 auto-rows-fr">
+      <div className="grid flex-1 auto-rows-fr pe-[var(--calendar-room,0px)]">
         {weeks.map((week, weekIndex) => {
           const weekStart = week[0];
           if (!weekStart) return null;
@@ -146,7 +146,7 @@ export function MonthView({
               className={`grid ${showWeekNumbers ? "grid-cols-8" : "grid-cols-7"} [&:last-child>*]:border-b-0`}
             >
               {showWeekNumbers && (
-                <div className="border-border/70 border-r border-b bg-muted/10 flex items-center justify-center">
+                <div className="flex border-r border-b border-border/80 items-center justify-center">
                   <span className="text-muted-foreground text-xs font-medium tabular-nums">
                     {getWeek(weekStart)}
                   </span>

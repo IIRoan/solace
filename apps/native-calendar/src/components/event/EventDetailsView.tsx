@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
   findEventCallLink,
+  formatEventCountdown,
+  formatParticipantStatus,
   formatReminderShort,
   getEventLinkLabel,
   getEventLocationMapQuery,
@@ -12,6 +15,7 @@ import {
   splitEventDescription,
   type CalendarEvent,
   type EventTextRun,
+  type InvitationResponseStatus,
   type TimeFormat,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -20,10 +24,17 @@ import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
 import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { EncryptionStatusIcon } from "../calendar/EncryptionStatusIcon";
-import { EventEditorRow } from "./EventEditorPrimitives";
+import { useCurrentDateTime } from "../calendar/useCurrentDateTime";
+import { EventInvitationAnswer } from "./EventInvitationAnswer";
 import { FormErrorList } from "./FormErrorList";
-import { formatEventDate, formatEventTime } from "./event-detail-utils";
+import {
+  formatEventDate,
+  formatEventTime,
+} from "./event-detail-utils";
 import type { EventSheetStyles } from "./event-sheet-styles";
+import type { EventSheetViewActions } from "./event-sheet-view-actions";
+
+type FeatherName = keyof typeof Feather.glyphMap;
 
 function renderRuns(runs: EventTextRun[], linkStyle: EventSheetStyles["viewLink"]): ReactNode[] {
   const parts: ReactNode[] = [];
@@ -60,7 +71,7 @@ function EventDescriptionText({
   styles: EventSheetStyles;
 }) {
   return (
-    <Text style={[styles.viewDescription, styles.viewRowText]}>
+    <Text style={styles.rowText}>
       {splitEventDescription(description).map(({ key, runs }, index) => (
         <Text key={key}>
           {index > 0 ? "\n" : ""}
@@ -71,17 +82,326 @@ function EventDescriptionText({
   );
 }
 
-function formatParticipantStatus(status?: string) {
-  switch (status) {
-    case "accepted":
-      return "Accepted";
-    case "declined":
-      return "Declined";
-    case "tentative":
-      return "Tentative";
-    default:
-      return "Invited";
+function DetailRow({
+  icon,
+  color,
+  styles,
+  children,
+}: {
+  icon: FeatherName;
+  color?: string;
+  styles: EventSheetStyles;
+  children: ReactNode;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.detailRow}>
+      <View
+        style={styles.detailIcon}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Feather
+          name={icon}
+          size={19}
+          color={color ?? theme.colors.mutedForeground}
+        />
+      </View>
+      <View style={styles.detailBody}>{children}</View>
+    </View>
+  );
+}
+
+function ActionRow({
+  icon,
+  label,
+  disabled,
+  styles,
+  onPress,
+}: {
+  icon: FeatherName;
+  label: string;
+  disabled: boolean;
+  styles: EventSheetStyles;
+  onPress: () => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [
+        styles.actionRow,
+        (pressed || disabled) && styles.dimmed,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+    >
+      <View style={styles.detailIcon}>
+        <Feather name={icon} size={19} color={theme.colors.mutedForeground} />
+      </View>
+      <Text style={styles.rowText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function EventWhen({
+  event,
+  timezone,
+  timeFormat,
+  cancelled,
+  styles,
+}: {
+  event: CalendarEvent;
+  timezone: string;
+  timeFormat: TimeFormat;
+  cancelled: boolean;
+  styles: EventSheetStyles;
+}) {
+  const now = useCurrentDateTime();
+  const countdown =
+    event.allDay || cancelled
+      ? null
+      : formatEventCountdown(new Date(event.start), new Date(event.end), now);
+  return (
+    <>
+      <Text style={styles.whenText}>
+        {formatEventDate(event, timezone, now)}
+      </Text>
+      <View style={styles.timeRow}>
+        <Text style={styles.whenText}>
+          {formatEventTime(event, timezone, timeFormat)}
+        </Text>
+        {countdown ? <Text style={styles.countdown}>{countdown}</Text> : null}
+      </View>
+    </>
+  );
+}
+
+type EventGuest = NonNullable<CalendarEvent["participants"]>[number];
+
+function GuestRow({
+  guest,
+  styles,
+}: {
+  guest: EventGuest;
+  styles: EventSheetStyles;
+}) {
+  const organizer = guest.role === "organizer";
+  const name = guest.displayName || guest.email;
+  const detail = [
+    organizer ? "Organizer" : null,
+    name === guest.email ? null : guest.email,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const status =
+    organizer && guest.status === "pending"
+      ? null
+      : formatParticipantStatus(guest.status);
+  return (
+    <View
+      style={styles.guestRow}
+      accessible
+      accessibilityLabel={[name, detail, status].filter(Boolean).join(", ")}
+    >
+      <BlobatarAvatar
+        email={guest.email}
+        name={guest.displayName}
+        src={guest.image}
+        size={34}
+      />
+      <View style={styles.detailBody}>
+        <Text style={styles.rowText} numberOfLines={1}>
+          {name}
+        </Text>
+        {detail ? (
+          <Text style={styles.mutedText} numberOfLines={1}>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+      {status ? <Text style={styles.mutedText}>{status}</Text> : null}
+    </View>
+  );
+}
+
+function CancelledRow({ styles }: { styles: EventSheetStyles }) {
+  const { theme } = useTheme();
+  return (
+    <DetailRow
+      icon="alert-triangle"
+      color={theme.colors.destructive}
+      styles={styles}
+    >
+      <Text style={styles.cancelledTitle}>Cancelled event</Text>
+      <Text style={styles.mutedText}>
+        The organiser cancelled this event. It stays on your calendar until you
+        remove it.
+      </Text>
+    </DetailRow>
+  );
+}
+
+function CallRow({ link, styles }: { link: string; styles: EventSheetStyles }) {
+  const label = getEventLinkLabel(link);
+  return (
+    <DetailRow icon="video" styles={styles}>
+      <View style={styles.callRow}>
+        <Text style={[styles.rowText, styles.detailBody]} numberOfLines={1}>
+          {label}
+        </Text>
+        <Pressable
+          onPress={() => openExternalLink(link)}
+          style={({ pressed }) => [
+            styles.joinButton,
+            pressed && styles.pressedScale,
+          ]}
+          accessibilityRole="link"
+          accessibilityLabel={`Join video call on ${label}`}
+        >
+          <Text style={styles.joinButtonText}>Join</Text>
+        </Pressable>
+      </View>
+    </DetailRow>
+  );
+}
+
+function LocationRow({
+  location,
+  styles,
+}: {
+  location: string;
+  styles: EventSheetStyles;
+}) {
+  const mapQuery = getEventLocationMapQuery(location);
+  return (
+    <DetailRow icon="map-pin" styles={styles}>
+      <Text style={styles.rowText}>{location}</Text>
+      {mapQuery ? (
+        <Pressable
+          onPress={() =>
+            openExternalLink(
+              `https://maps.apple.com/?q=${encodeURIComponent(mapQuery)}`,
+            )
+          }
+          hitSlop={10}
+          style={({ pressed }) => [styles.mapLink, pressed && styles.dimmed]}
+          accessibilityRole="link"
+          accessibilityLabel="Open location in Maps"
+        >
+          <Text style={styles.viewLink}>Open in Maps</Text>
+        </Pressable>
+      ) : null}
+    </DetailRow>
+  );
+}
+
+function CategoryRow({
+  category,
+  styles,
+}: {
+  category: { name: string; color: string };
+  styles: EventSheetStyles;
+}) {
+  const { theme } = useTheme();
+  return (
+    <DetailRow icon="tag" styles={styles}>
+      <View style={styles.calendarName}>
+        <View
+          style={[
+            styles.calendarSquare,
+            {
+              backgroundColor: resolveCalendarSwatchColor(category.color, theme),
+            },
+          ]}
+        />
+        <Text style={styles.rowText} numberOfLines={1}>
+          {category.name}
+        </Text>
+      </View>
+    </DetailRow>
+  );
+}
+
+function GuestList({
+  event,
+  styles,
+}: {
+  event: CalendarEvent;
+  styles: EventSheetStyles;
+}) {
+  if (!event.participants || !hasOptionalEventParticipants(event.participants)) {
+    return null;
   }
+  return (
+    <View style={styles.guests}>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        {`Guests · ${event.participants.length}`}
+      </Text>
+      {event.participants.map((guest) => (
+        <GuestRow key={guest.id} guest={guest} styles={styles} />
+      ))}
+    </View>
+  );
+}
+
+function DetailRows({
+  event,
+  recurrenceLabel,
+  reminders,
+  category,
+  styles,
+}: {
+  event: CalendarEvent;
+  recurrenceLabel: string | null;
+  reminders: number[];
+  category: { name: string; color: string } | null;
+  styles: EventSheetStyles;
+}) {
+  const cancelled = isCancelledCalendarEvent(event);
+  const callLink = cancelled ? null : findEventCallLink(event);
+  return (
+    <View style={styles.viewRows}>
+      {cancelled ? <CancelledRow styles={styles} /> : null}
+
+      {callLink ? <CallRow link={callLink} styles={styles} /> : null}
+
+      {event.location ? (
+        <LocationRow location={event.location} styles={styles} />
+      ) : null}
+
+      {recurrenceLabel ? (
+        <DetailRow icon="repeat" styles={styles}>
+          <Text style={styles.rowText}>{recurrenceLabel}</Text>
+        </DetailRow>
+      ) : null}
+
+      {reminders.length > 0 ? (
+        <DetailRow icon="bell" styles={styles}>
+          <Text style={styles.rowText}>
+            {reminders
+              .map((minutes) => `${formatReminderShort(minutes)} before`)
+              .join(", ")}
+          </Text>
+        </DetailRow>
+      ) : null}
+
+      {category ? (
+        <CategoryRow category={category} styles={styles} />
+      ) : null}
+
+      {event.description ? (
+        <DetailRow icon="align-left" styles={styles}>
+          <EventDescriptionText
+            description={event.description}
+            styles={styles}
+          />
+        </DetailRow>
+      ) : null}
+    </View>
+  );
 }
 
 export function EventDetailsView({
@@ -90,52 +410,47 @@ export function EventDetailsView({
   resolvedTimezone,
   timeFormat,
   recurrenceLabel,
-  calendarInfo,
-  calendarSwatch,
   categoryInfo,
   eventReminders,
   serverErrors,
+  viewActions,
+  isPending,
+  exporting,
+  onRespond,
+  onDuplicate,
+  onExport,
 }: {
   event: CalendarEvent;
   styles: EventSheetStyles;
   resolvedTimezone: string;
   timeFormat: TimeFormat;
   recurrenceLabel: string | null;
-  calendarInfo: { name: string } | null;
-  calendarSwatch: string;
   categoryInfo: { name: string; color: string } | null;
   eventReminders: number[];
   serverErrors: string[];
+  viewActions: EventSheetViewActions;
+  isPending: boolean;
+  exporting: boolean;
+  onRespond: (status: InvitationResponseStatus) => void;
+  /** Null hides the action. */
+  onDuplicate: (() => void) | null;
+  /** Null hides the action. */
+  onExport: (() => void) | null;
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const cancelled = isCancelledCalendarEvent(event);
-  const callLink = cancelled ? null : findEventCallLink(event);
-  const mapQuery = getEventLocationMapQuery(event.location);
   return (
     <BottomSheetScrollView
       style={styles.viewScroll}
-      contentContainerStyle={styles.viewBody}
+      contentContainerStyle={[
+        styles.viewBody,
+        { paddingBottom: insets.bottom + theme.spacing["6"] },
+      ]}
       showsVerticalScrollIndicator={false}
       bounces={false}
       overScrollMode="never"
     >
-      {cancelled ? (
-        <View style={styles.cancelledBanner}>
-          <Feather
-            name="alert-triangle"
-            size={16}
-            color={theme.colors.destructive}
-          />
-          <View style={styles.viewRowContent}>
-            <Text style={styles.cancelledTitle}>Cancelled event</Text>
-            <Text style={styles.viewSubtext}>
-              The organiser cancelled this event. It stays on your calendar
-              until you remove it.
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
       <View style={styles.viewTitleRow}>
         <Text
           testID="event-details-title"
@@ -143,6 +458,7 @@ export function EventDetailsView({
             styles.viewEventTitle,
             cancelled && styles.viewEventTitleCancelled,
           ]}
+          accessibilityRole="header"
         >
           {event.title || "Untitled event"}
         </Text>
@@ -152,171 +468,59 @@ export function EventDetailsView({
           size={16}
         />
       </View>
+      <EventWhen
+        event={event}
+        timezone={resolvedTimezone}
+        timeFormat={timeFormat}
+        cancelled={cancelled}
+        styles={styles}
+      />
       {event.isSynced ? (
-        <Text style={styles.viewSyncedHint}>
+        <Text style={styles.viewHint}>
           Synced from an external calendar (view only)
         </Text>
       ) : null}
       {event.contentUnavailable ? (
-        <Text style={styles.viewSyncedHint}>{EVENT_CONTENT_UNAVAILABLE_MESSAGE}</Text>
+        <Text style={styles.viewHint}>{EVENT_CONTENT_UNAVAILABLE_MESSAGE}</Text>
       ) : null}
 
-      <View style={styles.viewRows}>
-        <EventEditorRow icon="clock" label="Date and time">
-          <View style={styles.viewRowText}>
-            <Text style={styles.viewText}>
-              {formatEventDate(event, resolvedTimezone)}
-            </Text>
-            <Text style={styles.viewSubtext}>
-              {formatEventTime(event, resolvedTimezone, timeFormat)}
-              {recurrenceLabel ? ` · ${recurrenceLabel}` : ""}
-            </Text>
-          </View>
-        </EventEditorRow>
+      {viewActions.showInvitationActions ? (
+        <EventInvitationAnswer
+          styles={styles}
+          status={viewActions.invitationStatus}
+          disabled={isPending}
+          onRespond={onRespond}
+        />
+      ) : null}
 
-        {callLink ? (
-          <EventEditorRow icon="video" label="Video call">
-            <View style={styles.viewInlineRow}>
-              <Pressable
-                onPress={() => openExternalLink(callLink)}
-                hitSlop={4}
-                style={({ pressed }) => [
-                  styles.joinButton,
-                  pressed && styles.rsvpButtonPressed,
-                ]}
-                accessibilityRole="link"
-                accessibilityLabel={`Join video call on ${getEventLinkLabel(callLink)}`}
-              >
-                <Feather
-                  name="video"
-                  size={16}
-                  color={theme.colors.primaryForeground}
-                />
-                <Text style={styles.joinButtonText}>Join</Text>
-              </Pressable>
-              <Text style={[styles.viewMutedText, styles.viewRowContent]} numberOfLines={1}>
-                {getEventLinkLabel(callLink)}
-              </Text>
-            </View>
-          </EventEditorRow>
+      <DetailRows
+        event={event}
+        recurrenceLabel={recurrenceLabel}
+        reminders={eventReminders}
+        category={categoryInfo}
+        styles={styles}
+      />
+
+      <GuestList event={event} styles={styles} />
+
+      <View style={styles.actionRows}>
+        {onDuplicate ? (
+          <ActionRow
+            icon="copy"
+            label="Duplicate event"
+            disabled={isPending}
+            styles={styles}
+            onPress={onDuplicate}
+          />
         ) : null}
-
-        {calendarInfo ? (
-          <EventEditorRow icon="calendar" label="Calendar">
-            <View style={styles.viewInlineRow}>
-              <View
-                style={[
-                  styles.calendarDot,
-                  { backgroundColor: calendarSwatch },
-                ]}
-              />
-              <Text style={styles.viewText} numberOfLines={1}>
-                {calendarInfo.name}
-              </Text>
-            </View>
-          </EventEditorRow>
-        ) : null}
-
-        {categoryInfo ? (
-          <EventEditorRow icon="tag" label="Category">
-            <View style={styles.viewInlineRow}>
-              <View
-                style={[
-                  styles.calendarDot,
-                  {
-                    backgroundColor: resolveCalendarSwatchColor(
-                      categoryInfo.color,
-                      theme,
-                    ),
-                  },
-                ]}
-              />
-              <Text style={styles.viewText} numberOfLines={1}>
-                {categoryInfo.name}
-              </Text>
-            </View>
-          </EventEditorRow>
-        ) : null}
-
-        {hasOptionalEventParticipants(event.participants) ? (
-          <EventEditorRow icon="users" label="Participants">
-            <View style={styles.viewInlineRow}>
-              <Text style={styles.viewMutedText}>
-                {event.participants?.length ?? 0}{" "}
-                {event.participants?.length === 1
-                  ? "participant"
-                  : "participants"}
-              </Text>
-            </View>
-            <View style={styles.participantList}>
-              {(event.participants ?? []).map((participant) => (
-                <View key={participant.id} style={styles.participantRow}>
-                  <BlobatarAvatar
-                    email={participant.email}
-                    name={participant.displayName}
-                    src={participant.image}
-                    size={28}
-                  />
-                  <View style={styles.participantMeta}>
-                    <Text style={styles.viewText} numberOfLines={1}>
-                      {participant.displayName || participant.email}
-                    </Text>
-                    <Text style={styles.viewSubtext} numberOfLines={1}>
-                      {participant.role === "organizer"
-                        ? "Organizer"
-                        : formatParticipantStatus(participant.status)}
-                      {participant.displayName ? ` · ${participant.email}` : ""}
-                    </Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          </EventEditorRow>
-        ) : null}
-
-        {event.location ? (
-          <EventEditorRow icon="map-pin" label="Location">
-            <View style={styles.viewRowText}>
-              <Text style={styles.viewText}>{event.location}</Text>
-              {mapQuery ? (
-                <Pressable
-                  onPress={() =>
-                    openExternalLink(
-                      `https://maps.apple.com/?q=${encodeURIComponent(mapQuery)}`,
-                    )
-                  }
-                  hitSlop={10}
-                  style={({ pressed }) => [
-                    styles.mapLink,
-                    pressed && styles.rsvpButtonPressed,
-                  ]}
-                  accessibilityRole="link"
-                  accessibilityLabel="Open location in Maps"
-                >
-                  <Text style={styles.viewLink}>Open in Maps</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </EventEditorRow>
-        ) : null}
-
-        {eventReminders.length > 0 ? (
-          <EventEditorRow icon="bell" label="Reminders">
-            <Text style={[styles.viewText, styles.viewRowText]}>
-              {eventReminders
-                .map((minutes) => `${formatReminderShort(minutes)} before`)
-                .join(", ")}
-            </Text>
-          </EventEditorRow>
-        ) : null}
-
-        {event.description ? (
-          <EventEditorRow icon="align-left" label="Description">
-            <EventDescriptionText
-              description={event.description}
-              styles={styles}
-            />
-          </EventEditorRow>
+        {onExport ? (
+          <ActionRow
+            icon="share"
+            label="Export .ics"
+            disabled={exporting}
+            styles={styles}
+            onPress={onExport}
+          />
         ) : null}
       </View>
 

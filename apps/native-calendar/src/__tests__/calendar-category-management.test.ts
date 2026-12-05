@@ -343,9 +343,11 @@ describe("Subscription helpers", () => {
 });
 
 describe("Calendar color helpers", () => {
-  it("resolves named colors through the native theme palette", () => {
-    expect(resolveCalendarSwatchColor("emerald", nativeLightTheme)).toBe(
-      nativeLightTheme.colors.calendar.emerald.bg,
+  it("gives every named color its own swatch", () => {
+    const emerald = resolveCalendarSwatchColor("emerald", nativeLightTheme);
+    expect(emerald).toMatch(/^#[0-9a-f]{6}$/);
+    expect(emerald).not.toBe(
+      resolveCalendarSwatchColor("blue", nativeLightTheme),
     );
   });
 
@@ -356,11 +358,10 @@ describe("Calendar color helpers", () => {
   });
 
   it("falls back to blue for empty or invalid values", () => {
-    expect(resolveCalendarSwatchColor("", nativeLightTheme)).toBe(
-      nativeLightTheme.colors.calendar.blue.bg,
-    );
+    const blue = resolveCalendarSwatchColor("blue", nativeLightTheme);
+    expect(resolveCalendarSwatchColor("", nativeLightTheme)).toBe(blue);
     expect(resolveCalendarSwatchColor("bad-color", nativeLightTheme)).toBe(
-      nativeLightTheme.colors.calendar.blue.bg,
+      blue,
     );
   });
 });

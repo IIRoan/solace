@@ -2,6 +2,7 @@ import {
   formatEventDate,
   formatEventTime,
   formatRecurrenceLabel,
+  resolveEventSheetDetails,
 } from "./event-detail-utils";
 import type { CalendarEvent } from "@workspace/calendar-core";
 
@@ -21,13 +22,15 @@ function makeEvent(overrides: Record<string, unknown> = {}): CalendarEvent {
 }
 
 describe("formatEventDate", () => {
+  const now = new Date("2026-12-03T13:20:00.000Z");
+
   it("formats a regular event date", () => {
     const event = makeEvent({
       start: "2025-01-15T09:00:00.000Z",
       end: "2025-01-15T10:00:00.000Z",
       timezone: "UTC",
     });
-    expect(formatEventDate(event, "UTC")).toBe("Wednesday, January 15, 2025");
+    expect(formatEventDate(event, "UTC", now)).toBe("Wednesday 15 January 2025");
   });
 
   it("formats an all-day event date from inclusive calendar days", () => {
@@ -37,8 +40,8 @@ describe("formatEventDate", () => {
       end: "2026-06-13T21:59:59.000Z",
       timezone: "Europe/Amsterdam",
     });
-    expect(formatEventDate(event, "Europe/Amsterdam")).toBe(
-      "Saturday, June 13, 2026",
+    expect(formatEventDate(event, "Europe/Amsterdam", now)).toBe(
+      "Saturday 13 June",
     );
   });
 
@@ -49,8 +52,8 @@ describe("formatEventDate", () => {
       end: "2026-06-14T00:00:00.000Z",
       timezone: "Europe/Amsterdam",
     });
-    expect(formatEventDate(event, "Europe/Amsterdam")).toBe(
-      "Saturday, June 13, 2026",
+    expect(formatEventDate(event, "Europe/Amsterdam", now)).toBe(
+      "Saturday 13 June",
     );
   });
 
@@ -60,7 +63,7 @@ describe("formatEventDate", () => {
       end: "2025-12-31T19:00:00.000Z",
       timezone: "UTC",
     });
-    expect(formatEventDate(event, "UTC")).toBe("Wednesday, December 31, 2025");
+    expect(formatEventDate(event, "UTC", now)).toBe("Wednesday 31 December 2025");
   });
 });
 
@@ -149,5 +152,44 @@ describe("formatRecurrenceLabel", () => {
   it("returns null when there is no recurrence", () => {
     expect(formatRecurrenceLabel(null)).toBeNull();
     expect(formatRecurrenceLabel("")).toBeNull();
+  });
+});
+
+describe("resolveEventSheetDetails", () => {
+  const calendars = [{ id: "cal-1" }, { id: "cal-2" }];
+  const categories = [{ id: "category-1" }];
+
+  it("resolves the event's calendar, category and repeat label", () => {
+    expect(
+      resolveEventSheetDetails(
+        makeEvent({ categoryId: "category-1", recurrence: "FREQ=DAILY" }),
+        calendars,
+        categories,
+      ),
+    ).toEqual({
+      calendar: { id: "cal-1" },
+      category: { id: "category-1" },
+      recurrenceLabel: "Daily",
+    });
+  });
+
+  it("labels an occurrence that carries no rule of its own", () => {
+    expect(
+      resolveEventSheetDetails(
+        makeEvent({ isRecurringInstance: true }),
+        calendars,
+        categories,
+      ).recurrenceLabel,
+    ).toBe("Repeats");
+  });
+
+  it("has nothing to show before the event or its calendars load", () => {
+    const empty = { calendar: null, category: null, recurrenceLabel: null };
+    expect(resolveEventSheetDetails(undefined, calendars, categories)).toEqual(
+      empty,
+    );
+    expect(
+      resolveEventSheetDetails(makeEvent(), undefined, undefined),
+    ).toEqual(empty);
   });
 });

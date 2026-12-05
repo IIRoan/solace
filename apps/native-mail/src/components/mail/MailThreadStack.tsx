@@ -24,6 +24,7 @@ import {
 import { formatAddress, formatMessageDate } from "../../lib/mail/mail-helpers";
 import { listPreviewSnippet } from "../../lib/mail/mail-preview";
 import type { JmapEmailMessage } from "../../lib/mail/types";
+import { READER_BLOCK_GAP, READER_BLOCK_PADDING, readerBlockColor } from "./mail-reader-layout";
 
 const ROW_AVATAR_SIZE = 28;
 
@@ -52,15 +53,15 @@ export function MailThreadStack({
   onSelectMessage,
   children,
 }: MailThreadStackProps) {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const skin = useMailSkin();
-  const styles = createStyles(theme, skin);
+  const styles = createStyles(theme, skin, isDark);
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
   const entries = planMailThreadStack(messages, activeMessageId, showAll);
 
   return (
-    <View>
+    <View style={styles.stack}>
       {loading ? (
         <ActivityIndicator
           size="small"
@@ -69,7 +70,6 @@ export function MailThreadStack({
         />
       ) : null}
       {entries.map((entry, index) => {
-        const separated = index > 0 && styles.separated;
         if (entry.kind === "folded") {
           return (
             <Pressable
@@ -77,7 +77,6 @@ export function MailThreadStack({
               onPress={onShowAll}
               style={({ pressed }) => [
                 styles.row,
-                separated,
                 pressed && styles.rowPressed,
               ]}
               accessibilityRole="button"
@@ -103,7 +102,6 @@ export function MailThreadStack({
               testID="mail-expanded-message"
               style={[
                 styles.expanded,
-                separated,
                 index > 0 && styles.expandedAfterRow,
                 index < entries.length - 1 && styles.expandedBeforeRow,
               ]}
@@ -121,7 +119,6 @@ export function MailThreadStack({
             preview={previews?.[entry.message.id]}
             timeFormat={timeFormat}
             timezone={timezone}
-            separated={index > 0}
             styles={styles}
             onSelect={onSelectMessage}
           />
@@ -138,7 +135,6 @@ function CollapsedMessageRow({
   preview,
   timeFormat,
   timezone,
-  separated,
   styles,
   onSelect,
 }: {
@@ -148,7 +144,6 @@ function CollapsedMessageRow({
   preview?: string;
   timeFormat: TimeFormat;
   timezone?: string;
-  separated: boolean;
   styles: ThreadStackStyles;
   onSelect: (messageId: string) => void;
 }) {
@@ -166,11 +161,7 @@ function CollapsedMessageRow({
     <Pressable
       testID={testID}
       onPress={() => onSelect(message.id)}
-      style={({ pressed }) => [
-        styles.row,
-        separated && styles.separated,
-        pressed && styles.rowPressed,
-      ]}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
       accessibilityRole="button"
       accessibilityLabel={`Open message from ${sender}${isUnread ? ", unread" : ""}`}
     >
@@ -180,57 +171,45 @@ function CollapsedMessageRow({
         size={ROW_AVATAR_SIZE}
         borderRadius={theme.borderRadius.md}
       />
-      <View style={styles.rowContent}>
-        <View style={styles.rowTop}>
-          {isUnread ? <View style={styles.unreadDot} /> : null}
-          <Text
-            style={[styles.sender, isUnread && styles.senderUnread]}
-            numberOfLines={1}
-          >
-            {sender}
-          </Text>
-          <Text style={styles.date}>
-            {formatMessageDate(message.receivedAt, { timeFormat, timezone })}
-          </Text>
-        </View>
-        <Text style={styles.snippet} numberOfLines={1}>
-          {snippet}
-        </Text>
-      </View>
+      {isUnread ? <View style={styles.unreadDot} /> : null}
+      <Text
+        style={[styles.sender, isUnread && styles.senderUnread]}
+        numberOfLines={1}
+      >
+        {sender}
+      </Text>
+      <Text style={styles.snippet} numberOfLines={1}>
+        {snippet}
+      </Text>
+      <Text style={styles.date}>
+        {formatMessageDate(message.receivedAt, { timeFormat, timezone })}
+      </Text>
     </Pressable>
   );
 }
 
 type ThreadStackStyles = ReturnType<typeof createStyles>;
 
-function createStyles(theme: ThemeTokens, skin: MailSkin) {
+function createStyles(theme: ThemeTokens, skin: MailSkin, isDark: boolean) {
   const view = {
     loading: {
       paddingVertical: theme.spacing["2"],
     },
-    separated: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: mailColors(theme).border,
+    stack: {
+      gap: READER_BLOCK_GAP,
     },
     row: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: theme.spacing["3"],
-      minHeight: MAIL_LAYOUT.hitSize + theme.spacing["3"],
+      gap: 10,
+      minHeight: 46,
+      paddingHorizontal: READER_BLOCK_PADDING,
       paddingVertical: theme.spacing["2"],
+      borderRadius: MAIL_LAYOUT.rowRadius,
+      backgroundColor: readerBlockColor(theme, isDark),
     },
     rowPressed: {
-      backgroundColor: skin.pressed,
-    },
-    rowContent: {
-      flex: 1,
-      minWidth: 0,
-      gap: 2,
-    },
-    rowTop: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: theme.spacing["2"],
+      backgroundColor: mailColors(theme).selectedRow,
     },
     unreadDot: {
       width: MAIL_LAYOUT.unreadDotSize,
@@ -248,37 +227,41 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       borderColor: skin.borderPrimary,
     },
     expanded: {
-      gap: theme.spacing["4"],
+      gap: READER_BLOCK_GAP,
     },
     expandedAfterRow: {
-      paddingTop: theme.spacing["4"],
+      paddingTop: theme.spacing["3"],
     },
     expandedBeforeRow: {
-      paddingBottom: theme.spacing["4"],
+      paddingBottom: theme.spacing["3"],
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
     sender: {
-      flex: 1,
+      flexShrink: 1,
+      maxWidth: "40%" as const,
       fontSize: 15,
       lineHeight: 20,
-      fontWeight: "500" as TextStyle["fontWeight"],
+      fontWeight: "600" as TextStyle["fontWeight"],
       color: theme.colors.foreground,
     },
     senderUnread: {
-      fontWeight: "600" as TextStyle["fontWeight"],
+      fontWeight: "700" as TextStyle["fontWeight"],
     },
     date: {
       ...skin.meta,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
     snippet: {
-      ...skin.meta,
+      flex: 1,
+      fontSize: 15,
+      lineHeight: 20,
       color: skin.textSecondary,
     },
     foldLabel: {
-      ...skin.meta,
+      fontSize: 15,
+      lineHeight: 20,
       color: skin.textSecondary,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },

@@ -71,7 +71,11 @@ export function useMailMessageContent(messageId: string) {
   const isDecryptSuccess = isFreshDecryptSuccess || hasCompleteCachedBody;
 
   const selectedDecryptedPreview = decryptResult
-    ? { text: decryptResult.plaintext, html: decryptResult.html }
+    ? {
+        text: decryptResult.plaintext,
+        html: decryptResult.html,
+        rawMimeFallback: decryptResult.rawMimeFallback,
+      }
     : null;
 
   const {

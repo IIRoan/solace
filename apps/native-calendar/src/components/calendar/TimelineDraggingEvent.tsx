@@ -6,12 +6,11 @@ import {
   type SelectedEventType,
 } from "@howljs/calendar-kit";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { TIMELINE_EVENT_RADIUS } from "./calendar-kit-theme";
 import { TimelineEventContent } from "./TimelineEventContent";
 import {
   TIMELINE_MIN_EVENT_HEIGHT_PX,
-  resolveTimelineEventDensity,
   timelineDisplayMinutes,
-  timelineEventTitleLines,
 } from "./timeline-event-content";
 
 function durationMinutesFromKitEvent(
@@ -28,12 +27,15 @@ function durationMinutesFromKitEvent(
   return Number.isFinite(minutes) && minutes > 0 ? minutes : 60;
 }
 
-export function TimelineDraggingEvent(props: DraggingEventProps) {
+export function TimelineDraggingEvent({
+  narrow,
+  ...props
+}: DraggingEventProps & { narrow: boolean }) {
   const { theme } = useTheme();
   const liftedStyle = useMemo<ViewStyle>(
     () => ({
       borderWidth: 0,
-      borderRadius: theme.borderRadius.sm,
+      borderRadius: TIMELINE_EVENT_RADIUS,
       overflow: "visible",
       // Kit sizes the drag preview from the real duration; match the resting block.
       minHeight: TIMELINE_MIN_EVENT_HEIGHT_PX,
@@ -50,7 +52,7 @@ export function TimelineDraggingEvent(props: DraggingEventProps) {
         default: {},
       }),
     }),
-    [theme.borderRadius.sm, theme.colors.overlay],
+    [theme.colors.overlay],
   );
 
   return (
@@ -59,28 +61,18 @@ export function TimelineDraggingEvent(props: DraggingEventProps) {
       containerStyle={liftedStyle}
       TopEdgeComponent={<View />}
       BottomEdgeComponent={<View />}
-      renderEvent={(event) => {
-        const durationMinutes = timelineDisplayMinutes(
-          durationMinutesFromKitEvent(event),
-        );
-        const density = resolveTimelineEventDensity({
-          durationMinutes,
-          allDay: false,
-        });
-
-        return (
-          <View style={styles.chip}>
-            <TimelineEventContent
-              title={event?.title ?? ""}
-              titleColor={
-                event?.titleColor ?? theme.colors.primaryForeground
-              }
-              density={density}
-              titleLines={timelineEventTitleLines(density, durationMinutes)}
-            />
-          </View>
-        );
-      }}
+      renderEvent={(event) => (
+        <View style={styles.chip}>
+          <TimelineEventContent
+            title={event?.title ?? ""}
+            titleColor={event?.titleColor ?? theme.colors.primaryForeground}
+            durationMinutes={timelineDisplayMinutes(
+              durationMinutesFromKitEvent(event),
+            )}
+            narrow={narrow}
+          />
+        </View>
+      )}
     />
   );
 }
@@ -89,6 +81,6 @@ const styles = StyleSheet.create({
   chip: {
     flex: 1,
     overflow: "hidden",
-    borderRadius: 4,
+    borderRadius: TIMELINE_EVENT_RADIUS,
   } satisfies ViewStyle,
 });

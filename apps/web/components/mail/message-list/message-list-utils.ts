@@ -6,9 +6,12 @@ import {
 } from "@/lib/mail/mail-preview";
 import { formatAddress } from "../mail-helpers";
 
-/** One height for every row: the preview and labels share the subject's line. */
-export const ROW_HEIGHT = 76;
-export const DAY_HEADER_HEIGHT = 30;
+/** One height for every row of a list: sender and date over subject, labels and files. */
+export const ROW_HEIGHT = 64;
+export const MOBILE_ROW_HEIGHT = 72;
+/** Canvas between two rounded rows, so a hovered row never touches the open one. */
+export const ROW_GAP = 4;
+export const DAY_HEADER_HEIGHT = 44;
 export const SCROLL_LOAD_THRESHOLD = 62;
 
 export type MessageListThreadRow = {

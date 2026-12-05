@@ -14,6 +14,9 @@ export const MOTION_EASING = {
   gentle: "cubic-bezier(0.37, 0, 0.63, 1)",
 } as const;
 
+/** How long a sheet takes to slide in beside the page, and off it again. */
+export const DRAWER_SLIDE_MS = 240;
+
 /** Set while a CSS entrance waits for its first paint; globals.css pauses the animation on its first keyframe. */
 export const MOTION_PENDING_ATTRIBUTE = "data-motion-pending";
 
@@ -128,14 +131,42 @@ export function moveFrom(
 export function moveTo(
   element: HTMLElement,
   offset: MotionOffset,
-  options: { duration: number; easing?: string },
+  options: { duration: number; easing?: string; from?: MotionOffset },
 ): Animation | null {
   if (!canAnimate(element)) return null;
-  return element.animate([{ transform: "none" }, { transform: offsetTransform(offset) }], {
+  const from = options.from ? offsetTransform(options.from) : "none";
+  return element.animate([{ transform: from }, { transform: offsetTransform(offset) }], {
     duration: motionDuration(options.duration),
     easing: options.easing ?? MOTION_EASING.exit,
     fill: "forwards",
   });
+}
+
+/** FLIP for a layout change under `root`: runs `change`, then glides each outermost element whose left edge moved from where it was on screen. */
+export function moveLayout(
+  root: HTMLElement,
+  change: () => void,
+  options: { duration: number; easing?: string },
+): Animation[] {
+  // Read before `change`, so elements still gliding from an earlier change start from where they are.
+  const before = new Map(Array.from(root.querySelectorAll("*"), (element) => [element, element.getBoundingClientRect()]));
+  change();
+  const animations: Animation[] = [];
+  const visit = (parent: Element) => {
+    for (const element of parent.children) {
+      const from = before.get(element);
+      if (!from) continue;
+      const shift = from.left - element.getBoundingClientRect().left;
+      if (Math.abs(shift) < 0.5 || !(element instanceof HTMLElement)) {
+        visit(element);
+        continue;
+      }
+      const animation = moveFrom(element, { x: shift }, options);
+      if (animation) animations.push(animation);
+    }
+  };
+  visit(root);
+  return animations;
 }
 
 export interface RevealStep {

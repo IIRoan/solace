@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StyleSheet, View, type ViewStyle } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   buildPaddedCalendarMonthRanges,
@@ -9,6 +10,8 @@ import {
   resolveTimezone,
   wallClockToUtc,
 } from "@workspace/calendar-core";
+import type { ThemeTokens } from "@workspace/design-tokens";
+import { useCommandPalette } from "@workspace/native-core/providers/CommandPaletteProvider";
 import { useSheet } from "../../src/providers/SheetProvider";
 import { isTimelineCalendarView } from "../../src/lib/calendar-views";
 import { useCalendarView } from "../../src/providers/CalendarViewProvider";
@@ -42,7 +45,9 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 export default function CalendarScreen() {
   const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { openEventSheet } = useSheet();
+  const { open: openSearch } = useCommandPalette();
   const queryClient = useQueryClient();
   const {
     activeView,
@@ -228,83 +233,97 @@ export default function CalendarScreen() {
         header={
           <CalendarTopToolbar
             currentDate={switcherDate}
+            timezone={resolvedTimezone}
             onOpenDrawer={openDrawer}
             onOpenCalendars={openCalendars}
             onOpenAccount={openAccount}
-            onNewEvent={handleNewEvent}
           />
         }
         footer={
           <CalendarBottomChrome
-            activeView={activeView}
-            switcherDate={switcherDate}
-            weekStartDay={settings?.weekStartDay ?? 1}
-            timezone={resolvedTimezone}
             onTodayPress={handleTodayPress}
-            onForwardPress={handleNavigateForward}
-            onBackwardPress={handleNavigateBackward}
+            onSearchPress={openSearch}
+            onNewEvent={handleNewEvent}
           />
         }
       >
-        {settingsFirstLoad ? (
-          // Views wait for the account time zone so they never paint a day in the wrong zone first.
-          <CenteredLoader
-            theme={theme}
-            size="small"
-            color={theme.colors.mutedForeground}
-          />
-        ) : isTimelineCalendarView(activeView) ? (
-          <NativeTimelineCalendar
-            ref={timelineRef}
-            view={activeView}
-            selectedDate={selectedDate}
-            events={decoratedDetailEvents}
-            timezone={resolvedTimezone}
-            weekStartDay={settings?.weekStartDay ?? 1}
-            workingDays={workingDays}
-            timeFormat={timeFormat}
-            defaultEventDuration={settings?.defaultEventDuration ?? 60}
-            swipeEnabled
-            isLoading={detailEventsLoading}
-            onEventPress={handleTimelineEventPress}
-            onTimeSlotPress={handleTimeSlotPress}
-            onTimeRangeCreate={handleTimeRangeCreate}
-            onDateChange={handleTimelineDateChange}
-            onEventMove={handleTimelineEventMove}
-          />
-        ) : activeView === "month" ? (
-          <NativeMonthCalendar
-            ref={monthRef}
-            selectedDate={selectedDate}
-            events={decoratedDetailEvents}
-            timezone={resolvedTimezone}
-            weekStartDay={settings?.weekStartDay ?? 1}
-            workingDays={workingDays}
-            timeFormat={timeFormat}
-            isLoading={detailEventsLoading}
-            onDayPress={handleMonthDayPress}
-            onCreateAtDay={handleMonthCreateAtDay}
-            onEventPress={handleTimelineEventPress}
-            onMonthChange={handleMonthChange}
-          />
-        ) : (
-          <NativeAgendaView
-            selectedDate={selectedDate}
-            events={decoratedDetailEvents}
-            timezone={resolvedTimezone}
-            timeFormat={timeFormat}
-            isLoading={detailEventsLoading}
-            onEventPress={handleTimelineEventPress}
-          />
-        )}
+        <View style={styles.sheet}>
+          {settingsFirstLoad ? (
+            // Views wait for the account time zone so they never paint a day in the wrong zone first.
+            <CenteredLoader
+              theme={theme}
+              size="small"
+              color={theme.colors.mutedForeground}
+            />
+          ) : isTimelineCalendarView(activeView) ? (
+            <NativeTimelineCalendar
+              ref={timelineRef}
+              view={activeView}
+              selectedDate={selectedDate}
+              events={decoratedDetailEvents}
+              timezone={resolvedTimezone}
+              weekStartDay={settings?.weekStartDay ?? 1}
+              workingDays={workingDays}
+              timeFormat={timeFormat}
+              defaultEventDuration={settings?.defaultEventDuration ?? 60}
+              swipeEnabled
+              isLoading={detailEventsLoading}
+              onEventPress={handleTimelineEventPress}
+              onTimeSlotPress={handleTimeSlotPress}
+              onTimeRangeCreate={handleTimeRangeCreate}
+              onDateChange={handleTimelineDateChange}
+              onEventMove={handleTimelineEventMove}
+            />
+          ) : activeView === "month" ? (
+            <NativeMonthCalendar
+              ref={monthRef}
+              selectedDate={selectedDate}
+              events={decoratedDetailEvents}
+              timezone={resolvedTimezone}
+              weekStartDay={settings?.weekStartDay ?? 1}
+              workingDays={workingDays}
+              timeFormat={timeFormat}
+              isLoading={detailEventsLoading}
+              onDayPress={handleMonthDayPress}
+              onCreateAtDay={handleMonthCreateAtDay}
+              onEventPress={handleTimelineEventPress}
+              onMonthChange={handleMonthChange}
+            />
+          ) : (
+            <NativeAgendaView
+              selectedDate={selectedDate}
+              events={decoratedDetailEvents}
+              timezone={resolvedTimezone}
+              timeFormat={timeFormat}
+              isLoading={detailEventsLoading}
+              onEventPress={handleTimelineEventPress}
+            />
+          )}
+        </View>
       </AppScreen>
       <CalendarDrawerSheet
         visible={drawerOpen}
         onDismiss={closeDrawer}
         onTodayPress={handleTodayPress}
+        onForwardPress={handleNavigateForward}
+        onBackwardPress={handleNavigateBackward}
       />
       <CalendarsSheet visible={calendarsOpen} onDismiss={closeCalendars} />
       <CalendarAccountSheet visible={accountOpen} onDismiss={closeAccount} />
     </>
   );
+}
+
+function createStyles(theme: ThemeTokens) {
+  return StyleSheet.create({
+    sheet: {
+      flex: 1,
+      minHeight: 0,
+      paddingTop: theme.spacing["2"],
+      overflow: "hidden",
+      borderTopLeftRadius: theme.borderRadius.sheet,
+      borderTopRightRadius: theme.borderRadius.sheet,
+      backgroundColor: theme.colors.card,
+    } satisfies ViewStyle,
+  });
 }

@@ -1,6 +1,5 @@
 import { format } from "date-fns";
 import {
-  getPickerDateRangeDisplay,
   type RecurrenceDeleteScope,
 } from "@workspace/calendar-core";
 import type {
@@ -61,14 +60,6 @@ export function formatReminderMinutes(minutes: number): string {
 
   const weeks = minutes / 10080;
   return `${Number.isInteger(weeks) ? weeks : weeks.toFixed(1)} week${weeks === 1 ? "" : "s"}`;
-}
-
-export function getEventDateDisplay(
-  startDate: Date,
-  endDate: Date,
-  _options?: { allDay?: boolean; timezone?: string },
-) {
-  return getPickerDateRangeDisplay(startDate, endDate);
 }
 
 export function getEnabledEmailReminderMinutes(

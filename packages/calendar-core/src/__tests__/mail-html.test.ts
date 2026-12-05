@@ -23,11 +23,22 @@ describe("buildEmailHtmlDocument", () => {
     expect(doc).toContain("border-left:3px solid");
   });
 
-  it("keeps page padding by default and drops it when flush is set", () => {
+  it("keeps the message on its padding, whatever the mail's own body and div rules say", () => {
+    const options = { processedHtml: "<style>body,div{padding:0!important}</style><p>Hello</p>", isDark: false, blockRemoteImages: false };
+
+    expect(buildEmailHtmlDocument(options)).toContain("padding:16px 20px!important");
+    expect(buildEmailHtmlDocument({ ...options, padding: "20px" })).toContain("padding:20px!important");
+    expect(buildEmailHtmlDocument(options)).toMatch(/Hello<\/p><\/div><style>html:root\{color-scheme:light!important\}html,html body\{/);
+    // A style tag behind the last paragraph must not bring its bottom margin back.
+    expect(buildEmailHtmlDocument(options)).toContain("p:has(+style:last-child){margin:0}");
+  });
+
+  it("scrolls a wide mail sideways on the web and leaves scaling to the native host", () => {
     const options = { processedHtml: "<p>Hello</p>", isDark: false, blockRemoteImages: false };
 
-    expect(buildEmailHtmlDocument(options)).toContain("padding:16px 20px;");
-    expect(buildEmailHtmlDocument({ ...options, flush: true })).toContain("padding:0;");
+    expect(buildEmailHtmlDocument(options)).toContain("html{overflow:auto hidden!important}");
+    expect(buildEmailHtmlDocument({ ...options, mobileViewport: true })).toContain("html{overflow:hidden!important}");
+    expect(buildEmailHtmlDocument({ ...options, mobileViewport: true })).not.toContain("width:auto!important;min-width");
   });
 
   it("renders list markup in the email body", () => {
@@ -309,14 +320,15 @@ describe("processEmailHtml", () => {
     expect(processed).not.toContain("prefers-color-scheme");
   });
 
-  it("keeps the mail's own dark styles in dark mode", () => {
+  it("applies the mail's own dark styles in dark mode, whatever the system's scheme", () => {
     const processed = processEmailHtml({
-      html: `<style>@media (prefers-color-scheme: dark){.t{color:#fff}}</style><p class="t">Hi</p>`,
+      html: `<style>@media (prefers-color-scheme: dark){.t{color:#fff}}@media (prefers-color-scheme: light){.t{color:#000}}</style><p class="t">Hi (prefers-color-scheme: dark)</p>`,
       isDark: true,
       blockTrackingPixels: false,
     });
 
-    expect(processed).toContain("prefers-color-scheme: dark");
+    expect(processed).toContain("@media (min-width:0px){.t{color:#fff}}@media (max-width:0px){.t{color:#000}}");
+    expect(processed).toContain("Hi (prefers-color-scheme: dark)</p>");
   });
 
   it("strips 1x1 tracking pixels when enabled", () => {
@@ -329,6 +341,88 @@ describe("processEmailHtml", () => {
 
     expect(processed).not.toContain("p.gif");
     expect(processed).toContain("banner.png");
+  });
+});
+
+describe("processEmailHtml frame flattening", () => {
+  const flatten = (html: string, isDark = false) =>
+    processEmailHtml({ html, isDark, blockTrackingPixels: false, flattenFrame: true });
+  const RESET = "background:none!important";
+
+  it("takes off a near-white canvas, its border and its gutters down to the content", () => {
+    const processed = flatten(
+      '<div style="display:none">Preview</div><table bgcolor="#f4f4f4"><tbody><tr><td style="padding:40px"><table style="border:1px solid #eee;background:#fff"><tbody><tr><td style="padding:24px"><h1>Hi</h1><p>Text</p></td></tr></tbody></table></td></tr></tbody></table>',
+    );
+
+    expect(processed.split(RESET)).toHaveLength(9);
+    expect(processed).toContain('style="padding:24px;background:none!important');
+    expect(processed).toContain("<h1>Hi</h1><p>Text</p>");
+    expect(processed).toContain("html body{background:transparent!important}");
+  });
+
+  it("stops at the first element that holds text or several blocks", () => {
+    const processed = flatten('<div>Hello<table bgcolor="#fff"><tbody><tr><td>Cell</td></tr></tbody></table></div>');
+
+    expect(processed.split(RESET)).toHaveLength(2);
+    expect(processed).toContain('<table bgcolor="#fff">');
+  });
+
+  it("hands a colored canvas to the page", () => {
+    expect(flatten('<table style="background-color:#0b57d0"><tbody><tr><td><p style="color:#fff">A</p><p>B</p></td></tr></tbody></table>')).toContain(
+      "html body{background:#0b57d0!important}",
+    );
+  });
+
+  it("reads the canvas from class and body rules", () => {
+    expect(flatten('<style>.page{background:#123456}</style><div class="page"><p>A</p><p>B</p></div>')).toContain(
+      "html body{background:#123456!important}",
+    );
+    expect(flatten("<style>body{background:#f6f6f6!important}</style><div><p>A</p><p>B</p></div>")).toContain(
+      "html body{background:transparent!important}",
+    );
+  });
+
+  it("leaves a background image and everything inside it alone", () => {
+    const processed = flatten(
+      '<div style="background:url(https://example.com/sky.png)"><div style="background:#fff"><p>A</p><p>B</p></div></div>',
+    );
+
+    expect(processed).not.toContain(RESET);
+  });
+
+  it("leaves a background it cannot read alone", () => {
+    expect(flatten('<div style="background:rebeccapurple"><p>A</p><p>B</p></div>')).not.toContain(RESET);
+  });
+
+  it("flattens mail with its own dark colors only when its dark canvas is near black", () => {
+    const mail = (dark: string) =>
+      `<style>body{background:#fff!important}@media (prefers-color-scheme:dark){body,.page{background:${dark}!important}}</style><table class="page" bgcolor="#ffffff" style="background:#fff"><tbody><tr><td><p>A</p><p>B</p></td></tr></tbody></table>`;
+
+    expect(flatten(mail("#111111"), true)).toContain(RESET);
+    expect(flatten(mail("#fafafa"), true)).not.toContain(RESET);
+    expect(flatten(mail("#111111"), false)).toContain("html body{background:transparent!important}");
+  });
+
+  it("keeps text readable against a canvas it darkened", () => {
+    const processed = flatten('<table bgcolor="#0b1f4d"><tbody><tr><td><p style="color:#fff">A</p><p>B</p></td></tr></tbody></table>', true);
+
+    expect(processed).not.toContain('color:#fff"');
+    expect(processed).toMatch(/html body\{background:#[0-9a-f]{6}!important\}/);
+  });
+
+  it("drops heights taken from the frame, which grows with its content", () => {
+    expect(flatten('<style>.a{min-height:100vh}</style><div style="height:50dvh"><p>A</p><p>B</p></div>')).not.toMatch(/\d[dsl]?vh/);
+  });
+
+  it("leaves mail untouched without the option", () => {
+    expect(processEmailHtml({ html: '<table bgcolor="#f4f4f4"><tbody><tr><td>A</td></tr></tbody></table>', isDark: false, blockTrackingPixels: false })).not.toContain(RESET);
+  });
+
+  it("stays fast on hostile nesting and unclosed rules", () => {
+    const started = Date.now();
+    flatten(`<style>${"@media (prefers-color-scheme:dark){".repeat(20_000)}</style><p>A</p>`, true);
+    flatten(`<style>${"@media x{".repeat(20_000)}</style>${"<div>".repeat(5_000)}<p>A</p>`);
+    expect(Date.now() - started).toBeLessThan(4_000);
   });
 });
 

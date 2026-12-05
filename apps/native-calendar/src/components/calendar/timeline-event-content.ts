@@ -79,6 +79,29 @@ export function timelineEventTitleLines(
   );
 }
 
+export const TIMELINE_TITLE_LINE_HEIGHT = 17;
+export const TIMELINE_TIME_LINE_HEIGHT = 16;
+const TIMELINE_BLOCK_PADDING = 10;
+
+/** What fits in a day or 3-day column: the start time joins the title once the block holds both lines. */
+export function wideTimelineEventLayout(
+  durationMinutes: number,
+  hourHeight: number = KIT_HOUR_HEIGHT,
+): { showTime: boolean; titleLines: number } {
+  const space =
+    timelineEventHeight(durationMinutes, hourHeight) - TIMELINE_BLOCK_PADDING;
+  const showTime =
+    space >= TIMELINE_TITLE_LINE_HEIGHT + TIMELINE_TIME_LINE_HEIGHT;
+  const titleSpace = showTime ? space - TIMELINE_TIME_LINE_HEIGHT : space;
+  return {
+    showTime,
+    titleLines: Math.max(
+      1,
+      Math.min(4, Math.floor(titleSpace / TIMELINE_TITLE_LINE_HEIGHT)),
+    ),
+  };
+}
+
 export function formatTimelineEventTime(
   instant: Date,
   timeFormat: TimeFormat,

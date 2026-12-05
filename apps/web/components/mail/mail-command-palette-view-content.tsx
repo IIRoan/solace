@@ -3,9 +3,8 @@
 import type { ComponentType } from "react";
 import { KeyRound, Monitor, Moon, Shield, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import type { UnifiedSearchResult } from "@workspace/calendar-core";
 import type { UserSettings } from "@/lib/types/calendar";
-import type { JmapEmailMessage, JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
+import type { JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
 import { AccountSettings } from "../command-palette/account-settings";
 import { InviteSettings } from "../command-palette/invite-settings";
 import { NotificationSettings } from "../command-palette/notification-settings";
@@ -18,6 +17,8 @@ import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import { ComposeSettingsPanel } from "./compose-settings-panel";
 import { ContactsSettingsPanel } from "./contacts-settings-panel";
 import type { MailPaletteItem } from "./mail-command-palette-items";
+import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
+import { CommandPaletteSettingsList, type SettingsListSection } from "../command-palette/settings-list";
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
@@ -30,7 +31,6 @@ import type { MailConnection } from "@/hooks/use-mail-vacation-response";
 import { TrustedSendersPanel } from "./trusted-senders-panel";
 import { MailboxManager } from "./mailbox-manager";
 import { LabelManager } from "./label-manager";
-import { MailCommandPaletteMainView } from "./mail-command-palette-main-view";
 import {
   PaletteNavRow,
   PaletteSection,
@@ -51,17 +51,8 @@ type PasswordValues = {
 export type MailCommandPaletteViewContentProps = {
   open: boolean;
   currentView: MailPaletteView;
-  query: string;
-  onQueryChange: (query: string) => void;
-  selectedIndex: number;
-  showUnifiedSearch: boolean;
-  unifiedResults: UnifiedSearchResult<JmapEmailMessage>[];
-  unifiedSearchLoading: boolean;
-  mainListItems: MailPaletteItem[];
-  onSelectItem: (item: MailPaletteItem) => void;
-  onSelectUnifiedResult: (
-    result: UnifiedSearchResult<JmapEmailMessage>,
-  ) => void;
+  paletteList: UseCommandPaletteListResult<MailPaletteItem>;
+  sections: SettingsListSection<MailPaletteItem>[];
   goBack: () => void;
   goForward: (
     view: MailPaletteView,
@@ -200,16 +191,11 @@ export function MailCommandPaletteViewContent(
 
   if (currentView === "main") {
     return (
-      <MailCommandPaletteMainView
-        query={props.query}
-        onQueryChange={props.onQueryChange}
-        selectedIndex={props.selectedIndex}
-        showUnifiedSearch={props.showUnifiedSearch}
-        unifiedResults={props.unifiedResults}
-        unifiedSearchLoading={props.unifiedSearchLoading}
-        mainListItems={props.mainListItems}
-        onSelectItem={props.onSelectItem}
-        onSelectUnifiedResult={props.onSelectUnifiedResult}
+      <CommandPaletteSettingsList
+        list={props.paletteList}
+        listRef={props.paletteList.listRef}
+        inputRef={props.paletteList.inputRef}
+        sections={props.sections}
       />
     );
   }

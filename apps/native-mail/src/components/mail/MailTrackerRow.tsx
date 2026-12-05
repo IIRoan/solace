@@ -91,6 +91,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       gap: theme.spacing["1"],
       minWidth: 0,
       minHeight: MAIL_LAYOUT.hitSize,
+      marginVertical: -theme.spacing["2"],
     },
     modalRoot: {
       flex: 1,

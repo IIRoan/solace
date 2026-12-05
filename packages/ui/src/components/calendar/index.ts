@@ -10,6 +10,7 @@ export type {
   MoveRecurringCalendarEvent,
 } from "./event-calendar-mutations";
 export { EventItem } from "./event-item";
+export { SelectedEventProvider } from "./selected-event-context";
 export { EventDots } from "./event-dots";
 export { EventsPopup } from "./events-popup";
 export {

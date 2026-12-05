@@ -13,8 +13,9 @@ import { PRESET_COLORS } from "../command-palette/navigation-config";
 import type { Dispatch, SetStateAction } from "react";
 import {
   SubscriptionStatusBadge,
-  SubscriptionViewHeader,
+  SubscriptionView,
 } from "./subscription-presentation";
+import { PaletteSectionLabel } from "../command-palette/palette-ui";
 import type { SubscriptionViewProps } from "./subscription-shared";
 import {
   editableSubscriptionSchema,
@@ -85,79 +86,76 @@ export function SubscriptionEditView({
     });
   };
   return (
-    <>
-      <SubscriptionViewHeader
-        queryError={queryError}
-        onRetry={onRetry}
-        title={isHolidayCalendar ? "Holiday Calendar" : "External Calendar"}
-        onBack={goBackToMain}
-        actions={
-          editingSubscriptionData && !isHolidayCalendar ? (
-            <SubscriptionStatusBadge
-              status={editingSubscriptionData.lastSyncStatus}
-              lastErrorMessage={editingSubscriptionData.lastErrorMessage}
-            />
-          ) : undefined
-        }
-      />
-      <div className="flex-1 overflow-y-auto min-h-0">
-        <div className="px-4 py-2 text-[13px] font-medium text-muted-foreground">
-          Calendar
-        </div>
-        <SubscriptionEditFields
-          editingName={editingName}
-          editingColor={editingColor}
-          editValidationErrors={editValidationErrors}
-          updateEditField={updateEditField}
-          setEditValidationErrors={setEditValidationErrors}
-        />
-
-        {isHolidayCalendar && editingSubscriptionData ? (
-          <HolidaySubscriptionInfo subscription={editingSubscriptionData} />
-        ) : null}
-
-        {!isHolidayCalendar ? (
-          <SubscriptionSyncInfo
-            subscription={editingSubscriptionData}
-            loading={loading}
-            syncPending={syncMutation.isPending}
-            onSync={handleSyncSubscription}
+    <SubscriptionView
+      queryError={queryError}
+      onRetry={onRetry}
+      title={isHolidayCalendar ? "Holiday Calendar" : "External Calendar"}
+      onBack={goBackToMain}
+      actions={
+        editingSubscriptionData && !isHolidayCalendar ? (
+          <SubscriptionStatusBadge
+            status={editingSubscriptionData.lastSyncStatus}
+            lastErrorMessage={editingSubscriptionData.lastErrorMessage}
           />
-        ) : null}
-      </div>
-      <div className="border-t border-border/50 px-4 py-3 flex items-center justify-between shrink-0">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() =>
-            editingSubscriptionData &&
-            handleDeleteSubscription(editingSubscriptionData)
-          }
-          disabled={loading || !editingSubscriptionData}
-          className="h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-        >
-          <Trash2 className="mr-1.5 size-3.5" />
-          Remove
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleUpdateSubscription}
-          disabled={loading || !editingSubscriptionData}
-          className="h-8"
-        >
-          {updateMutation.isPending ? (
-            <>
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-              Saving…
-            </>
-          ) : (
-            "Save"
-          )}
-        </Button>
-      </div>
-    </>
+        ) : undefined
+      }
+      footer={
+        <div className="flex items-center justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              editingSubscriptionData &&
+              handleDeleteSubscription(editingSubscriptionData)
+            }
+            disabled={loading || !editingSubscriptionData}
+            className="h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+          >
+            <Trash2 className="mr-1.5 size-3.5" />
+            Remove
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleUpdateSubscription}
+            disabled={loading || !editingSubscriptionData}
+            className="h-8"
+          >
+            {updateMutation.isPending ? (
+              <>
+                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              "Save"
+            )}
+          </Button>
+        </div>
+      }
+    >
+      <PaletteSectionLabel>Calendar</PaletteSectionLabel>
+      <SubscriptionEditFields
+        editingName={editingName}
+        editingColor={editingColor}
+        editValidationErrors={editValidationErrors}
+        updateEditField={updateEditField}
+        setEditValidationErrors={setEditValidationErrors}
+      />
+
+      {isHolidayCalendar && editingSubscriptionData ? (
+        <HolidaySubscriptionInfo subscription={editingSubscriptionData} />
+      ) : null}
+
+      {!isHolidayCalendar ? (
+        <SubscriptionSyncInfo
+          subscription={editingSubscriptionData}
+          loading={loading}
+          syncPending={syncMutation.isPending}
+          onSync={handleSyncSubscription}
+        />
+      ) : null}
+    </SubscriptionView>
   );
 }
 
@@ -175,7 +173,7 @@ function SubscriptionEditFields({
   setEditValidationErrors: Dispatch<SetStateAction<SubscriptionEditErrors>>;
 }) {
   return (
-    <div className="px-4 pb-3 space-y-3">
+    <div className="px-2 pb-3 space-y-3">
       <div className="space-y-1.5">
         <Label
           htmlFor="edit-subscription-name"

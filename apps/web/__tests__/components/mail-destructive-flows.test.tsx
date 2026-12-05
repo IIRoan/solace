@@ -135,10 +135,10 @@ describe("mailbox manager", () => {
     const onDeleteMailbox = jest.fn(async (_mailboxId: string) => undefined);
     act(() => root.render(<Harness onDeleteMailbox={onDeleteMailbox} />));
 
-    const toggle = button("Show Receipts in sidebar");
+    const toggle = button("Show Receipts in mailbox menu");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     act(() => toggle.click());
-    expect(button("Show Receipts in sidebar").getAttribute("aria-pressed")).toBe("false");
+    expect(button("Show Receipts in mailbox menu").getAttribute("aria-pressed")).toBe("false");
 
     act(() => button("Receipts").click());
     act(() => button("Delete mailbox…").click());

@@ -6,6 +6,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 interface AllDayEventContentProps {
   title: string;
   titleColor: string;
+  spanColor: string;
   cancelled: boolean;
   spanLabel: string | null;
 }
@@ -13,6 +14,7 @@ interface AllDayEventContentProps {
 export function AllDayEventContent({
   title,
   titleColor,
+  spanColor,
   cancelled,
   spanLabel,
 }: AllDayEventContentProps) {
@@ -35,7 +37,7 @@ export function AllDayEventContent({
       </Text>
       {spanLabel ? (
         <Text
-          style={[styles.spanLabel, { color: titleColor }]}
+          style={[styles.spanLabel, { color: spanColor }]}
           numberOfLines={1}
           ellipsizeMode="tail"
           allowFontScaling={false}
@@ -58,7 +60,7 @@ function createStyles(theme: ThemeTokens) {
       alignSelf: "stretch",
       alignItems: "center",
       columnGap: theme.spacing["1"],
-      paddingHorizontal: theme.spacing["1"],
+      paddingHorizontal: 6,
       overflow: "hidden",
     },
     title: {
@@ -71,7 +73,6 @@ function createStyles(theme: ThemeTokens) {
     },
     cancelled: {
       textDecorationLine: "line-through",
-      opacity: 0.7,
     },
     spanLabel: {
       flexShrink: 1,
@@ -80,7 +81,6 @@ function createStyles(theme: ThemeTokens) {
       lineHeight: font.lineHeight,
       includeFontPadding: false,
       fontVariant: ["tabular-nums"],
-      opacity: 0.75,
     },
   });
 }

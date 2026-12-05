@@ -18,6 +18,13 @@ appId: ${APP_ID}
     when:
       true: ${typeof CHECK_QUOTE !== "undefined"}
     commands:
+      - assertNotVisible: ".*wrote:.*"
+      - tapOn: Show quoted text
+      - extendedWaitUntil:
+          label: Wait for the quoted message
+          visible:
+            text: ".*wrote:.*"
+          timeout: ${OPEN_TIMEOUT_MS}
       - assertVisible:
           text: ${BODY_TEXT}
           below:

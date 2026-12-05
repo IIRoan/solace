@@ -258,6 +258,7 @@ function captureDecrypted(
     const preview = listPreviewSnippet(message, {
       text: result.plaintext,
       html: result.html,
+      rawMimeFallback: result.rawMimeFallback,
     }).slice(0, MAX_PARTIAL_PREVIEW_CHARS);
     if (!preview) continue;
     entries.push({

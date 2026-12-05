@@ -1,35 +1,39 @@
 import { EncryptionStatusBadge } from "@workspace/ui/components/calendar";
 import { X } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
 
-import type { EventEditorDesktopHeaderProps } from "./types";
+import type { EventEditorFormHeaderProps } from "./types";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 
-export function EventEditorDesktopHeader({
+export function EventEditorFormHeader({
   badgeItem,
+  desktop,
   dialogTitle,
   leadingSlot,
   onClose,
-}: EventEditorDesktopHeaderProps) {
+}: EventEditorFormHeaderProps) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1.5 pl-3 pr-2">
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-1.5 pl-4 text-muted-foreground",
+        desktop ? "h-12 pr-2" : "h-14 pr-2",
+      )}
+    >
       {leadingSlot}
-      <span className="text-xs font-medium text-muted-foreground">
-        {dialogTitle}
-      </span>
-      <EncryptionStatusBadge
-        item={badgeItem}
-        hidePlaintext={false}
-        iconSize="sm"
-      />
+      <h2 className={cn("font-medium", desktop ? "text-[13.5px]" : "text-base")}>{dialogTitle}</h2>
+      <EncryptionStatusBadge item={badgeItem} hidePlaintext={false} iconSize="sm" />
       {onClose && (
         <SimpleTooltip content="Close (Esc)">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="ml-auto flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors cursor-pointer outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "ml-auto flex cursor-pointer items-center justify-center rounded-[10px] transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              desktop ? "size-9" : "size-11",
+            )}
           >
-            <X className="size-4" />
+            <X className="size-[19px]" />
           </button>
         </SimpleTooltip>
       )}

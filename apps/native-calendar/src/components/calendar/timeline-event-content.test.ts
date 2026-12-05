@@ -7,6 +7,7 @@ import {
   timelineEventHeight,
   timelineEventTitleLines,
   timelineMinEventMinutes,
+  wideTimelineEventLayout,
 } from "./timeline-event-content";
 
 const TIMEZONE = "Europe/Amsterdam";
@@ -67,6 +68,30 @@ describe("timelineEventTitleLines", () => {
 
   it("lets a 45-minute event wrap instead of ellipsizing immediately", () => {
     expect(timelineEventTitleLines("stacked", 45)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("wideTimelineEventLayout", () => {
+  it("keeps half-hour blocks to the title alone", () => {
+    expect(wideTimelineEventLayout(30)).toEqual({
+      showTime: false,
+      titleLines: 1,
+    });
+  });
+
+  it("puts the start time under a one-line title for an hour", () => {
+    expect(wideTimelineEventLayout(60)).toEqual({
+      showTime: true,
+      titleLines: 1,
+    });
+  });
+
+  it("wraps the title in long blocks without growing forever", () => {
+    expect(wideTimelineEventLayout(90)).toEqual({
+      showTime: true,
+      titleLines: 3,
+    });
+    expect(wideTimelineEventLayout(600).titleLines).toBe(4);
   });
 });
 

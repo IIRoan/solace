@@ -105,8 +105,6 @@ export function EventCalendarViewStage({
               onEventSelect={onEventSelect}
               onEventCreate={onEventCreate}
               timeFormat={timeFormat}
-              weekStartDay={weekStartDay as 0 | 1 | 2 | 3 | 4 | 5 | 6}
-              workingDays={workingDays}
               timezone={timezone}
               onEventEdit={onEventEdit}
               onEventDelete={(event) => onEventDelete(event.id)}

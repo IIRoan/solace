@@ -57,12 +57,12 @@ function VisibilityToggle({
 }) {
   const Icon = isHidden ? EyeOff : Eye;
   return (
-    <SimpleTooltip content="Show in sidebar">
+    <SimpleTooltip content="Show in mailbox menu">
       <button
         type="button"
         onClick={onToggle}
         aria-pressed={!isHidden}
-        aria-label={`Show ${name} in sidebar`}
+        aria-label={`Show ${name} in mailbox menu`}
         className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <Icon className="size-4" />
@@ -372,7 +372,7 @@ export function MailboxManager({
   const sorted = sortMailboxesForSidebar(mailboxes);
   const systemMailboxes = sorted.filter(isProtected);
   const customMailboxes = sorted.filter((m) => !isProtected(m));
-  // Moves past the neighbouring mailbox in the same section, as dropping onto it in the sidebar does.
+  // Moves past the neighbouring mailbox in the same section, as dropping onto it in the mailbox menu does.
   const moveTo = (
     reorder: (reordered: JmapMailbox[]) => void,
     mailbox: JmapMailbox,

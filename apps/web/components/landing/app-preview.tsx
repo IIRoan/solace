@@ -196,11 +196,12 @@ export function AppPreview() {
       </div>
       <SolaceTheme
         scoped
-        className="relative isolate h-auto overflow-hidden rounded-xl bg-[var(--bg-l2-solid)] shadow-md ring-1 ring-border sm:col-span-2 sm:col-start-2 sm:row-start-1 sm:mt-14"
+        className="relative isolate h-auto overflow-hidden rounded-xl bg-card p-2 shadow-md ring-1 ring-border sm:col-span-2 sm:col-start-2 sm:row-start-1 sm:mt-14"
       >
         <MailMailboxHeader
           title="Inbox"
           unreadCount={2}
+          renderMailboxMenu={(trigger) => trigger}
           filter={{ value: "all", onChange: noop }}
           searchInputRef={null}
           search={{

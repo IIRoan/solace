@@ -102,7 +102,7 @@ export const WeekView = React.memo(function WeekView({
   return (
     <div
       data-slot="week-view"
-      className="absolute inset-0 flex flex-col bg-background"
+      className="absolute inset-0 flex flex-col bg-card"
     >
       <WeekViewDayHeaders
         currentDate={currentDate}
@@ -110,7 +110,7 @@ export const WeekView = React.memo(function WeekView({
         timezone={resolvedTimezone}
       />
       <AllDayEventRow
-        columnTemplate="3rem repeat(7, minmax(0, 1fr))"
+        columnTemplate="var(--calendar-hours-width) repeat(7, minmax(0, 1fr))"
         days={days}
         events={events}
         handlers={handlers}

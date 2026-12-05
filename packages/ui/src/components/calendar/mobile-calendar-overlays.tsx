@@ -1,75 +1,77 @@
-import { AppSidebar } from "../layout/app-sidebar";
+import { cn } from "../../lib/utils";
+import { CalendarList } from "../layout/calendar-list";
 import { SidebarCalendar } from "../navigation/sidebar-calendar";
-import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerTitle,
-} from "../ui/drawer";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../ui/sheet";
-import { SidebarProvider, SIDEBAR_WIDTH_MOBILE } from "../ui/sidebar";
-import { VisuallyHidden } from "../ui/visually-hidden";
-import type { CalendarEvent, User } from "./types";
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "../ui/drawer";
+import { CALENDAR_VIEW_OPTIONS } from "./calendar-view-options";
+import type { Calendar, CalendarEvent, CalendarView } from "./types";
+
+const DRAWER_CLASS =
+  "w-full overflow-hidden rounded-t-[30px] border-none bg-card p-0 safe-area-inset-bottom sm:max-w-none";
 
 export function MobileCalendarOverlays({
+  calendars,
+  currentView,
   getCachedEventsForRange,
+  isCalendarsOpen,
   isQuickNavOpen,
-  isSidebarOpen,
-  onCloseQuickNav,
-  onCreateEvent,
-  onLogout,
+  onCalendarsOpenChange,
   onOpenCalendarManagement,
-  onOpenSearch,
-  onOpenSettings,
   onQuickNavOpenChange,
-  onSidebarOpenChange,
+  onViewChange,
   prefetchRange,
-  user,
   weekStartDay,
   timezone,
 }: {
+  calendars: Calendar[];
+  currentView: CalendarView;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
   }) => CalendarEvent[] | undefined;
+  isCalendarsOpen: boolean;
   isQuickNavOpen: boolean;
-  isSidebarOpen: boolean;
-  onCloseQuickNav: () => void;
-  onCreateEvent: () => void;
-  onLogout?: () => void;
+  onCalendarsOpenChange: (open: boolean) => void;
   onOpenCalendarManagement?: () => void;
-  onOpenSearch: () => void;
-  onOpenSettings: () => void;
   onQuickNavOpenChange: (open: boolean) => void;
-  onSidebarOpenChange: (open: boolean) => void;
+  onViewChange: (view: CalendarView) => void;
   prefetchRange?: (range: { start: Date; end: Date }) => void;
-  user?: User;
   weekStartDay?: number;
   timezone?: string;
 }) {
   return (
     <>
-      <Drawer
-        open={isQuickNavOpen}
-        onOpenChange={onQuickNavOpenChange}
-        direction="bottom"
-      >
-        <DrawerContent
-          responsive
-          responsiveHeight="85dvh"
-          className="w-full p-0 sm:max-w-none overflow-hidden safe-area-inset-bottom"
-        >
-          <VisuallyHidden>
-            <DrawerTitle>Quick date navigation</DrawerTitle>
-            <DrawerDescription>
-              Select a date from the mini calendar.
-            </DrawerDescription>
-          </VisuallyHidden>
-          <div className="p-4 pt-6">
+      <Drawer open={isQuickNavOpen} onOpenChange={onQuickNavOpenChange} direction="bottom">
+        <DrawerContent responsive responsiveHeight="85dvh" className={DRAWER_CLASS}>
+          <DrawerTitle className="sr-only">Date and view</DrawerTitle>
+          <DrawerDescription className="sr-only">
+            Choose how many days to show, or go to a date.
+          </DrawerDescription>
+          <div className="px-5 pt-5 pb-6">
+            <div className="mb-4 grid grid-cols-5 gap-1">
+              {CALENDAR_VIEW_OPTIONS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={currentView === value}
+                  onClick={() => {
+                    onViewChange(value);
+                    onQuickNavOpenChange(false);
+                  }}
+                  className={cn(
+                    "h-11 cursor-pointer rounded-[14px] text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    currentView === value
+                      ? "bg-muted text-foreground"
+                      : "text-foreground/80",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <SidebarCalendar
               getCachedEventsForRange={getCachedEventsForRange}
               prefetchRange={prefetchRange}
-              onDateSelect={onCloseQuickNav}
+              onDateSelect={() => onQuickNavOpenChange(false)}
               isMobile={true}
               weekStartDay={weekStartDay}
               timezone={timezone}
@@ -78,36 +80,27 @@ export function MobileCalendarOverlays({
         </DrawerContent>
       </Drawer>
 
-      <Sheet open={isSidebarOpen} onOpenChange={onSidebarOpenChange}>
-        <SheetContent
-          side="left"
-          showClose={false}
-          style={{ width: SIDEBAR_WIDTH_MOBILE }}
-          className="h-[100dvh] max-w-[92vw] rounded-none border-r border-border p-0 safe-area-inset-bottom"
-        >
-          <VisuallyHidden>
-            <SheetTitle>Calendar sidebar</SheetTitle>
-            <SheetDescription>
-              Access your calendars, mini calendar, and account settings
-            </SheetDescription>
-          </VisuallyHidden>
-          <SidebarProvider defaultOpen={true}>
-            <AppSidebar
-              user={user}
-              onLogout={onLogout}
-              onOpenSettings={onOpenSettings}
-              onOpenCalendarManagement={onOpenCalendarManagement}
-              onOpenSearch={onOpenSearch}
-              onCreateEvent={onCreateEvent}
-              getCachedEventsForRange={getCachedEventsForRange}
-              prefetchRange={prefetchRange}
-              isMobile={true}
-              weekStartDay={weekStartDay}
-              timezone={timezone}
+      <Drawer open={isCalendarsOpen} onOpenChange={onCalendarsOpenChange} direction="bottom">
+        <DrawerContent responsive responsiveHeight="85dvh" className={DRAWER_CLASS}>
+          <DrawerTitle className="sr-only">Calendars</DrawerTitle>
+          <DrawerDescription className="sr-only">
+            Choose which calendars to show.
+          </DrawerDescription>
+          <div className="min-h-0 overflow-y-auto px-2 pt-4 pb-6">
+            <CalendarList
+              calendars={calendars}
+              onManage={
+                onOpenCalendarManagement
+                  ? () => {
+                      onCalendarsOpenChange(false);
+                      onOpenCalendarManagement();
+                    }
+                  : undefined
+              }
             />
-          </SidebarProvider>
-        </SheetContent>
-      </Sheet>
+          </div>
+        </DrawerContent>
+      </Drawer>
     </>
   );
 }

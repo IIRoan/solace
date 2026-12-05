@@ -59,6 +59,15 @@ describe("buildMailPreviewSnippet", () => {
     ).toBe("Secret hello");
   });
 
+  it("reads the HTML when the decrypted text is the raw MIME source", () => {
+    expect(
+      buildMailPreviewSnippet(message({}), {
+        text: 'Content-Type: text/html; charset="utf-8"\r\n\r\n<p>Fish &amp; chips</p>',
+        html: "<style>p { color: red }</style><p>Fish &amp; chips</p>",
+      }),
+    ).toBe("Fish & chips");
+  });
+
   it("treats PGP preview metadata as needing decryption", () => {
     expect(
       messageNeedsDecryptedPreview(

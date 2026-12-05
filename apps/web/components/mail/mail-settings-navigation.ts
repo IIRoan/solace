@@ -116,14 +116,3 @@ export const MAIL_SETTINGS_NAV_ITEMS: MailSettingsNavItem[] = [
     keywords: ["vacation", "away", "out of office", "auto reply", "autoresponder"],
   },
 ];
-
-export function filterMailSettingsNavItems(query: string): MailSettingsNavItem[] {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return MAIL_SETTINGS_NAV_ITEMS;
-
-  return MAIL_SETTINGS_NAV_ITEMS.filter((item) => {
-    if (item.label.toLowerCase().includes(normalized)) return true;
-    if (item.description.toLowerCase().includes(normalized)) return true;
-    return item.keywords.some((keyword) => keyword.includes(normalized));
-  });
-}

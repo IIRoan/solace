@@ -4,10 +4,8 @@ import type {
   CreateEventRequest,
   RecurrenceEditScope,
 } from "@workspace/calendar-core";
-import { canDuplicateEvent, resolveTimezone } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useEventReminders } from "../../hooks/use-event-reminders";
-import { useCategories } from "../../hooks/use-categories";
+import { useEventDuplicate } from "../../hooks/use-event-duplicate";
 import { useEventIcsExport } from "../../hooks/use-event-ics-export";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { isOptimisticId } from "../../lib/optimistic-events";
@@ -17,34 +15,23 @@ import {
 } from "../../hooks/use-event-sheet-mutations";
 import { useEventSheetSubmit } from "../../hooks/use-event-sheet-submit";
 import { useRecurringScopeActions } from "../../hooks/use-recurring-scope-actions";
-import {
-  useEventSheetCalendars,
-  useEventSheetEvent,
-  useEventSheetSettings,
-} from "../../hooks/use-event-sheet-queries";
+import { useEventSheetData } from "../../hooks/use-event-sheet-data";
 import {
   BottomSheet,
-  BottomSheetFooter,
   type BottomSheetHandle,
 } from "@workspace/native-core/components/BottomSheet";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import {
-  SheetActions,
-  SheetSecondaryButton,
-} from "@workspace/native-core/components/sheet/SheetActions";
-
-import { EventForm, type EventFormHandle } from "./EventForm";
-import { formatRecurrenceLabel } from "./event-detail-utils";
+import type { EventFormHandle } from "./EventForm";
+import { EventSheetForm } from "./EventSheetForm";
+import { resolveEventSheetDetails } from "./event-detail-utils";
 import { resolveEventSheetViewActions } from "./event-sheet-view-actions";
 import { createEventSheetStyles } from "./event-sheet-styles";
-import {
-  eventDuplicateInitialValues,
-  eventSheetInitialValues,
-} from "./event-sheet-initial-values";
 import { EventDetailsView } from "./EventDetailsView";
 import { EventSheetHeader } from "./EventSheetHeader";
-import { EventViewFooter } from "./EventViewFooter";
 import { RecurringScopeModal } from "./RecurringScopeModal";
+
+const VIEW_SNAP_POINTS = [0.72];
+const EDIT_SNAP_POINTS = [0.92];
 
 export type EventSheetMode =
   | {
@@ -92,6 +79,25 @@ function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
   };
 }
 
+function confirmDiscardEvent(
+  isCreate: boolean,
+  discard: () => void,
+  keepEditing?: () => void,
+) {
+  Alert.alert(
+    isCreate ? "Discard this event?" : "Discard your changes?",
+    undefined,
+    [
+      { text: "Keep Editing", style: "cancel", onPress: keepEditing },
+      {
+        text: isCreate ? "Discard Event" : "Discard Changes",
+        style: "destructive",
+        onPress: discard,
+      },
+    ],
+  );
+}
+
 export function EventSheet({
   visible,
   mode,
@@ -114,28 +120,28 @@ export function EventSheet({
   }
   const { viewMode, editScope } = editState;
 
-  const isCreate = mode?.type === "create";
-  const isViewOrEdit = mode?.type === "view" || mode?.type === "edit";
-  const eventId = isViewOrEdit ? mode.eventId : undefined;
+  const viewing = viewMode === "view";
+  const {
+    isCreate,
+    eventId,
+    event,
+    calendars,
+    settings,
+    categories,
+    reminders,
+    remindersLoading,
+    timezone,
+    isLoading,
+  } = useEventSheetData(mode, visible, !viewing);
+  const timeFormat = useUserTimeFormat();
 
   const confirmDiscard = useCallback(
     (discard: () => void, keepEditing?: () => void) => {
-      if (!formRef.current?.isDirty()) {
+      if (formRef.current?.isDirty()) {
+        confirmDiscardEvent(isCreate, discard, keepEditing);
+      } else {
         discard();
-        return;
       }
-      Alert.alert(
-        isCreate ? "Discard this event?" : "Discard your changes?",
-        undefined,
-        [
-          { text: "Keep Editing", style: "cancel", onPress: keepEditing },
-          {
-            text: isCreate ? "Discard Event" : "Discard Changes",
-            style: "destructive",
-            onPress: discard,
-          },
-        ],
-      );
     },
     [isCreate],
   );
@@ -153,19 +159,6 @@ export function EventSheet({
       confirmDiscard(dismissSheet, () => bottomSheetRef.current?.snapTo(0)),
     [confirmDiscard, dismissSheet],
   );
-
-  const { data: event, isLoading: eventLoading } = useEventSheetEvent(
-    eventId,
-    visible,
-  );
-  const { data: calendars, isLoading: calendarsLoading } =
-    useEventSheetCalendars(visible);
-  const { data: settings } = useEventSheetSettings(visible);
-  const { data: categories } = useCategories(visible);
-  const resolvedTimezone = resolveTimezone(settings?.timezone);
-  const timeFormat = useUserTimeFormat();
-  const { reminders: eventReminders, isLoading: remindersLoading } =
-    useEventReminders(eventId, event?.reminder, visible && !isCreate);
 
   const { handleSubmit, isSubmitting } = useEventSheetSubmit({
     isCreate,
@@ -186,7 +179,7 @@ export function EventSheet({
   });
 
   const handleCancel = useCallback(() => {
-    if (viewMode === "edit" && isViewOrEdit && event) {
+    if (event) {
       confirmDiscard(() => {
         setEditState((current) => ({ ...current, viewMode: "view" }));
         setServerErrors([]);
@@ -194,12 +187,7 @@ export function EventSheet({
     } else {
       confirmDiscard(dismissSheet);
     }
-  }, [viewMode, isViewOrEdit, event, confirmDiscard, dismissSheet]);
-
-  const recurrenceLabel = event
-    ? (formatRecurrenceLabel(event.recurrence) ??
-      (event.parentEventId || event.isRecurringInstance ? "Repeats" : null))
-    : null;
+  }, [event, confirmDiscard, dismissSheet]);
 
   const { mutate: deleteEvent } = deleteMutation;
   const startEdit = useCallback(
@@ -224,53 +212,22 @@ export function EventSheet({
     onDelete: deleteEvent,
   });
 
-  const defaultDuration = settings?.defaultEventDuration;
-  const initialValues = useMemo(
-    () => eventSheetInitialValues(mode, event, resolvedTimezone, defaultDuration),
-    [event, mode, resolvedTimezone, defaultDuration],
-  );
-
-  // Create needs no server data; editing waits for saved reminders because the form seeds them once.
-  const isLoading =
-    !isCreate &&
-    (calendarsLoading ||
-      (eventLoading && !event) ||
-      (viewMode === "edit" && remindersLoading));
   const isPending =
     isSubmitting || deleteMutation.isPending || rsvpMutation.isPending;
-  const calendarInfo = useMemo(() => {
-    if (!event || !calendars) return null;
-    return calendars.find((c) => c.id === event.calendarId) ?? null;
-  }, [event, calendars]);
-  const calendarSwatch = calendarInfo
-    ? (theme.colors.calendar[
-        calendarInfo.color as keyof typeof theme.colors.calendar
-      ]?.bg ?? calendarInfo.color)
-    : theme.colors.calendar.blue.bg;
-  const categoryInfo =
-    event?.categoryId && categories
-      ? (categories.find((category) => category.id === event.categoryId) ??
-        null)
-      : null;
-  const viewActions = resolveEventSheetViewActions(event);
-  const canDuplicate =
-    !!event &&
-    !isOptimisticId(event.id) &&
-    !remindersLoading &&
-    canDuplicateEvent(event, calendars ?? []);
-  const handleDuplicate = useCallback(() => {
-    if (!event) return;
-    const values = eventDuplicateInitialValues(
-      event,
-      calendars ?? [],
-      resolvedTimezone,
-    );
-    if (values) onDuplicate({ values, reminders: eventReminders });
-  }, [calendars, event, eventReminders, onDuplicate, resolvedTimezone]);
+  const details = resolveEventSheetDetails(event, calendars, categories);
+  const viewActions = resolveEventSheetViewActions(isLoading ? null : event);
+  const duplicateEvent = useEventDuplicate({
+    event,
+    calendars,
+    reminders,
+    remindersLoading,
+    timezone,
+    onDuplicate,
+  });
   const { exporting, exportIcs } = useEventIcsExport(
     event,
-    calendarInfo?.name,
-    resolvedTimezone,
+    details.calendar?.name,
+    timezone,
   );
 
   return (
@@ -281,90 +238,62 @@ export function EventSheet({
         presentKey={presentKey}
         onDismiss={handleSheetDismissRequest}
         onCloseComplete={onCloseComplete}
+        snapPoints={viewing ? VIEW_SNAP_POINTS : EDIT_SNAP_POINTS}
       >
         <EventSheetHeader
           styles={styles}
-          editing={!isLoading && viewMode === "edit"}
+          editing={!isLoading && !viewing}
           isCreate={isCreate}
           isPending={isPending}
-          title={viewMode === "edit" ? "Edit event" : "Event"}
-          canExport={
-            viewMode === "view" &&
-            !!event &&
-            !isOptimisticId(event.id) &&
-            !isLoading
-          }
-          exporting={exporting}
-          canDuplicate={viewMode === "view" && canDuplicate && !isLoading}
+          calendar={details.calendar}
+          viewActions={viewActions}
           onCancel={handleCancel}
           onSave={() => formRef.current?.submit()}
-          onExport={exportIcs}
-          onDuplicate={handleDuplicate}
+          onEdit={handleEditPress}
+          onDelete={handleDeletePress}
+          onClose={dismissSheet}
         />
         {isLoading ? (
           <CenteredLoader theme={theme} message="Loading…" />
-        ) : viewMode === "view" && event ? (
-          <>
-            <EventDetailsView
-              event={event}
-              styles={styles}
-              resolvedTimezone={resolvedTimezone}
-              timeFormat={timeFormat}
-              recurrenceLabel={recurrenceLabel}
-              calendarInfo={calendarInfo}
-              calendarSwatch={calendarSwatch}
-              categoryInfo={categoryInfo}
-              eventReminders={eventReminders}
-              serverErrors={serverErrors}
-            />
-            <EventViewFooter
-              styles={styles}
-              viewActions={viewActions}
-              isPending={isPending}
-              onRespond={(status) => rsvpMutation.mutate(status)}
-              onDelete={handleDeletePress}
-              onClose={dismissSheet}
-              onEdit={handleEditPress}
-            />
-          </>
-        ) : viewMode === "view" ? (
-          <>
-            <View style={styles.viewBody}>
-              <Text style={styles.viewText}>Couldn't load this event.</Text>
-            </View>
-            <BottomSheetFooter>
-              <SheetActions chrome={false}>
-                <SheetSecondaryButton label="Close" onPress={dismissSheet} />
-              </SheetActions>
-            </BottomSheetFooter>
-          </>
-        ) : (
-          <View style={styles.editBody}>
-            <EventForm
-              ref={formRef}
-              actionsPlacement="external"
-              key={
-                isCreate ? "create" : `edit-${eventId}-${editScope ?? "none"}`
-              }
-              calendars={calendars ?? []}
-              categories={categories}
-              serverErrors={serverErrors}
-              isSubmitting={isPending}
-              onSubmit={handleSubmit}
-              onCancel={handleCancel}
-              initialValues={initialValues}
-              initialReminders={
-                mode?.type === "create"
-                  ? mode.duplicate?.reminders
-                  : eventReminders
-              }
-              timezone={resolvedTimezone}
-              timeFormat={timeFormat}
-              isCreate={isCreate}
-              defaultDurationMinutes={settings?.defaultEventDuration}
-              defaultReminderMinutes={settings?.defaultReminderMinutes}
-            />
+        ) : viewing && event ? (
+          <EventDetailsView
+            event={event}
+            styles={styles}
+            resolvedTimezone={timezone}
+            timeFormat={timeFormat}
+            recurrenceLabel={details.recurrenceLabel}
+            categoryInfo={details.category}
+            eventReminders={reminders}
+            serverErrors={serverErrors}
+            viewActions={viewActions}
+            isPending={isPending}
+            exporting={exporting}
+            onRespond={rsvpMutation.mutate}
+            onDuplicate={duplicateEvent}
+            onExport={isOptimisticId(event.id) ? null : exportIcs}
+          />
+        ) : viewing ? (
+          <View style={styles.viewBody}>
+            <Text style={styles.rowText}>Couldn't load this event.</Text>
           </View>
+        ) : (
+          <EventSheetForm
+            ref={formRef}
+            mode={mode}
+            event={event}
+            editScope={editScope}
+            reminders={reminders}
+            settings={settings}
+            timezone={timezone}
+            timeFormat={timeFormat}
+            calendars={calendars}
+            categories={categories}
+            serverErrors={serverErrors}
+            isSubmitting={isPending}
+            onSubmit={handleSubmit}
+            onCancel={handleCancel}
+            styles={styles}
+          />
         )}
       </BottomSheet>
 

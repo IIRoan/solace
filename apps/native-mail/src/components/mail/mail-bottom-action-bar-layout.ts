@@ -1,14 +1,21 @@
 import { MAIL_LAYOUT } from "@workspace/native-core/components/mail/mail-ui";
 
-/** Action row height (excludes safe-area padding). */
-export const MAIL_BOTTOM_BAR_HEIGHT = MAIL_LAYOUT.bottomBarHeight;
+/** Toast lift that clears the raised list bar, on top of the bottom safe area. */
+export const MAIL_LIST_BAR_TOAST_OFFSET =
+  MAIL_LAYOUT.bottomBarPaddingTop + MAIL_LAYOUT.bottomBarHeight;
 
-/** Bulk toolbar uses the same action row height as the shared bottom bar. */
-export const BULK_TOOLBAR_HEIGHT = MAIL_BOTTOM_BAR_HEIGHT;
+export const MAIL_READER_BAR_PADDING = 12;
+export const MAIL_READER_REPLY_HEIGHT = 50;
 
-/** Total dock height including top padding and bottom safe area. */
+/** Toast lift that clears the reader bar, on top of the bottom safe area. */
+export const MAIL_READER_BAR_TOAST_OFFSET =
+  MAIL_READER_BAR_PADDING + MAIL_READER_REPLY_HEIGHT;
+
+export function mailBarBottomPadding(bottomInset: number): number {
+  return Math.max(bottomInset, MAIL_LAYOUT.bottomBarMargin);
+}
+
+/** Total height of the list dock: canvas gap, raised bar and bottom safe area. */
 export function mailBottomBarTotalHeight(bottomInset: number): number {
-  return (
-    MAIL_LAYOUT.bottomBarPaddingTop + MAIL_LAYOUT.bottomBarHeight + bottomInset
-  );
+  return MAIL_LIST_BAR_TOAST_OFFSET + mailBarBottomPadding(bottomInset);
 }

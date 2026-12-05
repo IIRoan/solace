@@ -28,22 +28,23 @@ export function TransitionContainer({
   useLayoutEffect(() => {
     const previousPage = previousPageRef.current;
     previousPageRef.current = { viewKey, navigationDepth };
+    const depthChange = navigationDepth - previousPage.navigationDepth;
 
+    // Another page at the same depth, like the next highlighted setting, swaps in place as a settings menu does.
     if (
       viewKey === previousPage.viewKey ||
+      depthChange === 0 ||
       prefersReducedMotion ||
       !contentRef.current
     ) {
       return;
     }
 
-    const direction = navigationDepth < previousPage.navigationDepth ? -1 : 1;
     const animation = slideFadeIn(
       contentRef.current,
-      { x: direction * ENTER_OFFSET_PX },
+      { x: Math.sign(depthChange) * ENTER_OFFSET_PX },
       { duration: ENTER_MS },
     );
-
     return () => animation?.cancel();
   }, [navigationDepth, prefersReducedMotion, viewKey]);
 

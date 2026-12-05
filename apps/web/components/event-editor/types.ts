@@ -16,6 +16,8 @@ export type EventEditorInvitationResponseStatus =
   | "tentative";
 
 export type EventEditorBodyProps = {
+  /** The invitation answer, shown under the read view's date. */
+  answer?: ReactNode;
   calendars: Calendar[];
   categories: EventCategory[];
   desktop?: boolean;
@@ -29,19 +31,12 @@ export type EventEditorFooterProps = {
   canEditEvent: boolean;
   desktop?: boolean;
   eventForm: EventEditorFormState;
-  handleEventDelete: () => void;
-  handleEventDownloadIcs: () => void;
   handleEventSave: () => void;
-  invitationResponsePending: EventEditorInvitationResponseStatus | null;
-  invitationStatus: EventEditorInvitationResponseStatus | null;
-  isViewMode: boolean;
-  onInvitationResponse: (status: EventEditorInvitationResponseStatus) => void;
-  onBack?: () => void;
-  onCancelEdit?: () => void;
-  onClose?: () => void;
+  onCancel: () => void;
 };
 
-export type EventEditorDesktopHeaderProps = {
+export type EventEditorFormHeaderProps = {
+  desktop: boolean;
   badgeItem: EventEditorBadgeItem;
   dialogTitle: string;
   leadingSlot: ReactNode;
@@ -52,7 +47,7 @@ export type EventEditorViewLayout =
   | "mobile"
   | "popover"
   | "embedded"
-  | "dialog";
+  | "panel";
 
 export type EventEditorViewFlags = {
   canEdit: boolean;
@@ -77,10 +72,13 @@ export type EventEditorViewProps = {
   ) => void;
   invitationResponsePending: EventEditorInvitationResponseStatus | null;
   invitationStatus: EventEditorInvitationResponseStatus | null;
+  /** False while another surface, such as the palette, has the keyboard. */
+  keyboardActive: boolean;
   layout: EventEditorViewLayout;
   localSettings: UserSettings;
   onBack: () => void;
   onCancelEdit: () => void;
+  onLeaveThen: (run: () => void) => void;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   recurringModal: ReactNode;

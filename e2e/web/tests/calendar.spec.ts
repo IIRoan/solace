@@ -2,15 +2,20 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { readFixture } from "../support/fixture";
-import { signIn, waitForWorkspace } from "../support/session";
+import { openSettingsPage, signIn, waitForWorkspace } from "../support/session";
 
 function eventButton(page: Page, title: string) {
   return page.getByRole("main").getByRole("button", { name: new RegExp(`^${title},`) });
 }
 
+/** Event details and the editor open in the sheet beside the calendar. */
+function eventSheet(page: Page, name: "Create event" | "Edit event" | "Event details") {
+  return page.getByRole("complementary", { name });
+}
+
 async function createEvent(page: Page, title: string) {
   await page.getByRole("button", { name: "New event" }).click();
-  const editor = page.getByRole("dialog", { name: "Create event" });
+  const editor = eventSheet(page, "Create event");
   await editor.getByLabel("Event title").fill(title);
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(editor).toBeHidden();
@@ -20,7 +25,7 @@ async function createEvent(page: Page, title: string) {
 /** Deletes through the event details and its confirmation, and returns the toast that offers Undo. */
 async function deleteEvent(page: Page, title: string, scanConfirm = false) {
   await eventButton(page, title).click();
-  await page.getByRole("dialog", { name: "Event details" }).getByRole("button", { name: "Delete" }).click();
+  await eventSheet(page, "Event details").getByRole("button", { name: "Delete" }).click();
   const confirm = page.getByRole("dialog", { name: `Delete “${title}”?` });
   await expect(confirm).toContainText("It moves to Trash for 30 days.");
   if (scanConfirm) await expectNoSeriousViolations(page, "calendar-delete-confirm");
@@ -37,10 +42,7 @@ async function settleToasts(page: Page) {
 }
 
 async function openTrash(page: Page) {
-  await page.getByRole("button", { name: "Search" }).click();
-  await page.getByRole("dialog", { name: "Command Palette" }).getByRole("option", { name: /^Calendar Management/ }).click();
-  await page.getByRole("dialog", { name: "Calendar Management" }).getByRole("button", { name: "Trash" }).click();
-  return page.getByRole("dialog", { name: "Trash" });
+  return openSettingsPage(page, /^Trash/);
 }
 
 function trashRow(trash: Locator, title: string) {
@@ -60,7 +62,7 @@ test("week view and the event editor pass axe in both themes; quick add fills th
   }
   await page.emulateMedia({ colorScheme: "light" });
   await page.getByRole("button", { name: "New event" }).click();
-  const editor = page.getByRole("dialog", { name: "Create event" });
+  const editor = eventSheet(page, "Create event");
   await expect(editor).toBeVisible();
   await expectNoSeriousViolations(page, "calendar-editor");
 
@@ -76,8 +78,15 @@ test("create, edit and delete events; the edit survives a reload; deletes undo a
   await createEvent(page, "Playwright event");
 
   await eventButton(page, "Playwright event").click();
-  await page.getByRole("dialog", { name: "Event details" }).getByRole("button", { name: "Edit" }).click();
-  const editor = page.getByRole("dialog", { name: "Edit event" });
+  const details = eventSheet(page, "Event details");
+  await expect(details).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expectNoSeriousViolations(page, `calendar-event-details-${colorScheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await details.getByRole("button", { name: "Edit" }).click();
+  const editor = eventSheet(page, "Edit event");
   await editor.getByLabel("Event title").fill("Playwright kept event");
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(eventButton(page, "Playwright kept event")).toBeVisible();
@@ -112,4 +121,11 @@ test("create, edit and delete events; the edit survives a reload; deletes undo a
   await page.keyboard.press("Escape");
   await expect(eventButton(page, "Playwright deleted event")).toHaveCount(0);
   await expect(eventButton(page, "Playwright kept event")).toBeVisible();
+
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("combobox", { name: "Search events and mail" }).fill("kept");
+  await page.getByRole("dialog", { name: "Enable on-device search?" }).getByRole("button", { name: "Not now" }).click();
+  await expectNoSeriousViolations(page, "calendar-search");
+  await page.getByRole("option", { name: /^Playwright kept event/ }).click();
+  await expect(eventSheet(page, "Event details")).toBeVisible();
 });
