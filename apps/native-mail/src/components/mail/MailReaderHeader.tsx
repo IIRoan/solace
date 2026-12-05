@@ -4,85 +4,35 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import type { ReactNode } from "react";
-import { Feather, FontAwesome } from "@expo/vector-icons";
+import type { ComponentProps } from "react";
+import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   MAIL_LAYOUT,
-  useMailPalette,
   useMailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 
 interface MailReaderHeaderProps {
   onClose: () => void;
-  /** Undefined at the top of the list, and when the message was not opened from one. */
+  /** Undefined at either end of the list, and when the message was not opened from one. */
   onPrevious?: () => void;
-  /** Null until the message is loaded. */
-  message: {
-    isFlagged: boolean;
-    starDisabled: boolean;
-    onToggleStar: () => void;
-    moreDisabled: boolean;
-    onMore: () => void;
-  } | null;
+  onNext?: () => void;
 }
 
-/** Grabber and controls at the top of the message sheet; the subject lives in the thread header. */
-export function MailReaderHeader({
-  onClose,
-  onPrevious,
-  message,
-}: MailReaderHeaderProps) {
+/** Grabber, close and the way through the list; every action on the message is in the bar at the bottom. */
+export function MailReaderHeader({ onClose, onPrevious, onNext }: MailReaderHeaderProps) {
   const { theme } = useTheme();
-  const skin = useMailSkin();
-  const palette = useMailPalette();
   const styles = createStyles(theme);
 
   return (
     <View>
       <View style={styles.grabber} />
       <View style={styles.row}>
-        <HeaderButton label="Go back" onPress={onClose} styles={styles}>
-          <Feather name="chevron-down" size={26} color={skin.textSecondary} />
-        </HeaderButton>
+        <HeaderButton label="Go back" icon="chevron-down" size={26} onPress={onClose} styles={styles} />
         <View style={styles.trailing}>
-          <HeaderButton
-            label="Previous message"
-            onPress={onPrevious}
-            disabled={!onPrevious}
-            styles={styles}
-          >
-            <Feather name="chevron-up" size={24} color={skin.textSecondary} />
-          </HeaderButton>
-          {message ? (
-            <>
-              <HeaderButton
-                label={message.isFlagged ? "Unstar" : "Star"}
-                onPress={message.onToggleStar}
-                disabled={message.starDisabled}
-                styles={styles}
-              >
-                <FontAwesome
-                  name={message.isFlagged ? "star" : "star-o"}
-                  size={21}
-                  color={message.isFlagged ? palette.star : skin.textSecondary}
-                />
-              </HeaderButton>
-              <HeaderButton
-                label="More"
-                onPress={message.onMore}
-                disabled={message.moreDisabled}
-                styles={styles}
-              >
-                <Feather
-                  name="more-horizontal"
-                  size={23}
-                  color={skin.textSecondary}
-                />
-              </HeaderButton>
-            </>
-          ) : null}
+          <HeaderButton label="Previous message" icon="chevron-up" onPress={onPrevious} styles={styles} />
+          <HeaderButton label="Next message" icon="chevron-down" onPress={onNext} styles={styles} />
         </View>
       </View>
     </View>
@@ -91,17 +41,19 @@ export function MailReaderHeader({
 
 function HeaderButton({
   label,
+  icon,
+  size = 24,
   onPress,
-  disabled = false,
   styles,
-  children,
 }: {
   label: string;
+  icon: ComponentProps<typeof Feather>["name"];
+  size?: number;
   onPress?: () => void;
-  disabled?: boolean;
   styles: ReturnType<typeof createStyles>;
-  children: ReactNode;
 }) {
+  const skin = useMailSkin();
+  const disabled = !onPress;
   return (
     <Pressable
       onPress={onPress}
@@ -115,7 +67,7 @@ function HeaderButton({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
     >
-      {children}
+      <Feather name={icon} size={size} color={skin.textSecondary} />
     </Pressable>
   );
 }

@@ -3,7 +3,7 @@ import { Animated, StyleSheet, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useReduceMotion } from "@workspace/native-core/lib/use-reduce-motion";
-import { READER_BLOCK_PADDING } from "./mail-reader-layout";
+import { READER_BLOCK_GAP } from "./mail-reader-layout";
 
 const BODY_LINE_WIDTHS = [1, 0.94, 0.82, 0.9, 0.68, 0.76, 0.58] as const;
 const PULSE_REST_OPACITY = 0.7;
@@ -73,7 +73,7 @@ function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     body: {
       minHeight: 160,
-      padding: READER_BLOCK_PADDING,
+      paddingVertical: READER_BLOCK_GAP,
     },
     lines: {
       gap: theme.spacing["2.5"],

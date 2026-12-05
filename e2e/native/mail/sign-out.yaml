@@ -15,11 +15,10 @@ appId: ${APP_ID}
 - runFlow:
     when:
       visible:
-        id: mail-thread-message-0
-    commands:
-      - tapOn:
-          id: mail-thread-message-0
-          retryTapIfNoChange: false
+        id: mail-conversation-open
+    file: ../common/open-conversation-message.yaml
+    env:
+      INDEX: 0
 - runFlow:
     file: ../common/conversation-body.yaml
     env:

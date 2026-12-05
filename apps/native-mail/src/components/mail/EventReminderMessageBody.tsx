@@ -11,7 +11,7 @@ import type { EventReminderMailView } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { READER_BLOCK_PADDING } from "./mail-reader-layout";
+import { READER_BLOCK_GAP } from "./mail-reader-layout";
 
 const appUrl = APP_BASE_URL?.replace(/\/+$/, "");
 
@@ -133,7 +133,7 @@ function ReminderDetail({
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     container: {
-      padding: READER_BLOCK_PADDING,
+      paddingVertical: READER_BLOCK_GAP,
     },
     logo: {
       width: 36,

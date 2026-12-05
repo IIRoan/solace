@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { READER_BLOCK_PADDING } from "./mail-reader-layout";
+import { READER_BLOCK_GAP } from "./mail-reader-layout";
 
 export function EventReminderMessageBodyLoading() {
   const { theme } = useTheme();
@@ -58,7 +58,7 @@ export function EventReminderMessageBodyLoading() {
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     container: {
-      padding: READER_BLOCK_PADDING,
+      paddingVertical: READER_BLOCK_GAP,
     },
     block: {
       marginBottom: 0,

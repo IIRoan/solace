@@ -27,9 +27,11 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { READER_LINK_HEIGHT, READER_LINK_HIT_SLOP } from "./mail-reader-links";
 
 const SHEET_SNAP_POINTS = [0.5];
 
+/** A shield with the count of blocked trackers in the sender's line; it opens the hosts. */
 export function MailTrackerRow({ trackers }: { trackers: EmailTrackerSummary }) {
   const { theme } = useTheme();
   const skin = useMailSkin();
@@ -43,15 +45,13 @@ export function MailTrackerRow({ trackers }: { trackers: EmailTrackerSummary }) 
     <>
       <Pressable
         onPress={() => setOpen(true)}
-        style={styles.line}
+        hitSlop={READER_LINK_HIT_SLOP}
+        style={({ pressed }) => [styles.line, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel={`${notice.label}. Show details`}
       >
-        <Feather name="shield" size={12} color={skin.textTertiary} />
-        <Text style={styles.lineText} numberOfLines={1}>
-          {notice.label}
-        </Text>
-        <Feather name="chevron-right" size={14} color={skin.textTertiary} />
+        <Feather name="shield" size={13} color={skin.textSecondary} />
+        <Text style={styles.lineText}>{trackers.count}</Text>
       </Pressable>
 
       <Modal
@@ -86,12 +86,14 @@ export function MailTrackerRow({ trackers }: { trackers: EmailTrackerSummary }) 
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
     line: {
+      height: READER_LINK_HEIGHT,
+      minWidth: MAIL_LAYOUT.hitSize - READER_LINK_HIT_SLOP.left - READER_LINK_HIT_SLOP.right,
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: theme.spacing["1"],
-      minWidth: 0,
-      minHeight: MAIL_LAYOUT.hitSize,
-      marginVertical: -theme.spacing["2"],
+    },
+    pressed: {
+      opacity: 0.6,
     },
     modalRoot: {
       flex: 1,
@@ -101,7 +103,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const text = {
     lineText: {
       ...skin.meta,
-      flexShrink: 1,
+      fontSize: 14,
+      lineHeight: 19,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
   } satisfies Record<string, TextStyle>;
 

@@ -10,6 +10,7 @@ import {
   enrichSelfMailRecipient,
   getSimpleLoginForward,
   summarizeMailRecipients,
+  type EmailTrackerSummary,
   type TimeFormat,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -19,7 +20,9 @@ import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
 import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
 import { MailAuthResultsBadge } from "./MailAuthResultsBadge";
 import { MailRecipientsButton } from "./MailRecipientsSheet";
+import { MailTrackerRow } from "./MailTrackerRow";
 import { MailUnsubscribeRow } from "./MailUnsubscribeRow";
+import { READER_LINK_GAP } from "./mail-reader-links";
 import { RecipientSheet } from "./RecipientSheet";
 import {
   useMailSkin,
@@ -35,9 +38,10 @@ export type MailMessageHeaderProps = {
   onUnsubscribe: (message: JmapEmailMessage) => void;
   timeFormat: TimeFormat;
   timezone?: string;
+  trackers: EmailTrackerSummary;
 };
 
-const AVATAR_SIZE = 46;
+const AVATAR_SIZE = 40;
 
 export function MailMessageHeader({
   message,
@@ -48,6 +52,7 @@ export function MailMessageHeader({
   onUnsubscribe,
   timeFormat,
   timezone,
+  trackers,
 }: MailMessageHeaderProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
@@ -66,16 +71,15 @@ export function MailMessageHeader({
   const dateOptions = { timeFormat, timezone };
   const compactDate = formatMessageDate(message.receivedAt, dateOptions);
   const fullDate = formatMessageDate(message.receivedAt, { ...dateOptions, style: "full" });
-  const meta = [senderAddress, compactDate].filter(Boolean).join(" · ");
 
   return (
     <View style={styles.senderRow}>
       {sender ? (
         <RecipientSheet recipient={sender}>
-          <BlobatarAvatar email={sender.email} name={sender.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.xl} />
+          <BlobatarAvatar email={sender.email} name={sender.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.lg} />
         </RecipientSheet>
       ) : (
-        <BlobatarAvatar size={AVATAR_SIZE} borderRadius={theme.borderRadius.xl} />
+        <BlobatarAvatar size={AVATAR_SIZE} borderRadius={theme.borderRadius.lg} />
       )}
 
       <View style={styles.senderColumn}>
@@ -90,12 +94,27 @@ export function MailMessageHeader({
             <Text style={styles.senderName}>Unknown sender</Text>
           )}
           <MailAuthResultsBadge message={message} simpleLoginForward={getSimpleLoginForward(message) !== null} />
+          {compactDate ? (
+            <Text style={styles.date} numberOfLines={1} selectable>
+              {compactDate}
+            </Text>
+          ) : null}
         </View>
-        {meta ? (
-          <Text style={styles.meta} numberOfLines={1} selectable>
-            {meta}
-          </Text>
-        ) : null}
+        <View style={styles.metaLine}>
+          {senderAddress ? (
+            <Text style={[styles.meta, styles.address]} numberOfLines={1} selectable>
+              {senderAddress}
+            </Text>
+          ) : null}
+          <MailRecipientsButton summary={recipients} fullDate={fullDate} />
+          <MailTrackerRow trackers={trackers} />
+          <MailUnsubscribeRow
+            message={message}
+            identities={identities}
+            pending={unsubscribePending}
+            onUnsubscribe={onUnsubscribe}
+          />
+        </View>
         {recipients.selfTag ? (
           <View style={styles.tagLine} accessible accessibilityLabel={`Sent to your +${recipients.selfTag} address`}>
             <Feather name="tag" size={12} color={theme.colors.primaryBase} />
@@ -103,15 +122,7 @@ export function MailMessageHeader({
             <Text style={styles.tag}>+{recipients.selfTag}</Text>
           </View>
         ) : null}
-        <MailUnsubscribeRow
-          message={message}
-          identities={identities}
-          pending={unsubscribePending}
-          onUnsubscribe={onUnsubscribe}
-        />
       </View>
-
-      <MailRecipientsButton summary={recipients} fullDate={fullDate} />
     </View>
   );
 }
@@ -122,17 +133,22 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       alignItems: "flex-start" as const,
       gap: theme.spacing["3"],
-      paddingBottom: theme.spacing["1"],
     },
     senderColumn: {
       flex: 1,
       minWidth: 0,
-      gap: 2,
     },
     nameRow: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: theme.spacing["1"],
+      minWidth: 0,
+    },
+    metaLine: {
+      flexDirection: "row" as const,
+      flexWrap: "wrap" as const,
+      alignItems: "center" as const,
+      columnGap: READER_LINK_GAP,
       minWidth: 0,
     },
     nameSheet: {
@@ -150,16 +166,27 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const text = {
     senderName: {
       flexShrink: 1,
-      fontSize: 17,
-      lineHeight: 22,
+      fontSize: 16,
+      lineHeight: 21,
       fontWeight: "600" as TextStyle["fontWeight"],
       color: theme.colors.foreground,
+    },
+    date: {
+      ...skin.meta,
+      flexShrink: 0,
+      marginLeft: theme.spacing["1"],
+      fontSize: 13.5,
+      lineHeight: 19,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
     meta: {
       ...skin.meta,
       fontSize: 14,
       lineHeight: 19,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
+    },
+    address: {
+      flexShrink: 1,
     },
     tag: {
       ...skin.meta,
