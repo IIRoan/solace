@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, APP_URL, readFixture } from "../support/fixture";
-import { signIn, signOut, waitForWorkspace } from "../support/session";
+import { openSettingsPage, signIn, signOut, waitForWorkspace } from "../support/session";
 
 /** The loopback harness shares one socket address; proxy metadata gives this journey its own real auth budget. */
 async function independentClient(context: BrowserContext) {
@@ -25,7 +25,7 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
   await signIn(page, inviteEmail, invitePassword);
   const eventTitle = "Playwright recovered event";
   await page.getByRole("button", { name: "New event" }).click();
-  const editor = page.getByRole("dialog", { name: "Create event" });
+  const editor = page.getByRole("complementary", { name: "Create event" });
   await editor.getByLabel("Event title").fill(eventTitle);
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(editor).toBeHidden();
@@ -33,14 +33,8 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
   await expect(
     page.getByRole("main").getByRole("button", { name: eventName }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  const palette = page.getByRole("dialog", { name: "Command Palette" });
-  await palette.getByRole("option", { name: /^Account/ }).click();
-  await page
-    .getByRole("dialog", { name: "Account Settings", exact: true })
-    .getByRole("button", { name: /^Security/ })
-    .click();
-  const security = page.getByRole("dialog", { name: "Security", exact: true });
+  const security = await openSettingsPage(page, /^Account/);
+  await security.getByRole("button", { name: /^Security/ }).click();
   await security.getByRole("button", { name: /^Recovery kit/ }).click();
   await security.getByLabel("Current password").fill(invitePassword);
   await security
