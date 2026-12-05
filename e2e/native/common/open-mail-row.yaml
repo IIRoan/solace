@@ -1,0 +1,7 @@
+appId: ${APP_ID}
+---
+# Seeded sender names distinguish the row from subject text and a reply prefix.
+- tapOn:
+    text: "^(Unread, )?(Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test)(, (Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test))?( [+][0-9]+)?: ${MAIL_SUBJECT_PATTERN}$"
+    point: 95%,15%
+    retryTapIfNoChange: false

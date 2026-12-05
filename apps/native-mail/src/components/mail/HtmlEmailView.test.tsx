@@ -11,6 +11,11 @@ type MockWebViewProps = {
   injectedJavaScript: string;
   originWhitelist: string[];
   onMessage: (event: { nativeEvent: { data: string } }) => void;
+  onLoad: () => void;
+  onLoadStart: () => void;
+  onError: () => void;
+  onContentProcessDidTerminate: () => void;
+  onRenderProcessGone: () => void;
   onShouldStartLoadWithRequest: (request: { url: string }) => boolean;
 };
 
@@ -18,14 +23,14 @@ let mockWebViewHtml: string | null = null;
 let mockWebViewProps: MockWebViewProps | null = null;
 
 jest.mock("react-native", () => ({
-  ActivityIndicator: () => null,
+  ActivityIndicator: () => <div role="progressbar" />,
   Platform: { OS: "ios" },
   StyleSheet: {
     create: (styles: object) => styles,
     absoluteFill: {},
   },
   Text: ({ children }: { children?: ReactNode }) => children,
-  View: ({ children }: { children?: ReactNode }) => children,
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
 }));
 
 jest.mock("react-native-webview", () => ({
@@ -39,6 +44,7 @@ jest.mock("react-native-webview", () => ({
 
 const REMOTE_IMAGE_URL = "https://cdn.example.com/banner.png";
 const EMAIL_HTML = `<p>Hello</p><img src="${REMOTE_IMAGE_URL}" width="600" height="200" alt="Banner">`;
+const LIGHT_READER_PROPS = { isDark: false, appIsDark: false, theme: nativeMailLightTheme };
 
 describe("HtmlEmailView", () => {
   let container: HTMLDivElement;
@@ -62,6 +68,64 @@ describe("HtmlEmailView", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("reports readiness only after the current message's native document loads", () => {
+    const renderMessage = (id: string) => act(() => root.render(
+      <HtmlEmailView key={id} html={`<p>${id}</p>`} {...LIGHT_READER_PROPS} onLinkPress={onLinkPress} />,
+    ));
+    const currentWebView = () => {
+      if (!mockWebViewProps) throw new Error("WebView not rendered");
+      return mockWebViewProps;
+    };
+    const ready = () => container.querySelector('[data-testid="mail-html-body-ready"]');
+
+    renderMessage("opening");
+    const opening = currentWebView();
+    expect(ready()).toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+    act(() => opening.onLoad());
+    expect(ready()).not.toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).toBeNull();
+
+    renderMessage("reply");
+    expect(currentWebView().source.html).toContain("reply");
+    expect(ready()).toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+    act(() => opening.onLoad());
+    expect(ready()).toBeNull();
+    act(() => currentWebView().onMessage({ nativeEvent: { data: "h:240" } }));
+    expect(ready()).toBeNull();
+    act(() => currentWebView().onLoad());
+    expect(ready()).not.toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it("resets readiness for a changed document and never completes on load errors", () => {
+    const renderDocument = (html: string) => act(() => root.render(
+      <HtmlEmailView html={html} {...LIGHT_READER_PROPS} onLinkPress={onLinkPress} />,
+    ));
+    const currentWebView = () => {
+      if (!mockWebViewProps) throw new Error("WebView not rendered");
+      return mockWebViewProps;
+    };
+    const ready = () => container.querySelector('[data-testid="mail-html-body-ready"]');
+
+    renderDocument("<p>First document</p>");
+    const first = currentWebView();
+    act(() => first.onLoad());
+    expect(ready()).not.toBeNull();
+    renderDocument("<p>Changed document</p>");
+    expect(ready()).toBeNull();
+    act(() => first.onLoad());
+    expect(ready()).toBeNull();
+
+    for (const event of ["onLoadStart", "onError", "onContentProcessDidTerminate", "onRenderProcessGone"] as const) {
+      act(() => currentWebView()[event]());
+      expect(ready()).toBeNull();
+      act(() => currentWebView().onLoad());
+      expect(ready()).not.toBeNull();
+    }
   });
 
   it("blocks remote images when the caller does not opt in", () => {

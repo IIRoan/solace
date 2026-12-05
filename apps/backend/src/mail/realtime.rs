@@ -731,18 +731,28 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_follow_up_flush_after_an_active_sync() {
+        struct ReleaseHeldRequest(std_mpsc::Sender<()>);
+        impl Drop for ReleaseHeldRequest {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+
         let database = ScratchDatabase::create().await;
         let (release, held) = std_mpsc::channel::<()>();
         let held = StdMutex::new(Some(held));
         let fake = stalwart(move |method, _| {
-            if method == "Email/changes"
-                && let Some(held) = held.lock().unwrap().take()
-            {
-                let _ = held.recv_timeout(Duration::from_secs(30));
+            if method == "Email/changes" {
+                let first = held.lock().unwrap().take();
+                if let Some(held) = first {
+                    let _ = held.recv();
+                }
             }
             unchanged(method)
         })
         .await;
+        // Release before the fake and runtime drop, including when a negative assertion unwinds.
+        let release = ReleaseHeldRequest(release);
         let state = ready(&database, &fake, true).await;
         let (_subscription, mut events) = listen(&state, "sub-1");
         enqueue(
@@ -757,17 +767,29 @@ mod tests {
             changed("Mailbox", "2026-05-13T09:00:01.000Z", None),
             None,
         );
-        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(
+            state.mail_realtime.with(|inner| (
+                inner.in_flight.contains("acct-1"),
+                inner.flush_scheduled.contains("acct-1"),
+            )),
+            Some((true, false)),
+            "an active sync keeps its follow-up pending without scheduling another flush"
+        );
+        tokio::time::timeout(Duration::from_secs(30), flush(&state, "acct-1"))
+            .await
+            .expect("an in-flight flush refuses another sync without waiting for its release");
         assert_eq!(
             email_changes(&fake),
             1,
             "no second flush while one is in flight"
         );
-        release.send(()).unwrap();
+        drop(release);
         let published = collect(&mut events, 2).await;
         stop(&state);
         assert_eq!(email_changes(&fake), 2, "exactly one follow-up");
         assert_eq!(published.len(), 2);
+        assert_eq!(published[0].changed_types, ["Email"]);
+        assert_eq!(published[1].changed_types, ["Mailbox"]);
     }
 
     #[tokio::test]

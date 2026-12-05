@@ -125,6 +125,11 @@ function check(flux: string, gatewayDir?: string): void {
       checkFrontend(network, docs);
       checkGateway(findResource(docs, "Deployment", "notifications"), docs, "mail-gate");
       checkRedis(docs, network);
+      for (const name of ["app-database", "mail-database"]) {
+        const { parameters } = findResource(docs, "Cluster", name).spec.postgresql;
+        assert.equal(parameters.ssl_min_protocol_version, "TLSv1.3", name);
+        assert.equal(parameters.ssl_groups, "X25519MLKEM768:X25519:prime256v1", name);
+      }
       checkIngressRoutes(network, docs);
       checkStalwartConfig(network, docs);
     } else {
@@ -134,6 +139,7 @@ function check(flux: string, gatewayDir?: string): void {
       assert.ok(deployment.spec.minReadySeconds >= 60, replica);
       assert.deepEqual(deployment.spec.strategy, { type: "Recreate" }, replica);
       checkStalwartSecurity(deployment);
+      checkMailDatabaseTls(deployment, docs);
       checkServiceTargets(network, deployment, "mail-live", "mail-inbound", "mail-public-direct");
       const gateway = findContainer(deployment, "gateway");
       const stalwart = findContainer(deployment, "stalwart");
@@ -178,6 +184,41 @@ function checkFrontend(network: Manifest[], workloads: Manifest[]): void {
   assert.deepEqual(pod.containers.map((container: Manifest) => container.name), ["frontend"]);
   assert.match(pod.containers[0].image, PINNED_IMAGE);
   assert.deepEqual(pod.containers[0].lifecycle.preStop, { sleep: { seconds: 5 } });
+}
+
+function checkMailDatabaseTls(deployment: Manifest, docs: Manifest[]): void {
+  const { volumes } = deployment.spec.template.spec;
+  const gateway = findContainer(deployment, "gateway");
+  const { name } = volumes.find(
+    (volume: Manifest) => volume.name === "config",
+  ).configMap;
+  const bootstrap = JSON.parse(
+    findResource(docs, "ConfigMap", name).data["config.json"],
+  );
+  assert.equal(bootstrap.host, "127.0.0.1");
+  assert.equal(bootstrap.port, 15432);
+  assert.equal(bootstrap.useTls, false);
+  assert.equal(bootstrap.allowInvalidCerts, false);
+  assert.ok(
+    gateway.env.some(
+      (entry: Manifest) =>
+        entry.name === "STALWART_DATABASE_CA_PATH" &&
+        entry.value === "/etc/mail-database-ca/ca.crt",
+    ),
+  );
+  assert.ok(
+    gateway.volumeMounts.some(
+      (mount: Manifest) =>
+        mount.name === "mail-database-ca" &&
+        mount.mountPath === "/etc/mail-database-ca" &&
+        mount.readOnly === true,
+    ),
+  );
+  const ca = volumes.find(
+    (volume: Manifest) => volume.name === "mail-database-ca",
+  );
+  assert.equal(ca.secret.secretName, "mail-database-ca");
+  assert.deepEqual(ca.secret.items, [{ key: "ca.crt", path: "ca.crt" }]);
 }
 
 function checkServiceTargets(network: Manifest[], workload: Manifest, ...services: string[]): void {

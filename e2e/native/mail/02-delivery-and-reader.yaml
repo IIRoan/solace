@@ -25,5 +25,8 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 60000
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - assertVisible: ".*Maestro body survives encrypted draft storage.*"

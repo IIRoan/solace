@@ -56,6 +56,7 @@ spec:
       shared_buffers: 48MB
       wal_keep_size: 128MB
       ssl_min_protocol_version: TLSv1.3
+      ssl_groups: X25519MLKEM768:X25519:prime256v1
       wal_receiver_timeout: 5s
       wal_sender_timeout: 5s
     synchronous:

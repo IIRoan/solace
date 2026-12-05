@@ -115,6 +115,8 @@ spec:
               value: '8080'
             - name: STALWART_GATE_LUA_PATH
               value: /opt/mail/admin-gate.lua
+            - name: STALWART_DATABASE_CA_PATH
+              value: /etc/mail-database-ca/ca.crt
           envFrom:
             - secretRef:
                 name: mail-live-auth
@@ -139,6 +141,9 @@ spec:
           volumeMounts:
             - mountPath: /etc/relay-secondary
               name: standby-relay
+              readOnly: true
+            - mountPath: /etc/mail-database-ca
+              name: mail-database-ca
               readOnly: true
             - mountPath: /opt/mail
               name: config
@@ -177,6 +182,13 @@ spec:
           secret:
             defaultMode: 288
             secretName: mail-standby-relay-tls
+        - name: mail-database-ca
+          secret:
+            defaultMode: 420
+            secretName: mail-database-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
         - configMap:
             defaultMode: 420
             name: mail-live-config-a

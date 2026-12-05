@@ -40,4 +40,6 @@ kubectl -n solace-mail get endpointslices -l kubernetes.io/service-name=mail-liv
 
 After a rollout, verify both mail replicas, public API health, JMAP discovery and STARTTLS on both MX endpoints. A successful build alone does not establish that a deployment is healthy.
 
+For database transport changes, run `scripts/check-zeabur.ts` and the Stalwart gateway tests, including `postgres-tls.test.mts` with `HAPROXY_TEST_BINARY`. Preserve the existing replica readiness gate. Resolve each CNPG cluster's current primary before reading aggregate TLS statistics; verify new connections and primary failover separately. [Cryptographic policy](../docs/crypto-policy.md#transport-evidence-2026-12-04) records measured groups, classical fallback, CA dependencies and unresolved internal/storage/provider paths. TLS 1.3 alone is not evidence of hybrid exchange.
+
 If a mail rollout fails, retain the healthy peer and follow the [image recovery procedure](prerequisites/README.md#recover-an-image-rollout). Keep backup credentials, data and private recovery records outside this repository.

@@ -23,3 +23,5 @@ done
 ```
 
 Confirm both MX records and priorities. A successful handshake verifies the public listener and certificate. Test local-backend recovery and failover separately when making routing changes.
+
+To audit hybrid capability, repeat each STARTTLS command with `-tls1_3 -groups X25519MLKEM768`, then `-tls1_3 -groups X25519`, bounding each probe with `timeout 20s`. Record the group, cipher, verification result and endpoint role; do not submit mail or retain payloads. Inbound STARTTLS does not establish the algorithms used by Stalwart-to-relay mTLS or Internet SMTP egress. Their remaining verification gates are tracked in [the cryptographic policy](../../../docs/crypto-policy.md#transport-evidence-2026-12-04).

@@ -46,7 +46,10 @@ appId: ${APP_ID}
 - runFlow: ../common/sign-out.yaml
 - runFlow: ../common/sign-in.yaml
 - runFlow: ../common/conversation-inbox.yaml
-- tapOn: ".*Maestro conversation.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro conversation.*"
 - runFlow:
     file: ../common/conversation-body.yaml
     env:

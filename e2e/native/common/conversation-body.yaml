@@ -1,6 +1,11 @@
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
+    label: Wait for the current HTML document
+    visible:
+      id: mail-html-body-ready
+    timeout: 10000
+- extendedWaitUntil:
     label: Wait for the expanded message body
     visible:
       id: mail-html-body
