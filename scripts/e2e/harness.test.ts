@@ -848,6 +848,53 @@ it("quote checks accept reveal prerequisites but reject missing, ambiguous or we
   }
 });
 
+it("mailbox row opens distinguish parent labels and use the main region in either expansion state", () => {
+  const parsed = Bun.YAML.parse(readFileSync(join(REPO, "e2e/native/common/open-mail-row.yaml"), "utf8"));
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing row-open flow");
+  const tap = parsed[1][0].tapOn;
+  expect(tap.retryTapIfNoChange).toBe(false);
+  const label = new RegExp(tap.text.replace("${MAIL_SUBJECT_PATTERN}", ".*Maestro round trip.*"));
+  for (const text of ["Maestro Journey: Maestro round trip", "Unread, Maestro Journey: Maestro round trip", "Maestro Correspondent: Re: Maestro round trip, labels Fixture", "journey@solace.test: Maestro round trip", "correspondent@solace.test: Re: Maestro round trip", "Maestro Journey, Maestro Correspondent: Maestro round trip"])
+    expect(label.test(text)).toBe(true);
+  for (const text of ["Maestro round trip", "Re: Maestro round trip", "Show 2 messages", "Maestro Journey", "Select conversation", "Maestro Journey: Maestro retained draft", "unrelated@solace.test: Maestro round trip", "journey@solaceXtest: Maestro round trip", "Maestro Stranger: Maestro round trip"])
+    expect(label.test(text)).toBe(false);
+
+  const inside = (point: number[], rect: number[]) => point[0] > rect[0] && point[0] < rect[2] && point[1] > rect[1] && point[1] < rect[3];
+  const percentages = tap.point.split(",").map((part: string) => Number(part.replace("%", "")) / 100);
+  for (const fixture of [
+    { state: "collapsed", row: [8, 156, 432, 270], earlier: null },
+    { state: "expanded", row: [8, 156, 432, 270], earlier: [76, 218, 432, 270] },
+    { state: "expanded-three-messages", row: [8, 156, 432, 310], earlier: [76, 218, 432, 310] },
+  ]) {
+    const [left, top, right, bottom] = fixture.row;
+    const point = [left + percentages[0] * (right - left), top + percentages[1] * (bottom - top)];
+    expect(inside(point, [360, 156, 432, 200])).toBe(true);
+    expect(inside(point, [18, 156, 76, 218])).toBe(false);
+    expect(inside(point, [180, 155, 260, 220])).toBe(false);
+    if (fixture.earlier) {
+      expect(inside(point, fixture.earlier)).toBe(false);
+      expect(inside([left + 0.5 * (right - left), top + 0.85 * (bottom - top)], fixture.earlier)).toBe(true);
+    }
+  }
+  expect(tap).toEqual({ text: "^(Unread, )?(Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test)(, (Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test))?( [+][0-9]+)?: ${MAIL_SUBJECT_PATTERN}$", point: "95%,15%", retryTapIfNoChange: false });
+});
+
+it("mailbox-open helpers do not replace drafts, search results or thread-card actions", () => {
+  let opens = 0;
+  for (const name of ["common/online-recovery", "common/received-roundtrip", "mail/02-delivery-and-reader", "mail/06-message-actions", "mail/07-conversation-first-message", "mail/08-conversation-replies", "mail/09-conversation-reader", "mail/offline", "mail/sign-out"]) {
+    const parsed = Bun.YAML.parse(readFileSync(join(REPO, `e2e/native/${name}.yaml`), "utf8"));
+    if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing mailbox flow");
+    for (const command of parsed[1]) {
+      if (!command.runFlow?.file?.endsWith("open-mail-row.yaml")) continue;
+      expect([".*Maestro round trip.*", ".*Maestro conversation.*"]).toContain(command.runFlow.env.MAIL_SUBJECT_PATTERN);
+      opens += 1;
+    }
+  }
+  expect(opens).toBe(16);
+  for (const name of ["mail/01-unlock-and-draft", "mail/03-mailboxes-and-settings", "common/conversation-cycle", "common/conversation-reply"])
+    expect(readFileSync(join(REPO, `e2e/native/${name}.yaml`), "utf8")).not.toContain("open-mail-row.yaml");
+});
+
 it("conversation evidence separates document readiness without rebasing tap-to-body", async () => {
   const root = journeyRoot();
   const ready = (status: string, timestamp: number) => entry(status, { assertConditionCommand: {

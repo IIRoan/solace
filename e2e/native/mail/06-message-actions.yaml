@@ -3,7 +3,10 @@ appId: ${APP_ID}
 - runFlow: ../common/open-app.yaml
 - tapOn: ".*Switch mailbox"
 - tapOn: Inbox
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - extendedWaitUntil:
     visible:
       text: More
@@ -21,7 +24,10 @@ appId: ${APP_ID}
     visible: Compose message
     timeout: 30000
 - assertVisible: "Unread, .*Maestro round trip.*"
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - tapOn: Move
 - assertVisible: Move to
 - tapOn: Maestro renamed folder
@@ -40,7 +46,10 @@ appId: ${APP_ID}
 - runFlow: ../common/open-app.yaml
 - tapOn: ".*Switch mailbox"
 - tapOn: Maestro renamed folder
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - assertVisible: ".*Maestro body survives encrypted draft storage.*"
 - tapOn: Trash
 - extendedWaitUntil:
@@ -55,7 +64,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - assertVisible: ".*Maestro body survives encrypted draft storage.*"
 - tapOn: More
 - tapOn: Restore to inbox
@@ -68,7 +80,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
-- tapOn: ".*Maestro round trip.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - assertVisible: ".*Maestro body survives encrypted draft storage.*"
 - takeScreenshot: ${SCREENSHOT_DIR}/restored-from-trash
 - runFlow: ../common/go-back.yaml
