@@ -24,6 +24,7 @@ async function createEvent(page: Page, title: string) {
 
 /** Deletes through the event details and its confirmation, and returns the toast that offers Undo. */
 async function deleteEvent(page: Page, title: string, scanConfirm = false) {
+  await settleToasts(page);
   await eventButton(page, title).click();
   await eventSheet(page, "Event details").getByRole("button", { name: "Delete" }).click();
   const confirm = page.getByRole("dialog", { name: `Delete “${title}”?` });
