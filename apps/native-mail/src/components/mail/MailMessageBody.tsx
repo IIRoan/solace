@@ -27,7 +27,7 @@ import { READER_BLOCK_PADDING, readerSectionColor } from "./mail-reader-layout";
 import { MailSimpleLoginSection } from "./MailSimpleLoginSection";
 import { EventReminderMessageBody } from "./EventReminderMessageBody";
 import { EventReminderMessageBodyLoading } from "./EventReminderMessageBodyLoading";
-import { MessageDecryptingSkeleton } from "./MessageDecryptingLoader";
+import { MailBodyLoader } from "./MailBodyLoader";
 import {
   MAIL_LAYOUT,
   useMailSkin,
@@ -80,6 +80,8 @@ export function MailMessageBody({
   const { settings: displaySettings, addTrustedSender } = useMailDisplaySettings();
   const onLinkPress = useMailLinkPress();
   const [loadedMessageId, setLoadedMessageId] = useState<string | null>(null);
+  const [openedAt] = useState(Date.now);
+  const loader = <MailBodyLoader openedAt={openedAt} encrypted={content.encryption !== "plain"} />;
   const senderEmail = content.message?.from?.[0]?.email ?? null;
   const remoteContent = resolveReaderRemoteContent({
     settings: displaySettings,
@@ -143,7 +145,7 @@ export function MailMessageBody({
         ) : null}
 
         {content.isDecrypting ? (
-          <MessageDecryptingSkeleton />
+          loader
         ) : decryptError ? (
           <DecryptError
             theme={theme}
@@ -170,6 +172,7 @@ export function MailMessageBody({
             blockRemoteImages={remoteContent.blockRemoteImages}
             blockTrackingPixels={displaySettings.blockTrackingPixels}
             onLinkPress={onLinkPress}
+            loader={loader}
             style={styles.fullWidth}
           />
         ) : quoted.text ? (
