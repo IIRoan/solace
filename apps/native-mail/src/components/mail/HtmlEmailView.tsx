@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   Platform,
   StyleSheet,
   Text,
@@ -107,6 +106,8 @@ interface HtmlEmailViewProps {
   blockTrackingPixels?: boolean;
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
+  /** Covers the page until it has loaded. */
+  loader: ReactNode;
 }
 
 export function HtmlEmailView({
@@ -118,6 +119,7 @@ export function HtmlEmailView({
   blockTrackingPixels = true,
   style,
   onLinkPress,
+  loader,
 }: HtmlEmailViewProps) {
   const [webViewHeight, setWebViewHeight] = useState(400);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -202,15 +204,7 @@ export function HtmlEmailView({
           : {})}
       />
       {!isLoaded && (
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.loader,
-            { backgroundColor: canvasColor },
-          ]}
-        >
-          <ActivityIndicator color={theme.colors.primaryBase} />
-        </View>
+        <View style={[StyleSheet.absoluteFill, styles.loader]}>{loader}</View>
       )}
     </View>
   );
@@ -241,8 +235,7 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.foreground,
     },
     loader: {
-      alignItems: "center",
-      justifyContent: "center",
+      backgroundColor: theme.colors.card,
     },
   });
 }
