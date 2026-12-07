@@ -145,15 +145,17 @@ function CategoriesListView({
   );
 }
 
-function CategoryColorPicker({
+export function CategoryColorPicker({
   value,
   onChange,
+  label = "Category color",
 }: {
   value: EventColor;
   onChange: (color: EventColor) => void;
+  label?: string;
 }) {
   return (
-    <div role="radiogroup" aria-label="Category color" className="flex flex-wrap gap-1">
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1">
       {PRESET_COLOR_OPTIONS.map((preset) => (
         <button
           key={preset.value}

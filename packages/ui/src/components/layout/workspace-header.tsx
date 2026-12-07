@@ -9,7 +9,8 @@ import { NavUser } from "../navigation/nav-user";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
-export type WorkspaceApp = "calendar" | "mail";
+/** Lists has no title in the switch; it opens from the account menu. */
+export type WorkspaceApp = "calendar" | "mail" | "lists";
 
 const APPS = [
   { id: "mail", label: "Mail", href: "/mail" },
@@ -29,6 +30,8 @@ export interface WorkspaceHeaderProps {
   user?: User;
   onLogout?: () => void;
   onOpenSettings?: () => void;
+  /** Set only for accounts with Lists, which the account menu then opens. */
+  listsHref?: string;
   /** Compose or New event, the one accent control of the view. */
   primaryAction?: WorkspaceAction;
   className?: string;
@@ -41,6 +44,7 @@ export function WorkspaceHeader({
   user,
   onLogout,
   onOpenSettings,
+  listsHref,
   primaryAction,
   className,
 }: WorkspaceHeaderProps) {
@@ -86,7 +90,15 @@ export function WorkspaceHeader({
           <TooltipContent side="bottom">{primaryAction.label}</TooltipContent>
         </Tooltip>
       ) : null}
-      {user ? <NavUser user={user} onLogout={onLogout} onOpenSettings={onOpenSettings} /> : null}
+      {user ? (
+        <NavUser
+          user={user}
+          onLogout={onLogout}
+          onOpenSettings={onOpenSettings}
+          listsHref={listsHref}
+          listsCurrent={activeApp === "lists"}
+        />
+      ) : null}
     </header>
   );
 }

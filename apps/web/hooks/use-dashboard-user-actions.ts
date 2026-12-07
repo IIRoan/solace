@@ -9,7 +9,8 @@ import { createDraftCalendarEvent } from "@/lib/calendar-event-drafts";
 
 const log = createLogger("dashboard-user-actions");
 
-async function handleLogout() {
+/** Signs out from any workspace page, Lists included. */
+export async function handleLogout() {
   const finishNavigation = beginAuthNavigation("/");
   if (!finishNavigation) return;
   try {

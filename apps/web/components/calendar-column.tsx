@@ -11,6 +11,7 @@ import { UpcomingAgenda } from "@/components/upcoming-agenda";
 import { NextMailCard } from "@/components/workspace/next-mail-card";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useInboxSummary } from "@/hooks/use-inbox-summary";
+import { useListsHref } from "@/hooks/use-lists";
 import { useSettings } from "@/hooks/use-settings";
 import { useSession } from "@/lib/auth-client";
 import { resolveAvatarUrl } from "@/lib/profile-picture";
@@ -22,6 +23,7 @@ export function CalendarHeader({ className }: { className?: string }) {
   const { settings } = useSettings();
   const calendarData = useSharedCalendarData();
   const { unreadCount } = useInboxSummary();
+  const listsHref = useListsHref();
   const { handleLogout, openNewEventEditor } = useDashboardUserActions({
     defaultCalendarId: settings?.defaultCalendarId,
     fallbackCalendarId: calendarData.calendars?.[0]?.id,
@@ -40,6 +42,7 @@ export function CalendarHeader({ className }: { className?: string }) {
       }}
       onLogout={() => void handleLogout().catch(() => undefined)}
       onOpenSettings={openPalette}
+      listsHref={listsHref}
       primaryAction={{
         label: "New event",
         icon: <Plus aria-hidden className="size-[21px]" />,
