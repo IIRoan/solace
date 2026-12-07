@@ -10,6 +10,7 @@ import {
 import { HtmlEmailView } from "./HtmlEmailView";
 
 type MockWebViewProps = {
+  ref?: React.Ref<{ injectJavaScript: (script: string) => void }>;
   source: { html: string };
   injectedJavaScript: string;
   originWhitelist: string[];
@@ -23,7 +24,11 @@ type MockWebViewProps = {
 };
 
 function pageId(props: MockWebViewProps) {
-  return props.source.html.match(/data-solace-page="([^" ]+)"/)?.[1] ?? "unscoped";
+  return (
+    (mockDocuments.get(props) ?? props.source.html).match(
+      /data-solace-page="([^" ]+)"/,
+    )?.[1] ?? "unscoped"
+  );
 }
 
 function report(props: MockWebViewProps, data: string) {
@@ -35,6 +40,22 @@ function loaded(props: MockWebViewProps) {
   report(props, "ready");
 }
 
+let mockAutoBoot = true;
+let mockNativeDocument: Document | null = null;
+let mockNativeWindow: object;
+let mockDocuments = new WeakMap<MockWebViewProps, string>();
+function mockApplyScript(script: string, props: MockWebViewProps) {
+  if (!mockNativeDocument) throw new Error("Native shell not loaded");
+  runInNewContext(script, {
+    document: mockNativeDocument,
+    DOMParser: window.DOMParser,
+    window: mockNativeWindow,
+    setTimeout: jest.fn(),
+    clearTimeout: jest.fn(),
+  });
+  mockWebViewHtml = mockNativeDocument.documentElement.outerHTML;
+  mockDocuments.set(props, mockWebViewHtml);
+}
 let mockWebViewMounts = 0;
 let mockWebViewHtml: string | null = null;
 let mockWebViewProps: MockWebViewProps | null = null;
@@ -63,12 +84,38 @@ jest.mock("react-native", () => ({
 
 jest.mock("react-native-webview", () => ({
   WebView: (props: MockWebViewProps) => {
-    const { useEffect } = jest.requireActual<typeof import("react")>("react");
-    useEffect(() => {
+    const { useLayoutEffect, useImperativeHandle, useRef } =
+      jest.requireActual<typeof import("react")>("react");
+    useImperativeHandle(props.ref, () => ({
+      injectJavaScript: (script: string) => mockApplyScript(script, props),
+    }));
+    const initialProps = useRef(props);
+    useLayoutEffect(() => {
+      const initial = initialProps.current;
       mockWebViewMounts += 1;
+      mockNativeDocument = new globalThis.window.DOMParser().parseFromString(
+        initial.source.html,
+        "text/html",
+      );
+      Object.defineProperty(mockNativeDocument, "readyState", {
+        value: "complete",
+      });
+      mockNativeWindow = Object.assign(new EventTarget(), {
+        innerWidth: 300,
+        ReactNativeWebView: { postMessage: jest.fn() },
+      });
+      if (mockAutoBoot)
+        initial.onMessage({
+          nativeEvent: {
+            data: `${mockNativeDocument.documentElement.getAttribute("data-solace-page")}:ready`,
+          },
+        });
     }, []);
-    mockWebViewHtml = props.source.html;
     mockWebViewProps = props;
+    mockDocuments.set(
+      props,
+      mockNativeDocument?.documentElement.outerHTML ?? props.source.html,
+    );
     return null;
   },
 }));
@@ -98,7 +145,10 @@ describe("HtmlEmailView", () => {
   beforeEach(() => {
     onLinkPress.mockReset();
     mockWebViewMounts = 0;
+    mockAutoBoot = true;
     mockWebViewHtml = null;
+    mockNativeDocument = null;
+    mockDocuments = new WeakMap();
     mockWebViewProps = null;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -140,14 +190,22 @@ describe("HtmlEmailView", () => {
 
     renderMessage("reply");
     expect(mockWebViewMounts).toBe(1);
-    expect(container.querySelector("[data-height]")?.getAttribute("data-height")).toBe("400");
+    expect(
+      container.querySelector("[data-height]")?.getAttribute("data-height"),
+    ).toBe("400");
     act(() => report(opening, "h:900"));
-    expect(container.querySelector("[data-height]")?.getAttribute("data-height")).toBe("400");
-    expect(currentWebView().source.html).toContain("reply");
+    expect(
+      container.querySelector("[data-height]")?.getAttribute("data-height"),
+    ).toBe("400");
+    expect(mockDocuments.get(currentWebView())).toContain("reply");
     expect(ready()).toBeNull();
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
     act(() => loaded(opening));
-    expect(opening.onShouldStartLoadWithRequest({ url: "https://example.com/previous" })).toBe(false);
+    expect(
+      opening.onShouldStartLoadWithRequest({
+        url: "https://example.com/previous",
+      }),
+    ).toBe(false);
     expect(onLinkPress).not.toHaveBeenCalled();
     expect(ready()).toBeNull();
     act(() => report(currentWebView(), "h:240"));
@@ -157,28 +215,123 @@ describe("HtmlEmailView", () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
+  it("applies only the latest message when the native shell finishes starting", () => {
+    mockAutoBoot = false;
+    const render = (id: string) =>
+      act(() =>
+        root.render(
+          <HtmlEmailView
+            html={`<p>${id}</p>`}
+            {...LIGHT_READER_PROPS}
+            messageId={id}
+            onLinkPress={onLinkPress}
+          />,
+        ),
+      );
+    render("First pending");
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    const source = mockWebViewProps.source;
+    const boot = source.html.match(/data-solace-page="([^" ]+)"/)?.[1];
+    expect(source.html).not.toContain("First pending");
+    render("Second pending");
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    act(() =>
+      mockWebViewProps?.onMessage({ nativeEvent: { data: `${boot}:ready` } }),
+    );
+    expect(mockWebViewProps.source).toBe(source);
+    expect(mockWebViewHtml).toContain("Second pending");
+    expect(mockWebViewHtml).not.toContain("First pending");
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
+  });
+
+  it("restores the current content after the native shell reloads", () => {
+    act(() =>
+      root.render(
+        <HtmlEmailView
+          html={EMAIL_HTML}
+          {...LIGHT_READER_PROPS}
+          onLinkPress={onLinkPress}
+        />,
+      ),
+    );
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
+    act(() => mockWebViewProps?.onContentProcessDidTerminate());
+    mockNativeDocument = new window.DOMParser().parseFromString(
+      mockWebViewProps.source.html,
+      "text/html",
+    );
+    Object.defineProperty(mockNativeDocument, "readyState", {
+      value: "complete",
+    });
+    const boot =
+      mockNativeDocument.documentElement.getAttribute("data-solace-page");
+    act(() =>
+      mockWebViewProps?.onMessage({ nativeEvent: { data: `${boot}:ready` } }),
+    );
+    expect(mockWebViewHtml).toContain("Hello");
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
+  });
+
   it("loads identical bodies as distinct messages without replacing the native WebView", () => {
-    const render = (id: string) => act(() => root.render(
-      <HtmlEmailView html={EMAIL_HTML} {...LIGHT_READER_PROPS} messageId={id} onLinkPress={onLinkPress} />,
-    ));
+    const render = (id: string) =>
+      act(() =>
+        root.render(
+          <HtmlEmailView
+            html={EMAIL_HTML}
+            {...LIGHT_READER_PROPS}
+            messageId={id}
+            onLinkPress={onLinkPress}
+          />,
+        ),
+      );
     render("first");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     const previous = mockWebViewProps;
     act(() => loaded(previous));
     render("second-->");
     expect(mockWebViewMounts).toBe(1);
-    expect(mockWebViewHtml).not.toBe(previous.source.html);
+    expect(mockWebViewHtml).not.toBe(mockDocuments.get(previous));
+    expect(mockWebViewProps?.source).toBe(previous.source);
+    expect(previous.source.html).not.toContain("Hello");
     expect(mockWebViewHtml).not.toContain("second-->");
     act(() => loaded(previous));
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
     act(() => mockWebViewProps && loaded(mockWebViewProps));
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
   });
 
   it("ignores a previous document's events delivered to the latest native handler", () => {
-    const render = (id: string) => act(() => root.render(
-      <HtmlEmailView html={EMAIL_HTML} {...LIGHT_READER_PROPS} messageId={id} onLinkPress={onLinkPress} />,
-    ));
+    const render = (id: string) =>
+      act(() =>
+        root.render(
+          <HtmlEmailView
+            html={EMAIL_HTML}
+            {...LIGHT_READER_PROPS}
+            messageId={id}
+            onLinkPress={onLinkPress}
+          />,
+        ),
+      );
     render("first");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     const first = mockWebViewProps;
@@ -189,25 +342,43 @@ describe("HtmlEmailView", () => {
       current.onLoad?.();
       current.onMessage({ nativeEvent: { data: `${pageId(first)}:ready` } });
       current.onMessage({ nativeEvent: { data: `${pageId(first)}:h:900` } });
-      current.onMessage({ nativeEvent: { data: `${pageId(first)}:link:{"href":"https://example.com/previous","text":"Previous"}` } });
+      current.onMessage({
+        nativeEvent: {
+          data: `${pageId(first)}:link:{"href":"https://example.com/previous","text":"Previous"}`,
+        },
+      });
     });
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
-    expect(container.querySelector("[data-height]")?.getAttribute("data-height")).toBe("400");
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector("[data-height]")?.getAttribute("data-height"),
+    ).toBe("400");
     expect(onLinkPress).not.toHaveBeenCalled();
     act(() => report(current, "ready"));
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
     render("first");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     const reopened = mockWebViewProps;
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
-    act(() => reopened.onMessage({ nativeEvent: { data: `${pageId(first)}:ready` } }));
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() =>
+      reopened.onMessage({ nativeEvent: { data: `${pageId(first)}:ready` } }),
+    );
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
     act(() => report(reopened, "ready"));
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).not.toBeNull();
     render("second");
     render("first");
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="mail-html-body-ready"]'),
+    ).toBeNull();
     act(() => mockWebViewProps && loaded(mockWebViewProps));
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
     expect(mockWebViewMounts).toBe(1);
@@ -252,7 +423,7 @@ describe("HtmlEmailView", () => {
     }
   });
 
-  it("keeps the WebView and measured height when images or the theme change", () => {
+  it("preserves the viewport and loader across image-policy changes, and reuses the renderer for themes", () => {
     const render = (images: boolean, dark: boolean) =>
       act(() =>
         root.render(
@@ -274,7 +445,21 @@ describe("HtmlEmailView", () => {
     expect(
       container.querySelector("[data-height]")?.getAttribute("data-height"),
     ).toBe("240");
-    expect(mockWebViewMounts).toBe(1);
+    expect(mockWebViewMounts).toBe(2);
+    const current = mockWebViewProps;
+    if (!current) throw new Error("WebView not rendered");
+    expect(pageId(current)).not.toBe(pageId(previous));
+    act(() =>
+      current.onMessage({ nativeEvent: { data: `${pageId(previous)}:ready` } }),
+    );
+    act(() =>
+      current.onMessage({
+        nativeEvent: {
+          data: `${pageId(previous)}:link:{"href":"https://example.com/previous","text":"Previous"}`,
+        },
+      }),
+    );
+    expect(onLinkPress).not.toHaveBeenCalled();
     expect(
       container.querySelector('[data-testid="mail-html-body-ready"]'),
     ).toBeNull();
@@ -285,7 +470,7 @@ describe("HtmlEmailView", () => {
       container.querySelector('[data-testid="mail-html-body-ready"]'),
     ).not.toBeNull();
     render(true, true);
-    expect(mockWebViewMounts).toBe(1);
+    expect(mockWebViewMounts).toBe(2);
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
@@ -379,11 +564,14 @@ describe("HtmlEmailView", () => {
       innerWidth: 0,
       ReactNativeWebView: { postMessage },
     });
-    runInNewContext(mockWebViewProps.injectedJavaScript, {
+    const delayed: (() => void)[] = [];
+    const context = {
       window: viewport,
       document,
-      setTimeout: jest.fn(),
-    });
+      setTimeout: (callback: () => void) => delayed.push(callback),
+      clearTimeout: jest.fn(),
+    };
+    runInNewContext(mockWebViewProps.injectedJavaScript, context);
     expect(postMessage).toHaveBeenCalledWith("fixture:ready");
     expect(document.body.style.transform).toBe("");
 
@@ -395,6 +583,17 @@ describe("HtmlEmailView", () => {
     viewport.dispatchEvent(new Event("resize"));
     expect(document.body.style.transform).toBe("");
     expect(document.body.style.width).toBe("");
+
+    const oldTimers = delayed.slice();
+    document.documentElement.setAttribute("data-solace-page", "next");
+    runInNewContext(mockWebViewProps.injectedJavaScript, context);
+    document.body.style.width = "123px";
+    document.body.style.transform = "scale(0.75)";
+    postMessage.mockClear();
+    oldTimers.forEach((run) => run());
+    expect(document.body.style.width).toBe("123px");
+    expect(document.body.style.transform).toBe("scale(0.75)");
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it("covers the page with the reader's loader until it has loaded", () => {

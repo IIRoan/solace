@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { stripHtmlTags } from "@workspace/calendar-core";
@@ -28,18 +34,31 @@ try {
 /** Injected after load: hand link taps to the host, scale wide tables to device width, then report the visual height so the host can resize. */
 const FIT_AND_REPORT_SCRIPT = `
 (function() {
+  if (typeof window.__solaceReaderCleanup === 'function') window.__solaceReaderCleanup();
+  var active = true;
+  var timers = [];
   var page = document.documentElement.getAttribute('data-solace-page');
+  window.__solaceReaderCleanup = function() {
+    active = false;
+    document.removeEventListener('click', click, true);
+    window.removeEventListener('resize', run);
+    window.removeEventListener('load', bind);
+    timers.forEach(clearTimeout);
+  };
   function report(message) {
-    window.ReactNativeWebView.postMessage(page + ':' + message);
+    if (active) window.ReactNativeWebView.postMessage(page + ':' + message);
   }
-  document.addEventListener('click', function(e) {
+  function click(e) {
+    if (!active) return;
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     e.preventDefault();
     report('link:' + JSON.stringify({ href: a.href, text: (a.textContent || '').slice(0, 512) }));
-  }, true);
+  }
+  document.addEventListener('click', click, true);
   var lastH = 0;
   function run() {
+    if (!active) return;
     var dw = window.innerWidth;
     // A newly mounted WebView can run this before Android gives it a width.
     if (dw <= 0) return;
@@ -64,6 +83,7 @@ const FIT_AND_REPORT_SCRIPT = `
     }
   }
   function bind() {
+    if (!active) return;
     run();
     report('ready');
     window.addEventListener('resize', run);
@@ -71,8 +91,7 @@ const FIT_AND_REPORT_SCRIPT = `
     for (var i = 0; i < imgs.length; i++) {
       if (!imgs[i].complete) imgs[i].addEventListener('load', run);
     }
-    setTimeout(run, 120);
-    setTimeout(run, 400);
+    timers.push(setTimeout(run, 120), setTimeout(run, 400));
   }
   if (document.readyState === 'complete') { bind(); }
   else { window.addEventListener('load', bind); }
@@ -124,6 +143,13 @@ export function HtmlEmailView({
   onLinkPress,
   loader,
 }: HtmlEmailViewProps) {
+  const [selection, setSelection] = useState({ messageId, visit: 0 });
+  if (selection.messageId !== messageId) {
+    setSelection({ messageId, visit: selection.visit + 1 });
+  }
+  const [loadedVisit, setLoadedVisit] = useState<number | null>(null);
+  const [height, setHeight] = useState({ messageId, value: 400 });
+  const webViewHeight = height.messageId === messageId ? height.value : 400;
   const styles = createStyles(theme);
 
   // The mail lies straight on the sheet; one kept light in the dark theme gets a light canvas of its own.
@@ -156,13 +182,17 @@ export function HtmlEmailView({
 
   return (
     <HtmlEmailDocument
+      key={blockRemoteImages ? "blocked-images" : "allowed-images"}
       messageId={messageId}
       document={document}
       canvasColor={canvasColor}
       theme={theme}
       style={style}
       onLinkPress={onLinkPress}
-      loader={loader}
+      loader={loadedVisit === selection.visit ? null : loader}
+      onReady={() => setLoadedVisit(selection.visit)}
+      height={webViewHeight}
+      onHeight={(value) => setHeight({ messageId, value })}
     />
   );
 }
@@ -175,7 +205,13 @@ function HtmlEmailDocument({
   style,
   onLinkPress,
   loader,
+  onReady,
+  height,
+  onHeight,
 }: {
+  onReady: () => void;
+  height: number;
+  onHeight: (value: number) => void;
   messageId: string;
   loader: ReactNode;
   document: string;
@@ -184,25 +220,49 @@ function HtmlEmailDocument({
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
 }) {
-  // Native events reach the latest callback, so each document load needs its own bridge identity.
-  const [page, setPage] = useState({ messageId, document, sequence: 0, visit: 0 });
+  // Native messages reach the latest callback, so each rendered document needs its own bridge identity.
+  const [page, setPage] = useState({ messageId, document, sequence: 0 });
   if (page.messageId !== messageId || page.document !== document) {
     setPage({
       messageId,
       document,
       sequence: page.sequence + 1,
-      visit: page.visit + Number(page.messageId !== messageId),
     });
   }
-  const pageId = String(page.sequence);
-  const [height, setHeight] = useState({ messageId, value: 400 });
-  const webViewHeight = height.messageId === messageId ? height.value : 400;
+  const rendererId = useId();
+  const pageId = `${rendererId}:${page.sequence}`;
+  const webView = useRef<import("react-native-webview").WebView<unknown>>(null);
+  const [bootCount, setBootCount] = useState(0);
+  // The empty shell fixes the CSP for this renderer; user content stays in the current document only.
+  const [source] = useState(() => ({
+    html: document
+      .replace(/<body>[\s\S]*<\/body>/, "<body></body>")
+      .replace("<html", `<html data-solace-page="${rendererId}:boot"`),
+  }));
+  useLayoutEffect(() => {
+    if (bootCount === 0) return;
+    const html = document.replace(
+      "<html",
+      `<html data-solace-page="${pageId}"`,
+    );
+    webView.current?.injectJavaScript(`
+      (function() {
+        var parsed = new DOMParser().parseFromString(${JSON.stringify(html)}, 'text/html');
+        document.head.querySelector('style').textContent = parsed.head.querySelector('style').textContent;
+        document.head.querySelector('meta[name="color-scheme"]').content = parsed.head.querySelector('meta[name="color-scheme"]').content;
+        document.documentElement.setAttribute('data-solace-page', parsed.documentElement.getAttribute('data-solace-page'));
+        document.body.replaceChildren.apply(document.body, Array.from(parsed.body.childNodes));
+      })();
+      ${FIT_AND_REPORT_SCRIPT}
+    `);
+  }, [bootCount, document, pageId]);
   const [loadedPage, setLoadedPage] = useState<string | null>(null);
-  const [loadedVisit, setLoadedVisit] = useState<number | null>(null);
-  const hasLoaded = loadedVisit === page.visit;
-  const currentPage = useRef(pageId);
+  const currentPage = useRef<string | null>(pageId);
   useLayoutEffect(() => {
     currentPage.current = pageId;
+    return () => {
+      currentPage.current = null;
+    };
   }, [pageId]);
   const isCurrent = () => currentPage.current === pageId;
   const isLoaded = loadedPage === pageId;
@@ -212,7 +272,7 @@ function HtmlEmailDocument({
   const loaded = () => {
     if (!isCurrent()) return;
     setLoadedPage(pageId);
-    setLoadedVisit(page.visit);
+    onReady();
   };
   const styles = createStyles(theme);
   if (!WebView) return null;
@@ -220,6 +280,10 @@ function HtmlEmailDocument({
   const onMessage = (event: WebViewMessageEvent) => {
     if (!isCurrent()) return;
     const data = event.nativeEvent.data;
+    if (data === `${rendererId}:boot:ready`) {
+      setBootCount((count) => count + 1);
+      return;
+    }
     const prefix = `${pageId}:`;
     if (!data.startsWith(prefix)) return;
     const msg = data.slice(prefix.length);
@@ -227,7 +291,7 @@ function HtmlEmailDocument({
       loaded();
     } else if (msg.startsWith("h:")) {
       const h = parseInt(msg.slice(2), 10);
-      if (!isNaN(h) && h > 20) setHeight({ messageId, value: h });
+      if (!isNaN(h) && h > 20) onHeight(h);
     } else if (msg.startsWith("link:")) {
       const link = parseLinkMessage(msg.slice(5));
       if (link) onLinkPress(link);
@@ -242,9 +306,10 @@ function HtmlEmailDocument({
   return (
     <View
       testID={isLoaded ? "mail-html-body-ready" : "mail-html-body-loading"}
-      style={[{ height: webViewHeight }, style]}
+      style={[{ height }, style]}
     >
       <WebView
+        ref={webView}
         testID="mail-html-body"
         // data: is listed only so it reaches onShouldStartLoadWithRequest and is refused there; mailto/tel so the library never hands them to Linking.
         originWhitelist={[
@@ -255,9 +320,7 @@ function HtmlEmailDocument({
           "mailto:*",
           "tel:*",
         ]}
-        source={{
-          html: document.replace("<html", `<html data-solace-page="${pageId}"`),
-        }}
+        source={source}
         injectedJavaScript={FIT_AND_REPORT_SCRIPT}
         onMessage={onMessage}
         onError={pending}
@@ -276,7 +339,6 @@ function HtmlEmailDocument({
         setDisplayZoomControls={false}
         scalesPageToFit={false}
         style={[StyleSheet.absoluteFill, { backgroundColor: canvasColor }]}
-        backgroundColor={canvasColor}
         {...(Platform.OS === "ios"
           ? {
               // Avoid WKWebView competing for the pinch recognizer.
@@ -284,7 +346,7 @@ function HtmlEmailDocument({
             }
           : {})}
       />
-      {!hasLoaded && (
+      {!isLoaded && loader && (
         <View style={[StyleSheet.absoluteFill, styles.loader]}>{loader}</View>
       )}
     </View>
