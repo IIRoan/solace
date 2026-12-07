@@ -15,6 +15,8 @@ Use the manifests to determine configuration dependencies. Keep installation-spe
 
 The [application prerequisites](prerequisites/README.md) are administrator-applied separately from workload releases. The private infrastructure repository owns Flux installation and access, shared Helm settings, storage classes, cluster admission policies, shared ingress controllers, tunnels, namespace-wide network isolation and routing for other projects. Solace keeps only its application Ingresses and ingress-access rules; the shared proxy and its supporting resources are reconciled from the private repository. It configures Flux to read this repository's protected default branch. Changes to host networking or database recovery remain separate operations.
 
+Application data runs on the two-replica CloudNativePG cluster. The older standalone application PostgreSQL stays scaled to zero with its encrypted volume retained for recovery. Maintenance Jobs expire seven days after finishing.
+
 ## Releases
 
 Flux reads the protected default branch. The shared workload stage reconciles first, followed by Stalwart A and then B. The mail rollout requires a healthy peer and a full readiness window before the next replica advances. The [release workflow](../.github/workflows/solace-production.yml) records affected image requests; the release controller selects immutable images built by Zeabur.
