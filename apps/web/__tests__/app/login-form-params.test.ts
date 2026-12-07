@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
-import { readLoginSearchParams } from "../../app/login/login-form-params";
-import { createInitialLoginFormChrome } from "../../app/login/login-form-state";
+import { readLoginSearchParams } from "../../app/(app)/login/login-form-params";
+import { createInitialLoginFormChrome } from "../../app/(app)/login/login-form-state";
 import {
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,

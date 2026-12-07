@@ -14,8 +14,11 @@ jest.mock("lucide-react", () => ({
   Shield: () => <svg aria-hidden="true" />,
   Users: () => <svg aria-hidden="true" />,
 }));
-jest.mock("@workspace/ui/components/layout", () => ({
-  Logo: () => <span>Solace</span>,
+jest.mock("@workspace/ui/components/layout/logo", () => ({
+  __esModule: true,
+  default: () => <span>Solace</span>,
+}));
+jest.mock("@workspace/ui/components/layout/theme-toggle", () => ({
   ThemeToggle: () => <button aria-label="Toggle theme" />,
 }));
 jest.mock("next/image", () => ({

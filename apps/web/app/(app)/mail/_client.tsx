@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
-import { MailApp } from "../../components/mail/mail-app";
+import { MailApp } from "@/components/mail/mail-app";
 
 export function MailPageContent() {
   const mounted = useSyncExternalStore(
