@@ -40,23 +40,28 @@ export type Workload = {
 };
 type Requests = Record<string, string>;
 
-function kubeClient(): Kubernetes {
+export function kubeRequest(path: string, patch?: object, signal = AbortSignal.timeout(15000)): Promise<IncomingMessage> {
   const credentials = "/var/run/secrets/kubernetes.io/serviceaccount";
   const ca = readFileSync(`${credentials}/ca.crt`);
+  // Projected service-account tokens rotate while the release watcher is running.
   const token = readFileSync(`${credentials}/token`, "utf8").trim();
+  return new Promise<IncomingMessage>((resolve, reject) => {
+    const call = request(new URL(path, "https://kubernetes.default.svc"), {
+      ca,
+      method: patch ? "PATCH" : "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": Array.isArray(patch) ? "application/json-patch+json" : "application/merge-patch+json",
+      },
+      signal,
+    }, resolve);
+    call.on("error", reject).end(patch ? JSON.stringify(patch) : undefined);
+  });
+}
+
+export function kubeClient(): Kubernetes {
   return async <T,>(path: string, patch?: object) => {
-    const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      const call = request(new URL(path, "https://kubernetes.default.svc"), {
-        ca,
-        method: patch ? "PATCH" : "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": Array.isArray(patch) ? "application/json-patch+json" : "application/merge-patch+json",
-        },
-        signal: AbortSignal.timeout(15000),
-      }, resolve);
-      call.on("error", reject).end(patch ? JSON.stringify(patch) : undefined);
-    });
+    const response = await kubeRequest(path, patch);
     if (response.statusCode !== 200) {
       response.resume();
       throw Error(`Kubernetes request failed (${response.statusCode})`);

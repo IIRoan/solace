@@ -5,11 +5,14 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Readable } from "node:stream";
+import type { IncomingMessage } from "node:http";
 import { affected, stalwartFiles } from "./solace-release-request.mts";
 import {
   ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, SOURCE, promote, promoteFrontend, readRequests,
   type Build, type Kubernetes, type Workload,
 } from "../.zeabur/solace-mail/releases/promote.mts";
+import { reconcileQueue, releaseState, watchEvents, watchResource } from "../.zeabur/solace-mail/releases/watch.mts";
 
 const revision = "a".repeat(40);
 const A = "SOLACE_STALWART_A_IMAGE";
@@ -228,4 +231,131 @@ test("preserve the current frontend and reject other sources and deployers", asy
   frontend.metadata.annotations["keel.sh/policy"] = "force";
   await assert.rejects(promoteFrontend(api), /delegated/);
   assert.deepEqual(writes, []);
+});
+
+test("serialize release checks and keep changes received during an active check", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  let active = 0;
+  let maximum = 0;
+  const reconcile = reconcileQueue(async () => {
+    calls++;
+    maximum = Math.max(maximum, ++active);
+    if (calls === 1) await held;
+    active--;
+  });
+  const first = reconcile();
+  const second = reconcile();
+  const third = reconcile();
+  release();
+  await Promise.all([first, second, third]);
+  assert.equal(calls, 2);
+  assert.equal(maximum, 1);
+  await reconcile();
+  assert.equal(calls, 3);
+});
+
+test("ignore polling bookkeeping while observing image and readiness changes", () => {
+  const current = build("frontend");
+  const initial = releaseState(current);
+  current.metadata.resourceVersion = "999";
+  Object.assign(current.status, { lastResolvedAt: "2026-01-02T00:00:00Z" });
+  Object.assign(current.status.conditions[0], { lastTransitionTime: "2026-01-02T00:00:00Z" });
+  assert.equal(releaseState(current), initial);
+  current.status.latestImage = image("frontend", "2");
+  assert.notEqual(releaseState(current), initial);
+  const deployment = workload(image("api"));
+  const before = releaseState(deployment);
+  deployment.status.availableReplicas = 0;
+  assert.notEqual(releaseState(deployment), before);
+});
+
+function watchResponse(chunks: Iterable<string> | AsyncIterable<string>, statusCode = 200) {
+  return Object.assign(Readable.from(chunks), { statusCode }) as IncomingMessage;
+}
+
+test("read split watch events and reject incomplete or oversized messages", async () => {
+  const event = { type: "BOOKMARK", object: { metadata: { resourceVersion: "23" } } };
+  const line = JSON.stringify(event);
+  const found = [];
+  for await (const parsed of watchEvents(watchResponse([line.slice(0, 7), line.slice(7), "\n"]))) found.push(parsed);
+  assert.deepEqual(found, [event]);
+  for (const text of [line, "x".repeat(1024 * 1024 + 1)]) {
+    await assert.rejects(async () => { for await (const _event of watchEvents(watchResponse([text]))) { /* consume */ } });
+  }
+});
+
+test("resume a watch from its bookmark without rereading unchanged resources", async () => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  let reads = 0;
+  let opens = 0;
+  let changes = 0;
+  const api: Kubernetes = async <T,>() => { reads++; return current as T; };
+  await watchResource(`${BUILDS}frontend`, api, async (path) => {
+    const url = new URL(path, "https://kubernetes.invalid");
+    assert.equal(url.searchParams.get("fieldSelector"), "metadata.name=frontend");
+    assert.equal(url.searchParams.get("resourceVersion"), opens++ === 0 ? "7" : "23");
+    return watchResponse((async function* () {
+      if (opens === 1) {
+        yield `${JSON.stringify({ type: "MODIFIED", object: { ...current, metadata: { ...current.metadata, resourceVersion: "22" } } })}\n`;
+        yield `${JSON.stringify({ type: "BOOKMARK", object: { metadata: { resourceVersion: "23" } } })}\n`;
+      } else stop.abort();
+    })());
+  }, () => { changes++; }, () => {}, stop.signal);
+  assert.equal(reads, 1);
+  assert.equal(opens, 2);
+  assert.equal(changes, 1);
+});
+
+test("recover a compacted watch by reading the current resource", async () => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  let reads = 0;
+  let opens = 0;
+  let changes = 0;
+  const api: Kubernetes = async <T,>() => {
+    if (reads++) {
+      current.metadata.resourceVersion = "100";
+      current.status.latestImage = image("frontend", "2");
+    }
+    return current as T;
+  };
+  await watchResource(`${BUILDS}frontend`, api, async (path) => {
+    if (opens++ === 0) return watchResponse([], 410);
+    assert.equal(new URL(path, "https://kubernetes.invalid").searchParams.get("resourceVersion"), "100");
+    return watchResponse((async function* () { stop.abort(); })());
+  }, () => { changes++; }, () => {}, stop.signal);
+  assert.equal(reads, 2);
+  assert.equal(changes, 2);
+});
+
+test("a backend readiness event releases the waiting frontend without a polling tick", async () => {
+  const { api, backends, frontend, writes } = frontendFixture();
+  const backend = backends.notifications;
+  backend.status.availableReplicas = 0;
+  const stop = new AbortController();
+  const updatingApi: Kubernetes = async <T,>(path: string, patch?: object) => {
+    const result = await api<T>(path, patch);
+    if (path === FRONTEND && Array.isArray(patch)) {
+      frontend.spec.template.spec.containers[0].image = patch.find(({ path }) => path.endsWith("/image")).value;
+    }
+    return result;
+  };
+  const reconcile = reconcileQueue(() => promoteFrontend(updatingApi));
+  let pending = Promise.resolve();
+  await watchResource(`${DEPLOYMENTS}notifications`, api, async () => watchResponse((async function* () {
+    await pending;
+    assert.deepEqual(writes, []);
+    backend.status.availableReplicas = 1;
+    backend.metadata.resourceVersion = "18";
+    yield `${JSON.stringify({ type: "MODIFIED", object: backend })}\n`;
+    await new Promise((resolve) => setImmediate(resolve));
+    await pending;
+    stop.abort();
+  })()), () => { pending = reconcile(); }, () => {}, stop.signal);
+  await pending;
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], FRONTEND);
 });
