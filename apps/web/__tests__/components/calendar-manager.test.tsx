@@ -199,31 +199,38 @@ describe("CalendarManager", () => {
     ).toBeNull();
   });
 
-  it("exports every owned calendar as one file built in the browser", async () => {
-    mockUseSharedCalendarData.mockReturnValue({
-      calendars: [
-        { color: "blue", id: "cal-1", isDefault: true, isSyncOnly: false, kind: "owned", name: "Primary" },
-        { color: "red", id: "feed-1", isDefault: false, isSyncOnly: true, kind: "owned", name: "Feed mirror" },
-        { color: "red", id: "hol-1", isDefault: false, isSyncOnly: false, kind: "public_holiday", name: "Holidays" },
-      ],
-    } as any);
-    await act(async () => {
+  it("exports a calendar from its page as a file built in the browser, with no export or trash on the calendar list", async () => {
+    const renderView = (currentView: "calendars" | "calendar-edit") =>
       root.render(
         <QueryClientProvider client={queryClient}>
           <CalendarManager
-            currentView="calendars"
+            currentView={currentView}
             onBack={() => {}}
             onGoToSubscriptions={() => {}}
             onNavigateTo={() => {}}
           />
         </QueryClientProvider>,
       );
+    await act(async () => {
+      renderView("calendars");
       await Promise.resolve();
     });
+    for (const misplaced of ["Export all calendars", "Trash", "Categories"]) {
+      expect(container.textContent).not.toContain(misplaced);
+    }
 
+    act(() => {
+      Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent?.includes("Primary"))
+        ?.click();
+    });
+    await act(async () => {
+      renderView("calendar-edit");
+      await Promise.resolve();
+    });
     await act(async () => {
       Array.from(container.querySelectorAll("button"))
-        .find((element) => element.textContent?.includes("Export all calendars"))
+        .find((element) => element.textContent?.includes("Export as .ics"))
         ?.click();
       await Promise.resolve();
     });

@@ -334,7 +334,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 20 November 2026.</p>
+      <p className="mt-2">Last updated 3 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller
@@ -404,11 +404,11 @@ function PrivacyDataUse() {
       <p className="mt-3">
         Solace does not make automated decisions about you that have legal
         or similarly significant effects. The website&apos;s cookies keep you
-        signed in, protect sign-in and remember interface choices such as the
-        sidebar; there are no tracking or advertising cookies. Your password is
-        never stored: the website holds it in memory only while it opens your
-        encryption keys at sign-in. Your browser keeps those keys in its own
-        storage as keys that cannot be exported. Signing out removes those keys
+        signed in and protect sign-in; there are no tracking or advertising
+        cookies. Your password is never stored: the website holds it in memory
+        only while it opens your encryption keys at sign-in. Your browser keeps
+        those keys in its own storage as keys that cannot be exported. Signing
+        out removes those keys
         only after Solace confirms that the password-protected key backup holds
         them. The apps keep their
         session in the device&apos;s secure storage.

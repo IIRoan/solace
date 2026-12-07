@@ -47,3 +47,9 @@ export function formatMessageDate(
   if (!day) return "";
   return formatPickerDate(day, dayKey.slice(0, 4) === todayKey.slice(0, 4) ? "d MMM" : "d MMM yyyy");
 }
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

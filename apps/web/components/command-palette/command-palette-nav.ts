@@ -14,19 +14,17 @@ const PARENT_CHAINS: Partial<Record<PaletteView, PaletteView[]>> = {
   calendars: ["main"],
   "calendar-create": ["main", "calendars"],
   "calendar-edit": ["main", "calendars"],
-  categories: ["main", "calendars"],
-  "category-create": ["main", "calendars", "categories"],
-  "category-edit": ["main", "calendars", "categories"],
-  trash: ["main", "calendars"],
+  categories: ["main"],
+  "category-create": ["main", "categories"],
+  "category-edit": ["main", "categories"],
+  trash: ["main"],
   subscriptions: ["main"],
   "subscriptions-add-feed": ["main", "subscriptions"],
   "subscriptions-holidays": ["main", "subscriptions"],
   "subscriptions-import-ics": ["main", "subscriptions"],
   "subscriptions-edit": ["main", "subscriptions"],
-  events: ["main"],
   "event-editor": ["main"],
   invites: ["main"],
-  search: ["main"],
 };
 
 export function buildInitialHistory(view: PaletteView): PaletteView[] {
@@ -38,9 +36,7 @@ export function buildInitialHistory(view: PaletteView): PaletteView[] {
 export function getDialogTitle(currentView: PaletteView): string {
   switch (currentView) {
     case "main":
-      return "Command Palette";
-    case "search":
-      return "Search Mail and Calendar";
+      return "Settings";
     case "appearance":
       return "Appearance Settings";
     case "notifications":
@@ -87,8 +83,6 @@ export function getDialogTitle(currentView: PaletteView): string {
       return "Import .ics File";
     case "subscriptions-edit":
       return "Edit Calendar";
-    case "events":
-      return "New Event";
     default:
       return "Settings";
   }

@@ -1,34 +1,19 @@
 import { StyleSheet, type TextStyle, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 
+const GUTTER = 22;
+
 export function createEventSheetStyles(theme: ThemeTokens) {
+  const secondary = theme.colors.foreground + "C7";
   const view = {
-    rsvpRow: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: 8,
-      paddingHorizontal: 16,
-      paddingBottom: 8,
+    dimmed: {
+      opacity: 0.6,
     },
-    rsvpButton: {
-      flex: 1,
-      minHeight: 44,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      borderRadius: theme.borderRadius.md,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.background,
-    },
-    rsvpButtonSelected: {
-      borderColor: theme.colors.primaryBase,
-      backgroundColor: theme.colors.primaryBase + "18",
-    },
-    rsvpButtonPressed: {
-      opacity: 0.85,
+    pressedScale: {
+      transform: [{ scale: 0.96 }],
     },
     viewBody: {
-      paddingHorizontal: 16,
+      paddingHorizontal: GUTTER,
       paddingTop: 12,
       paddingBottom: 20,
     },
@@ -39,50 +24,103 @@ export function createEventSheetStyles(theme: ThemeTokens) {
       flexDirection: "row" as const,
       alignItems: "flex-start" as const,
       gap: 12,
-      marginBottom: 12,
+      marginBottom: 8,
     },
-    cancelledBanner: {
+    timeRow: {
       flexDirection: "row" as const,
-      alignItems: "flex-start" as const,
-      gap: 10,
-      padding: 12,
-      marginBottom: 12,
-      borderRadius: theme.borderRadius.md,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.destructive + "40",
-      backgroundColor: theme.colors.destructive + "0D",
+      flexWrap: "wrap" as const,
+      columnGap: 12,
     },
-    viewRows: {
-      gap: 4,
+    answerRow: {
+      flexDirection: "row" as const,
+      gap: 6,
+      marginTop: 24,
     },
-    viewRowText: {
-      paddingVertical: 12,
-    },
-    viewInlineRow: {
+    answerButton: {
+      flex: 1,
+      minHeight: 46,
       flexDirection: "row" as const,
       alignItems: "center" as const,
+      justifyContent: "center" as const,
       gap: 8,
-      minHeight: 44,
+      paddingHorizontal: 8,
+      borderRadius: 15,
+      backgroundColor: theme.colors.muted,
+    },
+    answerButtonSelected: {
+      backgroundColor: theme.colors.foreground,
+    },
+    viewRows: {
+      marginTop: 20,
+      gap: 14,
+    },
+    detailRow: {
+      flexDirection: "row" as const,
+      alignItems: "flex-start" as const,
+      gap: 14,
+    },
+    detailIcon: {
+      width: 20,
+      height: theme.typography.fontSize.base.lineHeight,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    },
+    detailBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    callRow: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 12,
+      marginVertical: -10,
+    },
+    guests: {
+      marginTop: 24,
+      gap: 12,
+    },
+    guestRow: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 12,
+      minHeight: 40,
+    },
+    actionRows: {
+      marginTop: 18,
+    },
+    actionRow: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 14,
+      minHeight: 48,
     },
 
     editBody: {
       flex: 1,
       minHeight: 0,
     },
+    viewHeader: {
+      paddingLeft: GUTTER,
+      paddingRight: 12,
+      paddingVertical: 0,
+      borderBottomWidth: 0,
+    },
     viewHeaderRow: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: theme.spacing["2"],
+    },
+    calendarName: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 10,
     },
     headerIconButton: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       alignItems: "center" as const,
       justifyContent: "center" as const,
-      borderRadius: theme.borderRadius.full,
-    },
-    headerIconButtonPressed: {
-      backgroundColor: theme.colors.accent,
     },
     formHeader: {
       paddingVertical: theme.spacing["2"],
@@ -105,39 +143,21 @@ export function createEventSheetStyles(theme: ThemeTokens) {
     savePillPressed: {
       opacity: 0.8,
     },
-    viewRowContent: {
-      flex: 1,
-    },
     joinButton: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: 6,
       minHeight: 44,
-      paddingHorizontal: 14,
-      borderRadius: theme.borderRadius.md,
+      justifyContent: "center" as const,
+      paddingHorizontal: 18,
+      borderRadius: 15,
       backgroundColor: theme.colors.primaryBase,
     },
     mapLink: {
       alignSelf: "flex-start" as const,
-      marginTop: 4,
-      paddingVertical: 4,
+      marginTop: 2,
     },
-    participantList: {
-      gap: 8,
-      paddingBottom: 4,
-    },
-    participantRow: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: 10,
-    },
-    participantMeta: {
-      flex: 1,
-    },
-    calendarDot: {
-      width: 10,
-      height: 10,
-      borderRadius: theme.borderRadius.full,
+    calendarSquare: {
+      width: 12,
+      height: 12,
+      borderRadius: 4,
     },
     errorContainer: {
       backgroundColor: theme.colors.destructive + "18",
@@ -155,7 +175,7 @@ export function createEventSheetStyles(theme: ThemeTokens) {
     modalContent: {
       width: "85%",
       backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius["2xl"],
       padding: 16,
     },
     scopeOption: {
@@ -171,19 +191,21 @@ export function createEventSheetStyles(theme: ThemeTokens) {
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    rsvpButtonText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
+    answerText: {
+      flexShrink: 1,
+      fontSize: theme.typography.fontSize.base.size,
+      fontWeight: theme.typography.fontWeight
+        .semibold as TextStyle["fontWeight"],
+      color: secondary,
+    },
+    answerTextSelected: {
+      color: theme.colors.background,
     },
     savePillText: {
       fontSize: theme.typography.fontSize.sm.size,
       fontWeight: theme.typography.fontWeight
         .semibold as TextStyle["fontWeight"],
       color: theme.colors.primaryForeground,
-    },
-    rsvpButtonTextSelected: {
-      color: theme.colors.primaryBase,
     },
     joinButtonText: {
       fontSize: theme.typography.fontSize.sm.size,
@@ -196,51 +218,61 @@ export function createEventSheetStyles(theme: ThemeTokens) {
       textDecorationLine: "underline" as const,
     },
     viewHeaderTitle: {
-      flex: 1,
+      flexShrink: 1,
+      fontSize: theme.typography.fontSize.base.size,
+      lineHeight: theme.typography.fontSize.base.lineHeight,
+      color: secondary,
     },
     viewEventTitle: {
       flex: 1,
-      fontSize: theme.typography.fontSize.xl.size,
-      fontWeight: theme.typography.fontWeight
-        .semibold as TextStyle["fontWeight"],
+      fontSize: 29,
+      lineHeight: 35,
+      letterSpacing: 0,
+      fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
       color: theme.colors.foreground,
-      lineHeight: theme.typography.fontSize.xl.lineHeight,
     },
     viewEventTitleCancelled: {
       color: theme.colors.mutedForeground,
       textDecorationLine: "line-through" as const,
     },
-    viewSyncedHint: {
-      fontSize: theme.typography.fontSize.xs.size,
-      color: theme.colors.mutedForeground,
-      marginTop: -6,
-      marginBottom: 10,
-      paddingLeft: 16,
+    whenText: {
+      fontSize: 17,
+      lineHeight: 25,
+      color: secondary,
     },
-    viewMutedText: {
+    countdown: {
+      fontSize: 17,
+      lineHeight: 25,
+      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
+      color: theme.colors.primaryBase,
+    },
+    viewHint: {
+      marginTop: 6,
       fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
+      color: theme.colors.mutedForeground,
+    },
+    rowText: {
+      fontSize: theme.typography.fontSize.base.size,
+      lineHeight: theme.typography.fontSize.base.lineHeight,
+      color: theme.colors.foreground,
+    },
+    mutedText: {
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
+      color: theme.colors.mutedForeground,
+    },
+    sectionTitle: {
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
+      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
       color: theme.colors.mutedForeground,
     },
     cancelledTitle: {
-      fontSize: theme.typography.fontSize.sm.size,
+      fontSize: theme.typography.fontSize.base.size,
+      lineHeight: theme.typography.fontSize.base.lineHeight,
       fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
       color: theme.colors.destructive,
-    },
-    viewText: {
-      flex: 1,
-      fontSize: theme.typography.fontSize.sm.size,
-      color: theme.colors.foreground,
-    },
-    viewSubtext: {
-      fontSize: theme.typography.fontSize.xs.size,
-      color: theme.colors.mutedForeground,
-      marginTop: 2,
-    },
-    viewDescription: {
-      flex: 1,
-      fontSize: theme.typography.fontSize.sm.size,
-      color: theme.colors.foreground,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
     },
     errorText: {
       fontSize: theme.typography.fontSize.sm.size,

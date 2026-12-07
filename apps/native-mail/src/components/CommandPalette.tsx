@@ -18,7 +18,6 @@ import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone"
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
-import { MAIL_LAYOUT } from "@workspace/native-core/components/mail/mail-ui";
 import {
   SheetCenteredState,
   SheetGroup,
@@ -42,6 +41,7 @@ import { usePaletteMailSearch } from "./command-palette/use-palette-mail-search"
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_LIMIT = 12;
+const RESULT_AVATAR_SIZE = 32;
 const SEARCH_HINT = "Search by subject, sender or message text, or type from:, in:, is:unread and more.";
 
 /** Search-only drawer over the on-device subject index and live mailbox results. */
@@ -146,6 +146,7 @@ export function CommandPalette() {
           onChangeText={setQuery}
           placeholder="Search mail"
           accessibilityLabel="Search mail"
+          testID="mail-search-input"
         />
 
         {hasMailSearchConditions(typed) || typed.issues.length > 0 ? (
@@ -186,7 +187,7 @@ export function CommandPalette() {
                     <BlobatarAvatar
                       email={result.message.from?.[0]?.email}
                       name={result.from}
-                      size={MAIL_LAYOUT.rowAvatarSize}
+                      size={RESULT_AVATAR_SIZE}
                       borderRadius={theme.borderRadius.md}
                     />
                   }

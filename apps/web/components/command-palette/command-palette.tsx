@@ -1,13 +1,16 @@
 "use client";
 
-import { useRef } from "react";
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
-import { EventEditor, type EventEditorCloseHandle } from "../event-editor";
+import { EventEditor } from "../event-editor";
 import { TransitionContainer } from "./transition-container";
 import { CommandPaletteViewContent } from "./command-palette-view-content";
 import { CommandPaletteDesktopDialog } from "./command-palette-desktop-dialog";
-import { PrivateSearchIndexPrompt } from "./private-search-index-prompt";
 import { useCommandPaletteController } from "./use-command-palette-controller";
+import { PaletteBesidePanes } from "./palette-beside";
+import { CommandPaletteSettingsList } from "./settings-list";
+import type { PaletteView } from "./constants";
+import { usePaletteBeside } from "@/hooks/use-palette-beside";
+import { cn } from "@workspace/ui/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -27,9 +30,7 @@ export type CommandPaletteProps = {
   onOpenChange: (open: boolean) => void;
   eventToEdit?: CalendarEvent | null;
   onEventSaved?: () => void;
-  onEventEdit?: (event: CalendarEvent) => void;
   initialView?: string;
-  initialSearchQuery?: string;
   eventEditorMode?: EventEditorMode;
   popoverAnchorPosition?: { x: number; y: number } | null;
   initialEventViewMode?: "view" | "edit" | "duplicate";
@@ -66,16 +67,14 @@ function CommandPaletteLoadingDialog({
   );
 }
 
-function CommandPaletteShortcutsFooter() {
+function CommandPaletteShortcutsFooter({ beside = false }: { beside?: boolean }) {
   return (
-    <div className="px-3 py-2 border-t border-border/50 text-xs text-muted-foreground flex items-center justify-between shrink-0">
-      <span>
-        Type{" "}
-        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[11px] font-medium">
-          &gt;
-        </kbd>{" "}
-        for commands
-      </span>
+    <div
+      className={cn(
+        "text-xs text-muted-foreground flex items-center shrink-0",
+        beside ? "px-3 pt-3 pb-1" : "px-3 py-2 border-t border-border/50",
+      )}
+    >
       <span className="hidden sm:flex items-center gap-2">
         <kbd className="px-1.5 py-0.5 bg-muted rounded text-[11px] font-medium">
           ↑↓
@@ -95,32 +94,19 @@ export function CommandPalette({
   onOpenChange,
   eventToEdit,
   onEventSaved,
-  onEventEdit,
   initialView = "main",
-  initialSearchQuery = "",
   eventEditorMode = "modal",
   popoverAnchorPosition = null,
   initialEventViewMode = "view",
   updatePreviewEvent,
 }: CommandPaletteProps) {
+  const beside = usePaletteBeside();
   const c = useCommandPaletteController({
     open,
     onOpenChange,
-    onEventEdit,
     initialView,
-    initialSearchQuery,
+    beside,
   });
-  const eventEditorCloseRef = useRef<EventEditorCloseHandle>(null);
-
-  // Escape, outside clicks and swipes on the palette go through the embedded editor so unsaved changes ask first.
-  const handleShellOpenChange = (nextOpen: boolean) => {
-    const editor = eventEditorCloseRef.current;
-    if (!nextOpen && c.currentView === "events" && editor) {
-      editor.requestClose();
-      return;
-    }
-    onOpenChange(nextOpen);
-  };
 
   if (c.loading || !c.localSettings) {
     return (
@@ -145,6 +131,67 @@ export function CommandPalette({
     );
   }
 
+  const localSettings = c.localSettings;
+  const renderView = (view: PaletteView) => (
+    <CommandPaletteViewContent
+      open={open}
+      currentView={view}
+      localSettings={localSettings}
+      updateSetting={c.updateSetting}
+      goBack={c.goBack}
+      goForward={c.goForward}
+      paletteList={c.paletteList}
+      saving={c.busy.saving}
+      handleReset={c.handleReset}
+      deletingAccount={c.busy.deletingAccount}
+      handleDeleteAccount={c.handleDeleteAccount}
+      accountName={c.session?.user?.name}
+      accountEmail={c.session?.user?.email}
+      accountImage={c.accountImage}
+      sessionLoading={c.sessionLoading}
+      changingPassword={c.busy.changingPassword}
+      hasPasswordAccount={c.hasPasswordAccount}
+      handleChangePassword={c.handleChangePassword}
+      updatingProfile={c.busy.updatingProfile}
+      handleUpdateProfile={c.handleUpdateProfile}
+      passkeyAddMode={c.chrome.passkeyAddMode}
+      setSubscriptionEditCalendarId={c.setSubscriptionEditCalendarId}
+      activeSubscriptionEditCalendarId={c.activeSubscriptionEditCalendarId}
+    />
+  );
+
+  if (beside) {
+    const pageOpen = c.currentView !== "main";
+    const highlighted = c.paletteList.highlighted;
+    return (
+      <CommandPaletteDesktopDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title={c.title}
+        beside
+      >
+        <PaletteBesidePanes
+          list={
+            <>
+              <CommandPaletteSettingsList list={c.paletteList} listRef={c.paletteList.listRef} inputRef={c.paletteList.inputRef} beside />
+              <CommandPaletteShortcutsFooter beside />
+            </>
+          }
+          nested={pageOpen}
+          detailKey={pageOpen ? c.currentView : highlighted?.id ?? "none"}
+          detailRef={c.paletteList.detailRef}
+          detail={
+            pageOpen
+              ? renderView(c.currentView)
+              : highlighted
+                ? renderView(highlighted.targetView as PaletteView)
+                : null
+          }
+        />
+      </CommandPaletteDesktopDialog>
+    );
+  }
+
   const paletteContent = (
     <>
       <TransitionContainer
@@ -152,88 +199,37 @@ export function CommandPalette({
         fill={c.isMobile}
         navigationDepth={c.chrome.navHistory.length}
       >
-        <CommandPaletteViewContent
-          open={open}
-          onOpenChange={onOpenChange}
-          currentView={c.currentView}
-          localSettings={c.localSettings}
-          updateSetting={c.updateSetting}
-          goBack={c.goBack}
-          goForward={c.goForward}
-          paletteSearch={c.paletteSearch}
-          saving={c.busy.saving}
-          handleReset={c.handleReset}
-          deletingAccount={c.busy.deletingAccount}
-          handleDeleteAccount={c.handleDeleteAccount}
-          accountName={c.session?.user?.name}
-          accountEmail={c.session?.user?.email}
-          accountImage={c.accountImage}
-          sessionLoading={c.sessionLoading}
-          changingPassword={c.busy.changingPassword}
-          hasPasswordAccount={c.hasPasswordAccount}
-          handleChangePassword={c.handleChangePassword}
-          updatingProfile={c.busy.updatingProfile}
-          handleUpdateProfile={c.handleUpdateProfile}
-          passkeyAddMode={c.chrome.passkeyAddMode}
-          setSubscriptionEditCalendarId={c.setSubscriptionEditCalendarId}
-          activeSubscriptionEditCalendarId={c.activeSubscriptionEditCalendarId}
-          onEventSaved={onEventSaved}
-          eventEditorMode={eventEditorMode}
-          popoverAnchorPosition={popoverAnchorPosition}
-          updatePreviewEvent={updatePreviewEvent}
-          calendars={c.calendars}
-          eventEditorCloseRef={eventEditorCloseRef}
-        />
+        {renderView(c.currentView)}
       </TransitionContainer>
-      {c.currentView !== "events" && !c.isMobile && (
-        <CommandPaletteShortcutsFooter />
-      )}
+      {!c.isMobile && <CommandPaletteShortcutsFooter />}
     </>
   );
 
   if (c.isMobile) {
     return (
-      <>
-        <Drawer
-          open={open}
-          onOpenChange={handleShellOpenChange}
-          // vaul slides the drawer away before onOpenChange, so a refused close would strand it; the editor's back and close ask instead.
-          dismissible={c.currentView !== "events"}
-          direction="bottom"
+      <Drawer open={open} onOpenChange={onOpenChange} direction="bottom">
+        <DrawerContent
+          responsive
+          responsiveHeight="90svh"
+          className="bg-popover border-border/50 flex flex-col overflow-hidden p-0 [--palette-view-height:100%] [--palette-view-max-height:100%]"
         >
-          <DrawerContent
-            responsive
-            responsiveHeight="90svh"
-            className="bg-popover border-border/50 flex flex-col overflow-hidden p-0 [--palette-view-height:100%] [--palette-view-max-height:100%]"
-          >
-            <VisuallyHidden>
-              <DrawerTitle>{c.title}</DrawerTitle>
-            </VisuallyHidden>
-            {paletteContent}
-          </DrawerContent>
-        </Drawer>
-        <PrivateSearchIndexPrompt
-          open={open}
-          query={c.paletteSearch.searchQuery}
-        />
-      </>
+          <VisuallyHidden>
+            <DrawerTitle>{c.title}</DrawerTitle>
+          </VisuallyHidden>
+          {paletteContent}
+        </DrawerContent>
+      </Drawer>
     );
   }
 
   return (
-    <>
-      <CommandPaletteDesktopDialog
-        open={open}
-        onOpenChange={handleShellOpenChange}
-        title={c.title}
-        hasBothResults={c.hasBothResults}
-      >
-        {paletteContent}
-      </CommandPaletteDesktopDialog>
-      <PrivateSearchIndexPrompt
-        open={open}
-        query={c.paletteSearch.searchQuery}
-      />
-    </>
+    <CommandPaletteDesktopDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={c.title}
+      beside={false}
+    >
+      {paletteContent}
+    </CommandPaletteDesktopDialog>
   );
 }

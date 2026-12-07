@@ -1,11 +1,13 @@
 export interface CalendarHeaderTitle {
   month: string;
-  year: string;
+  /** Null in the current year, which needs no naming. */
+  year: string | null;
 }
 
-/** Reads device-local fields: the calendar date is a picker date, already shifted into the user's timezone. */
+/** Reads device-local fields: both are picker dates, already shifted into the user's timezone. */
 export function formatCalendarHeaderTitle(
   date: Date,
+  today: Date,
   locale = "en-US",
 ): CalendarHeaderTitle {
   const parts = new Intl.DateTimeFormat(locale, {
@@ -15,6 +17,9 @@ export function formatCalendarHeaderTitle(
 
   return {
     month: parts.find((part) => part.type === "month")?.value ?? "",
-    year: parts.find((part) => part.type === "year")?.value ?? "",
+    year:
+      date.getFullYear() === today.getFullYear()
+        ? null
+        : (parts.find((part) => part.type === "year")?.value ?? null),
   };
 }

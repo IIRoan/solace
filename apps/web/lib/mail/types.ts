@@ -138,6 +138,7 @@ const jmapEmailMessageSchema = z.object({
   keywords: z.record(z.string(), z.boolean()).optional(),
   preview: z.string().nullable().optional(),
   hasAttachment: z.boolean().optional(),
+  "header:Content-Type:asText": jmapOptional(z.string().optional()),
   size: z.number().optional(),
   bodyStructure: jmapBodyStructureSchema.optional(),
   bodyValues: z.record(z.string(), jmapBodyValueSchema).optional(),

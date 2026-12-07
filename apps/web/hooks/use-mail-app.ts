@@ -7,6 +7,7 @@ import { getMailDraftSizeError, getMailReadLimitNotice, limitMailDisplayContent 
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useState,
   useRef,
   useSyncExternalStore,
@@ -397,7 +398,8 @@ export function useMailApp() {
   const hasAttemptedMailboxOpen =
     attemptedMailboxOpenEpoch === mailboxOpenEpoch;
 
-  useEffect(() => {
+  // A layout effect, so the mail view's effects (children, which run first) see the mailbox, e.g. when a link opens a message.
+  useLayoutEffect(() => {
     activeMailboxRef.current = activeMailbox;
   }, [activeMailbox]);
 
@@ -2777,7 +2779,7 @@ export function useMailApp() {
 
   const handleReorderMailboxes = async (reordered: JmapMailbox[]) => {
     if (!activeMailbox) return;
-    // Stamp each mailbox with its new sortOrder so the sidebar sort stays stable
+    // Stamp each mailbox with its new sortOrder so the mailbox order stays stable
     const withOrder = reordered.map((m, i) => ({ ...m, sortOrder: i }));
     setActiveMailbox((cur) => (cur ? { ...cur, mailboxes: withOrder } : cur));
     const updates = withOrder.map((m) => ({

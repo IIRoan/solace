@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { nativeMailLightTheme } from "@workspace/design-tokens";
+import { nativeMailDarkTheme, nativeMailLightTheme } from "@workspace/design-tokens";
 import { HtmlEmailView } from "./HtmlEmailView";
 
 type MockWebViewProps = {
@@ -12,13 +12,13 @@ type MockWebViewProps = {
   originWhitelist: string[];
   onMessage: (event: { nativeEvent: { data: string } }) => void;
   onShouldStartLoadWithRequest: (request: { url: string }) => boolean;
+  onLoad: () => void;
 };
 
 let mockWebViewHtml: string | null = null;
 let mockWebViewProps: MockWebViewProps | null = null;
 
 jest.mock("react-native", () => ({
-  ActivityIndicator: () => null,
   Platform: { OS: "ios" },
   StyleSheet: {
     create: (styles: object) => styles,
@@ -70,8 +70,10 @@ describe("HtmlEmailView", () => {
         <HtmlEmailView
           html={EMAIL_HTML}
           isDark={false}
+          appIsDark={false}
           theme={nativeMailLightTheme}
           onLinkPress={onLinkPress}
+          loader={null}
         />,
       ),
     );
@@ -87,9 +89,11 @@ describe("HtmlEmailView", () => {
         <HtmlEmailView
           html={EMAIL_HTML}
           isDark={false}
+          appIsDark={false}
           theme={nativeMailLightTheme}
           blockRemoteImages={false}
           onLinkPress={onLinkPress}
+          loader={null}
         />,
       ),
     );
@@ -98,9 +102,23 @@ describe("HtmlEmailView", () => {
     expect(mockWebViewHtml).toMatch(/img-src[^;"]*https:/);
   });
 
+  it("lays the mail on the sheet's own colour, and one kept light on a light canvas of the dark page", () => {
+    const render = (isDark: boolean) =>
+      act(() =>
+        root.render(
+          <HtmlEmailView html={EMAIL_HTML} isDark={isDark} appIsDark theme={nativeMailDarkTheme} onLinkPress={onLinkPress} loader={null} />,
+        ),
+      );
+
+    render(false);
+    expect(mockWebViewHtml).toContain(`background:${nativeMailDarkTheme.colors.foreground}`);
+    render(true);
+    expect(mockWebViewHtml).toContain(`background:${nativeMailDarkTheme.colors.card}`);
+  });
+
   it("fits wide mail after Android lays out the WebView and restores it when it fits", () => {
     act(() => root.render(
-      <HtmlEmailView html={EMAIL_HTML} isDark={false} theme={nativeMailLightTheme} onLinkPress={onLinkPress} />,
+      <HtmlEmailView html={EMAIL_HTML} isDark={false} appIsDark={false} theme={nativeMailLightTheme} onLinkPress={onLinkPress} loader={null} />,
     ));
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     const document = window.document.implementation.createHTMLDocument();
@@ -120,10 +138,28 @@ describe("HtmlEmailView", () => {
     expect(document.body.style.width).toBe("");
   });
 
+  it("covers the page with the reader's loader until it has loaded", () => {
+    act(() =>
+      root.render(
+        <HtmlEmailView
+          html={EMAIL_HTML}
+          isDark={false}
+          appIsDark={false}
+          theme={nativeMailLightTheme}
+          onLinkPress={onLinkPress}
+          loader="Decrypting on this device"
+        />,
+      ),
+    );
+    expect(container.textContent).toBe("Decrypting on this device");
+    act(() => mockWebViewProps?.onLoad());
+    expect(container.textContent).toBe("");
+  });
+
   it("hands tapped links to the host and ignores malformed messages", () => {
     act(() =>
       root.render(
-        <HtmlEmailView html={EMAIL_HTML} isDark={false} theme={nativeMailLightTheme} onLinkPress={onLinkPress} />,
+        <HtmlEmailView html={EMAIL_HTML} isDark={false} appIsDark={false} theme={nativeMailLightTheme} onLinkPress={onLinkPress} loader={null} />,
       ),
     );
     const props = mockWebViewProps;

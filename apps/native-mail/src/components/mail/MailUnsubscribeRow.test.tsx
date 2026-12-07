@@ -6,7 +6,13 @@ import { Alert } from "react-native";
 import type { JmapEmailMessage } from "../../lib/mail/types";
 import { MailUnsubscribeRow } from "./MailUnsubscribeRow";
 
-type PressableProps = { onPress: () => void; disabled: boolean; style: { minHeight?: number }; children: ReactNode };
+type PressableProps = {
+  onPress: () => void;
+  disabled: boolean;
+  hitSlop: { top: number; bottom: number };
+  style: (state: { pressed: boolean }) => ({ height?: number } | false)[];
+  children: ReactNode;
+};
 
 let mockPressable: PressableProps | null = null;
 
@@ -21,7 +27,7 @@ jest.mock("react-native", () => ({
 }));
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
-  useTheme: () => ({ theme: { spacing: { "1": 4 } } }),
+  useTheme: () => ({ theme: { spacing: { "1": 4 }, colors: { foreground: "synthetic" } } }),
 }));
 jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
   MAIL_LAYOUT: { hitSize: 44 },
@@ -84,9 +90,12 @@ describe("MailUnsubscribeRow", () => {
     expect(onUnsubscribe).toHaveBeenCalledWith(message);
   });
 
-  it("keeps a 44pt tap target on the one-line row", () => {
+  it("keeps a 44pt tap target on the inline link", () => {
     renderRow(message);
-    expect(mockPressable?.style.minHeight).toBeGreaterThanOrEqual(44);
+    const [line] = mockPressable?.style({ pressed: false }) ?? [];
+    const height = line ? (line.height ?? 0) : 0;
+    const slop = mockPressable ? mockPressable.hitSlop.top + mockPressable.hitSlop.bottom : 0;
+    expect(height + slop).toBeGreaterThanOrEqual(44);
   });
 
   it("shows pending and done states without another action", () => {

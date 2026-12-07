@@ -17,6 +17,7 @@ import {
 import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { useState } from "react";
 import type { PaletteView } from "./command-palette/constants";
+import { usePaletteBesideSheet } from "./command-palette/palette-beside-context";
 import { IcsImportPanel } from "./ics-import-panel";
 
 import type { ReactNode } from "react";
@@ -46,6 +47,7 @@ export function SubscriptionManagement({
   onNavigateTo,
   initialEditCalendarId,
 }: SubscriptionManagementProps) {
+  const beside = usePaletteBesideSheet();
   const { calendars, refetchCalendars } = useCalendarData();
   const {
     data: subscriptions = [],
@@ -141,7 +143,11 @@ export function SubscriptionManagement({
   const content = (
     <div
       className="flex flex-col"
-      style={{ minHeight: "360px", maxHeight: "calc(100dvh - 200px)" }}
+      style={
+        beside
+          ? { height: "100%" }
+          : { minHeight: "360px", maxHeight: "calc(100dvh - 200px)" }
+      }
     >
       {view}
     </div>

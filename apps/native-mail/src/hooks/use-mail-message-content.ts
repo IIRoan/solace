@@ -30,7 +30,7 @@ export function useMailMessageContent(messageId: string) {
   } = useMailMessage(runtime, messageId);
   const message = messageData ?? null;
 
-  const { conversationMessages, isLoading: isConversationLoading } =
+  const { conversationMessages } =
     useConversationThread(runtime, message);
   const bodies = message ? extractMessageBodies(message) : null;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
@@ -71,13 +71,14 @@ export function useMailMessageContent(messageId: string) {
   const isDecryptSuccess = isFreshDecryptSuccess || hasCompleteCachedBody;
 
   const selectedDecryptedPreview = decryptResult
-    ? { text: decryptResult.plaintext, html: decryptResult.html }
+    ? {
+        text: decryptResult.plaintext,
+        html: decryptResult.html,
+        rawMimeFallback: decryptResult.rawMimeFallback,
+      }
     : null;
 
-  const {
-    previews: conversationPreviews,
-    attachments: conversationAttachments,
-  } = useConversationDecryptedPreviews(runtime, conversationMessages, {
+  const { previews: conversationPreviews } = useConversationDecryptedPreviews(runtime, conversationMessages, {
     messageId,
     decrypted: selectedDecryptedPreview,
   });
@@ -107,25 +108,11 @@ export function useMailMessageContent(messageId: string) {
   });
 
   const displayAttachmentItems = keyAttachments(messageId, displayAttachments);
-  // The thread as the reader stacks it; until the conversation loads it is just the open message.
+  // The conversation the reader's drawer lists; until it loads it is just the open message.
   const threadMessages =
     message && !conversationMessages.some((entry) => entry.id === message.id)
       ? [message]
       : conversationMessages;
-  const threadAttachments = threadMessages.flatMap((entry) =>
-    entry.id === messageId
-      ? displayAttachmentItems
-      : keyAttachments(
-          entry.id,
-          resolveDisplayAttachments({
-            encryption: classifyMessageEncryption(entry),
-            isDecrypting: false,
-            decryptSucceeded: entry.id in conversationAttachments,
-            decryptedAttachments: conversationAttachments[entry.id],
-            messageAttachments: entry.attachments,
-          }),
-        ),
-  );
 
   return {
     runtime,
@@ -135,8 +122,6 @@ export function useMailMessageContent(messageId: string) {
     messageError,
     conversationMessages,
     threadMessages,
-    threadAttachments,
-    isConversationLoading,
     conversationPreviews,
     encryption,
     decryptResult,

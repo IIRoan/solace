@@ -1,259 +1,128 @@
 "use client";
 
-import {
-  Check,
-  ChevronDown,
-  ExternalLink,
-  Loader2,
-  Trash2,
-} from "lucide-react";
+import { CalendarDays, Loader2, Trash2 } from "lucide-react";
+import { describeMailInviteTime, resolveTimezone } from "@workspace/calendar-core";
+import { getEventColorStyles } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
-import {
-  Dropdown,
-  DropdownDivider,
-  DropdownItem,
-} from "@workspace/ui/solace";
 import { cn } from "@workspace/ui/lib/utils";
 import { createLogger } from "@workspace/logger";
-import { MailNotificationBanner } from "../mail-notification-banner";
-import type {
-  MessageReaderController,
-  MessageReaderViewModel,
-} from "../use-message-reader-controller";
+import { EventInvitationAnswer } from "../../event-editor/event-invitation-answer";
+import type { MessageReaderController } from "../use-message-reader-controller";
+import { MAIL_PAGE_BUTTON_CLASS, MailPageDateTile, MailPageSection } from "./mail-page";
 
 const log = createLogger("message-reader-calendar-cards");
 
+/** The event an invitation or cancellation is about, at the top of its mail's page. */
 export function MessageReaderCalendarCards({
   controller,
-  view,
 }: {
   controller: MessageReaderController;
-  view: MessageReaderViewModel;
 }) {
-  const {
-    mailCalendarInvite,
-    currentCalendarInviteEvent,
-    inviteDeclined,
-    inviteCancelled,
-    inviteResponsePending,
-    cancelProcessPending,
-    handleInvitationResponse,
-    handleCancelRemove,
-  } = controller;
-  const { mailCalendarInviteMeta } = view;
+  const { mailCalendarInvite: invite, props } = controller;
+  if (invite?.method !== "REQUEST" && invite?.method !== "CANCEL") return null;
 
-  const invitationStatus =
-    currentCalendarInviteEvent?.event?.participants?.find(
-      (participant) =>
-        participant.userId === currentCalendarInviteEvent.event?.userId &&
-        participant.role !== "organizer",
-    )?.status;
-  const invitationRemovedFromCalendar = inviteDeclined;
-  const shouldShowCalendarInviteCard = mailCalendarInvite?.method === "REQUEST";
-  const isPending = !invitationStatus || invitationStatus === "pending";
-
-  const calendarInviteCard = shouldShowCalendarInviteCard &&
-    mailCalendarInvite && (
-
-      <MailNotificationBanner
-        inactive={invitationRemovedFromCalendar}
-        title={mailCalendarInvite.title}
-        meta={mailCalendarInviteMeta}
-        headerAction={
-            <div className="flex items-center gap-2">
-              {currentCalendarInviteEvent?.loading ? (
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Loader2 className="size-3 animate-spin" />
-                  Adding…
-                </span>
-              ) : currentCalendarInviteEvent?.error ? (
-                <span className="text-xs text-destructive">
-                  {currentCalendarInviteEvent.error}
-                </span>
-              ) : inviteDeclined ? (
-                <span className="text-xs text-muted-foreground">
-                  Declined, removed
-                </span>
-              ) : isPending ? (
-                <>
-                  <Button
-                    size="xs"
-                    disabled={inviteResponsePending !== null}
-                    onClick={() =>
-                      void handleInvitationResponse("accepted").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                    className="gap-1"
-                  >
-                    {inviteResponsePending === "accepted" ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Check className="size-3" />
-                    )}
-                    Accept
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={inviteResponsePending !== null}
-                    onClick={() =>
-                      void handleInvitationResponse("tentative").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                  >
-                    {inviteResponsePending === "tentative" && (
-                      <Loader2 className="size-3 animate-spin" />
-                    )}
-                    Maybe
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={inviteResponsePending !== null}
-                    onClick={() =>
-                      void handleInvitationResponse("declined").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                    className="text-muted-foreground"
-                  >
-                    {inviteResponsePending === "declined" && (
-                      <Loader2 className="size-3 animate-spin" />
-                    )}
-                    Decline
-                  </Button>
-                </>
-              ) : (
-                <Dropdown
-                  width={160}
-                  trigger={
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      disabled={inviteResponsePending !== null}
-                      className="gap-1.5"
-                    >
-                      {inviteResponsePending !== null && (
-                        <Loader2 className="size-3 animate-spin" />
-                      )}
-                      {invitationStatus === "tentative" ? "Maybe" : "Accepted"}
-                      <ChevronDown className="size-3 opacity-50" />
-                    </Button>
-                  }
-                >
-                  <DropdownItem
-                    label="Accept"
-                    active={invitationStatus === "accepted"}
-                    onSelect={() =>
-                      void handleInvitationResponse("accepted").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                  />
-                  <DropdownItem
-                    label="Maybe"
-                    active={invitationStatus === "tentative"}
-                    onSelect={() =>
-                      void handleInvitationResponse("tentative").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                  />
-                  <DropdownDivider />
-                  <DropdownItem
-                    label="Decline"
-                    destructive
-                    onSelect={() =>
-                      void handleInvitationResponse("declined").catch((error) =>
-                        log.error("Failed to respond to invitation", error),
-                      )
-                    }
-                  />
-                </Dropdown>
-              )}
-              {currentCalendarInviteEvent?.event &&
-                !invitationRemovedFromCalendar && (
-                  <Button
-                    asChild
-                    variant="secondary"
-                    size="xs"
-                    className="gap-1.5"
-                  >
-                    <a
-                      href={`/calendar?eventId=${encodeURIComponent(currentCalendarInviteEvent.event.id)}`}
-                    >
-                      Open
-                      <ExternalLink className="size-3" />
-                    </a>
-                  </Button>
-                )}
-            </div>
-        }
-      />
-    
-    );
-
-  const shouldShowCalendarCancellationCard =
-    mailCalendarInvite?.method === "CANCEL";
-  const calendarCancellationCard = shouldShowCalendarCancellationCard &&
-    mailCalendarInvite && (
-
-      <MailNotificationBanner
-        variant="invitationCancelled"
-        title={mailCalendarInvite.title}
-        description="The organiser cancelled this event. Solace keeps it visible until you remove it yourself."
-        meta={mailCalendarInviteMeta}
-        actions={
-          currentCalendarInviteEvent?.loading ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" />
-              Checking calendar…
-            </span>
-          ) : inviteCancelled ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-success">
-              <Check className="size-3" />
-              Removed from your calendar
-            </span>
-          ) : currentCalendarInviteEvent?.event ? (
-            <>
-              <span className="text-xs text-muted-foreground">
-                This cancelled copy is still on your calendar.
-              </span>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={cancelProcessPending}
-                onClick={() =>
-                  void handleCancelRemove().catch((error) =>
-                    log.error("Failed to remove cancelled event", error),
-                  )
-                }
-                className="ml-auto gap-1 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              >
-                {cancelProcessPending ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <Trash2 className="size-3" />
-                )}
-                Remove from calendar
-              </Button>
-            </>
-          ) : (
-            <span className="text-xs text-muted-foreground">
-              This cancellation was already applied in your calendar.
-            </span>
-          )
-        }
-      />
-    
-    );
+  const cancelled = invite.method === "CANCEL";
+  const struck = cancelled || controller.inviteDeclined;
+  const event = controller.currentCalendarInviteEvent?.event ?? null;
+  const time = describeMailInviteTime(invite, resolveTimezone(props.timezone), props.timeFormat);
 
   return (
-    <>
-      {calendarInviteCard}
-      {calendarCancellationCard}
-    </>
+    <MailPageSection
+      label={cancelled ? "Cancelled event" : "Event invitation"}
+      leading={
+        <MailPageDateTile
+          weekday={time?.weekday}
+          day={time?.day}
+          icon={<CalendarDays className="size-5" />}
+          style={getEventColorStyles(event?.color)}
+          faded={struck}
+        />
+      }
+      title={<span className={cn(struck && "text-muted-foreground line-through")}>{invite.title}</span>}
+      details={
+        <>
+          {time ? <p className={cn("text-balance tabular-nums", struck && "line-through")}>{time.when}</p> : null}
+          {invite.location ? <p className={cn(struck && "line-through")}>{invite.location}</p> : null}
+          <InviteNote controller={controller} cancelled={cancelled} />
+        </>
+      }
+      action={
+        cancelled ? (
+          <RemoveCancelledButton controller={controller} />
+        ) : event && !struck ? (
+          <Button asChild variant="secondary" className={MAIL_PAGE_BUTTON_CLASS}>
+            <a href={`/calendar?eventId=${encodeURIComponent(event.id)}`}>Open event</a>
+          </Button>
+        ) : null
+      }
+    >
+      {struck ? null : <InviteAnswer controller={controller} />}
+    </MailPageSection>
+  );
+}
+
+export function InviteNote({ controller, cancelled }: { controller: MessageReaderController; cancelled: boolean }) {
+  const { currentCalendarInviteEvent: inviteEvent, inviteCancelled, inviteDeclined } = controller;
+  if (inviteEvent?.error) return <p className="text-destructive">{inviteEvent.error}</p>;
+  if (inviteEvent?.loading) {
+    return (
+      <p className="flex items-center gap-2">
+        <Loader2 aria-hidden className="size-3.5 animate-spin" />
+        {cancelled ? "Checking your calendar…" : "Adding to your calendar…"}
+      </p>
+    );
+  }
+  if (!cancelled) {
+    return inviteDeclined ? <p>You declined, so it was removed from your calendar.</p> : null;
+  }
+  if (inviteCancelled) return <p>Removed from your calendar.</p>;
+  return (
+    <p>
+      {inviteEvent?.event
+        ? "The organiser cancelled this event. It stays on your calendar until you remove it."
+        : "The organiser cancelled this event, and it is no longer on your calendar."}
+    </p>
+  );
+}
+
+export function RemoveCancelledButton({ controller }: { controller: MessageReaderController }) {
+  const { currentCalendarInviteEvent: inviteEvent, inviteCancelled, cancelProcessPending, handleCancelRemove } =
+    controller;
+  if (!inviteEvent?.event || inviteEvent.loading || inviteCancelled) return null;
+  const Icon = cancelProcessPending ? Loader2 : Trash2;
+
+  return (
+    <Button
+      variant="secondary"
+      disabled={cancelProcessPending}
+      onClick={() => {
+        handleCancelRemove().catch((error: unknown) => log.error("Failed to remove cancelled event", error));
+      }}
+      className={MAIL_PAGE_BUTTON_CLASS}
+    >
+      <Icon aria-hidden className={cn("size-4", cancelProcessPending ? "animate-spin" : "text-destructive")} />
+      Remove from calendar
+    </Button>
+  );
+}
+
+export function InviteAnswer({ controller }: { controller: MessageReaderController }) {
+  const { currentCalendarInviteEvent: inviteEvent, inviteResponsePending, handleInvitationResponse } = controller;
+  if (inviteEvent?.loading || inviteEvent?.error) return null;
+  const event = inviteEvent?.event;
+  const status = event?.participants?.find(
+    (participant) => participant.userId === event.userId && participant.role !== "organizer",
+  )?.status;
+
+  return (
+    <EventInvitationAnswer
+      pending={inviteResponsePending}
+      status={status === "accepted" || status === "tentative" || status === "declined" ? status : null}
+      onRespond={(answer) => {
+        handleInvitationResponse(answer).catch((error: unknown) =>
+          log.error("Failed to respond to invitation", error),
+        );
+      }}
+    />
   );
 }

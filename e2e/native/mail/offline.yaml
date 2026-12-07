@@ -9,5 +9,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro body survives encrypted draft storage.*"
     timeout: 30000
-- assertVisible: Reply
+- assertVisible: "Reply( to .*)?"
 - takeScreenshot: ${SCREENSHOT_DIR}/mail-reopened-offline

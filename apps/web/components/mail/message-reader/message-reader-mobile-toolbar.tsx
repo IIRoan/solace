@@ -1,68 +1,43 @@
 "use client";
 
-import { Icon, Type } from "@workspace/ui/solace";
-import type {
-  MessageReaderController,
-  MessageReaderViewModel,
-} from "../use-message-reader-controller";
+import { Icon } from "@workspace/ui/solace";
+import type { MessageReaderController } from "../use-message-reader-controller";
 import { ReaderActionIcon } from "./message-reader-action-button";
+import { ReaderStarButton } from "./message-reader-desktop-toolbar";
 
-export function MessageReaderMobileToolbar({
-  controller,
-  view,
-}: {
-  controller: MessageReaderController;
-  view: MessageReaderViewModel;
-}) {
-  const { dispatchChrome, isBusy, props } = controller;
-  const { onClose, onReportSpam, onNotSpam, onDelete } = props;
-  const { message, isInTrash, canReportSpam, canNotSpam } = view;
+/** The sheet's handle row: closing on the left, moving through the list and the rest of the actions on the right. */
+export function MessageReaderMobileToolbar({ controller }: { controller: MessageReaderController }) {
+  const { dispatchChrome, hasPrev, hasNext, isBusy, props } = controller;
+  const { onClose, onNavigatePrev, onNavigateNext } = props;
 
   return (
-    <div className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border-tertiary)] px-3">
-      {onClose && (
-        <ReaderActionIcon
-          icon={Icon.Close}
-          tone={Type.TERTIARY}
-          aria-label="Close message"
-          onClick={onClose}
-        />
-      )}
-      <div className="min-w-0 flex-1 truncate text-sm font-medium leading-none">
-        {message.subject || "(No subject)"}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {canReportSpam && (
+    <div data-sheet-handle className="shrink-0 touch-none">
+      <div aria-hidden className="mx-auto mt-[9px] h-[5px] w-[38px] rounded-full bg-foreground/25" />
+      <div className="flex items-center pt-0.5 pr-2.5 pl-2">
+        {onClose ? (
+          <ReaderActionIcon icon={Icon.ChevronDown} aria-label="Close message" onClick={onClose} />
+        ) : null}
+        <div className="ml-auto flex items-center">
           <ReaderActionIcon
-            icon={Icon.Spam}
-            tooltip="Report spam"
-            disabled={isBusy}
-            onClick={onReportSpam}
+            disabled={!hasPrev}
+            icon={Icon.ChevronLeft}
+            aria-label="Previous message"
+            onClick={onNavigatePrev}
           />
-        )}
-        {canNotSpam && (
           <ReaderActionIcon
-            icon={Icon.Inbox}
-            tooltip="Not spam"
-            disabled={isBusy}
-            onClick={onNotSpam}
+            disabled={!hasNext}
+            icon={Icon.ChevronRight}
+            aria-label="Next message"
+            onClick={onNavigateNext}
           />
-        )}
-        <ReaderActionIcon
-          icon={Icon.Trash}
-          iconColor="destructive"
-          tooltip={isInTrash ? "Delete permanently" : "Move to trash"}
-          disabled={isBusy}
-          onClick={onDelete}
-        />
-        <ReaderActionIcon
-          icon={Icon.OverflowH}
-          tooltip="More actions"
-          disabled={isBusy}
-          onClick={() =>
-            dispatchChrome({ type: "patch", patch: { moreActionsOpen: true } })
-          }
-        />
+          <ReaderStarButton controller={controller} />
+          <ReaderActionIcon
+            icon={Icon.OverflowH}
+            aria-label="More actions"
+            disabled={isBusy}
+            onClick={() => dispatchChrome({ type: "patch", patch: { moreActionsOpen: true } })}
+          />
+        </div>
       </div>
     </div>
   );

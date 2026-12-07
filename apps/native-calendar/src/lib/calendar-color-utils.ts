@@ -20,47 +20,45 @@ function toNamedCalendarColor(value: string): CalendarColor | null {
   return NAMED_COLOR_ALIASES[value] ?? null;
 }
 
+/** Event blocks are quiet tints, so small swatches keep only the palette hue and get 3:1 against the sheet. */
 export function resolveCalendarSwatchColor(
   value: string | null | undefined,
   theme: ThemeTokens,
 ): string {
   const color = value?.trim();
-
-  if (!color) {
-    return theme.colors.calendar.blue.bg;
-  }
-
-  const named = toNamedCalendarColor(color);
-  if (named) {
-    return theme.colors.calendar[named].bg;
-  }
-
-  if (HEX_COLOR_PATTERN.test(color)) {
+  if (color && HEX_COLOR_PATTERN.test(color)) {
     return color;
   }
 
-  return theme.colors.calendar.blue.bg;
+  const named = color ? toNamedCalendarColor(color) : null;
+  const { h } = hexToOklch(theme.colors.calendar[named ?? "blue"].bg);
+  return oklchToHex(
+    isDarkTheme(theme) ? { l: 0.73, c: 0.13, h } : { l: 0.6, c: 0.15, h },
+  );
 }
 
-/** Readable ink on top of a calendar swatch; custom hex colors get the primary foreground. */
+/** Readable ink on top of a calendar swatch. */
 export function resolveCalendarSwatchForeground(
   value: string | null | undefined,
   theme: ThemeTokens,
 ): string {
-  const color = value?.trim();
-  if (color && HEX_COLOR_PATTERN.test(color)) {
-    return theme.colors.primaryForeground;
-  }
-  const named = color ? toNamedCalendarColor(color) : null;
-  return theme.colors.calendar[named ?? "blue"].fg;
+  const swatch = hexToOklch(resolveCalendarSwatchColor(value, theme));
+  return swatch.l > 0.58 === isDarkTheme(theme)
+    ? theme.colors.background
+    : theme.colors.foreground;
 }
 
 export interface ResolvedEventColor {
   bg: string;
   fg: string;
+  /** Secondary text on the block, a stronger tint than the title. */
+  time: string;
 }
 
 type Oklch = { l: number; c: number; h: number };
+
+const WHITE: Oklch = { l: 1, c: 0, h: 0 };
+const INK: Oklch = { l: 0.15, c: 0, h: 0 };
 
 function expandHex(hex: string): string {
   const raw = hex.slice(1);
@@ -138,17 +136,20 @@ function isDarkTheme(theme: ThemeTokens): boolean {
   return HEX_COLOR_PATTERN.test(background) && hexToOklch(background).l < 0.5;
 }
 
-/** Mirrors web `.event-hex-adaptive` so custom hex calendars render as a tint, not a solid block. */
+/** Custom hex calendars get a tint of the sheet, never a solid block; every weight keeps text above 4.5:1. */
 function resolveHexEventColor(hex: string, theme: ThemeTokens): ResolvedEventColor {
+  const sheet = hexToOklch(theme.colors.card);
   if (isDarkTheme(theme)) {
     return {
-      bg: mixHexInOklch(hex, 0.4, { l: 0.18, c: 0, h: 0 }),
-      fg: mixHexInOklch(hex, 0.3, { l: 0.95, c: 0, h: 0 }),
+      bg: mixHexInOklch(hex, 0.36, sheet),
+      fg: mixHexInOklch(hex, 0.2, WHITE),
+      time: mixHexInOklch(hex, 0.4, WHITE),
     };
   }
   return {
-    bg: mixHexInOklch(hex, 0.25, { l: 0.96, c: 0.005, h: 0 }),
-    fg: mixHexInOklch(hex, 0.85, { l: 0.15, c: 0, h: 0 }),
+    bg: mixHexInOklch(hex, 0.3, sheet),
+    fg: mixHexInOklch(hex, 0.35, INK),
+    time: mixHexInOklch(hex, 0.45, INK),
   };
 }
 
@@ -161,5 +162,6 @@ export function resolveEventBlockColor(
     return resolveHexEventColor(color, theme);
   }
   const named = color ? toNamedCalendarColor(color) : null;
-  return theme.colors.calendar[named ?? "blue"];
+  const { bg, fg } = theme.colors.calendar[named ?? "blue"];
+  return { bg, fg, time: mixHexInOklch(bg, 0.15, hexToOklch(fg)) };
 }

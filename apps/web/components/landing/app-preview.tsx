@@ -1,6 +1,11 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   DEFAULT_TIME_FORMAT,
   getDeviceTimezone,
@@ -17,6 +22,7 @@ import {
   type EventColor,
 } from "@workspace/ui/components/calendar";
 import { EventCalendarToolbar } from "@workspace/ui/components/calendar/event-calendar-toolbar";
+import { slideFadeIn } from "@workspace/ui/lib/motion";
 import { SolaceTheme } from "@workspace/ui/solace";
 import { MailMailboxHeader } from "@/components/mail/mail-mailbox-header";
 import { MessageListRow } from "@/components/mail/message-list/message-list-row";
@@ -141,6 +147,7 @@ function buildInboxRows(now: Date): MessageListThreadRow[] {
 /** The real calendar and mail components on sample data, inert so it reads as a picture. */
 export function AppPreview() {
   const [now] = useState(() => new Date());
+  const rootRef = useRef<HTMLDivElement>(null);
   const timezone = resolveTimezone(getDeviceTimezone());
   const rows = buildInboxRows(now);
   const presentation: MessageListRowPresentation = {
@@ -161,8 +168,16 @@ export function AppPreview() {
     mailboxActions: {},
   };
 
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const enter = slideFadeIn(root, { y: 12, blur: 4 }, { duration: 300 });
+    return () => enter?.cancel();
+  }, []);
+
   return (
     <div
+      ref={rootRef}
       inert
       className="flex flex-col gap-3 sm:grid sm:grid-cols-[56fr_8fr_36fr] sm:items-start sm:gap-0"
     >
@@ -196,11 +211,12 @@ export function AppPreview() {
       </div>
       <SolaceTheme
         scoped
-        className="relative isolate h-auto overflow-hidden rounded-xl bg-[var(--bg-l2-solid)] shadow-md ring-1 ring-border sm:col-span-2 sm:col-start-2 sm:row-start-1 sm:mt-14"
+        className="relative isolate h-auto overflow-hidden rounded-xl bg-card p-2 shadow-md ring-1 ring-border sm:col-span-2 sm:col-start-2 sm:row-start-1 sm:mt-14"
       >
         <MailMailboxHeader
           title="Inbox"
           unreadCount={2}
+          renderMailboxMenu={(trigger) => trigger}
           filter={{ value: "all", onChange: noop }}
           searchInputRef={null}
           search={{

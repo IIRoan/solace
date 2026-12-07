@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   buildEventReminderMailView,
-  formatDateTimeLabel,
   isDecryptedEventReminderContent,
   isEventNotFoundError,
   resolveTimezone,
@@ -94,18 +93,11 @@ export function useMailMessageCalendar({
     isEventReminderEmail &&
     (!isE2eeReady || isLinkedEventLoading || isLinkedEventFetching);
 
-  const inviteStart = calendarInvitation.mailCalendarInvite?.start;
-  const formattedInviteStart = inviteStart
-    ? formatDateTimeLabel(
-        inviteStart,
-        resolveTimezone(userSettings?.timezone),
-        timeFormat,
-      )
-    : null;
-
   return {
     calendarInvitation,
-    formattedInviteStart,
+    showsCalendarSection: inviteMethod === "REQUEST" || inviteMethod === "CANCEL",
+    timezone: resolveTimezone(userSettings?.timezone),
+    timeFormat,
     isEventReminderEmail,
     linkedCalendarEventId,
     eventReminderView,

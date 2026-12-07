@@ -18,7 +18,8 @@ import {
 
 import { useImportIcs } from "@/hooks/use-import-ics";
 import type { Calendar } from "@/lib/types/calendar";
-import { PaletteViewHeader } from "./command-palette/palette-ui";
+import { PaletteSection, PaletteView } from "./command-palette/palette-ui";
+import { PALETTE_ROW_CLASS } from "./command-palette/palette-styles";
 
 type PickedIcsFile = { name: string; content: string };
 
@@ -88,43 +89,64 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
       : null);
 
   return (
-    <>
-      <PaletteViewHeader title="Import .ics File" onBack={onBack} />
-
-      <div className="flex-1 overflow-y-auto min-h-0">
-        <div className="px-4 py-2 text-xs font-medium text-muted-foreground">
-          File
-        </div>
-        <div className="p-1">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".ics,text/calendar"
-            className="hidden"
-            aria-label="Choose .ics file"
-            onChange={(event) => void handleFileChange(event)}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!hasOwnedCalendars || importIcs.isPending}
-            className="flex items-center gap-3 px-3 py-2 w-full rounded-md text-left hover:bg-hover/30 outline-none focus-visible:bg-hover/50 focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60"
-          >
-            <FileText className="size-4 text-muted-foreground shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className="text-sm truncate">
-                {pickedFile ? pickedFile.name : "Choose file"}
-              </div>
-              {pickedFile ? (
-                <div className="text-xs text-muted-foreground">
-                  Click to choose another file
-                </div>
-              ) : null}
+    <PaletteView
+      title="Import .ics File"
+      onBack={onBack}
+      footer={
+        pickedFile && hasOwnedCalendars ? (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleImport}
+              disabled={importIcs.isPending || !selectedCalendarId}
+              className="h-8"
+            >
+              {importIcs.isPending ? (
+                <>
+                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                  Importing…
+                </>
+              ) : (
+                <>
+                  <Upload className="mr-1.5 size-3.5" />
+                  Import events
+                </>
+              )}
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      <PaletteSection label="File">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".ics,text/calendar"
+          className="hidden"
+          aria-label="Choose .ics file"
+          onChange={(event) => void handleFileChange(event)}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!hasOwnedCalendars || importIcs.isPending}
+          className={PALETTE_ROW_CLASS}
+        >
+          <FileText className="size-4 text-muted-foreground shrink-0" />
+          <div className="flex-1 min-w-0">
+            <div className="text-[15px] leading-[130%] truncate">
+              {pickedFile ? pickedFile.name : "Choose file"}
             </div>
-            <ChevronRight className="size-3.5 text-muted-foreground/40 shrink-0" />
-          </button>
-        </div>
-        <p className="px-4 pb-2 text-xs text-muted-foreground">
+            {pickedFile ? (
+              <div className="text-[13px] leading-[130%] text-muted-foreground">
+                Click to choose another file
+              </div>
+            ) : null}
+          </div>
+          <ChevronRight className="size-4 text-muted-foreground/50 shrink-0" />
+        </button>
+        <p className="px-2 pb-2 text-[13px] leading-[130%] text-muted-foreground">
           {hasOwnedCalendars
             ? "Events are copied once into the calendar you choose."
             : "Create a calendar before importing events from a file."}
@@ -133,7 +155,7 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
         {errorMessage ? (
           <p
             role="alert"
-            className="mx-4 mb-2 flex items-center gap-1 text-xs text-destructive"
+            className="mx-2 mb-2 flex items-center gap-1 text-[13px] text-destructive"
           >
             <AlertCircle className="size-3 shrink-0" />
             {errorMessage}
@@ -142,16 +164,16 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
 
         {pickedFile && hasOwnedCalendars ? (
           <fieldset className="mt-1 min-w-0">
-            <legend className="w-full px-4 py-2 text-xs font-medium text-muted-foreground border-t border-border/50">
+            <legend className="w-full px-2 pt-2 pb-1 text-[13px] font-medium text-muted-foreground">
               Import into
             </legend>
-            <div className="p-1">
+            <div className="flex flex-col gap-1">
               {ownedCalendars.map((calendar) => {
                 const selected = calendar.id === selectedCalendarId;
                 return (
                   <label
                     key={calendar.id}
-                    className="flex items-center gap-2.5 px-3 py-2 w-full rounded-md text-left hover:bg-hover/30 has-focus-visible:bg-hover/50 has-focus-visible:ring-2 has-focus-visible:ring-ring transition-colors cursor-pointer"
+                    className={`${PALETTE_ROW_CLASS} has-focus-visible:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring`}
                   >
                     <input
                       type="radio"
@@ -161,17 +183,19 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
                       onChange={() => setImportCalendarId(calendar.id)}
                       className="sr-only"
                     />
-                    <span
-                      className="size-3.5 rounded-sm shrink-0"
-                      style={{
-                        backgroundColor: getColorSwatchValue(calendar.color),
-                      }}
-                    />
-                    <span className="text-sm flex-1 truncate">
+                    <span className="flex size-5 shrink-0 items-center justify-center">
+                      <span
+                        className="size-3 rounded-full"
+                        style={{
+                          backgroundColor: getColorSwatchValue(calendar.color),
+                        }}
+                      />
+                    </span>
+                    <span className="text-[15px] leading-[130%] flex-1 truncate">
                       {calendar.name}
                     </span>
                     {calendar.isDefault ? (
-                      <span className="text-xs text-muted-foreground shrink-0">
+                      <span className="text-[13px] text-muted-foreground shrink-0">
                         Default
                       </span>
                     ) : null}
@@ -184,31 +208,7 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
             </div>
           </fieldset>
         ) : null}
-      </div>
-
-      {pickedFile && hasOwnedCalendars ? (
-        <div className="border-t border-border/50 px-4 py-3 flex justify-end shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleImport}
-            disabled={importIcs.isPending || !selectedCalendarId}
-            className="h-8"
-          >
-            {importIcs.isPending ? (
-              <>
-                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                Importing…
-              </>
-            ) : (
-              <>
-                <Upload className="mr-1.5 size-3.5" />
-                Import events
-              </>
-            )}
-          </Button>
-        </div>
-      ) : null}
-    </>
+      </PaletteSection>
+    </PaletteView>
   );
 }

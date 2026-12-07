@@ -1,0 +1,16 @@
+appId: ${APP_ID}
+---
+# The reader shows one message; the rest of the conversation is in the drawer behind "N messages".
+- scrollUntilVisible:
+    element:
+      id: mail-conversation-open
+    direction: UP
+- tapOn:
+    id: mail-conversation-open
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    id: mail-thread-message-${INDEX}
+    retryTapIfNoChange: false
+- waitForAnimationToEnd:
+    timeout: 3000

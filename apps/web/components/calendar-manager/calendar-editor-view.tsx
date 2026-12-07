@@ -19,7 +19,7 @@ import {
   type CalendarFormAction,
   type CalendarFormState,
 } from "./calendar-form-state";
-import { CalendarManagerHeader } from "./calendar-manager-header";
+import { PaletteView } from "../command-palette/palette-ui";
 
 const EDITOR_COPY = {
   create: { title: "Create Calendar", submit: "Create", busy: "Creating…" },
@@ -38,8 +38,8 @@ function CalendarFormFields({
   dispatch,
 }: Pick<CalendarEditorProps, "form" | "dispatch">) {
   return (
-    <div className="flex-1 overflow-y-auto min-h-0">
-      <div className="px-4 pt-4 pb-3 space-y-3">
+    <>
+      <div className="space-y-3 px-2 pt-1 pb-3">
         <div className="space-y-1.5">
           <Label
             htmlFor="calendar-name"
@@ -104,7 +104,7 @@ function CalendarFormFields({
         </div>
       </div>
 
-      <div className="p-1 border-t border-border/50 mt-1">
+      <div className="mt-2">
         <SettingToggleRow
           checked={form.isDefault}
           description="Use this calendar by default for new events."
@@ -113,7 +113,7 @@ function CalendarFormFields({
           onToggle={() => dispatch({ type: "toggleDefault" })}
         />
       </div>
-    </div>
+    </>
   );
 }
 
@@ -155,100 +155,102 @@ export function CalendarEditorView({
         );
 
   return (
-    <div className="flex flex-col">
-      <CalendarManagerHeader title={copy.title} onBack={onBack} />
-
-      <CalendarFormFields form={form} dispatch={dispatch} />
-
-      <div className="border-t border-border/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {editedCalendar && confirmingDelete ? (
-          <>
-            <p className="w-full text-[13px] leading-[130%] text-foreground">
-              Delete &ldquo;{editedCalendar.name}&rdquo;? All events in this
-              calendar will be permanently deleted.
-            </p>
-            <div className="ml-auto flex gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                autoFocus
-                onClick={() => setConfirmingDelete(false)}
-                disabled={saving}
-                className="h-8"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() =>
-                  handleCalendarDelete(
-                    editedCalendar,
-                    calendarData,
-                    setters.setCalendarSaving,
-                    onBack,
-                  )
-                }
-                disabled={saving}
-                className="h-8"
-              >
-                {saving ? (
-                  <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                ) : (
+    <PaletteView
+      title={copy.title}
+      onBack={onBack}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {editedCalendar && confirmingDelete ? (
+            <>
+              <p className="w-full text-[13px] leading-[130%] text-foreground">
+                Delete &ldquo;{editedCalendar.name}&rdquo;? All events in this
+                calendar will be permanently deleted.
+              </p>
+              <div className="ml-auto flex gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  autoFocus
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={saving}
+                  className="h-8"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() =>
+                    handleCalendarDelete(
+                      editedCalendar,
+                      calendarData,
+                      setters.setCalendarSaving,
+                      onBack,
+                    )
+                  }
+                  disabled={saving}
+                  className="h-8"
+                >
+                  {saving ? (
+                    <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                  ) : (
+                    <Trash2 className="size-3.5 mr-1.5" />
+                  )}
+                  Delete calendar
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              {editedCalendar && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(true)}
+                  disabled={saving}
+                  className="h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                >
                   <Trash2 className="size-3.5 mr-1.5" />
-                )}
-                Delete calendar
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            {editedCalendar && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmingDelete(true)}
-                disabled={saving}
-                className="h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-              >
-                <Trash2 className="size-3.5 mr-1.5" />
-                Delete
-              </Button>
-            )}
-            {editedCalendar && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => icsExport.mutate([editedCalendar])}
-                disabled={saving || icsExport.isPending}
-                className="h-8"
-              >
-                {icsExport.isPending ? (
-                  <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                ) : (
-                  <Download className="size-3.5 mr-1.5" />
-                )}
-                Export as .ics
-              </Button>
-            )}
-            <div className="ml-auto">
-              <Button
-                size="sm"
-                onClick={submit}
-                disabled={saving}
-                className="h-8"
-              >
-                {saving ? (
-                  <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                ) : (
-                  <Save className="size-3.5 mr-1.5" />
-                )}
-                {saving ? copy.busy : copy.submit}
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+                  Delete
+                </Button>
+              )}
+              {editedCalendar && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => icsExport.mutate([editedCalendar])}
+                  disabled={saving || icsExport.isPending}
+                  className="h-8"
+                >
+                  {icsExport.isPending ? (
+                    <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                  ) : (
+                    <Download className="size-3.5 mr-1.5" />
+                  )}
+                  Export as .ics
+                </Button>
+              )}
+              <div className="ml-auto">
+                <Button
+                  size="sm"
+                  onClick={submit}
+                  disabled={saving}
+                  className="h-8"
+                >
+                  {saving ? (
+                    <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                  ) : (
+                    <Save className="size-3.5 mr-1.5" />
+                  )}
+                  {saving ? copy.busy : copy.submit}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      }
+    >
+      <CalendarFormFields form={form} dispatch={dispatch} />
+    </PaletteView>
   );
 }

@@ -9,6 +9,11 @@ import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { toast } from "@workspace/ui/lib/toast";
 import { AlertTriangle, Copy, Globe, RefreshCw } from "lucide-react";
 
+import {
+  PaletteSection,
+  PaletteSectionLabel,
+} from "../command-palette/palette-ui";
+import { PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
 import { formatLastSync } from "./subscription-shared";
 
 export function HolidaySubscriptionInfo({
@@ -20,9 +25,9 @@ export function HolidaySubscriptionInfo({
     editingSubscriptionData.url,
   );
   return (
-    <div className="px-4 pb-4 border-t border-border/50 pt-3">
-      <div className="rounded-md border border-border/50 bg-muted/20 p-3 space-y-2">
-        <div className="flex items-start gap-2.5">
+    <div className="px-2 pt-2 pb-4">
+      <div className="space-y-2">
+        <div className="flex items-start gap-3">
           <Globe className="size-4 text-muted-foreground shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0 space-y-1.5">
             <div className="text-sm font-medium">
@@ -59,10 +64,7 @@ export function SubscriptionSyncInfo({
 }) {
   return (
     <>
-      <div className="px-4 py-2 text-[13px] font-medium text-muted-foreground border-t border-border/50 mt-1">
-        Sync
-      </div>
-      <div className="p-1">
+      <PaletteSection label="Sync">
         <button
           type="button"
           onClick={() =>
@@ -70,7 +72,7 @@ export function SubscriptionSyncInfo({
             handleSyncSubscription(editingSubscriptionData)
           }
           disabled={loading || !editingSubscriptionData}
-          className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors hover:bg-hover/30 outline-none focus-visible:bg-hover/50 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+          className={PALETTE_ROW_CLASS}
         >
           <RefreshCw
             className={`size-4 text-muted-foreground shrink-0 ${
@@ -88,23 +90,18 @@ export function SubscriptionSyncInfo({
             </div>
           </div>
         </button>
-      </div>
-
-      {editingSubscriptionData?.lastErrorMessage && (
-        <div className="mx-4 mb-2 rounded-md border border-destructive/30 bg-destructive/5 p-2.5">
-          <p className="flex items-start gap-2 text-xs text-destructive">
+        {editingSubscriptionData?.lastErrorMessage && (
+          <p className="flex items-start gap-2 px-2 pb-1 text-[13px] leading-[130%] text-destructive">
             <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />
             <span className="break-words">
               {editingSubscriptionData.lastErrorMessage}
             </span>
           </p>
-        </div>
-      )}
+        )}
+      </PaletteSection>
 
-      <div className="px-4 py-2 text-[13px] font-medium text-muted-foreground border-t border-border/50 mt-1">
-        Source
-      </div>
-      <div className="px-4 pb-3 space-y-1.5">
+      <PaletteSectionLabel>Source</PaletteSectionLabel>
+      <div className="px-2 pb-3 space-y-1.5">
         <Label
           htmlFor="subscription-feed-url"
           className="text-xs text-muted-foreground"

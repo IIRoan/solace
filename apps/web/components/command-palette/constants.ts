@@ -274,7 +274,5 @@ export type PaletteView =
   | "subscriptions-holidays"
   | "subscriptions-import-ics"
   | "subscriptions-edit"
-  | "events"
   | "event-editor"
-  | "invites"
-  | "search";
+  | "invites";

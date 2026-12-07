@@ -18,13 +18,6 @@ export type EventDateInput = Pick<CalendarEvent, "allDay" | "timezone"> & {
   end: Date | string;
 };
 
-export type PickerDateRangeDisplay = {
-  isSameDay: boolean;
-  label: string;
-  startLabel: string;
-  endLabel: string;
-};
-
 /** Format a picker calendar day using its local date components (not as a UTC instant). */
 export function formatPickerDate(pickerDate: Date, pattern: string): string {
   return format(pickerDate, pattern);
@@ -90,23 +83,21 @@ export function getEventPickerDateRange(
   };
 }
 
-export function getPickerDateRangeDisplay(
+/** The day line of an opened event: "Thursday 3 December" or "Thu 3 Dec – Sat 5 Dec", with the year only outside this one. */
+export function formatEventDayLine(
   startDate: Date,
   endDate: Date,
-): PickerDateRangeDisplay {
-  const isSameDay = isSamePickerDay(startDate, endDate);
-  const label = formatPickerDate(startDate, "EEEE, MMMM d, yyyy");
-  const startLabel = formatPickerDate(startDate, "EEE, MMM d");
-  const endLabel = isSameDay
-    ? startLabel
-    : formatPickerDate(endDate, "EEE, MMM d, yyyy");
-
-  return {
-    isSameDay,
-    label,
-    startLabel,
-    endLabel,
-  };
+  today: Date,
+): string {
+  const thisYear = today.getFullYear();
+  const line = (date: Date, pattern: string) =>
+    formatPickerDate(
+      date,
+      date.getFullYear() === thisYear ? pattern : `${pattern} yyyy`,
+    );
+  return isSamePickerDay(startDate, endDate)
+    ? line(startDate, "EEEE d MMMM")
+    : `${line(startDate, "EEE d MMM")} – ${line(endDate, "EEE d MMM")}`;
 }
 
 /** Compact inclusive range for multi-day chips, e.g. "Aug 26 – Aug 28". */

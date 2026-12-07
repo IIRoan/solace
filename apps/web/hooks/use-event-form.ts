@@ -429,14 +429,12 @@ export function useEventForm({
       event.calendarId ||
       calendarsRef.current?.find((c) => !c.isSyncOnly)?.id ||
       "";
-    const participants = isNewEvent
-      ? []
-      : (event.participants ?? []).map((participant: EventParticipant) => ({
-          email: participant.email,
-          displayName: participant.displayName ?? undefined,
-          role: participant.role,
-          status: participant.status,
-        }));
+    const participants = (event.participants ?? []).map((participant: EventParticipant) => ({
+      email: participant.email,
+      displayName: participant.displayName ?? undefined,
+      role: participant.role,
+      status: participant.status,
+    }));
     const parsedRule = event.recurrence
       ? (RecurrenceEngine.parseRecurrenceRule(
           event.recurrence,

@@ -8,14 +8,13 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
-  interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { Feather, FontAwesome } from "@expo/vector-icons";
-import { MAIL_LIST_LABEL_TINT, resolveLabelDisplayColor, type ListDensity, type TimeFormat } from "@workspace/calendar-core";
+import { resolveLabelDisplayColor, type ListDensity, type TimeFormat } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
@@ -50,8 +49,8 @@ import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar
 
 const EMPTY_LABELS: LabelDef[] = [];
 const EMPTY_IDENTITIES: JmapIdentity[] = [];
-const MAX_VISIBLE_LABELS = 2;
-const PREVIEW_LINE_HEIGHT = 19;
+const MAX_VISIBLE_LABELS = 3;
+const PREVIEW_LINE_HEIGHT = 20;
 
 type MailRowStyles = ReturnType<typeof createStyles>;
 
@@ -246,98 +245,124 @@ export function MailMessageRow({
     });
 
   return (
-    <Pressable
-      onPress={handleRowPress}
-      onLongPress={handleLongPress}
-      delayLongPress={350}
-      style={({ pressed }) => [
-        styles.row,
-        comfortable && styles.rowComfortable,
-        selected && styles.rowSelected,
-        pressed && styles.rowPressed,
-      ]}
-      accessibilityRole={selectionActive ? "checkbox" : "button"}
-      accessibilityLabel={`${read ? "" : "Unread, "}${name}: ${subject}`}
-      accessibilityState={selectionActive ? { checked: selected } : undefined}
-    >
+    <View style={styles.canvas}>
       <Pressable
-        onPress={applyToggle}
-        hitSlop={6}
-        style={styles.avatar}
-        accessibilityRole="checkbox"
-        accessibilityLabel={
-          selected ? "Deselect conversation" : "Select conversation"
-        }
-        accessibilityState={{ checked: selected }}
+        onPress={handleRowPress}
+        onLongPress={handleLongPress}
+        delayLongPress={350}
+        style={({ pressed }) => [
+          styles.row,
+          comfortable && styles.rowComfortable,
+          (selected || pressed) && styles.rowActive,
+        ]}
+        accessibilityRole={selectionActive ? "checkbox" : "button"}
+        accessibilityLabel={rowAccessibilityLabel({
+          read,
+          name,
+          subject,
+          labels: showLabelChips ? messageLabels : EMPTY_LABELS,
+        })}
+        accessibilityState={selectionActive ? { checked: selected } : undefined}
       >
-        <BlobatarAvatar
-          email={addresses?.[0]?.email}
-          name={addresses?.[0]?.name}
-          size={MAIL_LAYOUT.rowAvatarSize}
-          borderRadius={theme.borderRadius.md}
-        />
-        <Animated.View
-          style={[styles.checkFill, checkFillStyle]}
-          pointerEvents="none"
-        >
-          <Feather name="check" size={16} color={skin.ctaForeground} />
-        </Animated.View>
-      </Pressable>
-
-      <View style={styles.content}>
-        <MailRowTopLine
-          name={name}
-          read={read}
-          message={message}
-          identities={identities}
-          threadCount={threadCount}
-          threadExpanded={threadExpanded}
-          canExpandThread={canExpandThread}
-          onToggleThreadExpanded={toggleThreadExpanded}
-          flagged={flagged}
-          hasAttachments={hasAttachments}
-          dateLabel={
-            scheduledSendAt
-              ? `Scheduled · ${formatMessageDate(scheduledSendAt, { timeFormat, timezone })}`
-              : formatMessageDate(message.receivedAt, { timeFormat, timezone })
+        <Pressable
+          onPress={applyToggle}
+          hitSlop={6}
+          style={styles.avatar}
+          accessibilityRole="checkbox"
+          accessibilityLabel={
+            selected ? "Deselect conversation" : "Select conversation"
           }
-          styles={styles}
-        />
-
-        <Text
-          style={[styles.subject, !read && styles.subjectUnread]}
-          numberOfLines={1}
+          accessibilityState={{ checked: selected }}
         >
-          {subject}
-        </Text>
+          <BlobatarAvatar
+            email={addresses?.[0]?.email}
+            name={addresses?.[0]?.name}
+            size={MAIL_LAYOUT.rowAvatarSize}
+            borderRadius={theme.borderRadius.xl}
+          />
+          <Animated.View
+            style={[styles.checkFill, checkFillStyle]}
+            pointerEvents="none"
+          >
+            <Feather name="check" size={18} color={skin.ctaForeground} />
+          </Animated.View>
+        </Pressable>
 
-        <MailRowPreview
-          message={message}
-          override={previewOverride}
-          comfortable={comfortable}
-          styles={styles}
-        />
-
-        <MailRowLabels
-          messageLabels={messageLabels}
-          showLabelChips={showLabelChips}
-          styles={styles}
-        />
-
-        {earlierMessages ? (
-          <MailRowThreadList
-            messages={earlierMessages}
-            showRecipient={showRecipient}
-            selectionActive={selectionActive}
-            timeFormat={timeFormat}
-            timezone={timezone}
-            onPress={onPress}
+        <View style={styles.content}>
+          <MailRowTopLine
+            name={name}
+            read={read}
+            message={message}
+            identities={identities}
+            threadCount={threadCount}
+            threadExpanded={threadExpanded}
+            canExpandThread={canExpandThread}
+            onToggleThreadExpanded={toggleThreadExpanded}
+            dateLabel={
+              scheduledSendAt
+                ? `Scheduled · ${formatMessageDate(scheduledSendAt, { timeFormat, timezone })}`
+                : formatMessageDate(message.receivedAt, {
+                    timeFormat,
+                    timezone,
+                  })
+            }
             styles={styles}
           />
-        ) : null}
-      </View>
-    </Pressable>
+
+          <View style={styles.subjectLine}>
+            <Text
+              style={[styles.subject, !read && styles.subjectUnread]}
+              numberOfLines={1}
+            >
+              {subject}
+            </Text>
+            <MailRowMeta
+              flagged={flagged}
+              hasAttachments={hasAttachments}
+              labels={showLabelChips ? messageLabels : EMPTY_LABELS}
+              styles={styles}
+            />
+          </View>
+
+          {comfortable ? (
+            <MailRowPreview
+              message={message}
+              override={previewOverride}
+              styles={styles}
+            />
+          ) : null}
+
+          {earlierMessages ? (
+            <MailRowThreadList
+              messages={earlierMessages}
+              showRecipient={showRecipient}
+              selectionActive={selectionActive}
+              timeFormat={timeFormat}
+              timezone={timezone}
+              onPress={onPress}
+              styles={styles}
+            />
+          ) : null}
+        </View>
+      </Pressable>
+    </View>
   );
+}
+
+/** Label dots carry only colour, so their names join the spoken row. */
+function rowAccessibilityLabel({
+  read,
+  name,
+  subject,
+  labels,
+}: {
+  read: boolean;
+  name: string;
+  subject: string;
+  labels: LabelDef[];
+}): string {
+  const labelNames = labels.map((label) => label.name).join(", ");
+  return `${read ? "" : "Unread, "}${name}: ${subject}${labelNames ? `, labels ${labelNames}` : ""}`;
 }
 
 function MailRowTopLine({
@@ -349,8 +374,6 @@ function MailRowTopLine({
   threadExpanded,
   canExpandThread,
   onToggleThreadExpanded,
-  flagged,
-  hasAttachments,
   dateLabel,
   styles,
 }: {
@@ -362,8 +385,6 @@ function MailRowTopLine({
   threadExpanded: boolean;
   canExpandThread: boolean;
   onToggleThreadExpanded: () => void;
-  flagged: boolean;
-  hasAttachments: boolean;
   dateLabel: string;
   styles: MailRowStyles;
 }) {
@@ -403,28 +424,64 @@ function MailRowTopLine({
         ) : threadCount > 1 ? (
           <Text style={styles.threadCount}>{threadCount}</Text>
         ) : null}
-        {!read ? <View style={styles.unreadDot} /> : null}
         <MailIdentityBadge message={message} identities={identities} compact />
       </View>
-      <View style={styles.meta}>
-        {flagged ? (
-          <FontAwesome
-            name="star"
-            size={MAIL_ICON.rowMeta - 2}
-            color={skin.accent}
-            accessibilityLabel="Starred"
-          />
-        ) : null}
-        {hasAttachments ? (
-          <Feather
-            name="paperclip"
-            size={MAIL_ICON.rowMeta - 1}
-            color={skin.textTertiary}
-            accessibilityLabel="Has attachments"
-          />
-        ) : null}
-        <Text style={styles.date}>{dateLabel}</Text>
-      </View>
+      <Text style={[styles.date, !read && styles.dateUnread]}>{dateLabel}</Text>
+    </View>
+  );
+}
+
+function MailRowMeta({
+  flagged,
+  hasAttachments,
+  labels,
+  styles,
+}: {
+  flagged: boolean;
+  hasAttachments: boolean;
+  labels: LabelDef[];
+  styles: MailRowStyles;
+}) {
+  const { theme } = useTheme();
+  const skin = useMailSkin();
+  const visibleLabels = labels.slice(0, MAX_VISIBLE_LABELS);
+  const extraLabelCount = labels.length - visibleLabels.length;
+  if (!flagged && !hasAttachments && visibleLabels.length === 0) return null;
+  return (
+    <View style={styles.meta}>
+      {flagged ? (
+        <FontAwesome
+          name="star"
+          size={MAIL_ICON.rowMeta}
+          color={skin.accent}
+          accessibilityLabel="Starred"
+        />
+      ) : null}
+      {visibleLabels.map((label) => (
+        <View
+          key={label.id}
+          style={[
+            styles.labelDot,
+            {
+              backgroundColor: resolveLabelDisplayColor(
+                label.color,
+                theme.colors.mutedForeground,
+              ),
+            },
+          ]}
+        />
+      ))}
+      {extraLabelCount > 0 ? (
+        <Text style={styles.labelOverflow}>+{extraLabelCount}</Text>
+      ) : null}
+      {hasAttachments ? (
+        <Feather
+          name="paperclip"
+          size={MAIL_ICON.rowMeta + 1}
+          color={skin.textTertiary}
+          accessibilityLabel="Has attachments"
+        />
+      ) : null}
     </View>
   );
 }
@@ -432,19 +489,17 @@ function MailRowTopLine({
 function MailRowPreview({
   message,
   override,
-  comfortable,
   styles,
 }: {
   message: JmapEmailMessage;
   override?: string;
-  comfortable: boolean;
   styles: MailRowStyles;
 }) {
   const raw = override?.trim() || listPreviewSnippet(message);
   const preview = raw === ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER ? "" : raw;
   if (preview) {
     return (
-      <Text style={styles.preview} numberOfLines={comfortable ? 2 : 1}>
+      <Text style={styles.preview} numberOfLines={2}>
         {preview}
       </Text>
     );
@@ -453,51 +508,10 @@ function MailRowPreview({
   if (!messageNeedsDecryptedPreview(message)) return null;
   return (
     <View
-      style={[
-        styles.previewPlaceholder,
-        comfortable && styles.previewPlaceholderComfortable,
-      ]}
+      style={styles.previewPlaceholder}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     />
-  );
-}
-
-function MailRowLabels({
-  messageLabels,
-  showLabelChips,
-  styles,
-}: {
-  messageLabels: LabelDef[];
-  showLabelChips: boolean;
-  styles: MailRowStyles;
-}) {
-  const { theme } = useTheme();
-  const visibleLabels = showLabelChips
-    ? messageLabels.slice(0, MAX_VISIBLE_LABELS)
-    : EMPTY_LABELS;
-  const extraLabelCount = showLabelChips
-    ? messageLabels.length - visibleLabels.length
-    : 0;
-  if (visibleLabels.length === 0) {
-    return null;
-  }
-  return (
-    <View style={styles.labels}>
-      {visibleLabels.map((label) => {
-        const tint = resolveLabelDisplayColor(label.color, theme.colors.mutedForeground);
-        const color = interpolateColor(MAIL_LIST_LABEL_TINT.text, [0, 1], [theme.colors.foreground, tint], "RGB", { gamma: 1 });
-        const backgroundColor = interpolateColor(MAIL_LIST_LABEL_TINT.background, [0, 1], [theme.colors.background, tint], "RGB", { gamma: 1 });
-        return (
-          <Text key={label.id} numberOfLines={1} style={[styles.label, { color, backgroundColor }]}>
-            {label.name}
-          </Text>
-        );
-      })}
-      {extraLabelCount > 0 ? (
-        <Text style={styles.labelOverflow}>+{extraLabelCount}</Text>
-      ) : null}
-    </View>
   );
 }
 
@@ -539,7 +553,7 @@ function MailRowThreadList({
             <Text
               style={[
                 styles.threadItemSender,
-                !entryRead && styles.senderUnread,
+                !entryRead && styles.threadItemSenderUnread,
               ]}
               numberOfLines={1}
             >
@@ -564,24 +578,30 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const pad = mailSpacing(theme);
 
   const view = {
+    canvas: {
+      paddingHorizontal: MAIL_LAYOUT.rowInset,
+      backgroundColor: theme.colors.background,
+    },
     row: {
       flexDirection: "row" as const,
       alignItems: "flex-start" as const,
-      paddingHorizontal: pad.rowH,
+      minHeight: 68,
+      paddingLeft: 10,
+      paddingRight: 12,
       paddingVertical: pad.rowV,
-      backgroundColor: theme.colors.background,
+      borderRadius: MAIL_LAYOUT.rowRadius,
     },
     rowComfortable: {
       paddingVertical: pad.rowV + theme.spacing["1"],
     },
-    rowSelected: {
+    rowActive: {
       backgroundColor: skin.selected,
     },
     threadToggle: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 2,
-      minHeight: 24,
+      minHeight: 22,
       paddingHorizontal: pad.tight,
       borderRadius: theme.borderRadius.sm,
     },
@@ -589,29 +609,26 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       backgroundColor: skin.pressed,
     },
     threadList: {
-      marginTop: pad.tight + 2,
-      borderLeftWidth: StyleSheet.hairlineWidth,
-      borderLeftColor: skin.borderPrimary,
+      marginTop: pad.tight,
+      marginLeft: -pad.rowGap,
     },
     threadItem: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: pad.tight + 2,
-      minHeight: 36,
-      paddingLeft: pad.rowGap,
+      minHeight: 40,
+      paddingHorizontal: pad.rowGap,
+      marginRight: -pad.rowGap,
+      borderRadius: theme.borderRadius.xl,
     },
     threadItemPressed: {
-      backgroundColor: skin.pressed,
-    },
-    rowPressed: {
       backgroundColor: skin.pressed,
     },
     avatar: {
       width: MAIL_LAYOUT.rowAvatarSize,
       height: MAIL_LAYOUT.rowAvatarSize,
-      marginTop: 2,
-      marginRight: pad.rowGap,
-      borderRadius: theme.borderRadius.md,
+      marginRight: 14,
+      borderRadius: theme.borderRadius.xl,
       overflow: "hidden" as const,
     },
     unreadDot: {
@@ -629,7 +646,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     content: {
       flex: 1,
       minWidth: 0,
-      gap: 2,
+      gap: 1,
     },
     topLine: {
       flexDirection: "row" as const,
@@ -644,50 +661,58 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       gap: pad.tight + 2,
       minWidth: 0,
     },
+    subjectLine: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: pad.chipGap,
+    },
     meta: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: pad.tight,
+      gap: pad.chipGap,
       flexShrink: 0,
     },
+    labelDot: {
+      width: 8,
+      height: 8,
+      borderRadius: theme.borderRadius.full,
+    },
     previewPlaceholder: {
-      height: PREVIEW_LINE_HEIGHT,
-    },
-    previewPlaceholderComfortable: {
       height: PREVIEW_LINE_HEIGHT * 2,
-    },
-    labels: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: pad.tight + 2,
-      marginTop: pad.tight + 2,
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
     sender: {
       flexShrink: 1,
-      fontSize: 15,
-      lineHeight: 20,
-      fontWeight: "400" as TextStyle["fontWeight"],
-      color: skin.textTertiary,
-    },
-    senderUnread: {
+      fontSize: 16,
+      lineHeight: 22,
       fontWeight: "600" as TextStyle["fontWeight"],
       color: theme.colors.foreground,
     },
+    senderUnread: {
+      fontWeight: "700" as TextStyle["fontWeight"],
+    },
     threadCount: {
-      ...skin.meta,
+      fontSize: 14,
+      lineHeight: 20,
+      color: skin.textTertiary,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
     date: {
-      ...skin.meta,
+      fontSize: 14,
+      lineHeight: 20,
+      color: skin.textTertiary,
       fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
+    dateUnread: {
+      fontWeight: "600" as TextStyle["fontWeight"],
+      color: skin.accent,
+    },
     subject: {
-      fontSize: 14,
-      lineHeight: 19,
-      fontWeight: "400" as TextStyle["fontWeight"],
+      flex: 1,
+      fontSize: 15,
+      lineHeight: 21,
       color: skin.textSecondary,
     },
     subjectUnread: {
@@ -697,23 +722,17 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     threadItemSender: {
       flex: 1,
       fontSize: 14,
-      lineHeight: 19,
+      lineHeight: 20,
       color: skin.textSecondary,
+    },
+    threadItemSenderUnread: {
+      fontWeight: "600" as TextStyle["fontWeight"],
+      color: theme.colors.foreground,
     },
     preview: {
       fontSize: 14,
       lineHeight: PREVIEW_LINE_HEIGHT,
       color: skin.textTertiary,
-    },
-    label: {
-      flexShrink: 1,
-      maxWidth: 140,
-      overflow: "hidden",
-      borderRadius: theme.borderRadius.sm,
-      paddingHorizontal: 7,
-      fontSize: 12,
-      lineHeight: 18,
-      fontWeight: "500",
     },
     labelOverflow: {
       ...skin.meta,

@@ -23,7 +23,7 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { isOptimisticId } from "../../lib/optimistic-events";
 import {
   formatAgendaEventSubtitle,
@@ -56,27 +56,26 @@ const AgendaSectionHeader = memo(function AgendaSectionHeader({
   styles: AgendaStyleProps["styles"];
 }) {
   const header = formatAgendaSectionHeader(date);
-  const dayNumberStyle = isToday ? styles.dayNumberToday : styles.dayNumber;
-  const weekdayStyle = isToday ? styles.weekdayToday : styles.weekday;
 
   return (
     <View style={styles.sectionHeader}>
-      <Text style={dayNumberStyle} allowFontScaling={false}>
-        {header.day}
-      </Text>
-      <Text style={weekdayStyle} allowFontScaling={false}>
+      <Text
+        style={isToday ? styles.weekdayToday : styles.weekday}
+        allowFontScaling={false}
+      >
         {header.weekday}
       </Text>
+      <View style={isToday ? styles.todayPill : undefined}>
+        <Text
+          style={isToday ? styles.dayNumberToday : styles.dayNumber}
+          allowFontScaling={false}
+        >
+          {header.day}
+        </Text>
+      </View>
       <Text style={styles.monthLabel} allowFontScaling={false}>
-        {header.month}
+        {isToday ? "Today" : header.month}
       </Text>
-      {isToday && (
-        <View style={styles.todayPill}>
-          <Text style={styles.todayPillText} allowFontScaling={false}>
-            Today
-          </Text>
-        </View>
-      )}
     </View>
   );
 });
@@ -96,7 +95,6 @@ const AgendaEventRow = memo(function AgendaEventRow({
   timezone: string;
   onEventPress: (eventId: string) => void;
 }) {
-  const colors = resolveEventBlockColor(event.color, theme);
   const time = formatAgendaEventTime(event, sectionDay, timeFormat, timezone);
   const subtitle = formatAgendaEventSubtitle(event, timezone);
   const titleStyle = isCancelledCalendarEvent(event)
@@ -130,7 +128,10 @@ const AgendaEventRow = memo(function AgendaEventRow({
         )}
       </View>
       <View
-        style={[styles.eventDot, { backgroundColor: colors.bg }]}
+        style={[
+          styles.eventDot,
+          { backgroundColor: resolveCalendarSwatchColor(event.color, theme) },
+        ]}
         accessibilityElementsHidden
       />
       <View style={styles.eventBody}>
@@ -241,25 +242,26 @@ function createStyles(theme: ThemeTokens) {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: theme.spacing["3"],
-    minHeight: 44,
+    minHeight: 48,
     paddingVertical: theme.spacing["2"],
-    paddingHorizontal: theme.spacing["1"],
+    paddingHorizontal: theme.spacing["2"],
+    borderRadius: 16,
   };
   const dayNumber: TextStyle = {
-    fontSize: theme.typography.fontSize["2xl"].size,
-    lineHeight: theme.typography.fontSize["2xl"].lineHeight,
-    fontWeight: "300",
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
     color: theme.colors.foreground,
   };
   const weekday: TextStyle = {
-    fontSize: 11,
-    fontWeight: "600",
+    fontSize: 15,
+    lineHeight: 20,
     color: theme.colors.mutedForeground,
-    textTransform: "uppercase",
   };
   const eventTitle: TextStyle = {
-    fontSize: theme.typography.fontSize.sm.size,
-    lineHeight: theme.typography.fontSize.sm.lineHeight,
+    fontSize: theme.typography.fontSize.base.size,
+    lineHeight: 22,
     fontWeight: "500",
     color: theme.colors.foreground,
   };
@@ -267,11 +269,11 @@ function createStyles(theme: ThemeTokens) {
   const view = {
     list: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.colors.card,
     },
     listContent: {
       flexGrow: 1,
-      paddingHorizontal: theme.spacing["4"],
+      paddingHorizontal: theme.spacing["3"],
       paddingBottom: theme.spacing["8"],
     },
     centered: {
@@ -280,34 +282,37 @@ function createStyles(theme: ThemeTokens) {
       justifyContent: "center" as const,
       gap: theme.spacing["2"],
       padding: theme.spacing["8"],
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.colors.card,
     },
     sectionHeader: {
       flexDirection: "row" as const,
-      alignItems: "baseline" as const,
+      alignItems: "center" as const,
       gap: theme.spacing["2"],
-      backgroundColor: theme.colors.background,
-      paddingTop: theme.spacing["3"],
-      paddingBottom: theme.spacing["2"],
+      minHeight: 50,
+      backgroundColor: theme.colors.card,
+      paddingTop: theme.spacing["2"],
+      paddingBottom: theme.spacing["1"],
+      paddingHorizontal: theme.spacing["2"],
     },
     todayPill: {
-      marginLeft: "auto" as const,
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.primaryBase + "1A",
-      paddingHorizontal: theme.spacing["2"],
-      paddingVertical: 2,
+      minWidth: 34,
+      height: 34,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      borderRadius: 11,
+      backgroundColor: theme.colors.primaryBase,
     },
     eventRow,
-    eventRowPressed: { ...eventRow, opacity: 0.7 },
+    eventRowPressed: { ...eventRow, backgroundColor: theme.colors.muted },
     timeColumn: {
       width: 68,
       alignItems: "flex-end" as const,
       paddingTop: 2,
     },
     eventDot: {
-      width: 10,
-      height: 10,
-      borderRadius: 5,
+      width: 11,
+      height: 11,
+      borderRadius: 4,
       marginTop: 6,
     },
     eventBody: {
@@ -319,46 +324,46 @@ function createStyles(theme: ThemeTokens) {
 
   const text = {
     dayNumber,
-    dayNumberToday: { ...dayNumber, color: theme.colors.primaryBase },
-    weekday,
-    weekdayToday: { ...weekday, color: theme.colors.primaryBase },
-    monthLabel: {
-      fontSize: 11,
-      color: theme.colors.mutedForeground,
-      textTransform: "uppercase" as const,
+    dayNumberToday: {
+      ...dayNumber,
+      fontWeight: "700" as TextStyle["fontWeight"],
+      color: theme.colors.primaryForeground,
     },
-    todayPillText: {
-      fontSize: 10,
-      fontWeight: "600" as TextStyle["fontWeight"],
-      color: theme.colors.primaryBase,
-      textTransform: "uppercase" as const,
+    weekday,
+    weekdayToday: { ...weekday, color: theme.colors.foreground },
+    monthLabel: {
+      marginLeft: "auto" as const,
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
+      fontWeight: "500" as TextStyle["fontWeight"],
+      color: theme.colors.mutedForeground,
     },
     timeStart: {
       fontSize: theme.typography.fontSize.sm.size,
       lineHeight: theme.typography.fontSize.sm.lineHeight,
-      fontWeight: "600" as TextStyle["fontWeight"],
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
       color: theme.colors.foreground,
     },
     timeEnd: {
-      fontSize: 11,
-      lineHeight: 14,
+      fontSize: theme.typography.fontSize.xs.size,
+      lineHeight: theme.typography.fontSize.xs.lineHeight,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
       color: theme.colors.mutedForeground,
     },
     allDayLabel: {
-      fontSize: 11,
-      fontWeight: "500" as TextStyle["fontWeight"],
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
       color: theme.colors.mutedForeground,
-      textTransform: "uppercase" as const,
     },
     eventTitle,
     cancelledTitle: {
       ...eventTitle,
       textDecorationLine: "line-through" as const,
-      opacity: 0.7,
+      color: theme.colors.mutedForeground,
     },
     eventSubtitle: {
-      fontSize: 12,
-      lineHeight: 16,
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.sm.lineHeight,
       color: theme.colors.mutedForeground,
     },
     emptyTitle: {

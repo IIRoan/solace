@@ -6,6 +6,8 @@ import {
   holdUntilPainted,
   loopMotion,
   moveFrom,
+  moveLayout,
+  moveTo,
   playAfterPaint,
   revealSequence,
   slideFadeIn,
@@ -208,6 +210,51 @@ describe("moveFrom", () => {
       { transform: "translate(12px, -4px) scale(1)" },
       { transform: "none" },
     ]);
+  });
+});
+
+describe("moveTo", () => {
+  it("leaves from where an interrupted slide left the element", () => {
+    moveTo(document.createElement("div"), { x: 384 }, { duration: 240, from: { x: 90 } });
+
+    const [keyframes, options] = firstAnimateCall();
+    expect(keyframes).toEqual([
+      { transform: "translate(90px, 0px) scale(1)" },
+      { transform: "translate(384px, 0px) scale(1)" },
+    ]);
+    expect(options.fill).toBe("forwards");
+  });
+});
+
+describe("moveLayout", () => {
+  it("glides each outermost element whose left edge moved back from where it was", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<div id="still"><span id="inside"></span></div><div id="column"><span id="chip"></span></div>';
+    const lefts = new Map([["still", 0], ["inside", 10], ["column", 200], ["chip", 210]]);
+    const rect = jest
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        return { left: lefts.get(this.id) ?? 0 } as DOMRect;
+      });
+
+    const animations = moveLayout(
+      root,
+      () => {
+        lefts.set("inside", 4);
+        lefts.set("column", 120);
+        lefts.set("chip", 130);
+      },
+      { duration: 240 },
+    );
+
+    expect(animations).toHaveLength(2);
+    expect(animate.mock.contexts.map((element) => (element as Element).id)).toEqual(["inside", "column"]);
+    expect(animate.mock.calls.map(([keyframes]) => keyframes[0])).toEqual([
+      { transform: "translate(6px, 0px) scale(1)" },
+      { transform: "translate(80px, 0px) scale(1)" },
+    ]);
+    rect.mockRestore();
   });
 });
 

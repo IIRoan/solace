@@ -21,6 +21,15 @@ export async function signIn(page: Page, email: string, password: string, next =
   await waitForWorkspace(page);
 }
 
+/** Shows a settings page from the account menu; on a desktop window it opens on the sheet beside the settings list. */
+export async function openSettingsPage(page: Page, name: RegExp) {
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("option", { name }).click();
+  return settings;
+}
+
 export async function signOut(page: Page) {
   await page.goto("/home");
   await page.getByRole("button", { name: "Sign out" }).click();

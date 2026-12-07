@@ -1,39 +1,79 @@
 import { StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
-import type { TimelineEventDensity } from "./timeline-event-content";
+import {
+  TIMELINE_TIME_LINE_HEIGHT,
+  TIMELINE_TITLE_LINE_HEIGHT,
+  resolveTimelineEventDensity,
+  timelineEventTitleLines,
+  wideTimelineEventLayout,
+} from "./timeline-event-content";
 
 interface TimelineEventContentProps {
   title: string;
   titleColor: string;
+  /** Start time and its colour; dropped when the block is too short for it. */
+  time?: { label: string; color: string };
   cancelled?: boolean;
-  density: TimelineEventDensity;
-  titleLines?: number;
+  durationMinutes: number;
+  /** Week columns only fit the small title. */
+  narrow?: boolean;
 }
 
 export function TimelineEventContent({
   title,
   titleColor,
+  time,
   cancelled = false,
-  density,
-  titleLines = 1,
+  durationMinutes,
+  narrow = false,
 }: TimelineEventContentProps) {
-  const compact = density === "compact";
+  if (narrow) {
+    const density = resolveTimelineEventDensity({ durationMinutes });
+    const compact = density === "compact";
+    return (
+      <View style={[styles.root, compact ? styles.rootCompact : styles.rootNarrow]}>
+        <Text
+          style={[
+            styles.titleNarrow,
+            compact ? styles.titleCompact : null,
+            density === "small" ? styles.titleSmall : null,
+            { color: titleColor },
+            cancelled ? styles.titleCancelled : null,
+          ]}
+          numberOfLines={timelineEventTitleLines(density, durationMinutes)}
+          ellipsizeMode="clip"
+          // Android's default strategy balances lines by splitting words that would fit.
+          textBreakStrategy="simple"
+          allowFontScaling={false}
+        >
+          {title}
+        </Text>
+      </View>
+    );
+  }
 
+  const { showTime, titleLines } = wideTimelineEventLayout(durationMinutes);
   return (
-    <View style={[styles.root, compact ? styles.rootCompact : styles.rootPadded]}>
+    <View style={[styles.root, styles.rootWide]}>
       <Text
         style={[
           styles.title,
-          compact ? styles.titleCompact : null,
-          density === "small" ? styles.titleSmall : null,
           { color: titleColor },
           cancelled ? styles.titleCancelled : null,
         ]}
         numberOfLines={titleLines}
-        ellipsizeMode="clip"
         allowFontScaling={false}
       >
         {title}
       </Text>
+      {time && showTime ? (
+        <Text
+          style={[styles.time, { color: time.color }]}
+          numberOfLines={1}
+          allowFontScaling={false}
+        >
+          {time.label}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -46,17 +86,34 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     justifyContent: "flex-start",
   } satisfies ViewStyle,
+  rootWide: {
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+  } satisfies ViewStyle,
   rootCompact: {
-    paddingHorizontal: 2,
+    paddingHorizontal: 3,
     paddingTop: 0,
   } satisfies ViewStyle,
-  rootPadded: {
-    paddingHorizontal: 3,
-    paddingTop: 1,
+  rootNarrow: {
+    paddingHorizontal: 2,
+    paddingTop: 2,
   } satisfies ViewStyle,
   title: {
+    fontSize: 13,
+    lineHeight: TIMELINE_TITLE_LINE_HEIGHT,
+    fontWeight: "600",
+    includeFontPadding: false,
+  } satisfies TextStyle,
+  time: {
+    fontSize: 13,
+    lineHeight: TIMELINE_TIME_LINE_HEIGHT,
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
+  } satisfies TextStyle,
+  titleNarrow: {
     fontSize: 10,
     lineHeight: 12,
+    letterSpacing: -0.2,
     fontWeight: "600",
     includeFontPadding: false,
   } satisfies TextStyle,
@@ -71,6 +128,5 @@ const styles = StyleSheet.create({
   } satisfies TextStyle,
   titleCancelled: {
     textDecorationLine: "line-through",
-    opacity: 0.7,
   } satisfies TextStyle,
 });

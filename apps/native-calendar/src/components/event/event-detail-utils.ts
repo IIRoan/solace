@@ -2,8 +2,10 @@
 import { format } from "date-fns";
 import {
   formatClockTimeRange,
-  formatEventCalendarDate,
+  formatEventDayLine,
+  getEventPickerDateRange,
   resolveTimezone,
+  utcToPickerDate,
 } from "@workspace/calendar-core";
 import type {
   CalendarEvent,
@@ -12,11 +14,42 @@ import type {
 } from "@workspace/calendar-core";
 import { parseRRule, type ParsedRule } from "./recurrence-picker-utils";
 
+/** What the event drawer shows beside the event itself. */
+export function resolveEventSheetDetails<
+  SheetCalendar extends { id: string },
+  SheetCategory extends { id: string },
+>(
+  event: CalendarEvent | undefined,
+  calendars: readonly SheetCalendar[] | undefined,
+  categories: readonly SheetCategory[] | undefined,
+): {
+  calendar: SheetCalendar | null;
+  category: SheetCategory | null;
+  recurrenceLabel: string | null;
+} {
+  if (!event) return { calendar: null, category: null, recurrenceLabel: null };
+  const repeats = event.parentEventId || event.isRecurringInstance;
+  return {
+    calendar:
+      calendars?.find((calendar) => calendar.id === event.calendarId) ?? null,
+    category:
+      categories?.find((category) => category.id === event.categoryId) ?? null,
+    recurrenceLabel:
+      formatRecurrenceLabel(event.recurrence) ?? (repeats ? "Repeats" : null),
+  };
+}
+
 export function formatEventDate(
   event: CalendarEvent,
-  timezone?: string,
+  timezone: string | undefined,
+  now: Date,
 ): string {
-  return formatEventCalendarDate(event, timezone);
+  const { startDate, endDate } = getEventPickerDateRange(event, timezone);
+  return formatEventDayLine(
+    startDate,
+    endDate,
+    utcToPickerDate(now, resolveTimezone(timezone ?? event.timezone)),
+  );
 }
 
 export function formatEventTime(

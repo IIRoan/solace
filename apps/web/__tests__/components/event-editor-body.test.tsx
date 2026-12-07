@@ -41,13 +41,6 @@ jest.mock("@workspace/ui/components/ui/avatar", () => ({
     <span>{children}</span>
   ),
 }));
-jest.mock("@workspace/ui/components/ui/alert", () => ({
-  Alert: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  AlertTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  AlertDescription: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-}));
 
 jest.mock("@workspace/ui/components/ui/calendar", () => ({
   Calendar: () => null,
@@ -125,12 +118,6 @@ jest.mock("../../lib/event-propagation", () => ({
 jest.mock("../../lib/event-editor-view-model", () => ({
   formatReminderMinutes: (value: number) => `${value} minutes`,
   getEnabledEmailReminderMinutes: () => [],
-  getEventDateDisplay: () => ({
-    isSameDay: true,
-    label: "Tue, May 27",
-    startLabel: "Tue, May 27",
-    endLabel: "Tue, May 27",
-  }),
   getRecurringRuleSummary: () => "Every week",
 }));
 
@@ -246,7 +233,7 @@ describe("EventEditorBody", () => {
     expect(container.textContent).toContain("Owner");
     expect(container.textContent).toContain("Organizer");
     expect(container.textContent).toContain("Teammate");
-    expect(container.textContent).toContain("Invited");
+    expect(container.textContent).toContain("No reply");
     expect(
       container.querySelector('[data-testid="solace-avatar"]'),
     ).not.toBeNull();
@@ -562,7 +549,6 @@ describe("EventEditorBody", () => {
       );
     });
 
-    expect(container.querySelector('[title="Category"]')).not.toBeNull();
-    expect(container.textContent).toContain("Work");
+    expect(container.querySelector("dl")?.textContent).toContain("CategoryWork");
   });
 });

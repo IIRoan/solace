@@ -13,6 +13,7 @@ import { Button } from "@workspace/ui/components/ui/button";
 import { createLogger } from "@workspace/logger";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
 import { MailCommandPalette } from "../mail-command-palette";
+import { PrivateSearchIndexPrompt } from "../../command-palette/private-search-index-prompt";
 import { ComposeDialog } from "../compose-dialog";
 import { AttachmentPreviewDialog } from "../attachment-preview-dialog";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
@@ -35,7 +36,7 @@ export function MailAppOverlays({
     isPaletteOpen,
     handlePaletteOpenChange,
     paletteInitialView,
-    handleOpenCompose,
+    debouncedMailListSearch,
     activeMailbox,
     handleCreateMailbox,
     handleDeleteMailbox,
@@ -45,7 +46,6 @@ export function MailAppOverlays({
     handleCreateLabel,
     handleUpdateLabel,
     handleDeleteLabel,
-    openMessageById,
     accountEmail,
     handleDismissCompose,
     handleSendMessage,
@@ -60,8 +60,6 @@ export function MailAppOverlays({
     emptyFolderLabel,
     selectedMailbox,
     handleEmptyMailbox,
-    canMarkFolderRead,
-    handleMarkMailboxAsRead,
     hasMoreMessages,
     isOverlayLoading,
   } = controller;
@@ -72,15 +70,6 @@ export function MailAppOverlays({
         open={isPaletteOpen}
         onOpenChange={handlePaletteOpenChange}
         initialView={paletteInitialView}
-        onCompose={() => handleOpenCompose()}
-        onMarkAllRead={
-          canMarkFolderRead
-            ? () =>
-                void handleMarkMailboxAsRead().catch((error) =>
-                  log.error("Failed to mark folder as read", error),
-                )
-            : undefined
-        }
         mailboxes={activeMailbox?.mailboxes ?? []}
         onCreateMailbox={(name) => handleCreateMailbox(name)}
         onDeleteMailbox={(id) => handleDeleteMailbox(id)}
@@ -98,12 +87,6 @@ export function MailAppOverlays({
           )
         }
         onDeleteLabel={(id) => handleDeleteLabel(id)}
-        messages={activeMailbox?.messages ?? []}
-        onSelectMessage={(id) =>
-          void openMessageById(id).catch((error) =>
-            log.error("Failed to open message", error),
-          )
-        }
         mailConnection={
           activeMailbox
             ? { client: activeMailbox.client, session: activeMailbox.session }
@@ -111,6 +94,8 @@ export function MailAppOverlays({
         }
         identities={activeMailbox?.pickerIdentities}
       />
+
+      <PrivateSearchIndexPrompt open query={debouncedMailListSearch} />
 
       <ComposeDialog
         identities={activeMailbox?.pickerIdentities ?? []}

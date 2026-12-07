@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Loader2, Plus, Search, ShieldCheck, Trash2, UserRound } from "lucide-react";
+import { Loader2, Plus, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { toast } from "@workspace/ui/lib/toast";
 import {
   formatContactContextSummary,
@@ -24,10 +24,10 @@ import {
   PaletteEmptyState,
   PaletteField,
   PaletteFormActions,
+  PaletteSearchField,
   PaletteView,
-  PaletteViewHeader,
 } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS, PALETTE_ROW_CLASS, PALETTE_VIEW_STYLE } from "../command-palette/palette-styles";
+import { PALETTE_INPUT_CLASS, PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
 
 async function runWithSavingFlag<T>(
   setSaving: (value: boolean) => void,
@@ -339,11 +339,18 @@ export function ContactsSettingsPanel({ goBack }: { goBack: () => void }) {
   }
 
   return (
-    <div className="flex flex-col" style={PALETTE_VIEW_STYLE}>
-      <PaletteViewHeader
-        title="Contacts"
-        onBack={goBack}
-        actions={
+    <PaletteView
+      title="Contacts"
+      onBack={goBack}
+      toolbar={
+        <PaletteSearchField
+          value={query}
+          onChange={setQuery}
+          label="Search contacts"
+          placeholder="Search contacts"
+        />
+      }
+      actions={
           <PaletteButton
             variant="ghost"
             className="px-2"
@@ -353,20 +360,7 @@ export function ContactsSettingsPanel({ goBack }: { goBack: () => void }) {
             Add
           </PaletteButton>
         }
-      />
-
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/50 px-4">
-        <Search className="size-4 shrink-0 text-muted-foreground" />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          aria-label="Search contacts"
-          placeholder="Search contacts"
-          className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[15px] text-foreground shadow-none outline-none placeholder:text-muted-foreground focus:border-0 focus:shadow-none focus:ring-0"
-        />
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+    >
         {isAdding ? (
           <AddContactForm
             isSaving={isSaving}
@@ -399,7 +393,7 @@ export function ContactsSettingsPanel({ goBack }: { goBack: () => void }) {
               : "Contacts from mail and calendar appear here as you correspond with people."}
           </PaletteEmptyState>
         ) : (
-          <ul className="flex flex-col gap-px">
+          <ul className="flex flex-col gap-1">
             {contacts.map((contact) => {
               const label = getContactDisplayLabel(contact);
               const trusted = isTrustedSender(contact.email, settings);
@@ -440,7 +434,6 @@ export function ContactsSettingsPanel({ goBack }: { goBack: () => void }) {
             })}
           </ul>
         )}
-      </div>
-    </div>
+    </PaletteView>
   );
 }

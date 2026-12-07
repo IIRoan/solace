@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-import { type FileContext, type Rule, appSourceUnder, find, hasSpreadAttributes, jsxAttribute, jsxTagName, matchLines, sourceUnder } from "./engine";
+import { type FileContext, type Rule, appSourceUnder, calleeName, find, hasSpreadAttributes, jsxAttribute, jsxTagName, matchLines, sourceUnder } from "./engine";
 
 const WEB_UI = appSourceUnder(["apps/web/", "packages/ui/src/"], /\.tsx$/);
 const NATIVE_UI = appSourceUnder(["apps/native-calendar/", "apps/native-mail/", "packages/native-core/src/"], /\.tsx$/);
@@ -11,7 +11,7 @@ const WEB_STYLES = sourceUnder(["apps/web/", "packages/ui/src/"], /\.css$/);
 const COLOR_SOURCES = /^(packages\/design-tokens\/|packages\/ui\/src\/styles\/|apps\/web\/app\/globals\.css$)|(^|\/)(theme|colors?|palette|tokens?)[^/]*\.(ts|tsx|css)$|(^|\/)app\.config\.ts$/;
 
 /** HTML email templates and their previews must inline literal colors because mail clients ignore CSS variables. */
-const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/debug\/mails\/)/;
+const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/\(app\)\/debug\/mails\/)/;
 
 const NON_INTERACTIVE = new Set(["div", "span", "li", "ul", "ol", "p", "img", "section", "article", "td", "tr", "label", "header", "footer", "main", "nav"]);
 
@@ -65,6 +65,44 @@ function flushModalChildren(children: ts.NodeArray<ts.JsxChild>, dialog: boolean
     if (!TEXT_SLOT.test(tag) && !(dialog && intrinsic)) return [];
     return /\bsr-only\b/.test(className) || INSET_CLASS.test(className) ? [] : [tag];
   });
+}
+
+const HIGHLIGHT_CLASS = /(?:hover|focus-visible|has-focus-visible|aria-[\w[\]=-]+|data-[\w[\]=-]+):bg-/;
+const ROUNDED_CLASS = /(^|[\s"'`])rounded(?:-|\b)/;
+const SHARED_ROW_CLASS = /\b(?:[A-Z][A-Z_]*_)?ROW_CLASS\b/;
+const SELECTION_PROP = /^(isSelected|selected|isActive|active|highlighted|isHighlighted|marked|aria-selected|aria-current)$/;
+const LIST_GAP_CLASS = /(^|[\s"'`])(?:[\w-]+:)*(?:gap|gap-[xy]|space-[xy])-(?:[1-9][\d.]*|\[(?![0-3](?:\.\d+)?px\])[^\]]+\])(?![\w.])/;
+const ROW_MARGIN_CLASS = /(^|[\s"'`])(?:[\w-]+:)*(?:m[xy]-(?:0\.5|[1-9])|m[bt]-[1-9])/;
+
+/** A row that paints a rounded highlight on hover, focus or selection (directly or through a shared `*_ROW_CLASS`), or a component given a selection prop. */
+function isHighlightRow(node: ts.JsxOpeningLikeElement) {
+  const className = textOf(jsxAttribute(node, "className"));
+  if (ROW_MARGIN_CLASS.test(className)) return false;
+  if (SHARED_ROW_CLASS.test(className) || (HIGHLIGHT_CLASS.test(className) && ROUNDED_CLASS.test(className))) return true;
+  return /^[A-Z]/.test(jsxTagName(node)) && node.attributes.properties.some((property) => ts.isJsxAttribute(property) && SELECTION_PROP.test(property.name.getText()));
+}
+
+/** The highlight row a `.map()` callback renders, looking through a fragment or plain wrappers such as `<li>`. */
+function mappedRow(callback: ts.Expression): ts.JsxOpeningLikeElement | null {
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return null;
+  let body: ts.Node | undefined = ts.isBlock(callback.body) ? callback.body.statements.filter(ts.isReturnStatement).at(-1)?.expression : callback.body;
+  for (let depth = 0; body && depth < 3; depth++) {
+    while (ts.isParenthesizedExpression(body)) body = body.expression;
+    if (ts.isJsxSelfClosingElement(body)) return isHighlightRow(body) ? body : null;
+    if (ts.isJsxElement(body) && isHighlightRow(body.openingElement)) return body.openingElement;
+    if (!ts.isJsxElement(body) && !ts.isJsxFragment(body)) return null;
+    body = body.children.find((child) => ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child));
+  }
+  return null;
+}
+
+/** The nearest intrinsic element around a node, or null when a component owns the layout. */
+function listContainer(node: ts.Node): ts.JsxOpeningElement | null {
+  for (let current = node.parent; current; current = current.parent) {
+    if (!ts.isJsxElement(current)) continue;
+    return /^[a-z]/.test(jsxTagName(current.openingElement)) ? current.openingElement : null;
+  }
+  return null;
 }
 
 function hasAccessibleName(node: ts.JsxOpeningLikeElement, names: string[]) {
@@ -239,6 +277,34 @@ export const uiRules: Rule[] = [
         'const b = <DialogContent className="p-0"><VisuallyHidden><DialogTitle>Search</DialogTitle></VisuallyHidden><Palette /></DialogContent>;',
         'const c = <DialogContent><DialogHeader className="px-6 pt-6 pr-12" /><div className="sm:px-6 py-4">Body</div></DialogContent>;',
         'const d = <DrawerContent><DrawerTitle className="sr-only">Pick a time</DrawerTitle><div className="flex h-full flex-col" /></DrawerContent>;',
+      ],
+    },
+  },
+  {
+    id: "list-row-spacing",
+    summary: "Rows that highlight on hover, focus or selection sit at least 4px apart (gap-1 on the list, as the mail list's ROW_GAP), so a hovered row never touches the selected one.",
+    files: WEB_UI,
+    check: (file) =>
+      find(file, (node) => {
+        if (!ts.isCallExpression(node) || calleeName(node) !== "map" || !node.arguments[0]) return null;
+        const row = mappedRow(node.arguments[0]);
+        if (!row) return null;
+        const container = listContainer(node);
+        if (!container || LIST_GAP_CLASS.test(textOf(jsxAttribute(container, "className")))) return null;
+        return `<${jsxTagName(row)}> rows highlight but their <${jsxTagName(container)}> list has no gap; give it gap-1 (4px) or more so two highlighted rows never touch`;
+      }),
+    examples: {
+      path: "apps/web/components/settings-list.tsx",
+      bad: [
+        'const a = <div className="flex flex-col gap-px">{items.map((item) => <button key={item.id} className="rounded-lg px-2 hover:bg-muted">{item.label}</button>)}</div>;',
+        'const b = <ul>{items.map((item) => <li key={item.id}><Row item={item} isSelected={item.id === selectedId} /></li>)}</ul>;',
+        'const c = <div className="px-2">{items.map((item) => { return <NavRow key={item.id} active={item.id === activeId} />; })}</div>;',
+      ],
+      good: [
+        'const a = <div className="flex flex-col gap-1">{items.map((item) => <button key={item.id} className="rounded-lg px-2 hover:bg-muted">{item.label}</button>)}</div>;',
+        'const b = <ul className="flex flex-col gap-1">{items.map((item) => <li key={item.id}><Row item={item} isSelected={item.id === selectedId} /></li>)}</ul>;',
+        'const c = <div className="divide-y">{items.map((item) => <div key={item.id} className="px-2 py-3">{item.label}</div>)}</div>;',
+        "const d = <PaletteSection>{items.map((item) => <NavRow key={item.id} active={item.id === activeId} />)}</PaletteSection>;",
       ],
     },
   },

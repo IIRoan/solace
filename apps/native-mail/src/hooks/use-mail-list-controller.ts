@@ -6,11 +6,13 @@ import { useCommandPalette } from "@workspace/native-core/providers/CommandPalet
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
+import { useUserWeekStartDay } from "@workspace/native-core/hooks/use-user-week-start-day";
 import { sheetCompactBottomPadding } from "@workspace/native-core/components/sheet/sheet-padding";
 import { useMailCompose } from "../providers/MailComposeProvider";
 import { useMailSelection } from "../providers/MailSelectionProvider";
 import { useMailMutations } from "../lib/mail/use-mail";
 import { useLabels } from "../lib/mail/use-labels";
+import { mailDayHeadings } from "../lib/mail/list-day-headings";
 import {
   getMailboxDisplayName,
   getPrimaryMailboxId,
@@ -49,6 +51,7 @@ export function useMailListController() {
   const insets = useSafeAreaInsets();
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
+  const weekStartDay = useUserWeekStartDay();
   const { hiddenIds } = useHiddenMailboxIds();
   const { settings: listSettings } = useMailListSettings();
 
@@ -208,6 +211,13 @@ export function useMailListController() {
 
   const bulkSheetSnapPoints = bulkSheetSnapPointsFor(activeSheetView, bulkMoveTargets.length);
 
+  const dayHeadings = mailDayHeadings(
+    list.threadRows,
+    new Date(),
+    timezone,
+    weekStartDay,
+  );
+
   const listExtraData = {
     mailboxId: resolvedMailboxId,
     selectionActive: selection.selectionActive,
@@ -241,6 +251,7 @@ export function useMailListController() {
 
     // Thread list
     threadRows: list.threadRows,
+    dayHeadings,
     listExtraData,
     resolvedMailboxId,
     pullRefreshing: list.pullRefreshing,
@@ -268,8 +279,7 @@ export function useMailListController() {
     // Bulk selection + actions
     insetsBottom: insets.bottom,
     showMailChrome: provisioned && Boolean(runtime),
-    idleListPadding: insets.bottom,
-    bulkListPadding: mailBottomBarTotalHeight(insets.bottom),
+    listBottomPadding: mailBottomBarTotalHeight(insets.bottom),
     isInTrash,
     isInSpam: isSpamMailboxRole(selectedMailbox?.role),
     activeSheetView,

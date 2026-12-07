@@ -1,18 +1,10 @@
 "use client";
 
 import { createLogger } from "@workspace/logger";
-import {
-  getZonedDateParts,
-  isTodayInTimezone,
-  navigateCalendarInstant,
-  resolveTimezone,
-  wallClockToUtc,
-  type TimeFormat,
-} from "@workspace/calendar-core";
+import { resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
 import { RefreshCw } from "lucide-react";
 import { toast } from "../../lib/toast";
 
-import { useIsMobile } from "../../hooks/use-mobile";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ErrorBoundary } from "../ui/error-boundary";
@@ -28,11 +20,10 @@ import {
   persistDraggedCalendarEvent,
   type MoveRecurringCalendarEvent,
 } from "./event-calendar-mutations";
-import { MobileEventCalendarToolbar } from "./mobile-event-calendar-toolbar";
 import { MobileEventCalendarViews } from "./mobile-event-calendar-views";
 import { useCalendarShortcuts } from "./use-calendar-view-shortcuts";
 import type { EventNotification } from "./notification-manager";
-import type { CalendarEvent, CalendarView, User } from "./types";
+import type { CalendarEvent, CalendarView } from "./types";
 import { addMinutesToDate } from "./utils";
 
 const log = createLogger("mobile-calendar");
@@ -66,10 +57,6 @@ export interface MobileEventCalendarProps {
   weekStartDay?: number;
   workingDays?: number[];
   timezone?: string;
-  themeSettings?: {
-    currentTheme: "light" | "dark" | "system";
-    updateTheme: (theme: "light" | "dark" | "system") => Promise<void>;
-  };
   onLoadNotifications?: (eventId: string) => Promise<EventNotification[]>;
   onUpdateNotifications?: (
     eventId: string,
@@ -82,9 +69,7 @@ export interface MobileEventCalendarProps {
       anchorPosition?: { x: number; y: number };
     },
   ) => void;
-  onSidebarToggle?: () => void;
   onViewChange?: (view: CalendarView) => void;
-  user?: User;
   /** Single-key view shortcuts; the account's sealed preference, on unless turned off. */
   keyboardShortcuts?: boolean;
 }
@@ -93,7 +78,6 @@ export function MobileEventCalendar({
   className,
   events = EMPTY_CALENDAR_EVENTS,
   loading = false,
-  eventsLoading = false,
   error = null,
   onUpdateEvent,
   onMoveRecurringEvent,
@@ -105,17 +89,15 @@ export function MobileEventCalendar({
   weekStartDay = 1,
   workingDays = DEFAULT_WORKING_DAYS,
   timezone,
-  themeSettings,
   onEventEdit,
   onViewChange,
   currentDateOverride,
   keyboardShortcuts = true,
 }: MobileEventCalendarProps) {
-  const { currentDate: contextCurrentDate, currentView, setCurrentDate, setCurrentView } =
+  const { currentDate: contextCurrentDate, currentView, setCurrentView } =
     useCalendarContext();
   const currentDate = currentDateOverride || contextCurrentDate;
   const view = currentView;
-  const isMobile = useIsMobile();
   const resolvedTimezone = resolveTimezone(timezone);
   const updateEvent = onUpdateEvent || (async () => {});
 
@@ -125,18 +107,6 @@ export function MobileEventCalendar({
   };
 
   useCalendarShortcuts({ onViewChange: setView }, keyboardShortcuts);
-
-  const navigateTo = (newDate: Date) => {
-    setCurrentDate(newDate);
-  };
-
-  const handlePrevious = () => {
-    navigateTo(navigateCalendarInstant(currentDate, view, -1, resolvedTimezone));
-  };
-
-  const handleNext = () => {
-    navigateTo(navigateCalendarInstant(currentDate, view, 1, resolvedTimezone));
-  };
 
   const handleEventSelect = (event: CalendarEvent) => {
     onEventEdit?.(event);
@@ -159,25 +129,9 @@ export function MobileEventCalendar({
     });
   };
 
-  const handleToday = () => {
-    navigateTo(new Date());
-  };
-
-  const handleNewEventPress = () => {
-    if (isTodayInTimezone(currentDate, resolvedTimezone)) {
-      const { hours, minutes } = getZonedDateParts(new Date(), resolvedTimezone);
-      handleEventCreate(
-        wallClockToUtc(currentDate, hours, minutes, resolvedTimezone),
-      );
-      return;
-    }
-
-    handleEventCreate(wallClockToUtc(currentDate, 9, 0, resolvedTimezone));
-  };
-
   if (loading) {
     return (
-      <div className={cn("rounded-lg", className)}>
+      <div className={cn("h-full", className)}>
         <CalendarSkeleton view={view} compactView={compactView} />
       </div>
     );
@@ -185,7 +139,7 @@ export function MobileEventCalendar({
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-64">
+      <div className="flex h-full items-center justify-center">
         <div className="text-center">
           <p className="text-destructive mb-2">Failed to load calendar</p>
           <p className="text-sm text-muted-foreground">{error.message}</p>
@@ -206,18 +160,13 @@ export function MobileEventCalendar({
       }}
     >
       <div
-        className="flex has-data-[slot=month-view]:flex-1 flex-col rounded-lg"
+        className="flex h-full min-h-0 flex-col"
         style={
           {
             "--event-height": `${compactView ? Math.round(EventHeight * 0.75) : EventHeight}px`,
             "--event-gap": `${compactView ? Math.round(EventGap * 0.5) : EventGap}px`,
-            "--week-cells-height": `${
-              compactView
-                ? Math.round(WeekCellsHeight * 0.85)
-                : isMobile
-                  ? Math.round(WeekCellsHeight * 0.9)
-                  : WeekCellsHeight
-            }px`,
+            "--week-cells-height": `${compactView ? Math.round(WeekCellsHeight * 0.85) : WeekCellsHeight}px`,
+            "--calendar-hours-width": view === "week" ? "46px" : "52px",
           } as React.CSSProperties
         }
       >
@@ -238,25 +187,10 @@ export function MobileEventCalendar({
           timezone={timezone}
           timeFormat={timeFormat}
         >
-          <MobileEventCalendarToolbar
-            currentDate={currentDate}
-            eventsLoading={eventsLoading}
-            loading={loading}
-            onNext={handleNext}
-            onNewEvent={handleNewEventPress}
-            onPrevious={handlePrevious}
-            onToday={handleToday}
-            onViewChange={setView}
-            themeSettings={themeSettings}
-            timezone={resolvedTimezone}
-            view={view}
-            weekStartDay={weekStartDay}
-          />
           <MobileEventCalendarViews
             compactView={compactView}
             currentDate={currentDate}
             events={events}
-            isMobile={isMobile}
             onEventCreate={handleEventCreate}
             onEventSelect={handleEventSelect}
             showWeekNumbers={showWeekNumbers}

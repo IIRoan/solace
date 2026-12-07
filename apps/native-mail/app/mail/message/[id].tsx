@@ -1,4 +1,3 @@
-import { reviewMailSenderKey } from "../../../src/lib/mail/mail-trust";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   StyleSheet,
@@ -24,11 +23,9 @@ import {
   useToast,
   useToastBottomOffset,
 } from "@workspace/native-core/providers/ToastProvider";
-import {
-  getMailboxDisplayName,
-  getMailboxIcon,
-  isDraftMessage,
-} from "../../../src/lib/mail/mail-helpers";
+import { isDraftMessage } from "../../../src/lib/mail/mail-helpers";
+import { adjacentReaderMessageId } from "../../../src/lib/mail/reader-order";
+import { replyTargetName } from "../../../src/lib/mail/reader-recipients";
 import {
   openCachedAttachment,
   shareCachedAttachment,
@@ -38,30 +35,24 @@ import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
 import { AttachmentPreviewModal } from "../../../src/components/mail/AttachmentPreviewModal";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useMailCompose } from "../../../src/providers/MailComposeProvider";
+import { useMailSelection } from "../../../src/providers/MailSelectionProvider";
 import { MAIL_HOME_ROUTE } from "../../../src/lib/mail-routes";
 import { MailReaderToolbar } from "../../../src/components/mail/MailReaderToolbar";
-import { mailBottomBarTotalHeight } from "../../../src/components/mail/mail-bottom-action-bar-layout";
-import { MailAttachmentCards } from "../../../src/components/mail/MailAttachmentCards";
+import { MAIL_BAR_TOAST_OFFSET } from "../../../src/components/mail/mail-bottom-action-bar-layout";
 import { MailReaderHeader } from "../../../src/components/mail/MailReaderHeader";
-import { MailMessageHeader } from "../../../src/components/mail/MailMessageHeader";
-import { MailThreadHeader } from "../../../src/components/mail/MailThreadHeader";
-import { MailThreadStack } from "../../../src/components/mail/MailThreadStack";
-import { MailMessageBody } from "../../../src/components/mail/MailMessageBody";
-import { openCalendarEvent } from "../../../src/lib/open-calendar-event";
+import { READER_BLOCK_PADDING } from "../../../src/components/mail/mail-reader-layout";
+import { MailReaderPage } from "../../../src/components/mail/MailReaderPage";
+import { MailConversationSheet } from "../../../src/components/mail/MailConversationSheet";
 import { MailMessageActionsSheet } from "../../../src/components/mail/MailMessageActionsSheet";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { useMailMessageContent } from "../../../src/hooks/use-mail-message-content";
 import { useMailMessageCalendar } from "../../../src/hooks/use-mail-message-calendar";
-import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
-import {
-  useMailMessageActions,
-  type MailMessageActions,
-} from "../../../src/hooks/use-mail-message-actions";
+import { useMailMessageActions } from "../../../src/hooks/use-mail-message-actions";
 import { useMailDisplaySettings } from "../../../src/hooks/use-mail-settings";
-import {
-  useLabels,
-  getAllMessageLabels,
-} from "../../../src/lib/mail/use-labels";
+import { useLabels } from "../../../src/lib/mail/use-labels";
+
+/** Canvas left between the status bar and the sheet. */
+const SHEET_TOP_GAP = 4;
 
 export default function MailMessageScreen() {
   const { theme } = useTheme();
@@ -69,9 +60,8 @@ export default function MailMessageScreen() {
   const isDark = useColorScheme() === "dark";
   const { replace, back, canGoBack, setParams } = useRouter();
   const { openCompose } = useMailCompose();
+  const { readerOrder } = useMailSelection();
   const styles = createStyles(theme);
-  const scrollBottomPad =
-    theme.spacing["4"] + mailBottomBarTotalHeight(insets.bottom);
   const { toast } = useToast();
   const { user } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -79,7 +69,7 @@ export default function MailMessageScreen() {
 
   const content = useMailMessageContent(messageId);
   const { runtime, message } = content;
-  useToastBottomOffset(message ? mailBottomBarTotalHeight(0) : 0);
+  useToastBottomOffset(message ? MAIL_BAR_TOAST_OFFSET : 0);
   const { labels, createLabel, deleteLabel, refreshLabels } = useLabels({
     runtime,
     enabled: Boolean(runtime),
@@ -99,11 +89,7 @@ export default function MailMessageScreen() {
     string | null
   >(null);
   const showOriginalLook = originalLookMessageId === messageId;
-  // Unfolding belongs to one thread and survives opening another of its messages.
-  const [unfoldedThreadKey, setUnfoldedThreadKey] = useState<string | null>(
-    null,
-  );
-  const threadKey = message?.threadId ?? messageId;
+  const [conversationOpen, setConversationOpen] = useState(false);
   const canShowOriginalLook =
     isDark && resolveMailContentIsDark(displaySettings);
   const { recordUsage } = useRecentContacts();
@@ -148,6 +134,11 @@ export default function MailMessageScreen() {
     }
   }, [back, canGoBack, message, openCompose, replace, runtime]);
 
+  const closeReader = () => {
+    if (canGoBack()) back();
+    else replace(MAIL_HOME_ROUTE as never);
+  };
+
   // Decrypting unlocks the vault, so refresh label names/colors from its backup.
   useEffect(() => {
     if (content.isDecryptSuccess) {
@@ -156,129 +147,68 @@ export default function MailMessageScreen() {
   }, [content.isDecryptSuccess, refreshLabels]);
 
   const { preview } = actions;
-  const { userSettings } = calendar;
-  const timeFormat = useUserTimeFormat();
   const accountEmail =
     user?.email?.trim().toLowerCase() ??
     runtime?.session.username?.trim().toLowerCase() ??
     undefined;
-  const newestThreadMessage =
-    content.threadMessages[content.threadMessages.length - 1];
-  const threadSubject =
-    newestThreadMessage?.subject?.trim() ||
-    message?.subject?.trim() ||
-    "(no subject)";
-  const openEvent = (eventId: string) => {
-    void openCalendarEvent(eventId).then(
-      (opened) => {
-        if (!opened)
-          toast("Install Solace Calendar to open this event", "error");
-      },
-      () => toast("Could not open this event.", "error"),
-    );
-  };
+  const adjacentId = (direction: "previous" | "next") =>
+    adjacentReaderMessageId(readerOrder, messageId, content.threadMessages, direction);
+  const previousId = adjacentId("previous");
+  const nextId = adjacentId("next");
 
   return (
-    <AppScreen
-      header={
-        <MailReaderNavigation actions={actions} hasMessage={Boolean(message)} />
-      }
-    >
-      <MailReaderState content={content}>
-        {message && (
-          <View style={styles.messageBody}>
-            {/* Keyed so opening another message of the thread starts at the top. */}
-            <MailZoomScrollView
-              key={messageId}
-              style={styles.messageScroll}
-              contentContainerStyle={[
-                styles.body,
-                { paddingBottom: scrollBottomPad },
-              ]}
-            >
-              <MailThreadHeader
-                subject={threadSubject}
-                messages={content.threadMessages}
-                accountEmail={accountEmail}
-                timezone={userSettings?.timezone ?? undefined}
-                labels={getAllMessageLabels(message, labels)}
-                isFlagged={actions.isFlagged}
-                starDisabled={actions.isStarPending}
-                onToggleStar={actions.handleToggleStar}
-                encryption={content.encryption}
-                encryptedAtRest={Boolean(runtime?.encryptedAtRest)}
-                signatureVerificationState={
-                  content.decryptResult?.signatureVerificationState
-                }
-                senderKeyTrustState={content.decryptResult?.senderKeyTrustState}
-                onReviewSenderKey={() => {
-                  const email = message.from?.[0]?.email;
-                  if (!runtime || !email) return;
-                  void reviewMailSenderKey(runtime, email).then(
-                    () =>
-                      toast(
-                        "Reopen this message to check its sender key again.",
-                        "success",
-                      ),
-                    () =>
-                      toast(
-                        "The sender key could not be reviewed. Saved keys were kept.",
-                        "error",
-                      ),
-                  );
-                }}
-                readState={content.readState}
-                messageContext={content.messageContext}
-                attachments={content.threadAttachments}
-                downloadingBlobId={actions.downloadingBlobId}
-                onOpenAttachment={actions.handleOpenAttachment}
-              />
-
-              <MailThreadStack
-                messages={content.threadMessages}
-                activeMessageId={messageId}
-                accountEmail={accountEmail}
-                previews={content.conversationPreviews}
-                loading={content.isConversationLoading}
-                showAll={unfoldedThreadKey === threadKey}
-                onShowAll={() => setUnfoldedThreadKey(threadKey)}
-                onSelectMessage={(id) => {
-                  if (id !== messageId) setParams({ id });
-                }}
+    <AppScreen edges={[]}>
+      <View style={[styles.sheet, { marginTop: insets.top + SHEET_TOP_GAP }]}>
+        <MailReaderHeader
+          onClose={closeReader}
+          onPrevious={previousId ? () => setParams({ id: previousId }) : undefined}
+          onNext={nextId ? () => setParams({ id: nextId }) : undefined}
+        />
+        <MailReaderState content={content}>
+          {message && (
+            <View style={styles.messageBody}>
+              {/* Keyed so opening another message starts at the top. */}
+              <MailZoomScrollView
+                key={messageId}
+                style={styles.messageScroll}
+                contentContainerStyle={styles.body}
               >
-                <MailMessageHeader
+                <MailReaderPage
                   message={message}
-                  accountEmail={accountEmail}
-                  accountName={user?.name?.trim() || undefined}
-                  identities={runtime?.identities ?? []}
-                  simpleLoginPending={actions.isSimpleLoginPending}
-                  onSimpleLoginAction={actions.handleSimpleLoginAction}
-                  unsubscribePending={actions.isUnsubscribePending}
-                  onUnsubscribe={actions.handleUnsubscribe}
-                  timeFormat={timeFormat}
-                  timezone={userSettings?.timezone}
-                />
-
-                <MailMessageBody
                   messageId={messageId}
                   content={content}
                   calendar={calendar}
-                  onOpenEvent={openEvent}
+                  actions={actions}
+                  labels={labels}
+                  accountEmail={accountEmail}
+                  accountName={user?.name?.trim() || undefined}
                   showOriginalLook={showOriginalLook}
+                  onOpenConversation={() => setConversationOpen(true)}
                 />
+              </MailZoomScrollView>
 
-                <MailAttachmentCards
-                  attachments={content.displayAttachmentItems}
-                  downloadingBlobId={actions.downloadingBlobId}
-                  onOpenAttachment={actions.handleOpenAttachment}
-                />
-              </MailThreadStack>
-            </MailZoomScrollView>
+              <MailReaderToolbar
+                bottomInset={insets.bottom}
+                actions={actions}
+                replyTo={replyTargetName(message, {
+                  fromEmail: runtime?.session.username ?? accountEmail,
+                  identities: runtime?.identities,
+                })}
+              />
+            </View>
+          )}
+        </MailReaderState>
+      </View>
 
-            <MailReaderToolbar bottomInset={insets.bottom} actions={actions} />
-          </View>
-        )}
-      </MailReaderState>
+      <MailConversationSheet
+        visible={conversationOpen}
+        onDismiss={() => setConversationOpen(false)}
+        messages={content.threadMessages}
+        activeMessageId={messageId}
+        accountEmail={accountEmail}
+        previews={content.conversationPreviews}
+        onSelectMessage={(id) => setParams({ id })}
+      />
 
       {preview && (
         <AttachmentPreviewModal
@@ -332,32 +262,6 @@ export default function MailMessageScreen() {
   );
 }
 
-function MailReaderNavigation({
-  actions,
-  hasMessage,
-}: {
-  actions: MailMessageActions;
-  hasMessage: boolean;
-}) {
-  const { currentMailbox } = actions;
-  return (
-    <MailReaderHeader
-      mailboxName={
-        currentMailbox ? getMailboxDisplayName(currentMailbox) : "Mail"
-      }
-      mailboxIcon={
-        currentMailbox
-          ? (getMailboxIcon(currentMailbox) as keyof typeof Feather.glyphMap)
-          : "mail"
-      }
-      onReply={hasMessage ? actions.handleReply : undefined}
-      replyDisabled={actions.isActionBusy}
-      onMore={hasMessage ? () => actions.setActiveSheetView("menu") : undefined}
-      moreDisabled={actions.isActionBusy}
-    />
-  );
-}
-
 function MailReaderState({
   content,
   children,
@@ -389,6 +293,13 @@ function MailReaderState({
 
 function createStyles(theme: ThemeTokens) {
   const view = {
+    sheet: {
+      flex: 1,
+      overflow: "hidden" as const,
+      borderTopLeftRadius: theme.borderRadius.sheet,
+      borderTopRightRadius: theme.borderRadius.sheet,
+      backgroundColor: theme.colors.card,
+    },
     messageBody: {
       flex: 1,
     },
@@ -403,9 +314,9 @@ function createStyles(theme: ThemeTokens) {
       paddingHorizontal: theme.spacing["6"],
     },
     body: {
-      paddingHorizontal: theme.spacing["4"],
-      paddingTop: theme.spacing["3"],
-      gap: theme.spacing["4"],
+      paddingHorizontal: READER_BLOCK_PADDING,
+      paddingTop: theme.spacing["2"],
+      paddingBottom: theme.spacing["6"],
     },
   } satisfies Record<string, ViewStyle>;
 

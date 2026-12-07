@@ -352,6 +352,7 @@ spec:
     spec:
       activeDeadlineSeconds: 120
       backoffLimit: 1
+      ttlSecondsAfterFinished: 604800
       template:
         metadata: {}
         spec:
@@ -432,6 +433,7 @@ spec:
     spec:
       activeDeadlineSeconds: 120
       backoffLimit: 1
+      ttlSecondsAfterFinished: 604800
       template:
         metadata: {}
         spec:

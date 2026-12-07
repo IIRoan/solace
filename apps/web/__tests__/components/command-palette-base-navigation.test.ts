@@ -4,7 +4,7 @@ import {
   getBaseSettingsNavigationItems,
   getRootBaseSettingsNavigationItems,
 } from "../../components/command-palette/base-navigation";
-import { NAVIGATION_ITEMS, SEARCH_INDEX } from "../../components/command-palette/navigation-config";
+import { NAVIGATION_ITEMS } from "../../components/command-palette/navigation-config";
 import { buildInitialHistory } from "../../components/command-palette/command-palette-nav";
 
 describe("base command palette navigation", () => {
@@ -24,25 +24,20 @@ describe("base command palette navigation", () => {
 
     expect(ids).toEqual(
       expect.arrayContaining([
-        "events",
         "calendars",
         "calendar-defaults",
         ...BASE_SETTINGS_NAVIGATION_ITEMS.map((item) => item.id),
       ]),
     );
-    expect(SEARCH_INDEX.map((item) => item.id)).toEqual(
-      expect.arrayContaining(["email-notifications", "app-notifications"]),
-    );
+    // Categories and Trash left the Calendars page, so the settings menu is their only way in.
+    expect(ids).toEqual(expect.arrayContaining(["categories", "trash"]));
+    expect(ids).not.toContain("events");
   });
 
-  it("keeps Riftbound inside Special, while search still finds it directly", () => {
+  it("keeps Riftbound inside Special", () => {
     const ids = NAVIGATION_ITEMS.map((item) => item.id);
     expect(ids).toContain("special");
     expect(ids).not.toContain("riftbound");
-    expect(SEARCH_INDEX.find((item) => item.id === "riftbound")).toMatchObject({
-      parent: "special",
-      parentLabel: "Special",
-    });
     expect(buildInitialHistory("riftbound")).toEqual([
       "main",
       "special",

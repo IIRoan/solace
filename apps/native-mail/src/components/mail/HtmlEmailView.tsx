@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   Platform,
   StyleSheet,
   Text,
@@ -14,6 +13,8 @@ import {
   buildEmailHtmlDocument,
   processEmailHtml,
 } from "@workspace/calendar-core/mail-html";
+
+import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
 type WebViewModule = typeof import("react-native-webview");
 type WebViewComponent = WebViewModule["WebView"];
@@ -57,7 +58,7 @@ const FIT_AND_REPORT_SCRIPT = `
       style.transform = 'scale(' + scale + ')';
       document.documentElement.style.overflow = 'hidden';
     }
-    var rawH = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+    var rawH = Math.max(document.body.scrollHeight, document.documentElement.offsetHeight);
     var h = Math.ceil(rawH * scale);
     if (h > 20 && Math.abs(h - lastH) > 1) {
       lastH = h;
@@ -99,27 +100,34 @@ function parseLinkMessage(message: string): { href: string; text: string } | nul
 interface HtmlEmailViewProps {
   html: string;
   isDark: boolean;
+  appIsDark: boolean;
   theme: ThemeTokens;
   blockRemoteImages?: boolean;
   blockTrackingPixels?: boolean;
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
+  /** Covers the page until it has loaded. */
+  loader: ReactNode;
 }
 
 export function HtmlEmailView({
   html,
   isDark,
+  appIsDark,
   theme,
   blockRemoteImages = true,
   blockTrackingPixels = true,
   style,
   onLinkPress,
+  loader,
 }: HtmlEmailViewProps) {
   const [webViewHeight, setWebViewHeight] = useState(400);
   const [isLoaded, setIsLoaded] = useState(false);
   const styles = createStyles(theme);
 
-  const canvasColor = theme.colors.background;
+  // The mail lies straight on the sheet; one kept light in the dark theme gets a light canvas of its own.
+  const ownCanvas = appIsDark && !isDark;
+  const canvasColor = ownCanvas ? theme.colors.foreground : theme.colors.card;
 
   if (!WebView) {
     return (
@@ -136,12 +144,13 @@ export function HtmlEmailView({
       blockTrackingPixels,
       blockRemoteImages,
       canvasColor,
+      flattenFrame: true,
     }),
     isDark,
     blockRemoteImages,
     mobileViewport: true,
     canvasColor,
-    flush: true,
+    padding: `${ownCanvas ? READER_BLOCK_PADDING : 0}px ${READER_BLOCK_PADDING}px`,
   });
 
   const onMessage = (event: WebViewMessageEvent) => {
@@ -162,8 +171,6 @@ export function HtmlEmailView({
     if (/^(?:https?|mailto|tel):/i.test(url)) onLinkPress({ href: url, text: "" });
     return false;
   };
-
-  const bg = theme.colors.background;
 
   return (
     <View style={[{ height: webViewHeight }, style]}>
@@ -187,8 +194,8 @@ export function HtmlEmailView({
         setBuiltInZoomControls={false}
         setDisplayZoomControls={false}
         scalesPageToFit={false}
-        style={[StyleSheet.absoluteFill, { backgroundColor: bg }]}
-        backgroundColor={bg}
+        style={[StyleSheet.absoluteFill, { backgroundColor: canvasColor }]}
+        backgroundColor={canvasColor}
         {...(Platform.OS === "ios"
           ? {
               // Avoid WKWebView competing for the pinch recognizer.
@@ -197,15 +204,7 @@ export function HtmlEmailView({
           : {})}
       />
       {!isLoaded && (
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.loader,
-            { backgroundColor: bg },
-          ]}
-        >
-          <ActivityIndicator color={theme.colors.primaryBase} />
-        </View>
+        <View style={[StyleSheet.absoluteFill, styles.loader]}>{loader}</View>
       )}
     </View>
   );
@@ -228,9 +227,7 @@ function stripToPlainText(html: string): string {
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     fallback: {
-      paddingHorizontal: 20,
-      paddingVertical: 16,
-      backgroundColor: theme.colors.background,
+      paddingHorizontal: READER_BLOCK_PADDING,
     },
     fallbackText: {
       fontSize: 14,
@@ -238,8 +235,7 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.foreground,
     },
     loader: {
-      alignItems: "center",
-      justifyContent: "center",
+      backgroundColor: theme.colors.card,
     },
   });
 }

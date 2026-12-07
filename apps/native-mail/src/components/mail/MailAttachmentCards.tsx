@@ -15,7 +15,10 @@ import {
   readerAttachmentIcon,
 } from "../../lib/mail/reader-recipients";
 import type { JmapAttachment, KeyedAttachment } from "../../lib/mail/types";
-import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { readerSectionColor } from "./mail-reader-layout";
+
+const PREVIEW_HEIGHT = 84;
 
 type MailAttachmentCardsProps = {
   attachments: KeyedAttachment[];
@@ -23,6 +26,7 @@ type MailAttachmentCardsProps = {
   onOpenAttachment: (attachment: JmapAttachment, cacheKey: string) => void;
 };
 
+/** Two columns of file cards under the mail, each with a large preview of its kind above its name. */
 export function MailAttachmentCards({
   attachments,
   downloadingBlobId,
@@ -63,15 +67,13 @@ export function MailAttachmentCards({
               accessibilityRole="button"
               accessibilityLabel={`${previewKind ? "Preview" : "Download"} ${attachment.name ?? "attachment"}`}
             >
-              {isDownloading ? (
-                <ActivityIndicator size={16} color={skin.textSecondary} />
-              ) : (
-                <Feather
-                  name={readerAttachmentIcon(previewKind)}
-                  size={16}
-                  color={skin.textSecondary}
-                />
-              )}
+              <View style={styles.preview}>
+                {isDownloading ? (
+                  <ActivityIndicator color={skin.textSecondary} />
+                ) : (
+                  <Feather name={readerAttachmentIcon(previewKind)} size={30} color={skin.textTertiary} />
+                )}
+              </View>
               <View style={styles.copy}>
                 <Text style={styles.name} numberOfLines={1}>
                   {attachment.name ?? "attachment"}
@@ -103,28 +105,28 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     },
     card: {
       width: "48.5%",
-      minHeight: 52,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["3"],
-      paddingVertical: theme.spacing["2"],
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: skin.borderPrimary,
-      backgroundColor: skin.surface,
+      overflow: "hidden",
+      borderRadius: MAIL_LAYOUT.rowRadius,
+      backgroundColor: readerSectionColor(theme),
     },
     cardPressed: {
-      backgroundColor: skin.pressed,
+      opacity: 0.7,
+    },
+    preview: {
+      height: PREVIEW_HEIGHT,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: readerSectionColor(theme),
     },
     copy: {
-      flex: 1,
       minWidth: 0,
+      paddingHorizontal: theme.spacing["3"],
+      paddingVertical: theme.spacing["2"],
     },
     caption: skin.meta,
     name: {
-      fontSize: 13,
-      lineHeight: 17,
+      fontSize: 13.5,
+      lineHeight: 18,
       fontWeight: "600",
       color: theme.colors.foreground,
     },

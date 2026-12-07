@@ -47,7 +47,6 @@ jest.mock("./RecipientSheet", () => ({
   useRecipientActions: () => ({ copy: jest.fn(), compose: jest.fn() }),
 }));
 jest.mock("./MailAuthResultsBadge", () => ({ MailAuthResultsBadge: () => null }));
-jest.mock("./MailSimpleLoginRow", () => ({ MailSimpleLoginRow: () => null }));
 jest.mock("./MailUnsubscribeRow", () => ({ MailUnsubscribeRow: () => null }));
 jest.mock("../../lib/mail/mail-helpers", () => ({
   formatMessageDate: (_date: string, options: { style?: string }) => (options.style === "full" ? "Wed, Nov 26, 2026 at 17:16" : "17:16"),
@@ -72,7 +71,7 @@ const message = {
   cc: [{ name: "Bo Jansen", email: "bo@jansen.nl" }],
 } as unknown as JmapEmailMessage; // A partial message is enough for the header.
 
-function render() {
+function render(trackers = { count: 0, hosts: [] as string[] }) {
   act(() =>
     root.render(
       <MailMessageHeader
@@ -80,30 +79,38 @@ function render() {
         accountEmail="sam@solace.onl"
         accountName="Sam Rivera"
         identities={[]}
-        simpleLoginPending={false}
-        onSimpleLoginAction={jest.fn()}
         unsubscribePending={false}
         onUnsubscribe={jest.fn()}
         timeFormat="24h"
+        trackers={trackers}
       />,
     ),
   );
 }
 
-it("shows the sender's real address and date, and the plus-tag the mail reached you at", () => {
+it("shows the sender with the time beside the name, their real address and the plus-tag the mail reached you at", () => {
   render();
-  expect(container.textContent).toContain("Maya Chen");
-  expect(container.textContent).toContain("mchen@solace.onl · 17:16");
+  expect(container.textContent).toContain("Maya Chen17:16");
+  expect(container.textContent).toContain("mchen@solace.onl");
   const tagLine = Array.from(container.querySelectorAll("[aria-label]")).find(
     (node) => node.getAttribute("aria-label") === "Sent to your +shopping address",
   );
   expect(tagLine?.textContent).toBe("to+shopping");
 });
 
+it("keeps the recipients and the blocked trackers on the sender's address line", () => {
+  render({ count: 2, hosts: ["pixel.example"] });
+  const recipients = container.querySelector('button[aria-label="Recipients: you and 2 others"]');
+  const trackers = container.querySelector('button[aria-label="Blocked 2 trackers. Show details"]');
+  expect(trackers?.textContent).toBe("2");
+  expect(trackers?.parentElement).toBe(recipients?.parentElement);
+  expect(recipients?.parentElement?.textContent).toContain("mchen@solace.onl");
+});
+
 it("opens a drawer listing To and Cc, you first, with the full date", () => {
   render();
   const pill = container.querySelector<HTMLButtonElement>('button[aria-label="Recipients: you and 2 others"]');
-  expect(pill?.textContent).toBe("3");
+  expect(pill?.textContent).toBe("to you and 2 others");
   act(() => pill?.click());
   const drawer = container.querySelector('[aria-label="Recipients"]');
   expect(Array.from(drawer?.querySelectorAll("h3") ?? []).map((node) => node.textContent)).toEqual(["To", "Cc"]);

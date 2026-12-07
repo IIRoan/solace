@@ -1,6 +1,5 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import type { ThemeTokens } from "@workspace/design-tokens";
 import { resolveLabelDisplayColor } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
@@ -10,11 +9,11 @@ interface MailLabelChipProps {
   color: string;
 }
 
-/** Outlined pill with a color dot, used for labels in the list and reader. */
+/** Color dot and name of a label on the open message. */
 export function MailLabelChip({ name, color }: MailLabelChipProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
-  const styles = createStyles(theme, skin);
+  const styles = createStyles(skin);
 
   return (
     <View style={styles.chip}>
@@ -26,32 +25,24 @@ export function MailLabelChip({ name, color }: MailLabelChipProps) {
   );
 }
 
-function createStyles(theme: ThemeTokens, skin: MailSkin) {
+function createStyles(skin: MailSkin) {
   return StyleSheet.create({
     chip: {
       flexDirection: "row",
       alignItems: "center",
-      alignSelf: "flex-start",
-      maxWidth: 140,
-      gap: 5,
-      height: 22,
-      paddingHorizontal: 8,
-      borderRadius: theme.borderRadius.md,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: skin.borderPrimary,
-      backgroundColor: skin.surface,
+      maxWidth: 180,
+      gap: 8,
     },
     dot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
+      width: 8,
+      height: 8,
+      borderRadius: 4,
     },
     label: {
       flexShrink: 1,
-      fontSize: 12,
-      lineHeight: 16,
-      fontWeight: "500",
-      color: theme.colors.foreground,
+      fontSize: 14,
+      lineHeight: 20,
+      color: skin.textSecondary,
     },
   });
 }

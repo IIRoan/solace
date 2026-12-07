@@ -1,5 +1,6 @@
 import {
   clockTimePattern,
+  formatClockTime,
   formatClockTimeRange,
   formatEventSpanLabel,
   formatInUserTimezone,
@@ -8,7 +9,6 @@ import {
   spansMultipleCalendarDays,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { format, getMinutes } from "date-fns";
 import { formatInTimeZone } from "date-fns-tz";
 
 import type { CalendarEvent } from "./types";
@@ -34,36 +34,10 @@ export function formatEventAccessibleLabel(
   return parts.join(", ");
 }
 
-const formatTimeWithOptionalMinutes = (
-  date: Date,
-  timeFormat: TimeFormat,
-) => {
-  if (timeFormat === "24h") {
-    return format(date, getMinutes(date) === 0 ? "H" : "H:mm");
-  } else {
-    return format(date, getMinutes(date) === 0 ? "ha" : "h:mma").toLowerCase();
-  }
-};
-
-export const formatTimeWithOptionalMinutesTZ = (
-  date: Date,
-  timeFormat: TimeFormat,
-  timezone?: string,
-) => {
-  if (!timezone) return formatTimeWithOptionalMinutes(date, timeFormat);
-
-  const minutesInTimezone = Number.parseInt(
-    formatInTimeZone(date, timezone, "m"),
-    10,
-  );
-  const token =
-    timeFormat === "24h"
-      ? minutesInTimezone === 0
-        ? "H"
-        : "H:mm"
-      : minutesInTimezone === 0
-        ? "ha"
-        : "h:mma";
-  const str = formatInTimeZone(date, timezone, token);
-  return timeFormat === "12h" ? str.toLowerCase() : str;
-};
+/** A short clock label for chips: "18:00", or "6pm" and "6:30pm" on a 12-hour clock. */
+export function formatChipTime(date: Date, timeFormat: TimeFormat, timezone?: string): string {
+  const zone = resolveTimezone(timezone);
+  if (timeFormat === "24h") return formatClockTime(date, zone, timeFormat);
+  const pattern = formatInTimeZone(date, zone, "m") === "0" ? "ha" : "h:mma";
+  return formatInTimeZone(date, zone, pattern).toLowerCase();
+}

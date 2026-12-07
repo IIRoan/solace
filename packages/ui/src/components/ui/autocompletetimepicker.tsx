@@ -149,7 +149,7 @@ function TimeList({
   return (
     <div
       ref={containerRef}
-      className="relative max-h-64 overflow-y-auto overscroll-contain p-1"
+      className="relative flex max-h-64 flex-col gap-1 overflow-y-auto overscroll-contain p-1"
     >
       {timeOptions.map((time, index) => {
         const timeString = formatTime(time);

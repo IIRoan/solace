@@ -1,13 +1,16 @@
 import { createAuthClient } from "better-auth/react";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { oneTimeTokenClient } from "better-auth/client/plugins";
-import {
-  createAuthKeyFetch,
-  type PasswordEnvelopeRequest,
-} from "@workspace/calendar-client";
+import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
+import { createAuthKeyFetch } from "@workspace/calendar-client/auth-key-fetch";
 import { getApiBaseUrl } from "./api-url";
-import { deriveAuthKey } from "./e2ee-crypto";
-import { AUTH_SESSION_REFRESH_INTERVAL_SECONDS } from "@workspace/calendar-core";
+import { AUTH_SESSION_REFRESH_INTERVAL_SECONDS } from "@workspace/calendar-core/auth-session";
+
+/** Loaded on first sign-in so public pages reading the session ship no encryption code. */
+async function deriveAuthKey(password: string, email: string) {
+  const { deriveAuthKey: derive } = await import("./e2ee-crypto");
+  return derive(password, email);
+}
 
 const baseAuthClient = createAuthClient({
   baseURL: getApiBaseUrl(),

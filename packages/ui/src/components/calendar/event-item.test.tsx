@@ -34,6 +34,13 @@ function eventFixture() {
   };
 }
 
+/** The chip names itself from its content, where only the full label is not hidden from screen readers. */
+function accessibleName(button: Element | null) {
+  const copy = button?.cloneNode(true) as Element | undefined;
+  copy?.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
+  return copy?.textContent;
+}
+
 describe("EventItem", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -51,7 +58,7 @@ describe("EventItem", () => {
     container.remove();
   });
 
-  it("shows a pointer cursor and hover ring for clickable calendar events", () => {
+  it("shows a pointer cursor and brightens on hover for clickable calendar events", () => {
     act(() => {
       root.render(
         <EventItem
@@ -69,8 +76,7 @@ describe("EventItem", () => {
 
     expect(button).not.toBeNull();
     expect(button?.className).toContain("cursor-pointer");
-    expect(button?.className).toContain("hover:ring-1");
-    expect(button?.className).toContain("hover:ring-black/10");
+    expect(button?.className).toContain("hover:brightness-[1.04]");
   });
 
   it("names month chips with title and time even when the segment shows no text", () => {
@@ -89,7 +95,7 @@ describe("EventItem", () => {
     });
 
     const button = container.querySelector("button");
-    expect(button?.getAttribute("aria-label")).toBe(
+    expect(accessibleName(button)).toBe(
       "Planning, Tuesday, May 19, 09:00 – 10:00, cancelled",
     );
     expect(button?.hasAttribute("aria-roledescription")).toBe(false);
@@ -115,7 +121,7 @@ describe("EventItem", () => {
       );
     });
 
-    expect(container.querySelector("button")?.getAttribute("aria-label")).toBe(
+    expect(accessibleName(container.querySelector("button"))).toBe(
       "Untitled event, May 19, 10:00 PM – May 21, 8:30 AM",
     );
   });

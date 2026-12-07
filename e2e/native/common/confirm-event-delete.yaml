@@ -10,6 +10,7 @@ appId: ${APP_ID}
     commands:
       - tapOn:
           text: Delete
+          below: "Delete event\\?"
           rightOf: Cancel
           retryTapIfNoChange: false
 - runFlow:

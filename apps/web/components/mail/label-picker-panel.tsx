@@ -124,7 +124,7 @@ export function LabelPickerPanel({
   return (
     <div className={cn("overflow-hidden", className)}>
       {labels.length > 0 ? (
-        <div className="p-1 max-h-52 overflow-y-auto">
+        <div className="flex max-h-52 flex-col gap-1 overflow-y-auto p-1">
           {labels.map((label) => {
             const assigned = messageKeywords?.[`label:${label.id}`] === true;
             const displayColor = resolveLabelDisplayColor(label.color);

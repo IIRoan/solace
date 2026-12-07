@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AppLoadingState } from "@workspace/ui/components/ui";
+import { useIsMobile } from "@workspace/ui/hooks";
 import { cn } from "@workspace/ui/lib/utils";
 import { MessageListDayHeader, MessageListRow } from "./message-list-row";
 import type {
@@ -13,6 +14,8 @@ import type {
 } from "./message-list-types";
 import {
   DAY_HEADER_HEIGHT,
+  MOBILE_ROW_HEIGHT,
+  ROW_GAP,
   ROW_HEIGHT,
   SCROLL_LOAD_THRESHOLD,
   type MessageListItem,
@@ -24,14 +27,12 @@ export type MessageListVirtualizedProps = {
   interaction: MessageListRowInteraction;
   presentation: MessageListRowPresentation;
   pagination: MessageListPaginationState;
-  /** While selecting, day headings offer select-all. */
+  /** While selecting, day headings offer select-all and the list scrolls clear of the floating action bar. */
   selectionActive: boolean;
-  /** The floating action bar is up, so the list scrolls clear of it. */
-  reserveBarSpace: boolean;
 };
 
-function itemHeight(item: MessageListItem | undefined) {
-  return item?.kind === "row" ? ROW_HEIGHT : DAY_HEADER_HEIGHT;
+function itemHeight(item: MessageListItem | undefined, rowHeight: number) {
+  return item?.kind === "row" ? rowHeight : DAY_HEADER_HEIGHT;
 }
 
 function findThreadRowIndex(
@@ -53,7 +54,6 @@ export function MessageListVirtualized({
   presentation,
   pagination,
   selectionActive,
-  reserveBarSpace,
 }: MessageListVirtualizedProps) {
   "use no memo";
   const { selectedMessageId, selectedIds, onToggleSelect } = interaction;
@@ -66,13 +66,16 @@ export function MessageListVirtualized({
     loadMoreStateRef.current = pagination;
   });
 
-  const estimateRowSize = (index: number) => itemHeight(items[index]);
+  const isMobile = useIsMobile();
+  const rowHeight = isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT;
+  const estimateRowSize = (index: number) => itemHeight(items[index], rowHeight);
 
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: estimateRowSize,
     overscan: 8,
+    gap: isMobile ? 0 : ROW_GAP,
     getItemKey: (index) => items[index]?.id ?? String(index),
   });
 
@@ -150,8 +153,8 @@ export function MessageListVirtualized({
       ref={scrollRef}
       data-mail-list-scroll
       className={cn(
-        "flex min-h-0 flex-1 flex-col overflow-y-auto safe-area-inset-bottom [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
-        reserveBarSpace ? "pb-20" : "pb-6",
+        "flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
+        selectionActive ? "pb-20" : "pb-3",
       )}
     >
       <div
@@ -184,7 +187,7 @@ export function MessageListVirtualized({
                   primaryIds={primaryIds}
                   interaction={interaction}
                   presentation={presentation}
-                  height={estimateRowSize(virtualRow.index)}
+                  height={rowHeight}
                 />
               )}
             </div>

@@ -4,36 +4,35 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   BottomSheetClose,
   BottomSheetHeader,
-  BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
+import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import type { EventSheetStyles } from "./event-sheet-styles";
+import type { EventSheetViewActions } from "./event-sheet-view-actions";
 
 export function EventSheetHeader({
   styles,
   editing,
   isCreate,
   isPending,
-  title,
-  canExport,
-  exporting,
-  canDuplicate,
+  calendar,
+  viewActions,
   onCancel,
   onSave,
-  onExport,
-  onDuplicate,
+  onEdit,
+  onDelete,
+  onClose,
 }: {
   styles: EventSheetStyles;
   editing: boolean;
   isCreate: boolean;
   isPending: boolean;
-  title: string;
-  canExport: boolean;
-  exporting: boolean;
-  canDuplicate: boolean;
+  calendar: { name: string; color: string } | null;
+  viewActions: EventSheetViewActions;
   onCancel: () => void;
   onSave: () => void;
-  onExport: () => void;
-  onDuplicate: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onClose: () => void;
 }) {
   const { theme } = useTheme();
 
@@ -72,29 +71,51 @@ export function EventSheetHeader({
   }
 
   return (
-    <BottomSheetHeader>
+    <BottomSheetHeader showClose={false} style={styles.viewHeader}>
       <View style={styles.viewHeaderRow}>
-        <BottomSheetTitle style={styles.viewHeaderTitle}>
-          {title}
-        </BottomSheetTitle>
-        {canDuplicate ? (
+        <View style={styles.calendarName}>
+          {calendar ? (
+            <View
+              style={[
+                styles.calendarSquare,
+                {
+                  backgroundColor: resolveCalendarSwatchColor(
+                    calendar.color,
+                    theme,
+                  ),
+                },
+              ]}
+            />
+          ) : null}
+          <Text style={styles.viewHeaderTitle} numberOfLines={1}>
+            {calendar?.name ?? "Event"}
+          </Text>
+        </View>
+        {viewActions.showEdit ? (
           <HeaderIconButton
             styles={styles}
-            icon="copy"
-            label="Duplicate event"
-            busy={isPending}
-            onPress={onDuplicate}
+            icon="edit-2"
+            label="Edit"
+            disabled={isPending}
+            onPress={onEdit}
           />
         ) : null}
-        {canExport ? (
+        {viewActions.showDelete ? (
           <HeaderIconButton
             styles={styles}
-            icon="share"
-            label="Export .ics"
-            busy={exporting}
-            onPress={onExport}
+            icon="trash-2"
+            label={viewActions.deleteLabel}
+            disabled={isPending}
+            onPress={onDelete}
           />
         ) : null}
+        <HeaderIconButton
+          styles={styles}
+          icon="x"
+          label="Close"
+          disabled={false}
+          onPress={onClose}
+        />
       </View>
     </BottomSheetHeader>
   );
@@ -107,30 +128,29 @@ function HeaderIconButton({
   styles,
   icon,
   label,
-  busy,
+  disabled,
   onPress,
 }: {
   styles: EventSheetStyles;
   icon: keyof typeof Feather.glyphMap;
   label: string;
-  busy: boolean;
+  disabled: boolean;
   onPress: () => void;
 }) {
   const { theme } = useTheme();
   return (
     <Pressable
       onPress={onPress}
-      disabled={busy}
-      hitSlop={8}
+      disabled={disabled}
       style={({ pressed }) => [
         styles.headerIconButton,
-        (pressed || busy) && styles.headerIconButtonPressed,
+        (pressed || disabled) && styles.dimmed,
       ]}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: busy }}
+      accessibilityState={{ disabled }}
     >
-      <Feather name={icon} size={18} color={theme.colors.foreground} />
+      <Feather name={icon} size={20} color={theme.colors.foreground + "C7"} />
     </Pressable>
   );
 }

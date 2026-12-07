@@ -21,7 +21,7 @@ import {
   type DraggedEventVerb,
   type MoveRecurringCalendarEvent,
 } from "./event-calendar-mutations";
-import { EventCalendarToolbar } from "./event-calendar-toolbar";
+import { EventCalendarToolbar, type CalendarToolbarSearch } from "./event-calendar-toolbar";
 import { EventCalendarViewStage } from "./event-calendar-views";
 import { CalendarSkeleton } from "./calendar-skeleton";
 import { GoToDateDialog } from "./go-to-date-dialog";
@@ -91,12 +91,11 @@ export interface EventCalendarProps {
     },
   ) => void;
   onSetPreview?: (event: CalendarEvent | null) => void;
-  onSidebarToggle?: () => void;
   onPrefetchRange?: (range: { start: Date; end: Date }) => void;
   /** Single-key shortcuts; the account's sealed preference, on unless turned off. */
   keyboardShortcuts?: boolean;
   onCreateShortcut?: () => void;
-  onSearchShortcut?: () => void;
+  search?: CalendarToolbarSearch;
 }
 
 export function EventCalendar({
@@ -118,11 +117,10 @@ export function EventCalendar({
   timezone,
   onEventEdit,
   onSetPreview,
-  onSidebarToggle,
   onPrefetchRange,
   keyboardShortcuts = true,
   onCreateShortcut,
-  onSearchShortcut,
+  search,
 }: EventCalendarProps) {
   const { calendars, currentDate, setCurrentDate, currentView, setCurrentView } =
     useCalendarContext();
@@ -195,7 +193,7 @@ export function EventCalendar({
       onToday: handleToday,
       onGoToDate: () => setGoToDateOpen(true),
       onCreate: onCreateShortcut,
-      onSearch: onSearchShortcut,
+      onSearch: search ? () => search.onOpenChange(true) : undefined,
       onHelp: () => setShortcutsHelpOpen(true),
     },
     keyboardShortcuts && !loading && !error,
@@ -276,7 +274,7 @@ export function EventCalendar({
 
   if (loading) {
     return (
-      <div className={cn("rounded-lg", className)}>
+      <div className={cn("overflow-hidden rounded-sheet bg-card", className)}>
         <CalendarSkeleton view={view} compactView={compactView} />
       </div>
     );
@@ -284,7 +282,7 @@ export function EventCalendar({
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-64">
+      <div className={cn("flex items-center justify-center rounded-sheet bg-card", className)}>
         <div className="text-center">
           <p className="text-destructive mb-2">Failed to load calendar</p>
           <p className="text-sm text-muted-foreground">{error.message}</p>
@@ -305,8 +303,9 @@ export function EventCalendar({
       }}
     >
       <div
+        data-slot="calendar-sheet"
         className={cn(
-          "flex has-data-[slot=month-view]:flex-1 flex-col rounded-lg relative h-full",
+          "relative flex h-full flex-col overflow-hidden rounded-sheet bg-card has-data-[slot=month-view]:flex-1",
           className,
         )}
         style={
@@ -314,8 +313,7 @@ export function EventCalendar({
             "--event-height": `${compactView ? Math.round(EventHeight * 0.75) : EventHeight}px`,
             "--event-gap": `${compactView ? Math.round(EventGap * 0.5) : EventGap}px`,
             "--week-cells-height": `${compactView ? Math.round(WeekCellsHeight * 0.85) : WeekCellsHeight}px`,
-            "--calendar-toolbar-height": "52px",
-            "--calendar-toolbar-height-sm": "56px",
+            "--calendar-hours-width": "62px",
           } as React.CSSProperties
         }
         onContextMenuCapture={handleContextMenuCapture}
@@ -333,7 +331,7 @@ export function EventCalendar({
             onPrefetchNext={() => prefetchAdjacentRange("next")}
             onPrefetchPrevious={() => prefetchAdjacentRange("prev")}
             onPrevious={handlePrevious}
-            onSidebarToggle={onSidebarToggle}
+            search={search}
             onToday={handleToday}
             onViewChange={setCurrentView}
             showShortcuts={keyboardShortcuts}

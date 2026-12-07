@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Globe, Clock, Search } from "lucide-react";
+import { Globe, Clock } from "lucide-react";
 import type { UserSettings } from "@/lib/types/calendar";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import {
@@ -10,11 +10,10 @@ import {
 import {
   PaletteEmptyState,
   PaletteNavRow,
+  PaletteSearchField,
   PaletteSection,
   PaletteView,
-  PaletteViewHeader,
 } from "./palette-ui";
-import { PALETTE_VIEW_STYLE } from "./palette-styles";
 
 const TIME_FORMAT_OPTIONS = [
   { value: "12h", label: "12 Hour (1:00 PM)" },
@@ -105,42 +104,35 @@ export function TimeRegionSettings({
     );
 
     return (
-      <div className="flex flex-col" style={PALETTE_VIEW_STYLE}>
-        <PaletteViewHeader title="Timezone" onBack={goBack} />
-        <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border/50 px-4">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
-          <input
-            type="text"
-            placeholder="Search timezones…"
-            aria-label="Search timezones"
+      <PaletteView
+        title="Timezone"
+        onBack={goBack}
+        toolbar={
+          <PaletteSearchField
             value={timezoneSearch}
-            onChange={(e) => setTimezoneSearch(e.target.value)}
+            onChange={setTimezoneSearch}
             onKeyDown={stopEventPropagation}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[15px] text-foreground shadow-none outline-none placeholder:text-muted-foreground focus:border-0 focus:shadow-none focus:ring-0"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck="false"
+            label="Search timezones"
+            placeholder="Search timezones…"
           />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-          {timezoneSearch ? (
-            filteredTimezones.length === 0 ? (
-              <PaletteEmptyState>No timezones found</PaletteEmptyState>
-            ) : (
-              filteredTimezones.map((tz) =>
-                renderTimezoneRow(tz, { clearSearch: true }),
-              )
-            )
+        }
+      >
+        {timezoneSearch ? (
+          filteredTimezones.length === 0 ? (
+            <PaletteEmptyState>No timezones found</PaletteEmptyState>
           ) : (
-            Object.entries(timezoneGroups).map(([groupName, timezones]) => (
-              <PaletteSection key={groupName} label={groupName}>
-                {timezones.map((tz) => renderTimezoneRow(tz))}
-              </PaletteSection>
-            ))
-          )}
-        </div>
-      </div>
+            filteredTimezones.map((tz) =>
+              renderTimezoneRow(tz, { clearSearch: true }),
+            )
+          )
+        ) : (
+          Object.entries(timezoneGroups).map(([groupName, timezones]) => (
+            <PaletteSection key={groupName} label={groupName}>
+              {timezones.map((tz) => renderTimezoneRow(tz))}
+            </PaletteSection>
+          ))
+        )}
+      </PaletteView>
     );
   }
 

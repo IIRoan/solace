@@ -12,6 +12,7 @@ import type {
   MailRecipientSummary,
   SummarizedMailRecipient,
 } from "@workspace/calendar-core";
+import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
@@ -28,13 +29,12 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { READER_LINK_HEIGHT, READER_LINK_HIT_SLOP } from "./mail-reader-links";
 import { useRecipientActions } from "./RecipientSheet";
 
 const ROOT_PAGE = "recipients";
 const SNAP_POINTS = [0.6, 0.92];
-const STACK_SIZE = 3;
-const STACK_AVATAR = 24;
 const GROUP_TITLES = { to: "To", cc: "Cc", bcc: "Bcc" } as const;
 
 type MailRecipientsButtonProps = {
@@ -47,7 +47,7 @@ function displayName(recipient: SummarizedMailRecipient): string {
   return recipient.name?.trim() || recipient.email;
 }
 
-/** Recipients as an avatar stack that opens a drawer listing To, Cc and Bcc. */
+/** "to you ⌄" under the sender, opening a drawer listing To, Cc and Bcc. */
 export function MailRecipientsButton({ summary, fullDate }: MailRecipientsButtonProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
@@ -68,21 +68,15 @@ export function MailRecipientsButton({ summary, fullDate }: MailRecipientsButton
     <>
       <Pressable
         onPress={() => setOpen(true)}
-        hitSlop={(MAIL_LAYOUT.hitSize - 34) / 2}
-        style={({ pressed }) => [styles.pill, pressed && styles.pressed]}
+        hitSlop={READER_LINK_HIT_SLOP}
+        style={({ pressed }) => [styles.toLine, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel={`Recipients: ${label}`}
       >
-        <View style={styles.stack}>
-          {summary.people.slice(0, STACK_SIZE).map((person, index) => (
-            <View key={person.email} style={[styles.disc, index > 0 && styles.overlap]}>
-              <BlobatarAvatar email={person.email} name={person.name} size={STACK_AVATAR} />
-            </View>
-          ))}
-        </View>
-        <Text style={styles.pillText} numberOfLines={1}>
-          {others > 0 ? summary.people.length : leadName}
+        <Text style={styles.toText} numberOfLines={1}>
+          to {label}
         </Text>
+        <Feather name="chevron-down" size={14} color={skin.textSecondary} />
       </Pressable>
 
       <Modal
@@ -167,37 +161,16 @@ function RecipientPage({ recipient, onDone }: { recipient: SummarizedMailRecipie
 
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
-    pill: {
+    toLine: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: theme.spacing["2"],
-      height: 34,
-      maxWidth: 160,
-      paddingLeft: 5,
-      paddingRight: theme.spacing["3"],
-      borderRadius: 17,
-      backgroundColor: skin.field,
-      flexShrink: 0,
+      gap: 3,
+      height: READER_LINK_HEIGHT,
+      flexShrink: 1,
+      minWidth: 0,
     },
     pressed: {
-      opacity: 0.7,
-    },
-    stack: {
-      flexDirection: "row" as const,
-    },
-    disc: {
-      width: STACK_AVATAR + 4,
-      height: STACK_AVATAR + 4,
-      borderRadius: (STACK_AVATAR + 4) / 2,
-      borderWidth: 2,
-      borderColor: skin.field,
-      backgroundColor: skin.pressed,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      overflow: "hidden" as const,
-    },
-    overlap: {
-      marginLeft: -6,
+      opacity: 0.6,
     },
     modalRoot: {
       flex: 1,
@@ -205,12 +178,12 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    pillText: {
+    toText: {
       ...skin.meta,
       flexShrink: 1,
-      fontSize: 13,
+      fontSize: 14,
+      lineHeight: 19,
       color: skin.textSecondary,
-      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
     },
   } satisfies Record<string, TextStyle>;
 

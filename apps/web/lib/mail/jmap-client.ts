@@ -37,6 +37,7 @@ import {
   toJmapTextQuery,
   type MailMessageFlags,
   AUTH_RESULTS_JMAP_PROPERTY,
+  CONTENT_TYPE_JMAP_PROPERTY,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   SIMPLELOGIN_JMAP_PROPERTIES,
   encryptionProtocolHeaders,
@@ -150,6 +151,7 @@ const EMAIL_LIST_GET_PROPERTIES = [
   "subject",
   "preview",
   "hasAttachment",
+  CONTENT_TYPE_JMAP_PROPERTY,
   // Intentionally omit bodyStructure: Stalwart encryption-at-rest makes
   // MIME-tree fetches touch blobs for every list row (1–3s through the proxy).
   // Full bodyStructure is loaded when a message is opened.

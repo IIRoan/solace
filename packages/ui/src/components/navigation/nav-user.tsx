@@ -14,7 +14,7 @@ import { useDropdownShortcuts } from "../../hooks/use-keyboard-shortcuts";
 import { useShortcutLabel } from "../../hooks/use-shortcut-label";
 import { User } from "../calendar/types";
 
-/** The account avatar at the foot of the sidebar rail, opening Settings and Sign out. */
+/** The account avatar beside the app title, opening Settings and Sign out. */
 export function NavUser({
   user,
   onLogout,
@@ -36,19 +36,19 @@ export function NavUser({
         <button
           type="button"
           aria-label={`Account menu, ${user.name || user.email}`}
-          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors hover:bg-muted data-[state=open]:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl outline-none transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
           <BlobatarAvatar
             email={user.email}
             name={user.name}
             src={user.avatar}
-            className="size-7 shrink-0"
+            className="size-9 shrink-0"
             title={user.name}
             animate="hover"
           />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-60" side="right" align="end" sideOffset={8}>
+      <DropdownMenuContent className="w-60" side="bottom" align="end" sideOffset={8}>
         <div className="flex items-center gap-2 px-2 py-1.5">
           <BlobatarAvatar
             email={user.email}

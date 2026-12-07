@@ -33,11 +33,11 @@ function renderFrame(html: string, blockRemoteImages: boolean, confirmExternalLi
 }
 
 describe("HtmlEmailRenderer", () => {
-  it("sandboxes the frame without scripts or same-origin access", () => {
+  it("sandboxes the same-origin frame without scripts, forms or navigation", () => {
     const frame = renderFrame("<p>Hi</p>", true);
     const sandbox = frame.getAttribute("sandbox")?.split(/\s+/) ?? [];
 
-    expect(sandbox).toEqual(["allow-popups", "allow-popups-to-escape-sandbox"]);
+    expect(sandbox).toEqual(["allow-same-origin", "allow-popups", "allow-popups-to-escape-sandbox"]);
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
 

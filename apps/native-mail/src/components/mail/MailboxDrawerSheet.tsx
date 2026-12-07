@@ -120,7 +120,7 @@ function MailboxList({
         ) : mailboxes.length === 0 ? (
           <SheetMessage text="No mailboxes found." />
         ) : (
-          <SheetGroup>
+          <SheetGroup plain>
             {mailboxes.map((mailbox) => {
               const active = mailbox.id === selectedMailboxId;
               return (
@@ -152,7 +152,7 @@ function MailboxList({
       </SheetSection>
 
       <SheetSection title="Manage">
-        <SheetGroup>
+        <SheetGroup plain>
           <SheetItem
             label="Mailboxes"
             icon="settings"

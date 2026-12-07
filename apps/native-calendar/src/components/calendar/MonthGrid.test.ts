@@ -3,6 +3,7 @@ import {
   getMonthDayEvents,
   resolveEventDotColor,
 } from "./month-grid-utils";
+import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { nativeLightTheme, nativeDarkTheme } from "@workspace/design-tokens";
 import type { DecoratedCalendarEvent } from "@workspace/calendar-core";
 
@@ -65,9 +66,9 @@ describe("getMonthDayEvents", () => {
 describe("resolveEventDotColor", () => {
   const theme = nativeLightTheme;
 
-  it("returns the calendar palette bg for a known CalendarColor", () => {
+  it("returns the calendar swatch for a known CalendarColor", () => {
     const result = resolveEventDotColor("blue", theme);
-    expect(result).toBe(theme.colors.calendar.blue.bg);
+    expect(result).toBe(resolveCalendarSwatchColor("blue", theme));
   });
 
   it("returns the raw color string for an unknown color", () => {
@@ -77,12 +78,12 @@ describe("resolveEventDotColor", () => {
 
   it("falls back to the blue swatch when color is undefined, like web", () => {
     const result = resolveEventDotColor(undefined, theme);
-    expect(result).toBe(theme.colors.calendar.blue.bg);
+    expect(result).toBe(resolveCalendarSwatchColor("blue", theme));
   });
 
   it("maps the web sky alias to blue", () => {
     expect(resolveEventDotColor("sky", theme)).toBe(
-      theme.colors.calendar.blue.bg,
+      resolveCalendarSwatchColor("blue", theme),
     );
   });
 
@@ -103,7 +104,7 @@ describe("resolveEventDotColor", () => {
     ] as const;
     for (const color of knownColors) {
       expect(resolveEventDotColor(color, theme)).toBe(
-        theme.colors.calendar[color].bg,
+        resolveCalendarSwatchColor(color, theme),
       );
     }
   });
@@ -111,7 +112,7 @@ describe("resolveEventDotColor", () => {
   it("works with dark theme as well", () => {
     const darkTheme = nativeDarkTheme;
     expect(resolveEventDotColor("emerald", darkTheme)).toBe(
-      darkTheme.colors.calendar.emerald.bg,
+      resolveCalendarSwatchColor("emerald", darkTheme),
     );
   });
 });

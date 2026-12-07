@@ -28,14 +28,10 @@ import { MailFilterSheet } from "../../src/components/mail/MailFilterSheet";
 import { MailAccountSheet } from "../../src/components/MailAccountSheet";
 import { MailListHeader } from "../../src/components/mail/MailListHeader";
 import { MailListBottomChrome } from "../../src/components/mail/MailListBottomChrome";
-import { MailListAnimatedFooter } from "../../src/components/mail/MailListAnimatedFooter";
-import { mailBottomBarTotalHeight } from "../../src/components/mail/mail-bottom-action-bar-layout";
+import { MAIL_BAR_TOAST_OFFSET } from "../../src/components/mail/mail-bottom-action-bar-layout";
 import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
 import { MailSelectionAnimProvider } from "../../src/components/mail/mail-selection-anim";
-import {
-  MAIL_ICON,
-  mailListSeparatorInset,
-} from "@workspace/native-core/components/mail/mail-ui";
+import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
 import { MAILBOX_END_REACHED_THRESHOLD } from "../../src/lib/mail/mail-pagination";
 import { getThreadRowState } from "../../src/lib/mail/thread-row-state";
 import {
@@ -49,9 +45,7 @@ import {
 
 export default function MailScreen() {
   const controller = useMailListController();
-  useToastBottomOffset(
-    controller.selectionActive ? mailBottomBarTotalHeight(0) : 0,
-  );
+  useToastBottomOffset(MAIL_BAR_TOAST_OFFSET);
 
   return (
     <MailSelectionAnimProvider active={controller.selectionActive}>
@@ -64,8 +58,6 @@ export default function MailScreen() {
               mailboxName: controller.mailboxName,
               unreadCount: controller.unreadThreadCount,
               filterActive: controller.listFilterActive,
-              onSearch: controller.openCommandPalette,
-              onCompose: () => controller.openCompose(),
               onOpenMailboxes: () => controller.setDrawerOpen(true),
               onOpenFilter: () => controller.setFilterOpen(true),
               onOpenAccount: () => controller.setAccountOpen(true),
@@ -76,21 +68,26 @@ export default function MailScreen() {
         }
       >
         <MailScreenBody controller={controller} />
-        {controller.showMailChrome ? (
-          <MailListBottomChrome
-            bottomInset={controller.insetsBottom}
-            bulk={{
-              isInTrash: controller.isInTrash,
-              canMarkRead: controller.unreadSelectedIds.length > 0,
-              canMarkUnread: controller.readSelectedIds.length > 0,
-              busy: controller.isActionBusy,
-              onMarkRead: controller.handleBulkMarkRead,
-              onMarkUnread: controller.handleBulkMarkUnread,
-              onTrash: controller.handleBulkTrash,
-              onMore: () => controller.setActiveSheetView("bulkMore"),
-            }}
-          />
-        ) : null}
+        <MailListBottomChrome
+          bottomInset={controller.insetsBottom}
+          selectionActive={controller.selectionActive}
+          onSearch={controller.openCommandPalette}
+          onCompose={() => controller.openCompose()}
+          bulk={
+            controller.showMailChrome
+              ? {
+                  isInTrash: controller.isInTrash,
+                  canMarkRead: controller.unreadSelectedIds.length > 0,
+                  canMarkUnread: controller.readSelectedIds.length > 0,
+                  busy: controller.isActionBusy,
+                  onMarkRead: controller.handleBulkMarkRead,
+                  onMarkUnread: controller.handleBulkMarkUnread,
+                  onTrash: controller.handleBulkTrash,
+                  onMore: () => controller.setActiveSheetView("bulkMore"),
+                }
+              : null
+          }
+        />
         <MailBulkActionSheet controller={controller} />
       </AppScreen>
 
@@ -188,47 +185,51 @@ function MailThreadList({ controller }: { controller: MailListController }) {
     scheduledSendAtById,
     listSettings,
     threadRows,
+    dayHeadings,
     listExtraData,
     resolvedMailboxId,
     pullRefreshing,
     handlePullRefresh,
     onEndReached,
     viewabilityConfigCallbackPairs,
-    showMailChrome,
-    idleListPadding,
-    bulkListPadding,
+    listBottomPadding,
     fetchingNextPage,
   } = controller;
 
   const renderItem = ({ item }: { item: (typeof threadRows)[number] }) => {
     const rowState = getThreadRowState(item, primaryMessageIds, selectedIds);
-
+    const dayHeading = dayHeadings.get(item.id);
     return (
-      <MailThreadListRow
-        row={item}
-        selectableIds={rowState.selectableIds}
-        unreadCount={rowState.unreadCount}
-        hasAttachments={rowState.hasAttachments}
-        selected={rowState.selected}
-        selectionActive={selectionActive}
-        preview={decryptedPreviews[item.latestMessage.id]}
-        showRecipient={showRecipient}
-        labels={labels}
-        identities={identities}
-        timeFormat={timeFormat}
-        timezone={timezone}
-        scheduledSendAt={scheduledSendAtById.get(item.latestMessage.id)}
-        density={listSettings.density}
-        showLabelChips={listSettings.showLabelChipsInList}
-        threadExpandable={listSettings.threadExpandInList}
-        swipeRight={listSettings.swipeRight}
-        swipeLeft={listSettings.swipeLeft}
-        handlers={rowHandlers}
-      />
+      <>
+        {dayHeading ? (
+          <Text style={styles.dayHeading} accessibilityRole="header">
+            {dayHeading}
+          </Text>
+        ) : null}
+        <MailThreadListRow
+          row={item}
+          selectableIds={rowState.selectableIds}
+          unreadCount={rowState.unreadCount}
+          hasAttachments={rowState.hasAttachments}
+          selected={rowState.selected}
+          selectionActive={selectionActive}
+          preview={decryptedPreviews[item.latestMessage.id]}
+          showRecipient={showRecipient}
+          labels={labels}
+          identities={identities}
+          timeFormat={timeFormat}
+          timezone={timezone}
+          scheduledSendAt={scheduledSendAtById.get(item.latestMessage.id)}
+          density={listSettings.density}
+          showLabelChips={listSettings.showLabelChipsInList}
+          threadExpandable={listSettings.threadExpandInList}
+          swipeRight={listSettings.swipeRight}
+          swipeLeft={listSettings.swipeLeft}
+          handlers={rowHandlers}
+        />
+      </>
     );
   };
-
-  const renderSeparator = () => <View style={styles.separator} />;
 
   const listFooter = (
     <>
@@ -237,12 +238,7 @@ function MailThreadList({ controller }: { controller: MailListController }) {
           <ActivityIndicator color={theme.colors.primaryBase} />
         </View>
       ) : null}
-      {showMailChrome ? (
-        <MailListAnimatedFooter
-          idlePadding={idleListPadding}
-          bulkPadding={bulkListPadding}
-        />
-      ) : null}
+      <View style={{ height: listBottomPadding }} />
     </>
   );
 
@@ -260,7 +256,6 @@ function MailThreadList({ controller }: { controller: MailListController }) {
         keyExtractor={(item) => item.id}
         extraData={listExtraData}
         renderItem={renderItem}
-        ItemSeparatorComponent={renderSeparator}
         refreshing={pullRefreshing}
         onRefresh={handlePullRefresh}
         onEndReached={onEndReached}
@@ -464,8 +459,6 @@ function SetupState({
 }
 
 function createStyles(theme: ThemeTokens) {
-  const separatorInset = mailListSeparatorInset(theme);
-
   const view = {
     container: {
       flex: 1,
@@ -477,11 +470,6 @@ function createStyles(theme: ThemeTokens) {
     },
     listFlex: {
       flex: 1,
-    },
-    separator: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: theme.colors.border,
-      marginLeft: separatorInset,
     },
     centered: {
       flex: 1,
@@ -515,6 +503,15 @@ function createStyles(theme: ThemeTokens) {
   } satisfies Record<string, ViewStyle>;
 
   const text = {
+    dayHeading: {
+      paddingHorizontal: theme.spacing["5"],
+      paddingTop: 13,
+      paddingBottom: 5,
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
+      color: theme.colors.mutedForeground,
+    },
     mutedText: {
       textAlign: "center" as const,
       fontSize: theme.typography.fontSize.sm.size,

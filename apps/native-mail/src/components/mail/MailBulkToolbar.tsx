@@ -1,12 +1,21 @@
-import React from "react";
 import {
-  MailBottomAction,
-  MailBottomActionBar,
-  MailBottomActionDivider,
-} from "./MailBottomActionBar";
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import { Feather } from "@expo/vector-icons";
+import type { ThemeTokens } from "@workspace/design-tokens";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import {
+  MAIL_ICON,
+  mailSpacing,
+  mailTypography,
+} from "@workspace/native-core/components/mail/mail-ui";
 
-interface MailBulkToolbarProps {
-  bottomInset: number;
+export interface MailBulkToolbarProps {
   isInTrash: boolean;
   canMarkRead: boolean;
   canMarkUnread: boolean;
@@ -17,8 +26,8 @@ interface MailBulkToolbarProps {
   onMore: () => void;
 }
 
+/** Bulk actions that fill the raised list bar while messages are selected. */
 export function MailBulkToolbar({
-  bottomInset,
   isInTrash,
   canMarkRead,
   canMarkUnread,
@@ -28,36 +37,99 @@ export function MailBulkToolbar({
   onTrash,
   onMore,
 }: MailBulkToolbarProps) {
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+
   return (
-    <MailBottomActionBar bottomInset={bottomInset}>
-      <MailBottomAction
+    <View style={styles.row}>
+      <BulkAction
         icon="check-circle"
         label="Read"
         disabled={busy || !canMarkRead}
         onPress={onMarkRead}
       />
-      <MailBottomActionDivider />
-      <MailBottomAction
+      <BulkAction
         icon="mail"
         label="Unread"
         disabled={busy || !canMarkUnread}
         onPress={onMarkUnread}
       />
-      <MailBottomActionDivider />
-      <MailBottomAction
+      <BulkAction
         icon="trash-2"
         label={isInTrash ? "Delete" : "Trash"}
         destructive
         disabled={busy}
         onPress={onTrash}
       />
-      <MailBottomActionDivider />
-      <MailBottomAction
+      <BulkAction
         icon="more-horizontal"
         label="More"
         disabled={busy}
         onPress={onMore}
       />
-    </MailBottomActionBar>
+    </View>
   );
+}
+
+function BulkAction({
+  icon,
+  label,
+  onPress,
+  destructive = false,
+  disabled,
+}: {
+  icon: keyof typeof Feather.glyphMap;
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+  disabled: boolean;
+}) {
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+  const color = destructive
+    ? theme.colors.destructive
+    : theme.colors.foreground;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [
+        styles.action,
+        pressed && styles.pressed,
+        disabled && styles.disabled,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+    >
+      <Feather name={icon} size={MAIL_ICON.toolbar} color={color} />
+      <Text style={[styles.label, { color }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function createStyles(theme: ThemeTokens) {
+  return StyleSheet.create({
+    row: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "stretch",
+    } as ViewStyle,
+    action: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: mailSpacing(theme).tight,
+    } as ViewStyle,
+    pressed: {
+      opacity: 0.65,
+    } as ViewStyle,
+    disabled: {
+      opacity: 0.45,
+    } as ViewStyle,
+    label: mailTypography(theme).caption as TextStyle,
+  });
 }

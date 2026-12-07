@@ -1,9 +1,14 @@
-import { containsArmoredPgpMessage, stripHtmlTags } from "@workspace/calendar-core";
+import {
+  buildMailBodyExcerpt,
+  containsArmoredPgpMessage,
+  looksLikeMimeMessage,
+  splitHtmlQuote,
+  splitPlaintextQuote,
+} from "@workspace/calendar-core";
 import {
   classifyMessageEncryption,
   extractMessageBodies,
 } from "@/lib/mail/message-security";
-import { splitPlaintextQuote, splitHtmlQuote } from "@/lib/mail/quoted-text";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 export const ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER = "Encrypted message";
@@ -19,7 +24,7 @@ function collapseWhitespace(value: string): string {
 
 function stripHtmlToText(html: string): string {
   const { html: cleanedHtml } = splitHtmlQuote(html);
-  return stripHtmlTags(cleanedHtml);
+  return buildMailBodyExcerpt({ html: cleanedHtml });
 }
 
 function finalizePreview(raw: string): string {
@@ -52,7 +57,8 @@ export function buildMailPreviewSnippet(
   message: JmapEmailMessage,
   decrypted?: DecryptedMailPreviewContent | null,
 ): string {
-  if (decrypted?.text?.trim()) {
+  // An HTML-only message has its raw MIME source as text.
+  if (decrypted?.text?.trim() && !(decrypted.html?.trim() && looksLikeMimeMessage(decrypted.text))) {
     return finalizePreview(decrypted.text);
   }
   if (decrypted?.html?.trim()) {

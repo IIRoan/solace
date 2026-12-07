@@ -26,9 +26,11 @@ appId: ${APP_ID}
     selected: true
 - runFlow: ../common/back-to-settings.yaml
 - runFlow: ../common/close-sheet.yaml
-- tapOn: Search messages
-- assertVisible: Search mail
 - tapOn: Search mail
+- assertVisible:
+    id: mail-search-input
+- tapOn:
+    id: mail-search-input
 - runFlow:
     file: ../common/type.yaml
     env:

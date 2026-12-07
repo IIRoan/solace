@@ -98,6 +98,7 @@ import { ComposeTemplatesPopover } from "./compose-templates-popover";
 import { ComposeSignaturePopover } from "./compose-signature-popover";
 import { ComposeFromPicker } from "./compose-from-picker";
 import { COMPOSE_TOOL_CLASS } from "./compose-menu";
+import { formatFileSize } from "./mail-helpers";
 import { useComposeWindowSize, type ComposeResizeEdge } from "./use-compose-window-size";
 
 export interface ComposeDialogProps {
@@ -119,12 +120,6 @@ export interface ComposeDialogProps {
 }
 
 const NO_SIMPLELOGIN_NOTICE: SimpleLoginComposeNotice = { via: null, requiredFrom: null };
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function DraftSaveIndicator({
   status,

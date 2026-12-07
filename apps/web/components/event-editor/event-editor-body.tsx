@@ -17,7 +17,6 @@ import { isReservedSystemEmail, normalizeParticipantEmail } from "@workspace/cal
 
 import {
   getEnabledEmailReminderMinutes,
-  getEventDateDisplay,
   getRecurringRuleSummary,
 } from "@/lib/event-editor-view-model";
 import { EventEditorDateTimeFields } from "./event-editor-datetime-fields";
@@ -29,6 +28,7 @@ import { chipClass } from "./event-editor-styles";
 import type { EventEditorBodyProps } from "./types";
 
 export function EventEditorBody({
+  answer = null,
   calendars,
   categories,
   desktop,
@@ -39,9 +39,6 @@ export function EventEditorBody({
 }: EventEditorBodyProps) {
   const [participantDraft, setParticipantDraft] = useState("");
   const [participantError, setParticipantError] = useState<string | null>(null);
-  const selectedCalendar = calendars.find(
-    (calendar) => calendar.id === eventForm.eventCalendarId,
-  );
   const selectableCalendars = calendars.filter(
     (calendar) =>
       !calendar.isSyncOnly && !isMailInvitationStagingCalendar(calendar),
@@ -49,19 +46,17 @@ export function EventEditorBody({
   const reminderMinutes = getEnabledEmailReminderMinutes(
     eventForm.eventNotifications ?? [],
   );
-  const eventDateDisplay = getEventDateDisplay(
-    eventForm.eventStartDate,
-    eventForm.eventEndDate,
-    {
-      allDay: eventForm.eventAllDay,
-    },
-  );
   const recurrenceSummary = eventForm.recurrenceRule
     ? getRecurringRuleSummary(eventForm.recurrenceRule)
     : "";
-  const bodyClass = desktop
-    ? "px-4 pt-1 pb-3 flex-1 overflow-y-auto min-h-0 [scrollbar-width:thin]"
-    : "px-4 py-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar";
+  const bodyClass = cn(
+    "min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]",
+    isViewMode
+      ? "px-[26px] pt-3 pb-6 max-md:px-[22px] max-md:pt-2 max-md:pb-[calc(24px+env(safe-area-inset-bottom))]"
+      : desktop
+        ? "px-4 pt-1 pb-3"
+        : "px-4 py-4",
+  );
   const participantProfileByEmail = new Map(
     (eventForm.selectedEvent?.participants ?? []).map((participant) => [
       participant.email,
@@ -164,13 +159,13 @@ export function EventEditorBody({
     <div className={bodyClass}>
       {isViewMode ? (
         <EventEditorReadView
+          answer={answer}
           categories={categories}
-          eventDateDisplay={eventDateDisplay}
           eventForm={eventForm}
           participantItems={participantItems}
           recurrenceSummary={recurrenceSummary}
           reminderMinutes={reminderMinutes}
-          selectedCalendar={selectedCalendar}
+          settings={localSettings}
         />
       ) : (
         <div className="space-y-2.5">
@@ -219,7 +214,7 @@ export function EventEditorBody({
                     <div className="flex items-center gap-2">
                       <span
                         aria-hidden
-                        className="size-2.5 rounded-full"
+                        className="size-[11px] rounded-[4px]"
                         style={{
                           backgroundColor: getColorSwatchValue(calendar.color),
                         }}
@@ -251,7 +246,7 @@ export function EventEditorBody({
                         <div className="flex items-center gap-2">
                           <span
                             aria-hidden
-                            className="size-2.5 rounded-full"
+                            className="size-[11px] rounded-[4px]"
                             style={{
                               backgroundColor: getColorSwatchValue(category.color),
                             }}

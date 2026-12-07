@@ -17,7 +17,7 @@ export function MessageReaderToolbar({
   const { isMobile } = controller;
 
   return isMobile ? (
-    <MessageReaderMobileToolbar controller={controller} view={view} />
+    <MessageReaderMobileToolbar controller={controller} />
   ) : (
     <MessageReaderDesktopToolbar controller={controller} view={view} />
   );

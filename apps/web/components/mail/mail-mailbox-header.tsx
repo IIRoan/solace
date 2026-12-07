@@ -1,17 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, type KeyboardEvent, type Ref } from "react";
-import { RotateCcw, Search, X } from "lucide-react";
+import { useLayoutEffect, useRef, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from "react";
+import { ChevronDown, ListFilter, RotateCcw, Search, X } from "lucide-react";
+import { SimpleTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@workspace/ui/components/ui/tooltip";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import {
-  Icon,
-  Icons,
-  IconText,
-  Typography,
-  TypographyWeight,
-  WarmTooltipGroup,
-} from "@workspace/ui/solace";
+import { Dropdown, DropdownDivider, DropdownItem, DropdownSection, Icon } from "@workspace/ui/solace";
 import { AdvancedSearchPanel, AdvancedSearchToggle } from "./advanced-search-panel";
 import { filtersToChips } from "@/lib/mail/mail-search-filter";
 import type { MailSearchFilters } from "@/lib/mail/mail-search-filter";
@@ -20,19 +14,14 @@ import {
   type MailListViewFilter,
 } from "./mail-app-list-chrome-state";
 
-export function MailMailboxHeader({
-  title,
-  unreadCount,
-  filter,
-  searchInputRef,
-  search,
-  advanced,
-  refresh,
-  emptyFolder,
-  onMarkAllRead,
-}: {
+const ICON_BUTTON_CLASS =
+  "flex size-[38px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-[var(--icon-secondary)] transition-colors hover:bg-hover hover:text-foreground data-[state=open]:bg-hover max-md:size-11";
+
+export interface MailMailboxHeaderProps {
   title: string;
   unreadCount: number;
+  /** Wraps the title button in the mailbox menu. */
+  renderMailboxMenu: (trigger: ReactElement) => ReactNode;
   filter: {
     value: MailListViewFilter;
     onChange: (value: MailListViewFilter) => void;
@@ -56,53 +45,67 @@ export function MailMailboxHeader({
   refresh: { spinning: boolean; disabled: boolean; onClick: () => void };
   emptyFolder?: { label: string; onClick: () => void };
   onMarkAllRead?: () => void;
-}) {
-  const { open: searchOpen } = search;
+}
+
+export function MailMailboxHeader({
+  title,
+  unreadCount,
+  renderMailboxMenu,
+  filter,
+  searchInputRef,
+  search,
+  advanced,
+  refresh,
+  emptyFolder,
+  onMarkAllRead,
+}: MailMailboxHeaderProps) {
   return (
-    <header className="flex shrink-0 flex-col border-b border-[var(--border-tertiary)] bg-[var(--bg-l2-solid)]">
-      {searchOpen ? (
-        <MailboxSearchRow
-          title={title}
-          search={search}
-          searchInputRef={searchInputRef}
-          advanced={advanced}
-        />
-      ) : (
-        <MailboxTitleRow
-          title={title}
-          onOpenSearch={() => search.onOpenChange(true)}
+    <div className="flex shrink-0 flex-col">
+      <div className="flex h-11 items-center pr-1 pl-3.5 max-md:h-12">
+        {search.open ? (
+          <MailboxSearchField title={title} search={search} searchInputRef={searchInputRef} advanced={advanced} />
+        ) : (
+          <MailboxTitle title={title} unreadCount={unreadCount} renderMailboxMenu={renderMailboxMenu} />
+        )}
+        {search.open ? null : (
+          <SimpleTooltip content="Search">
+            <button
+              type="button"
+              data-test="mailbox-search"
+              aria-label="Search"
+              onClick={() => search.onOpenChange(true)}
+              className={ICON_BUTTON_CLASS}
+            >
+              <Search aria-hidden className="size-[18px]" />
+            </button>
+          </SimpleTooltip>
+        )}
+        <MailboxFilterMenu
+          filter={filter}
+          unreadCount={unreadCount}
           refresh={refresh}
           emptyFolder={emptyFolder}
           onMarkAllRead={onMarkAllRead}
         />
-      )}
-      <MailboxFilterTabs filter={filter} unreadCount={unreadCount} />
-      {searchOpen ? (
+      </div>
+      {search.open ? (
         <AdvancedSearchPanel
-          className="px-3 pb-2.5"
+          className="px-3.5 pt-1 pb-2.5"
           filters={advanced.filters}
           onFiltersChange={advanced.onFiltersChange}
           expanded={advanced.expanded}
           onExpandedChange={advanced.onExpandedChange}
         />
       ) : null}
-    </header>
+    </div>
   );
 }
 
-function MailboxTitleRow({
+function MailboxTitle({
   title,
-  onOpenSearch,
-  refresh,
-  emptyFolder,
-  onMarkAllRead,
-}: {
-  title: string;
-  onOpenSearch: () => void;
-  refresh: { spinning: boolean; disabled: boolean; onClick: () => void };
-  emptyFolder?: { label: string; onClick: () => void };
-  onMarkAllRead?: () => void;
-}) {
+  unreadCount,
+  renderMailboxMenu,
+}: Pick<MailMailboxHeaderProps, "title" | "unreadCount" | "renderMailboxMenu">) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   // The folder or label name crossfades when it changes or comes back from search; the buttons beside it stay put.
   useLayoutEffect(() => {
@@ -112,145 +115,147 @@ function MailboxTitleRow({
     return () => enter?.cancel();
   }, [title]);
   return (
-    <div className="flex h-[52px] items-center gap-2 pr-3 pl-4">
-      <h1 ref={titleRef} className="flex min-w-0 flex-1 tracking-normal" title={title}>
-        <Typography weight={TypographyWeight.MEDIUM}>{title}</Typography>
-      </h1>
-      <WarmTooltipGroup lean={8}>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <IconText
-            color="secondary"
-            dataTest="mailbox-search"
-            onClick={onOpenSearch}
-            startIcon={Icon.Search}
-            tooltip="Search"
-          />
-          <IconText
-            onClick={refresh.disabled ? undefined : refresh.onClick}
-            startIcon={
-              <Icons
-                className={refresh.spinning ? "animate-spin" : undefined}
-                color="secondary"
-                icon={Icon.Reload}
-              />
-            }
-            tooltip="Refresh"
-          />
-          {onMarkAllRead ? (
-            <IconText
-              color="secondary"
-              dataTest="mailbox-mark-all-read"
-              onClick={onMarkAllRead}
-              startIcon={Icon.EnvelopeRead}
-              tooltip="Mark all as read"
-            />
+    <h1 ref={titleRef} className="flex min-w-0 flex-1">
+      {renderMailboxMenu(
+        <button
+          type="button"
+          data-test="mailbox-menu"
+          className="-ml-2.5 flex h-[38px] min-w-0 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-[15.5px] font-[550] text-foreground transition-colors hover:bg-hover data-[state=open]:bg-hover max-md:h-11"
+        >
+          <span className="truncate">{title}</span>
+          {unreadCount > 0 ? (
+            <span className="font-[650] text-accent tabular-nums">
+              {unreadCount.toLocaleString()}
+              <span className="sr-only"> unread</span>
+            </span>
           ) : null}
-          {emptyFolder ? (
-            <IconText
-              color="destructive"
-              onClick={emptyFolder.onClick}
-              startIcon={Icon.Trash}
-              tooltip={emptyFolder.label}
-            />
-          ) : null}
-        </div>
-      </WarmTooltipGroup>
-    </div>
+          <span className="sr-only">, change mailbox</span>
+          <ChevronDown aria-hidden className="size-[17px] shrink-0 text-muted-foreground" />
+        </button>,
+      )}
+    </h1>
   );
 }
 
-/** Search takes the title row's place: one field holding the query, its progress and the filters, beside a close button. */
-function MailboxSearchRow({
+/** Search takes the title's place: one field holding the query, its progress, the filters and its close button. */
+function MailboxSearchField({
   title,
   search,
   searchInputRef,
   advanced,
-}: {
-  title: string;
-  search: Parameters<typeof MailMailboxHeader>[0]["search"];
-  searchInputRef: Ref<HTMLInputElement | null>;
-  advanced: Parameters<typeof MailMailboxHeader>[0]["advanced"];
-}) {
-  const rowRef = useRef<HTMLDivElement>(null);
+}: Pick<MailMailboxHeaderProps, "title" | "search" | "searchInputRef" | "advanced">) {
+  const fieldRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const row = rowRef.current;
-    if (!row) return;
-    const enter = slideFadeIn(row, null, { duration: 160, easing: MOTION_EASING.soft });
+    const field = fieldRef.current;
+    if (!field) return;
+    const enter = slideFadeIn(field, null, { duration: 160, easing: MOTION_EASING.soft });
     return () => enter?.cancel();
   }, []);
   return (
-    <div ref={rowRef} className="flex h-[52px] items-center gap-1.5 pr-2 pl-3">
-      <div
-        data-field
-        className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--bg-overlay-tertiary)] pr-1 pl-2.5"
-      >
-        <Search aria-hidden size={14} strokeWidth={2} className="shrink-0 text-[var(--icon-tertiary)]" />
-        <input
-          ref={searchInputRef}
-          type="search"
-          value={search.value}
-          onChange={(event) => search.onChange(event.target.value)}
-          onKeyDown={search.onKeyDown}
-          aria-label="Search messages"
-          placeholder={`Search ${title}`}
-          className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-[var(--text-primary)] shadow-none placeholder:text-[var(--text-tertiary)] [&::-webkit-search-cancel-button]:appearance-none"
-        />
-        {search.busy ? (
-          <RotateCcw aria-hidden size={12} strokeWidth={2} className="shrink-0 animate-spin text-[var(--icon-tertiary)]" />
-        ) : null}
-        <AdvancedSearchToggle
-          expanded={advanced.expanded}
-          onExpandedChange={advanced.onExpandedChange}
-          activeCount={filtersToChips(advanced.filters).length}
-        />
-      </div>
+    <div
+      ref={fieldRef}
+      data-field
+      className="mr-1 flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-muted pr-1 pl-3 max-md:h-11"
+    >
+      <Search aria-hidden size={16} strokeWidth={2} className="shrink-0 text-[var(--icon-tertiary)]" />
+      <input
+        ref={searchInputRef}
+        type="search"
+        value={search.value}
+        onChange={(event) => search.onChange(event.target.value)}
+        onKeyDown={search.onKeyDown}
+        aria-label="Search messages"
+        placeholder={`Search ${title}`}
+        className="h-full min-w-0 flex-1 border-0 bg-transparent text-[14.5px] text-foreground shadow-none placeholder:text-muted-foreground max-md:text-base [&::-webkit-search-cancel-button]:appearance-none"
+      />
+      {search.busy ? (
+        <RotateCcw aria-hidden size={13} strokeWidth={2} className="shrink-0 animate-spin text-[var(--icon-tertiary)]" />
+      ) : null}
+      <AdvancedSearchToggle
+        expanded={advanced.expanded}
+        onExpandedChange={advanced.onExpandedChange}
+        activeCount={filtersToChips(advanced.filters).length}
+      />
       <button
         type="button"
         onClick={() => {
           search.onClear();
           search.onOpenChange(false);
         }}
-        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--icon-secondary)] transition-colors hover:bg-[var(--bg-overlay-tertiary)] hover:text-[var(--icon-primary)]"
+        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--icon-secondary)] transition-colors hover:bg-[var(--bg-overlay-tertiary)] hover:text-foreground max-md:size-11"
         aria-label="Close search"
       >
-        <X aria-hidden size={15} strokeWidth={2.25} />
+        <X aria-hidden size={16} strokeWidth={2} />
       </button>
     </div>
   );
 }
 
-/** The view filters stay in reach while searching, since they narrow the results too. */
-function MailboxFilterTabs({
+function FilterTrigger({ label, busy, ...props }: { label: string | null; busy: boolean } & ComponentProps<"button">) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-test="mailbox-filter"
+          aria-label={label ? `Filter and actions, showing ${label}` : "Filter and actions"}
+          {...props}
+          className={cn(
+            ICON_BUTTON_CLASS,
+            label && "w-auto gap-2 px-2.5 text-[14.5px] font-medium text-accent hover:text-accent max-md:w-auto",
+          )}
+        >
+          {busy ? (
+            <RotateCcw aria-hidden className="size-[17px] animate-spin" />
+          ) : (
+            <ListFilter aria-hidden className="size-[18px]" />
+          )}
+          {label}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>Filter and actions</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Which messages show, and the actions on the whole mailbox; reachable while searching, since the filters narrow results too. */
+function MailboxFilterMenu({
   filter,
   unreadCount,
-}: {
-  filter: Parameters<typeof MailMailboxHeader>[0]["filter"];
-  unreadCount: number;
-}) {
+  refresh,
+  emptyFolder,
+  onMarkAllRead,
+}: Pick<MailMailboxHeaderProps, "filter" | "unreadCount" | "refresh" | "emptyFolder" | "onMarkAllRead">) {
+  const active = MAIL_LIST_VIEW_FILTERS.find((option) => option.value === filter.value);
   return (
-    <div role="group" aria-label="Show" className="flex items-center gap-1 px-3 pb-2.5">
-      {MAIL_LIST_VIEW_FILTERS.map((option) => {
-        const active = option.value === filter.value;
-        return (
-          <button
+    <Dropdown
+      width={224}
+      trigger={<FilterTrigger label={filter.value === "all" ? null : (active?.label ?? null)} busy={refresh.spinning} />}
+    >
+      <DropdownSection label="Show">
+        {MAIL_LIST_VIEW_FILTERS.map((option) => (
+          <DropdownItem
             key={option.value}
-            type="button"
-            aria-pressed={active}
-            onClick={() => filter.onChange(option.value)}
-            className={cn(
-              "inline-flex h-[26px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-              active
-                ? "bg-[var(--bg-overlay-secondary)] font-medium text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-overlay-tertiary)] hover:text-[var(--text-primary)]",
-            )}
-          >
-            {option.label}
-            {option.value === "unread" && unreadCount > 0 ? (
-              <span className="tabular-nums text-[var(--text-tertiary)]">{unreadCount.toLocaleString()}</span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
+            radio
+            active={option.value === filter.value}
+            label={option.label}
+            endElement={
+              option.value === "unread" && unreadCount > 0 ? (
+                <span className="text-[var(--text-tertiary)] tabular-nums">{unreadCount.toLocaleString()}</span>
+              ) : null
+            }
+            onSelect={() => filter.onChange(option.value)}
+          />
+        ))}
+      </DropdownSection>
+      <DropdownDivider />
+      <DropdownItem icon={Icon.Reload} label="Refresh" disabled={refresh.disabled} onSelect={refresh.onClick} />
+      {onMarkAllRead ? (
+        <DropdownItem icon={Icon.EnvelopeRead} label="Mark all as read" onSelect={onMarkAllRead} />
+      ) : null}
+      {emptyFolder ? (
+        <DropdownItem icon={Icon.Trash} destructive label={emptyFolder.label} onSelect={emptyFolder.onClick} />
+      ) : null}
+    </Dropdown>
   );
 }

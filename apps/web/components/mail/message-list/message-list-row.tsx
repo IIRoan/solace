@@ -1,20 +1,13 @@
 "use client";
 
-import { ChevronDown, RotateCcw, Star } from "lucide-react";
+import { ChevronDown, Paperclip, RotateCcw, Star } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
-import {
-  ContextDropdown,
-  Icon,
-  Icons,
-  Size,
-  Typography,
-  TypographyWeight,
-} from "@workspace/ui/solace";
+import { ContextDropdown, Icon, Icons, Size } from "@workspace/ui/solace";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { formatAddress, formatMessageDate } from "../mail-helpers";
 import { SenderAvatar } from "../mail-avatar";
 import { getAllMessageLabels } from "@/lib/mail/mail-labels";
-import { MAIL_LIST_LABEL_TINT, resolveLabelDisplayColor, type TimeFormat } from "@workspace/calendar-core";
+import { messageHasVisibleAttachments, resolveLabelDisplayColor, type TimeFormat } from "@workspace/calendar-core";
 import {
   formatThreadSenders,
   getListPreviewSnippet,
@@ -27,92 +20,19 @@ import type {
   MessageListRowPresentation,
 } from "./message-list-types";
 import { MessageListRowContextMenu } from "./message-list-row-context-menu";
-import { MessageListRowHoverActions } from "./message-list-row-hover-actions";
-import { MessageListRowOverflowMenu } from "./message-list-row-overflow-menu";
 
-function MessageLabelChips({
-  messageLabels,
-  max = 2,
-  className,
-}: {
-  messageLabels: { id: string; name: string; color: string }[];
-  max?: number;
-  className: string;
-}) {
-  if (messageLabels.length === 0) return null;
-  const visible = messageLabels.slice(0, max);
-  const overflow = messageLabels.length - visible.length;
+const MAX_LABEL_DOTS = 3;
+const AVATAR_SIZE_CLASS = "size-[38px] shrink-0 max-md:size-11";
 
-  return (
-    <div className={cn("flex items-center gap-1", className)}>
-      {visible.map((label) => {
-        const displayColor = resolveLabelDisplayColor(label.color);
-        return (
-          <span
-            key={label.id}
-            title={label.name}
-            className="min-w-0 max-w-[5.5rem] truncate rounded-[5px] px-[7px] text-xs leading-[18px] font-medium"
-            style={{
-              backgroundColor: `color-mix(in srgb, ${displayColor} ${MAIL_LIST_LABEL_TINT.background * 100}%, transparent)`,
-              color: `color-mix(in srgb, ${displayColor} ${MAIL_LIST_LABEL_TINT.text * 100}%, var(--text-primary))`,
-            }}
-          >
-            {label.name}
-          </span>
-        );
-      })}
-      {overflow > 0 ? (
-        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-          +{overflow}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function rowShellClassName({
-  isChecked,
-  isSelected,
-  isRead,
-}: {
-  isChecked: boolean;
-  isSelected: boolean;
-  isRead: boolean;
-}) {
-  const tone = isChecked || isSelected
-    ? "bg-[var(--bg-cell-active)]"
-    : isRead
-      ? "hover:bg-[var(--bg-cell-hover)]"
-      : "bg-[var(--bg-cell-unread)] hover:border-b-[var(--border-primary)]";
-  return cn(
-    "group/row relative w-full overflow-hidden text-left cursor-pointer border-b border-[var(--border-tertiary)] box-border transition-colors duration-150 pl-3.5 pr-4 py-2.5",
-    tone,
-  );
-}
-
-function MessageListRowSubject({
-  isRead,
-  subject,
-  previewSnippet,
-}: {
-  isRead: boolean;
-  subject: string;
-  previewSnippet: string;
-}) {
-  const weight = isRead ? TypographyWeight.REGULAR : TypographyWeight.MEDIUM;
-  return (
-    <div className="flex min-w-0 flex-1 items-center overflow-hidden">
-      <Typography color={isRead ? "secondary" : "primary"} minWidth="auto" weight={weight}>
-        {subject || "(No subject)"}
-      </Typography>
-      {previewSnippet ? (
-        <Typography color={isRead ? "tertiary" : "secondary"}>
-          <span>&nbsp;–&nbsp;</span>
-          {previewSnippet}
-        </Typography>
-      ) : null}
-    </div>
-  );
+function MessageLabelDots({ labels }: { labels: { id: string; name: string; color: string }[] }) {
+  return labels.slice(0, MAX_LABEL_DOTS).map((label) => (
+    <span
+      key={label.id}
+      title={label.name}
+      className="size-2 shrink-0 rounded-full"
+      style={{ backgroundColor: resolveLabelDisplayColor(label.color) }}
+    />
+  ));
 }
 
 export type MessageListRowProps = {
@@ -136,13 +56,13 @@ export function MessageListDayHeader({
   onToggleDay: (event: React.MouseEvent) => void;
 }) {
   return (
-    <div className="flex h-[30px] items-center justify-between px-4 text-xs font-medium text-[var(--text-tertiary)]">
+    <div className="flex h-11 items-end justify-between px-3.5 pb-1.5 text-[13.5px] font-medium text-muted-foreground max-md:px-5 max-md:text-sm">
       <h2>{label}</h2>
       {selectionActive ? (
         <button
           type="button"
           onClick={onToggleDay}
-          className="-mx-1.5 cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--bg-overlay-tertiary)] hover:text-[var(--text-primary)]"
+          className="-mx-1.5 min-h-6 cursor-pointer rounded-md px-1.5 hover:bg-hover hover:text-foreground"
         >
           {allSelected ? "Clear" : "Select all"}
           <span className="sr-only"> from {label}</span>
@@ -181,10 +101,9 @@ function buildMessageListRowView({
     row.messages.filter((entry) => primaryIds.has(entry.id) && !entry.keywords?.["$seen"])
       .length === 0;
   const threaded = display.threadExpandEnabled && row.messages.length > 1;
-  const hasAttachments = row.messages.some(
-    (entry) => entry.hasAttachment === true || (entry.attachments?.length ?? 0) > 0,
-  );
-  const previewSnippet = getListPreviewSnippet(message);
+  const hasAttachments = row.messages.some((entry) => messageHasVisibleAttachments(entry));
+  const messageLabels = display.showLabelChips ? getAllMessageLabels(message, labels) : [];
+  const isFlagged = row.messages.some((entry) => entry.keywords?.["$flagged"] === true);
   const senderLabel =
     row.messages.length > 1
       ? formatThreadSenders(row.messages)
@@ -207,22 +126,21 @@ function buildMessageListRowView({
     isChecked: selectedCount === row.messageIds.length,
     isSelected: row.messageIds.includes(selectedMessageId ?? ""),
     isRead,
-    isFlagged: row.messages.some((entry) => entry.keywords?.["$flagged"] === true),
+    isFlagged,
     hasAttachments,
-    messageLabels: display.showLabelChips ? getAllMessageLabels(message, labels) : [],
-    previewSnippet,
+    messageLabels,
     senderLabel,
     rowLabel: [
       senderLabel,
       message.subject || "(No subject)",
       dateLabel,
       hasAttachments ? "Has attachment" : null,
+      isFlagged ? "Starred" : null,
+      ...messageLabels.map((label) => label.name),
       isRead ? null : "Unread",
     ]
       .filter(Boolean)
       .join(", "),
-    senderTone: (isRead ? "secondary" : "primary") as "secondary" | "primary",
-    senderWeight: isRead ? TypographyWeight.REGULAR : TypographyWeight.BOLD,
     thread: threaded
       ? {
           id: row.id,
@@ -243,15 +161,15 @@ type MessageListRowView = ReturnType<typeof buildMessageListRowView>;
 /** Two overlapping avatars for a conversation with more than one sender, else the one sender. */
 function MessageListRowAvatars({ senders }: { senders: MessageListRowView["avatarSenders"] }) {
   const [latest, other] = senders;
-  if (!latest) return <span aria-hidden className="size-8 shrink-0" />;
-  if (!other) return <SenderAvatar email={latest.email} name={latest.name} className="size-8 shrink-0" />;
+  if (!latest) return <span aria-hidden className={AVATAR_SIZE_CLASS} />;
+  if (!other) return <SenderAvatar email={latest.email} name={latest.name} className={AVATAR_SIZE_CLASS} />;
   return (
-    <span aria-hidden className="relative flex size-8 shrink-0">
-      <SenderAvatar email={latest.email} name={latest.name} className="absolute top-0 left-0 size-[23px]" />
+    <span aria-hidden className={cn("relative flex", AVATAR_SIZE_CLASS)}>
+      <SenderAvatar email={latest.email} name={latest.name} className="absolute top-0 left-0 size-[70%]" />
       <SenderAvatar
         email={other.email}
         name={other.name}
-        className="absolute right-0 bottom-0 size-[23px] rounded-full ring-2 ring-[var(--bg-l2-solid)]"
+        className="absolute right-0 bottom-0 size-[70%] rounded-full ring-2 ring-background group-data-[marked]/row:ring-muted"
       />
     </span>
   );
@@ -273,50 +191,24 @@ function MessageListRowThreadCount({
         event.stopPropagation();
         onToggleThreadExpand(thread.id);
       }}
-      className="relative z-2 -my-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 text-xs tabular-nums text-[var(--text-tertiary)] hover:bg-[var(--bg-overlay-tertiary)] hover:text-[var(--text-primary)]"
-      aria-label="Show thread messages"
+      className="relative z-2 -my-1 -ml-1 max-md:-my-3 max-md:-ml-3 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-md px-1 text-[13px] text-muted-foreground tabular-nums hover:bg-[var(--bg-overlay-tertiary)] hover:text-foreground"
+      aria-label={`Show ${count} thread messages`}
       aria-expanded={thread.expanded}
     >
       {count}
       {thread.loading ? (
         <RotateCcw aria-hidden className="size-3 animate-spin" strokeWidth={2} />
       ) : (
-        <ChevronDown aria-hidden className={cn("size-3", thread.expanded && "rotate-180")} strokeWidth={2.25} />
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "size-3 group-hover/row:block",
+            thread.expanded ? "block rotate-180" : "hidden pointer-coarse:block",
+          )}
+          strokeWidth={2.25}
+        />
       )}
     </button>
-  );
-}
-
-/** Only a list wide enough to keep the sender readable swaps the date for read, trash, star and the actions menu on hover or keyboard focus. */
-function MessageListRowInlineActions({ view }: { view: MessageListRowView }) {
-  const { message, row } = view;
-  return (
-    <div className="relative z-2 -my-1 ml-auto hidden shrink-0 items-center gap-0.5 @min-[480px]/list:group-hover/row:flex @min-[480px]/list:group-has-[:focus-visible]/row:flex @min-[480px]/list:group-has-[[data-state=open]]/row:flex">
-      <MessageListRowHoverActions
-        isRead={view.isRead}
-        isFlagged={view.isFlagged}
-        isBulk={row.messageIds.length > 1}
-        messageId={message.id}
-        messageIds={row.messageIds}
-        onMarkAsUnread={view.mailboxActions.onMarkAsUnread}
-        onMarkAsRead={view.mailboxActions.onMarkAsRead}
-        onBulkMarkAsUnread={view.mailboxActions.onBulkMarkAsUnread}
-        onBulkMarkAsRead={view.mailboxActions.onBulkMarkAsRead}
-        onDelete={view.mailboxActions.onDelete}
-        onBulkDelete={view.mailboxActions.onBulkDelete}
-        onToggleFlagged={view.mailboxActions.onToggleFlagged}
-      />
-      <MessageListRowOverflowMenu
-        message={message}
-        messageIds={row.messageIds}
-        isRead={view.isRead}
-        isFlagged={view.isFlagged}
-        labels={view.labels}
-        moveTargets={view.moveTargets}
-        spamActions={view.spamActions}
-        mailboxActions={view.mailboxActions}
-      />
-    </div>
   );
 }
 
@@ -327,7 +219,7 @@ function MessageListRowSelect({ view }: { view: MessageListRowView }) {
     <Icons
       color={view.isChecked ? "primary" : "secondary"}
       icon={view.isChecked ? Icon.CheckboxFilled : Icon.CheckboxEmpty}
-      size={Size.SMALL}
+      size={Size.MEDIUM}
     />
   );
   return (
@@ -336,7 +228,10 @@ function MessageListRowSelect({ view }: { view: MessageListRowView }) {
       aria-label="Select message"
       aria-pressed={view.isChecked}
       onClick={(event) => view.onToggleSelect(event, row.messageIds)}
-      className="group/select relative z-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full"
+      className={cn(
+        "group/select relative z-2 flex cursor-pointer items-center justify-center rounded-full",
+        AVATAR_SIZE_CLASS,
+      )}
     >
       {view.isChecked ? (
         checkbox
@@ -352,20 +247,18 @@ function MessageListRowSelect({ view }: { view: MessageListRowView }) {
   );
 }
 
-/** Phones and the desktop list stack sender, subject and preview so each keeps the full row width. */
-function MessageListRowStacked({ view }: { view: MessageListRowView }) {
+/** Sender and date over the subject, whose end holds the star, label dots and paperclip. */
+function MessageListRowContent({ view }: { view: MessageListRowView }) {
   const { message, row } = view;
+  const unread = !view.isRead;
   return (
-    <div className="flex h-full items-center gap-2.5">
+    <div className="flex h-full items-center gap-3.5">
       <MessageListRowSelect view={view} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex h-[18px] min-w-0 items-center gap-1.5">
-          {view.isRead ? null : <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-accent" />}
-          <div className="flex min-w-0 overflow-hidden">
-            <Typography color={view.senderTone} weight={view.senderWeight}>
-              {view.senderLabel}
-            </Typography>
-          </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 items-baseline gap-2 text-[15.5px] leading-[1.4] max-md:text-[17px] max-md:leading-[1.35]">
+          <span className={cn("truncate text-foreground", unread ? "font-[680]" : "font-[550]")}>
+            {view.senderLabel}
+          </span>
           {view.thread ? (
             <MessageListRowThreadCount
               count={row.messages.length}
@@ -373,24 +266,29 @@ function MessageListRowStacked({ view }: { view: MessageListRowView }) {
               onToggleThreadExpand={view.onToggleThreadExpand}
             />
           ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-1 @min-[480px]/list:group-hover/row:hidden @min-[480px]/list:group-has-[:focus-visible]/row:hidden @min-[480px]/list:group-has-[[data-state=open]]/row:hidden">
-            {view.isFlagged ? <Star aria-label="Starred" className="size-3 fill-current text-accent" /> : null}
-            {view.hasAttachments ? (
-              <Icons color="tertiary" icon={Icon.PaperClip} size={Size.SMALL} />
-            ) : null}
-            <span className="text-xs tabular-nums whitespace-nowrap text-[var(--text-tertiary)]">
-              {view.dateLabel}
-            </span>
+          <span
+            className={cn(
+              "ml-auto shrink-0 text-[13.5px] whitespace-nowrap tabular-nums max-md:text-sm",
+              unread ? "font-semibold text-accent" : "text-muted-foreground",
+            )}
+          >
+            {view.dateLabel}
           </span>
-          <MessageListRowInlineActions view={view} />
         </div>
-        <div className="flex h-5 min-w-0 items-center gap-1.5">
-          <MessageListRowSubject
-            isRead={view.isRead}
-            subject={message.subject ?? ""}
-            previewSnippet={view.previewSnippet}
-          />
-          <MessageLabelChips messageLabels={view.messageLabels} className="max-w-[60%] shrink-0 overflow-hidden" />
+        <div className="flex min-w-0 items-center gap-2.5 text-[14.5px] leading-[1.45] max-md:text-[15.5px]">
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              unread ? "font-semibold text-foreground" : "text-[var(--text-secondary)]",
+            )}
+          >
+            {message.subject || "(No subject)"}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-[7px] text-muted-foreground empty:hidden">
+            {view.isFlagged ? <Star aria-hidden className="size-3.5 fill-current text-accent" /> : null}
+            <MessageLabelDots labels={view.messageLabels} />
+            {view.hasAttachments ? <Paperclip aria-hidden className="size-[15px]" /> : null}
+          </span>
         </div>
       </div>
     </div>
@@ -408,11 +306,8 @@ export function MessageListRow(props: MessageListRowProps) {
         trigger={
         <div
           style={{ height: props.height }}
-          className={rowShellClassName({
-            isChecked: view.isChecked,
-            isSelected: view.isSelected,
-            isRead: view.isRead,
-          })}
+          data-marked={view.isChecked || view.isSelected || undefined}
+          className="group/row relative box-border w-full cursor-pointer overflow-hidden rounded-[14px] px-3.5 text-left transition-colors duration-150 hover:bg-[var(--bg-cell-hover)] data-[marked]:bg-muted max-md:rounded-none max-md:px-[18px]"
         >
           {/* One real button covers the row; the row's own controls sit above it (z-2) so nothing nests inside a button. */}
           <button
@@ -420,9 +315,9 @@ export function MessageListRow(props: MessageListRowProps) {
             aria-label={view.rowLabel}
             aria-current={view.isSelected || undefined}
             onClick={() => view.onSelect(message.id)}
-            className="absolute inset-0 z-1 cursor-pointer focus-visible:-outline-offset-2"
+            className="absolute inset-0 z-1 cursor-pointer rounded-[inherit] focus-visible:-outline-offset-2"
           />
-          <MessageListRowStacked view={view} />
+          <MessageListRowContent view={view} />
         </div>
         }
       >
@@ -464,7 +359,7 @@ function MessageListRowThreadChildren({
   if (!visible) return null;
   // Lined up under the row's text; each line names who wrote it, since a thread shares one subject.
   return (
-    <div className="mr-1.5 mb-1.5 ml-14 border-l-2 border-border/30">
+    <div className="mb-1.5 flex flex-col gap-1 pl-[58px] max-md:pl-[68px]">
       {messages.map((threadMsg) => {
         const threadRead = threadMsg.keywords?.["$seen"];
         const preview = getListPreviewSnippet(threadMsg);
@@ -473,7 +368,7 @@ function MessageListRowThreadChildren({
             key={threadMsg.id}
             type="button"
             onClick={() => onSelect(threadMsg.id)}
-            className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/40"
+            className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 pr-3.5 text-left text-[13.5px] transition-colors hover:bg-[var(--bg-cell-hover)] focus-visible:-outline-offset-2 pointer-coarse:min-h-11"
           >
             <span
               className={cn(
@@ -485,16 +380,16 @@ function MessageListRowThreadChildren({
             </span>
             <span
               className={cn(
-                "max-w-[45%] shrink-0 truncate text-xs",
-                threadRead ? "text-foreground/80" : "font-medium text-foreground",
+                "max-w-[45%] shrink-0 truncate text-foreground",
+                threadRead ? null : "font-semibold",
               )}
             >
               {formatAddress(threadMsg.from)}
             </span>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
               {preview || threadMsg.subject || "(No subject)"}
             </span>
-            <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+            <span className="min-w-12 shrink-0 text-right text-muted-foreground tabular-nums whitespace-nowrap">
               {formatMessageDate(threadMsg.receivedAt, timeFormat, timezone)}
             </span>
           </button>

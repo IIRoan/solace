@@ -218,7 +218,7 @@ describe("MessageList", () => {
     expect(onSelect).toHaveBeenCalledWith("message-1");
   });
 
-  it("shows two named labels and an overflow count beside the subject", () => {
+  it("marks a row with its labels, named for screen readers", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -234,10 +234,10 @@ describe("MessageList", () => {
       <MessageList messages={[tagged]} labels={labels} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} />,
     ));
 
-    const chips = container.querySelector('[title="Testlabel"]')?.parentElement;
-    expect(Array.from(chips?.children ?? [], (chip) => chip.textContent)).toEqual([
-      "Testlabel", "test123", "+1",
+    expect(Array.from(container.querySelectorAll("[title]"), (dot) => dot.getAttribute("title"))).toEqual([
+      "Testlabel", "test123", "Other",
     ]);
+    expect(container.querySelector('button[aria-label*="Testlabel, test123, Other"]')).not.toBeNull();
   });
 
   it("names unread and open rows without relying on color", () => {
@@ -326,7 +326,7 @@ describe("MessageList", () => {
     expect(renderedContainer.textContent).not.toContain("1 selected");
   });
 
-  it("floats trash and the full actions menu over a row without opening the message", () => {
+  it("opens the row's actions on right click without opening the message", () => {
     const onSelect = jest.fn();
     const onDelete = jest.fn();
     container = document.createElement("div");
@@ -346,30 +346,21 @@ describe("MessageList", () => {
         />,
       );
     });
-
-    const trash = renderedContainer.querySelector<HTMLElement>('[aria-label="Trash"]');
-    act(() => trash?.click());
-    expect(onDelete).toHaveBeenCalledWith("message-1");
-    expect(onSelect).not.toHaveBeenCalled();
-    onDelete.mockClear();
-
-    const trigger = renderedContainer.querySelector<HTMLElement>('[aria-label="Message actions"]');
-    expect(trigger).not.toBeNull();
     act(() => {
-      trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      renderedContainer
+        .querySelector('button[aria-label^="Ada, Hello, "]')
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
-    expect(onSelect).not.toHaveBeenCalled();
 
     const deleteItem = Array.from(
       document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent?.includes("Delete"));
+    ).find((item) => item.textContent?.includes("Delete") || item.textContent?.includes("Trash"));
     act(() => deleteItem?.click());
     expect(onDelete).toHaveBeenCalledWith("message-1");
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("acts on the open conversation from the bar until a conversation is checked", () => {
-    const onDelete = jest.fn();
+  it("shows the bar only for checked conversations, not for the open one", () => {
     const onBulkDelete = jest.fn();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -385,16 +376,12 @@ describe("MessageList", () => {
           selectedMessageId="message-1"
           timeFormat="24h"
           onSelect={jest.fn()}
-          onDelete={onDelete}
           onBulkDelete={onBulkDelete}
         />,
       );
     });
 
-    expect(renderedContainer.textContent).toContain("Open conversation: Hello");
-    act(() => renderedContainer.querySelector<HTMLElement>('[aria-label="Delete"]')?.click());
-    expect(onDelete).toHaveBeenCalledWith("message-1");
-
+    expect(renderedContainer.querySelector('[aria-label="Delete"]')).toBeNull();
     act(() => renderedContainer.querySelectorAll<HTMLButtonElement>('button[aria-label="Select message"]')[1]?.click());
     expect(renderedContainer.textContent).toContain("1 selected");
     act(() => renderedContainer.querySelector<HTMLElement>('[aria-label="Delete"]')?.click());
@@ -463,7 +450,7 @@ describe("MessageList", () => {
     });
 
     act(() => {
-      renderedContainer.querySelector<HTMLButtonElement>('button[aria-label="Show thread messages"]')?.click();
+      renderedContainer.querySelector<HTMLButtonElement>('button[aria-label$="thread messages"]')?.click();
     });
 
     expect(onExpandThread).toHaveBeenCalledWith("thread-1");

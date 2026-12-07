@@ -2,7 +2,11 @@
 
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { areIntervalsOverlapping } from "date-fns";
-import { resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
+import {
+  getWeekCalendarDays,
+  resolveTimezone,
+  type TimeFormat,
+} from "@workspace/calendar-core";
 
 import { AllDayEventRow } from "./all-day-event-row";
 import { CalendarEvent } from "./types";
@@ -15,8 +19,8 @@ import {
   getThreeDayTimelineScrollTop,
 } from "./three-day-view-utils";
 import { ThreeDayOverlapDrawer } from "./three-day-overlap-drawer";
-import { ThreeDayViewDayHeaders } from "./three-day-view-day-headers";
 import { ThreeDayViewTimeGrid } from "./three-day-view-time-grid";
+import { WeekViewDayHeaders } from "./week-view-day-headers";
 import { getTimedTimelineEventsForDay } from "./utils";
 
 interface MobileThreeDayViewProps {
@@ -29,8 +33,9 @@ interface MobileThreeDayViewProps {
     anchor?: { x: number; y: number },
   ) => void;
   timeFormat: TimeFormat;
-  weekStartDay?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
-  workingDays?: number[];
+  /** Three days around the date, or its whole week. */
+  span?: "3day" | "week";
+  weekStartDay?: number;
   timezone?: string;
   onEventEdit?: (event: CalendarEvent) => void;
   onEventDelete?: (event: CalendarEvent) => void;
@@ -74,6 +79,8 @@ export function MobileThreeDayView({
   onEventSelect,
   onEventCreate,
   timeFormat,
+  span = "3day",
+  weekStartDay = 1,
   timezone,
   onEventEdit,
   onEventDelete,
@@ -85,8 +92,11 @@ export function MobileThreeDayView({
   const resolvedTimezone = resolveTimezone(timezone);
 
   const days = useMemo(
-    () => getThreeDayCalendarDays(currentDate, resolvedTimezone),
-    [currentDate, resolvedTimezone],
+    () =>
+      span === "week"
+        ? getWeekCalendarDays(currentDate, weekStartDay, resolvedTimezone)
+        : getThreeDayCalendarDays(currentDate, resolvedTimezone),
+    [currentDate, resolvedTimezone, span, weekStartDay],
   );
 
   const processedDayEvents = useMemo(() => {
@@ -166,15 +176,15 @@ export function MobileThreeDayView({
   return (
     <div
       data-slot="three-day-view"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-background"
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-card"
     >
-      <ThreeDayViewDayHeaders
+      <WeekViewDayHeaders
         currentDate={currentDate}
         days={days}
         timezone={resolvedTimezone}
       />
       <AllDayEventRow
-        columnTemplate="3rem repeat(3, minmax(0, 1fr))"
+        columnTemplate={`var(--calendar-hours-width) repeat(${days.length}, minmax(0, 1fr))`}
         days={days}
         events={events}
         handlers={allDayHandlers}

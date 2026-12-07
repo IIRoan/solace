@@ -14,6 +14,7 @@ import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
   PARTICIPANTS_INVITE_HELP_TEXT,
+  formatParticipantStatus,
   type EventParticipantInput,
   type RecentContactEntry,
 } from "@workspace/calendar-core";
@@ -27,19 +28,6 @@ import { createEditorFieldStyle } from "./event-editor-styles";
 const FIELD_ICON_SIZE = 16;
 const FIELD_ICON_GAP = 10;
 const ICON_BUTTON_SIZE = 44;
-
-function formatParticipantStatus(status?: string) {
-  switch (status) {
-    case "accepted":
-      return "Accepted";
-    case "declined":
-      return "Declined";
-    case "tentative":
-      return "Tentative";
-    default:
-      return "Invited";
-  }
-}
 
 export function EventParticipantList({
   participants,

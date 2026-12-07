@@ -14,6 +14,7 @@ import * as Haptics from "expo-haptics";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { MAIL_LAYOUT } from "@workspace/native-core/components/mail/mail-ui";
 import { memoizeStyles } from "../../lib/memoize-styles";
 import type { MailSwipeSpec } from "../../lib/mail/mail-swipe-actions";
 
@@ -213,9 +214,12 @@ function createStyles(theme: ThemeTokens) {
     } as ViewStyle,
     action: {
       ...StyleSheet.absoluteFill,
+      left: MAIL_LAYOUT.rowInset,
+      right: MAIL_LAYOUT.rowInset,
       flexDirection: "row",
       alignItems: "center",
-      paddingHorizontal: 28,
+      paddingHorizontal: 24,
+      borderRadius: MAIL_LAYOUT.rowRadius,
     } as ViewStyle,
     rightAction: {
       justifyContent: "flex-start",
