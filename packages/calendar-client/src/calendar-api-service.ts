@@ -1214,7 +1214,14 @@ export class CalendarApiService {
       key,
       sections: parseListShareSettings(settings),
       encryptedSettings,
+      inviteLink: share.openInviteId ? await this.openListInviteLink(share.openInviteId) : null,
     };
+  }
+
+  /** The link this account saved for the invite still open; null once it was replaced, used or expired. */
+  private async openListInviteLink(inviteId: string): Promise<string | null> {
+    const link = (await this.getUserSettings().catch(() => null))?.listInvite;
+    return link && parseListInvite(link)?.inviteId === inviteId ? link : null;
   }
 
   /** Saves the shared list's sections made by `change`; when the partner saved first, `change` is made again over theirs. */
@@ -1390,7 +1397,10 @@ export class CalendarApiService {
         id,
         sealedKey: await this.e2ee.encryptJsonWithKey(secret, listKeyPayload(share.key), listShareInviteAad(share.id, id)),
       } satisfies Schema<"CreateListShareInviteRequest">);
-      return listInviteLink(origin, id, secret);
+      const link = listInviteLink(origin, id, secret);
+      // The secret exists only in the link, so this account keeps it sealed to show it again later.
+      await this.updateUserSettings({ listInvite: link }).catch(() => undefined);
+      return link;
     } catch (error) {
       throw this.transformError(error, "The invite could not be made");
     }

@@ -81,6 +81,11 @@ pub(super) async fn view<C: ConnectionTrait>(
         .find_also_related(user::Entity)
         .all(db)
         .await?;
+    let open_invite = list_share_invite::Entity::find()
+        .filter(list_share_invite::Column::ShareId.eq(&share.id))
+        .filter(list_share_invite::Column::ExpiresAt.gt(instant::now()))
+        .one(db)
+        .await?;
     Ok(ListShare {
         id: share.id,
         encrypted_key: caller.encrypted_key.clone(),
@@ -97,6 +102,7 @@ pub(super) async fn view<C: ConnectionTrait>(
             })
             .collect(),
         encrypted_settings: share.encrypted_settings,
+        open_invite_id: open_invite.map(|invite| invite.id),
     })
 }
 
