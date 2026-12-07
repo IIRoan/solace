@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 use solace_api_types::{
-    account, auth, calendars, categories, e2ee, events, mail, mail_settings, notifications,
+    account, auth, calendars, categories, e2ee, events, lists, mail, mail_settings, notifications,
     profiles, push_devices, recent_contacts, recurring, riftbound, settings, subscriptions,
 };
 use utoipa::{PartialSchema, ToSchema};
@@ -313,6 +313,9 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<categories::CreateCategoryRequest>(),
         check::<events::CreateEventRequest>(),
         check::<account::CreateInviteRequest>(),
+        check::<lists::CreateListItemRequest>(),
+        check::<lists::CreateListShareInviteRequest>(),
+        check::<lists::CreateListShareRequest>(),
         check::<subscriptions::CreateSubscriptionRequest>(),
         check::<events::DeclineInvitationRequest>(),
         check::<calendars::DeleteCalendarQuery>(),
@@ -326,7 +329,11 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<events::EventSearchQuery>(),
         check::<events::ImportInvitationRequest>(),
         check::<events::InvitationByExternalIdQuery>(),
+        check::<lists::JoinListShareRequest>(),
         check::<account::InviteTokenQuery>(),
+        check::<lists::ListLinkPreviewRequest>(),
+        check::<lists::ListWhereToWatchRequest>(),
+        check::<lists::ListSearchRequest>(),
         check::<mail::MailBootstrapRequest>(),
         check::<mail::MailKeyRotationRequest>(),
         check::<mail::PutMailTrustRequest>(),
@@ -360,6 +367,8 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<categories::UpdateCategoryRequest>(),
         check::<notifications::UpdateEventNotificationsRequest>(),
         check::<events::UpdateEventRequest>(),
+        check::<lists::UpdateListItemRequest>(),
+        check::<lists::UpdateListShareSettingsRequest>(),
         check::<settings::UpdateSettingsRequest>(),
         check::<subscriptions::UpdateSubscriptionRequest>(),
         check::<profiles::UploadAvatarRequest>(),

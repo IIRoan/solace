@@ -70,6 +70,10 @@ behavior! {
     event_participant: id, created_at, updated_at;
     event_trash: id;
     invite: id, created_at, updated_at;
+    list_item: id, created_at, updated_at;
+    list_share: id, created_at, updated_at;
+    list_share_invite: id, created_at;
+    list_share_member: created_at, updated_at;
     mail_directory_entry: id, created_at, updated_at;
     mail_jmap_sync_state: id, created_at, updated_at;
     mail_vault_backup: id, created_at, updated_at;
@@ -97,6 +101,8 @@ impl ActiveModelBehavior for entities::mail_policy_monitor::ActiveModel {}
 impl ActiveModelBehavior for entities::user_mail_trust::ActiveModel {}
 
 impl ActiveModelBehavior for entities::user_recovery_kit::ActiveModel {}
+
+impl ActiveModelBehavior for entities::list_access::ActiveModel {}
 
 #[cfg(test)]
 mod tests {

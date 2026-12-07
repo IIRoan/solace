@@ -1,0 +1,605 @@
+import type { Schema } from "@workspace/api-contracts";
+import type { ListSection } from "./lists-sections";
+import { z } from "./zod";
+
+export const LISTS_ACCESS_QUERY_KEY = ["lists", "access"] as const;
+export const LIST_IDEAS_QUERY_KEY = ["lists", "ideas"] as const;
+const LIST_SEARCH_QUERY_KEY = ["lists", "search"] as const;
+
+export function listShareInviteQueryKey(inviteId: string) {
+  return ["lists", "invite", inviteId] as const;
+}
+
+export const LIST_KINDS = ["date", "watch", "play", "cook"] as const;
+export const LIST_STAGES = ["idea", "next", "doing", "done"] as const;
+export type ListKind = (typeof LIST_KINDS)[number];
+export type ListStage = (typeof LIST_STAGES)[number];
+
+export const LIST_KIND_LABELS: Record<ListKind, string> = {
+  date: "Dates",
+  watch: "Watch",
+  play: "Play",
+  cook: "Cook",
+};
+
+/** Each built-in kind's starting colour; the user can pick another for any section. */
+export const LIST_KIND_COLORS = {
+  date: "rose",
+  watch: "blue",
+  play: "emerald",
+  cook: "amber",
+} as const satisfies Record<ListKind, string>;
+
+/** Column titles on the board. */
+export const LIST_STAGE_LABELS: Record<ListStage, string> = {
+  idea: "Ideas",
+  next: "Up next",
+  doing: "Doing",
+  done: "Done",
+};
+
+/** Segment labels of the stage switch on an open idea. */
+export const LIST_STAGE_SWITCH_LABELS: Record<ListStage, string> = {
+  idea: "Idea",
+  next: "Up next",
+  doing: "Doing",
+  done: "Done",
+};
+
+/** A section is a built-in kind or one the user added, whose id is client-made. */
+export const listSectionIdSchema = z.union([z.enum(LIST_KINDS), z.string().regex(/^[0-9a-f]{32}$/)]);
+
+export function isListKind(kind: string): kind is ListKind {
+  return (LIST_KINDS as readonly string[]).includes(kind);
+}
+
+/** The section an idea of `kind` shows in: its own, or Dates once its section was removed. */
+export function listSectionIdOf(sections: readonly ListSection[], kind: string): string {
+  return sections.some((section) => section.id === kind) ? kind : "date";
+}
+
+export const LIST_ITEM_ENCRYPTION_KEY_VERSION = 1;
+
+/** Binds an idea's ciphertext to its row, so the server cannot move it onto another. */
+export function listItemAad(id: string): string {
+  return `list-item:v1:${id}`;
+}
+
+export type ListLinkPreview = Schema<"ListLinkPreview">;
+export type ListSearchResult = Schema<"ListSearchResult">;
+
+const webUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    try {
+      const { protocol } = new URL(value);
+      return protocol === "https:" || protocol === "http:";
+    } catch {
+      return false;
+    }
+  });
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+export const LIST_IMAGE_PREFIX = "data:image/webp;base64,";
+
+/** Pictures arrive from the API as small WebP data URLs, so viewers never contact an image host. */
+const imageSchema = z
+  .string()
+  .max(400_000)
+  .refine((value) => value.startsWith(LIST_IMAGE_PREFIX) && /^[A-Za-z0-9+/=]+$/.test(value.slice(LIST_IMAGE_PREFIX.length)));
+
+export const listLinkSchema = z.object({
+  label: text(80),
+  url: webUrlSchema,
+});
+
+export const listIngredientSchema = z.object({
+  name: text(200),
+  have: z.boolean(),
+});
+
+export const listPlaceSchema = z.object({
+  name: text(200),
+  area: text(200).optional(),
+});
+
+export const listTodoSchema = z.object({
+  text: text(300),
+  done: z.boolean(),
+});
+
+export const listItemContentSchema = z.object({
+  v: z.literal(1),
+  kind: listSectionIdSchema,
+  stage: z.enum(LIST_STAGES),
+  title: text(300),
+  note: z.string().max(4000).optional(),
+  source: z
+    .object({
+      url: webUrlSchema,
+      site: text(80).optional(),
+      score: z.number().min(0).max(100).optional(),
+      year: z.number().int().optional(),
+      mediaType: text(40).optional(),
+      episodes: z.number().int().positive().optional(),
+      runtimeMinutes: z.number().int().positive().optional(),
+      servings: text(40).optional(),
+      imdbId: z.string().regex(/^tt[0-9]{5,10}$/).optional(),
+      englishTitle: text(300).optional(),
+    })
+    .optional(),
+  anime: z.boolean().optional(),
+  image: imageSchema.optional(),
+  links: z.array(listLinkSchema).max(12).default([]),
+  progress: z
+    .object({
+      current: z.number().int().min(0).max(100_000),
+      total: z.number().int().positive().max(100_000).optional(),
+    })
+    .optional(),
+  ingredients: z.array(listIngredientSchema).max(60).default([]),
+  steps: z.array(text(1000)).max(40).default([]),
+  places: z.array(listPlaceSchema).max(30).optional(),
+  todos: z.array(listTodoSchema).max(60).optional(),
+  place: text(200).optional(),
+  cost: text(40).optional(),
+  when: text(80).optional(),
+  platform: text(80).optional(),
+  rating: z.number().int().min(1).max(5).optional(),
+  doneAt: z.string().datetime().optional(),
+  movedAt: z.string().datetime().optional(),
+  order: z.number().optional(),
+});
+
+export type ListItemContent = z.infer<typeof listItemContentSchema>;
+export type ListLink = z.infer<typeof listLinkSchema>;
+export type ListIngredient = z.infer<typeof listIngredientSchema>;
+export type ListPlace = z.infer<typeof listPlaceSchema>;
+export type ListTodo = z.infer<typeof listTodoSchema>;
+
+export const LIST_DETAIL_TAB_LABELS = {
+  watch: "Where to watch",
+  progress: "Progress",
+  ingredients: "Ingredients",
+  steps: "Steps",
+  plan: "Plan",
+  notes: "Notes",
+} as const;
+
+export type ListDetailTab = keyof typeof LIST_DETAIL_TAB_LABELS;
+
+/** The tabs an open idea shows, in order, for each kind. */
+export const LIST_DETAIL_TABS: Record<ListKind, readonly ListDetailTab[]> = {
+  watch: ["watch", "progress", "notes"],
+  cook: ["ingredients", "steps", "notes"],
+  play: ["notes"],
+  date: ["plan", "notes"],
+};
+
+const FILM_TYPE = /film|movie|special/i;
+
+/** Series and anime count episodes; films, games and everything else do not. */
+export function listCountsEpisodes(content: ListItemContent): boolean {
+  return content.kind === "watch" && !FILM_TYPE.test(content.source?.mediaType ?? "");
+}
+
+/** Sections the user added keep only notes and links. */
+const CUSTOM_SECTION_TABS: readonly ListDetailTab[] = ["notes"];
+
+/** The tabs an open idea shows: its kind's, without Progress for anything that has no episodes. */
+export function listDetailTabs(content: ListItemContent): readonly ListDetailTab[] {
+  const tabs = isListKind(content.kind) ? LIST_DETAIL_TABS[content.kind] : CUSTOM_SECTION_TABS;
+  return listCountsEpisodes(content) ? tabs : tabs.filter((tab) => tab !== "progress");
+}
+
+const GAME_STORES: Record<string, string> = {
+  "steampowered.com": "Steam",
+  "steamcommunity.com": "Steam",
+  "gog.com": "GOG",
+  "epicgames.com": "Epic Games Store",
+  "itch.io": "itch.io",
+  "nintendo.com": "Nintendo Switch",
+  "playstation.com": "PlayStation",
+  "xbox.com": "Xbox",
+};
+
+/** Where a game is played, read from its store link, or null for any other link. */
+export function listGameStore(url: string): string | null {
+  const host = listLinkHost(url);
+  if (!host) return null;
+  const store = Object.keys(GAME_STORES).find((domain) => host === domain || host.endsWith(`.${domain}`));
+  return store ? (GAME_STORES[store] ?? null) : null;
+}
+
+/** "Save 50% on Example Quest on Steam" is the game "Example Quest". */
+function gameTitle(title: string, store: string | null): string {
+  if (store !== "Steam") return title;
+  return title.replace(/^Save \d+% on /, "").replace(/ on Steam$/, "");
+}
+
+/** An idea as the board shows it; `content` is null when it does not open on this device. */
+export type ListIdea = {
+  id: string;
+  /** The shared list holding the idea; null for the account's own. */
+  shareId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  content: ListItemContent | null;
+};
+
+export function parseListItemContent(value: unknown): ListItemContent | null {
+  const parsed = listItemContentSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** `www.example.com` shown as `example.com`; null for a link that does not parse. */
+export function listLinkHost(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/** Board order: each stage's newest first, Done by when it was finished. */
+export function groupListIdeas(
+  ideas: readonly ListIdea[],
+  section: string | null,
+  sections: readonly ListSection[],
+): Record<ListStage, ListIdea[]> {
+  const groups: Record<ListStage, ListIdea[]> = { idea: [], next: [], doing: [], done: [] };
+  for (const idea of ideas) {
+    if (!idea.content) {
+      groups.idea.push(idea);
+      continue;
+    }
+    if (section && listSectionIdOf(sections, idea.content.kind) !== section) continue;
+    groups[idea.content.stage].push(idea);
+  }
+  const placed = (a: ListIdea, b: ListIdea) => listOrderKey(a) - listOrderKey(b) || (a.id < b.id ? -1 : 1);
+  for (const stage of LIST_STAGES) groups[stage].sort(placed);
+  return groups;
+}
+
+/** Where an idea sits in its stage: the place it was dropped in, else newest first by when it got there. */
+export function listOrderKey(idea: ListIdea): number {
+  const content = idea.content;
+  if (content?.order !== undefined) return content.order;
+  const moved = content?.movedAt ?? content?.doneAt;
+  return -(moved ? Date.parse(moved) : idea.createdAt.getTime());
+}
+
+/** The order that places an idea at `index` among the other ideas of a stage, between its new neighbours. */
+export function listOrderAt(others: readonly ListIdea[], index: number, now = Date.now()): number {
+  const before = others[index - 1];
+  const after = others[index];
+  if (before && after) return (listOrderKey(before) + listOrderKey(after)) / 2;
+  if (after) return listOrderKey(after) - 1;
+  if (before) return listOrderKey(before) + 1;
+  return -now;
+}
+
+/** Ideas per section id; a section without ideas has no entry. */
+export function countListIdeasBySection(
+  ideas: readonly ListIdea[],
+  sections: readonly ListSection[],
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const idea of ideas) {
+    if (!idea.content) continue;
+    const section = listSectionIdOf(sections, idea.content.kind);
+    counts[section] = (counts[section] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Moving to Done stamps when; moving out of it forgets that. */
+export function withListStage(content: ListItemContent, stage: ListStage, now = new Date()): ListItemContent {
+  if (stage === content.stage) return content;
+  // A new stage starts the idea at its top, so the place it had in the old one goes.
+  const { doneAt: _doneAt, order: _order, ...rest } = content;
+  const movedAt = now.toISOString();
+  return stage === "done" ? { ...rest, stage, doneAt: movedAt, movedAt } : { ...rest, stage, movedAt };
+}
+
+/** A dragged idea, the stage and place it is over, stamped when the drag began. */
+export type ListMove = { id: string; stage: ListStage; order: number; at: string };
+
+/** An idea's content once dropped where `move` says. */
+export function withListPlace(content: ListItemContent, move: ListMove): ListItemContent {
+  return { ...withListStage(content, move.stage, new Date(move.at)), order: move.order };
+}
+
+/** Ideas with a dragged one in the place it is over, until a newer change to it arrives. */
+export function withListMove(ideas: ListIdea[], move: ListMove | null): ListIdea[] {
+  if (!move) return ideas;
+  return ideas.map((idea) => {
+    const content = idea.content;
+    if (idea.id !== move.id || !content) return idea;
+    if (content.movedAt && Date.parse(content.movedAt) > Date.parse(move.at)) return idea;
+    return { ...idea, content: withListPlace(content, move) };
+  });
+}
+
+/** What a pasted link becomes: a new idea of the kind it looks like, or `fallbackKind`. */
+export function listContentFromPreview(preview: ListLinkPreview, fallbackKind: string): ListItemContent {
+  const source = {
+    url: preview.url,
+    ...(preview.siteName ? { site: preview.siteName.slice(0, 80) } : {}),
+    ...(preview.score != null ? { score: preview.score } : {}),
+    ...(preview.year != null ? { year: preview.year } : {}),
+    ...(preview.mediaType ? { mediaType: preview.mediaType } : {}),
+    ...(preview.episodes != null && preview.episodes > 0 ? { episodes: preview.episodes } : {}),
+    ...(preview.runtimeMinutes != null && preview.runtimeMinutes > 0
+      ? { runtimeMinutes: preview.runtimeMinutes }
+      : {}),
+    ...(preview.servings ? { servings: preview.servings } : {}),
+    ...(preview.imdbId ? { imdbId: preview.imdbId } : {}),
+    ...(preview.englishTitle ? { englishTitle: preview.englishTitle } : {}),
+  };
+  const kind = preview.kind ?? fallbackKind;
+  const store = kind === "play" ? listGameStore(preview.url) : null;
+  const content = parseListItemContent({
+    v: 1,
+    kind,
+    stage: "idea",
+    title: gameTitle(preview.title, store),
+    source,
+    ...(store ? { platform: store } : {}),
+    ...(preview.anime ? { anime: true } : {}),
+    ...(preview.image ? { image: preview.image } : {}),
+    ...(preview.description ? { note: preview.description } : {}),
+    ...(kind === "watch" && preview.episodes ? { progress: { current: 0, total: preview.episodes } } : {}),
+    links: preview.related.filter((link) => link.url !== preview.url).slice(0, LIST_LINKS_MAX),
+    ingredients: preview.ingredients.map((name) => ({ name, have: false })),
+    steps: [...new Set(preview.steps)].slice(0, LIST_STEPS_MAX),
+  });
+  return content ?? listContentFromTitle(preview.title || "Untitled idea", kind);
+}
+
+/** An idea from a search result alone, for when its page cannot be read. */
+export function listContentFromSearchResult(result: ListSearchResult): ListItemContent {
+  const content = parseListItemContent({
+    v: 1,
+    kind: result.kind,
+    stage: "idea",
+    title: result.title,
+    source: {
+      url: result.url,
+      site: result.site,
+      ...(result.score != null ? { score: result.score } : {}),
+      ...(result.year != null ? { year: result.year } : {}),
+      ...(result.mediaType ? { mediaType: result.mediaType } : {}),
+    },
+    ...(result.image ? { image: result.image } : {}),
+    ...(result.mediaType?.startsWith("Anime") ? { anime: true } : {}),
+    ...(result.kind === "play" && listGameStore(result.url) ? { platform: listGameStore(result.url) } : {}),
+  });
+  return content ?? listContentFromTitle(result.title, result.kind);
+}
+
+const LIST_SEARCH_MIN = 2;
+const LIST_SEARCH_MAX = 100;
+
+/** The title to search for, or null for a link or text too short to search. */
+export function listSearchQuery(text: string): string | null {
+  const query = text.trim();
+  if (query.length < LIST_SEARCH_MIN || isListLink(query)) return null;
+  return query.slice(0, LIST_SEARCH_MAX);
+}
+
+export function listSearchQueryKey(query: string) {
+  return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase()] as const;
+}
+
+/** "Anime · 2023 · MyAnimeList 9.24", or what of it is known. */
+export function listSearchResultSummary(result: ListSearchResult): string {
+  const site = result.score != null ? `${result.site} ${result.score}` : result.site;
+  return [result.mediaType, result.year, site].filter((part) => part != null && part !== "").join(" · ");
+}
+
+/** Results by kind in board order, leaving out kinds with none. */
+export function groupListSearchResults(results: readonly ListSearchResult[]) {
+  return LIST_KINDS.map((kind) => ({ kind, results: results.filter((result) => result.kind === kind) })).filter(
+    (group) => group.results.length > 0,
+  );
+}
+
+/** A typed idea without a link. */
+export function listContentFromTitle(title: string, kind: string): ListItemContent {
+  return { v: 1, kind, stage: "idea", title: title.trim(), links: [], ingredients: [], steps: [] };
+}
+
+/** True when the pasted text is a web link to read rather than an idea's title. */
+export function isListLink(value: string): boolean {
+  return webUrlSchema.safeParse(value.trim()).success;
+}
+
+/** How far a show in progress has got, else its section's `label` and where it happens: "6 of 28 episodes", "Play · Steam". */
+export function listDoingSummary(content: ListItemContent, label: string): string {
+  const progress = content.progress;
+  if (progress && listCountsEpisodes(content)) {
+    if (progress.total) return `${progress.current} of ${progress.total} episodes`;
+    return progress.current === 1 ? "1 episode" : `${progress.current} episodes`;
+  }
+  const host = content.source ? listLinkHost(content.source.url) : null;
+  const store = content.source ? listGameStore(content.source.url) : null;
+  const where = store ?? content.platform ?? content.place ?? content.links[0]?.label ?? host;
+  return where ? `${label} · ${where}` : label;
+}
+
+/** "8.6 IMDb · 2022 · 9 episodes", or what of it is known. */
+export function listSourceSummary(content: ListItemContent): string {
+  const source = content.source;
+  if (!source) return content.platform ?? content.place ?? "";
+  const parts = [
+    source.score != null ? `${source.score} ${source.site ?? ""}`.trim() : source.site,
+    source.year,
+    source.mediaType,
+    source.episodes ? `${source.episodes} episodes` : null,
+    source.runtimeMinutes && !source.episodes ? `${source.runtimeMinutes} min` : null,
+    source.servings,
+  ];
+  return parts.filter((part) => part != null && part !== "").join(" · ");
+}
+
+const LIST_PROGRESS_MAX = 100_000;
+export const LIST_LINKS_MAX = 12;
+export const LIST_INGREDIENTS_MAX = 60;
+export const LIST_STEPS_MAX = 40;
+
+/** Moves progress by `delta`, kept between 0 and the total when there is one. */
+export function stepListProgress(content: ListItemContent, delta: number): ListItemContent {
+  const progress = content.progress ?? { current: 0 };
+  const current = Math.min(progress.total ?? LIST_PROGRESS_MAX, Math.max(0, progress.current + delta));
+  return { ...content, progress: { ...progress, current } };
+}
+
+/** Sets or clears the total; progress past a smaller total is pulled back to it. */
+export function withListProgressTotal(content: ListItemContent, total: number | undefined): ListItemContent {
+  const ceiling = total && total > 0 ? Math.min(Math.floor(total), LIST_PROGRESS_MAX) : undefined;
+  const current = Math.min(content.progress?.current ?? 0, ceiling ?? LIST_PROGRESS_MAX);
+  return { ...content, progress: ceiling ? { current, total: ceiling } : { current } };
+}
+
+export function listIngredientsToBuy(content: ListItemContent): number {
+  return content.ingredients.filter((ingredient) => !ingredient.have).length;
+}
+
+export function toggleListIngredient(content: ListItemContent, index: number): ListItemContent {
+  return {
+    ...content,
+    ingredients: content.ingredients.map((ingredient, at) =>
+      at === index ? { ...ingredient, have: !ingredient.have } : ingredient,
+    ),
+  };
+}
+
+/** Adds a typed ingredient; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
+export function addListIngredient(content: ListItemContent, name: string): ListItemContent {
+  const trimmed = name.trim().slice(0, 200);
+  const known = content.ingredients.some((entry) => entry.name.toLowerCase() === trimmed.toLowerCase());
+  if (!trimmed || known || content.ingredients.length >= LIST_INGREDIENTS_MAX) return content;
+  return { ...content, ingredients: [...content.ingredients, { name: trimmed, have: false }] };
+}
+
+export function removeListIngredient(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, ingredients: content.ingredients.filter((_, at) => at !== index) };
+}
+
+/** Adds a typed step at the end; blank ones, ones already listed and ones past the limit are skipped. */
+export function addListStep(content: ListItemContent, step: string): ListItemContent {
+  const trimmed = step.trim().slice(0, 1000);
+  if (!trimmed || content.steps.includes(trimmed) || content.steps.length >= LIST_STEPS_MAX) return content;
+  return { ...content, steps: [...content.steps, trimmed] };
+}
+
+export function removeListStep(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, steps: content.steps.filter((_, at) => at !== index) };
+}
+
+/** Adds a link, replacing one with the same address; past the limit nothing changes. */
+export function withListLink(content: ListItemContent, link: ListLink): ListItemContent {
+  const others = content.links.filter((entry) => entry.url !== link.url);
+  if (others.length >= LIST_LINKS_MAX) return content;
+  return { ...content, links: [...others, link] };
+}
+
+export function removeListLink(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, links: content.links.filter((_, at) => at !== index) };
+}
+
+export const LIST_PLACES_MAX = 30;
+export const LIST_TODOS_MAX = 60;
+
+/** A typed place, its area after the first comma: "Nara Park, Nara". */
+export function listPlaceFromText(value: string): ListPlace | null {
+  const [name = "", ...rest] = value.split(",");
+  const area = rest.join(",").trim().slice(0, 200);
+  const trimmed = name.trim().slice(0, 200);
+  if (!trimmed) return null;
+  return area ? { name: trimmed, area } : { name: trimmed };
+}
+
+/** Adds a typed place; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
+export function addListPlace(content: ListItemContent, value: string): ListItemContent {
+  const place = listPlaceFromText(value);
+  const places = content.places ?? [];
+  const label = (entry: ListPlace) => `${entry.name}, ${entry.area ?? ""}`.toLowerCase();
+  if (!place || places.length >= LIST_PLACES_MAX || places.some((entry) => label(entry) === label(place))) return content;
+  return { ...content, places: [...places, place] };
+}
+
+export function removeListPlace(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, places: (content.places ?? []).filter((_, at) => at !== index) };
+}
+
+/** Apple Maps searched for the place by name, opened only when the user asks. */
+export function listPlaceMapsUrl(place: ListPlace): string {
+  const query = place.area ? `${place.name}, ${place.area}` : place.name;
+  return `https://maps.apple.com/?q=${encodeURIComponent(query)}`;
+}
+
+/** Adds a typed to-do at the end; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
+export function addListTodo(content: ListItemContent, value: string): ListItemContent {
+  const trimmed = value.trim().slice(0, 300);
+  const todos = content.todos ?? [];
+  const known = todos.some((todo) => todo.text.toLowerCase() === trimmed.toLowerCase());
+  if (!trimmed || known || todos.length >= LIST_TODOS_MAX) return content;
+  return { ...content, todos: [...todos, { text: trimmed, done: false }] };
+}
+
+export function toggleListTodo(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, todos: (content.todos ?? []).map((todo, at) => (at === index ? { ...todo, done: !todo.done } : todo)) };
+}
+
+export function removeListTodo(content: ListItemContent, index: number): ListItemContent {
+  return { ...content, todos: (content.todos ?? []).filter((_, at) => at !== index) };
+}
+
+/** "1 of 3", what is ticked off of an idea's to-do list. */
+export function listTodosSummary(content: ListItemContent): string {
+  const todos = content.todos ?? [];
+  return `${todos.filter((todo) => todo.done).length} of ${todos.length}`;
+}
+
+/** The parts an idea's notes can hold beside its note, in the order they show. */
+export const LIST_BLOCKS = ["places", "todos", "links", "when", "budget"] as const;
+export type ListBlock = (typeof LIST_BLOCKS)[number];
+
+export const LIST_BLOCK_LABELS: Record<ListBlock, { label: string; detail: string }> = {
+  places: { label: "Places", detail: "Somewhere to go, opens in Maps" },
+  todos: { label: "To do", detail: "Things to book, see or try" },
+  links: { label: "Links", detail: "A page to come back to" },
+  when: { label: "When", detail: "A date, a stretch of days or a season" },
+  budget: { label: "Budget", detail: "What it will roughly cost" },
+};
+
+function listBlockFilled(content: ListItemContent, block: ListBlock): boolean {
+  switch (block) {
+    case "places":
+      return (content.places ?? []).length > 0;
+    case "todos":
+      return (content.todos ?? []).length > 0;
+    case "links":
+      return content.links.length > 0 || content.source !== undefined;
+    case "when":
+      return Boolean(content.when);
+    case "budget":
+      return Boolean(content.cost);
+  }
+}
+
+/** The blocks an idea's notes show: those with something in them and those just added; a date keeps its cost in Plan. */
+export function listShownBlocks(content: ListItemContent, added: readonly ListBlock[]): ListBlock[] {
+  return LIST_BLOCKS.filter(
+    (block) => !(block === "budget" && content.kind === "date") && (added.includes(block) || listBlockFilled(content, block)),
+  );
+}
+
+/** What the Add menu still offers once `shown` are on the page. */
+export function listOfferedBlocks(content: ListItemContent, shown: readonly ListBlock[]): ListBlock[] {
+  return LIST_BLOCKS.filter((block) => !shown.includes(block) && !(block === "budget" && content.kind === "date"));
+}

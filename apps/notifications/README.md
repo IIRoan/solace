@@ -41,6 +41,7 @@ Hourly (`:17`), the worker deletes ephemeral rows in batches of 500 (`DELETE ...
 | `invite`                                     | pending past `expires_at` + 30d; revoked/abandoned claim after 30d; accepted invites are kept (inviter's history) |
 | `notification_job`                           | `sent` after 7d; any other non-pending status after 30d (pending/leased never touched) |
 | `notification_log`                           | `created_at` older than 30 days                                  |
+| `list_share_invite`                          | past `expires_at` (shared-list invite links last 7 days)         |
 | `push_device`                                | `last_seen_at` older than 180 days (app re-registers on launch)  |
 | `event_trash`                                | `trashed_at` older than 30 days (deleted events' restore window) |
 

@@ -14,6 +14,9 @@ use reqwest::{Method, StatusCode};
 use thiserror::Error;
 use url::Url;
 
+/// Some hosts refuse requests that do not look like a browser.
+pub const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SafeFetchError {
     #[error("invalid-url")]
@@ -42,6 +45,8 @@ pub struct SafeRequest {
     pub timeout: Duration,
     pub max_bytes: usize,
     pub max_redirects: usize,
+    /// Sent with every hop, so a request with a body should allow no redirects.
+    pub body: Option<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -131,13 +136,14 @@ impl SafeFetch {
     ) -> Result<SafeResponse, SafeFetchError> {
         let mut url = parse_url(raw_url, self.blocked)?;
         for _ in 0..=request.max_redirects {
-            let response = self
+            let mut builder = self
                 .client
                 .request(request.method.clone(), url.clone())
-                .headers(request.headers.clone())
-                .send()
-                .await
-                .map_err(|error| classify(&error))?;
+                .headers(request.headers.clone());
+            if let Some(body) = &request.body {
+                builder = builder.body(body.clone());
+            }
+            let response = builder.send().await.map_err(|error| classify(&error))?;
             if !is_redirect(response.status()) {
                 return read(response, request.max_bytes).await;
             }
@@ -247,7 +253,7 @@ pub(crate) mod tests {
     use axum::extract::{Query, State};
     use axum::http::{HeaderMap as AxumHeaders, Uri, header};
     use axum::response::{IntoResponse, Response};
-    use axum::routing::get;
+    use axum::routing::{get, post};
 
     use super::*;
 
@@ -283,6 +289,7 @@ pub(crate) mod tests {
             timeout: Duration::from_secs(2),
             max_bytes: 1024,
             max_redirects: 3,
+            body: None,
         }
     }
 
@@ -351,6 +358,10 @@ pub(crate) mod tests {
         let seen = Seen::default();
         let app = Router::new()
             .route("/redirect", get(redirect))
+            .route(
+                "/echo",
+                post(|body: axum::body::Bytes| async move { body.to_vec() }),
+            )
             .fallback(record)
             .with_state(seen.clone());
         (serve(app).await, seen)
@@ -539,6 +550,23 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(response.body, "x".repeat(4096).as_bytes());
         assert!(response.headers.get(CONTENT_ENCODING).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_post_carries_its_body() {
+        let (port, _) = server().await;
+        let response = safe_fetch(public_lookup())
+            .fetch(
+                &format!("http://calendar.test:{port}/echo"),
+                &SafeRequest {
+                    method: Method::POST,
+                    body: Some(br#"{"query":"{ ok }"}"#.to_vec()),
+                    ..request()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.body, br#"{"query":"{ ok }"}"#);
     }
 
     #[tokio::test]

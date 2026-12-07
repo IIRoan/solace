@@ -9,6 +9,7 @@ import {
 import { z } from "@workspace/calendar-core/zod";
 import {
   AES_GCM_ALGORITHM,
+  AES_GCM_KEY_BYTES,
   ARGON2ID_DEFAULTS,
   CRYPTO_POLICY,
 } from "@workspace/calendar-core/crypto-policy";
@@ -315,6 +316,10 @@ export interface E2eeModule {
     payload: EncryptedJsonPayload,
     aad?: string,
   ): Promise<T>;
+  /** Fresh random bytes for a key shared outside the account keyring, such as a shared list's key, sized by the crypto policy. */
+  generateSharedKey(): Uint8Array;
+  /** Such a key as a non-extractable AES-GCM key; any other size is refused. */
+  importSharedKey(raw: Uint8Array): Promise<CryptoKey>;
   createBlindIndexTokens(
     blindIndexKey: CryptoKey,
     value: string,
@@ -695,6 +700,18 @@ export function createE2eeModule(
     ]);
   }
 
+  function generateSharedKey(): Uint8Array {
+    return crypto.getRandomValues(new Uint8Array(AES_GCM_KEY_BYTES));
+  }
+
+  async function importSharedKey(raw: Uint8Array): Promise<CryptoKey> {
+    if (raw.length !== AES_GCM_KEY_BYTES) throw new Error("A shared key has the wrong size.");
+    return crypto.subtle.importKey("raw", new Uint8Array(raw), AES_GCM_ALGORITHM, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+  }
+
   async function deriveRecoveryAuthKey(secret: Uint8Array): Promise<string> {
     const raw = await deriveRecoveryKeyBytes(secret, RECOVERY_AUTH_INFO);
     return `${RECOVERY_AUTH_KEY_PREFIX}${bytesToBase64Url(raw)}`;
@@ -905,6 +922,8 @@ export function createE2eeModule(
     unwrapBlindIndexKey,
     encryptJsonPayload,
     decryptJsonPayload,
+    generateSharedKey,
+    importSharedKey,
     createBlindIndexTokens,
     createPasswordEnvelope,
     unwrapPasswordEnvelope,

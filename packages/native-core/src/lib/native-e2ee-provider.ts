@@ -812,6 +812,28 @@ export function createNativeE2eeProvider({
         .catch(() => null);
     },
 
+    async createSharedKey(): Promise<Uint8Array> {
+      const e2ee = await getModule();
+      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
+      return e2ee.generateSharedKey();
+    },
+
+    async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
+      const e2ee = await getModule();
+      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
+      return JSON.stringify(await e2ee.encryptJsonPayload(await e2ee.importSharedKey(key), value, aad));
+    },
+
+    async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+      const e2ee = await getModule();
+      const payload = parseEncryptedJsonPayload(encrypted);
+      if (!e2ee || !payload) return null;
+      return e2ee
+        .importSharedKey(key)
+        .then((shared) => e2ee.decryptJsonPayload<unknown>(shared, payload, aad))
+        .catch(() => null);
+    },
+
     async encryptNotificationLead(
       eventId: string,
       minutesBefore: number,

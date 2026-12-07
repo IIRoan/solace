@@ -12,7 +12,8 @@ import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { Logo, ThemeToggle } from "@workspace/ui/components/layout";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
 import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
-import { CalendarDays, Mail, ChevronRight, LogOut } from "lucide-react";
+import { CalendarDays, Mail, ChevronRight, List, LogOut } from "lucide-react";
+import { useListsAccessChecking, useListsHref } from "@/hooks/use-lists";
 import { signOutAndClearLocalState } from "@/lib/auth-local-state";
 import Link from "next/link";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
@@ -41,6 +42,8 @@ export function HomeAppClient() {
   const router = useSmoothRouter();
   const prefersReducedMotion = usePrefersReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
+  const listsHref = useListsHref();
+  const listsChecking = useListsAccessChecking();
   const timeOfDay = useSyncExternalStore(
     subscribeNever,
     getTimeOfDay,
@@ -56,6 +59,8 @@ export function HomeAppClient() {
   };
 
   const hasSession = Boolean(session?.user);
+  // Waits for the Lists answer too, so its row enters with the others instead of arriving later.
+  const shown = !isPending && hasSession && !listsChecking;
   const redirectToLogin = useEffectEvent(() => {
     if (isAuthNavigationPending()) return;
     router.startRouteTransition({ messageContext: "AUTH_FLOW" });
@@ -71,7 +76,7 @@ export function HomeAppClient() {
   // Keyed on sign-in state, not the user object, so session refetches on focus don't replay the entrance.
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!container || prefersReducedMotion || isPending || !hasSession) return;
+    if (!container || prefersReducedMotion || !shown) return;
     return revealSequence(container, [
       {
         selector: "[data-home-header]",
@@ -95,13 +100,16 @@ export function HomeAppClient() {
         easing: MOTION_EASING.soft,
       },
     ]);
-  }, [isPending, hasSession, prefersReducedMotion]);
+  }, [shown, prefersReducedMotion]);
 
-  if (isPending || !session?.user) {
+  if (!shown || !session?.user) {
     return null;
   }
 
   const firstName = session.user.name?.split(" ")[0] ?? "there";
+  const navItems = listsHref
+    ? [...NAV_ITEMS, { href: listsHref, label: "Lists", description: "Dates, films, games & recipes", icon: List }]
+    : NAV_ITEMS;
 
   return (
     <div ref={containerRef} className="min-h-svh bg-background flex flex-col">
@@ -139,7 +147,7 @@ export function HomeAppClient() {
 
         <nav>
           <ul className="divide-y divide-border/50 border-t border-b border-border/50">
-            {NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <li key={item.href} data-home-nav-item>
                 <Link
                   href={item.href}
