@@ -28,11 +28,15 @@ try {
 /** Injected after load: hand link taps to the host, scale wide tables to device width, then report the visual height so the host can resize. */
 const FIT_AND_REPORT_SCRIPT = `
 (function() {
+  var page = document.documentElement.getAttribute('data-solace-page');
+  function report(message) {
+    window.ReactNativeWebView.postMessage(page + ':' + message);
+  }
   document.addEventListener('click', function(e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     e.preventDefault();
-    window.ReactNativeWebView.postMessage('link:' + JSON.stringify({ href: a.href, text: (a.textContent || '').slice(0, 512) }));
+    report('link:' + JSON.stringify({ href: a.href, text: (a.textContent || '').slice(0, 512) }));
   }, true);
   var lastH = 0;
   function run() {
@@ -56,11 +60,12 @@ const FIT_AND_REPORT_SCRIPT = `
     var h = Math.ceil(rawH * scale);
     if (h > 20 && Math.abs(h - lastH) > 1) {
       lastH = h;
-      window.ReactNativeWebView.postMessage('h:' + h);
+      report('h:' + h);
     }
   }
   function bind() {
     run();
+    report('ready');
     window.addEventListener('resize', run);
     var imgs = document.images;
     for (var i = 0; i < imgs.length; i++) {
@@ -133,8 +138,6 @@ export function HtmlEmailView({
     );
   }
 
-  // Identical message bodies still need distinct native loads and readiness events.
-  const identity = messageId.replace(/[^a-zA-Z0-9]/g, (char) => `_${char.charCodeAt(0).toString(16)}_`);
   const document = buildEmailHtmlDocument({
     processedHtml: processEmailHtml({
       html,
@@ -149,7 +152,7 @@ export function HtmlEmailView({
     mobileViewport: true,
     canvasColor,
     padding: `${ownCanvas ? READER_BLOCK_PADDING : 0}px ${READER_BLOCK_PADDING}px`,
-  }) + `<!--message:${identity}-->`;
+  });
 
   return (
     <HtmlEmailDocument
@@ -181,39 +184,48 @@ function HtmlEmailDocument({
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
 }) {
+  // Native events reach the latest callback, so each document load needs its own bridge identity.
+  const [page, setPage] = useState({ messageId, document, sequence: 0, visit: 0 });
+  if (page.messageId !== messageId || page.document !== document) {
+    setPage({
+      messageId,
+      document,
+      sequence: page.sequence + 1,
+      visit: page.visit + Number(page.messageId !== messageId),
+    });
+  }
+  const pageId = String(page.sequence);
   const [height, setHeight] = useState({ messageId, value: 400 });
   const webViewHeight = height.messageId === messageId ? height.value : 400;
-  const [loadedDocument, setLoadedDocument] = useState<{
-    messageId: string;
-    document: string;
-  } | null>(null);
-  const [loadedMessageId, setLoadedMessageId] = useState<string | null>(null);
-  const hasLoaded = loadedMessageId === messageId;
-  const currentDocument = useRef({ messageId, document });
+  const [loadedPage, setLoadedPage] = useState<string | null>(null);
+  const [loadedVisit, setLoadedVisit] = useState<number | null>(null);
+  const hasLoaded = loadedVisit === page.visit;
+  const currentPage = useRef(pageId);
   useLayoutEffect(() => {
-    currentDocument.current = { messageId, document };
-  }, [messageId, document]);
-  const isCurrent = () =>
-    currentDocument.current.document === document &&
-    currentDocument.current.messageId === messageId;
-  const isLoaded =
-    loadedDocument?.document === document &&
-    loadedDocument.messageId === messageId;
+    currentPage.current = pageId;
+  }, [pageId]);
+  const isCurrent = () => currentPage.current === pageId;
+  const isLoaded = loadedPage === pageId;
   const pending = () => {
-    if (isCurrent()) setLoadedDocument(null);
+    if (isCurrent()) setLoadedPage(null);
   };
   const loaded = () => {
     if (!isCurrent()) return;
-    setLoadedDocument({ messageId, document });
-    setLoadedMessageId(messageId);
+    setLoadedPage(pageId);
+    setLoadedVisit(page.visit);
   };
   const styles = createStyles(theme);
   if (!WebView) return null;
 
   const onMessage = (event: WebViewMessageEvent) => {
     if (!isCurrent()) return;
-    const msg = event.nativeEvent.data;
-    if (msg.startsWith("h:")) {
+    const data = event.nativeEvent.data;
+    const prefix = `${pageId}:`;
+    if (!data.startsWith(prefix)) return;
+    const msg = data.slice(prefix.length);
+    if (msg === "ready") {
+      loaded();
+    } else if (msg.startsWith("h:")) {
       const h = parseInt(msg.slice(2), 10);
       if (!isNaN(h) && h > 20) setHeight({ messageId, value: h });
     } else if (msg.startsWith("link:")) {
@@ -222,14 +234,9 @@ function HtmlEmailDocument({
     }
   };
 
-  // A navigation the tap listener missed still goes to the host; data: is refused because a data:text/html page would run with JavaScript enabled.
+  // Only document-bound bridge messages may open links; native navigation has no document identity.
   const onShouldStartLoadWithRequest = (request: ShouldStartLoadRequest) => {
-    if (!isCurrent()) return false;
-    const url = request.url;
-    if (url === "about:blank") return true;
-    if (/^(?:https?|mailto|tel):/i.test(url))
-      onLinkPress({ href: url, text: "" });
-    return false;
+    return isCurrent() && request.url === "about:blank";
   };
 
   return (
@@ -248,11 +255,11 @@ function HtmlEmailDocument({
           "mailto:*",
           "tel:*",
         ]}
-        source={{ html: document }}
+        source={{
+          html: document.replace("<html", `<html data-solace-page="${pageId}"`),
+        }}
         injectedJavaScript={FIT_AND_REPORT_SCRIPT}
         onMessage={onMessage}
-        onLoadStart={pending}
-        onLoad={loaded}
         onError={pending}
         onContentProcessDidTerminate={pending}
         onRenderProcessGone={pending}
