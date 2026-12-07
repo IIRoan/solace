@@ -1609,7 +1609,7 @@ describe("MessageReader — reply bar", () => {
     expect(onSendReply).toHaveBeenCalledWith("Thanks for the update", []);
     expect(mockToast.error).toHaveBeenCalledWith(
       "Network error",
-      expect.objectContaining({ duration: Infinity }),
+      expect.objectContaining({ duration: 8000 }),
     );
   });
 

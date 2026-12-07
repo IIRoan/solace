@@ -20,6 +20,8 @@ const mockNextRouter = {
   refresh: jest.fn(),
 };
 let mockAuthNavigationPending = false;
+let mockListsHref: string | undefined;
+let mockListsChecking = false;
 
 function MockContainer({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
@@ -52,7 +54,12 @@ jest.mock("lucide-react", () => ({
   CalendarDays: () => null,
   Mail: () => null,
   ChevronRight: () => null,
+  List: () => null,
   LogOut: () => null,
+}));
+jest.mock("@/hooks/use-lists", () => ({
+  useListsHref: () => mockListsHref,
+  useListsAccessChecking: () => mockListsChecking,
 }));
 jest.mock("@workspace/ui/components/layout", () => ({
   Logo: () => null,
@@ -197,6 +204,8 @@ describe("auth redirects with route transitions", () => {
 
   beforeEach(() => {
     mockAuthNavigationPending = false;
+    mockListsHref = undefined;
+    mockListsChecking = false;
     jest.useFakeTimers();
     window.history.replaceState(null, "", "/home");
     container = document.createElement("div");
@@ -245,6 +254,17 @@ describe("auth redirects with route transitions", () => {
 
     renderPage(<HomeAppClient />);
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the Lists access check so Lists enters with Calendar and Mail", () => {
+    mockListsChecking = true;
+    renderPage(<HomeAppClient />);
+    expect(container.textContent).not.toContain("Calendar");
+
+    mockListsChecking = false;
+    mockListsHref = "/lists";
+    renderPage(<HomeAppClient />);
+    expect(container.querySelector('a[href="/lists"]')?.textContent).toContain("Lists");
   });
 
   it("waits for the session check before redirecting an unauthenticated visitor", () => {

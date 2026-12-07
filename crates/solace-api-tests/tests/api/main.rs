@@ -21,6 +21,7 @@ mod events_import;
 mod events_list;
 mod invitations;
 mod invites;
+mod lists;
 mod mail_account;
 mod mail_admin;
 mod mail_jmap;

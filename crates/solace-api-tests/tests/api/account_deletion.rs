@@ -296,6 +296,19 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
         )
         .await
         .expect_status(200));
+    exec(
+        db,
+        "INSERT INTO list_access (user_id, granted_at) VALUES ($1, now())",
+        &[&user.id],
+    )
+    .await;
+    ok(user
+        .post(
+            "/api/lists/items",
+            json!({"id": hex(16), "encryptedContent": fake_envelope(), "encryptionKeyVersion": 1}),
+        )
+        .await
+        .expect_status(200));
     ok(user
         .put(
             "/api/mail-settings",
@@ -551,6 +564,8 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
         "event_notification",
         "event_participant",
         "invite",
+        "list_access",
+        "list_item",
         "mail_directory_entry",
         "mail_jmap_sync_state",
         "mail_vault_backup",

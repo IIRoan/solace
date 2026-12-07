@@ -18,6 +18,8 @@ import {
   createBlindIndexTokens,
   decryptJsonPayload,
   encryptJsonPayload,
+  generateSharedKey,
+  importSharedKey,
   parseEncryptedJsonPayload,
 } from "./e2ee-crypto";
 import {
@@ -161,6 +163,22 @@ export class WebE2eeProvider implements E2eeProvider {
     return decryptJsonPayload<unknown>(session.accountKey, payload, aad).catch(
       () => null,
     );
+  }
+
+  async createSharedKey(): Promise<Uint8Array> {
+    return generateSharedKey();
+  }
+
+  async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
+    return JSON.stringify(await encryptJsonPayload(await importSharedKey(key), value, aad));
+  }
+
+  async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+    const payload = parseEncryptedJsonPayload(encrypted);
+    if (!payload) return null;
+    return importSharedKey(key)
+      .then((shared) => decryptJsonPayload<unknown>(shared, payload, aad))
+      .catch(() => null);
   }
   async encryptNotificationLead(
     eventId: string,

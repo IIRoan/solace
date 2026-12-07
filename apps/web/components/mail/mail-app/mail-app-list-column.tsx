@@ -13,6 +13,7 @@ import { MessageList } from "../message-list";
 import { MailMailboxHeader } from "../mail-mailbox-header";
 import { MailboxMenu } from "../mailbox-menu";
 import { NextEventCard } from "@/components/workspace/next-event-card";
+import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "../mail-app-list-chrome-state";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
 
@@ -221,6 +222,7 @@ export function MailAppListColumn({
   const listBodyRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const hasMailbox = Boolean(activeMailbox);
+  const listsHref = useListsHref();
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
 
   // When the header grows or shrinks, as search filters open or chips appear, the list glides to its new place instead of jumping.
@@ -286,6 +288,7 @@ export function MailAppListColumn({
           void handleSignOut().catch((error) => log.error("Failed to sign out", error))
         }
         onOpenSettings={() => setIsPaletteOpen(true)}
+        listsHref={listsHref}
         primaryAction={{
           label: "Compose",
           icon: <SquarePen aria-hidden className="size-[18px]" />,

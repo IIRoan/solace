@@ -14,7 +14,7 @@ export type EncryptedSearchShard = {
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-function bytesToBase64Url(bytes: Uint8Array): string {
+export function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
@@ -25,7 +25,7 @@ function bytesToBase64Url(bytes: Uint8Array): string {
     .replace(/=+$/g, "");
 }
 
-function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
+export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const padded = value
     .replace(/-/g, "+")
     .replace(/_/g, "/")

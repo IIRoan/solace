@@ -16,7 +16,7 @@ import { toast as sonnerToast } from "sonner";
 
 import { toast } from "./toast";
 
-const untilDismissed = { duration: Number.POSITIVE_INFINITY, closeButton: true };
+const linger = { duration: 8000, closeButton: true };
 const undo = { label: "Undo", onClick: () => {} };
 
 describe("toast", () => {
@@ -24,21 +24,21 @@ describe("toast", () => {
     jest.clearAllMocks();
   });
 
-  it("keeps an error open until dismissed", () => {
+  it("closes an error after eight seconds", () => {
     toast.error("Not saved.", { description: "Try again." });
 
     expect(sonnerToast.error).toHaveBeenCalledWith("Not saved.", {
-      ...untilDismissed,
+      ...linger,
       description: "Try again.",
     });
   });
 
-  it("keeps any toast with an action open until dismissed", () => {
+  it("closes a toast with an action after eight seconds", () => {
     toast.success("Message archived.", { action: undo });
     toast("Moved.", { action: undo });
 
-    expect(sonnerToast.success).toHaveBeenCalledWith("Message archived.", { ...untilDismissed, action: undo });
-    expect(sonnerToast).toHaveBeenCalledWith("Moved.", { ...untilDismissed, action: undo });
+    expect(sonnerToast.success).toHaveBeenCalledWith("Message archived.", { ...linger, action: undo });
+    expect(sonnerToast).toHaveBeenCalledWith("Moved.", { ...linger, action: undo });
   });
 
   it("lets the caller override the defaults", () => {

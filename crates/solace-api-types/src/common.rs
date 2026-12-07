@@ -89,6 +89,7 @@ id_types!(
     CalendarId,
     CategoryId,
     EventId,
+    ListItemId,
     InviteId,
     SessionId,
     PasskeyId,

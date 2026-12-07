@@ -1,5 +1,7 @@
 import { z } from "./zod";
 import { REMINDER_MINUTE_OPTIONS } from "./event-editor-options";
+import { listSectionsSchema } from "./lists-sections";
+import { listsPreferencesSchema } from "./lists-watch";
 import {
   riftboundImportedIdsSchema,
   riftboundPreferencesSchema,
@@ -26,6 +28,8 @@ export const SEALED_USER_SETTINGS_FIELDS = [
   "riftboundImportedIds",
   "keyboardShortcuts",
   "eventContentBound",
+  "lists",
+  "listSections",
 ] as const satisfies ReadonlyArray<keyof UserSettings>;
 
 export type UserSettingsPreferences = Pick<
@@ -69,6 +73,8 @@ const preferenceSchemas = {
   riftboundImportedIds: riftboundImportedIdsSchema,
   keyboardShortcuts: z.boolean(),
   eventContentBound: z.boolean(),
+  lists: listsPreferencesSchema,
+  listSections: listSectionsSchema,
 } satisfies Record<keyof UserSettingsPreferences, z.ZodTypeAny>;
 
 function isSealedField(key: string): key is keyof UserSettingsPreferences {

@@ -19,6 +19,7 @@ pub mod instant;
 pub mod integrations;
 pub mod invitations;
 pub mod invites;
+pub mod lists;
 pub mod mail;
 pub mod mail_admin;
 pub mod mail_settings;
@@ -64,6 +65,7 @@ fn api() -> OpenApiRouter<AppState> {
         .merge(auth::routes())
         .merge(account::routes())
         .merge(invites::routes())
+        .merge(lists::routes())
         .merge(calendars::routes())
         .merge(categories::routes())
         .merge(settings::routes())
