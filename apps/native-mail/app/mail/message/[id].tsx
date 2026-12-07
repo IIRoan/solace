@@ -167,9 +167,8 @@ export default function MailMessageScreen() {
         <MailReaderState content={content}>
           {message && (
             <View style={styles.messageBody}>
-              {/* Keyed so opening another message starts at the top. */}
               <MailZoomScrollView
-                key={messageId}
+                resetKey={messageId}
                 style={styles.messageScroll}
                 contentContainerStyle={styles.body}
               >

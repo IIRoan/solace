@@ -44,6 +44,7 @@ export const SECURE_STORE_KEYS = {
   E2EE_ENVELOPE_SALT: "E2EE_ENVELOPE_SALT",
   /** User id whose events are all bound to their row ids, so unbound event content is refused; cleared on sign-out. */
   E2EE_EVENT_CONTENT_BOUND: "E2EE_EVENT_CONTENT_BOUND",
+  E2EE_RETAINED_CONTENT_PROGRESS: "E2EE_RETAINED_CONTENT_PROGRESS",
   PUSH_TOKEN: "PUSH_TOKEN",
   THEME_PREFERENCE: "THEME_PREFERENCE",
   /** Login password persisted for mail vault decryption. Cleared on sign-out. */

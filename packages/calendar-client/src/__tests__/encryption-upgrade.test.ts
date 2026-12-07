@@ -221,6 +221,7 @@ describe("upgradeStoredEncryption", () => {
     subscriptionsWithReadableUrls?: string[];
   }) {
     return {
+      resealRetainedContent: jest.fn(async () => undefined),
       getEncryptionUpgrades: jest.fn(async () => ({
         eventsWithReadableAttributes: [],
         eventsWithUnsealedReminders: [],

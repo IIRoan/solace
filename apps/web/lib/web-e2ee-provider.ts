@@ -1,5 +1,6 @@
 /** Web E2EE modules wrapped for the platform-agnostic E2eeProvider interface from @workspace/calendar-client. */
 import type { E2eeProvider } from "@workspace/calendar-client";
+import { getActiveE2eeSession } from "./e2ee-session";
 import type {
   Calendar,
   CalendarEvent,
@@ -18,6 +19,8 @@ import {
   createBlindIndexTokens,
   decryptJsonPayload,
   encryptJsonPayload,
+  generateSharedKey,
+  importSharedKey,
   parseEncryptedJsonPayload,
 } from "./e2ee-crypto";
 import {
@@ -27,6 +30,7 @@ import {
 import {
   getStoredE2eeDevice,
   markStoredEventContentBound,
+  compareAndReplaceStoredRetainedProgress,
 } from "./e2ee-storage";
 import {
   attachCalendarEncryptionShadow,
@@ -85,6 +89,43 @@ export class WebE2eeProvider implements E2eeProvider {
 
   async hasActiveSession(): Promise<boolean> {
     return (await getE2eeSession()) !== null;
+  }
+
+  async captureSessionGuard(): Promise<() => boolean> {
+    const session = await getE2eeSession();
+    return () => session !== null && getActiveE2eeSession() === session;
+  }
+
+  async readRetainedContentProgress(
+    isCurrent: () => boolean,
+  ): Promise<string | null> {
+    const session = await getE2eeSession();
+    if (!session || !isCurrent() || getActiveE2eeSession() !== session)
+      throw new Error("Account session changed.");
+    const record = await getStoredE2eeDevice(session.userId);
+    if (!isCurrent() || getActiveE2eeSession() !== session)
+      throw new Error("Account session changed.");
+    return record?.userId === session.userId &&
+      record.deviceId === session.deviceId &&
+      typeof record.retainedContentProgress === "string"
+      ? record.retainedContentProgress
+      : null;
+  }
+
+  async compareAndReplaceRetainedContentProgress(
+    expected: string | null,
+    encrypted: string,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const session = await getE2eeSession();
+    if (!session) return false;
+    return compareAndReplaceStoredRetainedProgress(
+      session.userId,
+      session.deviceId,
+      expected,
+      encrypted,
+      () => isCurrent() && getActiveE2eeSession() === session,
+    );
   }
 
   private refusesUnboundContentFor(
@@ -161,6 +202,22 @@ export class WebE2eeProvider implements E2eeProvider {
     return decryptJsonPayload<unknown>(session.accountKey, payload, aad).catch(
       () => null,
     );
+  }
+
+  async createSharedKey(): Promise<Uint8Array> {
+    return generateSharedKey();
+  }
+
+  async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
+    return JSON.stringify(await encryptJsonPayload(await importSharedKey(key), value, aad));
+  }
+
+  async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+    const payload = parseEncryptedJsonPayload(encrypted);
+    if (!payload) return null;
+    return importSharedKey(key)
+      .then((shared) => decryptJsonPayload<unknown>(shared, payload, aad))
+      .catch(() => null);
   }
   async encryptNotificationLead(
     eventId: string,

@@ -41,6 +41,14 @@ pub enum Relation {
     EventTrash,
     #[sea_orm(has_many = "super::invite::Entity")]
     Invite,
+    #[sea_orm(has_one = "super::list_access::Entity")]
+    ListAccess,
+    #[sea_orm(has_many = "super::list_item::Entity")]
+    ListItem,
+    #[sea_orm(has_many = "super::list_share_invite::Entity")]
+    ListShareInvite,
+    #[sea_orm(has_one = "super::list_share_member::Entity")]
+    ListShareMember,
     #[sea_orm(has_one = "super::mail_directory_entry::Entity")]
     MailDirectoryEntry,
     #[sea_orm(has_many = "super::notification_job::Entity")]
@@ -112,6 +120,30 @@ impl Related<super::event_trash::Entity> for Entity {
 impl Related<super::invite::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Invite.def()
+    }
+}
+
+impl Related<super::list_access::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ListAccess.def()
+    }
+}
+
+impl Related<super::list_item::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ListItem.def()
+    }
+}
+
+impl Related<super::list_share_invite::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ListShareInvite.def()
+    }
+}
+
+impl Related<super::list_share_member::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ListShareMember.def()
     }
 }
 

@@ -423,6 +423,9 @@ export interface UserSettings {
   keyboardShortcuts?: boolean;
   /** Set once every event is bound to its row id; from then on unbound event content is refused. */
   eventContentBound?: boolean;
+  lists?: import("./lists-watch").ListsPreferences;
+  /** The sections of the account's own Lists board; a shared list keeps its own. */
+  listSections?: import("./lists-sections").ListSection[];
   createdAt: Date;
   updatedAt: Date;
 }

@@ -380,6 +380,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/e2ee/retained-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing. */
+        get: operations["getRetainedContent"];
+        /** Replaces only the ciphertext read by this client; row identity, AAD format and unrelated fields stay unchanged. */
+        put: operations["resealRetainedContent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/e2ee/upgrades": {
         parameters: {
             query?: never;
@@ -750,6 +768,207 @@ export interface paths {
         post?: never;
         /** Revokes one of the caller's invites unless it was already accepted. */
         delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the caller may use Lists; answered for every account so clients can hide the entry points. */
+        get: operations["getListsAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getListShareInvite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/invites/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["acceptListShareInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listListItems"];
+        put?: never;
+        post: operations["createListItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateListItem"];
+        post?: never;
+        delete: operations["deleteListItem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/link-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reads a pasted link for its title, score, ingredients and picture; the link is neither stored nor logged. */
+        post: operations["previewListLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Films, series and anime from IMDb and MyAnimeList and games from Steam that match a typed title; nothing is stored or logged. */
+        post: operations["searchListTitles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a shared list holding the caller's sealed copy of its key; an account shares one list at a time. */
+        post: operations["createListShare"];
+        /** Leaves an ended shared list; the last member to leave deletes it with its ideas. */
+        delete: operations["leaveListShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/share/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops sharing for both members; the list then takes no more writes. */
+        post: operations["endListShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/share/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stores the list key sealed with a secret that stays in the invite link; replaces the list's earlier invite. */
+        post: operations["createListShareInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/share/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces the list's sealed sections, only over the version the caller changed. */
+        put: operations["updateListShareSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/where-to-watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Which of Netflix, Prime Video and Crunchyroll stream a title in the caller's country (JustWatch); nothing is stored or logged. */
+        post: operations["listWhereToWatch"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1564,6 +1783,30 @@ export interface components {
         CreateInviteRequest: {
             email: string;
         };
+        CreateListItemRequest: {
+            encryptedContent: string;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            /** @description The row id the client proposes, which the ciphertext is bound to. */
+            id: string;
+            /** @description The caller's shared list, whose key sealed the idea; null or absent keeps it the caller's own. */
+            shareId?: string | null;
+        };
+        CreateListShareInviteRequest: {
+            /** @description The id the client proposes, which the sealed key is bound to. */
+            id: string;
+            /** @description The list key sealed with a secret that only travels in the invite link's fragment. */
+            sealedKey: string;
+        };
+        CreateListShareRequest: {
+            encryptedKey: string;
+            /** @description The creator's sections, sealed with the new list key; absent keeps the defaults. */
+            encryptedSettings?: string | null;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            /** @description The id the client proposes, which the sealed key is bound to. */
+            id: string;
+        };
         /** @description Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries. */
         CreateSubscriptionRequest: {
             color?: string;
@@ -2085,12 +2328,162 @@ export interface components {
         };
         /** @description `GET /api/account/invite/validate`: whether a token can still be used to sign up. */
         InviteValidation: components["schemas"]["InviteValid"] | components["schemas"]["InviteInvalid"];
+        JoinListShareRequest: {
+            /** @description The list key, sealed with the joining account's own key. */
+            encryptedKey: string;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+        };
+        ListItem: {
+            createdAt: components["schemas"]["Timestamp"];
+            /** @description Everything about the idea, sealed with the account key, or with the shared list's key when `share_id` is set; bound to `id` either way. */
+            encryptedContent: string;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            id: components["schemas"]["ListItemId"];
+            /** @description The shared list holding the idea; null for the account's own ideas. */
+            shareId: string | null;
+            updatedAt: components["schemas"]["Timestamp"];
+        };
+        ListItemId: string;
+        ListItemList: {
+            items: components["schemas"]["ListItem"][];
+            share: components["schemas"]["ListShare"] | null;
+        };
+        /** @enum {string} */
+        ListKind: "date" | "watch" | "play" | "cook";
+        /** @description What a pasted link says about itself; nothing of it is stored or logged on the server. */
+        ListLinkPreview: {
+            /** @description True for anime, which opens the anime site from Lists settings when no service carries it. */
+            anime: boolean;
+            description: string | null;
+            /** @description The English title, when the page's own title is romanised Japanese, such as on MyAnimeList. */
+            englishTitle: string | null;
+            /** Format: int32 */
+            episodes: number | null;
+            /** @description The page's image re-encoded as a small WebP `data:` URL, so viewers never contact the image host. */
+            image: string | null;
+            /** @description The title's IMDb id, which `where-to-watch` looks up. */
+            imdbId: string | null;
+            /** @description A recipe's ingredient lines. */
+            ingredients: string[];
+            kind: components["schemas"]["ListKind"] | null;
+            /** @description Such as "TV series" or "Movie". */
+            mediaType: string | null;
+            /** @description Pages about the same title, such as the MyAnimeList entry of an anime pasted from IMDb. */
+            related: components["schemas"]["ListRelatedLink"][];
+            /** Format: int32 */
+            runtimeMinutes: number | null;
+            /**
+             * Format: double
+             * @description The page's own rating, such as 8.6 out of 10.
+             */
+            score: number | null;
+            servings: string | null;
+            siteName: string | null;
+            source: components["schemas"]["ListLinkSource"];
+            /** @description A recipe's steps. */
+            steps: string[];
+            title: string;
+            /** @description The page the link ended at. */
+            url: string;
+            /** Format: int32 */
+            year: number | null;
+        };
+        ListLinkPreviewRequest: {
+            url: string;
+        };
+        /** @enum {string} */
+        ListLinkSource: "myanimelist" | "imdb" | "web";
+        /** @description A page about the same title, such as an anime's MyAnimeList entry found for its IMDb link. */
+        ListRelatedLink: {
+            label: string;
+            url: string;
+        };
+        ListSearchRequest: {
+            query: string;
+        };
+        /** @description A title the search found; adding it reads `url` like a pasted link. */
+        ListSearchResult: {
+            /** @description A small WebP `data:` URL, so viewers never contact image hosts. */
+            image: string | null;
+            kind: components["schemas"]["ListKind"];
+            mediaType: string | null;
+            /** Format: double */
+            score: number | null;
+            /** @description Where it was found: IMDb, MyAnimeList or Steam. */
+            site: string;
+            title: string;
+            url: string;
+            /** Format: int32 */
+            year: number | null;
+        };
+        /** @description Titles matching a typed search; neither the query nor the results are stored or logged. */
+        ListSearchResults: {
+            results: components["schemas"]["ListSearchResult"][];
+        };
+        /** @description A list two accounts share: one key, sealed separately with each member's own account key. */
+        ListShare: {
+            /** @description The list key sealed with the caller's account key and bound to the list's id. */
+            encryptedKey: string;
+            /** @description The list's sections, sealed with the list key and bound to its id; null until a member saves them. */
+            encryptedSettings: string | null;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            /** @description Set once a member stopped sharing: nothing more can be written, and each member copies the ideas and leaves. */
+            ended: boolean;
+            id: string;
+            /** @description Members in the order they joined. */
+            members: components["schemas"]["ListShareMember"][];
+        };
+        /** @description What the holder of an invite link sees before joining. */
+        ListShareInvite: {
+            expiresAt: components["schemas"]["Timestamp"];
+            id: string;
+            inviterEmail: string;
+            inviterName: string;
+            sealedKey: string;
+            shareId: string;
+        };
+        ListShareInviteCreated: {
+            expiresAt: components["schemas"]["Timestamp"];
+            id: string;
+        };
+        ListShareMember: {
+            email: string;
+            name: string;
+            /** @description True for the caller. */
+            you: boolean;
+        };
+        /**
+         * @description The streaming services Lists checks, in the order clients offer them.
+         * @enum {string}
+         */
+        ListStreamingService: "netflix" | "primeVideo" | "crunchyroll";
+        /** @description Where a title streams in one country; nothing of the request is stored or logged. */
+        ListWhereToWatch: {
+            /** @description The checked services that include it in their subscription there; empty when none do. */
+            services: components["schemas"]["ListStreamingService"][];
+        };
+        ListWhereToWatchRequest: {
+            /** @description ISO 3166-1 alpha-2, such as `NL`. */
+            country: string;
+            /** @description Picks the title among the search results when known; otherwise the year does. */
+            imdbId?: string;
+            title: string;
+            /** Format: int32 */
+            year?: number;
+        };
         ListedCategory: components["schemas"]["Category"] & {
             /**
              * Format: int64
              * @description Events that reference the category.
              */
             usageCount: number;
+        };
+        /** @description Whether this account may use Lists; clients hide every entry point without it. */
+        ListsAccess: {
+            enabled: boolean;
         };
         /** @description `GET /api/mail/oauth/access-token`: a Stalwart bearer; the wire keeps OAuth's snake_case. */
         MailAccessToken: {
@@ -2675,6 +3068,14 @@ export interface components {
             platform: string;
             token: string;
         };
+        ResealRetainedContentRequest: {
+            encryptedContent: components["schemas"]["RetainedContentEnvelope"];
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            expectedEncryptedContent: string;
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
         /** @description Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset. */
         ResetSnapshot: {
             calendars: components["schemas"]["EncryptionCalendar"][];
@@ -2684,6 +3085,54 @@ export interface components {
         ResolveRiftboundStoreRequest: {
             eventId: string;
         };
+        RetainedContent: {
+            encryptedContent: string;
+            /**
+             * Format: int32
+             * @description The stored AAD format, which resealing preserves independently of the payload key generation.
+             */
+            encryptionKeyVersion: number;
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
+        /** @enum {string} */
+        RetainedContentAlgorithm: "AES-GCM";
+        /** @description Counts describe public envelope metadata, not proof that the ciphertext opens. */
+        RetainedContentCount: {
+            /** Format: int64 */
+            generationOne: number;
+            kind: string;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unclassified: number;
+        };
+        RetainedContentCursor: {
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
+        /** @description Public ciphertext metadata, validated with the request; decrypted JSON remains opaque to the server. */
+        RetainedContentEnvelope: {
+            algorithm: components["schemas"]["RetainedContentAlgorithm"];
+            ciphertext: string;
+            iv: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description A bounded resumable batch and owner-only aggregate inventory; unmeasured domains prevent retirement claims. */
+        RetainedContentInventory: {
+            /** Format: int32 */
+            accountKeyVersion: number;
+            batch: components["schemas"]["RetainedContent"][];
+            counts: components["schemas"]["RetainedContentCount"][];
+            nextCursor: components["schemas"]["RetainedContentCursor"] | null;
+            unmeasured: string[];
+        };
+        /**
+         * @description Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
+         * @enum {string}
+         */
+        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts";
         RiftboundEventsRequest: {
             includeRegistrations: boolean;
             storeIds: string[];
@@ -2957,6 +3406,18 @@ export interface components {
             reminder?: number | null;
             start?: string;
             timezone?: string;
+        };
+        UpdateListItemRequest: {
+            encryptedContent: string;
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            /** @description Where the idea belongs from now on, as for a new idea. */
+            shareId?: string | null;
+        };
+        UpdateListShareSettingsRequest: {
+            encryptedSettings: string;
+            /** @description The sealed sections the change was made over; null when there were none. A mismatch answers 409. */
+            expectedEncryptedSettings?: string | null;
         };
         UpdateSettingsRequest: {
             browserNotifications?: boolean;
@@ -3685,6 +4146,58 @@ export interface operations {
             };
         };
     };
+    getRetainedContent: {
+        parameters: {
+            query?: {
+                afterKind?: components["schemas"]["RetainedContentKind"];
+                afterId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetainedContentInventory"];
+                };
+            };
+        };
+    };
+    resealRetainedContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResealRetainedContentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+            /** @description Content changed or account not migrated */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getEncryptionUpgrades: {
         parameters: {
             query?: never;
@@ -4392,6 +4905,333 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessFlag"];
+                };
+            };
+        };
+    };
+    getListsAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListsAccess"];
+                };
+            };
+        };
+    };
+    getListShareInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListShareInvite"];
+                };
+            };
+        };
+    };
+    acceptListShareInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinListShareRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListShare"];
+                };
+            };
+        };
+    };
+    listListItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListItemList"];
+                };
+            };
+        };
+    };
+    createListItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateListItemRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListItem"];
+                };
+            };
+        };
+    };
+    updateListItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateListItemRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListItem"];
+                };
+            };
+        };
+    };
+    deleteListItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+        };
+    };
+    previewListLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListLinkPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListLinkPreview"];
+                };
+            };
+        };
+    };
+    searchListTitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListSearchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSearchResults"];
+                };
+            };
+        };
+    };
+    createListShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateListShareRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListShare"];
+                };
+            };
+        };
+    };
+    leaveListShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+        };
+    };
+    endListShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+        };
+    };
+    createListShareInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateListShareInviteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListShareInviteCreated"];
+                };
+            };
+        };
+    };
+    updateListShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateListShareSettingsRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listWhereToWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListWhereToWatchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWhereToWatch"];
                 };
             };
         };

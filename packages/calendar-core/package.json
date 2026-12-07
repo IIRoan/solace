@@ -24,9 +24,13 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./after-paint": "./src/after-paint.ts",
+    "./auth-session": "./src/auth-session.ts",
+    "./encryption-protocol": "./src/encryption-protocol.ts",
     "./crypto-policy": "./src/crypto-policy.ts",
     "./report-redaction": "./src/report-redaction.ts",
     "./product-info": "./src/product-info.ts",
+    "./product-routes": "./src/product-routes.ts",
     "./zod": "./src/zod.ts",
     "./sanitize-email-html": "./src/sanitize-email-html.ts",
     "./mail-html": "./src/mail-html.ts",

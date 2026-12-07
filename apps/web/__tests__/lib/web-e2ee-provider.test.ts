@@ -22,6 +22,7 @@ jest.mock("../../lib/e2ee-notification-title", () => ({
 jest.mock("../../lib/e2ee-storage", () => ({
   getStoredE2eeDevice: jest.fn(),
   markStoredEventContentBound: jest.fn(),
+  compareAndReplaceStoredRetainedProgress: jest.fn(),
 }));
 
 import type { CalendarEvent } from "@workspace/calendar-core";
@@ -33,11 +34,22 @@ import {
 } from "../../lib/e2ee-storage";
 import { WebE2eeProvider } from "../../lib/web-e2ee-provider";
 
-const mockSession = getEncryptionSession as jest.MockedFunction<typeof getEncryptionSession>;
-const mockDecrypt = decryptJsonPayload as jest.MockedFunction<typeof decryptJsonPayload>;
-const mockStoredDevice = getStoredE2eeDevice as jest.MockedFunction<typeof getStoredE2eeDevice>;
+const mockSession = getEncryptionSession as jest.MockedFunction<
+  typeof getEncryptionSession
+>;
+const mockDecrypt = decryptJsonPayload as jest.MockedFunction<
+  typeof decryptJsonPayload
+>;
+const mockStoredDevice = getStoredE2eeDevice as jest.MockedFunction<
+  typeof getStoredE2eeDevice
+>;
 
-const envelope = JSON.stringify({ version: 1, algorithm: "AES-GCM", iv: "iv", ciphertext: "c" });
+const envelope = JSON.stringify({
+  version: 1,
+  algorithm: "AES-GCM",
+  iv: "iv",
+  ciphertext: "c",
+});
 
 function event(id: string, encryptionKeyVersion: number): CalendarEvent {
   return {
@@ -80,13 +92,17 @@ describe("WebE2eeProvider event content", () => {
 
   it("opens unbound content until this device is marked bound, then refuses it", async () => {
     const provider = new WebE2eeProvider();
-    await expect(provider.hydrateEncryptedEvent(event("e1", 1))).resolves.toMatchObject({ title: "Gym" });
+    await expect(
+      provider.hydrateEncryptedEvent(event("e1", 1)),
+    ).resolves.toMatchObject({ title: "Gym" });
     expect(mockDecrypt.mock.calls[0]?.[2]).toBe("event-content:v1");
 
     await provider.markEventContentBound();
 
     expect(markStoredEventContentBound).toHaveBeenCalledWith("user-1");
-    await expect(provider.hydrateEncryptedEvent(event("e1", 1))).resolves.toMatchObject({
+    await expect(
+      provider.hydrateEncryptedEvent(event("e1", 1)),
+    ).resolves.toMatchObject({
       title: "Encrypted event",
       contentUnavailable: true,
     });
@@ -100,20 +116,96 @@ describe("WebE2eeProvider event content", () => {
       new WebE2eeProvider().hydrateEncryptedEvent(event("e1", 1)),
     ).resolves.toMatchObject({ contentUnavailable: true });
     expect(mockDecrypt).not.toHaveBeenCalled();
-    await expect(new WebE2eeProvider().refusesUnboundContent()).resolves.toBe(true);
+    await expect(new WebE2eeProvider().refusesUnboundContent()).resolves.toBe(
+      true,
+    );
   });
 });
 
-
 it("rechecks the event binding marker after a failed read and after a new encryption session", async () => {
-  const first = { userId: "same-user", deviceId: "device-a", accountKey: {} as CryptoKey, blindIndexKey: {} as CryptoKey, activatedAt: new Date() };
+  const first = {
+    userId: "same-user",
+    deviceId: "device-a",
+    accountKey: {} as CryptoKey,
+    blindIndexKey: {} as CryptoKey,
+    activatedAt: new Date(),
+  };
   mockSession.mockResolvedValue(first);
   mockStoredDevice.mockRejectedValueOnce(new Error("storage unavailable"));
   const provider = new WebE2eeProvider();
-  await expect(provider.refusesUnboundContent()).rejects.toThrow("storage unavailable");
+  await expect(provider.refusesUnboundContent()).rejects.toThrow(
+    "storage unavailable",
+  );
   mockStoredDevice.mockResolvedValueOnce(null);
   await expect(provider.refusesUnboundContent()).resolves.toBe(false);
   mockSession.mockResolvedValue({ ...first, deviceId: "device-b" });
   mockStoredDevice.mockResolvedValueOnce({ eventContentBound: true } as never);
   await expect(provider.refusesUnboundContent()).resolves.toBe(true);
+});
+
+it("binds background writes to one web unlock instance", async () => {
+  const { getActiveE2eeSession, setActiveE2eeSession, clearActiveE2eeSession } =
+    await import("../../lib/e2ee-session");
+  const session = {
+    userId: "synthetic-user",
+    deviceId: "synthetic-device",
+    accountKey: {} as CryptoKey,
+    blindIndexKey: {} as CryptoKey,
+    activatedAt: new Date(),
+  };
+  setActiveE2eeSession(session);
+  mockSession.mockImplementation(async () => getActiveE2eeSession());
+  const provider = new WebE2eeProvider();
+  const isCurrent = await provider.captureSessionGuard();
+  expect(isCurrent()).toBe(true);
+  setActiveE2eeSession({ ...session });
+  expect(isCurrent()).toBe(false);
+  const next = await provider.captureSessionGuard();
+  expect(next()).toBe(true);
+  clearActiveE2eeSession();
+  expect(next()).toBe(false);
+});
+
+it("does not return another device's progress or a read finishing after same-account re-unlock", async () => {
+  const { getActiveE2eeSession, setActiveE2eeSession, clearActiveE2eeSession } =
+    await import("../../lib/e2ee-session");
+  const session = {
+    userId: "synthetic-user",
+    deviceId: "device-a",
+    accountKey: {} as CryptoKey,
+    blindIndexKey: {} as CryptoKey,
+    activatedAt: new Date(),
+  };
+  setActiveE2eeSession(session);
+  mockSession.mockImplementation(async () => getActiveE2eeSession());
+  const provider = new WebE2eeProvider();
+  const guard = await provider.captureSessionGuard();
+  mockStoredDevice.mockResolvedValueOnce({
+    deviceId: "device-b",
+    retainedContentProgress: "foreign-ciphertext",
+  } as never);
+  expect(await provider.readRetainedContentProgress(guard)).toBeNull();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  mockStoredDevice.mockImplementationOnce(async () => {
+    started();
+    await wait;
+    return {
+      deviceId: "device-a",
+      retainedContentProgress: "old-ciphertext",
+    } as never;
+  });
+  const read = provider.readRetainedContentProgress(guard);
+  const rejected = expect(read).rejects.toThrow("session changed");
+  await ready;
+  setActiveE2eeSession({ ...session });
+  release();
+  await rejected;
+  clearActiveE2eeSession();
 });

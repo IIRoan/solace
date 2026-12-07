@@ -2,7 +2,11 @@ GitHub issues and PRs follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and root A
 
 Subscribed calendar names are sealed in the shared client. Background sealing sends the subscription's opaque `nameRevision` as `expectedNameRevision`; the API compares it under row locks so a newer rename wins, and database triggers discard search tokens from older API instances during deployment.
 
+Historical name/settings resealing uses the shared `GET/PUT /api/e2ee/retained-content` ciphertext/version CAS; preserve the full JSON and original AAD, and keep `WebE2eeProvider.captureSessionGuard` bound to one unlock instance through HTTP `isCurrent`. Activation does not prove historical completion or permit key retirement.
+
 Auth uses rolling 14-day app and passkey sessions; Better Auth checks hourly and on focus/reconnect, with renewal cookies forwarded by the API.
+
+The root layout holds only what every page needs (theme, fonts, toasts, route transitions, `SurfaceMotionProvider`). `QueryProvider` (session guard, E2EE bootstrap), `SettingsProvider` and `CalendarProvider` live in `app/(app)/layout.tsx`; a route that needs them goes inside `app/(app)/`, and public pages stay outside so they never load mail, calendar or crypto code. The landing page is server-rendered with no session gate: `proxy.ts` redirects `/` to `/home` when a Better Auth session cookie (`__Secure-better-auth.session_token` or `better-auth.session_token`) is present, and the lazily loaded `LandingSessionRedirect` covers sessions the cookie check cannot see.
 
 Fresh password sign-ins migrate legacy account keys through `PUT /api/e2ee/migrate` using compare-and-replace and proof of the current derived auth key. A fresh AES account key retains the old key inside its encrypted keyring; local AES device wrapping keys stay non-extractable in IndexedDB. New mail vaults seal their fresh secret only under account key version 2. Keep legacy readers and preserve session guards around migration writes; shared defaults live in `calendar-core` `crypto-policy.json`. Mail-v3 signing and 256-bit `SR2` recovery are mandatory, with no server capability flag or older writer fallback. Solace is pre-release: old binaries and recovery formats need not remain compatible. Rollout and retirement rules live in `docs/post-quantum-migration.md` and `docs/crypto-policy.md` at the repository root.
 

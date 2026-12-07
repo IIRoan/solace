@@ -55,7 +55,6 @@ export {
   SheetTrigger,
 } from "./sheet";
 export { Skeleton } from "./skeleton";
-export { GlobalLoadingScreen } from "./global-loading-screen";
 export {
   DashboardSkeleton,
   SettingsDialogSkeleton,

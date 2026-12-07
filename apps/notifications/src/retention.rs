@@ -69,6 +69,13 @@ pub fn rules() -> Vec<Rule> {
             "notification_log",
             "created_at < $1",
         ),
+        // An expired invite link opens nothing.
+        batch_delete(
+            "list_share_invite",
+            0,
+            "list_share_invite",
+            "expires_at < $1",
+        ),
         // The app re-registers its device on launch.
         batch_delete("push_device", 180, "push_device", "last_seen_at < $1"),
         // Deleted events can be restored for 30 days.
@@ -153,6 +160,7 @@ mod tests {
                 ("notification_job_sent", 7),
                 ("notification_job_dead", 30),
                 ("notification_log", 30),
+                ("list_share_invite", 0),
                 ("push_device", 180),
                 ("event_trash", 30),
             ]

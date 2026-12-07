@@ -17,6 +17,8 @@ export interface StoredE2eeDeviceRecord {
   envelopeSalt?: string;
   /** Set once every event of the account is bound to its row id; unbound event content is refused from then on. */
   eventContentBound?: boolean;
+  /** Account-key ciphertext only; cleared on sign-out even when the last readable key is kept. */
+  retainedContentProgress?: string;
 }
 
 function openDatabase(): Promise<IDBDatabase | null> {
@@ -90,11 +92,18 @@ export async function putStoredE2eeDevice(
     const request = store.get(record.userId);
     request.onsuccess = () => {
       const current = request.result as StoredE2eeDeviceRecord | undefined;
-      store.put(
-        current?.userId === record.userId && current.eventContentBound === true
-          ? { ...record, eventContentBound: true }
-          : record,
-      );
+      store.put({
+        ...record,
+        ...(current?.userId === record.userId &&
+        current.eventContentBound === true
+          ? { eventContentBound: true }
+          : {}),
+        retainedContentProgress:
+          current?.userId === record.userId &&
+          current.deviceId === record.deviceId
+            ? current.retainedContentProgress
+            : undefined,
+      });
     };
   });
 }
@@ -160,6 +169,34 @@ export async function markStoredEventContentBound(
   );
 }
 
+export async function compareAndReplaceStoredRetainedProgress(
+  userId: string,
+  deviceId: string,
+  expected: string | null,
+  encrypted: string,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  if (encrypted.length > 2048)
+    throw new Error("Encrypted progress exceeds its limit.");
+  let changed = false;
+  await updateStoredE2eeDevice(userId, (record) => {
+    const stored =
+      typeof record.retainedContentProgress === "string"
+        ? record.retainedContentProgress
+        : null;
+    if (
+      !isCurrent() ||
+      record.userId !== userId ||
+      record.deviceId !== deviceId ||
+      stored !== expected
+    )
+      return null;
+    changed = true;
+    return { ...record, retainedContentProgress: encrypted };
+  });
+  return changed && isCurrent();
+}
+
 /** Sign-out keeps a device key no password envelope is known to hold, since it may be the only copy of the account key. */
 export async function listRecoverableE2eeDevices(): Promise<
   StoredE2eeDeviceRecord[]
@@ -177,9 +214,14 @@ export async function deleteRecoverableE2eeDevices(): Promise<void> {
     const read = store.getAll();
     read.onsuccess = () => {
       const records: StoredE2eeDeviceRecord[] = read.result;
-      for (const { eventContentBound, ...record } of records) {
+      for (const {
+        eventContentBound,
+        retainedContentProgress,
+        ...record
+      } of records) {
         if (record.envelopeSalt) store.delete(record.userId);
-        else if (eventContentBound) store.put(record);
+        else if (eventContentBound || retainedContentProgress)
+          store.put(record);
       }
     };
   });

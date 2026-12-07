@@ -51,6 +51,21 @@ import {
 const log = createLogger("native:e2ee");
 
 let deviceStorageQueue = Promise.resolve();
+let deviceStorageGeneration = 0;
+const deviceProgressSessions = new WeakMap<E2eeSession, number>();
+
+function progressSessionCurrent(
+  session: E2eeSession | null,
+  generation: number,
+): boolean {
+  if (!session) return false;
+  if (!deviceProgressSessions.has(session))
+    deviceProgressSessions.set(session, generation);
+  return (
+    generation === deviceStorageGeneration &&
+    deviceProgressSessions.get(session) === generation
+  );
+}
 
 function withDeviceStorage<T>(run: () => Promise<T>): Promise<T> {
   const operation = deviceStorageQueue.then(run);
@@ -63,6 +78,38 @@ function withDeviceStorage<T>(run: () => Promise<T>): Promise<T> {
 
 function assertCurrent(isCurrent: () => boolean): void {
   if (!isCurrent()) throw new Error("Account session changed.");
+}
+
+const retainedProgressSchema = z
+  .object({
+    userId: z.string().min(1).max(128),
+    deviceId: z.string().min(1).max(128),
+    encrypted: z.string().min(1).max(2048),
+  })
+  .strict();
+
+async function readRetainedProgressFor(
+  session: E2eeSession,
+): Promise<string | null> {
+  const raw = await SecureStore.getItemAsync(
+    SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS,
+  );
+  if (
+    !raw ||
+    raw.length > 16_384 ||
+    new TextEncoder().encode(raw).byteLength > 16_384
+  )
+    return null;
+  try {
+    const parsed = retainedProgressSchema.safeParse(JSON.parse(raw));
+    return parsed.success &&
+      parsed.data.userId === session.userId &&
+      parsed.data.deviceId === session.deviceId
+      ? parsed.data.encrypted
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface E2eeSession {
@@ -286,9 +333,13 @@ export async function recoverableStoredDeviceId(): Promise<string | null> {
 
 /** Forgets this device's key pair only when the password envelope is known to hold its account key; otherwise it may be the only copy. */
 export async function clearRecoverableStoredDevice(): Promise<void> {
+  deviceStorageGeneration++;
   await withDeviceStorage(async () => {
     await SecureStore.deleteItemAsync(
       SECURE_STORE_KEYS.E2EE_EVENT_CONTENT_BOUND,
+    );
+    await SecureStore.deleteItemAsync(
+      SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS,
     );
     if (
       !(await SecureStore.getItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT))
@@ -642,6 +693,63 @@ export function createNativeE2eeProvider({
       return (await waitForSession()) !== null;
     },
 
+    async captureSessionGuard(): Promise<() => boolean> {
+      const generation = deviceStorageGeneration;
+      const session = await waitForSession();
+      if (session) progressSessionCurrent(session, generation);
+      return () =>
+        getSession() === session && progressSessionCurrent(session, generation);
+    },
+
+    async readRetainedContentProgress(
+      isCurrent: () => boolean,
+    ): Promise<string | null> {
+      const generation = deviceStorageGeneration;
+      const session = await waitForSession();
+      if (!session) throw new Error("Account session changed.");
+      const current = () =>
+        isCurrent() &&
+        getSession() === session &&
+        progressSessionCurrent(session, generation);
+      return withDeviceStorage(async () => {
+        assertCurrent(current);
+        const encrypted = await readRetainedProgressFor(session);
+        assertCurrent(current);
+        return encrypted;
+      });
+    },
+
+    async compareAndReplaceRetainedContentProgress(
+      expected: string | null,
+      encrypted: string,
+      isCurrent: () => boolean,
+    ): Promise<boolean> {
+      const generation = deviceStorageGeneration;
+      const session = await waitForSession();
+      if (!session) throw new Error("Account session changed.");
+      const current = () =>
+        isCurrent() &&
+        getSession() === session &&
+        progressSessionCurrent(session, generation);
+      return withDeviceStorage(async () => {
+        assertCurrent(current);
+        const stored = await readRetainedProgressFor(session);
+        assertCurrent(current);
+        if (stored !== expected) return false;
+        const value = retainedProgressSchema.parse({
+          userId: session.userId,
+          deviceId: session.deviceId,
+          encrypted,
+        });
+        await SecureStore.setItemAsync(
+          SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS,
+          JSON.stringify(value),
+        );
+        assertCurrent(current);
+        return true;
+      });
+    },
+
     async hydrateEncryptedEvent(event: CalendarEvent): Promise<CalendarEvent> {
       const session = event.encryptedContent ? await waitForSession() : null;
       const e2ee = session ? await getModule().catch(() => null) : null;
@@ -701,6 +809,28 @@ export function createNativeE2eeProvider({
       }
       return e2ee
         .decryptJsonPayload<unknown>(session.accountKey, payload, aad)
+        .catch(() => null);
+    },
+
+    async createSharedKey(): Promise<Uint8Array> {
+      const e2ee = await getModule();
+      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
+      return e2ee.generateSharedKey();
+    },
+
+    async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
+      const e2ee = await getModule();
+      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
+      return JSON.stringify(await e2ee.encryptJsonPayload(await e2ee.importSharedKey(key), value, aad));
+    },
+
+    async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+      const e2ee = await getModule();
+      const payload = parseEncryptedJsonPayload(encrypted);
+      if (!e2ee || !payload) return null;
+      return e2ee
+        .importSharedKey(key)
+        .then((shared) => e2ee.decryptJsonPayload<unknown>(shared, payload, aad))
         .catch(() => null);
     },
 

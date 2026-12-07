@@ -27,6 +27,7 @@ jobs:
     runs-on: ${{ inputs.platform == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
     env:
       SOLACE_E2E: "1"
+      SOLACE_E2E_DIAGNOSTIC_TIMINGS: ${{ inputs.diagnostic && '1' || '' }}
       E2E_PLATFORM: ${{ inputs.platform }}
       E2E_APP: ${{ inputs.app }}
       CI: "1"

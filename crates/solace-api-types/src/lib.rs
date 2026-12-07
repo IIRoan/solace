@@ -8,6 +8,7 @@ pub mod common;
 pub mod e2ee;
 pub mod events;
 pub mod health;
+pub mod lists;
 pub mod mail;
 pub mod mail_settings;
 pub mod notifications;
@@ -67,6 +68,30 @@ pub use common::{ErrorResponse, SuccessMessage, Timestamp};
     categories::CategoryList,
     categories::CreateCategoryRequest,
     categories::UpdateCategoryRequest,
+    lists::ListsAccess,
+    lists::ListItem,
+    lists::ListItemList,
+    lists::CreateListItemRequest,
+    lists::UpdateListItemRequest,
+    lists::ListShare,
+    lists::ListShareMember,
+    lists::CreateListShareRequest,
+    lists::CreateListShareInviteRequest,
+    lists::ListShareInviteCreated,
+    lists::ListShareInvite,
+    lists::JoinListShareRequest,
+    lists::UpdateListShareSettingsRequest,
+    lists::ListLinkPreviewRequest,
+    lists::ListLinkSource,
+    lists::ListKind,
+    lists::ListRelatedLink,
+    lists::ListSearchRequest,
+    lists::ListSearchResult,
+    lists::ListSearchResults,
+    lists::ListLinkPreview,
+    lists::ListWhereToWatchRequest,
+    lists::ListStreamingService,
+    lists::ListWhereToWatch,
     common::Timestamp,
     common::ErrorResponse,
     common::SuccessMessage,

@@ -118,6 +118,17 @@ describe("sealed user settings", () => {
     expect((await server.service.getUserSettings()).keyboardShortcuts).toBe(false);
   });
 
+  it("keeps Lists settings with the account, sealed, so every device opens the same ones", async () => {
+    const lists = { country: "NL", animeSite: "https://anime.example.com/search?q={title}", watchSite: "" };
+    const server = statefulServer({});
+
+    await server.service.updateUserSettings({ lists });
+
+    expect(server.preferences()).toMatchObject({ lists });
+    expect(server.row).not.toHaveProperty("lists");
+    expect((await server.service.getUserSettings()).lists).toEqual(lists);
+  });
+
   it("seals the Riot ID and frequent stores instead of sending readable integration settings", async () => {
     const riftbound = { ...DEFAULT_RIFTBOUND_PREFERENCES, riotId: "Fixture User#EU" };
     const { put, service } = setup({});

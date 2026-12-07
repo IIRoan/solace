@@ -28,6 +28,7 @@ patches:
                           printf 'shutdown frontend ft_rollout_ready; shutdown frontend ft_edge_admin\n' |
                             curl --silent --show-error --max-time 2 --unix-socket /run/solace-gateway/solace-haproxy.sock telnet://localhost
                           sleep 18
+            initContainers:
               - name: gateway
                 ports:
                   - containerPort: 8081

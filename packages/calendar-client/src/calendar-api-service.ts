@@ -1,4 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
+import { resealRetainedContent } from "./retained-content";
 import { HttpClient, type ApiResponse, type RequestOptions } from "./http-client";
 import {
   NoopE2eeProvider,
@@ -28,6 +29,30 @@ import {
   UNBOUND_SUBSCRIPTION_URL_AAD,
   feedSyncUrl,
   isFeedSyncDue,
+  LIST_ITEM_ENCRYPTION_KEY_VERSION,
+  listItemAad,
+  parseListItemContent,
+  base64UrlToBytes,
+  listInviteLink,
+  listKeyPayload,
+  listShareInviteAad,
+  listShareKeyAad,
+  listShareSettingsAad,
+  listShareSettingsPayload,
+  listWriteShare,
+  mergeListSections,
+  parseListInvite,
+  parseListKeyPayload,
+  parseListShareSettings,
+  resolveListSections,
+  type ListBoard,
+  type ListIdea,
+  type ListItemContent,
+  type ListLinkPreview,
+  type ListSection,
+  type ListShareInviteView,
+  type ListShareKey,
+  type ListShareView,
 } from "@workspace/calendar-core";
 import type {
   CalendarEvent,
@@ -137,6 +162,7 @@ export class CalendarApiService {
   private riftboundImport: Promise<{ eventsCreated: number; failedEvents: number; events: RiftboundPublicEvent[] }> | null = null;
   private defaultCalendarsSeed: Promise<boolean> | null = null;
   private settingsWrites: Promise<unknown> = Promise.resolve();
+  private retainedContentRun: { isCurrent: () => boolean; promise: Promise<void> } | null = null;
 
   constructor(client: HttpClient, e2eeProvider?: E2eeProvider) {
     this.client = client;
@@ -573,6 +599,22 @@ export class CalendarApiService {
     } catch (error) {
       throw this.transformError(error, "Failed to load encryption upgrades");
     }
+  }
+
+  /** Re-seals historical names and settings without crossing an unlock or provider change. */
+  async resealRetainedContent(): Promise<void> {
+    const generation = this.providerGeneration;
+    const provider = this.e2ee;
+    const sessionCurrent = await provider.captureSessionGuard();
+    const isCurrent = () => generation === this.providerGeneration && sessionCurrent();
+    if (!isCurrent()) return;
+    if (this.retainedContentRun?.isCurrent()) return this.retainedContentRun.promise;
+    const entry = { isCurrent, promise: Promise.resolve() };
+    entry.promise = resealRetainedContent(this.client, provider, isCurrent).finally(() => {
+      if (this.retainedContentRun === entry) this.retainedContentRun = null;
+    });
+    this.retainedContentRun = entry;
+    return entry.promise;
   }
 
   /** The stored content opened, or null when it does not open on this device. */
@@ -1119,6 +1161,333 @@ export class CalendarApiService {
       return await this.client.delete<Schema<"SuccessMessage">>("/api/settings");
     } catch (error) {
       throw this.transformError(error, "Failed to reset user settings");
+    }
+  }
+
+  // ─── Lists ───────────────────────────────────────────────────────────────────
+
+  async getListsAccess(): Promise<boolean> {
+    try {
+      const { enabled } = await this.client.get<Schema<"ListsAccess">>("/api/lists/access");
+      return enabled;
+    } catch (error) {
+      throw this.transformError(error, "Failed to check access to Lists");
+    }
+  }
+
+  /** Every idea this account sees, opened on this device; sharing's background moves that fail are retried on the next load. */
+  async listListIdeas(): Promise<ListBoard> {
+    try {
+      const board = await this.loadListBoard();
+      const share = board.share;
+      if (share?.ended && share.key) return await this.leaveEndedListShare(board).catch(() => board);
+      const target = listWriteShare(share);
+      if (!target || !board.ideas.some((idea) => idea.shareId === null && idea.content)) return board;
+      const carried = await this.carryOwnListSections(board).catch(() => board);
+      return await this.moveIdeasIntoShare(carried, target);
+    } catch (error) {
+      throw this.transformError(error, "Failed to load your lists");
+    }
+  }
+
+  private async loadListBoard(): Promise<ListBoard> {
+    const { items, share } = await this.client.get<Schema<"ListItemList">>("/api/lists/items");
+    const view = share ? await this.openListShare(share) : null;
+    const ideas = await Promise.all(items.map((item) => this.openListIdea(item, view)));
+    return { ideas, share: view };
+  }
+
+  private async openListShare(share: ApiResponse<"ListShare">): Promise<ListShareView> {
+    const opened = await this.e2ee
+      .decryptJson(share.encryptedKey, listShareKeyAad(share.id))
+      .catch(() => null);
+    const key = parseListKeyPayload(opened);
+    const encryptedSettings = share.encryptedSettings ?? null;
+    const settings =
+      key && encryptedSettings
+        ? await this.e2ee.decryptJsonWithKey(key, encryptedSettings, listShareSettingsAad(share.id))
+        : null;
+    return {
+      id: share.id,
+      ended: share.ended,
+      members: share.members,
+      key,
+      sections: parseListShareSettings(settings),
+      encryptedSettings,
+    };
+  }
+
+  /** Saves the shared list's sections made by `change`; when the partner saved first, `change` is made again over theirs. */
+  async saveListSections(share: ListShareView, change: (sections: ListSection[]) => ListSection[]): Promise<ListShareView> {
+    try {
+      return await this.writeListSections(share, change, 0);
+    } catch (error) {
+      throw this.transformError(error, "The sections could not be saved");
+    }
+  }
+
+  private async writeListSections(
+    share: ListShareView,
+    change: (sections: ListSection[]) => ListSection[],
+    attempt: number,
+  ): Promise<ListShareView> {
+    const target = listWriteShare(share);
+    if (!target) throw new Error("This shared list has ended.");
+    const sections = change(resolveListSections(share.sections));
+    const encryptedSettings = await this.sealListSections(target, sections);
+    try {
+      await this.client.put<unknown>("/api/lists/share/settings", {
+        encryptedSettings,
+        expectedEncryptedSettings: share.encryptedSettings,
+      } satisfies Schema<"UpdateListShareSettingsRequest">);
+      return { ...share, sections, encryptedSettings };
+    } catch (error) {
+      if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
+      const { share: fresh } = await this.client.get<Schema<"ListItemList">>("/api/lists/items");
+      if (fresh?.id !== target.id) throw error;
+      return this.writeListSections(await this.openListShare(fresh), change, attempt + 1);
+    }
+  }
+
+  private sealListSections(share: ListShareKey, sections: readonly ListSection[]): Promise<string> {
+    return this.e2ee.encryptJsonWithKey(share.key, listShareSettingsPayload(sections), listShareSettingsAad(share.id));
+  }
+
+  /** The account's own sections join the shared list's before its ideas do, so none of them lands in Dates. */
+  private async carryOwnListSections(board: ListBoard): Promise<ListBoard> {
+    const share = board.share;
+    const own = (await this.getUserSettings()).listSections;
+    if (!share || !own) return board;
+    const shared = resolveListSections(share.sections);
+    if (share.sections && mergeListSections(shared, own).length === shared.length) return board;
+    const saved = await this.saveListSections(share, (current) =>
+      share.sections ? mergeListSections(current, own) : mergeListSections(own, current),
+    );
+    return { ...board, share: saved };
+  }
+
+  private async openListIdea(item: ApiResponse<"ListItem">, share: ListShareView | null): Promise<ListIdea> {
+    const shareId = item.shareId ?? null;
+    const key = shareId !== null && share?.id === shareId ? share.key : null;
+    const aad = listItemAad(item.id);
+    let opened: unknown = null;
+    if (shareId === null) opened = await this.e2ee.decryptJson(item.encryptedContent, aad).catch(() => null);
+    else if (key) opened = await this.e2ee.decryptJsonWithKey(key, item.encryptedContent, aad);
+    return {
+      id: item.id,
+      shareId,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      content: parseListItemContent(opened),
+    };
+  }
+
+  /** A shared idea is sealed with the shared list's key, any other with the account key; both bind it to `id`. */
+  private async sealListIdea(id: string, content: ListItemContent, share: ListShareKey | null) {
+    const aad = listItemAad(id);
+    return {
+      encryptedContent: share
+        ? await this.e2ee.encryptJsonWithKey(share.key, content, aad)
+        : await this.e2ee.encryptJson(content, aad),
+      encryptionKeyVersion: LIST_ITEM_ENCRYPTION_KEY_VERSION,
+      shareId: share?.id ?? null,
+    };
+  }
+
+  private listIdeaFrom(item: ApiResponse<"ListItem">, content: ListItemContent): ListIdea {
+    return { id: item.id, shareId: item.shareId ?? null, createdAt: item.createdAt, updatedAt: item.updatedAt, content };
+  }
+
+  /** `id` comes from `newClientEntityId`, so the cache can hold the idea before the server answers; `share` is where it goes. */
+  async createListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+    try {
+      const item = await this.client.post<Schema<"ListItem">>("/api/lists/items", {
+        id,
+        ...(await this.sealListIdea(id, content, share)),
+      } satisfies Schema<"CreateListItemRequest">);
+      return this.listIdeaFrom(item, content);
+    } catch (error) {
+      throw this.transformError(error, "Failed to save the idea");
+    }
+  }
+
+  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+    try {
+      const item = await this.client.put<Schema<"ListItem">>(
+        `/api/lists/items/${encodeURIComponent(id)}`,
+        (await this.sealListIdea(id, content, share)) satisfies Schema<"UpdateListItemRequest">,
+      );
+      return this.listIdeaFrom(item, content);
+    } catch (error) {
+      throw this.transformError(error, "Failed to save the idea");
+    }
+  }
+
+  /** The account's own ideas join the shared list; one that fails stays put until the next load. */
+  private async moveIdeasIntoShare(board: ListBoard, share: ListShareKey): Promise<ListBoard> {
+    const ideas = await Promise.all(
+      board.ideas.map((idea) => {
+        const content = idea.content;
+        if (idea.shareId !== null || !content) return idea;
+        return this.updateListIdea(idea.id, content, share).catch(() => idea);
+      }),
+    );
+    return { ...board, ideas };
+  }
+
+  /** Copies every idea of an ended shared list into the account's own before leaving it, so neither account loses one. */
+  private async leaveEndedListShare(board: ListBoard): Promise<ListBoard> {
+    const own = board.ideas.filter((idea) => idea.shareId === null);
+    const ownIds = new Set(own.map((idea) => idea.id));
+    const copies = await Promise.all(
+      board.ideas.map(async (idea) => {
+        const content = idea.content;
+        if (idea.shareId === null || !content) return null;
+        const id = await this.listCopyId(idea.id);
+        return ownIds.has(id) ? null : this.createListIdea(id, content, null);
+      }),
+    );
+    const shared = board.share?.sections;
+    if (shared) {
+      const ownSections = (await this.getUserSettings()).listSections;
+      await this.updateUserSettings({ listSections: mergeListSections(shared, resolveListSections(ownSections)) });
+    }
+    await this.client.delete<Schema<"SuccessMessage">>("/api/lists/share");
+    return { ideas: [...own, ...copies.filter((copy) => copy !== null)], share: null, leftShare: true };
+  }
+
+  /** Keyed by the account, so a retried copy lands on the same id and the other member's copy on another. */
+  private async listCopyId(ideaId: string): Promise<string> {
+    const [token] = await this.e2ee.createBlindIndexTokens(`listcopy${ideaId}`);
+    if (!token) throw new Error("Unlock your account to keep the shared ideas");
+    return Array.from(base64UrlToBytes(token).subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  /** Starts a shared list for this account's ideas and sections; its new key is sealed with the account key. */
+  async createListShare(): Promise<ListShareKey> {
+    try {
+      const id = newClientEntityId();
+      const key = await this.e2ee.createSharedKey();
+      const sections = (await this.getUserSettings()).listSections;
+      await this.client.post<Schema<"ListShare">>("/api/lists/share", {
+        id,
+        encryptedKey: await this.e2ee.encryptJson(listKeyPayload(key), listShareKeyAad(id)),
+        encryptionKeyVersion: LIST_ITEM_ENCRYPTION_KEY_VERSION,
+        ...(sections ? { encryptedSettings: await this.sealListSections({ id, key }, sections) } : {}),
+      } satisfies Schema<"CreateListShareRequest">);
+      return { id, key };
+    } catch (error) {
+      throw this.transformError(error, "Sharing could not be started");
+    }
+  }
+
+  /** An invite link carrying the list key sealed with a secret that exists only in the link's fragment. */
+  async createListShareInvite(share: ListShareKey, origin: string): Promise<string> {
+    try {
+      const id = newClientEntityId();
+      const secret = await this.e2ee.createSharedKey();
+      await this.client.post<Schema<"ListShareInviteCreated">>("/api/lists/share/invites", {
+        id,
+        sealedKey: await this.e2ee.encryptJsonWithKey(secret, listKeyPayload(share.key), listShareInviteAad(share.id, id)),
+      } satisfies Schema<"CreateListShareInviteRequest">);
+      return listInviteLink(origin, id, secret);
+    } catch (error) {
+      throw this.transformError(error, "The invite could not be made");
+    }
+  }
+
+  /** Reads a pasted invite; one whose secret does not open the list key is refused. */
+  async openListShareInvite(text: string): Promise<ListShareInviteView> {
+    try {
+      const parsed = parseListInvite(text);
+      if (!parsed) throw new Error("Paste the whole invite link.");
+      const invite = await this.client.get<Schema<"ListShareInvite">>(
+        `/api/lists/invites/${encodeURIComponent(parsed.inviteId)}`,
+      );
+      const opened = await this.e2ee.decryptJsonWithKey(
+        parsed.secret,
+        invite.sealedKey,
+        listShareInviteAad(invite.shareId, invite.id),
+      );
+      const key = parseListKeyPayload(opened);
+      if (!key) throw new Error("This invite link is not complete.");
+      return {
+        id: invite.id,
+        shareId: invite.shareId,
+        key,
+        inviterName: invite.inviterName,
+        inviterEmail: invite.inviterEmail,
+        expiresAt: new Date(invite.expiresAt),
+      };
+    } catch (error) {
+      throw this.transformError(error, "This invite could not be read");
+    }
+  }
+
+  /** Joins with the list key sealed again under this account's own key, so it opens without the invite. */
+  async joinListShare(invite: ListShareInviteView): Promise<void> {
+    try {
+      await this.client.post<Schema<"ListShare">>(
+        `/api/lists/invites/${encodeURIComponent(invite.id)}/accept`,
+        {
+          encryptedKey: await this.e2ee.encryptJson(listKeyPayload(invite.key), listShareKeyAad(invite.shareId)),
+          encryptionKeyVersion: LIST_ITEM_ENCRYPTION_KEY_VERSION,
+        } satisfies Schema<"JoinListShareRequest">,
+      );
+    } catch (error) {
+      throw this.transformError(error, "The shared list could not be joined");
+    }
+  }
+
+  /** Ends sharing for both accounts; each keeps a copy of every idea when its Lists next load. */
+  async endListShare(): Promise<void> {
+    try {
+      await this.client.post<Schema<"SuccessMessage">>("/api/lists/share/end", {});
+    } catch (error) {
+      throw this.transformError(error, "Sharing could not be stopped");
+    }
+  }
+
+  async deleteListIdea(id: string): Promise<void> {
+    try {
+      await this.client.delete<Schema<"SuccessMessage">>(
+        `/api/lists/items/${encodeURIComponent(id)}`,
+      );
+    } catch (error) {
+      throw this.transformError(error, "Failed to delete the idea");
+    }
+  }
+
+  /** The API reads the link and its picture; the link is not stored there. */
+  async previewListLink(url: string): Promise<ListLinkPreview> {
+    try {
+      return await this.client.post<Schema<"ListLinkPreview">>("/api/lists/link-preview", {
+        url,
+      } satisfies Schema<"ListLinkPreviewRequest">);
+    } catch (error) {
+      throw this.transformError(error, "That link could not be read");
+    }
+  }
+
+  /** Films, series, anime and games matching a typed title; the API neither stores nor logs the query. */
+  async searchListTitles(query: string): Promise<Schema<"ListSearchResult">[]> {
+    try {
+      const answer = await this.client.post<Schema<"ListSearchResults">>("/api/lists/search", {
+        query,
+      } satisfies Schema<"ListSearchRequest">);
+      return answer.results;
+    } catch (error) {
+      throw this.transformError(error, "Search is not available right now");
+    }
+  }
+
+  /** Which of Netflix, Prime Video and Crunchyroll carry a title in a country; the API neither stores nor logs the request. */
+  async listWhereToWatch(request: Schema<"ListWhereToWatchRequest">): Promise<Schema<"ListStreamingService">[]> {
+    try {
+      const answer = await this.client.post<Schema<"ListWhereToWatch">>("/api/lists/where-to-watch", request);
+      return answer.services;
+    } catch (error) {
+      throw this.transformError(error, "Where it streams could not be checked");
     }
   }
 

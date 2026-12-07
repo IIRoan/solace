@@ -791,6 +791,75 @@
         }
       }
     },
+    "/api/e2ee/retained-content": {
+      "get": {
+        "tags": [
+          "E2EE"
+        ],
+        "summary": "Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing.",
+        "operationId": "getRetainedContent",
+        "parameters": [
+          {
+            "name": "afterKind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RetainedContentKind"
+            }
+          },
+          {
+            "name": "afterId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetainedContentInventory"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "E2EE"
+        ],
+        "summary": "Replaces only the ciphertext read by this client; row identity, AAD format and unrelated fields stay unchanged.",
+        "operationId": "resealRetainedContent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResealRetainedContentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Content changed or account not migrated"
+          }
+        }
+      }
+    },
     "/api/e2ee/upgrades": {
       "get": {
         "tags": [
@@ -1729,6 +1798,416 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessFlag"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/access": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Whether the caller may use Lists; answered for every account so clients can hide the entry points.",
+        "operationId": "getListsAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListsAccess"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/invites/{id}": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "getListShareInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListShareInvite"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/invites/{id}/accept": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "acceptListShareInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinListShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListShare"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/items": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "listListItems",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItemList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "createListItem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/items/{id}": {
+      "put": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "updateListItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateListItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "deleteListItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/link-preview": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Reads a pasted link for its title, score, ingredients and picture; the link is neither stored nor logged.",
+        "operationId": "previewListLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListLinkPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLinkPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/search": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Films, series and anime from IMDb and MyAnimeList and games from Steam that match a typed title; nothing is stored or logged.",
+        "operationId": "searchListTitles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSearchResults"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/share": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Starts a shared list holding the caller's sealed copy of its key; an account shares one list at a time.",
+        "operationId": "createListShare",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListShare"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Leaves an ended shared list; the last member to leave deletes it with its ideas.",
+        "operationId": "leaveListShare",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/share/end": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Stops sharing for both members; the list then takes no more writes.",
+        "operationId": "endListShare",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/share/invites": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Stores the list key sealed with a secret that stays in the invite link; replaces the list's earlier invite.",
+        "operationId": "createListShareInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListShareInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListShareInviteCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/share/settings": {
+      "put": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Replaces the list's sealed sections, only over the version the caller changed.",
+        "operationId": "updateListShareSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateListShareSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/lists/where-to-watch": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Which of Netflix, Prime Video and Crunchyroll stream a title in the caller's country (JustWatch); nothing is stored or logged.",
+        "operationId": "listWhereToWatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListWhereToWatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWhereToWatch"
                 }
               }
             }
@@ -3840,6 +4319,82 @@
         },
         "additionalProperties": false
       },
+      "CreateListItemRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "encryptedContent",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "type": "string"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "description": "The row id the client proposes, which the ciphertext is bound to."
+          },
+          "shareId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's shared list, whose key sealed the idea; null or absent keeps it the caller's own."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateListShareInviteRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "sealedKey"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id the client proposes, which the sealed key is bound to."
+          },
+          "sealedKey": {
+            "type": "string",
+            "description": "The list key sealed with a secret that only travels in the invite link's fragment."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateListShareRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "encryptedKey",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedKey": {
+            "type": "string"
+          },
+          "encryptedSettings": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The creator's sections, sealed with the new list key; absent keeps the defaults."
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "description": "The id the client proposes, which the sealed key is bound to."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateSubscriptionRequest": {
         "type": "object",
         "description": "Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries.",
@@ -5854,6 +6409,526 @@
         ],
         "description": "`GET /api/account/invite/validate`: whether a token can still be used to sign up."
       },
+      "JoinListShareRequest": {
+        "type": "object",
+        "required": [
+          "encryptedKey",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedKey": {
+            "type": "string",
+            "description": "The list key, sealed with the joining account's own key."
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "encryptedContent",
+          "encryptionKeyVersion",
+          "shareId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "encryptedContent": {
+            "type": "string",
+            "description": "Everything about the idea, sealed with the account key, or with the shared list's key when `share_id` is set; bound to `id` either way."
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ListItemId"
+          },
+          "shareId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The shared list holding the idea; null for the account's own ideas."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "ListItemId": {
+        "type": "string"
+      },
+      "ListItemList": {
+        "type": "object",
+        "required": [
+          "items",
+          "share"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListItem"
+            }
+          },
+          "share": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListShare",
+                "description": "The shared list this account belongs to; null when it shares none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ListKind": {
+        "type": "string",
+        "enum": [
+          "date",
+          "watch",
+          "play",
+          "cook"
+        ]
+      },
+      "ListLinkPreview": {
+        "type": "object",
+        "description": "What a pasted link says about itself; nothing of it is stored or logged on the server.",
+        "required": [
+          "url",
+          "source",
+          "kind",
+          "title",
+          "description",
+          "siteName",
+          "score",
+          "year",
+          "mediaType",
+          "episodes",
+          "runtimeMinutes",
+          "ingredients",
+          "servings",
+          "image",
+          "imdbId",
+          "englishTitle",
+          "anime",
+          "related",
+          "steps"
+        ],
+        "properties": {
+          "anime": {
+            "type": "boolean",
+            "description": "True for anime, which opens the anime site from Lists settings when no service carries it."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "englishTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The English title, when the page's own title is romanised Japanese, such as on MyAnimeList."
+          },
+          "episodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's image re-encoded as a small WebP `data:` URL, so viewers never contact the image host."
+          },
+          "imdbId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title's IMDb id, which `where-to-watch` looks up."
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A recipe's ingredient lines."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListKind",
+                "description": "The kind of idea the page looks like, when it says."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as \"TV series\" or \"Movie\"."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListRelatedLink"
+            },
+            "description": "Pages about the same title, such as the MyAnimeList entry of an anime pasted from IMDb."
+          },
+          "runtimeMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The page's own rating, such as 8.6 out of 10."
+          },
+          "servings": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "siteName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ListLinkSource"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A recipe's steps."
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The page the link ended at."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ListLinkPreviewRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListLinkSource": {
+        "type": "string",
+        "enum": [
+          "myanimelist",
+          "imdb",
+          "web"
+        ]
+      },
+      "ListRelatedLink": {
+        "type": "object",
+        "description": "A page about the same title, such as an anime's MyAnimeList entry found for its IMDb link.",
+        "required": [
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ListSearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListSearchResult": {
+        "type": "object",
+        "description": "A title the search found; adding it reads `url` like a pasted link.",
+        "required": [
+          "kind",
+          "title",
+          "url",
+          "site",
+          "mediaType",
+          "year",
+          "score",
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A small WebP `data:` URL, so viewers never contact image hosts."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ListKind"
+          },
+          "mediaType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "site": {
+            "type": "string",
+            "description": "Where it was found: IMDb, MyAnimeList or Steam."
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ListSearchResults": {
+        "type": "object",
+        "description": "Titles matching a typed search; neither the query nor the results are stored or logged.",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListSearchResult"
+            }
+          }
+        }
+      },
+      "ListShare": {
+        "type": "object",
+        "description": "A list two accounts share: one key, sealed separately with each member's own account key.",
+        "required": [
+          "id",
+          "encryptedKey",
+          "encryptionKeyVersion",
+          "ended",
+          "members",
+          "encryptedSettings"
+        ],
+        "properties": {
+          "encryptedKey": {
+            "type": "string",
+            "description": "The list key sealed with the caller's account key and bound to the list's id."
+          },
+          "encryptedSettings": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The list's sections, sealed with the list key and bound to its id; null until a member saves them."
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ended": {
+            "type": "boolean",
+            "description": "Set once a member stopped sharing: nothing more can be written, and each member copies the ideas and leaves."
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListShareMember"
+            },
+            "description": "Members in the order they joined."
+          }
+        }
+      },
+      "ListShareInvite": {
+        "type": "object",
+        "description": "What the holder of an invite link sees before joining.",
+        "required": [
+          "id",
+          "shareId",
+          "sealedKey",
+          "inviterName",
+          "inviterEmail",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inviterEmail": {
+            "type": "string"
+          },
+          "inviterName": {
+            "type": "string"
+          },
+          "sealedKey": {
+            "type": "string"
+          },
+          "shareId": {
+            "type": "string"
+          }
+        }
+      },
+      "ListShareInviteCreated": {
+        "type": "object",
+        "required": [
+          "id",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "ListShareMember": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "you"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "you": {
+            "type": "boolean",
+            "description": "True for the caller."
+          }
+        }
+      },
+      "ListStreamingService": {
+        "type": "string",
+        "description": "The streaming services Lists checks, in the order clients offer them.",
+        "enum": [
+          "netflix",
+          "primeVideo",
+          "crunchyroll"
+        ]
+      },
+      "ListWhereToWatch": {
+        "type": "object",
+        "description": "Where a title streams in one country; nothing of the request is stored or logged.",
+        "required": [
+          "services"
+        ],
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListStreamingService"
+            },
+            "description": "The checked services that include it in their subscription there; empty when none do."
+          }
+        }
+      },
+      "ListWhereToWatchRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "country"
+        ],
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO 3166-1 alpha-2, such as `NL`."
+          },
+          "imdbId": {
+            "type": "string",
+            "description": "Picks the title among the search results when known; otherwise the year does."
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "ListedCategory": {
         "allOf": [
           {
@@ -5873,6 +6948,18 @@
             }
           }
         ]
+      },
+      "ListsAccess": {
+        "type": "object",
+        "description": "Whether this account may use Lists; clients hide every entry point without it.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
       },
       "MailAccessToken": {
         "type": "object",
@@ -7874,6 +8961,35 @@
         },
         "additionalProperties": false
       },
+      "ResealRetainedContentRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "expectedEncryptedContent",
+          "encryptionKeyVersion",
+          "encryptedContent"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "$ref": "#/components/schemas/RetainedContentEnvelope"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedEncryptedContent": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        },
+        "additionalProperties": false
+      },
       "ResetSnapshot": {
         "type": "object",
         "description": "Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset.",
@@ -7916,6 +9032,165 @@
           }
         },
         "additionalProperties": false
+      },
+      "RetainedContent": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "encryptedContent",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "type": "string"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The stored AAD format, which resealing preserves independently of the payload key generation."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        }
+      },
+      "RetainedContentAlgorithm": {
+        "type": "string",
+        "enum": [
+          "AES-GCM"
+        ]
+      },
+      "RetainedContentCount": {
+        "type": "object",
+        "description": "Counts describe public envelope metadata, not proof that the ciphertext opens.",
+        "required": [
+          "kind",
+          "total",
+          "generationOne",
+          "unclassified"
+        ],
+        "properties": {
+          "generationOne": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unclassified": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RetainedContentCursor": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetainedContentEnvelope": {
+        "type": "object",
+        "description": "Public ciphertext metadata, validated with the request; decrypted JSON remains opaque to the server.",
+        "required": [
+          "version",
+          "algorithm",
+          "iv",
+          "ciphertext"
+        ],
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/RetainedContentAlgorithm"
+          },
+          "ciphertext": {
+            "type": "string"
+          },
+          "iv": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2,
+            "minimum": 2
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetainedContentInventory": {
+        "type": "object",
+        "description": "A bounded resumable batch and owner-only aggregate inventory; unmeasured domains prevent retirement claims.",
+        "required": [
+          "accountKeyVersion",
+          "counts",
+          "batch",
+          "nextCursor",
+          "unmeasured"
+        ],
+        "properties": {
+          "accountKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "batch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedContent"
+            }
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedContentCount"
+            }
+          },
+          "nextCursor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetainedContentCursor",
+                "description": "More candidates follow the last returned row. This is pagination, never retirement proof."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unmeasured": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RetainedContentKind": {
+        "type": "string",
+        "description": "Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.",
+        "enum": [
+          "calendarName",
+          "categoryName",
+          "appSettings",
+          "mailSettings",
+          "recentContacts"
+        ]
       },
       "RiftboundEventsRequest": {
         "type": "object",
@@ -8889,6 +10164,49 @@
           },
           "timezone": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateListItemRequest": {
+        "type": "object",
+        "required": [
+          "encryptedContent",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "type": "string"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shareId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the idea belongs from now on, as for a new idea."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateListShareSettingsRequest": {
+        "type": "object",
+        "required": [
+          "encryptedSettings"
+        ],
+        "properties": {
+          "encryptedSettings": {
+            "type": "string"
+          },
+          "expectedEncryptedSettings": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sealed sections the change was made over; null when there were none. A mismatch answers 409."
           }
         },
         "additionalProperties": false

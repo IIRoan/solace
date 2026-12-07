@@ -1,0 +1,61 @@
+import {
+  Award,
+  BookOpen,
+  Camera,
+  ChefHat,
+  Compass,
+  Film,
+  Gamepad2,
+  Gift,
+  Globe,
+  Headphones,
+  Heart,
+  House,
+  MapPin,
+  Mountain,
+  Music,
+  Plane,
+  ShoppingBag,
+  Smile,
+  Star,
+  Sun,
+  Tv,
+  Umbrella,
+  Users,
+  Zap,
+  type LucideIcon,
+  type LucideProps,
+} from "lucide-react";
+import type { ListSectionIcon } from "@workspace/calendar-core";
+
+const ICONS: Record<ListSectionIcon, LucideIcon> = {
+  heart: Heart,
+  tv: Tv,
+  gamepad: Gamepad2,
+  "chef-hat": ChefHat,
+  film: Film,
+  music: Music,
+  book: BookOpen,
+  headphones: Headphones,
+  "map-pin": MapPin,
+  compass: Compass,
+  mountain: Mountain,
+  plane: Plane,
+  sun: Sun,
+  umbrella: Umbrella,
+  camera: Camera,
+  globe: Globe,
+  gift: Gift,
+  star: Star,
+  smile: Smile,
+  users: Users,
+  home: House,
+  "shopping-bag": ShoppingBag,
+  zap: Zap,
+  award: Award,
+};
+
+export function SectionGlyph({ icon, ...props }: { icon: ListSectionIcon } & LucideProps) {
+  const Icon = ICONS[icon];
+  return <Icon {...props} />;
+}

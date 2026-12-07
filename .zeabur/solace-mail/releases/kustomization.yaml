@@ -5,7 +5,7 @@ resources:
 configMapGenerator:
   - name: solace-release-controller
     namespace: solace-mail
-    files: [promote.mts]
+    files: [promote.mts, watch.mts]
     options:
       immutable: true
       annotations:

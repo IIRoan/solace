@@ -1,0 +1,482 @@
+import { DEFAULT_LIST_SECTIONS } from "../lists-sections";
+import {
+  LIST_DETAIL_TABS,
+  LIST_PLACES_MAX,
+  addListPlace,
+  addListTodo,
+  listOfferedBlocks,
+  listPlaceFromText,
+  listPlaceMapsUrl,
+  listShownBlocks,
+  listTodosSummary,
+  removeListPlace,
+  toggleListTodo,
+  listCountsEpisodes,
+  listDetailTabs,
+  listDoingSummary,
+  listGameStore,
+  addListIngredient,
+  addListStep,
+  groupListIdeas,
+  groupListSearchResults,
+  isListLink,
+  listContentFromPreview,
+  listContentFromSearchResult,
+  listSearchQuery,
+  listSearchResultSummary,
+  listIngredientsToBuy,
+  listItemAad,
+  listSourceSummary,
+  parseListItemContent,
+  removeListIngredient,
+  removeListLink,
+  removeListStep,
+  stepListProgress,
+  toggleListIngredient,
+  withListLink,
+  withListProgressTotal,
+  listOrderAt,
+  withListMove,
+  withListStage,
+  type ListIdea,
+  type ListItemContent,
+  type ListLinkPreview,
+} from "../lists";
+import {
+  listOwnSite,
+  listOwnSiteUrl,
+  listStreamingServiceUrl,
+  listWhereToWatchQueryKey,
+  listWhereToWatchRequest,
+  listsPreferencesSchema,
+  type ListsPreferences,
+} from "../lists-watch";
+import { readUserSettingsPreferences, splitUserSettingsUpdate } from "../user-settings-preferences";
+
+const content = (overrides: Partial<ListItemContent> = {}): ListItemContent => ({
+  v: 1,
+  kind: "watch",
+  stage: "idea",
+  title: "Example show",
+  links: [],
+  ingredients: [],
+  steps: [],
+  ...overrides,
+});
+
+const idea = (id: string, at: string, value: ListItemContent | null): ListIdea => ({
+  id,
+  createdAt: new Date(at),
+  updatedAt: new Date(at),
+  content: value,
+});
+
+const preview = (overrides: Partial<ListLinkPreview> = {}): ListLinkPreview => ({
+  url: "https://recipes.example.com/curry/",
+  source: "web",
+  kind: null,
+  title: "Weeknight curry",
+  description: null,
+  siteName: "Cozy Kitchen",
+  score: null,
+  year: null,
+  mediaType: null,
+  episodes: null,
+  runtimeMinutes: null,
+  ingredients: [],
+  servings: null,
+  image: null,
+  imdbId: null,
+  englishTitle: null,
+  anime: false,
+  related: [],
+  steps: [],
+  ...overrides,
+});
+
+describe("list item content", () => {
+  it("binds ciphertext to the row id", () => {
+    expect(listItemAad("0123")).toBe("list-item:v1:0123");
+  });
+
+  it("opens valid content and fills empty lists", () => {
+    expect(parseListItemContent({ v: 1, kind: "cook", stage: "next", title: " Curry " })).toEqual({
+      v: 1,
+      kind: "cook",
+      stage: "next",
+      title: "Curry",
+      links: [],
+      ingredients: [],
+      steps: [],
+    });
+  });
+
+  it("refuses content that would reach a script, another host or an unknown version", () => {
+    expect(parseListItemContent({ ...content(), links: [{ label: "x", url: "javascript:alert(1)" }] })).toBeNull();
+    expect(parseListItemContent({ ...content(), image: "https://images.example.com/poster.jpg" })).toBeNull();
+    expect(parseListItemContent({ ...content(), image: "data:image/svg+xml;base64,PHN2Zz4=" })).toBeNull();
+    expect(parseListItemContent({ ...content(), image: "data:image/webp;base64,AAAA\"onerror=x" })).toBeNull();
+    expect(parseListItemContent({ ...content(), v: 2 })).toBeNull();
+    expect(parseListItemContent(null)).toBeNull();
+    expect(parseListItemContent({ ...content(), image: "data:image/webp;base64,UklGRg==" })?.image).toBe(
+      "data:image/webp;base64,UklGRg==",
+    );
+  });
+
+  it("tells links from typed ideas", () => {
+    expect(isListLink(" https://myanimelist.net/anime/1/ ")).toBe(true);
+    expect(isListLink("Pottery class for two")).toBe(false);
+    expect(isListLink("ftp://files.example.com/")).toBe(false);
+  });
+});
+
+describe("searching titles", () => {
+  const frieren = {
+    kind: "watch" as const,
+    title: "Frieren: Beyond Journey's End",
+    url: "https://myanimelist.net/anime/52991/",
+    site: "MyAnimeList",
+    mediaType: "Anime",
+    year: 2023,
+    score: 9.3,
+    image: "data:image/webp;base64,UklGRg==",
+  };
+  const game = { ...frieren, kind: "play" as const, title: "Harbour Lights", url: "https://store.example.com/1", site: "Steam", mediaType: "Game", year: null, score: null, image: null };
+
+  it("searches typed titles only, never links or a single letter", () => {
+    expect(listSearchQuery("  frieren ")).toBe("frieren");
+    expect(listSearchQuery("f")).toBeNull();
+    expect(listSearchQuery("https://myanimelist.net/anime/52991/")).toBeNull();
+    expect(listSearchQuery("x".repeat(150))).toHaveLength(100);
+  });
+
+  it("describes a result by what is known of it", () => {
+    expect(listSearchResultSummary(frieren)).toBe("Anime · 2023 · MyAnimeList 9.3");
+    expect(listSearchResultSummary(game)).toBe("Game · Steam");
+  });
+
+  it("groups results by kind in board order", () => {
+    expect(groupListSearchResults([game, frieren]).map((group) => group.kind)).toEqual(["watch", "play"]);
+  });
+
+  it("adds a result as it was found when its page cannot be read", () => {
+    expect(listContentFromSearchResult(frieren)).toMatchObject({
+      kind: "watch",
+      stage: "idea",
+      title: "Frieren: Beyond Journey's End",
+      anime: true,
+      image: frieren.image,
+      source: { url: frieren.url, site: "MyAnimeList", score: 9.3, year: 2023, mediaType: "Anime" },
+    });
+    expect(listContentFromSearchResult(game)).toMatchObject({ kind: "play", title: "Harbour Lights" });
+    expect(listContentFromSearchResult(game).anime).toBeUndefined();
+  });
+});
+
+describe("stages", () => {
+  it("stamps Done and forgets it when moved back", () => {
+    const now = new Date("2026-12-06T12:00:00.000Z");
+    const done = withListStage(content(), "done", now);
+    expect(done).toMatchObject({ stage: "done", doneAt: now.toISOString() });
+    expect(withListStage(done, "doing", now)).not.toHaveProperty("doneAt");
+    expect(withListStage(done, "done", new Date())).toBe(done);
+  });
+
+  it("groups by stage and kind, newest first, keeping unreadable ideas in Ideas", () => {
+    const ideas = [
+      idea("a", "2026-12-01T00:00:00Z", content()),
+      idea("b", "2026-12-03T00:00:00Z", content({ kind: "cook" })),
+      idea("c", "2026-12-02T00:00:00Z", content()),
+      idea("d", "2026-11-01T00:00:00Z", content({ stage: "done", doneAt: "2026-12-05T00:00:00Z" })),
+      idea("e", "2026-12-04T00:00:00Z", content({ stage: "done", doneAt: "2026-12-04T00:00:00Z" })),
+      idea("f", "2026-11-30T00:00:00Z", null),
+    ];
+    const all = groupListIdeas(ideas, null, DEFAULT_LIST_SECTIONS);
+    expect(all.idea.map(({ id }) => id)).toEqual(["b", "c", "a", "f"]);
+    expect(all.done.map(({ id }) => id)).toEqual(["d", "e"]);
+    expect(groupListIdeas(ideas, "watch", DEFAULT_LIST_SECTIONS).idea.map(({ id }) => id)).toEqual(["c", "a", "f"]);
+  });
+
+  it("puts an idea moved to another stage at the top of it", () => {
+    const now = new Date("2026-12-07T09:00:00.000Z");
+    const moved = withListStage(content(), "next", now);
+    expect(moved.movedAt).toBe(now.toISOString());
+    const ideas = [
+      idea("a", "2026-12-06T00:00:00Z", content({ stage: "next" })),
+      idea("b", "2026-11-01T00:00:00Z", moved),
+    ];
+    expect(groupListIdeas(ideas, null, DEFAULT_LIST_SECTIONS).next.map(({ id }) => id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("dragging an idea", () => {
+  const at = "2026-12-07T09:00:00.000Z";
+  const ideas = [idea("a", "2026-12-01T00:00:00Z", content()), idea("b", "2026-12-02T00:00:00Z", content())];
+
+  it("shows the dragged idea in the stage and place it is over and leaves the rest alone", () => {
+    const shown = withListMove(ideas, { id: "a", stage: "doing", order: 5, at });
+    expect(shown[0]?.content).toMatchObject({ stage: "doing", movedAt: at, order: 5 });
+    expect(shown[1]).toBe(ideas[1]);
+    expect(withListMove(ideas, null)).toBe(ideas);
+  });
+
+  it("gives way to a newer change made after the drag", () => {
+    const later = [idea("a", "2026-12-01T00:00:00Z", content({ stage: "done", movedAt: "2026-12-07T10:00:00.000Z" }))];
+    expect(withListMove(later, { id: "a", stage: "doing", order: 0, at })[0]?.content?.stage).toBe("done");
+  });
+
+  it("keeps the order ideas were put in, newest first for the rest", () => {
+    const stage = [
+      idea("new", "2026-12-06T00:00:00Z", content()),
+      idea("old", "2026-12-01T00:00:00Z", content()),
+      idea("placed", "2026-11-01T00:00:00Z", content()),
+    ];
+    const byTime = groupListIdeas(stage, null, DEFAULT_LIST_SECTIONS).idea;
+    expect(byTime.map(({ id }) => id)).toEqual(["new", "old", "placed"]);
+    const others = byTime.filter(({ id }) => id !== "placed");
+    const between = listOrderAt(others, 1);
+    const placed = stage.map((item) => (item.id === "placed" && item.content ? { ...item, content: { ...item.content, order: between } } : item));
+    expect(groupListIdeas(placed, null, DEFAULT_LIST_SECTIONS).idea.map(({ id }) => id)).toEqual(["new", "placed", "old"]);
+    expect(listOrderAt(others, 0)).toBeLessThan(listOrderAt(others, 1));
+    expect(listOrderAt(others, 2)).toBeGreaterThan(listOrderAt(others, 1));
+    expect(listOrderAt([], 0, 1000)).toBe(-1000);
+  });
+
+  it("starts an idea switched to another stage at its top", () => {
+    const placed = content({ order: 12 });
+    expect(withListStage(placed, "next", new Date(at))).not.toHaveProperty("order");
+    expect(withListStage(placed, "idea")).toBe(placed);
+  });
+});
+
+describe("pasted links", () => {
+  it("turns a recipe into a cook idea with an ingredient checklist", () => {
+    const made = listContentFromPreview(
+      preview({ kind: "cook", ingredients: ["2 onions", "1 block curry roux"], runtimeMinutes: 65, servings: "4" }),
+      "date",
+    );
+    expect(made).toMatchObject({
+      kind: "cook",
+      stage: "idea",
+      title: "Weeknight curry",
+      source: { url: "https://recipes.example.com/curry/", site: "Cozy Kitchen", runtimeMinutes: 65, servings: "4" },
+      ingredients: [
+        { name: "2 onions", have: false },
+        { name: "1 block curry roux", have: false },
+      ],
+    });
+    expect(listSourceSummary(made)).toBe("Cozy Kitchen · 65 min · 4");
+  });
+
+  it("gives a series its episode count as progress and keeps the chosen kind for unknown pages", () => {
+    const show = listContentFromPreview(
+      preview({ kind: "watch", source: "imdb", siteName: "IMDb", score: 8.6, year: 2022, episodes: 19 }),
+      "cook",
+    );
+    expect(show.progress).toEqual({ current: 0, total: 19 });
+    expect(listSourceSummary(show)).toBe("8.6 IMDb · 2022 · 19 episodes");
+    expect(listContentFromPreview(preview(), "date").kind).toBe("date");
+  });
+
+  it("keeps a recipe's steps and links an anime's other listing", () => {
+    const recipe = listContentFromPreview(preview({ kind: "cook", steps: ["Fry the onions.", "Add the roux.", "Fry the onions."] }), "cook");
+    expect(recipe.steps).toEqual(["Fry the onions.", "Add the roux."]);
+    const anime = listContentFromPreview(
+      preview({
+        url: "https://www.imdb.com/title/tt0000001/",
+        source: "imdb",
+        kind: "watch",
+        title: "Example Quest",
+        imdbId: "tt0000001",
+        englishTitle: "Example Quest: Beyond",
+        anime: true,
+        related: [
+          { label: "MyAnimeList", url: "https://myanimelist.net/anime/1/" },
+          { label: "IMDb", url: "https://www.imdb.com/title/tt0000001/" },
+        ],
+      }),
+      "date",
+    );
+    expect(anime).toMatchObject({
+      anime: true,
+      source: { imdbId: "tt0000001", englishTitle: "Example Quest: Beyond" },
+      links: [{ label: "MyAnimeList", url: "https://myanimelist.net/anime/1/" }],
+    });
+  });
+});
+
+describe("tabs", () => {
+  it("gives every kind its own tabs, ending in notes", () => {
+    expect(LIST_DETAIL_TABS.watch).toEqual(["watch", "progress", "notes"]);
+    expect(LIST_DETAIL_TABS.cook).toEqual(["ingredients", "steps", "notes"]);
+    for (const tabs of Object.values(LIST_DETAIL_TABS)) expect(tabs.at(-1)).toBe("notes");
+  });
+
+  it("counts episodes only for shows, never for films or games", () => {
+    const show = content({ kind: "watch", source: { url: "https://myanimelist.net/anime/1/", mediaType: "TV" } });
+    const film = content({ kind: "watch", source: { url: "https://www.imdb.com/title/tt0000001/", mediaType: "Movie" } });
+    const game = content({ kind: "play" });
+    expect(listCountsEpisodes(show)).toBe(true);
+    expect(listCountsEpisodes(content({ kind: "watch" }))).toBe(true);
+    expect(listCountsEpisodes(film)).toBe(false);
+    expect(listCountsEpisodes(content({ kind: "watch", source: { url: film.source?.url ?? "", mediaType: "Anime film" } }))).toBe(false);
+    expect(listDetailTabs(show)).toEqual(["watch", "progress", "notes"]);
+    expect(listDetailTabs(film)).toEqual(["watch", "notes"]);
+    expect(listDetailTabs(game)).toEqual(["notes"]);
+  });
+});
+
+describe("an idea's notes", () => {
+  it("reads a typed place's area after its first comma", () => {
+    expect(listPlaceFromText(" Fushimi Inari Taisha , Kyoto ")).toEqual({ name: "Fushimi Inari Taisha", area: "Kyoto" });
+    expect(listPlaceFromText("Nishiki Market, Nakagyo, Kyoto")).toEqual({ name: "Nishiki Market", area: "Nakagyo, Kyoto" });
+    expect(listPlaceFromText("Nara Park")).toEqual({ name: "Nara Park" });
+    expect(listPlaceFromText(" , Kyoto")).toBeNull();
+  });
+
+  it("adds places once each and up to the limit, and searches Maps for one only by its name", () => {
+    const once = addListPlace(content(), "Nara Park, Nara");
+    expect(once.places).toEqual([{ name: "Nara Park", area: "Nara" }]);
+    expect(addListPlace(once, "nara park, NARA")).toBe(once);
+    expect(addListPlace(once, "  ")).toBe(once);
+    const full = content({ places: Array.from({ length: LIST_PLACES_MAX }, (_, at) => ({ name: `Place ${at}` })) });
+    expect(addListPlace(full, "One more")).toBe(full);
+    expect(removeListPlace(once, 0).places).toEqual([]);
+    expect(listPlaceMapsUrl({ name: "Nara Park", area: "Nara" })).toBe("https://maps.apple.com/?q=Nara%20Park%2C%20Nara");
+    expect(parseListItemContent(once)?.places).toEqual(once.places);
+  });
+
+  it("keeps a to-do list and says how much of it is done", () => {
+    const listed = addListTodo(addListTodo(content(), "Get a rail pass"), "Book a ryokan");
+    expect(addListTodo(listed, "get a RAIL pass")).toBe(listed);
+    const ticked = toggleListTodo(listed, 0);
+    expect(ticked.todos).toEqual([
+      { text: "Get a rail pass", done: true },
+      { text: "Book a ryokan", done: false },
+    ]);
+    expect(listTodosSummary(ticked)).toBe("1 of 2");
+  });
+
+  it("shows the blocks that hold something or were just added, and offers the rest", () => {
+    const empty = content({ kind: "c".repeat(32) });
+    expect(listShownBlocks(empty, [])).toEqual([]);
+    expect(listOfferedBlocks(empty, [])).toEqual(["places", "todos", "links", "when", "budget"]);
+    const planned = content({ kind: "c".repeat(32), places: [{ name: "Nara Park" }], when: "April", cost: "€3,000" });
+    expect(listShownBlocks(planned, ["todos"])).toEqual(["places", "todos", "when", "budget"]);
+    expect(listOfferedBlocks(planned, listShownBlocks(planned, ["todos"]))).toEqual(["links"]);
+    const film = content({ source: { url: "https://www.imdb.com/title/tt0000001/" } });
+    expect(listShownBlocks(film, [])).toEqual(["links"]);
+  });
+
+  it("leaves a date's cost to its plan", () => {
+    const date = content({ kind: "date", cost: "about €20" });
+    expect(listShownBlocks(date, ["budget"])).toEqual([]);
+    expect(listOfferedBlocks(date, [])).not.toContain("budget");
+  });
+});
+
+describe("an idea in progress", () => {
+  it("says how far a show has got, else its kind and where it happens", () => {
+    const show = content({ kind: "watch", stage: "doing", progress: { current: 6, total: 28 } });
+    expect(listDoingSummary(show, "Watch")).toBe("6 of 28 episodes");
+    expect(listDoingSummary(content({ kind: "watch", progress: { current: 1 } }), "Watch")).toBe("1 episode");
+    expect(listDoingSummary(content({ kind: "play", source: { url: "https://store.steampowered.com/app/1/" } }), "Play")).toBe("Play · Steam");
+    expect(listDoingSummary(content({ kind: "date", place: "Westerpark" }), "Dates")).toBe("Dates · Westerpark");
+    expect(listDoingSummary(content({ kind: "cook", source: { url: "https://cookbook.example/shakshuka" } }), "Cook")).toBe("Cook · cookbook.example");
+    expect(listDoingSummary(content({ kind: "cook" }), "Kitchen")).toBe("Kitchen");
+  });
+});
+
+describe("games", () => {
+  it("knows where a game is played from its store link", () => {
+    expect(listGameStore("https://store.steampowered.com/app/1/")).toBe("Steam");
+    expect(listGameStore("https://www.gog.com/en/game/example")).toBe("GOG");
+    expect(listGameStore("https://example.itch.io/quest")).toBe("itch.io");
+    expect(listGameStore("https://notsteampowered.com/app/1/")).toBeNull();
+    expect(listGameStore("not a link")).toBeNull();
+  });
+
+  it("fills in the platform and drops the store's words from the title", () => {
+    const steam = (title: string) =>
+      listContentFromPreview(preview({ url: "https://store.steampowered.com/app/1/", title, kind: "play" }), "play");
+    expect(steam("Example Quest on Steam")).toMatchObject({ kind: "play", title: "Example Quest", platform: "Steam" });
+    expect(steam("Save 50% on Example Quest on Steam").title).toBe("Example Quest");
+    expect(listContentFromPreview(preview({ kind: "watch" }), "watch").platform).toBeUndefined();
+  });
+});
+
+describe("where to watch", () => {
+  const preferences = (overrides: Partial<ListsPreferences> = {}): ListsPreferences => ({
+    country: "NL",
+    animeSite: "https://anime.example.com/search?q={title}",
+    watchSite: "https://films.example.com/",
+    ...overrides,
+  });
+
+  it("asks only for watch ideas once a country is set, by IMDb id and English title", () => {
+    const show = content({ title: "Sousou no Frieren", source: { url: "https://myanimelist.net/anime/1/", year: 2023, imdbId: "tt0000001", englishTitle: "Frieren" } });
+    expect(listWhereToWatchRequest(show, preferences())).toEqual({ title: "Frieren", country: "NL", imdbId: "tt0000001", year: 2023 });
+    expect(listWhereToWatchRequest(show, preferences({ country: "" }))).toBeNull();
+    expect(listWhereToWatchRequest(content({ kind: "cook" }), preferences())).toBeNull();
+    expect(listWhereToWatchRequest(content(), preferences())).toEqual({ title: "Example show", country: "NL" });
+  });
+
+  it("keys the lookup by the idea's id, never its title", () => {
+    const key = listWhereToWatchQueryKey("abc", listWhereToWatchRequest(content(), preferences()));
+    expect(key).toEqual(["lists", "where-to-watch", "abc", "NL", ""]);
+    expect(JSON.stringify(key)).not.toContain("Example show");
+  });
+
+  it("opens the anime or the film site for its category with the title filled in", () => {
+    const anime = content({ title: "Example Quest & Co", anime: true });
+    expect(listOwnSite(anime, preferences())).toBe("https://anime.example.com/search?q={title}");
+    expect(listOwnSiteUrl("https://anime.example.com/search?q={title}", anime)).toBe(
+      "https://anime.example.com/search?q=Example%20Quest%20%26%20Co",
+    );
+    expect(listOwnSite(content(), preferences())).toBe("https://films.example.com/");
+    expect(listOwnSite(content(), preferences({ watchSite: "" }))).toBeNull();
+    expect(listStreamingServiceUrl("crunchyroll", anime)).toBe("https://www.crunchyroll.com/search?q=Example%20Quest%20%26%20Co");
+  });
+
+  it("accepts known countries and web sites only, and seals them with the other preferences", () => {
+    expect(listsPreferencesSchema.safeParse(preferences()).success).toBe(true);
+    expect(listsPreferencesSchema.safeParse(preferences({ country: "XX" })).success).toBe(false);
+    expect(listsPreferencesSchema.safeParse(preferences({ animeSite: "javascript:alert(1)" })).success).toBe(false);
+    expect(splitUserSettingsUpdate({ lists: preferences() })).toEqual({ readable: {}, preferences: { lists: preferences() } });
+    expect(readUserSettingsPreferences({ lists: { ...preferences(), country: "nl" } })).toEqual({});
+  });
+});
+
+describe("editing an idea", () => {
+  it("keeps progress between zero and the total", () => {
+    const show = (progress?: ListItemContent["progress"]) => content(progress ? { progress } : {});
+    expect(stepListProgress(show({ current: 27, total: 28 }), 1).progress).toEqual({ current: 28, total: 28 });
+    expect(stepListProgress(show({ current: 28, total: 28 }), 1).progress).toEqual({ current: 28, total: 28 });
+    expect(stepListProgress(show({ current: 0, total: 28 }), -1).progress).toEqual({ current: 0, total: 28 });
+    expect(stepListProgress(show(), 1).progress).toEqual({ current: 1 });
+    expect(withListProgressTotal(show({ current: 12, total: 28 }), 10).progress).toEqual({ current: 10, total: 10 });
+    expect(withListProgressTotal(show({ current: 12, total: 28 }), undefined).progress).toEqual({ current: 12 });
+  });
+
+  it("checks off, adds and removes ingredients without duplicates", () => {
+    const soup = addListIngredient(addListIngredient(addListIngredient(content({ kind: "cook" }), " leeks "), "   "), "Leeks");
+    expect(soup.ingredients).toEqual([{ name: "leeks", have: false }]);
+    expect(listIngredientsToBuy(soup)).toBe(1);
+    const ticked = toggleListIngredient(soup, 0);
+    expect(listIngredientsToBuy(ticked)).toBe(0);
+    expect(removeListIngredient(ticked, 0).ingredients).toEqual([]);
+  });
+
+  it("replaces a link with the same address and removes links by position", () => {
+    const first = withListLink(content(), { label: "Plex", url: "https://app.plex.tv/" });
+    const renamed = withListLink(first, { label: "Plex at home", url: "https://app.plex.tv/" });
+    expect(renamed.links).toEqual([{ label: "Plex at home", url: "https://app.plex.tv/" }]);
+    expect(removeListLink(renamed, 0).links).toEqual([]);
+  });
+
+  it("adds typed steps in order and removes them by position", () => {
+    const recipe = addListStep(addListStep(addListStep(addListStep(content({ kind: "cook" }), " Boil water "), "  "), "Add pasta"), "Boil water");
+    expect(recipe.steps).toEqual(["Boil water", "Add pasta"]);
+    expect(removeListStep(recipe, 0).steps).toEqual(["Add pasta"]);
+  });
+});

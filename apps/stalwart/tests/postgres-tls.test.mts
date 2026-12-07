@@ -1,13 +1,16 @@
 /** The production database hop requires authenticated TLS even when the upstream refuses encryption. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import tls from "node:tls";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { freePort, HAPROXY, listen, ROOT, startGate, stopGate } from "./gate-helpers.mts";
 
@@ -45,6 +48,7 @@ describe("PostgreSQL TLS gateway", { skip: HAPROXY ? false : "set HAPROXY_TEST_B
   let key: Buffer;
   let cert: Buffer;
   let wrongHost: Buffer;
+  let rotatedCert: Buffer;
 
   before(() => {
     directory = mkdtempSync(join(tmpdir(), "solace-postgres-tls-"));
@@ -119,6 +123,10 @@ describe("PostgreSQL TLS gateway", { skip: HAPROXY ? false : "set HAPROXY_TEST_B
       "-out",
       "other.crt",
     ]);
+    openssl(["req", "-new", "-key", "server.key", "-subj", "/CN=mail-database-rw", "-out", "rotated.csr"]);
+    writeFileSync(join(directory, "rotated.ext"), "subjectAltName=DNS:mail-database-rw\nextendedKeyUsage=serverAuth\n");
+    openssl(["x509", "-req", "-in", "rotated.csr", "-CA", "other.crt", "-CAkey", "other.key", "-CAcreateserial", "-days", "1", "-extfile", "rotated.ext", "-out", "rotated.crt"]);
+    rotatedCert = readFileSync(join(directory, "rotated.crt"));
     key = readFileSync(join(directory, "server.key"));
     cert = readFileSync(join(directory, "mail-database-rw.crt"));
     wrongHost = readFileSync(join(directory, "wrong.invalid.crt"));
@@ -200,4 +208,83 @@ describe("PostgreSQL TLS gateway", { skip: HAPROXY ? false : "set HAPROXY_TEST_B
       }
     });
   }
+
+  it("reloads projected CA trust while existing connections and the gateway stay running", async (t) => {
+    const sourcePath = process.env.SOLACE_GATE_CONFIG_DIR
+      ? join(process.env.SOLACE_GATE_CONFIG_DIR, "database-ca.mts")
+      : join(ROOT, "../../.zeabur/solace-mail/gateway/base/database-ca.mts");
+    const { watchDatabaseCa }: typeof import("../../../.zeabur/solace-mail/gateway/base/database-ca.mts") = await import(pathToFileURL(sourcePath).href);
+    const volume = join(directory, "projected");
+    for (const generation of ["first", "second", "invalid"]) mkdirSync(join(volume, generation), { recursive: true });
+    writeFileSync(join(volume, "first/ca.crt"), readFileSync(join(directory, "ca.crt")));
+    writeFileSync(join(volume, "second/ca.crt"), readFileSync(join(directory, "other.crt")));
+    writeFileSync(join(volume, "invalid/ca.crt"), "invalid");
+    symlinkSync("first", join(volume, "..data"));
+    symlinkSync("..data/ca.crt", join(volume, "ca.crt"));
+    const caPath = join(volume, "ca.crt");
+    const socketPath = join(directory, "master.sock");
+    const upstream = tls.createServer({ key, cert, ALPNProtocols: ["postgresql"] }, (socket) => {
+      socket.on("error", () => {});
+      socket.on("data", (data) => socket.write(data));
+    });
+    t.after(() => upstream.close());
+    const upstreamPort = await listen(upstream);
+    const port = await freePort();
+    const config = join(directory, "reload.cfg");
+    writeFileSync(config, `global\n    nbthread 1\n    stats socket ${socketPath}.worker level admin\ndefaults\n    timeout connect 1s\n    timeout client 2s\n    timeout server 2s\nresolvers default\n    nameserver unused 127.0.0.1:53\n${DATABASE.replace("127.0.0.1:15432", `127.0.0.1:${port}`).replace(UPSTREAM, `127.0.0.1:${upstreamPort}`)}`);
+    const gate = await startGate(config, { STALWART_DATABASE_CA_PATH: caPath }, port, ["-W", "-S", `${socketPath},mode,600,level,admin`]);
+    t.after(() => stopGate(gate));
+    const health = await freePort();
+    const watcher = await watchDatabaseCa(caPath, socketPath, health);
+    t.after(watcher.stop);
+    const waitReady = async (status: number, generation?: string) => {
+      const digest = generation ? createHash("sha256").update(readFileSync(join(volume, generation, "ca.crt"))).digest("hex") : undefined;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const response = await fetch(`http://127.0.0.1:${health}/readyz`);
+        await response.body?.cancel();
+        if (response.status === status && (!digest || response.headers.get("etag") === `"${digest}"`)) return;
+        await delay(50);
+      }
+      assert.fail(`CA watcher did not reach ${status}`);
+    };
+    const probe = async () => {
+      const client = net.connect(port, "127.0.0.1");
+      client.setTimeout(3000, () => client.destroy());
+      client.on("error", () => {});
+      const chunks: Buffer[] = [];
+      client.on("data", (data) => { chunks.push(data); client.destroy(); });
+      client.write("synthetic-rotation-probe");
+      await once(client, "close");
+      return Buffer.concat(chunks).toString();
+    };
+    const rotate = (generation: string) => {
+      symlinkSync(generation, join(volume, "..next"));
+      renameSync(join(volume, "..next"), join(volume, "..data"));
+    };
+    await waitReady(204, "first");
+    assert.equal(await probe(), "synthetic-rotation-probe");
+    const pooled = net.connect(port, "127.0.0.1");
+    pooled.on("error", () => {});
+    t.after(() => pooled.destroy());
+    const firstReply = once(pooled, "data");
+    pooled.write("before-rotation");
+    assert.equal((await firstReply)[0].toString(), "before-rotation");
+    upstream.setSecureContext({ key, cert: rotatedCert });
+    assert.equal(await probe(), "");
+    rotate("second");
+    await waitReady(204, "second");
+    assert.equal(await probe(), "synthetic-rotation-probe");
+    const nextReply = once(pooled, "data");
+    pooled.write("after-rotation");
+    assert.equal((await nextReply)[0].toString(), "after-rotation");
+    pooled.destroy();
+    rotate("invalid");
+    await waitReady(503);
+    rotate("second");
+    await waitReady(204, "second");
+    assert.equal(await probe(), "synthetic-rotation-probe");
+    assert.equal(gate.exitCode, null);
+    await assert.rejects(watchDatabaseCa(join(directory, "missing/ca.crt"), socketPath, 0), { code: "ENOENT" });
+  });
+
 });

@@ -1,4 +1,4 @@
-import { afterPaint } from "@workspace/calendar-core";
+import { afterPaint } from "@workspace/calendar-core/after-paint";
 
 /** GSAP curve equivalents as CSS cubic-beziers so WAAPI can run them on the compositor. */
 export const MOTION_EASING = {

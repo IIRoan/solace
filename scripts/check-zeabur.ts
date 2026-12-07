@@ -67,7 +67,7 @@ function findResource(docs: Manifest[], kind: string, name: string): Manifest {
 }
 
 function findContainer(workload: Manifest, name: string): Manifest {
-  const found = workload.spec.template.spec.containers.find((container: Manifest) => container.name === name);
+  const found = [...workload.spec.template.spec.containers, ...(workload.spec.template.spec.initContainers ?? [])].find((container: Manifest) => container.name === name);
   assert.ok(found, `${workload.metadata.name}/${name} missing`);
   return found;
 }
@@ -166,7 +166,7 @@ function check(flux: string, gatewayDir?: string): void {
   console.log(`Networking: rendered ${network.length} resources, including the mail database alias`);
   if (!gatewayDir) return;
   mkdirSync(gatewayDir, { recursive: true });
-  for (const key of ["haproxy.cfg", "admin-gate.lua"]) writeFileSync(join(gatewayDir, key), fixture[key]);
+  for (const key of ["haproxy.cfg", "admin-gate.lua", "database-ca.mts"]) writeFileSync(join(gatewayDir, key), fixture[key]);
   const images = new Set(replicas.map(({ image }) => image));
   writeFileSync(join(gatewayDir, "images"), `${[...images].join("\n")}\n`);
   writeFileSync(join(gatewayDir, "drain-command.json"), `${JSON.stringify(drainCommand)}\n`);
@@ -189,6 +189,14 @@ function checkFrontend(network: Manifest[], workloads: Manifest[]): void {
 function checkMailDatabaseTls(deployment: Manifest, docs: Manifest[]): void {
   const { volumes } = deployment.spec.template.spec;
   const gateway = findContainer(deployment, "gateway");
+  assert.equal(gateway.restartPolicy, "Always");
+  assert.deepEqual(gateway.startupProbe.httpGet, { path: "/started", port: 8086 });
+  assert.ok(deployment.spec.template.spec.initContainers.includes(gateway));
+  const watcher = findContainer(deployment, "database-ca");
+  assert.match(watcher.image, PINNED_IMAGE);
+  assert.deepEqual(watcher.command, ["node", "/opt/mail/database-ca.mts"]);
+  assert.deepEqual(watcher.readinessProbe.httpGet, { path: "/readyz", port: 8087 });
+  assert.ok(!watcher.envFrom && !watcher.env);
   const { name } = volumes.find(
     (volume: Manifest) => volume.name === "config",
   ).configMap;

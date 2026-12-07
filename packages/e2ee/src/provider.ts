@@ -49,6 +49,17 @@ export interface E2eeProvider {
   /** Resolves once any pending bootstrap settles. */
   hasActiveSession(): Promise<boolean>;
 
+  /** Captures this unlock instance; false after sign-out, account switch or replacement keys. */
+  captureSessionGuard(): Promise<() => boolean>;
+
+  /** Opaque encrypted migration cursor, scoped to this device/account; never user preferences. */
+  readRetainedContentProgress(isCurrent: () => boolean): Promise<string | null>;
+  compareAndReplaceRetainedContentProgress(
+    expected: string | null,
+    encrypted: string,
+    isCurrent: () => boolean,
+  ): Promise<boolean>;
+
   /** Refuses unbound event content and feed URLs on this device from now on, also after a restart, until sign-out. */
   markEventContentBound(): Promise<void>;
 
@@ -68,6 +79,15 @@ export interface E2eeProvider {
 
   /** Opens a value `encryptJson` sealed; null without a session or when it does not open. */
   decryptJson(encrypted: string, aad: string): Promise<unknown>;
+
+  /** A fresh key outside the account keyring (a shared list's key or an invite secret); throws when the crypto module is unavailable. */
+  createSharedKey(): Promise<Uint8Array>;
+
+  /** Seals a JSON value with a key from `createSharedKey`. */
+  encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string>;
+
+  /** Opens a value `encryptJsonWithKey` sealed; null when it does not open. */
+  decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown>;
 
   /** A reminder's lead sealed for the iPhone extension; undefined without a session, so a stored one is kept. */
   encryptNotificationLead(
@@ -116,6 +136,24 @@ export class NoopE2eeProvider implements E2eeProvider {
     return false;
   }
 
+  async captureSessionGuard(): Promise<() => boolean> {
+    return () => false;
+  }
+
+  async readRetainedContentProgress(
+    _isCurrent: () => boolean,
+  ): Promise<string | null> {
+    return null;
+  }
+
+  async compareAndReplaceRetainedContentProgress(
+    _expected: string | null,
+    _encrypted: string,
+    _isCurrent: () => boolean,
+  ): Promise<boolean> {
+    return false;
+  }
+
   async markEventContentBound(): Promise<void> {}
 
   async refusesUnboundContent(): Promise<boolean> {
@@ -141,6 +179,18 @@ export class NoopE2eeProvider implements E2eeProvider {
   }
 
   async decryptJson(_encrypted: string, _aad: string): Promise<unknown> {
+    return null;
+  }
+
+  async createSharedKey(): Promise<Uint8Array> {
+    throw new Error("Encrypted data is not unlocked on this device.");
+  }
+
+  async encryptJsonWithKey(_key: Uint8Array, _value: unknown, _aad: string): Promise<string> {
+    throw new Error("Encrypted data is not unlocked on this device.");
+  }
+
+  async decryptJsonWithKey(_key: Uint8Array, _encrypted: string, _aad: string): Promise<unknown> {
     return null;
   }
 

@@ -7,6 +7,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -112,6 +113,7 @@ export const runDeps = {
   progressLogLines: 400_000,
   runMaestro,
   runJourney,
+  nativeTimings,
 };
 
 /** Reads a nested property of JSON that cannot be trusted to have any shape. */
@@ -367,6 +369,183 @@ export function failureDetails(
   return details;
 }
 
+type NativeTimings = {
+  commandSource: "available" | "unavailable";
+  submit: {
+    operation: "invalid-sign-in-enter";
+    durationMs: number;
+    conditionStartAfterEndMs: number;
+  } | null;
+  condition: {
+    operation: "invalid-credentials-wait";
+    durationMs: number;
+    budgetMs: number;
+    outcome: "completed" | "failed";
+  } | null;
+  capture: {
+    operation: "invalid-credentials-error";
+    source: "failure-capture";
+    present: boolean;
+  } | null;
+  lifecycle: { operation: "maestro-command-span"; durationMs: number } | null;
+  apiRequestTiming: "unavailable";
+  errorAppearanceTiming: "unavailable";
+  selectorPollTiming: "unavailable";
+  mailFailureTiming: "unavailable";
+};
+
+function unavailableTimings(): NativeTimings {
+  return {
+    commandSource: "unavailable",
+    submit: null,
+    condition: null,
+    capture: null,
+    lifecycle: null,
+    apiRequestTiming: "unavailable",
+    errorAppearanceTiming: "unavailable",
+    selectorPollTiming: "unavailable",
+    mailFailureTiming: "unavailable",
+  };
+}
+
+function captureErrorPresence(flow: string, step: number): boolean | null {
+  const prefix = join(flow, `screen-hierarchy/step-${String(step).padStart(3, "0")}`);
+  const files = [...new Set([`${prefix}.json`, ...glob(`${basename(prefix)}-*.json`, dirname(prefix))])].filter(
+    (path) => existsSync(path),
+  );
+  const root = join(directory(), "private");
+  if (files.length !== 1 || linked(files[0], root)) return null;
+  const nodes: unknown[] = [readTrace(flow, files[0])];
+  let present = false;
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (!isRecord(node) || (!isRecord(node.attributes) && !Array.isArray(node.children)) || nodes.length > 4096)
+      return null;
+    const attributes = isRecord(node.attributes) ? node.attributes : {};
+    // Secure fields must never become evidence of an error, even if their input happens to match the error words.
+    if (
+      /true|1/i.test(String(attributes.password ?? "")) ||
+      /password|securetext/i.test(`${attributes["resource-id"]} ${attributes.class} ${attributes.className}`)
+    )
+      continue;
+    present ||= ["text", "title", "accessibilityText", "hintText", "value"].some(
+      (key) => typeof attributes[key] === "string" && /(Invalid|invalid|incorrect)/.test(attributes[key]),
+    );
+    if (node.children !== undefined && !Array.isArray(node.children)) return null;
+    if (Array.isArray(node.children)) {
+      if (node.children.length > 4096 - nodes.length) return null;
+      nodes.push(...node.children);
+    }
+  }
+  return present;
+}
+
+/** Command execution and its later failure capture are observations, never API latency or a selector-poll history. */
+export function nativeTimings(traces: string, state: string | null): NativeTimings {
+  const result = unavailableTimings();
+  result.lifecycle = lifecycleTiming(state);
+  const root = join(directory(), "private");
+  if (linked(traces, root)) return result;
+  const files = glob("**/commands.json", traces);
+  if (files.length !== 1 || linked(files[0], root)) return result;
+  const entries = readTrace(traces, files[0]);
+  if (!Array.isArray(entries) || entries.length > 4096) return result;
+  const leaves = entries.flatMap((entry, index) => {
+    const command = at(entry, "command");
+    const keys = isRecord(command) ? Object.keys(command).filter((key) => command[key] !== null) : [];
+    if (keys.length === 1 && /^(runFlow|repeat|retry)Command$/.test(keys[0])) return [];
+    return [{ entry, index }];
+  });
+  const candidates = leaves.filter(
+    ({ entry }) =>
+      isRecord(at(entry, "command", "assertConditionCommand")) &&
+      at(
+        at(entry, "metadata", "evaluatedCommand") ?? at(entry, "command"),
+        "assertConditionCommand",
+        "condition",
+        "visible",
+        "textRegex",
+      ) === ".*(Invalid|invalid|incorrect).*",
+  );
+  if (candidates.length !== 1) return result;
+  const target = candidates[0];
+  const outcome = at(target.entry, "metadata", "status");
+  const sequences = leaves
+    .map(({ entry }) => at(entry, "metadata", "sequenceNumber"))
+    .filter((value) => value !== undefined);
+  if (new Set(sequences).size !== sequences.length || sequences.some((value) => bounded(value) === null)) return result;
+  if (
+    outcome === "FAILED" &&
+    leaves.slice(leaves.indexOf(target) + 1).some(({ entry }) => at(entry, "metadata", "status") === "FAILED")
+  )
+    return result;
+  const start = timestampOf(target.entry);
+  const duration = bounded(at(target.entry, "metadata", "duration"));
+  const evaluated = at(target.entry, "metadata", "evaluatedCommand") ?? at(target.entry, "command");
+  const rawBudget = at(evaluated, "assertConditionCommand", "timeout");
+  const budget = bounded(typeof rawBudget === "string" && /^\d{1,7}$/.test(rawBudget) ? Number(rawBudget) : rawBudget);
+  if (
+    (outcome !== "COMPLETED" && outcome !== "FAILED") ||
+    start === null ||
+    !Number.isSafeInteger(start) ||
+    duration === null ||
+    budget === null
+  )
+    return result;
+  result.commandSource = "available";
+  result.condition = {
+    operation: "invalid-credentials-wait",
+    durationMs: duration,
+    budgetMs: budget,
+    outcome: outcome === "FAILED" ? "failed" : "completed",
+  };
+  const previous = leaves[leaves.indexOf(target) - 1]?.entry;
+  const submitStart = timestampOf(previous);
+  const submitDuration = bounded(at(previous, "metadata", "duration"));
+  const submitCommand = at(previous, "metadata", "evaluatedCommand") ?? at(previous, "command");
+  const gap = submitStart === null || submitDuration === null ? null : bounded(start - submitStart - submitDuration);
+  if (
+    at(previous, "metadata", "status") === "COMPLETED" &&
+    at(submitCommand, "pressKeyCommand", "code") === "ENTER" &&
+    submitStart !== null &&
+    Number.isSafeInteger(submitStart) &&
+    submitDuration !== null &&
+    gap !== null
+  ) {
+    result.submit = {
+      operation: "invalid-sign-in-enter",
+      durationMs: submitDuration,
+      conditionStartAfterEndMs: gap,
+    };
+  }
+  if (outcome === "FAILED") {
+    const step = (bounded(at(target.entry, "metadata", "sequenceNumber")) ?? target.index) + 1;
+    const present = captureErrorPresence(dirname(files[0]), step);
+    if (present !== null)
+      result.capture = {
+        operation: "invalid-credentials-error",
+        source: "failure-capture",
+        present,
+      };
+  }
+  return result;
+}
+
+function publishNativeTimings(traces: string, state: string | null, name: string): void {
+  let evidence = unavailableTimings();
+  try {
+    evidence = runDeps.nativeTimings(traces, state);
+  } catch {
+    /* Optional evidence cannot change a journey's outcome. */
+  }
+  try {
+    const target = join(directory(), `artifacts/timings/${name}.json`);
+    if (!linked(target, directory())) writeJson(target, evidence);
+  } catch {
+    /* An unavailable evidence destination cannot change a journey's outcome either. */
+  }
+}
+
 /** Any link below the private root, even one resolving inside it, could point a read at another invocation's files. */
 function linked(path: string, root: string): boolean {
   if (path === root) return false;
@@ -392,7 +571,20 @@ function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : null;
 }
 
-type LogRecord = { logger: string; message: string; last: string };
+type LogRecord = {
+  logger: string;
+  message: string;
+  last: string;
+  clock: number | null;
+};
+
+function recordClock(line: string): number | null {
+  const parts = line.slice(0, 12).split(/[:.]/).map(Number);
+  const [hours, minutes, seconds, millis] = parts;
+  return hours < 24 && minutes < 60 && seconds < 60 && millis < 1000
+    ? ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis
+    : null;
+}
 
 function logRecords(path: string, root: string): [status: string, records: LogRecord[]] {
   const limit = runDeps.progressLogBytes;
@@ -422,13 +614,39 @@ function logRecords(path: string, root: string): [status: string, records: LogRe
   for (const line of lines.slice(0, runDeps.progressLogLines)) {
     const match = LOG_RECORD.exec(line);
     const previous = records.at(-1);
-    if (match) records.push({ logger: match[1], message: match[2], last: line });
+    if (match) records.push({ logger: match[1], message: match[2], last: line, clock: recordClock(line) });
     // A multi-line message continues its record; the console listener's status word ends its last line.
     else if (previous) previous.last = line;
   }
   // Text without a single recognizable record is an unknown format, not proof that nothing happened.
   if (records.length === 0 && data.toString("latin1").trim()) return ["unavailable", []];
   return [end < data.length || lines.length > runDeps.progressLogLines ? "truncated" : "complete", records];
+}
+
+function lifecycleTiming(state: string | null): NativeTimings["lifecycle"] {
+  if (!state) return null;
+  const root = join(directory(), "private");
+  const [session] = onlyDirectory(join(state, "maestro/tests"), root);
+  if (!session) return null;
+  const [status, records] = logRecords(join(session, "maestro.log"), root);
+  if (
+    status !== "complete" ||
+    records.some(({ clock }, i) => clock === null || (i > 0 && clock < (records[i - 1].clock ?? Infinity)))
+  )
+    return null;
+  if (
+    records.filter(
+      ({ logger, message }) =>
+        logger === "maestro.cli.runner.TestSuiteInteractor" && message.startsWith("Running flow "),
+    ).length !== 1
+  )
+    return null;
+  const commands = records.filter(({ logger }) => logger === "maestro.cli.runner.CliConsoleListener");
+  const first = commands[0];
+  const last = commands.at(-1);
+  if (!first?.last.endsWith(" RUNNING") || !last || !/ (COMPLETED|FAILED|SKIPPED|WARNED)$/.test(last.last)) return null;
+  const duration = first.clock === null || last.clock === null ? null : bounded(last.clock - first.clock);
+  return duration === null ? null : { operation: "maestro-command-span", durationMs: duration };
 }
 
 function maestroProgress(state: string, traces: string) {
@@ -679,6 +897,8 @@ export async function runJourney(
     if (openings.length === 0) reason ??= "missing-reader-timings";
   }
   const passed = reason === null;
+  if (platform === "ios" && (!passed || process.env.SOLACE_E2E_DIAGNOSTIC_TIMINGS === "1"))
+    publishNativeTimings(traces, state, name);
   if (!passed) {
     const details: FailureDetails = blocked ? { ...NO_DETAILS, reason } : failureDetails(log, report, traces, reason, exitCode);
     const original = !blocked && exportFailedStepHierarchy(traces, fixture, name);

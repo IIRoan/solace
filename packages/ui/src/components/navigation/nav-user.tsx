@@ -1,4 +1,5 @@
-import { LogOut, Settings } from "lucide-react";
+import Link from "next/link";
+import { Check, List, LogOut, Settings } from "lucide-react";
 
 import { BlobatarAvatar } from "../ui/blobatar-avatar";
 import {
@@ -14,15 +15,20 @@ import { useDropdownShortcuts } from "../../hooks/use-keyboard-shortcuts";
 import { useShortcutLabel } from "../../hooks/use-shortcut-label";
 import { User } from "../calendar/types";
 
-/** The account avatar beside the app title, opening Settings and Sign out. */
+/** The account avatar beside the app title, opening Lists for accounts that have it, Settings and Sign out. */
 export function NavUser({
   user,
   onLogout,
   onOpenSettings,
+  listsHref,
+  listsCurrent = false,
 }: {
   user: User;
   onLogout?: () => void;
   onOpenSettings?: () => void;
+  /** Set only for accounts with Lists. */
+  listsHref?: string;
+  listsCurrent?: boolean;
 }) {
   useDropdownShortcuts([
     { key: "s", action: () => onOpenSettings?.() },
@@ -66,6 +72,20 @@ export function NavUser({
           </div>
         </div>
         <DropdownMenuSeparator />
+        {listsHref ? (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuItem asChild>
+                <Link href={listsHref} aria-current={listsCurrent ? "page" : undefined}>
+                  <List size={16} />
+                  Lists
+                  {listsCurrent ? <Check aria-hidden size={16} className="ml-auto" /> : null}
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={onOpenSettings}>
             <Settings size={16} />

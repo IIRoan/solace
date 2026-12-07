@@ -63,6 +63,6 @@ Add it to the matching module (`repository`, `comments`, `client`, `typescript`,
 | `list-row-spacing` | Rows that highlight on hover, focus or selection sit at least 4px apart (`gap-1` on the list, like the mail list's `ROW_GAP`), so a hovered row never touches the selected one. A list inside a component (such as `PaletteSection`) is that component's job. |
 | `motion-compositor-only` | Motion animates only transform/opacity: no `transition-all`, layout transitions or keyframes; `dvh` not `100vh`; a press scale is exactly 0.96. |
 | `motion-shared-helpers` | WAAPI via `@workspace/ui/lib/motion`, no GSAP (its license is not AGPL-compatible), no `motion/react`, no `LayoutAnimation`, native driver for core `Animated`. |
-| `toast-until-dismissed` | Web toasts come from `@workspace/ui/lib/toast`, which keeps error and action toasts open until dismissed (WCAG 2.2.1); never import `toast` from `sonner`. |
+| `toast-helper` | Web toasts come from `@workspace/ui/lib/toast`, which gives errors and toasts with an action 8 seconds; never import `toast` from `sonner`. |
 | `motion-after-paint` | Entrances wait for their content to paint: `afterPaint` (calendar-core) instead of nested `requestAnimationFrame`, `useFadeInAfterPaint` instead of Reanimated `entering` presets. |
 | `motion-reduced-motion` | Stylesheets that declare animations honor `prefers-reduced-motion`. |

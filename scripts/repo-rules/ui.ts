@@ -11,7 +11,7 @@ const WEB_STYLES = sourceUnder(["apps/web/", "packages/ui/src/"], /\.css$/);
 const COLOR_SOURCES = /^(packages\/design-tokens\/|packages\/ui\/src\/styles\/|apps\/web\/app\/globals\.css$)|(^|\/)(theme|colors?|palette|tokens?)[^/]*\.(ts|tsx|css)$|(^|\/)app\.config\.ts$/;
 
 /** HTML email templates and their previews must inline literal colors because mail clients ignore CSS variables. */
-const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/debug\/mails\/)/;
+const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/\(app\)\/debug\/mails\/)/;
 
 const NON_INTERACTIVE = new Set(["div", "span", "li", "ul", "ol", "p", "img", "section", "article", "td", "tr", "label", "header", "footer", "main", "nav"]);
 
@@ -371,15 +371,15 @@ export const uiRules: Rule[] = [
     },
   },
   {
-    id: "toast-until-dismissed",
-    summary: "Web toasts come from @workspace/ui/lib/toast, which keeps error and action toasts open until dismissed (WCAG 2.2.1).",
+    id: "toast-helper",
+    summary: "Web toasts come from @workspace/ui/lib/toast, which gives errors and toasts with an action 8 seconds.",
     files: (file) => appSourceUnder(["apps/web/", "packages/ui/src/"])(file) && file !== "packages/ui/src/lib/toast.ts",
     check: (file) =>
       find(file, (node) => {
         if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) || node.moduleSpecifier.text !== "sonner") return null;
         const bindings = node.importClause?.namedBindings;
         const importsToast = bindings && ts.isNamedImports(bindings) && bindings.elements.some((element) => (element.propertyName ?? element.name).text === "toast");
-        return importsToast ? 'toast from "sonner" closes errors on a timer; import it from @workspace/ui/lib/toast' : null;
+        return importsToast ? 'toast from "sonner" closes errors and Undo after 4 seconds; import it from @workspace/ui/lib/toast' : null;
       }),
     examples: {
       path: "apps/web/components/panel.tsx",

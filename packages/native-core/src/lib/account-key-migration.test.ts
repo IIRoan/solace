@@ -241,3 +241,262 @@ it.each([false, true])(
     }
   },
 );
+
+it("binds background writes to one native unlock instance", async () => {
+  const { createNativeE2eeProvider } = await import("./native-e2ee-provider");
+  const e2ee = createE2eeModule(createNativeCryptoProvider());
+  const accountKey = await e2ee.generateAccountKey();
+  const blindIndexKey = await e2ee.generateBlindIndexKey();
+  const original = {
+    userId: "synthetic-user",
+    deviceId: "synthetic-device",
+    apiBaseUrl: "https://api.solace.test",
+    accountKey,
+    blindIndexKey,
+  };
+  let session: typeof original | null = original;
+  const provider = createNativeE2eeProvider({
+    getSession: () => session,
+    getPendingBootstrap: () => null,
+    getModule: async () => e2ee,
+  });
+  const isCurrent = await provider.captureSessionGuard();
+  expect(isCurrent()).toBe(true);
+  session = { ...original };
+  expect(isCurrent()).toBe(false);
+  const next = await provider.captureSessionGuard();
+  expect(next()).toBe(true);
+  session = null;
+  expect(next()).toBe(false);
+});
+
+async function progressFixture() {
+  jest.clearAllMocks();
+  const values = new Map<string, string>();
+  jest
+    .mocked(SecureStore.getItemAsync)
+    .mockImplementation(async (key) => values.get(key) ?? null);
+  jest
+    .mocked(SecureStore.setItemAsync)
+    .mockImplementation(async (key, value) => {
+      values.set(key, value);
+    });
+  jest.mocked(SecureStore.deleteItemAsync).mockImplementation(async (key) => {
+    values.delete(key);
+  });
+  const e2ee = createE2eeModule(createNativeCryptoProvider(), {
+    argon2id: stubArgon2id,
+  });
+  let session = {
+    userId: "synthetic-user",
+    deviceId: "synthetic-device",
+    apiBaseUrl: "http://api.test",
+    accountKey: await e2ee.migrateAccountKey(await e2ee.generateAccountKey()),
+    blindIndexKey: await e2ee.generateBlindIndexKey(),
+  };
+  const { createNativeE2eeProvider } = await import("./native-e2ee-provider");
+  const provider = createNativeE2eeProvider({
+    getSession: () => session,
+    getPendingBootstrap: () => null,
+    getModule: async () => e2ee,
+  });
+  return {
+    values,
+    provider,
+    reUnlock: () => {
+      session = { ...session };
+    },
+    switchOwner: () => {
+      session = { ...session, userId: "another-synthetic-user" };
+    },
+  };
+}
+
+it("serializes native progress CAS, binds its owner, and leaves key slots unchanged", async () => {
+  const { values, provider, switchOwner } = await progressFixture();
+  values.set(SECURE_STORE_KEYS.E2EE_DEVICE_ID, "last-readable-device");
+  const guard = await provider.captureSessionGuard();
+  const outcomes = await Promise.all([
+    provider.compareAndReplaceRetainedContentProgress(
+      null,
+      "encrypted-a",
+      guard,
+    ),
+    provider.compareAndReplaceRetainedContentProgress(
+      null,
+      "encrypted-b",
+      guard,
+    ),
+  ]);
+  expect(outcomes).toEqual([true, false]);
+  expect(await provider.readRetainedContentProgress(guard)).toBe("encrypted-a");
+  expect(values.get(SECURE_STORE_KEYS.E2EE_DEVICE_ID)).toBe(
+    "last-readable-device",
+  );
+  switchOwner();
+  const other = await provider.captureSessionGuard();
+  expect(await provider.readRetainedContentProgress(other)).toBeNull();
+  expect(
+    await provider.compareAndReplaceRetainedContentProgress(
+      "encrypted-a",
+      "foreign",
+      other,
+    ),
+  ).toBe(false);
+});
+
+it("cancels both an in-flight read and queued checkpoint after same-account re-unlock", async () => {
+  const { values, provider, reUnlock } = await progressFixture();
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  jest.mocked(SecureStore.getItemAsync).mockImplementationOnce(async () => {
+    started();
+    await blocked;
+    return null;
+  });
+  const old = await provider.captureSessionGuard();
+  const first = provider.compareAndReplaceRetainedContentProgress(
+    null,
+    "old-a",
+    old,
+  );
+  const rejectedFirst = expect(first).rejects.toThrow("session changed");
+  await ready;
+  const second = provider.compareAndReplaceRetainedContentProgress(
+    null,
+    "old-b",
+    old,
+  );
+  const rejectedSecond = expect(second).rejects.toThrow("session changed");
+  reUnlock();
+  const current = await provider.captureSessionGuard();
+  const next = provider.compareAndReplaceRetainedContentProgress(
+    null,
+    "current",
+    current,
+  );
+  release();
+  await Promise.all([rejectedFirst, rejectedSecond]);
+  expect(await next).toBe(true);
+  expect(
+    JSON.parse(values.get(SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS)!),
+  ).toMatchObject({ encrypted: "current" });
+});
+
+it("clears native progress on sign-out while keeping the last readable device keys", async () => {
+  const { values, provider } = await progressFixture();
+  values.set(SECURE_STORE_KEYS.E2EE_DEVICE_ID, "last-readable-device");
+  await writeChunkedSecureValue(
+    SECURE_STORE_KEYS.E2EE_DEVICE_KEYS,
+    "last-readable-wrapped-keys",
+  );
+  const guard = await provider.captureSessionGuard();
+  await provider.compareAndReplaceRetainedContentProgress(
+    null,
+    "encrypted-progress",
+    guard,
+  );
+  const { clearRecoverableStoredDevice } =
+    await import("./native-e2ee-provider");
+  await clearRecoverableStoredDevice();
+  expect(values.has(SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS)).toBe(
+    false,
+  );
+  expect(values.get(SECURE_STORE_KEYS.E2EE_DEVICE_ID)).toBe(
+    "last-readable-device",
+  );
+  expect(await readChunkedSecureValue(SECURE_STORE_KEYS.E2EE_DEVICE_KEYS)).toBe(
+    "last-readable-wrapped-keys",
+  );
+});
+
+it("recovers a corrupt native cursor slot without modifying account keys", async () => {
+  const { values, provider } = await progressFixture();
+  values.set(SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS, "{");
+  const guard = await provider.captureSessionGuard();
+  expect(await provider.readRetainedContentProgress(guard)).toBeNull();
+  expect(
+    await provider.compareAndReplaceRetainedContentProgress(
+      null,
+      "encrypted-reset",
+      guard,
+    ),
+  ).toBe(true);
+  expect(await provider.readRetainedContentProgress(guard)).toBe(
+    "encrypted-reset",
+  );
+});
+
+it("invalidates an in-flight checkpoint before retained-key sign-out cleanup", async () => {
+  const { values, provider, reUnlock } = await progressFixture();
+  values.set(SECURE_STORE_KEYS.E2EE_DEVICE_ID, "last-readable-device");
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  jest.mocked(SecureStore.getItemAsync).mockImplementationOnce(async () => {
+    started();
+    await wait;
+    return null;
+  });
+  const guard = await provider.captureSessionGuard();
+  const checkpoint = provider.compareAndReplaceRetainedContentProgress(
+    null,
+    "late-progress",
+    guard,
+  );
+  const rejected = expect(checkpoint).rejects.toThrow("session changed");
+  await ready;
+  const { clearRecoverableStoredDevice } =
+    await import("./native-e2ee-provider");
+  const clearing = clearRecoverableStoredDevice();
+  expect(guard()).toBe(false);
+  release();
+  await rejected;
+  await clearing;
+  expect(values.has(SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS)).toBe(
+    false,
+  );
+  expect(values.get(SECURE_STORE_KEYS.E2EE_DEVICE_ID)).toBe(
+    "last-readable-device",
+  );
+  expect((await provider.captureSessionGuard())()).toBe(false);
+  reUnlock();
+  expect((await provider.captureSessionGuard())()).toBe(true);
+});
+
+it.each([" ".repeat(16385), '{"junk":"' + "é".repeat(9000) + '"}'])(
+  "bounds corrupt SecureStore wrapper bytes before parsing",
+  async (oversized) => {
+    const { values, provider } = await progressFixture();
+    values.set(SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS, oversized);
+    const guard = await provider.captureSessionGuard();
+    const parse = jest.spyOn(JSON, "parse");
+    try {
+      expect(await provider.readRetainedContentProgress(guard)).toBeNull();
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+    expect(
+      await provider.compareAndReplaceRetainedContentProgress(
+        null,
+        "x".repeat(2048),
+        guard,
+      ),
+    ).toBe(true);
+    expect(await provider.readRetainedContentProgress(guard)).toBe(
+      "x".repeat(2048),
+    );
+  },
+);

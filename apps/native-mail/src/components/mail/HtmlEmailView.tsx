@@ -1,12 +1,5 @@
-import { useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { stripHtmlTags } from "@workspace/calendar-core";
 import { z } from "@workspace/calendar-core/zod";
@@ -89,7 +82,9 @@ const linkMessageSchema = z.strictObject({
   text: z.string().max(512),
 });
 
-function parseLinkMessage(message: string): { href: string; text: string } | null {
+function parseLinkMessage(
+  message: string,
+): { href: string; text: string } | null {
   try {
     const parsed = linkMessageSchema.safeParse(JSON.parse(message));
     return parsed.success ? parsed.data : null;
@@ -99,6 +94,7 @@ function parseLinkMessage(message: string): { href: string; text: string } | nul
 }
 
 interface HtmlEmailViewProps {
+  messageId: string;
   html: string;
   isDark: boolean;
   appIsDark: boolean;
@@ -107,9 +103,12 @@ interface HtmlEmailViewProps {
   blockTrackingPixels?: boolean;
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
+  /** Covers the page until it has loaded. */
+  loader: ReactNode;
 }
 
 export function HtmlEmailView({
+  messageId,
   html,
   isDark,
   appIsDark,
@@ -118,6 +117,7 @@ export function HtmlEmailView({
   blockTrackingPixels = true,
   style,
   onLinkPress,
+  loader,
 }: HtmlEmailViewProps) {
   const styles = createStyles(theme);
 
@@ -133,6 +133,8 @@ export function HtmlEmailView({
     );
   }
 
+  // Identical message bodies still need distinct native loads and readiness events.
+  const identity = messageId.replace(/[^a-zA-Z0-9]/g, (char) => `_${char.charCodeAt(0).toString(16)}_`);
   const document = buildEmailHtmlDocument({
     processedHtml: processEmailHtml({
       html,
@@ -147,28 +149,73 @@ export function HtmlEmailView({
     mobileViewport: true,
     canvasColor,
     padding: `${ownCanvas ? READER_BLOCK_PADDING : 0}px ${READER_BLOCK_PADDING}px`,
-  });
+  }) + `<!--message:${identity}-->`;
 
-  return <HtmlEmailDocument key={document} document={document} canvasColor={canvasColor} theme={theme} style={style} onLinkPress={onLinkPress} />;
+  return (
+    <HtmlEmailDocument
+      messageId={messageId}
+      document={document}
+      canvasColor={canvasColor}
+      theme={theme}
+      style={style}
+      onLinkPress={onLinkPress}
+      loader={loader}
+    />
+  );
 }
 
-function HtmlEmailDocument({ document, canvasColor, theme, style, onLinkPress }: {
+function HtmlEmailDocument({
+  messageId,
+  document,
+  canvasColor,
+  theme,
+  style,
+  onLinkPress,
+  loader,
+}: {
+  messageId: string;
+  loader: ReactNode;
   document: string;
   canvasColor: string;
   theme: ThemeTokens;
   style?: ViewStyle;
   onLinkPress: MailLinkPress;
 }) {
-  const [webViewHeight, setWebViewHeight] = useState(400);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [height, setHeight] = useState({ messageId, value: 400 });
+  const webViewHeight = height.messageId === messageId ? height.value : 400;
+  const [loadedDocument, setLoadedDocument] = useState<{
+    messageId: string;
+    document: string;
+  } | null>(null);
+  const [loadedMessageId, setLoadedMessageId] = useState<string | null>(null);
+  const hasLoaded = loadedMessageId === messageId;
+  const currentDocument = useRef({ messageId, document });
+  useLayoutEffect(() => {
+    currentDocument.current = { messageId, document };
+  }, [messageId, document]);
+  const isCurrent = () =>
+    currentDocument.current.document === document &&
+    currentDocument.current.messageId === messageId;
+  const isLoaded =
+    loadedDocument?.document === document &&
+    loadedDocument.messageId === messageId;
+  const pending = () => {
+    if (isCurrent()) setLoadedDocument(null);
+  };
+  const loaded = () => {
+    if (!isCurrent()) return;
+    setLoadedDocument({ messageId, document });
+    setLoadedMessageId(messageId);
+  };
   const styles = createStyles(theme);
   if (!WebView) return null;
 
   const onMessage = (event: WebViewMessageEvent) => {
+    if (!isCurrent()) return;
     const msg = event.nativeEvent.data;
     if (msg.startsWith("h:")) {
       const h = parseInt(msg.slice(2), 10);
-      if (!isNaN(h) && h > 20) setWebViewHeight(h);
+      if (!isNaN(h) && h > 20) setHeight({ messageId, value: h });
     } else if (msg.startsWith("link:")) {
       const link = parseLinkMessage(msg.slice(5));
       if (link) onLinkPress(link);
@@ -177,26 +224,38 @@ function HtmlEmailDocument({ document, canvasColor, theme, style, onLinkPress }:
 
   // A navigation the tap listener missed still goes to the host; data: is refused because a data:text/html page would run with JavaScript enabled.
   const onShouldStartLoadWithRequest = (request: ShouldStartLoadRequest) => {
+    if (!isCurrent()) return false;
     const url = request.url;
     if (url === "about:blank") return true;
-    if (/^(?:https?|mailto|tel):/i.test(url)) onLinkPress({ href: url, text: "" });
+    if (/^(?:https?|mailto|tel):/i.test(url))
+      onLinkPress({ href: url, text: "" });
     return false;
   };
 
   return (
-    <View testID={isLoaded ? "mail-html-body-ready" : "mail-html-body-loading"} style={[{ height: webViewHeight }, style]}>
+    <View
+      testID={isLoaded ? "mail-html-body-ready" : "mail-html-body-loading"}
+      style={[{ height: webViewHeight }, style]}
+    >
       <WebView
         testID="mail-html-body"
         // data: is listed only so it reaches onShouldStartLoadWithRequest and is refused there; mailto/tel so the library never hands them to Linking.
-        originWhitelist={["about:blank", "data:", "http://*", "https://*", "mailto:*", "tel:*"]}
+        originWhitelist={[
+          "about:blank",
+          "data:",
+          "http://*",
+          "https://*",
+          "mailto:*",
+          "tel:*",
+        ]}
         source={{ html: document }}
         injectedJavaScript={FIT_AND_REPORT_SCRIPT}
         onMessage={onMessage}
-        onLoadStart={() => setIsLoaded(false)}
-        onLoad={() => setIsLoaded(true)}
-        onError={() => setIsLoaded(false)}
-        onContentProcessDidTerminate={() => setIsLoaded(false)}
-        onRenderProcessGone={() => setIsLoaded(false)}
+        onLoadStart={pending}
+        onLoad={loaded}
+        onError={pending}
+        onContentProcessDidTerminate={pending}
+        onRenderProcessGone={pending}
         onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
         scrollEnabled={false}
         overScrollMode="never"
@@ -218,16 +277,8 @@ function HtmlEmailDocument({ document, canvasColor, theme, style, onLinkPress }:
             }
           : {})}
       />
-      {!isLoaded && (
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.loader,
-            { backgroundColor: canvasColor },
-          ]}
-        >
-          <ActivityIndicator color={theme.colors.primaryBase} />
-        </View>
+      {!hasLoaded && (
+        <View style={[StyleSheet.absoluteFill, styles.loader]}>{loader}</View>
       )}
     </View>
   );
@@ -258,8 +309,7 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.foreground,
     },
     loader: {
-      alignItems: "center",
-      justifyContent: "center",
+      backgroundColor: theme.colors.card,
     },
   });
 }

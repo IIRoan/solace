@@ -9,6 +9,7 @@ use crate::db::entities::{
 };
 use crate::events::queries as events;
 use crate::instant;
+use crate::lists;
 
 pub async fn mailbox<C: ConnectionTrait>(
     db: &C,
@@ -20,7 +21,7 @@ pub async fn mailbox<C: ConnectionTrait>(
         .await
 }
 
-/// Shares both ways, reminder logs, invites addressed to or claimed for `emails`, exceptions, verifications and participations, then the user, whose rows cascade.
+/// Shares both ways, reminder logs, invites addressed to or claimed for `emails`, exceptions, verifications, participations and the shared list's membership, then the user, whose rows cascade.
 pub async fn delete_user<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
@@ -52,6 +53,7 @@ pub async fn delete_user<C: ConnectionTrait>(
         .exec(db)
         .await?;
     release_participations(db, user_id, emails).await?;
+    lists::share::forget_member(db, user_id).await?;
     notification_log::Entity::delete_many()
         .filter(notification_log::Column::UserId.eq(user_id))
         .exec(db)

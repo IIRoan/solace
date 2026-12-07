@@ -79,6 +79,14 @@ export const LOADING_MESSAGES = {
     "Welcome to Solace...",
   ],
 
+  LISTS: [
+    "Opening your lists...",
+    "Unlocking your ideas...",
+    "Gathering your ideas...",
+    "Sorting your board...",
+    "Almost ready...",
+  ],
+
   // Fun/engaging messages
   ENGAGING: [
     "Organizing your time...",
@@ -101,6 +109,7 @@ export const COMBINED_MESSAGES = {
   CALENDAR_LOAD: [...LOADING_MESSAGES.CALENDAR, ...LOADING_MESSAGES.SYNC],
   SETTINGS_LOAD: [...LOADING_MESSAGES.SETTINGS, ...LOADING_MESSAGES.GENERAL],
   DATA_SYNC: [...LOADING_MESSAGES.SYNC, ...LOADING_MESSAGES.CALENDAR],
+  LISTS_LOAD: LOADING_MESSAGES.LISTS,
   ENGAGING_MIX: [
     ...LOADING_MESSAGES.ENGAGING,
     ...LOADING_MESSAGES.GENERAL.slice(0, 3),

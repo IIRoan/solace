@@ -33,7 +33,9 @@ use crate::http::zod::{js_length, js_trim};
 use crate::instant;
 use crate::integrations::ics::Participant;
 use crate::integrations::ics::parse::{self, ParsedEvent, StoredEvent, StoredParticipant};
-use crate::integrations::safe_fetch::{SafeFetchError, SafeRequest, SafeResponse};
+use crate::integrations::safe_fetch::{
+    BROWSER_USER_AGENT, SafeFetchError, SafeRequest, SafeResponse,
+};
 use crate::recurring::queries as recurring;
 use crate::state::AppState;
 use crate::telemetry::redact_pii;
@@ -41,7 +43,6 @@ use crate::telemetry::redact_pii;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 5;
 const MAX_RESPONSE_BYTES: usize = 15 * 1024 * 1024;
-const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36";
 const DEFAULT_COLOR: &str = "#6366f1";
 /// Holiday feeds change rarely, so they poll weekly.
 const HOLIDAY_SYNC_INTERVAL_MINUTES: i32 = 10080;
@@ -111,6 +112,7 @@ fn feed_request(etag: Option<&str>, last_modified: Option<&str>) -> SafeRequest 
         timeout: FETCH_TIMEOUT,
         max_bytes: MAX_RESPONSE_BYTES,
         max_redirects: MAX_REDIRECTS,
+        body: None,
     }
 }
 

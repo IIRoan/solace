@@ -38,6 +38,7 @@ import {
   MaestroTimeoutError,
   mailHttpFailures,
   main,
+  nativeTimings,
   publish,
   runCalendarStart,
   runDeps,
@@ -207,6 +208,274 @@ async function aborts(run: Promise<void>): Promise<boolean> {
 function entry(status: string, command: object, metadata: object = {}) {
   return { command, metadata: { status, ...metadata } };
 }
+
+it("invalid-sign-in timings use Enter, preserve the tap gap, and label the later capture", () => {
+  const root = isolate();
+  const traces = join(root, "private/maestro/auth");
+  const flow = join(traces, "run/auth");
+  const log = join(root, "private/log");
+  write(log, "Assertion is false");
+  write(join(flow, "commands.json"), [
+    entry("COMPLETED", { tapOnElement: {} }, { timestamp: 100000, duration: 100 }),
+    entry("COMPLETED", { inputTextCommand: { text: "private-input-sentinel" } }, { timestamp: 110000, duration: 1000 }),
+    entry("COMPLETED", { pressKeyCommand: { code: "ENTER" } }, { timestamp: 120000, duration: 200 }),
+    entry(
+      "FAILED",
+      {
+        assertConditionCommand: {
+          condition: {
+            visible: { textRegex: ".*(Invalid|invalid|incorrect).*" },
+          },
+          timeout: "30000",
+        },
+      },
+      { timestamp: 120300, duration: 58949 },
+    ),
+  ]);
+  write(join(flow, "screen-hierarchy/step-004.json"), {
+    attributes: { text: "Invalid email or password" },
+  });
+  expect(failureDetails(log, null, traces, "assertion").msSincePreviousTap).toBe(20200);
+  expect(nativeTimings(traces, null)).toEqual({
+    commandSource: "available",
+    submit: {
+      operation: "invalid-sign-in-enter",
+      durationMs: 200,
+      conditionStartAfterEndMs: 100,
+    },
+    condition: {
+      operation: "invalid-credentials-wait",
+      durationMs: 58949,
+      budgetMs: 30000,
+      outcome: "failed",
+    },
+    capture: {
+      operation: "invalid-credentials-error",
+      source: "failure-capture",
+      present: true,
+    },
+    lifecycle: null,
+    apiRequestTiming: "unavailable",
+    errorAppearanceTiming: "unavailable",
+    selectorPollTiming: "unavailable",
+    mailFailureTiming: "unavailable",
+  });
+  expect(JSON.stringify(nativeTimings(traces, null))).not.toContain("private-input-sentinel");
+});
+
+function timingTrace(status = "FAILED") {
+  const root = isolate();
+  const traces = join(root, "private/maestro/auth");
+  const source = join(traces, "run/auth/commands.json");
+  const condition = {
+    assertConditionCommand: {
+      condition: { visible: { textRegex: ".*(Invalid|invalid|incorrect).*" } },
+      timeout: "30000",
+    },
+  };
+  const entries = [
+    entry("COMPLETED", { pressKeyCommand: { code: "ENTER" } }, { timestamp: 100000, duration: 200 }),
+    entry(status, condition, { timestamp: 100300, duration: 400 }),
+  ];
+  write(source, entries);
+  return {
+    root,
+    traces,
+    source,
+    entries,
+    hierarchy: join(dirname(source), "screen-hierarchy/step-002.json"),
+  };
+}
+
+it("timings leave missing, failed, intervening or overlapping submits unavailable", () => {
+  const { traces, source, entries } = timingTrace("COMPLETED");
+  const [submit, condition] = entries;
+  expect(nativeTimings(traces, null)).toMatchObject({
+    condition: { outcome: "completed" },
+    capture: null,
+  });
+  for (const before of [
+    [],
+    [entry("FAILED", submit.command, { ...submit.metadata, status: "FAILED" })],
+    [submit, entry("COMPLETED", { inputTextCommand: { text: "private-value" } })],
+    [entry("COMPLETED", submit.command, { timestamp: 100400, duration: 200 })],
+  ]) {
+    write(source, [...before, condition]);
+    expect(nativeTimings(traces, null)).toMatchObject({
+      submit: null,
+      condition: { operation: "invalid-credentials-wait" },
+    });
+  }
+});
+
+it("timings reject duplicate sources, stale failures and invalid metadata", () => {
+  const { traces, source, entries } = timingTrace();
+  const [submit, condition] = entries;
+  for (const invalid of [
+    [...entries, condition],
+    [...entries, entry("FAILED", { backCommand: {} })],
+    entries.map((item) =>
+      entry(item.metadata.status, item.command, {
+        ...item.metadata,
+        sequenceNumber: 1,
+      }),
+    ),
+    [submit, entry("FAILED", condition.command, { timestamp: -1, duration: 400 })],
+    [
+      submit,
+      entry("FAILED", condition.command, {
+        timestamp: 100300,
+        duration: 1_200_001,
+      }),
+    ],
+    [
+      submit,
+      entry("FAILED", condition.command, {
+        timestamp: Number.MAX_SAFE_INTEGER + 1,
+        duration: 400,
+      }),
+    ],
+  ]) {
+    write(source, invalid);
+    expect(nativeTimings(traces, null).commandSource).toBe("unavailable");
+  }
+  write(source, entries);
+  const other = join(traces, "other/commands.json");
+  write(other, "invalid JSON");
+  expect(nativeTimings(traces, null).commandSource).toBe("unavailable");
+  rmSync(other);
+  for (const invalid of ["{", "{}", Buffer.alloc(8 * 1024 * 1024 + 1, 32)]) {
+    write(source, invalid);
+    expect(nativeTimings(traces, null).commandSource).toBe("unavailable");
+  }
+  rmSync(source);
+  link(join(temp(), "missing-secret"), source);
+  expect(nativeTimings(traces, null).commandSource).toBe("unavailable");
+  rmSync(source);
+  write(source, entries);
+  const alias = join(dirname(traces), "alias");
+  link(traces, alias);
+  expect(nativeTimings(alias, null).commandSource).toBe("unavailable");
+});
+
+it("capture observations reject ambiguity, links and malformed trees and ignore secure fields", () => {
+  const { traces, hierarchy } = timingTrace();
+  expect(nativeTimings(traces, null).capture).toBeNull();
+  write(hierarchy, {
+    attributes: {
+      "resource-id": "sign-in-password",
+      text: "Invalid private-password",
+    },
+  });
+  expect(nativeTimings(traces, null).capture?.present).toBe(false);
+  for (const invalid of [{}, { attributes: {}, children: "private-child" }]) {
+    write(hierarchy, invalid);
+    expect(nativeTimings(traces, null).capture).toBeNull();
+  }
+  write(hierarchy, { attributes: { text: "Invalid email or password" } });
+  write(hierarchy.replace(".json", "-private-selector.json"), {
+    attributes: {},
+  });
+  expect(nativeTimings(traces, null).capture).toBeNull();
+  rmSync(hierarchy.replace(".json", "-private-selector.json"));
+  rmSync(hierarchy);
+  const outside = join(temp(), "private-tree");
+  write(outside, { attributes: { text: "Invalid email or password" } });
+  link(outside, hierarchy);
+  expect(nativeTimings(traces, null).capture).toBeNull();
+});
+
+it("coarse lifecycle is source-local and rejects incomplete, ambiguous or reversed clocks", () => {
+  const { root, traces } = timingTrace();
+  const state = join(root, "private/state");
+  const log = join(state, "maestro/tests/session/maestro.log");
+  const lines = [
+    "10:00:00.000 [INFO] maestro.cli.runner.TestSuiteInteractor.run: Running flow private-path",
+    "10:00:00.100 [INFO] maestro.cli.runner.CliConsoleListener.onCommandStart: Input private-secret RUNNING",
+    "10:00:03.200 [INFO] maestro.cli.runner.CliConsoleListener.onCommandFinished: Input private-secret FAILED",
+  ];
+  write(log, lines.join("\n") + "\n");
+  expect(nativeTimings(traces, state).lifecycle).toEqual({
+    operation: "maestro-command-span",
+    durationMs: 3100,
+  });
+  for (const invalid of [
+    lines.join("\n"),
+    [...lines, lines[0]].join("\n") + "\n",
+    lines.join("\n").replace("10:00:03", "09:00:03") + "\n",
+    lines.join("\n").replace("10:00:03", "24:00:03") + "\n",
+    lines.join("\n").replace("10:00:03", "00:00:03") + "\n",
+  ]) {
+    write(log, invalid);
+    expect(nativeTimings(traces, state).lifecycle).toBeNull();
+  }
+  write(log, lines.join("\n") + "\n");
+  write(join(state, "maestro/tests/second/maestro.log"), "private-session");
+  expect(nativeTimings(traces, state).lifecycle).toBeNull();
+  expect(JSON.stringify(nativeTimings(traces, state))).not.toMatch(/private-|10:00/);
+});
+
+it("optional timing extraction and destination failures preserve success and failure outcomes", async () => {
+  for (const code of [0, 1]) {
+    const root = journeyRoot(FIXTURE, { SOLACE_E2E_DIAGNOSTIC_TIMINGS: "1" });
+    runDeps.runMaestro = async (_command, _env, log) => {
+      write(log, "Assertion is false");
+      return code;
+    };
+    runDeps.nativeTimings = () => {
+      throw new Error("private-extractor-secret");
+    };
+    const results: JourneyResult[] = [];
+    expect(await runJourney("ios", "calendar", "synthetic.yaml", results)).toBe(code === 0);
+    expect(results[0].passed).toBe(code === 0);
+    expect(read(join(root, "artifacts/timings/calendar-synthetic.json"))).toMatchObject({
+      commandSource: "unavailable",
+      apiRequestTiming: "unavailable",
+    });
+    expect(evidence(root)).not.toContain("private-extractor-secret");
+    rmSync(join(root, "artifacts/timings"), { recursive: true });
+    write(join(root, "artifacts/timings"), "not-a-folder");
+    expect(await runJourney("ios", "calendar", "synthetic.yaml", [])).toBe(code === 0);
+  }
+});
+
+it("iOS failures and diagnostic successes export timings without exporting trace values", async () => {
+  for (const [code, diagnostic] of [
+    [1, ""],
+    [0, "1"],
+    [0, ""],
+  ] as const) {
+    const root = journeyRoot(FIXTURE, { SOLACE_E2E_DIAGNOSTIC_TIMINGS: diagnostic });
+    runDeps.runMaestro = async (command, _env, log) => {
+      const traces = command[command.indexOf("--test-output-dir") + 1];
+      write(log, "Assertion is false private-cookie-sentinel");
+      write(join(traces, "run/auth/commands.json"), [
+        entry(
+          "COMPLETED",
+          { pressKeyCommand: { code: "ENTER", label: "private-token-sentinel" } },
+          { timestamp: 100000, duration: 200 },
+        ),
+        entry(
+          code ? "FAILED" : "COMPLETED",
+          {
+            assertConditionCommand: {
+              condition: { visible: { textRegex: ".*(Invalid|invalid|incorrect).*" } },
+              timeout: "30000",
+              label: "https://private-url.invalid/?secret=private-body-sentinel",
+            },
+          },
+          { timestamp: 100300, duration: 400 },
+        ),
+      ]);
+      return code;
+    };
+    expect(await runJourney("ios", "calendar", "synthetic.yaml", [])).toBe(code === 0);
+    const target = join(root, "artifacts/timings/calendar-synthetic.json");
+    expect(existsSync(target)).toBe(code !== 0 || diagnostic === "1");
+    if (existsSync(target)) expect(read(target)).toMatchObject({ submit: { conditionStartAfterEndMs: 100 } });
+    expect(evidence(root)).not.toMatch(/private-(cookie|token|url|body)-sentinel|100000|100300/);
+  }
+});
 
 async function runGatedMaestro(mode: "exit" | "sleep", timeoutSeconds: number, whenReady = () => {}) {
   const work = temp();

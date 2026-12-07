@@ -5,11 +5,14 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Readable } from "node:stream";
+import type { IncomingMessage } from "node:http";
 import { affected, stalwartFiles } from "./solace-release-request.mts";
 import {
   ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, SOURCE, promote, promoteFrontend, readRequests,
   type Build, type Kubernetes, type Workload,
 } from "../.zeabur/solace-mail/releases/promote.mts";
+import { reconcileQueue, releaseState, watchEvents, watchResource } from "../.zeabur/solace-mail/releases/watch.mts";
 
 const revision = "a".repeat(40);
 const A = "SOLACE_STALWART_A_IMAGE";
@@ -228,4 +231,215 @@ test("preserve the current frontend and reject other sources and deployers", asy
   frontend.metadata.annotations["keel.sh/policy"] = "force";
   await assert.rejects(promoteFrontend(api), /delegated/);
   assert.deepEqual(writes, []);
+});
+
+test("serialize release checks and keep changes received during an active check", async () => {
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  let calls = 0;
+  let active = 0;
+  let maximum = 0;
+  const reconcile = reconcileQueue(async () => {
+    calls++;
+    maximum = Math.max(maximum, ++active);
+    if (calls === 1) await held;
+    active--;
+  });
+  const first = reconcile();
+  const second = reconcile();
+  const third = reconcile();
+  release();
+  await Promise.all([first, second, third]);
+  assert.equal(calls, 2);
+  assert.equal(maximum, 1);
+  await reconcile();
+  assert.equal(calls, 3);
+});
+
+test("ignore polling bookkeeping while observing image and readiness changes", () => {
+  const current = build("frontend");
+  const initial = releaseState(current);
+  current.metadata.resourceVersion = "999";
+  Object.assign(current.status, { lastResolvedAt: "2026-01-02T00:00:00Z" });
+  Object.assign(current.status.conditions[0], { lastTransitionTime: "2026-01-02T00:00:00Z" });
+  assert.equal(releaseState(current), initial);
+  current.status.latestImage = image("frontend", "2");
+  assert.notEqual(releaseState(current), initial);
+  const deployment = workload(image("api"));
+  const before = releaseState(deployment);
+  deployment.status.availableReplicas = 0;
+  assert.notEqual(releaseState(deployment), before);
+});
+
+function watchResponse(chunks: Iterable<string> | AsyncIterable<string>, statusCode = 200) {
+  return Object.assign(Readable.from(chunks), { statusCode }) as IncomingMessage;
+}
+
+test("read split watch events and reject incomplete or oversized messages", async () => {
+  const event = { type: "BOOKMARK", object: { metadata: { resourceVersion: "23" } } };
+  const line = JSON.stringify(event);
+  const found = [];
+  for await (const parsed of watchEvents(watchResponse([line.slice(0, 7), line.slice(7), "\n"]))) found.push(parsed);
+  assert.deepEqual(found, [event]);
+  for (const text of [line, "x".repeat(1024 * 1024 + 1)]) {
+    await assert.rejects(async () => { for await (const _event of watchEvents(watchResponse([text]))) { /* consume */ } });
+  }
+});
+
+function watchLine(type: string, object: object) {
+  return JSON.stringify({ type, object }) + "\n";
+}
+
+function snapshotEnd(resourceVersion = "23") {
+  return watchLine("BOOKMARK", { metadata: { resourceVersion, annotations: { "k8s.io/initial-events-end": "true" } } });
+}
+
+test("reconnect with current snapshots and ignore unchanged resources", { timeout: 5000 }, async (t) => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  const queries: URLSearchParams[] = [];
+  let changes = 0;
+  await watchResource(`${BUILDS}frontend`, async (path) => {
+    queries.push(new URL(path, "https://kubernetes.invalid").searchParams);
+    return watchResponse((async function* () {
+      yield watchLine("ADDED", current);
+      yield snapshotEnd(queries.length === 1 ? "23" : "42");
+      if (queries.length > 1) stop.abort();
+    })());
+  }, () => { changes++; }, () => {}, AbortSignal.any([stop.signal, t.signal]));
+  assert.deepEqual(queries.map((query) => query.get("resourceVersion")), [null, null]);
+  for (const query of queries) {
+    assert.equal(query.get("fieldSelector"), "metadata.name=frontend");
+    assert.equal(query.get("allowWatchBookmarks"), "true");
+    assert.equal(query.get("sendInitialEvents"), "true");
+    assert.equal(query.get("resourceVersionMatch"), "NotOlderThan");
+  }
+  assert.equal(changes, 1);
+});
+
+test("start a watch when an unchanged object's version has expired from history", async () => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  let changes = 0;
+  let initialStateDelivered = false;
+  let synced = false;
+  let readyBeforeSnapshotEnd = true;
+  let readyAfterSnapshotEnd = false;
+  await watchResource(`${BUILDS}frontend`, async (path) => {
+    const query = new URL(path, "https://kubernetes.invalid").searchParams;
+    if (query.get("sendInitialEvents") !== "true" || query.get("resourceVersionMatch") !== "NotOlderThan") {
+      return watchResponse([watchLine("ERROR", { code: 410 })]);
+    }
+    return watchResponse((async function* () {
+      yield watchLine("ADDED", current);
+      await new Promise((resolve) => setImmediate(resolve));
+      readyBeforeSnapshotEnd = synced;
+      initialStateDelivered = true;
+      yield snapshotEnd("100");
+      await new Promise((resolve) => setImmediate(resolve));
+      readyAfterSnapshotEnd = synced;
+      stop.abort();
+    })());
+  }, () => { changes++; }, (ready) => { synced = ready; }, AbortSignal.any([stop.signal, AbortSignal.timeout(1500)]));
+  assert.equal(initialStateDelivered, true);
+  assert.equal(readyBeforeSnapshotEnd, false);
+  assert.equal(readyAfterSnapshotEnd, true);
+  assert.equal(changes, 1);
+});
+
+test("recover an in-stream 410 without trusting the failed snapshot", { timeout: 10000 }, async (t) => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  const queries: URLSearchParams[] = [];
+  const connections: boolean[] = [];
+  let changes = 0;
+  await watchResource(`${BUILDS}frontend`, async (path) => {
+    queries.push(new URL(path, "https://kubernetes.invalid").searchParams);
+    if (queries.length === 1) return watchResponse([watchLine("ERROR", { code: 410 })]);
+    return watchResponse((async function* () {
+      yield watchLine("ADDED", current);
+      yield snapshotEnd("100");
+      stop.abort();
+    })());
+  }, () => { changes++; }, (ready) => { connections.push(ready); }, AbortSignal.any([stop.signal, t.signal]));
+  assert.deepEqual(queries.map((query) => query.get("resourceVersion")), [null, null]);
+  assert.deepEqual(connections, [false, true, false]);
+  assert.equal(changes, 1);
+});
+
+test("back off rejected HTTP watches instead of looping on 410", async () => {
+  for (const status of [401, 410, 500]) {
+    let opens = 0;
+    const connections: boolean[] = [];
+    await watchResource(`${BUILDS}frontend`, async () => {
+      opens++;
+      await new Promise((resolve) => setImmediate(resolve));
+      return watchResponse([], status);
+    }, () => {}, (ready) => { connections.push(ready); }, AbortSignal.timeout(100));
+    assert.equal(opens, 1);
+    assert.deepEqual(connections, [false]);
+  }
+});
+
+test("keep an unsynchronized or unsupported watch unready", async () => {
+  for (const chunks of [[], [watchLine("ADDED", build("frontend"))]]) {
+    const stop = new AbortController();
+    const connections: boolean[] = [];
+    await watchResource(`${BUILDS}frontend`, async () => watchResponse(chunks), () => {}, (ready) => {
+      connections.push(ready);
+      if (!ready) stop.abort();
+    }, stop.signal);
+    assert.deepEqual(connections, [false]);
+  }
+});
+
+test("observe deletions, recreation and a deletion missed while disconnected", { timeout: 5000 }, async (t) => {
+  const stop = new AbortController();
+  const current = build("frontend");
+  let opens = 0;
+  let changes = 0;
+  await watchResource(`${BUILDS}frontend`, async () => watchResponse((async function* () {
+    if (opens++ === 0) {
+      yield watchLine("ADDED", current);
+      yield snapshotEnd();
+      yield watchLine("DELETED", current);
+      yield watchLine("ADDED", current);
+    } else {
+      yield snapshotEnd("100");
+      stop.abort();
+    }
+  })()), () => { changes++; }, () => {}, AbortSignal.any([stop.signal, t.signal]));
+  assert.equal(changes, 4);
+});
+
+test("a backend readiness event releases the waiting frontend without a polling tick", { timeout: 5000 }, async (t) => {
+  const { api, backends, frontend, writes } = frontendFixture();
+  const backend = backends.notifications;
+  backend.status.availableReplicas = 0;
+  const stop = new AbortController();
+  const updatingApi: Kubernetes = async <T,>(path: string, patch?: object) => {
+    const result = await api<T>(path, patch);
+    if (path === FRONTEND && Array.isArray(patch)) {
+      frontend.spec.template.spec.containers[0].image = patch.find(({ path }) => path.endsWith("/image")).value;
+    }
+    return result;
+  };
+  const reconcile = reconcileQueue(() => promoteFrontend(updatingApi));
+  let pending = Promise.resolve();
+  let writesWhileUnready = -1;
+  await watchResource(`${DEPLOYMENTS}notifications`, async () => watchResponse((async function* () {
+    yield watchLine("ADDED", backend);
+    yield snapshotEnd();
+    await pending;
+    writesWhileUnready = writes.length;
+    backend.status.availableReplicas = 1;
+    backend.metadata.resourceVersion = "18";
+    yield watchLine("MODIFIED", backend);
+    await new Promise((resolve) => setImmediate(resolve));
+    await pending;
+    stop.abort();
+  })()), () => { pending = reconcile(); }, () => {}, AbortSignal.any([stop.signal, t.signal]));
+  await pending;
+  assert.equal(writesWhileUnready, 0);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], FRONTEND);
 });

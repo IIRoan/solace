@@ -1,0 +1,226 @@
+//! Sealed ideas, the caller's own and their shared list's, behind the per-account Lists grant.
+
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
+    QueryFilter, QueryOrder, Set, TransactionTrait,
+};
+use solace_api_types::SuccessMessage;
+use solace_api_types::lists::{
+    CreateListItemRequest, ListItem, ListItemList, ListLinkPreview, ListSearchResults,
+    ListWhereToWatch, ListWhereToWatchRequest, ListsAccess, UpdateListItemRequest,
+};
+
+use super::{preview, search as title_search, share, watch};
+use crate::auth::guard::RouteUser;
+use crate::db::entities::{list_access, list_item};
+use crate::error::AppError;
+use crate::http::rate_limit::{self, Limit};
+use crate::instant;
+use crate::state::AppState;
+
+fn dto(model: list_item::Model) -> ListItem {
+    ListItem {
+        id: model.id.into(),
+        encrypted_content: model.encrypted_content,
+        encryption_key_version: model.encryption_key_version,
+        share_id: model.share_id,
+        created_at: instant::iso(model.created_at),
+        updated_at: instant::iso(model.updated_at),
+    }
+}
+
+fn not_found() -> AppError {
+    AppError::NotFound("Idea not found".into())
+}
+
+async fn enabled(state: &AppState, user: &RouteUser) -> Result<bool, AppError> {
+    Ok(list_access::Entity::find_by_id(user.id.clone())
+        .one(&state.db)
+        .await?
+        .is_some())
+}
+
+pub(super) async fn require_access(state: &AppState, user: &RouteUser) -> Result<(), AppError> {
+    if enabled(state, user).await? {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "Lists are not enabled for this account".into(),
+        ))
+    }
+}
+
+pub async fn access(state: &AppState, user: &RouteUser) -> Result<ListsAccess, AppError> {
+    Ok(ListsAccess {
+        enabled: enabled(state, user).await?,
+    })
+}
+
+/// The caller's own ideas, or theirs and their shared list's.
+fn visible(user: &RouteUser, member: Option<&share::Member>) -> Condition {
+    let own = Condition::any().add(list_item::Column::UserId.eq(&user.id));
+    match member {
+        Some(member) => own.add(list_item::Column::ShareId.eq(&member.share_id)),
+        None => own,
+    }
+}
+
+pub async fn list(state: &AppState, user: &RouteUser) -> Result<ListItemList, AppError> {
+    require_access(state, user).await?;
+    let member = share::membership(&state.db, &user.id).await?;
+    let items = list_item::Entity::find()
+        .filter(visible(user, member.as_ref()))
+        .order_by_asc(list_item::Column::CreatedAt)
+        .order_by_asc(list_item::Column::Id)
+        .all(&state.db)
+        .await?;
+    let share = match &member {
+        Some(member) => Some(share::view(&state.db, member).await?),
+        None => None,
+    };
+    Ok(ListItemList {
+        items: items.into_iter().map(dto).collect(),
+        share,
+    })
+}
+
+/// Where a write may put an idea: null keeps it the caller's own, or the caller's shared list while it lasts.
+async fn destination<C: ConnectionTrait>(
+    db: &C,
+    user: &RouteUser,
+    share_id: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let Some(share_id) = share_id else {
+        return Ok(None);
+    };
+    let member = share::membership(db, &user.id).await?;
+    if member.is_none_or(|member| member.share_id != share_id) {
+        return Err(share::not_found());
+    }
+    writable(db, &share_id).await?;
+    Ok(Some(share_id))
+}
+
+async fn writable<C: ConnectionTrait>(db: &C, share_id: &str) -> Result<(), AppError> {
+    let share = share::lock(db, share_id, false)
+        .await?
+        .ok_or_else(share::not_found)?;
+    if share.ended_at.is_some() {
+        return Err(share::ended());
+    }
+    Ok(())
+}
+
+/// An idea the caller may change; one in an ended list stays as it is until the members leave.
+async fn editable<C: ConnectionTrait>(
+    db: &C,
+    user: &RouteUser,
+    id: &str,
+) -> Result<list_item::Model, AppError> {
+    let member = share::membership(db, &user.id).await?;
+    let item = list_item::Entity::find_by_id(id.to_owned())
+        .filter(visible(user, member.as_ref()))
+        .one(db)
+        .await?
+        .ok_or_else(not_found)?;
+    if let Some(share_id) = &item.share_id {
+        writable(db, share_id).await?;
+    }
+    Ok(item)
+}
+
+/// A shared idea belongs to the list, so it outlives the member who wrote it.
+fn owner(user: &RouteUser, share_id: &Option<String>) -> Option<String> {
+    share_id.is_none().then(|| user.id.clone())
+}
+
+/// A taken id answers 409 through the unique-violation mapping.
+pub async fn create(
+    state: &AppState,
+    user: &RouteUser,
+    request: CreateListItemRequest,
+) -> Result<ListItem, AppError> {
+    require_access(state, user).await?;
+    let transaction = state.db.begin().await?;
+    let share_id = destination(&transaction, user, request.share_id).await?;
+    let row = list_item::ActiveModel {
+        id: Set(request.id),
+        user_id: Set(owner(user, &share_id)),
+        share_id: Set(share_id),
+        encrypted_content: Set(request.encrypted_content),
+        encryption_key_version: Set(request.encryption_key_version),
+        ..Default::default()
+    };
+    let item = row.insert(&transaction).await?;
+    transaction.commit().await?;
+    Ok(dto(item))
+}
+
+pub async fn update(
+    state: &AppState,
+    user: &RouteUser,
+    id: &str,
+    request: UpdateListItemRequest,
+) -> Result<ListItem, AppError> {
+    require_access(state, user).await?;
+    let transaction = state.db.begin().await?;
+    let mut row = editable(&transaction, user, id).await?.into_active_model();
+    let share_id = destination(&transaction, user, request.share_id).await?;
+    row.user_id = Set(owner(user, &share_id));
+    row.share_id = Set(share_id);
+    row.encrypted_content = Set(request.encrypted_content);
+    row.encryption_key_version = Set(request.encryption_key_version);
+    let item = row.update(&transaction).await?;
+    transaction.commit().await?;
+    Ok(dto(item))
+}
+
+pub async fn delete(
+    state: &AppState,
+    user: &RouteUser,
+    id: &str,
+) -> Result<SuccessMessage, AppError> {
+    require_access(state, user).await?;
+    let transaction = state.db.begin().await?;
+    let item = editable(&transaction, user, id).await?;
+    list_item::Entity::delete_by_id(item.id)
+        .exec(&transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(SuccessMessage {
+        success: true,
+        message: "Idea deleted".into(),
+    })
+}
+
+pub async fn preview(
+    state: &AppState,
+    user: &RouteUser,
+    url: &str,
+) -> Result<ListLinkPreview, AppError> {
+    require_access(state, user).await?;
+    rate_limit::enforce("list-link-preview", &user.id, Limit::per_minute(30))?;
+    preview::preview(&state.safe_fetch, url).await
+}
+
+pub async fn search(
+    state: &AppState,
+    user: &RouteUser,
+    query: &str,
+) -> Result<ListSearchResults, AppError> {
+    require_access(state, user).await?;
+    rate_limit::enforce("list-search", &user.id, Limit::per_minute(90))?;
+    let results = title_search::search(&state.safe_fetch, query).await;
+    Ok(ListSearchResults { results })
+}
+
+pub async fn where_to_watch(
+    state: &AppState,
+    user: &RouteUser,
+    request: ListWhereToWatchRequest,
+) -> Result<ListWhereToWatch, AppError> {
+    require_access(state, user).await?;
+    rate_limit::enforce("list-where-to-watch", &user.id, Limit::per_minute(60))?;
+    let services = watch::where_to_watch(&state.safe_fetch, &request).await?;
+    Ok(ListWhereToWatch { services })
+}
