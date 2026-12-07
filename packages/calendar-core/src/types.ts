@@ -426,6 +426,8 @@ export interface UserSettings {
   lists?: import("./lists-watch").ListsPreferences;
   /** The sections of the account's own Lists board; a shared list keeps its own. */
   listSections?: import("./lists-sections").ListSection[];
+  /** The last invite link this account made; shown again while the server still lists that invite as open. */
+  listInvite?: string;
   createdAt: Date;
   updatedAt: Date;
 }

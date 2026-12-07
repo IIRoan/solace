@@ -162,6 +162,15 @@ function RowButton({ label, pending, onPress }: { label: string; pending: boolea
   );
 }
 
+function shareInviteLink(link: string) {
+  Share.share({ message: link }).catch(() => undefined);
+}
+
+/** The invite still open, so it can be sent again after this drawer closed. */
+function InviteLinkItem({ link }: { link: string }) {
+  return <SheetItem icon="link" label="Send the invite link" detail={link} onPress={() => shareInviteLink(link)} accessibilityRole="button" />;
+}
+
 /** Sharing as one status line with its action; joining and stopping sit under it. */
 function SharingSections() {
   const { share } = useNativeListIdeas();
@@ -173,23 +182,20 @@ function SharingSections() {
   const partner = listSharePartner(current);
   const { title, detail } = listShareStatus(current);
   const stop = () => confirmStopSharing(partner ? partner.name || partner.email : null, () => end.mutate());
-  const send = () =>
-    invite.mutate(undefined, {
-      onSuccess: (link) => {
-        Share.share({ message: link }).catch(() => undefined);
-      },
-    });
   const action = partner ? (
     <RowButton label="Stop sharing" pending={end.isPending} onPress={stop} />
   ) : (
-    <RowButton label={current ? "New link" : "Invite"} pending={invite.isPending} onPress={send} />
+    <RowButton label={current ? "New link" : "Invite"} pending={invite.isPending} onPress={() => invite.mutate(undefined, { onSuccess: shareInviteLink })} />
   );
+  const waiting = current !== null && !partner;
+  const link = waiting ? (invite.data ?? current.inviteLink) : null;
   return (
     <>
       <SheetSection footer={partner ? SHARED_FOOTER : INVITE_FOOTER}>
         <SheetGroup>
           <SheetItem icon="users" label={title} detail={detail} trailing={action} />
-          {current && !partner ? (
+          {link ? <InviteLinkItem link={link} /> : null}
+          {waiting ? (
             <SheetItem label="Stop sharing" tone="destructive" pending={end.isPending} onPress={stop} accessibilityRole="button" />
           ) : null}
           {current || joining ? null : (

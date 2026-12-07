@@ -7,7 +7,7 @@ import { z } from "./zod";
 
 export type ListShareMember = Schema<"ListShareMember">;
 
-/** The shared list this account belongs to; `key` is null when this device cannot open it, `sections` until a member saved some. */
+/** The shared list this account belongs to; `key` is null when this device cannot open it, `sections` until a member saved some, `inviteLink` while this account's invite is still open. */
 export type ListShareView = {
   id: string;
   ended: boolean;
@@ -15,6 +15,7 @@ export type ListShareView = {
   key: Uint8Array | null;
   sections: ListSection[] | null;
   encryptedSettings: string | null;
+  inviteLink: string | null;
 };
 
 /** What writes into a shared list need: its id and its opened key. */
@@ -92,6 +93,12 @@ export function parseListInvite(text: string): { inviteId: string; secret: Uint8
   const secret = match?.[2] ? keyBytes(match[2]) : null;
   return match?.[1] && secret ? { inviteId: match[1], secret } : null;
 }
+
+/** The last invite link this account made, kept sealed in its settings so its other devices can show it again. */
+export const listInviteLinkSchema = z
+  .string()
+  .max(512)
+  .refine((link) => parseListInvite(link) !== null);
 
 /** The other account on the shared list, once someone joined. */
 export function listSharePartner(share: ListShareView | null): ListShareMember | null {

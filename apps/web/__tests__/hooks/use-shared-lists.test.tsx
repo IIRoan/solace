@@ -37,6 +37,7 @@ const openShare = (ended = false, sections: ListSection[] | null = null): ListSh
   key: KEY,
   sections,
   encryptedSettings: sections ? "sealed-sections" : null,
+  inviteLink: null,
 });
 
 let root: Root | null = null;

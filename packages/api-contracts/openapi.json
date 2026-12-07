@@ -6778,7 +6778,8 @@
           "encryptionKeyVersion",
           "ended",
           "members",
-          "encryptedSettings"
+          "encryptedSettings",
+          "openInviteId"
         ],
         "properties": {
           "encryptedKey": {
@@ -6809,6 +6810,13 @@
               "$ref": "#/components/schemas/ListShareMember"
             },
             "description": "Members in the order they joined."
+          },
+          "openInviteId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The invite still waiting to be used, so the inviter's devices can show its link again; null when none is open."
           }
         }
       },
