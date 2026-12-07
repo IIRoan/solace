@@ -1633,12 +1633,13 @@ describe("E2eeProvider", () => {
       deleted
         ? [
             "E2EE_EVENT_CONTENT_BOUND",
+            "E2EE_RETAINED_CONTENT_PROGRESS",
             "E2EE_DEVICE_ID",
             "E2EE_PRIVATE_KEY",
             "E2EE_DEVICE_KEYS",
             "E2EE_ENVELOPE_SALT",
           ]
-        : ["E2EE_EVENT_CONTENT_BOUND"],
+        : ["E2EE_EVENT_CONTENT_BOUND", "E2EE_RETAINED_CONTENT_PROGRESS"],
     );
   });
 

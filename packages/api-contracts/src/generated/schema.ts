@@ -380,6 +380,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/e2ee/retained-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing. */
+        get: operations["getRetainedContent"];
+        /** Replaces only the ciphertext read by this client; row identity, AAD format and unrelated fields stay unchanged. */
+        put: operations["resealRetainedContent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/e2ee/upgrades": {
         parameters: {
             query?: never;
@@ -3050,6 +3068,14 @@ export interface components {
             platform: string;
             token: string;
         };
+        ResealRetainedContentRequest: {
+            encryptedContent: components["schemas"]["RetainedContentEnvelope"];
+            /** Format: int32 */
+            encryptionKeyVersion: number;
+            expectedEncryptedContent: string;
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
         /** @description Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset. */
         ResetSnapshot: {
             calendars: components["schemas"]["EncryptionCalendar"][];
@@ -3059,6 +3085,54 @@ export interface components {
         ResolveRiftboundStoreRequest: {
             eventId: string;
         };
+        RetainedContent: {
+            encryptedContent: string;
+            /**
+             * Format: int32
+             * @description The stored AAD format, which resealing preserves independently of the payload key generation.
+             */
+            encryptionKeyVersion: number;
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
+        /** @enum {string} */
+        RetainedContentAlgorithm: "AES-GCM";
+        /** @description Counts describe public envelope metadata, not proof that the ciphertext opens. */
+        RetainedContentCount: {
+            /** Format: int64 */
+            generationOne: number;
+            kind: string;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unclassified: number;
+        };
+        RetainedContentCursor: {
+            id: string;
+            kind: components["schemas"]["RetainedContentKind"];
+        };
+        /** @description Public ciphertext metadata, validated with the request; decrypted JSON remains opaque to the server. */
+        RetainedContentEnvelope: {
+            algorithm: components["schemas"]["RetainedContentAlgorithm"];
+            ciphertext: string;
+            iv: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description A bounded resumable batch and owner-only aggregate inventory; unmeasured domains prevent retirement claims. */
+        RetainedContentInventory: {
+            /** Format: int32 */
+            accountKeyVersion: number;
+            batch: components["schemas"]["RetainedContent"][];
+            counts: components["schemas"]["RetainedContentCount"][];
+            nextCursor: components["schemas"]["RetainedContentCursor"] | null;
+            unmeasured: string[];
+        };
+        /**
+         * @description Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
+         * @enum {string}
+         */
+        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts";
         RiftboundEventsRequest: {
             includeRegistrations: boolean;
             storeIds: string[];
@@ -4069,6 +4143,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ResetSnapshot"];
                 };
+            };
+        };
+    };
+    getRetainedContent: {
+        parameters: {
+            query?: {
+                afterKind?: components["schemas"]["RetainedContentKind"];
+                afterId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetainedContentInventory"];
+                };
+            };
+        };
+    };
+    resealRetainedContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResealRetainedContentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+            /** @description Content changed or account not migrated */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

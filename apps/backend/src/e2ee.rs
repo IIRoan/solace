@@ -3,6 +3,7 @@
 pub mod migration;
 mod queries;
 pub mod recovery;
+pub mod retained;
 pub mod routes;
 pub mod service;
 pub mod upgrades;

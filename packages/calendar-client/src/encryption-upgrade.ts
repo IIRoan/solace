@@ -6,6 +6,7 @@ const BATCH_SIZE = 4;
 type UpgradeApi = Pick<
   CalendarApiService,
   | "getEncryptionUpgrades"
+  | "resealRetainedContent"
   | "ensureSealedUserSettings"
   | "getEventSearchCorpus"
   | "sealImportedInvitationIfNeeded"
@@ -126,5 +127,6 @@ export async function upgradeStoredEncryption(
   await sealSubscriptionUrls(api, report.subscriptionsWithReadableUrls).catch(
     () => undefined,
   );
+  await api.resealRetainedContent().catch(() => undefined);
   return settingsSealed;
 }

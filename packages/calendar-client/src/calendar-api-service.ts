@@ -1,4 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
+import { resealRetainedContent } from "./retained-content";
 import { HttpClient, type ApiResponse, type RequestOptions } from "./http-client";
 import {
   NoopE2eeProvider,
@@ -161,6 +162,7 @@ export class CalendarApiService {
   private riftboundImport: Promise<{ eventsCreated: number; failedEvents: number; events: RiftboundPublicEvent[] }> | null = null;
   private defaultCalendarsSeed: Promise<boolean> | null = null;
   private settingsWrites: Promise<unknown> = Promise.resolve();
+  private retainedContentRun: { isCurrent: () => boolean; promise: Promise<void> } | null = null;
 
   constructor(client: HttpClient, e2eeProvider?: E2eeProvider) {
     this.client = client;
@@ -597,6 +599,22 @@ export class CalendarApiService {
     } catch (error) {
       throw this.transformError(error, "Failed to load encryption upgrades");
     }
+  }
+
+  /** Re-seals historical names and settings without crossing an unlock or provider change. */
+  async resealRetainedContent(): Promise<void> {
+    const generation = this.providerGeneration;
+    const provider = this.e2ee;
+    const sessionCurrent = await provider.captureSessionGuard();
+    const isCurrent = () => generation === this.providerGeneration && sessionCurrent();
+    if (!isCurrent()) return;
+    if (this.retainedContentRun?.isCurrent()) return this.retainedContentRun.promise;
+    const entry = { isCurrent, promise: Promise.resolve() };
+    entry.promise = resealRetainedContent(this.client, provider, isCurrent).finally(() => {
+      if (this.retainedContentRun === entry) this.retainedContentRun = null;
+    });
+    this.retainedContentRun = entry;
+    return entry.promise;
   }
 
   /** The stored content opened, or null when it does not open on this device. */

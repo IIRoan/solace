@@ -791,6 +791,75 @@
         }
       }
     },
+    "/api/e2ee/retained-content": {
+      "get": {
+        "tags": [
+          "E2EE"
+        ],
+        "summary": "Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing.",
+        "operationId": "getRetainedContent",
+        "parameters": [
+          {
+            "name": "afterKind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RetainedContentKind"
+            }
+          },
+          {
+            "name": "afterId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetainedContentInventory"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "E2EE"
+        ],
+        "summary": "Replaces only the ciphertext read by this client; row identity, AAD format and unrelated fields stay unchanged.",
+        "operationId": "resealRetainedContent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResealRetainedContentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Content changed or account not migrated"
+          }
+        }
+      }
+    },
     "/api/e2ee/upgrades": {
       "get": {
         "tags": [
@@ -8892,6 +8961,35 @@
         },
         "additionalProperties": false
       },
+      "ResealRetainedContentRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "expectedEncryptedContent",
+          "encryptionKeyVersion",
+          "encryptedContent"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "$ref": "#/components/schemas/RetainedContentEnvelope"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedEncryptedContent": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        },
+        "additionalProperties": false
+      },
       "ResetSnapshot": {
         "type": "object",
         "description": "Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset.",
@@ -8934,6 +9032,165 @@
           }
         },
         "additionalProperties": false
+      },
+      "RetainedContent": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "encryptedContent",
+          "encryptionKeyVersion"
+        ],
+        "properties": {
+          "encryptedContent": {
+            "type": "string"
+          },
+          "encryptionKeyVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The stored AAD format, which resealing preserves independently of the payload key generation."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        }
+      },
+      "RetainedContentAlgorithm": {
+        "type": "string",
+        "enum": [
+          "AES-GCM"
+        ]
+      },
+      "RetainedContentCount": {
+        "type": "object",
+        "description": "Counts describe public envelope metadata, not proof that the ciphertext opens.",
+        "required": [
+          "kind",
+          "total",
+          "generationOne",
+          "unclassified"
+        ],
+        "properties": {
+          "generationOne": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unclassified": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RetainedContentCursor": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetainedContentKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetainedContentEnvelope": {
+        "type": "object",
+        "description": "Public ciphertext metadata, validated with the request; decrypted JSON remains opaque to the server.",
+        "required": [
+          "version",
+          "algorithm",
+          "iv",
+          "ciphertext"
+        ],
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/RetainedContentAlgorithm"
+          },
+          "ciphertext": {
+            "type": "string"
+          },
+          "iv": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2,
+            "minimum": 2
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetainedContentInventory": {
+        "type": "object",
+        "description": "A bounded resumable batch and owner-only aggregate inventory; unmeasured domains prevent retirement claims.",
+        "required": [
+          "accountKeyVersion",
+          "counts",
+          "batch",
+          "nextCursor",
+          "unmeasured"
+        ],
+        "properties": {
+          "accountKeyVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "batch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedContent"
+            }
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedContentCount"
+            }
+          },
+          "nextCursor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetainedContentCursor",
+                "description": "More candidates follow the last returned row. This is pagination, never retirement proof."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unmeasured": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RetainedContentKind": {
+        "type": "string",
+        "description": "Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.",
+        "enum": [
+          "calendarName",
+          "categoryName",
+          "appSettings",
+          "mailSettings",
+          "recentContacts"
+        ]
       },
       "RiftboundEventsRequest": {
         "type": "object",

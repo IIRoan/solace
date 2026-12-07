@@ -37,6 +37,7 @@ mod profiles;
 mod push_devices;
 mod recovery_kit;
 mod recurring;
+mod retained_content;
 mod riftbound;
 mod search_token_retirement;
 mod settings;

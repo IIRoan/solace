@@ -80,6 +80,8 @@ Account-key migration uses `PUT /api/e2ee/migrate` (current derived auth-key pro
 
 After unlock, web and both native apps migrate mail in the background without blocking workspace startup. Native account-security helpers live in `native-core` (`account-mail-migration`, `mail-vault-crypto`, `mail-vault-secret` and the shared OpenPGP Hermes shim), so Calendar can finish the migration without importing Mail's UI or JMAP runtime. `GET /api/e2ee/migration` derives completion from committed account/vault versions and the activated directory key; never mark a pending activation complete on the client.
 
+Historical names and app/mail settings/recent contacts use `GET/PUT /api/e2ee/retained-content`: the shared client preserves the full JSON and original AAD, compares ciphertext/version before replacement, and binds writes to one unlock instance through `captureSessionGuard` and HTTP `isCurrent`. Aggregate inventory and unmeasured domains remain separate from activation; preserve historical keys/readers (see `docs/retained-content-migration.md`).
+
 ## 3. API contract (MUST)
 
 - **Zod is the only TypeScript validation library** (enforced), Zod 4 imported as `z` from `@workspace/calendar-core/zod` (or `./zod` inside it), which runs it jitless because the web CSP forbids `eval`; shared schemas live in `packages/calendar-core` (`route-schemas.ts`). The API validates with its Zod port (`apps/backend/src/http/zod.rs`, below), and `http/contract_tests.rs` probes every request validator against its DTO's OpenAPI schema (required, nullable, integer range).
