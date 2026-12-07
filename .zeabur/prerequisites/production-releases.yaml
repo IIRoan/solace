@@ -21,19 +21,19 @@ rules:
   - apiGroups: [builder.zeabur.com]
     resources: [builds]
     resourceNames: [stalwart]
-    verbs: [get, patch]
+    verbs: [get, watch, patch]
   - apiGroups: [builder.zeabur.com]
     resources: [builds]
     resourceNames: [api, notifications, frontend]
-    verbs: [get]
+    verbs: [get, watch]
   - apiGroups: [apps]
     resources: [statefulsets]
     resourceNames: [solace-web]
-    verbs: [get, patch]
+    verbs: [get, watch, patch]
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [solace-api, notifications, stalwart-a, stalwart-b]
-    verbs: [get]
+    verbs: [get, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -44,11 +44,11 @@ rules:
   - apiGroups: [source.toolkit.fluxcd.io]
     resources: [gitrepositories]
     resourceNames: [solace-release-requests]
-    verbs: [get]
+    verbs: [get, watch]
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [solace-release-images]
-    verbs: [get, patch]
+    verbs: [get, watch, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -99,7 +99,9 @@ spec:
   concurrency: Replace
   suspend: false
   triggers:
-    pollInterval: 1m
+    pollInterval: 1h
+    webhook:
+      secretRef: {name: solace-build-webhook, key: secret}
   notify:
     - type: keel
       url: http://keel.keel.svc.cluster.local:9300/v1/webhooks/native
@@ -120,7 +122,9 @@ spec:
   concurrency: Replace
   suspend: false
   triggers:
-    pollInterval: 1m
+    pollInterval: 1h
+    webhook:
+      secretRef: {name: solace-build-webhook, key: secret}
   notify:
     - type: keel
       url: http://keel.keel.svc.cluster.local:9300/v1/webhooks/native
@@ -143,7 +147,9 @@ spec:
   concurrency: Replace
   suspend: false
   triggers:
-    pollInterval: 1m
+    pollInterval: 1h
+    webhook:
+      secretRef: {name: solace-build-webhook, key: secret}
   notify: []
   source:
     type: git
@@ -161,6 +167,10 @@ spec:
   builderRef: dockerfile
   concurrency: Replace
   suspend: true
+  triggers:
+    pollInterval: 1h
+    webhook:
+      secretRef: {name: solace-build-webhook, key: secret}
   source:
     git:
       url: https://github.com/IIRoan/solace.git
