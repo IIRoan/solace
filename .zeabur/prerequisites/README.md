@@ -8,7 +8,7 @@ Review server-side diffs and preserve the existing field owners, Secret referenc
 
 The private repository configures Flux to read this repository's protected default branch. Shared Solace workloads reconcile first, then Stalwart A, then B, with peer-readiness protection between mail replicas. API and notification images are delegated to native Zeabur/Keel updates. The frontend release controller waits for complete API and notification rollouts of the same Git revision before changing the frontend image.
 
-Frontend Build notifications and its `keel.sh/policy` annotation must be absent, and its Flux `ssa: Ignore` delegation must remain. On existing installations where the release CronJob is also delegated with `ssa: Ignore`, update its immutable script ConfigMap reference explicitly. Keep the previous ConfigMap for rollback.
+Frontend Build notifications and its `keel.sh/policy` annotation must be absent, and its Flux `ssa: Ignore` delegation must remain. The release-controller Deployment omits `spec.replicas` so an operator can pause it for recovery without Flux resuming it.
 
 ## Apply the Stalwart settings
 
@@ -56,6 +56,12 @@ The [production status reporter](production-status/) uses the cluster's existing
 
 ## Recover an image rollout
 
-Suspend the release CronJob through its current owner and wait for its in-flight Job to finish before rolling back the frontend or Stalwart. API and notifications use Keel independently; disable their auto-deployment before restoring an earlier image. For Stalwart, restore the failing replica's pin first and verify it before changing its peer.
+Scale `solace-mail/solace-release-controller` to zero and wait for its pod to terminate before rolling back the frontend or Stalwart:
 
-Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Correct the pending source revision before resuming the release controller, so it cannot immediately redeploy the failed image.
+```sh
+kubectl -n solace-mail scale deployment solace-release-controller --replicas=0
+```
+
+API and notifications use Keel independently; disable their auto-deployment before restoring an earlier image. For Stalwart, restore the failing replica's pin first and verify it before changing its peer.
+
+Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Correct the pending source revision before scaling the release-controller Deployment back to one replica, so it cannot immediately redeploy the failed image.

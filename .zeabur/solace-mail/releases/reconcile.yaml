@@ -4,7 +4,6 @@ metadata:
   name: solace-release-controller
   namespace: solace-mail
 spec:
-  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -16,7 +15,6 @@ spec:
         app.kubernetes.io/name: solace-release-controller
     spec:
       serviceAccountName: solace-release-controller
-      restartPolicy: Always
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

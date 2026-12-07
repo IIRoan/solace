@@ -2,11 +2,11 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend, type Kubernetes,
+  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend,
 } from "./promote.mts";
 
 type Resource = {
-  metadata: { resourceVersion: string; generation?: number; annotations?: Record<string, string> };
+  metadata: { generation?: number; annotations?: Record<string, string> };
   spec?: unknown;
   data?: unknown;
   status?: {
@@ -72,7 +72,7 @@ export async function* watchEvents(response: IncomingMessage) {
       const line = buffered.slice(0, newline);
       if (line.length > 1024 * 1024) throw Error("Release watch event is too large");
       buffered = buffered.slice(newline + 1);
-      if (line.trim()) yield JSON.parse(line) as { type: string; object: Resource & { code?: number } };
+      if (line.trim()) yield JSON.parse(line) as { type: string; object: Resource };
     }
     if (buffered.length > 1024 * 1024) throw Error("Release watch event is too large");
   }
@@ -80,14 +80,12 @@ export async function* watchEvents(response: IncomingMessage) {
 }
 
 export async function watchResource(
-  path: string, api: Kubernetes, open: OpenWatch, changed: () => void,
+  path: string, open: OpenWatch, changed: () => void,
   connected: (ready: boolean) => void, signal: AbortSignal,
 ) {
-  let cursor: string | undefined;
   let previous: string | undefined;
-  const observe = (resource: Resource, deleted = false) => {
-    cursor = resource.metadata.resourceVersion;
-    const current = deleted ? "deleted" : releaseState(resource);
+  const observe = (resource?: Resource, deleted = false) => {
+    const current = !resource || deleted ? "deleted" : releaseState(resource);
     if (current !== previous) {
       previous = current;
       changed();
@@ -96,31 +94,28 @@ export async function watchResource(
   while (!signal.aborted) {
     let response: IncomingMessage | undefined;
     let reconnectDelay = 1000;
+    let hasInitialObject = false;
     try {
-      if (!cursor) observe(await api<Resource>(path));
-      if (!cursor) throw Error("Release watch has no resource version");
       const slash = path.lastIndexOf("/");
+      // Initial snapshots recover idle objects whose last-modified version has expired.
       const query = new URLSearchParams({
         watch: "true", allowWatchBookmarks: "true", timeoutSeconds: "300",
-        fieldSelector: `metadata.name=${path.slice(slash + 1)}`, resourceVersion: cursor,
+        sendInitialEvents: "true", resourceVersionMatch: "NotOlderThan",
+        fieldSelector: `metadata.name=${path.slice(slash + 1)}`,
       });
       response = await open(`${path.slice(0, slash)}?${query}`, AbortSignal.any([signal, AbortSignal.timeout(330000)]));
-      if (response.statusCode === 410) {
-        cursor = undefined;
-        continue;
-      }
       if (response.statusCode !== 200) throw Error(`Release watch failed (${response.statusCode})`);
-      connected(true);
       for await (const event of watchEvents(response)) {
-        if (event.type === "ERROR") {
-          if (event.object.code === 410) {
-            cursor = undefined;
-            break;
+        if (event.type === "ERROR") throw Error("Release watch reported an error");
+        if (event.type === "BOOKMARK") {
+          if (event.object.metadata.annotations?.["k8s.io/initial-events-end"] === "true") {
+            if (!hasInitialObject) observe();
+            connected(true);
           }
-          throw Error("Release watch reported an error");
+        } else if (["ADDED", "MODIFIED", "DELETED"].includes(event.type)) {
+          hasInitialObject = true;
+          observe(event.object, event.type === "DELETED");
         }
-        if (event.type === "BOOKMARK") cursor = event.object.metadata.resourceVersion;
-        else if (["ADDED", "MODIFIED", "DELETED"].includes(event.type)) observe(event.object, event.type === "DELETED");
       }
     } catch {
       if (!signal.aborted) {
@@ -162,8 +157,10 @@ async function main() {
       retry = undefined;
     } catch {
       reconciled = false;
-      console.error("Release reconciliation failed; retrying after a delay.");
-      retry ??= setTimeout(() => { retry = undefined; requestReconcile(); }, 10000);
+      if (!stop.signal.aborted) {
+        console.error("Release reconciliation failed; retrying after a delay.");
+        retry ??= setTimeout(() => { retry = undefined; requestReconcile(); }, 10000);
+      }
     }
     health();
   });
@@ -174,7 +171,7 @@ async function main() {
       stop.abort();
     });
   };
-  await Promise.all(WATCHED.map((path) => watchResource(path, api, (path, signal) => kubeRequest(path, undefined, signal),
+  await Promise.all(WATCHED.map((path) => watchResource(path, (path, signal) => kubeRequest(path, undefined, signal),
     requestReconcile, (ready) => { if (ready) active.add(path); else active.delete(path); health(); }, stop.signal)));
   clearTimeout(retry);
   await reconcile();
