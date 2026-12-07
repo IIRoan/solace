@@ -199,10 +199,12 @@ describe("shared lists", () => {
 
   it("carries the list key in an invite only the link's secret opens", async () => {
     const { client, post, service } = setup();
+    const keep = jest.spyOn(service, "updateUserSettings").mockResolvedValue({} as UserSettings);
     const link = await service.createListShareInvite({ id: SHARE_ID, key: LIST_KEY }, "https://solace.test");
     const sent = post.mock.calls[0]?.[1] as { id: string; sealedKey: string };
     expect(link.startsWith(`https://solace.test/lists#join=${sent.id}.`)).toBe(true);
     expect(sent.sealedKey).toContain(listShareInviteAad(SHARE_ID, sent.id));
+    expect(keep).toHaveBeenCalledWith({ listInvite: link });
     jest.spyOn(client, "get").mockResolvedValue({
       id: sent.id,
       shareId: SHARE_ID,
@@ -217,6 +219,26 @@ describe("shared lists", () => {
 
     const forged = `${link.slice(0, -4)}AAAA`;
     await expect(service.openListShareInvite(forged)).rejects.toMatchObject({ message: "This invite link is not complete." });
+  });
+
+  it("shows the saved link again only while the server still lists that invite as open", async () => {
+    const { client, service } = setup();
+    const link = `https://solace.test/lists#join=${OTHER_ID}.${Buffer.from(new Uint8Array(32).fill(3)).toString("base64url")}`;
+    const settings = jest.spyOn(service, "getUserSettings").mockResolvedValue({ listInvite: link } as UserSettings);
+    const get = jest.spyOn(client, "get");
+    const load = (openInviteId: string | null) => {
+      get.mockResolvedValueOnce({
+        items: [],
+        share: { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: false, members: [member(true)], openInviteId },
+      } as never);
+      return service.listListIdeas();
+    };
+
+    expect((await load(OTHER_ID)).share?.inviteLink).toBe(link);
+    expect((await load(ID)).share?.inviteLink).toBeNull();
+    settings.mockClear();
+    expect((await load(null)).share?.inviteLink).toBeNull();
+    expect(settings).not.toHaveBeenCalled();
   });
 
   it("joins with the list key sealed under the joining account's own key", async () => {
@@ -287,7 +309,7 @@ describe("shared list sections", () => {
     const { client, put, service } = setup();
     put.mockRejectedValueOnce({ error: "Conflict", message: "changed", statusCode: 409 });
     jest.spyOn(client, "get").mockResolvedValue({ items: [], share: share(false, [books]) } as never);
-    const opened = { id: SHARE_ID, ended: false, members: [], key: LIST_KEY, sections: null, encryptedSettings: null };
+    const opened = { id: SHARE_ID, ended: false, members: [], key: LIST_KEY, sections: null, encryptedSettings: null, inviteLink: null };
 
     const saved = await service.saveListSections(opened, (current) => [...current, hikes]);
 

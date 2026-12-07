@@ -2435,6 +2435,8 @@ export interface components {
             id: string;
             /** @description Members in the order they joined. */
             members: components["schemas"]["ListShareMember"][];
+            /** @description The invite still waiting to be used, so the inviter's devices can show its link again; null when none is open. */
+            openInviteId: string | null;
         };
         /** @description What the holder of an invite link sees before joining. */
         ListShareInvite: {

@@ -15,6 +15,8 @@ export const LOG_OMIT_FIELD_KEYS: readonly string[] = Object.freeze([
   "image",
   "token",
   "invite",
+  "listInvite",
+  "inviteLink",
   "password",
   "enrollmentAuthKey",
   "secret",

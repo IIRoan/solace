@@ -35,7 +35,7 @@ describe("list invites", () => {
   });
 
   it("names the sharing line by who joined, else whether a link is out", () => {
-    const share = { id: INVITE_ID, ended: false, members: [{ email: "a@solace.test", name: "", you: true }], key: SECRET, sections: null, encryptedSettings: null };
+    const share = { id: INVITE_ID, ended: false, members: [{ email: "a@solace.test", name: "", you: true }], key: SECRET, sections: null, encryptedSettings: null, inviteLink: null };
     expect(listShareStatus(null).title).toBe("Not shared");
     expect(listShareStatus(share).title).toBe("No one has joined yet");
     const joined = { ...share, members: [...share.members, { email: "b@solace.test", name: "Sam", you: false }] };

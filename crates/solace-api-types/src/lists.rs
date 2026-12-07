@@ -72,6 +72,9 @@ pub struct ListShare {
     /// The list's sections, sealed with the list key and bound to its id; null until a member saves them.
     #[schema(required = true)]
     pub encrypted_settings: Option<String>,
+    /// The invite still waiting to be used, so the inviter's devices can show its link again; null when none is open.
+    #[schema(required = true)]
+    pub open_invite_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

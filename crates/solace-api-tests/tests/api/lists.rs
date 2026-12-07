@@ -510,6 +510,7 @@ async fn two_accounts_share_one_list_and_keep_their_own_ideas_private() {
             ended: false,
             members: vec![member(&owner, true)],
             encrypted_settings: Some(sections.clone()),
+            open_invite_id: None,
         }
     );
     start["id"] = json!(hex(16));
@@ -568,6 +569,7 @@ async fn two_accounts_share_one_list_and_keep_their_own_ideas_private() {
             ended: false,
             members: vec![member(&owner, false), member(&partner, true)],
             encrypted_settings: Some(sections.clone()),
+            open_invite_id: None,
         }
     );
     ok(partner
@@ -852,6 +854,8 @@ async fn invites_are_single_use_replace_each_other_and_expire() {
     start_sharing(&mut owner).await;
     let replaced = invite(&mut owner).await;
     let current = invite(&mut owner).await;
+    let open = |board: ListItemList| board.share.and_then(|share| share.open_invite_id);
+    assert_eq!(open(board(&mut owner).await), Some(current.clone()));
     for response in [
         partner.get(&format!("/api/lists/invites/{replaced}")).await,
         partner
@@ -895,6 +899,7 @@ async fn invites_are_single_use_replace_each_other_and_expire() {
     .execute(&app.db)
     .await
     .expect("expire invite");
+    assert_eq!(open(board(&mut owner).await), None);
     for response in [
         partner.get(&format!("/api/lists/invites/{current}")).await,
         partner

@@ -248,6 +248,7 @@ function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCo
   }
   const { title, detail } = listShareStatus(share);
   const waiting = share !== null && !partner;
+  const link = waiting ? (invite.data ?? share.inviteLink) : null;
   return (
     <section aria-labelledby="lists-sharing" className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -263,7 +264,7 @@ function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCo
         <ShareAction share={share} onStop={() => setStopping(true)} />
       </div>
       <div className="flex flex-col gap-3 pl-[52px] empty:hidden">
-        {invite.data && !partner ? <InviteLink link={invite.data} /> : null}
+        {link ? <InviteLink link={link} /> : null}
         {stopping ? (
           <StopSharingConfirm partner={partner ? partner.name || partner.email : null} onCancel={() => setStopping(false)} />
         ) : null}
