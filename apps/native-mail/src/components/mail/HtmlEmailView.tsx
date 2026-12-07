@@ -35,14 +35,17 @@ try {
 const FIT_AND_REPORT_SCRIPT = `
 (function() {
   if (typeof window.__solaceReaderCleanup === 'function') window.__solaceReaderCleanup();
+  var frame = document.querySelector('iframe');
+  var mailDocument = frame && frame.contentDocument || document;
+  var mailWindow = frame && frame.contentWindow || window;
   var active = true;
   var timers = [];
-  var page = document.documentElement.getAttribute('data-solace-page');
+  var page = mailDocument.documentElement.getAttribute('data-solace-page') || document.documentElement.getAttribute('data-solace-page');
   window.__solaceReaderCleanup = function() {
     active = false;
-    document.removeEventListener('click', click, true);
-    window.removeEventListener('resize', run);
-    window.removeEventListener('load', bind);
+    mailDocument.removeEventListener('click', click, true);
+    mailWindow.removeEventListener('resize', run);
+    mailWindow.removeEventListener('load', bind);
     timers.forEach(clearTimeout);
   };
   function report(message) {
@@ -55,27 +58,27 @@ const FIT_AND_REPORT_SCRIPT = `
     e.preventDefault();
     report('link:' + JSON.stringify({ href: a.href, text: (a.textContent || '').slice(0, 512) }));
   }
-  document.addEventListener('click', click, true);
+  mailDocument.addEventListener('click', click, true);
   var lastH = 0;
   function run() {
     if (!active) return;
-    var dw = window.innerWidth;
+    var dw = mailWindow.innerWidth;
     // A newly mounted WebView can run this before Android gives it a width.
     if (dw <= 0) return;
-    var style = document.body.style;
+    var style = mailDocument.body.style;
     style.width = '';
     style.transform = '';
-    document.documentElement.style.overflow = '';
-    var bw = Math.max(document.body.scrollWidth, document.documentElement.scrollWidth);
+    mailDocument.documentElement.style.overflow = '';
+    var bw = Math.max(mailDocument.body.scrollWidth, mailDocument.documentElement.scrollWidth);
     var scale = 1;
     if (bw > dw + 4) {
       scale = dw / bw;
       style.width = bw + 'px';
       style.transformOrigin = '0 0';
       style.transform = 'scale(' + scale + ')';
-      document.documentElement.style.overflow = 'hidden';
+      mailDocument.documentElement.style.overflow = 'hidden';
     }
-    var rawH = Math.max(document.body.scrollHeight, document.documentElement.offsetHeight);
+    var rawH = Math.max(mailDocument.body.scrollHeight, mailDocument.documentElement.offsetHeight);
     var h = Math.ceil(rawH * scale);
     if (h > 20 && Math.abs(h - lastH) > 1) {
       lastH = h;
@@ -86,15 +89,15 @@ const FIT_AND_REPORT_SCRIPT = `
     if (!active) return;
     run();
     report('ready');
-    window.addEventListener('resize', run);
-    var imgs = document.images;
+    mailWindow.addEventListener('resize', run);
+    var imgs = mailDocument.images;
     for (var i = 0; i < imgs.length; i++) {
       if (!imgs[i].complete) imgs[i].addEventListener('load', run);
     }
     timers.push(setTimeout(run, 120), setTimeout(run, 400));
   }
-  if (document.readyState === 'complete') { bind(); }
-  else { window.addEventListener('load', bind); }
+  if (mailDocument.readyState === 'complete') { bind(); }
+  else { mailWindow.addEventListener('load', bind); }
   true;
 })();
 `;
@@ -182,7 +185,6 @@ export function HtmlEmailView({
 
   return (
     <HtmlEmailDocument
-      key={blockRemoteImages ? "blocked-images" : "allowed-images"}
       messageId={messageId}
       document={document}
       canvasColor={canvasColor}
@@ -233,11 +235,21 @@ function HtmlEmailDocument({
   const pageId = `${rendererId}:${page.sequence}`;
   const webView = useRef<import("react-native-webview").WebView<unknown>>(null);
   const [bootCount, setBootCount] = useState(0);
-  // The empty shell fixes the CSP for this renderer; user content stays in the current document only.
+  // Mail keeps its own sandbox and CSP while the native document root stays mounted.
   const [source] = useState(() => ({
-    html: document
-      .replace(/<body>[\s\S]*<\/body>/, "<body></body>")
-      .replace("<html", `<html data-solace-page="${rendererId}:boot"`),
+    html: buildEmailHtmlDocument({
+      processedHtml: "",
+      isDark: false,
+      blockRemoteImages: false,
+      mobileViewport: true,
+      canvasColor: "transparent",
+    })
+      .replace("<html", `<html data-solace-page="${rendererId}:boot"`)
+      .replace("frame-src 'none'", "frame-src 'self' about:")
+      .replace(
+        /<body>[\s\S]*<\/body>/,
+        '<body style="height:100dvh"><iframe sandbox="allow-same-origin" style="display:block;width:100%;height:100%;border:0"></iframe></body>',
+      ),
   }));
   useLayoutEffect(() => {
     if (bootCount === 0) return;
@@ -247,13 +259,14 @@ function HtmlEmailDocument({
     );
     webView.current?.injectJavaScript(`
       (function() {
-        var parsed = new DOMParser().parseFromString(${JSON.stringify(html)}, 'text/html');
-        document.head.querySelector('style').textContent = parsed.head.querySelector('style').textContent;
-        document.head.querySelector('meta[name="color-scheme"]').content = parsed.head.querySelector('meta[name="color-scheme"]').content;
-        document.documentElement.setAttribute('data-solace-page', parsed.documentElement.getAttribute('data-solace-page'));
-        document.body.replaceChildren.apply(document.body, Array.from(parsed.body.childNodes));
+        var frame = document.querySelector('iframe');
+        if (typeof window.__solaceReaderCleanup === 'function') window.__solaceReaderCleanup();
+        frame.onload = function() {
+          if (frame.contentDocument.documentElement.getAttribute('data-solace-page') !== ${JSON.stringify(pageId)}) return;
+          ${FIT_AND_REPORT_SCRIPT}
+        };
+        frame.srcdoc = ${JSON.stringify(html)};
       })();
-      ${FIT_AND_REPORT_SCRIPT}
     `);
   }, [bootCount, document, pageId]);
   const [loadedPage, setLoadedPage] = useState<string | null>(null);
@@ -300,7 +313,11 @@ function HtmlEmailDocument({
 
   // Only document-bound bridge messages may open links; native navigation has no document identity.
   const onShouldStartLoadWithRequest = (request: ShouldStartLoadRequest) => {
-    return isCurrent() && request.url === "about:blank";
+    return (
+      isCurrent() &&
+      (request.url === "about:blank" ||
+        (request.url === "about:srcdoc" && request.isTopFrame === false))
+    );
   };
 
   return (
@@ -314,6 +331,7 @@ function HtmlEmailDocument({
         // data: is listed only so it reaches onShouldStartLoadWithRequest and is refused there; mailto/tel so the library never hands them to Linking.
         originWhitelist={[
           "about:blank",
+          "about:srcdoc",
           "data:",
           "http://*",
           "https://*",
