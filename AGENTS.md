@@ -177,6 +177,8 @@ The Stalwart 1.0 OAuth bridge uses PKCE, the explicit mail scope and a validated
 
 Shared Zeabur platform configuration and every service used by other projects live in the private `IIRoan/zeabur` repository; do not put shared ingress controllers, tunnels or their supporting resources here. Keep Solace workloads, resource budgets, networking, native Builds and release ordering in `.zeabur/`; administrator-applied application prerequisites live in `.zeabur/prerequisites/`.
 
+Build and release automation **MUST** react to signed GitHub webhooks and Kubernetes build/readiness events when supported. Do not add per-minute polling Jobs where an event trigger exists. Use bounded, low-frequency polling only to recover missed events (hourly for native Zeabur Builds), retain normal upstream controller reconciliation, and preserve deployment dependency order, readiness gates and a single release writer.
+
 Verify only — **don't start dev servers, builds, tunnels, EAS builds, OTA publishes, or `kubectl` applies unless asked.**
 
 - `bun run lint` — repo rules + web, native-calendar, native-mail, native-core lint (Rust lints with `cargo xtask check`)
