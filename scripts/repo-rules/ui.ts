@@ -11,7 +11,7 @@ const WEB_STYLES = sourceUnder(["apps/web/", "packages/ui/src/"], /\.css$/);
 const COLOR_SOURCES = /^(packages\/design-tokens\/|packages\/ui\/src\/styles\/|apps\/web\/app\/globals\.css$)|(^|\/)(theme|colors?|palette|tokens?)[^/]*\.(ts|tsx|css)$|(^|\/)app\.config\.ts$/;
 
 /** HTML email templates and their previews must inline literal colors because mail clients ignore CSS variables. */
-const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/debug\/mails\/)/;
+const EMAIL_TEMPLATES = /^(packages\/ui\/src\/components\/email\/|apps\/web\/app\/\(app\)\/debug\/mails\/)/;
 
 const NON_INTERACTIVE = new Set(["div", "span", "li", "ul", "ol", "p", "img", "section", "article", "td", "tr", "label", "header", "footer", "main", "nav"]);
 

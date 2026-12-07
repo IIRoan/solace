@@ -11,7 +11,7 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 - `effect-needs-cleanup`, `apps/web/hooks/use-mail-realtime.ts`: all paths after constructing an EventSource return cleanup that removes both listeners and closes it; paths without a source only have the initial sync. Late sync results are guarded by `closed`, with account-switch and disabled-state regressions in `use-mail-realtime.test.tsx`.
 - `effect-needs-cleanup`, `packages/ui/src/hooks/use-cycling-message.ts`: cleanup clears the initial delay and interval and calls `stopTransition`, which clears the nested transition timeout. Its existing lifecycle tests exercise cleanup.
 - `effect-needs-cleanup`, `packages/ui/src/hooks/use-event-visibility.ts`: the returned layout-effect cleanup disconnects the observer stored in `observerRef`, including Strict Mode restarts.
-- `no-hydration-branch-on-browser-global`, `apps/web/app/login/_content.tsx`: the passkey support snapshot can differ, but the only markup branch using it is also guarded by `requiresPasskeyStepUp`, initially false on both server and client. That flag changes after authentication checks in effects or event handlers.
+- `no-hydration-branch-on-browser-global`, `apps/web/app/(app)/login/_content.tsx`: the passkey support snapshot can differ, but the only markup branch using it is also guarded by `requiresPasskeyStepUp`, initially false on both server and client. That flag changes after authentication checks in effects or event handlers.
 - `no-unguarded-browser-global-in-render-or-hook-init`, `packages/ui/src/components/calendar/events-popup.tsx` (two occurrences): viewport reads sit inside `if (popupRef.current)`. That component-owned DOM ref is null during server rendering and the initial hydration render, so neither reads `window`.
 
 ## react-doctor/no-giant-component — native AuthProvider
@@ -58,9 +58,9 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 ## react-doctor/only-export-components — Next.js page metadata
 
 
-- **Files**: `apps/web/app/calendar/page.tsx`, `apps/web/app/mail/page.tsx`
-  (same pattern as `app/login/page.tsx`, `app/home/page.tsx`,
-  `app/reset-password/page.tsx`, `app/passkey/native/page.tsx`)
+- **Files**: `apps/web/app/(app)/calendar/page.tsx`, `apps/web/app/(app)/mail/page.tsx`
+  (same pattern as `app/(app)/login/page.tsx`, `app/(app)/home/page.tsx`,
+  `app/reset-password/page.tsx`, `app/(app)/passkey/native/page.tsx`)
 - **Why FP**: App Router pages must colocate `export const metadata` with the
   page component. Splitting the metadata export is not supported; a parent
   `layout.tsx` metadata export does not satisfy `nextjs-missing-metadata`
@@ -110,7 +110,7 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 ## react-doctor/react-compiler-destructure-method — useSearchParams().get()
 
 - **File**: `apps/web/app/reset-password/_content.tsx:24,25`,
-  `apps/web/app/calendar/calendar-link-params.ts` (`readCalendarLinkSearchParams`)
+  `apps/web/app/(app)/calendar/calendar-link-params.ts` (`readCalendarLinkSearchParams`)
 - **Why FP**: `useSearchParams()` returns a `ReadonlyURLSearchParams` object
   where `.get()` is a method requiring `this` context. Destructuring
   `const { get } = useSearchParams()` would produce an unbound function that
@@ -144,13 +144,13 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 
 ## react-doctor/no-giant-component — LoginForm auth surface
 
-- **File**: `apps/web/app/login/_content.tsx` (`LoginFormBody`)
+- **File**: `apps/web/app/(app)/login/_content.tsx` (`LoginFormBody`)
 - **Why FP**: `LoginFormBody` is a single auth flow (sign-in, sign-up,
   forgot-password, passkey step-up) with shared overlay, validation debouncing,
   and redirect logic. Splitting would fragment tightly coupled state transitions
   without improving testability — tests target the exported `LoginForm` wrapper.
 - **Config**: Suppressed via `doctor.config.json` →
-  `ignore.overrides` for `**/app/login/_content.tsx`.
+  `ignore.overrides` for `**/login/_content.tsx`.
 
 ## react-doctor/async-await-in-loop — e2ee password setup retries (resolved)
 
@@ -184,51 +184,51 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 
 ## react-doctor/no-cascading-set-state — login session overlay + recovery (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx`
+- **File**: `apps/web/app/(app)/login/_content.tsx`
 - **Note**: `overlayVisible`, `overlayFading`, and `requiresPasskeyStepUp` merged
   into `loginSessionUi` with single-object updates on recovery (2026-07-15).
 
 ## react-doctor/no-cascading-set-state — login invite URL prefill (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx`
+- **File**: `apps/web/app/(app)/login/_content.tsx`
 - **Note**: Invite token and sign-up mode initialize from `LoginSearchParams`
   props; signup-domain fetch is the only remaining mount effect setter
   (2026-07-15).
 
 ## react-doctor/prefer-useReducer — LoginForm auth fields (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx` (`LoginFormBody`)
+- **File**: `apps/web/app/(app)/login/_content.tsx` (`LoginFormBody`)
 - **Note**: Form fields, chrome, and debounced validation slices consolidated
   into reducers in `login-form-state.ts` (2026-07-15).
 
 ## react-doctor/no-cascading-set-state — login debounced validation effects (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx`
+- **File**: `apps/web/app/(app)/login/_content.tsx`
 - **Note**: Email availability and invite validation effects dispatch single
   reducer actions per transition (2026-07-15).
 
 ## react-doctor/async-await-in-loop — login auth status settle retries (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx`
+- **File**: `apps/web/app/(app)/login/_content.tsx`
 - **Note**: `waitForSettledAuthStatus` refactored to recursive
   `settleAuthStatusAtIndex` with intentional staggered delays (2026-07-15).
 
 ## react-doctor/no-cascading-set-state — login session overlay fade (resolved)
 
-- **File**: `apps/web/app/login/_content.tsx`
+- **File**: `apps/web/app/(app)/login/_content.tsx`
 - **Note**: Overlay fade/hide uses two phased `loginSessionUi` updates (below
   cascading threshold); recovery path uses one object update (2026-07-15).
 
 ## react-doctor/nextjs-no-use-search-params-without-suspense — login entry wrapper
 
-- **File**: `apps/web/app/login/login-form-entry.tsx`
+- **File**: `apps/web/app/(app)/login/login-form-entry.tsx`
 - **Why FP**: `LoginForm` only reads search params and renders `LoginFormBody`
-  inside `<Suspense>` from `app/login/page.tsx`. The static rule cannot see the
+  inside `<Suspense>` from `app/(app)/login/page.tsx`. The static rule cannot see the
   parent boundary.
 
 ## react-doctor/react-compiler-destructure-method — login entry useSearchParams().get()
 
-- **File**: `apps/web/app/login/login-form-params.ts` (`readLoginSearchParams`)
+- **File**: `apps/web/app/(app)/login/login-form-params.ts` (`readLoginSearchParams`)
 - **Why FP**: `ReadonlyURLSearchParams.get()` requires `this` context. Bound via
   `searchParams.get(...)` inside `readLoginSearchParams`, not destructured.
 
@@ -239,7 +239,7 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   `useMemo`/`useCallback` re-triggers `react-compiler-no-manual-memoization`.
   The compiler auto-memoizes the inline `{ isReady, markReady }` object;
   keeping the memo is noise, not a leak.
-- **Note**: `apps/web/app/calendar/_client.tsx` (`KeyboardPaletteContext`)
+- **Note**: `apps/web/app/(app)/calendar/_client.tsx` (`KeyboardPaletteContext`)
   passes a local `keyboardPaletteValue` identifier so this rule does not fire
   on the Provider. React Compiler still memoizes `{ openPalette }`.
 

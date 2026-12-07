@@ -1,12 +1,8 @@
-import { Toaster } from "@workspace/ui/components/ui";
-import { ThemeProvider, LoadingProvider } from "@workspace/ui/providers";
+import { Toaster } from "@workspace/ui/components/ui/sonner";
+import { ThemeProvider } from "@workspace/ui/providers/theme-provider";
 import { SurfaceMotionProvider } from "@workspace/ui/providers/surface-motion-provider";
-import { CalendarProvider } from "@workspace/ui/components/calendar";
 import { solaceSans } from "@workspace/ui/lib/fonts";
-import { SettingsProvider } from "@/components/settings-provider";
-import { QueryProvider } from "@/components/query-provider";
 import { LoggerBootstrap } from "@/components/logger-bootstrap";
-import { MobileRuntimeBridge } from "@/components/mobile-runtime-bridge";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
@@ -64,24 +60,16 @@ export default function RootLayout({
       >
         <SurfaceMotionProvider />
         <RouteTransitionProvider>
-          <MobileRuntimeBridge>
-            <LoggerBootstrap />
-            <QueryProvider>
-              <ThemeProvider
-                attribute="class"
-                defaultTheme="system"
-                enableSystem
-                disableTransitionOnChange
-              >
-                <LoadingProvider>
-                  <SettingsProvider>
-                    <CalendarProvider>{children}</CalendarProvider>
-                    <Toaster />
-                  </SettingsProvider>
-                </LoadingProvider>
-              </ThemeProvider>
-            </QueryProvider>
-          </MobileRuntimeBridge>
+          <LoggerBootstrap />
+          <ThemeProvider
+            attribute="class"
+            defaultTheme="system"
+            enableSystem
+            disableTransitionOnChange
+          >
+            {children}
+            <Toaster />
+          </ThemeProvider>
         </RouteTransitionProvider>
       </body>
     </html>
