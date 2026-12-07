@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Image from "next/image";
-import { usePrefersReducedMotion } from "@workspace/ui/hooks";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
 import { followPageScroll } from "@workspace/ui/lib/motion";
 
 /** Stays one viewport tall beside content of any length, with spare image height that drifts as the page scrolls. */
