@@ -12,8 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { afterPaint } from "@workspace/calendar-core";
-import { PageLoadingOverlay } from "@workspace/ui/components/ui";
+import { afterPaint } from "@workspace/calendar-core/after-paint";
+import { PageLoadingOverlay } from "@workspace/ui/components/ui/logo-spinner";
 
 type RouteLoadingMessageContext = NonNullable<
   ComponentProps<typeof PageLoadingOverlay>["messageContext"]

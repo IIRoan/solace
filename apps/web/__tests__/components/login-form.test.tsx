@@ -192,7 +192,7 @@ jest.mock("@/lib/auth-client", () => ({
   useSession: jest.fn(),
 }));
 
-import { LoginForm } from "../../app/login/login-form-entry";
+import { LoginForm } from "../../app/(app)/login/login-form-entry";
 import { accountApiService, inviteApiService } from "@/lib/api-clients";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
 import { authSessionDataFixture } from "../mocks/auth-session";

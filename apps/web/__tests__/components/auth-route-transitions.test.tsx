@@ -64,6 +64,11 @@ jest.mock("@workspace/ui/components/ui", () => ({
     isLoading ? <div data-testid="loading-overlay">Loading</div> : null,
   DashboardSkeleton: () => <div>Loading calendar</div>,
 }));
+jest.mock("@workspace/ui/components/ui/logo-spinner", () => ({
+  FORCE_LOADING_DESIGN_PREVIEW: false,
+  PageLoadingOverlay: ({ isLoading }: { isLoading: boolean }) =>
+    isLoading ? <div data-testid="loading-overlay">Loading</div> : null,
+}));
 jest.mock("@workspace/ui/components/ui/button", () => ({
   Button: ({
     children,
@@ -89,8 +94,9 @@ jest.mock("next/link", () => ({
 jest.mock("@/components/landing/warp-cta", () => ({
   WarpCta: () => null,
 }));
-jest.mock("@/components/landing/app-preview", () => ({
-  AppPreview: () => null,
+jest.mock("next/dynamic", () => ({
+  __esModule: true,
+  default: () => () => null,
 }));
 jest.mock("@/components/landing/landing-navbar", () => ({
   LandingNavbar: () => null,
@@ -156,9 +162,11 @@ jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
 import { useSession } from "@/lib/auth-client";
 import { completeAuthNavigation } from "@/lib/auth-navigation";
 import { signOutAndClearLocalState } from "@/lib/auth-local-state";
-import { CalendarShell } from "@/app/calendar/_client";
-import { HomeAppClient } from "@/app/home/home-client";
+import { renderToString } from "react-dom/server";
+import { CalendarShell } from "@/app/(app)/calendar/_client";
+import { HomeAppClient } from "@/app/(app)/home/home-client";
 import { HomePageClient } from "@/app/home-page-client";
+import { LandingSessionRedirect } from "@/components/landing/landing-session-redirect";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
 import { authSessionDataFixture } from "../mocks/auth-session";
 
@@ -344,25 +352,46 @@ describe("auth redirects with route transitions", () => {
 
   it("redirects an authenticated landing-page visitor once while navigation is pending", () => {
     window.history.replaceState(null, "", "/");
-    renderPage(<HomePageClient />);
+    renderPage(<LandingSessionRedirect />);
 
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
     expect(mockCompleteAuthNavigation).toHaveBeenCalledWith("/home");
+    expect(
+      container.querySelector('[data-testid="loading-overlay"]'),
+    ).not.toBeNull();
 
     setSession({
       ...authSessionDataFixture,
       user: { ...authSessionDataFixture.user },
     });
-    renderPage(<HomePageClient />);
+    renderPage(<LandingSessionRedirect />);
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the public landing page after logout without redirecting", () => {
-    setSession(null);
+  it("leaves the landing page uncovered while the session loads or after logout", () => {
     window.history.replaceState(null, "", "/");
-    renderPage(<HomePageClient />);
+    setSession(null, true);
+    renderPage(<LandingSessionRedirect />);
+    expect(container.innerHTML).toBe("");
 
+    setSession(null);
+    renderPage(<LandingSessionRedirect />);
+    expect(container.innerHTML).toBe("");
     expect(mockCompleteAuthNavigation).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Calendar and mail");
+  });
+
+  it("server-renders the landing content without waiting for a session", () => {
+    setSession(null, true);
+    mockUseSession.mockClear();
+    const html = renderToString(
+      <RouteTransitionProvider>
+        <HomePageClient />
+      </RouteTransitionProvider>,
+    );
+
+    expect(html).toContain("Calendar and mail, without the noise.");
+    expect(html).toContain("Privacy commitments");
+    expect(html).not.toContain("loading-overlay");
+    expect(mockUseSession).not.toHaveBeenCalled();
   });
 });

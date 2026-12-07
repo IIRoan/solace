@@ -26,11 +26,11 @@
         "rules": ["react-doctor/rn-prefer-expo-image"]
       },
       {
-        "files": ["**/app/login/_content.tsx"],
+        "files": ["**/login/_content.tsx"],
         "rules": ["react-doctor/no-giant-component"]
       },
       {
-        "files": ["**/app/login/login-form-entry.tsx"],
+        "files": ["**/login/login-form-entry.tsx"],
         "rules": ["react-doctor/nextjs-no-use-search-params-without-suspense"]
       },
       {
@@ -96,8 +96,8 @@
       },
       {
         "files": [
-          "**/app/login/_content.tsx",
-          "**/app/passkey/native/_content.tsx",
+          "**/login/_content.tsx",
+          "**/passkey/native/_content.tsx",
           "**/components/command-palette/account-settings-inline-message.tsx",
           "**/components/command-palette/invite-settings.tsx",
           "**/components/ui/logo-spinner.tsx"

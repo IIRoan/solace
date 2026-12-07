@@ -18,7 +18,7 @@ jest.mock("next/navigation", () => ({
     ),
   useSearchParams: () => new URLSearchParams(),
 }));
-jest.mock("@workspace/ui/components/ui", () => ({
+jest.mock("@workspace/ui/components/ui/logo-spinner", () => ({
   PageLoadingOverlay: () => null,
 }));
 

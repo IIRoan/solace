@@ -1,11 +1,9 @@
 import { z } from "./zod";
 import product from "./product-info.json";
 
-export const PRODUCT_ROUTES = {
-  privacy: product.privacyPath,
-  support: product.supportPath,
-  licenses: product.licensesPath,
-} as const;
+import { PRODUCT_ROUTES } from "./product-routes";
+
+export { PRODUCT_ROUTES };
 
 export const PRODUCT_ISSUES_URL = product.issuesUrl;
 

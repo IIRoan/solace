@@ -1,6 +1,6 @@
 /** Better Auth's fetch with every password swapped for its auth key, so the API never receives a password. */
 
-import { encryptionProtocolHeaders } from "@workspace/calendar-core";
+import { encryptionProtocolHeaders } from "@workspace/calendar-core/encryption-protocol";
 import { FORGOT_PASSWORD_NOTICE } from "@workspace/calendar-core/product-info";
 
 type DeriveAuthKey = (password: string, email: string) => Promise<string>;

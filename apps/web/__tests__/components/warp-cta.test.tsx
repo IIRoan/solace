@@ -17,8 +17,12 @@ import { WarpCta } from "../../components/landing/warp-cta";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-jest.mock("@paper-design/shaders-react", () => ({
-  Warp: ({ speed }: WarpProps) => <div data-warp data-speed={speed} />,
+jest.mock("next/dynamic", () => ({
+  __esModule: true,
+  default: () =>
+    function MockWarp({ speed }: WarpProps) {
+      return <div data-warp data-speed={speed} />;
+    },
 }));
 
 jest.mock("lucide-react", () => ({
@@ -31,15 +35,34 @@ let container: HTMLDivElement;
 let root: Root;
 let reducedMotion: boolean;
 const motionListeners = new Set<() => void>();
+let reportIntersection: (isIntersecting: boolean) => void = () => {};
+const observedOptions: (IntersectionObserverInit | undefined)[] = [];
 const originalMatchMedia = Object.getOwnPropertyDescriptor(
   window,
   "matchMedia",
 );
 const noop = () => {};
 
+class MockIntersectionObserver {
+  constructor(
+    callback: (entries: Pick<IntersectionObserverEntry, "isIntersecting">[]) => void,
+    options?: IntersectionObserverInit,
+  ) {
+    observedOptions.push(options);
+    reportIntersection = (isIntersecting) => callback([{ isIntersecting }]);
+  }
+  observe() {}
+  disconnect() {}
+}
+
 beforeEach(() => {
   reducedMotion = false;
   motionListeners.clear();
+  observedOptions.length = 0;
+  Object.defineProperty(window, "IntersectionObserver", {
+    configurable: true,
+    value: MockIntersectionObserver,
+  });
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: jest.fn(() => ({
@@ -62,6 +85,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  Reflect.deleteProperty(window, "IntersectionObserver");
   if (originalMatchMedia) {
     Object.defineProperty(window, "matchMedia", originalMatchMedia);
   } else {
@@ -69,10 +93,8 @@ afterEach(() => {
   }
 });
 
-async function nextFrame() {
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
+function scrollStripIntoView(isIntersecting = true) {
+  act(() => reportIntersection(isIntersecting));
 }
 
 function getShaderSpeed() {
@@ -92,6 +114,7 @@ function getControl(label: string) {
 describe("WarpCta", () => {
   it("labels the strip, keeps it dark in both themes and hides the shader", () => {
     act(() => root.render(<WarpCta onAction={noop} isLeaving={false} />));
+    scrollStripIntoView();
 
     const section = container.querySelector("section");
     const heading = container.querySelector("h2");
@@ -103,20 +126,22 @@ describe("WarpCta", () => {
     ).not.toBeNull();
   });
 
-  it("keeps the shader still until the strip has painted", async () => {
+  it("loads the shader only once the strip nears the viewport and stills it when it leaves", () => {
     act(() => root.render(<WarpCta onAction={noop} isLeaving={false} />));
-    expect(getShaderSpeed()).toBe(0);
+    expect(container.querySelector("[data-warp]")).toBeNull();
+    expect(observedOptions).toEqual([{ rootMargin: "200px 0px" }]);
 
-    await nextFrame();
-    expect(getShaderSpeed()).toBe(0);
-    await nextFrame();
+    scrollStripIntoView();
     expect(getShaderSpeed()).toBeGreaterThan(0);
+
+    scrollStripIntoView(false);
+    expect(container.querySelector("[data-warp]")).not.toBeNull();
+    expect(getShaderSpeed()).toBe(0);
   });
 
-  it("lets visitors pause and resume the shader", async () => {
+  it("lets visitors pause and resume the shader", () => {
     act(() => root.render(<WarpCta onAction={noop} isLeaving={false} />));
-    await nextFrame();
-    await nextFrame();
+    scrollStripIntoView();
 
     act(() => getControl("Pause background animation").click());
     expect(getShaderSpeed()).toBe(0);
@@ -139,11 +164,10 @@ describe("WarpCta", () => {
     expect(onAction).toHaveBeenCalledTimes(1);
   });
 
-  it("honors reduced motion on load and when the system preference changes", async () => {
+  it("honors reduced motion on load and when the system preference changes", () => {
     reducedMotion = true;
     act(() => root.render(<WarpCta onAction={noop} isLeaving={false} />));
-    await nextFrame();
-    await nextFrame();
+    scrollStripIntoView();
 
     expect(getShaderSpeed()).toBe(0);
     expect(
