@@ -5,83 +5,29 @@ import { Skeleton } from "./skeleton";
 
 export function DashboardSkeleton({ className }: { className?: string }) {
   return (
-    <div className={cn("flex h-dvh bg-background", className)}>
-      <div className="hidden md:flex w-64 flex-col border-r border-border bg-sidebar animate-fade-in">
-        <div className="p-4 border-b border-sidebar-border">
-          <div className="flex items-center gap-3">
-            <Skeleton className="size-8 rounded-full" variant="shimmer" />
-            <Skeleton className="h-5 w-20" variant="shimmer" />
-          </div>
+    <div className={cn("flex h-dvh gap-4 bg-background p-3.5 max-md:p-0", className)}>
+      <div className="flex w-[clamp(280px,24vw,362px)] shrink-0 animate-fade-in flex-col px-3.5 max-md:hidden">
+        <div className="flex h-[74px] items-center gap-3">
+          <Skeleton className="h-8 w-44 rounded-lg" variant="shimmer" />
+          <div className="flex-1" />
+          <Skeleton className="size-10 rounded-xl" variant="shimmer" />
         </div>
-
-        <div className="flex-1 p-4 space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center gap-3 p-2">
-              <Skeleton className="size-8 rounded-full" variant="shimmer" />
-              <div className="flex-1 space-y-1">
-                <Skeleton className="h-4 w-24" variant="shimmer" />
-                <Skeleton className="h-3 w-20" variant="shimmer" />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <Skeleton className="h-4 w-16" variant="shimmer" />
-            <div className="space-y-2">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-3 p-2 rounded">
-                  <Skeleton
-                    className="size-3 rounded-full"
-                    variant="shimmer"
-                  />
-                  <Skeleton className="h-4 flex-1" variant="wave" />
-                  <Skeleton className="size-4" variant="shimmer" />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <Skeleton className="h-4 w-20" variant="shimmer" />
-            <div className="space-y-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-3 p-2 rounded">
-                  <Skeleton
-                    className="size-3 rounded-full"
-                    variant="shimmer"
-                  />
-                  <Skeleton className="h-4 flex-1" variant="wave" />
-                </div>
-              ))}
-            </div>
-          </div>
+        <Skeleton className="mt-2 h-64 w-full rounded-2xl" variant="wave" />
+        <div className="mt-6 grid gap-3">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-9 w-full rounded-xl" variant="wave" />
+          ))}
         </div>
+        <div className="flex-1" />
+        <Skeleton className="h-[76px] w-full rounded-card" variant="shimmer" />
       </div>
 
-      <div className="flex-1 flex flex-col">
-        <div className="border-b border-border p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Skeleton
-                className="size-8 rounded md:hidden"
-                variant="shimmer"
-              />
-              <div className="space-y-1">
-                <Skeleton className="h-6 w-32" variant="shimmer" />
-                <Skeleton className="h-4 w-24" variant="shimmer" />
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-8 w-20" variant="shimmer" />
-              <Skeleton className="h-8 w-16" variant="shimmer" />
-              <Skeleton className="size-8 rounded" variant="shimmer" />
-            </div>
-          </div>
+      <div className="flex min-w-0 flex-1 animate-fade-in flex-col gap-4 rounded-sheet bg-card p-5 max-md:rounded-none">
+        <div className="flex items-center justify-between">
+          <Skeleton className="h-7 w-48" variant="shimmer" />
+          <Skeleton className="h-9 w-40 rounded-[10px]" variant="shimmer" />
         </div>
-
-        <div className="flex-1 p-4">
-          <Skeleton className="h-full w-full rounded-lg" variant="wave" />
-        </div>
+        <Skeleton className="min-h-0 w-full flex-1 rounded-2xl" variant="wave" />
       </div>
     </div>
   );
@@ -238,51 +184,22 @@ export function MobileCalendarSkeleton({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "h-dvh flex flex-col bg-background animate-fade-in",
+        "flex h-dvh animate-fade-in flex-col bg-background pt-[env(safe-area-inset-top)]",
         className,
       )}
     >
-      <div className="flex items-center justify-between p-4 border-b border-border safe-area-inset-top">
-        <div className="flex items-center gap-3">
-          <Skeleton className="size-8 rounded-full" variant="shimmer" />
-          <div className="space-y-1">
-            <Skeleton className="h-5 w-24" variant="shimmer" />
-            <Skeleton className="h-3 w-16" variant="shimmer" />
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Skeleton className="size-8 rounded" variant="shimmer" />
-          <Skeleton className="size-8 rounded" variant="shimmer" />
-        </div>
+      <div className="flex h-[60px] items-center gap-2 px-4">
+        <Skeleton className="h-8 w-52 rounded-lg" variant="shimmer" />
+        <div className="flex-1" />
+        <Skeleton className="size-11 rounded-[15px]" variant="shimmer" />
       </div>
-
-      <div className="p-4 border-b border-border">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Skeleton className="size-6 rounded" variant="shimmer" />
-            <Skeleton className="h-6 w-32" variant="shimmer" />
-            <Skeleton className="size-6 rounded" variant="shimmer" />
-          </div>
-          <div className="flex gap-1">
-            <Skeleton className="h-8 w-16 rounded" variant="shimmer" />
-            <Skeleton className="size-8 rounded" variant="shimmer" />
-          </div>
-        </div>
+      <div className="flex h-12 items-center justify-between px-4">
+        <Skeleton className="h-6 w-32" variant="shimmer" />
+        <Skeleton className="h-[34px] w-20 rounded-xl" variant="shimmer" />
       </div>
-
-      <div className="flex-1 p-4">
-        <Skeleton className="h-full w-full rounded-lg" variant="wave" />
-      </div>
-
-      <div className="border-t border-border bg-background safe-area-inset-bottom">
-        <div className="flex justify-around py-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="flex flex-col items-center gap-1 p-2">
-              <Skeleton className="size-6 rounded" variant="shimmer" />
-              <Skeleton className="h-3 w-12" variant="shimmer" />
-            </div>
-          ))}
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-t-sheet bg-card p-3.5">
+        <Skeleton className="min-h-0 w-full flex-1 rounded-2xl" variant="wave" />
+        <Skeleton className="h-[76px] w-full rounded-card" variant="shimmer" />
       </div>
     </div>
   );
@@ -311,117 +228,6 @@ export function ListSkeleton({
           <Skeleton className="h-6 w-16 rounded" variant="shimmer" />
         </div>
       ))}
-    </div>
-  );
-}
-
-export function MailSkeleton({ className }: { className?: string }) {
-  return (
-    <div
-      className={cn("flex h-dvh bg-background animate-fade-in", className)}
-    >
-      <div className="hidden md:flex w-56 flex-col border-r border-border bg-sidebar shrink-0">
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-sidebar-border">
-          <Skeleton className="size-6 rounded-full" />
-          <Skeleton className="h-3.5 w-20" />
-        </div>
-        <div className="flex-1 p-3 space-y-0.5">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-2 p-2 rounded">
-              <Skeleton className="size-3.5 rounded shrink-0" />
-              <Skeleton className="h-3.5 flex-1" />
-            </div>
-          ))}
-        </div>
-        <div className="p-3 border-t border-sidebar-border">
-          <Skeleton className="h-8 w-full rounded-md" />
-        </div>
-      </div>
-
-      <div className="flex flex-col min-w-[280px] flex-1 border-r border-border">
-        <div className="flex items-center px-4 h-12 border-b border-border/40">
-          <Skeleton className="h-3.5 w-16" />
-          <Skeleton className="h-3 w-6 ml-auto rounded" />
-        </div>
-        <div className="divide-y divide-border/40">
-          {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3 px-5 h-14">
-              <Skeleton className="size-8 rounded-full shrink-0" />
-              <Skeleton className="h-3.5 w-28 shrink-0" />
-              <Skeleton className="h-3.5 flex-1" />
-              <Skeleton className="h-3 w-12 shrink-0" />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-col w-[42%] shrink-0 min-w-0">
-        <div className="flex items-center gap-3 px-6 h-12 border-b border-border/40">
-          <Skeleton className="h-4 w-40" />
-          <div className="ml-auto flex gap-2">
-            <Skeleton className="size-7 rounded" />
-            <Skeleton className="size-7 rounded" />
-          </div>
-        </div>
-        <div className="p-6 space-y-4">
-          <Skeleton className="h-5 w-1/2" />
-          <Skeleton className="h-3.5 w-32" />
-          <div className="pt-2 space-y-2">
-            <Skeleton className="h-3.5 w-full" />
-            <Skeleton className="h-3.5 w-11/12" />
-            <Skeleton className="h-3.5 w-4/5" />
-            <Skeleton className="h-3.5 w-full" />
-            <Skeleton className="h-3.5 w-2/3" />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function MailContentSkeleton({ className }: { className?: string }) {
-  return (
-    <div
-      className={cn(
-        "flex flex-1 min-h-0 overflow-hidden animate-fade-in",
-        className,
-      )}
-    >
-      <div className="hidden md:flex flex-col min-w-[280px] flex-1 border-r border-border/40">
-        <div className="flex items-center px-4 h-12 border-b border-border/40">
-          <Skeleton className="h-3.5 w-16" />
-          <Skeleton className="h-3 w-6 ml-auto rounded" />
-        </div>
-        <div className="divide-y divide-border/40">
-          {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3 px-5 h-14">
-              <Skeleton className="size-8 rounded-full shrink-0" />
-              <Skeleton className="h-3.5 w-28 shrink-0" />
-              <Skeleton className="h-3.5 flex-1" />
-              <Skeleton className="h-3 w-12 shrink-0" />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-col w-[42%] shrink-0 min-w-0">
-        <div className="flex items-center gap-3 px-6 h-12 border-b border-border/40">
-          <Skeleton className="h-4 w-40" />
-          <div className="ml-auto flex gap-2">
-            <Skeleton className="size-7 rounded" />
-            <Skeleton className="size-7 rounded" />
-          </div>
-        </div>
-        <div className="p-6 space-y-4">
-          <Skeleton className="h-5 w-1/2" />
-          <Skeleton className="h-3.5 w-32" />
-          <div className="pt-2 space-y-2">
-            <Skeleton className="h-3.5 w-full" />
-            <Skeleton className="h-3.5 w-11/12" />
-            <Skeleton className="h-3.5 w-4/5" />
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

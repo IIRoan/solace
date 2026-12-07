@@ -114,7 +114,7 @@ function RecipientSuggestionsList({
           {suggestions.length === 1 ? "1 contact" : `${suggestions.length} contacts`}
         </span>
       </div>
-      <div id={listboxId} role="listbox" aria-labelledby={headingId} className="min-h-0 overflow-y-auto overscroll-contain">
+      <div id={listboxId} role="listbox" aria-labelledby={headingId} className="flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain">
         {suggestions.map((entry, index) => {
           const label = getContactDisplayLabel(entry);
           return (

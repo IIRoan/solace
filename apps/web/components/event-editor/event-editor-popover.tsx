@@ -163,7 +163,7 @@ export function EventEditorPopover({
         open
         ref={popoverRef}
         aria-label={ariaLabel}
-        className="fixed z-50 m-0 p-0 w-[440px] bg-popover text-popover-foreground border border-border shadow-lg rounded-xl flex flex-col overflow-hidden"
+        className="fixed z-50 m-0 p-0 w-[440px] bg-popover text-popover-foreground border border-border shadow-lg rounded-card flex flex-col overflow-hidden"
         style={{
           top: position.top,
           left: position.left,

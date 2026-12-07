@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert, Pressable, StyleSheet } from "react-native";
+import { Alert, Pressable, StyleSheet, Text } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import {
   getMailSecurityNotice,
@@ -65,6 +65,9 @@ export function MailSecurityIndicator(props: MailSecurityIndicatorProps) {
         size={16}
         color={warning ? theme.colors.destructive : theme.colors.mutedForeground}
       />
+      <Text style={[styles.label, warning && styles.warning]}>
+        {meta.label}
+      </Text>
     </Pressable>
   );
 }
@@ -72,11 +75,21 @@ export function MailSecurityIndicator(props: MailSecurityIndicatorProps) {
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     button: {
+      flexShrink: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
       minWidth: 44,
       minHeight: 44,
-      alignItems: "center",
-      justifyContent: "center",
-      borderRadius: theme.borderRadius.sm,
+    },
+    label: {
+      flexShrink: 1,
+      fontSize: 14,
+      lineHeight: 20,
+      color: theme.colors.mutedForeground,
+    },
+    warning: {
+      color: theme.colors.destructive,
     },
   });
 }

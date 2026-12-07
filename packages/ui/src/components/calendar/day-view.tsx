@@ -105,7 +105,7 @@ export function DayView({
   return (
     <div
       data-slot="day-view"
-      className="absolute inset-0 flex flex-col bg-background"
+      className="absolute inset-0 flex flex-col bg-card"
     >
       <WeekViewDayHeaders
         currentDate={currentDate}
@@ -113,7 +113,7 @@ export function DayView({
         timezone={resolvedTimezone}
       />
       <AllDayEventRow
-        columnTemplate="3rem minmax(0, 1fr)"
+        columnTemplate="var(--calendar-hours-width) minmax(0, 1fr)"
         days={days}
         events={events}
         handlers={handlers}
@@ -127,16 +127,16 @@ export function DayView({
         role="region"
         aria-label="Day schedule"
         tabIndex={0}
-        className="grid flex-1 grid-cols-[3rem_1fr] overflow-y-auto [scrollbar-gutter:stable] relative min-h-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="grid flex-1 grid-cols-[var(--calendar-hours-width)_1fr] overflow-y-auto pe-[var(--calendar-room,0px)] [scrollbar-gutter:stable] relative min-h-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <div>
           {WEEK_HOUR_VALUES.map((hourValue) => (
             <div
               key={hourValue}
-              className="border-border/70 relative h-[var(--week-cells-height)] border-b last:border-b-0"
+              className="relative h-[var(--week-cells-height)]"
             >
               {hourValue > StartHour && (
-                <span className="bg-background text-muted-foreground absolute -top-3 left-0 flex h-6 w-full items-center justify-end pe-1 text-[11px] tabular-nums">
+                <span className="absolute -top-3 left-0 flex h-6 w-full items-center justify-end pe-2 text-[11px] text-muted-foreground tabular-nums sm:pe-3 sm:text-[13px]">
                   {formatWeekHourLabel(hourValue, timeFormat)}
                 </span>
               )}
@@ -144,11 +144,11 @@ export function DayView({
           ))}
         </div>
 
-        <div {...pointer.columnProps(calendarDay)} className="relative select-none">
+        <div {...pointer.columnProps(calendarDay)} className="relative border-l border-border/80 select-none">
           {positionedEvents.map((positionedEvent) => (
             <div
               key={positionedEvent.event.id}
-              className="absolute z-10 px-0.5"
+              className="absolute z-10 pr-[5px] pb-[3px] pl-1"
               style={{
                 top: `${positionedEvent.top}px`,
                 height: `${positionedEvent.height}px`,
@@ -192,17 +192,14 @@ export function DayView({
           ) : null}
 
           {currentTimeVisible && (
-            <CurrentTimeIndicator
-              position={currentTimePosition}
-              variant="destructive"
-            />
+            <CurrentTimeIndicator position={currentTimePosition} />
           )}
 
           {WEEK_HOUR_VALUES.map((hourValue) => {
             return (
               <div
                 key={hourValue}
-                className="border-border/70 relative h-[var(--week-cells-height)] border-b last:border-b-0"
+                className="relative h-[var(--week-cells-height)] border-b border-border/60 last:border-b-0"
               >
                 {[0, 1, 2, 3].map((quarter) => {
                   const quarterHourTime = hourValue + quarter * 0.25;

@@ -1,5 +1,5 @@
-import { Inbox, MailOpen, SquarePen, type LucideIcon } from "lucide-react";
-import { getRootBaseSettingsNavigationItems } from "../command-palette/base-navigation";
+import { Inbox, type LucideIcon } from "lucide-react";
+import { getBaseSettingsNavigationItems, getRootBaseSettingsNavigationItems } from "../command-palette/base-navigation";
 import { MAIL_SETTINGS_NAV_ITEMS } from "./mail-settings-navigation";
 
 export interface MailPaletteItem {
@@ -7,81 +7,27 @@ export interface MailPaletteItem {
   label: string;
   icon: LucideIcon;
   description: string;
+  keywords?: readonly string[];
 }
 
-export const MARK_ALL_READ_PALETTE_ITEM: MailPaletteItem = {
-  id: "mark-all-read",
-  label: "Mark all as read",
-  icon: MailOpen,
-  description: "Mark every message in the open folder as read",
+const MAIL_SETTINGS_HUB_ITEM: MailPaletteItem = {
+  id: "mail-settings",
+  label: "Mail settings",
+  icon: Inbox,
+  description: "Mailboxes, labels, contacts, composing, display, list, shortcuts",
 };
 
-function rootPreferenceItems(timezone?: string): MailPaletteItem[] {
-  return getRootBaseSettingsNavigationItems({ timezone }).map((item) => ({
-    id: item.id,
-    label: item.label,
-    icon: item.icon,
-    description: item.description,
-  }));
-}
-
-export function buildMailSearchableItems(
-  timezone?: string,
-  actions: MailPaletteItem[] = [],
-): MailPaletteItem[] {
+/** Mail's own pages, then the account-wide ones; the narrow menu folds Mail's pages under one row. */
+export function buildMailPaletteSections(input: { timezone?: string; beside: boolean }) {
+  const mailItems: MailPaletteItem[] = input.beside ? MAIL_SETTINGS_NAV_ITEMS : [MAIL_SETTINGS_HUB_ITEM];
+  const generalItems: MailPaletteItem[] = getRootBaseSettingsNavigationItems({ timezone: input.timezone });
   return [
-    {
-      id: "compose",
-      label: "Compose",
-      icon: SquarePen,
-      description: "Write a new message",
-    },
-    ...actions,
-    ...MAIL_SETTINGS_NAV_ITEMS.map((item) => ({
-      id: item.id,
-      label: item.label,
-      icon: item.icon,
-      description: item.description,
-    })),
-    ...rootPreferenceItems(timezone),
+    { label: "Mail", items: mailItems },
+    { label: "General", items: generalItems },
   ];
 }
 
-export function buildMailBrowseItems(
-  timezone?: string,
-  actions: MailPaletteItem[] = [],
-): MailPaletteItem[] {
-  return [
-    {
-      id: "compose",
-      label: "Compose",
-      icon: SquarePen,
-      description: "Write a new message",
-    },
-    ...actions,
-    {
-      id: "mail-settings",
-      label: "Mail settings",
-      icon: Inbox,
-      description:
-        "Mailboxes, labels, contacts, composing, display, list, shortcuts",
-    },
-    ...rootPreferenceItems(timezone),
-  ];
-}
-
-export function filterMailPaletteItems(
-  items: MailPaletteItem[],
-  query: string,
-): MailPaletteItem[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  return items.filter((item) => {
-    if (item.label.toLowerCase().includes(q)) return true;
-    if (item.description.toLowerCase().includes(q)) return true;
-    const mailItem = MAIL_SETTINGS_NAV_ITEMS.find(
-      (entry) => entry.id === item.id,
-    );
-    return mailItem?.keywords.some((keyword) => keyword.includes(q)) ?? false;
-  });
+/** Every page the search field finds, including those the menu nests under others. */
+export function buildMailPaletteSearchItems(input: { timezone?: string }): MailPaletteItem[] {
+  return [...MAIL_SETTINGS_NAV_ITEMS, ...getBaseSettingsNavigationItems({ timezone: input.timezone })];
 }

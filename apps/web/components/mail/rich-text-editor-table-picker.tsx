@@ -19,6 +19,7 @@ export function TableSizePicker({
         style={{ gridTemplateColumns: `repeat(${TABLE_PICKER_COLS}, 1fr)` }}
         onMouseLeave={() => setHover(null)}
       >
+        {/* repo-rules-allow list-row-spacing: the highlighted cells together show the new table's size. */}
         {Array.from({ length: TABLE_PICKER_ROWS * TABLE_PICKER_COLS }).map(
           (_, i) => {
             const r = Math.floor(i / TABLE_PICKER_COLS);

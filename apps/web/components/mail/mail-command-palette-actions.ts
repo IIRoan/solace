@@ -1,19 +1,11 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import type { UnifiedSearchResult } from "@workspace/calendar-core";
 import type { UpdateSettingsRequest, UserSettings } from "@/lib/types/calendar";
-import type { JmapEmailMessage } from "@/lib/mail/types";
 import {
   persistAccountDeletion,
   persistPasswordChange,
   persistProfileUpdate,
   persistSettingsUpdate,
 } from "../command-palette/command-palette-actions";
-import {
-  MARK_ALL_READ_PALETTE_ITEM,
-  type MailPaletteItem,
-} from "./mail-command-palette-items";
-import type { MailPaletteView } from "./mail-command-palette-ui-state";
 
 export async function runMailSettingUpdate<K extends keyof UserSettings>(input: {
   localSettings: UserSettings | null;
@@ -96,87 +88,5 @@ export async function runMailProfileUpdate(input: {
   input.setBusy(false);
   if (result.ok === false) {
     throw result.error;
-  }
-}
-
-export function selectMailPaletteItem(input: {
-  item: MailPaletteItem;
-  onOpenChange: (open: boolean) => void;
-  onCompose: () => void;
-  onMarkAllRead?: () => void;
-  goForward: (view: MailPaletteView) => void;
-}): void {
-  if (input.item.id === "compose") {
-    input.onOpenChange(false);
-    input.onCompose();
-    return;
-  }
-  if (input.item.id === MARK_ALL_READ_PALETTE_ITEM.id) {
-    input.onOpenChange(false);
-    input.onMarkAllRead?.();
-    return;
-  }
-  input.goForward(input.item.id as MailPaletteView);
-}
-
-export function selectUnifiedMailPaletteResult(input: {
-  result: UnifiedSearchResult<JmapEmailMessage>;
-  onOpenChange: (open: boolean) => void;
-  onSelectMessage?: (id: string) => void;
-}): void {
-  input.onOpenChange(false);
-  if (input.result.source === "mail") {
-    input.onSelectMessage?.(input.result.messageId);
-    return;
-  }
-
-  window.location.href = `/calendar?eventId=${encodeURIComponent(
-    input.result.eventId,
-  )}`;
-}
-
-export function handleMailPaletteKeyDown(input: {
-  event: Pick<ReactKeyboardEvent, "key" | "target" | "preventDefault">;
-  currentView: MailPaletteView;
-  showUnifiedSearch: boolean;
-  unifiedResults: UnifiedSearchResult<JmapEmailMessage>[];
-  mainListItems: MailPaletteItem[];
-  selectedIndex: number;
-  onMoveSelection: (delta: number, maxIndex: number) => void;
-  onSelectUnified: (result: UnifiedSearchResult<JmapEmailMessage>) => void;
-  onSelectItem: (item: MailPaletteItem) => void;
-}): void {
-  if (input.currentView !== "main") return;
-  // Rows are real buttons, so Enter on a focused row must press that row and not the highlighted one.
-  if (!(input.event.target instanceof HTMLInputElement)) return;
-
-  const unifiedCount = input.showUnifiedSearch
-    ? input.unifiedResults.length
-    : 0;
-  const totalCount = unifiedCount + input.mainListItems.length;
-
-  if (input.event.key === "ArrowDown") {
-    input.event.preventDefault();
-    input.onMoveSelection(1, Math.max(totalCount - 1, 0));
-    return;
-  }
-  if (input.event.key === "ArrowUp") {
-    input.event.preventDefault();
-    input.onMoveSelection(-1, Math.max(totalCount - 1, 0));
-    return;
-  }
-  if (input.event.key !== "Enter") return;
-
-  if (input.selectedIndex < unifiedCount) {
-    input.event.preventDefault();
-    const result = input.unifiedResults[input.selectedIndex];
-    if (result) input.onSelectUnified(result);
-    return;
-  }
-
-  const item = input.mainListItems[input.selectedIndex - unifiedCount];
-  if (item) {
-    input.event.preventDefault();
-    input.onSelectItem(item);
   }
 }

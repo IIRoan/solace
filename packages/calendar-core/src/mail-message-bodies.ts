@@ -144,6 +144,23 @@ export function isPgpAttachment(attachment: {
   );
 }
 
+/** The one header that tells a list row its mail is encrypted; like the rest of the row it needs no body read. */
+export const CONTENT_TYPE_JMAP_PROPERTY = "header:Content-Type:asText";
+
+/** The server counts the envelope parts of encrypted mail as attachments, and its real files are known only once decrypted. */
+export function messageHasVisibleAttachments(message: {
+  hasAttachment?: boolean;
+  attachments?: { name?: string | null; type?: string | null }[];
+  bodyStructure?: JmapBodyStructure;
+  [CONTENT_TYPE_JMAP_PROPERTY]?: string | null;
+}): boolean {
+  const contentType = message.bodyStructure?.type ?? message[CONTENT_TYPE_JMAP_PROPERTY] ?? "";
+  if (/^\s*multipart\/encrypted\b/i.test(contentType)) return false;
+  return message.attachments
+    ? message.attachments.some((attachment) => !isPgpAttachment(attachment))
+    : message.hasAttachment === true;
+}
+
 export function classifyMessageEncryption(
   message: JmapMessageBody & {
     attachments?: { type?: string | null; name?: string | null }[];

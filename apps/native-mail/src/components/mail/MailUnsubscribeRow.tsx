@@ -6,7 +6,6 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
 import {
   describeMailUnsubscribe,
   getMailUnsubscribe,
@@ -15,10 +14,12 @@ import {
   resolveMessageReplyFrom,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
+import { READER_LINK_HEIGHT, READER_LINK_HIT_SLOP } from "./mail-reader-links";
 
+/** Gmail-style "Unsubscribe" link beside the recipients; confirms before running on the device. */
 export function MailUnsubscribeRow({
   message,
   identities,
@@ -59,13 +60,13 @@ export function MailUnsubscribeRow({
     <Pressable
       onPress={confirm}
       disabled={pending || done}
-      style={styles.line}
+      hitSlop={READER_LINK_HIT_SLOP}
+      style={({ pressed }) => [styles.line, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityState={{ disabled: pending || done }}
       accessibilityLabel={label}
     >
-      <Feather name="bell-off" size={12} color={skin.textTertiary} />
-      <Text style={styles.lineText} numberOfLines={1}>
+      <Text style={[styles.lineText, (pending || done) && styles.lineTextIdle]} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>
@@ -75,18 +76,27 @@ export function MailUnsubscribeRow({
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
     line: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: theme.spacing["1"],
+      height: READER_LINK_HEIGHT,
+      justifyContent: "center" as const,
+      flexShrink: 1,
       minWidth: 0,
-      minHeight: MAIL_LAYOUT.hitSize,
+    },
+    pressed: {
+      opacity: 0.6,
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
     lineText: {
+      fontSize: 14,
+      lineHeight: 19,
+      fontWeight: "600" as TextStyle["fontWeight"],
+      color: theme.colors.foreground,
+      textDecorationLine: "underline" as const,
+    },
+    lineTextIdle: {
       ...skin.meta,
-      flexShrink: 1,
+      textDecorationLine: "none" as const,
     },
   } satisfies Record<string, TextStyle>;
 

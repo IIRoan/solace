@@ -6,7 +6,7 @@ import { CalendarEvent, type CalendarView } from "./types";
 import { EventItem } from "./event-item";
 import { cn } from "../../lib/utils";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { getEventColorClasses, getEventColorStyles } from "./utils";
+import { getEventColorStyles } from "./utils";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -110,7 +110,7 @@ export function EventDots({
                       "leading-tight",
                       index === 0 && "rounded-l",
                       index === 1 && "rounded-r",
-                      getEventColorClasses(event.color),
+                      "event-chip",
                     )}
                     style={getEventColorStyles(event.color)}
                   >

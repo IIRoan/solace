@@ -1,17 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import {
-  Ban,
-  BellOff,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  RotateCcw,
-  Shuffle,
-  UserX,
-  type LucideIcon,
-} from "lucide-react";
+import { useState } from "react";
+import { AtSign, Copy, ExternalLink } from "lucide-react";
 import { toast } from "@workspace/ui/lib/toast";
 import {
   getSimpleLoginForward,
@@ -19,8 +9,8 @@ import {
   resolveMessageReplyFrom,
   SIMPLELOGIN_DONE_KEYWORD,
   type SimpleLoginAction,
-  type SimpleLoginActionKind,
   type SimpleLoginActionMode,
+  type SimpleLoginForward,
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
@@ -31,98 +21,89 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
-import { DROPDOWN_PANEL_ROW_CLASS, DropdownPanel } from "@workspace/ui/solace";
 import { cn } from "@workspace/ui/lib/utils";
 import type { MessageReaderController } from "../use-message-reader-controller";
+import { MAIL_PAGE_BUTTON_CLASS, MailPageSection, MailPageTile } from "./mail-page";
+import { DetailsSection } from "./message-reader-details-section";
 
-const ACTION_ICONS: Record<SimpleLoginActionKind, LucideIcon> = {
-  "alias-disable": Ban,
-  "contact-block": UserX,
-  unsubscribe: BellOff,
-};
+async function copyAlias(alias: string) {
+  try {
+    await navigator.clipboard.writeText(alias);
+    toast.success("Alias copied");
+  } catch {
+    toast.error("Unable to copy. Select the alias and copy it manually.");
+  }
+}
 
-const ROW_ICON_CLASS = "size-4 shrink-0";
+/** A mailto command only works from the mailbox SimpleLogin forwards to. */
+function runnableAction({ action }: SimpleLoginForward, { message, props }: MessageReaderController) {
+  if (action?.target.type !== "mailto") return action;
+  return resolveMessageReplyFrom(props.identities ?? [], message) ? action : null;
+}
 
-export function MessageReaderSimpleLoginLine({
+/** The alias a SimpleLogin forward came through: at the top of its mail's page, or one of its `details`. */
+export function MessageReaderSimpleLoginSection({
   controller,
+  details = false,
 }: {
   controller: MessageReaderController;
+  details?: boolean;
 }) {
-  const { isMobile, message, props } = controller;
-  const [open, setOpen] = useState(false);
+  const { message, props } = controller;
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     mode: SimpleLoginActionMode;
   }>({ open: false, mode: "run" });
   const forward = getSimpleLoginForward(message);
   if (!forward) return null;
-  const notice = getSimpleLoginForwardNotice(forward, message.from);
-  const alias = notice.alias;
+  const { alias, label, detail } = getSimpleLoginForwardNotice(forward, message.from);
+  const title = alias ?? label;
   const onSimpleLoginAction = props.onSimpleLoginAction;
-  // A mailto command only works from the mailbox SimpleLogin forwards to.
-  const action =
-    forward.action &&
-    onSimpleLoginAction &&
-    (forward.action.target.type !== "mailto" ||
-      resolveMessageReplyFrom(props.identities ?? [], message))
-      ? forward.action
-      : null;
-  const done = message.keywords?.[SIMPLELOGIN_DONE_KEYWORD] === true;
-  const status = action && done ? action.doneLabel : null;
+  const action = onSimpleLoginAction ? runnableAction(forward, controller) : null;
+  const done = action !== null && message.keywords?.[SIMPLELOGIN_DONE_KEYWORD] === true;
+  const undo = done ? action.undo : null;
+  const openConfirm = (mode: SimpleLoginActionMode) => setConfirmState({ open: true, mode });
 
-  const copyAlias = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast.success("Alias copied");
-      setOpen(false);
-    } catch {
-      toast.error("Unable to copy. Select the alias and copy it manually.");
-    }
-  };
-
-  const openConfirm = (mode: SimpleLoginActionMode) => {
-    setOpen(false);
-    setConfirmState({ open: true, mode });
-  };
+  const status = <p>{done ? `${action.doneLabel}.` : detail}</p>;
+  const buttons = (
+    <>
+      {alias ? <CopyAliasButton alias={alias} /> : null}
+      {undo ? (
+        <Button variant="secondary" onClick={() => openConfirm("undo")} className={MAIL_PAGE_BUTTON_CLASS}>
+          {undo.label}
+          <ExternalLink aria-hidden className="size-4" />
+        </Button>
+      ) : action && !done ? (
+        <Button variant="secondary" onClick={() => openConfirm("run")} className={MAIL_PAGE_BUTTON_CLASS}>
+          {action.label}
+        </Button>
+      ) : null}
+    </>
+  );
 
   return (
     <>
-      <DropdownPanel
-        open={open}
-        onOpenChange={setOpen}
-        align="start"
-        width={320}
-        trigger={
-          <button
-            type="button"
-            className={cn(
-              "-my-0.5 flex min-w-0 max-w-full cursor-pointer items-center gap-1 self-start py-0.5 text-muted-foreground transition-colors hover:text-foreground",
-              isMobile ? "text-[11px]" : "text-xs",
-            )}
-          >
-            <Shuffle className="size-3 shrink-0" strokeWidth={2.25} aria-hidden />
-            <span className="truncate">
-              {status ? `Via SimpleLogin · ${status}` : "Via SimpleLogin"}
-            </span>
-            <ChevronRight className="size-3 shrink-0" strokeWidth={2.25} aria-hidden />
-          </button>
-        }
-      >
-        <p className="px-3 pt-3 pb-2 text-[15px] font-medium text-[var(--text-primary)]">
-          SimpleLogin
-        </p>
-        <PanelSection title="Alias" footer={notice.detail}>
-          <AliasRow
-            alias={alias}
-            label={notice.label}
-            status={status}
-            onCopy={(value) => void copyAlias(value)}
-          />
-        </PanelSection>
-        {action ? (
-          <SimpleLoginActionSection action={action} done={done} onSelect={openConfirm} />
-        ) : null}
-      </DropdownPanel>
+      {details ? (
+        <DetailsSection title="SimpleLogin alias">
+          <div className="text-[14.5px] leading-normal text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+            <p className="text-[15px] font-[550] text-foreground">{title}</p>
+            {status}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5 empty:hidden">{buttons}</div>
+        </DetailsSection>
+      ) : (
+        <MailPageSection
+          label="SimpleLogin alias"
+          leading={
+            <MailPageTile>
+              <AtSign className="size-5" />
+            </MailPageTile>
+          }
+          title={title}
+          details={status}
+          action={buttons}
+        />
+      )}
       {action && onSimpleLoginAction ? (
         <SimpleLoginConfirmDialog
           action={action}
@@ -135,123 +116,19 @@ export function MessageReaderSimpleLoginLine({
   );
 }
 
-function AliasRow({
-  alias,
-  label,
-  status,
-  onCopy,
-}: {
-  alias: string | null;
-  label: string;
-  status: string | null;
-  onCopy: (alias: string) => void;
-}) {
-  const detail = status ?? (alias ? label : null);
-  const content = (
-    <>
-      <Shuffle className={cn(ROW_ICON_CLASS, "text-[var(--icon-secondary)]")} aria-hidden />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{alias ?? label}</span>
-        {detail ? (
-          <span className="block truncate text-[13px] text-[var(--text-secondary)]">
-            {detail}
-          </span>
-        ) : null}
-      </span>
-    </>
-  );
-  const rowClass = cn(DROPDOWN_PANEL_ROW_CLASS, "h-auto min-h-11 py-1.5");
-
-  if (!alias) {
-    return <div className={cn(rowClass, "cursor-default hover:bg-transparent")}>{content}</div>;
-  }
+function CopyAliasButton({ alias }: { alias: string }) {
   return (
-    <button
-      type="button"
-      onClick={() => onCopy(alias)}
+    <Button
+      variant="secondary"
+      size="icon"
       aria-label={`Copy alias ${alias}`}
-      className={rowClass}
+      onClick={() => {
+        copyAlias(alias).catch(() => undefined);
+      }}
+      className={cn(MAIL_PAGE_BUTTON_CLASS, "w-10 px-0 pointer-coarse:w-11")}
     >
-      {content}
-      <Copy className={cn(ROW_ICON_CLASS, "text-[var(--icon-link)]")} aria-hidden />
-    </button>
-  );
-}
-
-function PanelSection({
-  title,
-  footer,
-  children,
-}: {
-  title?: string;
-  footer: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-px border-t border-[var(--border-tertiary)] p-1">
-      {title ? (
-        <p className="px-2 pt-1.5 pb-1 text-[13px] font-medium text-[var(--text-tertiary)]">
-          {title}
-        </p>
-      ) : null}
-      {children}
-      <p className="px-2 pt-1 pb-1.5 text-xs leading-snug text-[var(--text-tertiary)]">
-        {footer}
-      </p>
-    </div>
-  );
-}
-
-function SimpleLoginActionSection({
-  action,
-  done,
-  onSelect,
-}: {
-  action: SimpleLoginAction;
-  done: boolean;
-  onSelect: (mode: SimpleLoginActionMode) => void;
-}) {
-  if (done) {
-    const undo = action.undo;
-    if (!undo) return null;
-    return (
-      <PanelSection footer={undo.confirmMessage}>
-        <button
-          type="button"
-          onClick={() => onSelect("undo")}
-          className={DROPDOWN_PANEL_ROW_CLASS}
-        >
-          <RotateCcw className={cn(ROW_ICON_CLASS, "text-[var(--icon-secondary)]")} aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{undo.label}</span>
-          <ExternalLink className={cn(ROW_ICON_CLASS, "text-[var(--icon-link)]")} aria-hidden />
-        </button>
-      </PanelSection>
-    );
-  }
-
-  const destructive = action.kind !== "unsubscribe";
-  const ActionIcon = ACTION_ICONS[action.kind];
-  return (
-    <PanelSection footer={action.confirmMessage}>
-      <button
-        type="button"
-        onClick={() => onSelect("run")}
-        className={cn(
-          DROPDOWN_PANEL_ROW_CLASS,
-          destructive &&
-            "text-[var(--text-destructive)] hover:bg-[var(--cta-destructive-hover)] focus-visible:bg-[var(--cta-destructive-hover)]",
-        )}
-      >
-        <ActionIcon
-          className={cn(
-            ROW_ICON_CLASS,
-            destructive ? "text-[var(--icon-destructive)]" : "text-[var(--icon-secondary)]",
-          )}
-          aria-hidden
-        />
-        <span className="min-w-0 flex-1 truncate">{action.label}</span>
-      </button>
-    </PanelSection>
+      <Copy aria-hidden className="size-4" />
+    </Button>
   );
 }
 

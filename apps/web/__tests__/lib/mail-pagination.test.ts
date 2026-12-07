@@ -131,7 +131,7 @@ describe("StalwartJmapClient.getMailboxMessages pagination", () => {
     );
     const getParams = body.methodCalls[1][1];
     expect(getParams.properties).toEqual(
-      expect.arrayContaining(["preview", "hasAttachment"]),
+      expect.arrayContaining(["preview", "hasAttachment", "header:Content-Type:asText"]),
     );
     expect(getParams.properties).not.toContain("bodyStructure");
     expect(getParams.properties).not.toContain("bodyValues");

@@ -94,6 +94,13 @@ describe("palette page transitions", () => {
     expect(container.querySelector("[style*='height']")).toBeNull();
   });
 
+  it("swaps another page at the same depth in place, like the next highlighted setting", () => {
+    showPage("calendars", 0);
+    showPage("appearance", 0);
+    expect(container.textContent).toBe("appearance");
+    expect(animate).not.toHaveBeenCalled();
+  });
+
   it("fills the mobile drawer without making its content the scroll container", () => {
     act(() =>
       root.render(

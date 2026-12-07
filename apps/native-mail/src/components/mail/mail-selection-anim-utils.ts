@@ -7,7 +7,7 @@ import {
   withTiming,
 } from "react-native-reanimated";
 
-/** Shared duration for selection chrome + list footer. */
+/** Shared duration of the header and bottom bar selection chrome. */
 export const MAIL_SELECT_CHROME_MS = 420;
 
 const MAIL_SELECT_EASING = Easing.bezier(0.22, 1, 0.36, 1);
@@ -33,25 +33,13 @@ export const MAIL_SELECT_CHECK_SPRING = {
   overshootClamping: true,
 } as const;
 
-export function bottomChromeMotion(p: number) {
+/** Opacity of the chrome that selection replaces. */
+export function idleChromeOpacity(p: number): number {
   "worklet";
-  return {
-    opacity: interpolate(
-      p,
-      [0, 0.25, 0.6, 1],
-      [0, 0, 0.7, 1],
-      Extrapolation.CLAMP,
-    ),
-    translateY: interpolate(p, [0, 1], [44, 0], Extrapolation.CLAMP),
-    scale: interpolate(p, [0, 1], [0.965, 1], Extrapolation.CLAMP),
-  };
+  return interpolate(p, [0, 0.55, 1], [1, 0.15, 0], Extrapolation.CLAMP);
 }
 
-export function selectionFooterHeight(
-  p: number,
-  compose: number,
-  bulk: number,
-): number {
+export function selectionChromeOpacity(p: number): number {
   "worklet";
-  return interpolate(p, [0, 1], [compose, bulk], Extrapolation.CLAMP);
+  return interpolate(p, [0, 0.45, 1], [0, 0.85, 1], Extrapolation.CLAMP);
 }

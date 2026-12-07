@@ -1,66 +1,95 @@
-import type { TextStyle } from "react-native";
+import type { TextStyle, ViewStyle } from "react-native";
 import type { DeepPartial, ThemeConfigs } from "@howljs/calendar-kit";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import type { TimelineKitView } from "./calendar-kit-adapter";
 
-export function toKitTheme(theme: ThemeTokens): DeepPartial<ThemeConfigs> {
-  const dayFontSize = theme.typography.fontSize.sm.size;
-  const medium = theme.typography.fontWeight.medium as TextStyle["fontWeight"];
+export const TIMELINE_EVENT_RADIUS = 9;
+/** Keeps events off the column lines on both sides. */
+export const TIMELINE_EVENT_INSET = 2;
+
+export function toKitTheme(
+  theme: ThemeTokens,
+  view: TimelineKitView,
+): DeepPartial<ThemeConfigs> {
+  const { semibold, bold, medium } = theme.typography.fontWeight as Record<
+    string,
+    TextStyle["fontWeight"]
+  >;
+  // Only three columns are wide enough for "Thu 3" on one line.
+  const inline = view === "3day";
+  const numberSize = inline ? 34 : 30;
+  const dayName: TextStyle = {
+    color: theme.colors.mutedForeground,
+    fontSize: inline ? 15 : 12,
+    fontWeight: "400",
+    marginBottom: inline ? 0 : 2,
+  };
+  const dayNumber: TextStyle = {
+    color: theme.colors.foreground + "CC",
+    fontSize: inline ? 18 : 15,
+    fontWeight: semibold,
+    fontVariant: ["tabular-nums"],
+  };
+  const dayNumberContainer: ViewStyle = {
+    width: inline ? "auto" : numberSize,
+    height: numberSize,
+    borderRadius: 11,
+  };
 
   return {
     colors: {
       primary: theme.colors.primaryBase,
       onPrimary: theme.colors.primaryForeground,
-      background: theme.colors.background,
+      background: theme.colors.card,
       onBackground: theme.colors.foreground,
-      border: theme.colors.border,
+      border: theme.colors.border + "80",
       text: theme.colors.foreground,
       surface: theme.colors.muted,
       onSurface: theme.colors.mutedForeground,
     },
-    headerBackgroundColor: theme.colors.background,
-    headerBorderColor: theme.colors.border,
-    hourBackgroundColor: theme.colors.background,
-    hourBorderColor: theme.colors.border,
+    headerBackgroundColor: theme.colors.card,
+    headerBorderColor: "transparent",
+    singleDayBorderColor: "transparent",
+    dayBarBorderColor: "transparent",
+    hourBackgroundColor: theme.colors.card,
+    hourBorderColor: "transparent",
     hourTextStyle: {
       color: theme.colors.mutedForeground,
-      fontSize: 9,
-      lineHeight: 11,
-      fontWeight: medium,
+      fontSize: 12,
+      lineHeight: 14,
       fontVariant: ["tabular-nums"],
       includeFontPadding: false,
       textAlign: "right",
       paddingLeft: 0,
       paddingRight: 0,
     },
-    dayName: {
-      color: theme.colors.mutedForeground,
-      fontSize: dayFontSize,
-      fontWeight: medium,
+    dayContainer: {
+      flexDirection: inline ? "row" : "column",
+      minHeight: 44,
+      columnGap: theme.spacing["2"],
     },
-    dayNumber: {
-      color: theme.colors.foreground,
-      fontSize: dayFontSize,
-      fontWeight: medium,
-    },
-    todayName: {
-      color: theme.colors.primaryBase,
-      fontWeight: medium,
-    },
+    dayName,
+    dayNumber,
+    dayNumberContainer,
+    todayName: { ...dayName, color: theme.colors.foreground },
     todayNumberContainer: {
+      ...dayNumberContainer,
+      width: numberSize,
       backgroundColor: theme.colors.primaryBase,
-      borderRadius: theme.borderRadius.md,
     },
     todayNumber: {
+      ...dayNumber,
       color: theme.colors.primaryForeground,
-      fontWeight: medium,
+      fontWeight: bold,
     },
     nowIndicatorColor: theme.colors.primaryBase,
     eventContainerStyle: {
-      borderRadius: theme.borderRadius.sm,
+      borderRadius: TIMELINE_EVENT_RADIUS,
+      transform: [{ translateX: TIMELINE_EVENT_INSET }],
       overflow: "hidden",
     },
     eventTitleStyle: {
-      fontSize: 10,
+      fontSize: 12,
       fontWeight: medium,
       color: theme.colors.primaryForeground,
     },

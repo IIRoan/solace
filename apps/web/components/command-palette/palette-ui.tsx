@@ -4,7 +4,7 @@ import type {
   CSSProperties,
   ReactNode,
 } from "react";
-import { Check, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleX, Loader2, Search } from "lucide-react";
 
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/ui/select";
 
+import { usePaletteBesideSheet } from "./palette-beside-context";
 import {
   PALETTE_INPUT_CLASS,
   PALETTE_ROW_CLASS,
@@ -31,6 +32,30 @@ export function PaletteViewHeader({
   onBack: () => void;
   actions?: ReactNode;
 }) {
+  const beside = usePaletteBesideSheet();
+  if (beside) {
+    return (
+      <div className="flex shrink-0 items-center gap-1 px-7 pt-7 pb-3">
+        {/* A first-level page has no way back: the list beside it is the way back. */}
+        {beside.nested ? (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            className="-ml-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+          >
+            <ChevronLeft className="size-5" strokeWidth={2} />
+          </button>
+        ) : null}
+        <h2 className="min-w-0 flex-1 truncate text-[26px] leading-tight font-semibold text-foreground">
+          {title}
+        </h2>
+        {actions ? (
+          <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border px-2.5">
       <button
@@ -56,31 +81,93 @@ export function PaletteView({
   title,
   onBack,
   actions,
+  toolbar,
   footer,
   children,
 }: {
   title: ReactNode;
   onBack: () => void;
   actions?: ReactNode;
+  /** Stays above the scrolling body, like a page's own search field. */
+  toolbar?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const beside = usePaletteBesideSheet();
   return (
     <div className="flex flex-col" style={PALETTE_VIEW_STYLE}>
       <PaletteViewHeader title={title} onBack={onBack} actions={actions} />
+      {toolbar}
       <div
         data-slot="palette-body"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+          beside ? "px-5 pb-6" : "p-1.5",
+        )}
       >
         {children}
       </div>
       {footer ? (
         <div
           data-slot="palette-footer"
-          className="shrink-0 border-t border-border bg-popover p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          className={
+            beside
+              ? "shrink-0 px-7 pt-3 pb-6"
+              : "shrink-0 border-t border-border bg-popover p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          }
         >
           {footer}
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A page's own search: a filled field on the sheet, a row above the list in the popover. */
+export function PaletteSearchField({
+  value,
+  onChange,
+  label,
+  placeholder,
+  onKeyDown,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  placeholder: string;
+  onKeyDown?: ComponentProps<"input">["onKeyDown"];
+}) {
+  const beside = usePaletteBesideSheet();
+  return (
+    <div
+      className={cn(
+        "flex h-11 shrink-0 items-center gap-3 px-4",
+        beside ? "mx-7 mb-2 rounded-xl bg-muted" : "border-b border-border/50",
+      )}
+    >
+      <Search className="size-4 shrink-0 text-muted-foreground" />
+      <input
+        type="text"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        aria-label={label}
+        placeholder={placeholder}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck="false"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[15px] text-foreground shadow-none outline-none placeholder:text-muted-foreground focus:ring-0 focus-visible:outline-none"
+      />
+      {value ? (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => onChange("")}
+          className="-mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-8"
+        >
+          <CircleX className="size-4" />
+        </button>
       ) : null}
     </div>
   );
@@ -100,7 +187,7 @@ export function PaletteSection({
     <section
       role={role}
       aria-label={typeof label === "string" ? label : undefined}
-      className="flex flex-col gap-px pb-2 last:pb-0"
+      className="flex flex-col gap-1 pb-2 last:pb-0"
     >
       {label ? <PaletteSectionLabel>{label}</PaletteSectionLabel> : null}
       {children}
@@ -143,6 +230,7 @@ export function PaletteNavRow({
   description,
   trailing,
   onClick,
+  onDoubleClick,
   disabled,
   muted = false,
   index,
@@ -157,6 +245,7 @@ export function PaletteNavRow({
   description?: ReactNode;
   trailing?: ReactNode;
   onClick: () => void;
+  onDoubleClick?: () => void;
   disabled?: boolean;
   muted?: boolean;
   index?: number;
@@ -170,6 +259,7 @@ export function PaletteNavRow({
     <button
       type="button"
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       disabled={disabled}
       data-index={index}
       id={optionId}

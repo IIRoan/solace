@@ -5,7 +5,7 @@ appId: ${APP_ID}
 - assertVisible: Unstar
 - tapOn: Unstar
 - assertVisible: Star
-- tapOn: Reply
+- tapOn: "Reply( to .*)?"
 - assertVisible: Send
 # A reply's quote starts folded under its "On …, … wrote" line.
 - extendedWaitUntil:

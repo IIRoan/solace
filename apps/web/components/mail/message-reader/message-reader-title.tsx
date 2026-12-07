@@ -1,25 +1,23 @@
 "use client";
 
-import { CalendarDays, Star } from "lucide-react";
-import { cn } from "@workspace/ui/lib/utils";
-import {
-  Typography,
-  TypographySize,
-  TypographyWeight,
-} from "@workspace/ui/solace";
+import { CalendarDays, Paperclip } from "lucide-react";
 import {
   resolveLabelDisplayColor,
   resolveMailMessageContext,
   type MailThreadParticipant,
 } from "@workspace/calendar-core";
-import { SenderAvatar } from "../mail-avatar";
+import { cn } from "@workspace/ui/lib/utils";
 import { RecipientPopover } from "../recipient-popover";
+import { READER_COLUMN_CLASS } from "./constants";
 import { MailSecurityBadge } from "./mail-security-badge";
 import { MessageReaderHeaderAttachments } from "./message-reader-header-attachments";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
 } from "../use-message-reader-controller";
+
+const META_ITEM_CLASS = "inline-flex min-h-6 items-center gap-2";
+const META_ICON_CLASS = "size-4 shrink-0 text-muted-foreground";
 
 export function MessageReaderTitle({
   controller,
@@ -28,105 +26,82 @@ export function MessageReaderTitle({
   controller: MessageReaderController;
   view: MessageReaderViewModel;
 }) {
-  const { isMobile, messageLabels } = controller;
+  const { detailsBeside, messageLabels, displayAttachmentItems, props } = controller;
   const {
-    messageState,
     orderedConversationMessages,
     threadSubject,
     threadDateRange,
     threadParticipants,
     threadAttachments,
   } = view;
-
   const threadCount = orderedConversationMessages.length;
+  const fileCount = Math.max(threadAttachments.length, displayAttachmentItems.length);
+
+  if (detailsBeside) {
+    return (
+      <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3.5 pb-0.5")}>
+        <h2 className="text-[29px] leading-[1.2] font-semibold text-balance text-foreground [overflow-wrap:anywhere]">
+          {threadSubject || "(No subject)"}
+        </h2>
+      </div>
+    );
+  }
 
   return (
-    <div className="shrink-0 border-b border-[var(--border-tertiary)]">
-      <div
-        className={cn(
-          "flex items-start justify-between gap-2",
-          isMobile ? "px-3 py-2" : "min-h-14 px-4 py-[15px]",
-        )}
-      >
-        <h2 className="min-w-0">
-          <Typography
-            size={isMobile ? TypographySize.SMALL : TypographySize.H3}
-            weight={TypographyWeight.MEDIUM}
-            wrap
-          >
-            {threadSubject || "(No subject)"}
-            {threadCount > 1 ? (
-              <span className="ml-1.5 font-normal tabular-nums text-[var(--text-secondary)]">
-                [{threadCount}]
-              </span>
-            ) : null}
-          </Typography>
-        </h2>
-        <MessageReaderTitleActions controller={controller} view={view} />
+    <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-6 pb-5 max-md:pt-2")}>
+      <h2 className="text-[29px] leading-[1.2] font-semibold text-balance text-foreground [overflow-wrap:anywhere] max-md:text-[27px] max-md:leading-[1.18] max-md:font-[650]">
+        {threadSubject || "(No subject)"}
+      </h2>
+      <div className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[14.5px] text-[var(--text-secondary)] empty:hidden max-md:mt-2.5 max-md:gap-x-[18px]">
+        {messageLabels.map((label) => (
+          <span key={label.id} className={META_ITEM_CLASS}>
+            <span
+              aria-hidden
+              className="size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: resolveLabelDisplayColor(label.color) }}
+            />
+            {label.name}
+          </span>
+        ))}
+        <MailSecurityBadge
+          messageState={view.messageState}
+          accountEncryptedAtRest={props.accountEncryptedAtRest}
+          signatureVerificationState={props.signatureVerificationState}
+          senderKeyTrustState={props.senderKeyTrustState}
+          senderEmail={props.message?.from?.[0]?.email}
+          readState={props.readState ?? "pending"}
+          messageContext={resolveMailMessageContext(view.message, props.mailboxes)}
+        />
+        {fileCount > 0 ? (
+          <span className={cn(META_ITEM_CLASS, "tabular-nums")}>
+            <Paperclip aria-hidden className={META_ICON_CLASS} />
+            {fileCount === 1 ? "1 file" : `${fileCount} files`}
+          </span>
+        ) : null}
+        {threadCount > 1 && threadDateRange ? (
+          <span className={cn(META_ITEM_CLASS, "tabular-nums")}>
+            <CalendarDays aria-hidden className={META_ICON_CLASS} />
+            {threadDateRange}
+          </span>
+        ) : null}
+        {threadCount > 1 ? <ThreadParticipants participants={threadParticipants} /> : null}
       </div>
-
-      {threadCount > 1 && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-x-3 gap-y-1.5",
-            isMobile ? "px-3 pb-2" : "-mt-1 px-4 pb-3",
-          )}
-        >
-          {threadDateRange ? (
-            <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
-              <CalendarDays className="size-3.5 shrink-0" aria-hidden />
-              {threadDateRange}
-            </span>
-          ) : null}
-          <ThreadParticipants participants={threadParticipants} />
-        </div>
-      )}
-
-      {messageLabels.length > 0 && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-2",
-            isMobile ? "px-3 pb-2" : "px-4 pb-3",
-          )}
-        >
-          {messageLabels.map((label) => {
-            const displayColor = resolveLabelDisplayColor(label.color);
-            return (
-              <span
-                key={label.id}
-                title={label.name}
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]"
-                style={{
-                  backgroundColor: `color-mix(in srgb, ${displayColor} 13%, transparent)`,
-                }}
-              >
-                <span
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: displayColor }}
-                />
-                {label.name}
-              </span>
-            );
-          })}
-        </div>
-      )}
-
-      {threadAttachments.length > 0 && (
-        <div className={isMobile ? "px-3 pb-2" : "px-4 pb-3"}>
+      {threadAttachments.length > 0 ? (
+        <div className="mt-4">
           <MessageReaderHeaderAttachments
             controller={controller}
             attachments={threadAttachments}
             label="In this thread"
           />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
 const VISIBLE_PARTICIPANTS = 4;
 
-function ThreadParticipants({
+export function ThreadParticipants({
   participants,
 }: {
   participants: MailThreadParticipant[];
@@ -135,23 +110,16 @@ function ThreadParticipants({
   return (
     <ul
       aria-label="People in this thread"
-      className="m-0 flex min-w-0 list-none flex-wrap items-center gap-1.5 p-0"
+      className="m-0 flex min-w-0 list-none flex-wrap items-center gap-x-1.5 p-0"
     >
-      {participants.slice(0, VISIBLE_PARTICIPANTS).map((participant) => (
-        <li
-          key={participant.email}
-          className="inline-flex min-w-0 items-center gap-1 rounded-full bg-[var(--bg-overlay-tertiary)] py-0.5 pl-0.5 pr-2"
-        >
-          <SenderAvatar
-            email={participant.email}
-            name={participant.name ?? undefined}
-            className="size-4 text-[8px]"
-          />
+      {participants.slice(0, VISIBLE_PARTICIPANTS).map((participant, index, shown) => (
+        <li key={participant.email} className="inline-flex min-w-0 items-center">
           <RecipientPopover
             name={participant.isSelf ? "You" : participant.name}
             email={participant.email}
-            className="max-w-40 truncate text-xs"
+            className="max-w-40 truncate"
           />
+          {index < shown.length - 1 || hidden.length > 0 ? <span aria-hidden>,</span> : null}
         </li>
       ))}
       {hidden.length > 0 ? (
@@ -159,53 +127,11 @@ function ThreadParticipants({
           title={hidden
             .map((participant) => participant.name ?? participant.email)
             .join(", ")}
-          className="rounded-full bg-[var(--bg-overlay-tertiary)] px-2 py-0.5 text-xs tabular-nums text-muted-foreground"
+          className="tabular-nums text-muted-foreground"
         >
           +{hidden.length}
         </li>
       ) : null}
     </ul>
-  );
-}
-
-function MessageReaderTitleActions({
-  controller,
-  view,
-}: {
-  controller: MessageReaderController;
-  view: MessageReaderViewModel;
-}) {
-  const { isBusy, isFlagged, props } = controller;
-  return (
-    <div className="mt-0.5 flex shrink-0 items-center gap-1">
-      {props.onToggleFlagged ? (
-        <button
-          type="button"
-          onClick={props.onToggleFlagged}
-          disabled={isBusy}
-          aria-label={isFlagged ? "Unstar" : "Star"}
-          className="inline-flex size-7 cursor-pointer items-center justify-center rounded outline-none transition-colors hover:bg-[var(--bg-overlay-tertiary)] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-        >
-          <Star
-            className={cn(
-              "size-4 transition-colors",
-              isFlagged
-                ? "fill-warning text-warning"
-                : "text-[var(--icon-tertiary)] hover:text-warning",
-            )}
-            strokeWidth={2}
-          />
-        </button>
-      ) : null}
-      <MailSecurityBadge
-        messageState={view.messageState}
-        accountEncryptedAtRest={props.accountEncryptedAtRest}
-        signatureVerificationState={props.signatureVerificationState}
-        senderKeyTrustState={props.senderKeyTrustState}
-        senderEmail={props.message?.from?.[0]?.email}
-        readState={props.readState ?? "pending"}
-        messageContext={resolveMailMessageContext(view.message, props.mailboxes)}
-      />
-    </div>
   );
 }

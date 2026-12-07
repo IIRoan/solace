@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import {
+  Ellipsis,
   Image as ImageIcon,
   Lock,
   ShieldCheck,
@@ -10,7 +11,7 @@ import {
 import {
   addTrustedSender,
 } from "@/lib/mail/mail-display-settings";
-import { EventReminderBanner } from "../event-reminder-banner";
+import { EventReminderSection } from "./event-reminder-section";
 import {
   EventReminderMessageBody,
   EventReminderMessageBodyLoading,
@@ -18,59 +19,200 @@ import {
 import { fadeInMailReaderContent } from "../mail-app/mail-reader-transition";
 import { MessageBodyPending } from "../message-body-pending";
 import { HtmlEmailRenderer } from "./html-email-renderer";
+import { MailPage } from "./mail-page";
+import { MessageReaderCalendarCards } from "./message-reader-calendar-cards";
+import { MessageReaderSimpleLoginSection } from "./message-reader-simplelogin";
 import { MessageReaderTrackerLine } from "./message-reader-trackers";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
 } from "../use-message-reader-controller";
-import { PLAINTEXT_COLLAPSE_THRESHOLD } from "./constants";
+import { cn } from "@workspace/ui/lib/utils";
+import {
+  mailBodySurfaceClassName,
+  PLAINTEXT_COLLAPSE_THRESHOLD,
+  READER_BLOCK_CLASS,
+  READER_BLOCK_PADDING_CLASS,
+} from "./constants";
 
-export function MessageReaderBody({
-  controller,
-  view,
+const PROMPT_BUTTON_CLASS =
+  "inline-flex h-8 cursor-pointer items-center gap-2 rounded-[10px] px-3 text-[13.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.08] pointer-coarse:h-11";
+
+function QuoteToggle({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
+  return (
+    <div className="px-2.5 pb-3">
+      <button
+        type="button"
+        aria-expanded={shown}
+        onClick={onToggle}
+        className="flex h-8 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-[13.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground pointer-coarse:h-11"
+      >
+        <Ellipsis aria-hidden className="size-4" />
+        {shown ? "Hide quoted text" : "Show quoted text"}
+      </button>
+    </div>
+  );
+}
+
+function RemoteContentPrompt({
+  canLoadOnce,
+  trustEmail,
+  onAllow,
 }: {
-  controller: MessageReaderController;
-  view: MessageReaderViewModel;
+  canLoadOnce: boolean;
+  trustEmail: string | null | undefined;
+  onAllow: () => void;
 }) {
+  return (
+    <div
+      className={cn(
+        READER_BLOCK_CLASS,
+        "flex flex-col gap-2 py-2 pr-2 pl-5 sm:flex-row sm:items-center sm:justify-between",
+      )}
+    >
+      <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--text-secondary)]">
+        <Lock aria-hidden className="size-3.5 shrink-0" />
+        <span>Remote images and other external content are blocked.</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {canLoadOnce ? (
+          <button type="button" onClick={onAllow} className={PROMPT_BUTTON_CLASS}>
+            <ImageIcon aria-hidden className="size-4" />
+            Load images
+          </button>
+        ) : null}
+        {trustEmail ? (
+          <button
+            type="button"
+            onClick={() => {
+              addTrustedSender(trustEmail);
+              onAllow();
+            }}
+            className={PROMPT_BUTTON_CLASS}
+          >
+            <ShieldCheck aria-hidden className="size-4" />
+            Trust sender
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function PlainTextBody({
+  text,
+  expanded,
+  onToggle,
+}: {
+  text: string | null;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (text === null) {
+    return (
+      <div className={READER_BLOCK_PADDING_CLASS}>
+        <span className="text-[15px] text-muted-foreground">No message body</span>
+      </div>
+    );
+  }
+  const long = text.length > PLAINTEXT_COLLAPSE_THRESHOLD;
+  return (
+    <div className={READER_BLOCK_PADDING_CLASS}>
+      <div className="max-w-[80ch] text-[16px] leading-[1.62] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+        {long && !expanded ? `${text.slice(0, PLAINTEXT_COLLAPSE_THRESHOLD)}…` : text}
+      </div>
+      {long ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="mt-3 min-h-6 cursor-pointer text-sm font-medium text-accent hover:underline"
+        >
+          {expanded ? "Show less" : `Show more (${Math.round(text.length / 1000)}k chars)`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+type BodyProps = { controller: MessageReaderController; view: MessageReaderViewModel };
+
+type BodyKind = "pending" | "reminder" | "reminder-loading" | "html" | "text";
+
+function replacesMailWithReminder(view: MessageReaderViewModel) {
+  return view.shouldReplaceBodyWithEventReminder && Boolean(view.eventReminderView);
+}
+
+function resolveBodyKind(controller: MessageReaderController, view: MessageReaderViewModel): BodyKind {
+  if (controller.isDecrypting || controller.isBodyLoading) return "pending";
+  if (replacesMailWithReminder(view)) return "reminder";
+  if (view.isReminderEventLoading) return "reminder-loading";
+  return view.renderAsHtml ? "html" : "text";
+}
+
+function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
+  const { isDark, showQuote, isBodyExpanded, dispatchChrome } = controller;
+  if (kind === "pending") {
+    return (
+      <MessageBodyPending isDark={isDark} label={controller.isDecrypting ? undefined : "Loading message"} />
+    );
+  }
+  if (kind === "text") {
+    return (
+      <PlainTextBody
+        text={view.displayText ? (showQuote ? view.displayText : view.plaintextBody) : null}
+        expanded={isBodyExpanded}
+        onToggle={() => dispatchChrome({ type: "toggle", field: "isBodyExpanded" })}
+      />
+    );
+  }
+  return (
+    <div className={mailBodySurfaceClassName(isDark)}>
+      {kind === "html" ? (
+        <HtmlEmailRenderer
+          key={view.message.id}
+          html={showQuote ? view.displayHtml : view.cleanHtml}
+          blockRemoteImages={controller.blockRemoteImages}
+          blockTrackingPixels={controller.blockTrackingPixels}
+          confirmExternalLinks={controller.displaySettings.confirmExternalLinks}
+          isDark={isDark}
+        />
+      ) : kind === "reminder" && view.eventReminderView ? (
+        <EventReminderMessageBody reminder={view.eventReminderView} isDark={isDark} />
+      ) : (
+        <EventReminderMessageBodyLoading isDark={isDark} />
+      )}
+    </div>
+  );
+}
+
+function MailQuoteToggle({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
+  const { showQuote, dispatchMessageUi } = controller;
+  const hasQuote = (kind === "html" && view.htmlHasQuote) || (kind === "text" && Boolean(view.plaintextQuote));
+  if (!hasQuote) return null;
+  return (
+    <QuoteToggle
+      shown={showQuote}
+      onToggle={() => dispatchMessageUi({ type: "patch", patch: { showQuote: !showQuote } })}
+    />
+  );
+}
+
+export function MessageReaderBody({ controller, view }: BodyProps) {
   const {
-    isDecrypting,
-    isBodyLoading,
-    isDark,
-    displaySettings,
-    allowExternalContent,
-    setAllowExternalContent,
+    detailsBeside,
     externalContentSenderEmail,
-    blockRemoteImages,
-    blockTrackingPixels,
-    dispatchMessageUi,
-    dispatchChrome,
-    showQuote,
-    isBodyExpanded,
     isEventReminderEmail,
-    linkedCalendarEvent,
     isMobile,
-    props,
+    linkedCalendarEvent,
+    setAllowExternalContent,
   } = controller;
-  const {
-    displayHtml,
-    displayText,
-    renderAsHtml,
-    cleanHtml,
-    htmlHasQuote,
-    remoteContentPrompt,
-    trackers,
-    shouldReplaceBodyWithEventReminder,
-    isReminderEventLoading,
-    eventReminderView,
-    plaintextBody,
-    plaintextQuote,
-  } = view;
-  const bodyPending = isDecrypting || isBodyLoading;
+  const { remoteContentPrompt, trackers } = view;
+  const kind = resolveBodyKind(controller, view);
+  const bodyPending = kind === "pending";
   const bodyRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
   const wasPendingRef = useRef(bodyPending);
 
-  // The pending surface and the body share the same flex-1 box, so the swap is a fade in place with no layout shift.
   useLayoutEffect(() => {
     const wasPending = wasPendingRef.current;
     wasPendingRef.current = bodyPending;
@@ -80,158 +222,37 @@ export function MessageReaderBody({
     return () => fade?.cancel();
   }, [bodyPending, prefersReducedMotion]);
 
-  const standardBodyContent = bodyPending ? (
-    <MessageBodyPending
-      isDark={isDark}
-      label={isDecrypting ? undefined : "Loading message"}
-    />
-  ) : shouldReplaceBodyWithEventReminder &&
-  eventReminderView ? (
-    <EventReminderMessageBody reminder={eventReminderView} isDark={isDark} />
-  ) : isReminderEventLoading ? (
-    <EventReminderMessageBodyLoading isDark={isDark} />
-  ) : renderAsHtml ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-secondary)]">
-      <MessageReaderTrackerLine trackers={trackers} isMobile={isMobile} />
-      {remoteContentPrompt && (
-        <div className="shrink-0 border-b border-[var(--border-tertiary)] bg-[var(--bg-overlay-tertiary)] px-4 py-2">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2 text-[11px] text-muted-foreground">
-              <Lock className="mt-0.5 size-3 shrink-0" strokeWidth={2.25} />
-              <span>Remote images and other external content are blocked.</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {remoteContentPrompt.canLoadOnce && (
-                <button
-                  type="button"
-                  onClick={() => setAllowExternalContent(true)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <ImageIcon className="size-3.5" />
-                  Load images
-                </button>
-              )}
-              {remoteContentPrompt.canTrustSender && externalContentSenderEmail && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    addTrustedSender(externalContentSenderEmail);
-                    setAllowExternalContent(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <ShieldCheck className="size-3.5" />
-                  Trust sender
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      <HtmlEmailRenderer
-        key={view.message.id}
-        html={showQuote ? displayHtml : cleanHtml}
-        blockRemoteImages={blockRemoteImages}
-        blockTrackingPixels={blockTrackingPixels}
-        confirmExternalLinks={displaySettings.confirmExternalLinks}
-        isDark={isDark}
-      />
-      {htmlHasQuote && (
-        <div className="shrink-0 border-t border-[var(--border-tertiary)] px-4 py-2">
-          <button
-            type="button"
-            onClick={() =>
-              dispatchMessageUi({
-                type: "patch",
-                patch: { showQuote: !showQuote },
-              })
-            }
-            className="text-[11px] text-muted-foreground hover:text-foreground transition-colors font-medium flex items-center gap-1"
-          >
-            <span aria-hidden className="tracking-widest leading-none">···</span>
-            {showQuote ? "Hide quoted text" : "Show quoted text"}
-          </button>
-        </div>
-      )}
-    </div>
-  ) : (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-secondary)]">
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {displayText ? (
-          <>
-            <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
-              {(() => {
-                const activeText = showQuote ? displayText : plaintextBody;
-                if (
-                  !isBodyExpanded &&
-                  activeText.length > PLAINTEXT_COLLAPSE_THRESHOLD
-                ) {
-                  return (
-                    activeText.slice(0, PLAINTEXT_COLLAPSE_THRESHOLD) + "…"
-                  );
-                }
-                return activeText;
-              })()}
-            </div>
-            {(showQuote ? displayText : plaintextBody).length >
-              PLAINTEXT_COLLAPSE_THRESHOLD && (
-              <button
-                type="button"
-                onClick={() =>
-                  dispatchChrome({ type: "toggle", field: "isBodyExpanded" })
-                }
-                className="mt-3 text-xs font-medium text-accent hover:underline"
-              >
-                {isBodyExpanded
-                  ? "Show less"
-                  : `Show more (${Math.round((showQuote ? displayText : plaintextBody).length / 1000)}k chars)`}
-              </button>
-            )}
-          </>
-        ) : (
-          <span className="text-sm italic text-[var(--text-tertiary)]">No message body</span>
-        )}
-      </div>
-      {plaintextQuote && (
-        <div className="shrink-0 border-t border-[var(--border-tertiary)] px-4 py-2">
-          <button
-            type="button"
-            onClick={() =>
-              dispatchMessageUi({
-                type: "patch",
-                patch: { showQuote: !showQuote },
-              })
-            }
-            className="text-[11px] text-muted-foreground hover:text-foreground transition-colors font-medium flex items-center gap-1"
-          >
-            <span aria-hidden className="tracking-widest leading-none">···</span>
-            {showQuote ? "Hide quoted text" : "Show quoted text"}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
-  const bodyContent =
-    isEventReminderEmail && linkedCalendarEvent ? (
-      <div className="@container flex min-h-0 flex-1 flex-col">
-        <EventReminderBanner
-          eventId={linkedCalendarEvent.eventId}
-          loading={linkedCalendarEvent.loading}
-          deleted={linkedCalendarEvent.deleted}
-          error={linkedCalendarEvent.error}
-          reminder={eventReminderView}
-          className="mb-3 shrink-0"
-        />
-        <div className="flex min-h-0 flex-1 flex-col">{standardBodyContent}</div>
-      </div>
-    ) : (
-      standardBodyContent
-    );
-
   return (
-    <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-      {bodyContent}
-    </div>
+    <>
+      {kind === "html" ? <MessageReaderTrackerLine trackers={trackers} isMobile={isMobile} /> : null}
+      {kind === "html" && remoteContentPrompt ? (
+        <RemoteContentPrompt
+          canLoadOnce={remoteContentPrompt.canLoadOnce}
+          trustEmail={remoteContentPrompt.canTrustSender ? externalContentSenderEmail : null}
+          onAllow={() => setAllowExternalContent(true)}
+        />
+      ) : null}
+      <MailPage>
+        {detailsBeside ? null : (
+          <>
+            <MessageReaderCalendarCards controller={controller} />
+            <MessageReaderSimpleLoginSection controller={controller} />
+            {isEventReminderEmail && linkedCalendarEvent && !replacesMailWithReminder(view) ? (
+              <EventReminderSection
+                eventId={linkedCalendarEvent.eventId}
+                loading={linkedCalendarEvent.loading}
+                deleted={linkedCalendarEvent.deleted}
+                error={linkedCalendarEvent.error}
+                reminder={view.eventReminderView}
+              />
+            ) : null}
+          </>
+        )}
+        <div ref={bodyRef}>
+          <MailBody controller={controller} view={view} kind={kind} />
+          <MailQuoteToggle controller={controller} view={view} kind={kind} />
+        </div>
+      </MailPage>
+    </>
   );
 }

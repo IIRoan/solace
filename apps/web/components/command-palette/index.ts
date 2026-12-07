@@ -10,12 +10,8 @@ export { type PaletteView } from "./constants";
 export { TransitionContainer } from "./transition-container";
 export {
   NAVIGATION_ITEMS,
-  SEARCH_INDEX,
   VIEW_LABELS,
   PRESET_COLORS,
-  COMMANDS,
-  type Command,
-  type CommandAction,
   type PresetColor,
 } from "./navigation-config";
 export * from "./time-utils";

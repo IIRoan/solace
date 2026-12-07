@@ -12,7 +12,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/ui/popover";
 import { LandingSignInButton } from "./landing-sign-in-button";
-import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-info";
+import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-routes";
 
 const NAV_LINKS = [
   { label: "Calendar", href: "#calendar" },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useState, type Ref } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   canCurrentUserDeleteEvent,
@@ -46,11 +46,16 @@ interface EventEditorProps {
   initialEventViewMode?: "view" | "edit" | "duplicate";
   updatePreviewEvent?: (updates: Partial<CalendarEvent>) => void;
   showBackButton?: boolean;
+  keyboardActive?: boolean;
   closeHandleRef?: Ref<EventEditorCloseHandle>;
 }
 
-/** Lets a host surface that owns dismissal (the palette) ask before discarding unsaved changes. */
-export type EventEditorCloseHandle = { requestClose: () => void };
+/** Lets a host surface that owns dismissal ask before discarding unsaved changes. */
+export type EventEditorCloseHandle = {
+  requestClose: () => void;
+  /** Runs at once, or after the discard confirmation. */
+  requestLeave: (run: () => void) => void;
+};
 
 export function EventEditor({
   open,
@@ -64,6 +69,7 @@ export function EventEditor({
   initialEventViewMode = "view",
   updatePreviewEvent,
   showBackButton = false,
+  keyboardActive = true,
   closeHandleRef,
 }: EventEditorProps) {
   const calendarData = useSharedCalendarData();
@@ -123,13 +129,20 @@ export function EventEditor({
   });
 
   useEffect(() => {
-    if (!open) {
+    // The phone drawer clears the form itself once it has slid away.
+    if (!open && !isMobile) {
       resetForm();
     }
-  }, [open, resetForm]);
+  }, [isMobile, open, resetForm]);
+
+  const isEditingStored = useEffectEvent(
+    (event: CalendarEvent) =>
+      Boolean(event.id) && selectedEvent?.id === event.id && eventViewMode === "edit",
+  );
 
   useEffect(() => {
-    if (!eventToEdit || !open) {
+    // A refreshed copy of the event being edited must not replace the edits.
+    if (!eventToEdit || !open || isEditingStored(eventToEdit)) {
       return;
     }
 
@@ -167,6 +180,10 @@ export function EventEditor({
       onOpenChange(false);
     } else if (action === "back") {
       onBack();
+    } else if (typeof action === "object") {
+      // Discarded edits go back to the stored event, so opening it again is not taken for editing it.
+      if (selectedEvent?.id && confirmsDiscard) loadEventData(selectedEvent);
+      action.run();
     } else if (selectedEvent && eventForm.isDirty) {
       // The read view shows the form fields, so discarded edits reload the stored event.
       loadEventData(selectedEvent);
@@ -176,6 +193,7 @@ export function EventEditor({
   });
   useImperativeHandle(closeHandleRef, () => ({
     requestClose: () => discardGuard.requestLeave("close"),
+    requestLeave: (run) => discardGuard.requestLeave({ run }),
   }));
 
   function handleEventSave() {
@@ -283,6 +301,7 @@ export function EventEditor({
       handleInvitationResponse={handleInvitationResponse}
       invitationResponsePending={inviteResponsePending}
       invitationStatus={invitationStatus}
+      keyboardActive={keyboardActive}
       layout={
         isMobile
           ? "mobile"
@@ -290,11 +309,12 @@ export function EventEditor({
             ? "popover"
             : showBackButton
               ? "embedded"
-              : "dialog"
+              : "panel"
       }
       localSettings={localSettings}
       onBack={() => discardGuard.requestLeave("back")}
       onCancelEdit={() => discardGuard.requestLeave("view")}
+      onLeaveThen={(run) => discardGuard.requestLeave({ run })}
       onOpenChange={(nextOpen) =>
         nextOpen ? onOpenChange(true) : discardGuard.requestLeave("close")
       }

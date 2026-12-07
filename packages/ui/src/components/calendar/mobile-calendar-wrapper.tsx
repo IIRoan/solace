@@ -17,18 +17,18 @@ import {
 import { MobileCalendarOverlays } from "./mobile-calendar-overlays";
 import { MobileTopNav } from "../navigation/mobile-top-nav";
 import { useCalendarContext } from "./calendar-context";
-import { useIsMobile } from "../../hooks/use-mobile";
-import { CalendarEvent, CalendarView, User } from "./types";
+import { CalendarEvent } from "./types";
 import { cn } from "../../lib/utils";
 
+const SLIDES = ["previous", "current", "next"];
+
 interface MobileCalendarWrapperProps extends MobileEventCalendarProps {
-  user?: User;
-  onLogout?: () => void;
-  onOpenSettings?: () => void;
+  /** The app title row above the calendar. */
+  header?: React.ReactNode;
+  /** What waits in the other app, under the calendar. */
+  footer?: React.ReactNode;
   onOpenCalendarManagement?: () => void;
   onOpenSearch?: () => void;
-  onOpenAddEvent?: () => void;
-  appSwitcher?: React.ReactNode;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -37,45 +37,20 @@ interface MobileCalendarWrapperProps extends MobileEventCalendarProps {
 }
 
 export function MobileCalendarWrapper({
-  user,
-  onLogout,
-  onOpenSettings,
+  header,
+  footer,
   onOpenCalendarManagement,
   onOpenSearch,
-  onOpenAddEvent,
-  appSwitcher,
   getCachedEventsForRange,
   prefetchRange,
-  children,
   className,
   ...props
-}: MobileCalendarWrapperProps & { children?: React.ReactNode }) {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+}: MobileCalendarWrapperProps) {
+  const [isCalendarsOpen, setIsCalendarsOpen] = useState(false);
   const [isQuickNavOpen, setIsQuickNavOpen] = useState(false);
-  const isMobile = useIsMobile();
 
-  const { currentDate, setCurrentDate, currentView, setCurrentView } =
+  const { calendars, currentDate, setCurrentDate, currentView, setCurrentView } =
     useCalendarContext();
-
-  const handleToday = () => setCurrentDate(new Date());
-  const handleOpenSidebar = () => setIsSidebarOpen(true);
-  const handleOpenQuickNav = () => setIsQuickNavOpen(true);
-  const handleCloseQuickNav = () => setIsQuickNavOpen(false);
-  const handleOpenAddEvent = () => {
-    onOpenAddEvent?.();
-    setIsSidebarOpen(false);
-  };
-  const handleOpenSettings = () => {
-    onOpenSettings?.();
-    setIsSidebarOpen(false);
-  };
-  const handleOpenSearch = () => {
-    onOpenSearch?.();
-    setIsSidebarOpen(false);
-  };
-  const handleViewChange = (view: CalendarView) => {
-    setCurrentView(view);
-  };
 
   const prevDate = useMemo(
     () => navigateCalendarInstant(currentDate, currentView, -1, props.timezone),
@@ -143,125 +118,61 @@ export function MobileCalendarWrapper({
     });
   }, [currentDate, emblaApi]);
 
-  // Edge swipe detection for sidebar - only triggers from screen edge
-  const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    if (touch && touch.clientX < 15) {
-      edgeSwipeStartRef.current = { x: touch.clientX, y: touch.clientY };
-    } else {
-      edgeSwipeStartRef.current = null;
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (!edgeSwipeStartRef.current) return;
-    const touch = e.changedTouches[0];
-    if (!touch) return;
-    const dx = touch.clientX - edgeSwipeStartRef.current.x;
-    const dy = Math.abs(touch.clientY - edgeSwipeStartRef.current.y);
-    // Only trigger sidebar if horizontal swipe is dominant and started from edge
-    if (dx > 80 && dx > dy * 2 && edgeSwipeStartRef.current.x < 15) {
-      setIsSidebarOpen(true);
-    }
-    edgeSwipeStartRef.current = null;
-  };
-
   return (
-    <div
-      className="relative flex h-dvh flex-col overflow-hidden safe-area-inset-bottom lg:h-full"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-    >
-      {/* Mobile top navigation */}
-      {isMobile && (
-        <MobileTopNav
-          currentDate={currentDate}
-          currentView={currentView}
-          weekStartDay={props.weekStartDay}
-          timezone={props.timezone}
-          onPrevious={handlePrevious}
-          onNext={handleNext}
-          onToday={handleToday}
-          onViewChange={handleViewChange}
-          onOpenQuickNav={handleOpenQuickNav}
-          onOpenSidebar={handleOpenSidebar}
-          onOpenAddEvent={handleOpenAddEvent}
-          appSwitcher={appSwitcher}
-          className="lg:hidden"
-        />
-      )}
+    <div className="safe-area-inset-top relative flex h-dvh flex-col overflow-hidden bg-background">
+      {header}
+      <MobileTopNav
+        currentDate={currentDate}
+        currentView={currentView}
+        eventsLoading={props.eventsLoading}
+        weekStartDay={props.weekStartDay}
+        timezone={props.timezone}
+        onToday={() => setCurrentDate(new Date())}
+        onOpenQuickNav={() => setIsQuickNavOpen(true)}
+        onOpenSearch={onOpenSearch}
+        onOpenCalendars={() => setIsCalendarsOpen(true)}
+      />
 
-      {/* Main Calendar Content - Embla Carousel */}
       <div
         className={cn(
-          "flex-1 overflow-hidden relative w-full h-full",
+          "relative min-h-0 w-full flex-1 overflow-hidden rounded-t-[30px] bg-card",
           className,
         )}
       >
         <div
-          className="overflow-hidden h-full"
+          className="h-full overflow-hidden"
           ref={emblaRef}
           style={{ touchAction: "pan-y" }}
         >
           <div className="flex h-full">
-            {/* Previous */}
-            <div
-              className="min-w-0 h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+0.75rem)] lg:pb-0"
-              style={{ flex: "0 0 100%", touchAction: "pan-y" }}
-            >
-              <MobileEventCalendar
-                {...props}
-                user={user}
-                currentDateOverride={prevDate}
-                onSidebarToggle={handleOpenSidebar}
-              />
-            </div>
-            {/* Current */}
-            <div
-              className="min-w-0 h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+0.75rem)] lg:pb-0"
-              style={{ flex: "0 0 100%", touchAction: "pan-y" }}
-            >
-              {children || (
-                <MobileEventCalendar
-                  {...props}
-                  user={user}
-                currentDateOverride={currentDate}
-                onSidebarToggle={handleOpenSidebar}
-                />
-              )}
-            </div>
-            {/* Next */}
-            <div
-              className="min-w-0 h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+0.75rem)] lg:pb-0"
-              style={{ flex: "0 0 100%", touchAction: "pan-y" }}
-            >
-              <MobileEventCalendar
-                {...props}
-                user={user}
-                currentDateOverride={nextDate}
-                onSidebarToggle={handleOpenSidebar}
-              />
-            </div>
+            {[prevDate, currentDate, nextDate].map((date, index) => (
+              <div
+                key={SLIDES[index]}
+                className="h-full min-w-0"
+                style={{ flex: "0 0 100%", touchAction: "pan-y" }}
+                inert={index !== 1}
+              >
+                <MobileEventCalendar {...props} currentDateOverride={date} />
+              </div>
+            ))}
           </div>
         </div>
       </div>
+      <div className="shrink-0 bg-card px-3.5 pb-[max(12px,env(safe-area-inset-bottom))]">
+        {footer}
+      </div>
 
       <MobileCalendarOverlays
+        calendars={calendars}
+        currentView={currentView}
         getCachedEventsForRange={getCachedEventsForRange}
+        isCalendarsOpen={isCalendarsOpen}
         isQuickNavOpen={isQuickNavOpen}
-        isSidebarOpen={isSidebarOpen}
-        onCloseQuickNav={handleCloseQuickNav}
-        onCreateEvent={handleOpenAddEvent}
-        onLogout={onLogout}
+        onCalendarsOpenChange={setIsCalendarsOpen}
         onOpenCalendarManagement={onOpenCalendarManagement}
-        onOpenSearch={handleOpenSearch}
-        onOpenSettings={handleOpenSettings}
         onQuickNavOpenChange={setIsQuickNavOpen}
-        onSidebarOpenChange={setIsSidebarOpen}
+        onViewChange={setCurrentView}
         prefetchRange={prefetchRange}
-        user={user}
         weekStartDay={props.weekStartDay}
         timezone={props.timezone}
       />

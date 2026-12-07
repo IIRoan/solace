@@ -587,6 +587,15 @@ export function useMailAppContentController(
     });
   };
 
+  const handleSearchAddress = (email: string) => {
+    patchListChrome({
+      mailListSearch: "",
+      debouncedMailListSearch: "",
+      advancedFilters: { conditions: [{ from: email }] },
+      searchBarOpen: true,
+    });
+  };
+
   const handleSearchInputChange = (value: string) => {
     if (suppressSearchShortcutInputRef.current && value === "/") {
       return;
@@ -678,6 +687,7 @@ export function useMailAppContentController(
     isPaletteOpen,
     paletteInitialView,
     mailListSearch,
+    debouncedMailListSearch,
     advancedFilters,
     filterPanelExpanded,
     emptyFolderOpen,
@@ -711,6 +721,7 @@ export function useMailAppContentController(
     setIsPaletteOpen,
     clearListSearch,
     handleSearchEnter,
+    handleSearchAddress,
     handleSearchInputChange,
     handleSearchInputKeyDown,
     handleCloseMessage,
@@ -755,7 +766,6 @@ export function useMailAppContentController(
     handleCreateMailbox,
     handleDeleteMailbox,
     handleRenameMailbox,
-    openMessageById,
     handleEmptyMailbox,
   };
 }

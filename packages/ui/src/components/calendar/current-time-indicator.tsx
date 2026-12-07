@@ -4,7 +4,7 @@ import React from "react";
 
 import { cn } from "../../lib/utils";
 
-type CurrentTimeIndicatorVariant = "primary" | "destructive" | "calendar-accent";
+type CurrentTimeIndicatorVariant = "primary" | "destructive";
 
 interface CurrentTimeIndicatorProps {
   position: number;
@@ -17,7 +17,6 @@ interface CurrentTimeIndicatorProps {
 const indicatorVariantClass: Record<CurrentTimeIndicatorVariant, string> = {
   primary: "bg-accent",
   destructive: "bg-destructive",
-  "calendar-accent": "bg-[var(--calendar-accent)]",
 };
 
 export function CurrentTimeIndicator({
@@ -51,11 +50,11 @@ export function CurrentTimeIndicator({
           <div
             className={cn(
               indicatorClassName,
-              "absolute -left-1 size-2 rounded-full",
+              "absolute -left-[5px] size-2.5 rounded-full",
             )}
           />
         )}
-        <div className={cn(indicatorClassName, "h-[2px] w-full shadow-sm")} />
+        <div className={cn(indicatorClassName, "h-[2px] w-full")} />
         {showEndDot && (
           <div
             className={cn(

@@ -1,49 +1,44 @@
+import type { ComponentType, ReactNode } from "react";
 import {
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
   findEventCallLink,
+  formatClockTimeRange,
+  formatEventCountdown,
+  formatEventDayLine,
+  formatParticipantStatus,
   getEventLinkLabel,
   getEventLocationMapQuery,
   hasOptionalEventParticipants,
   isCancelledCalendarEvent,
+  resolveTimeFormat,
+  resolveTimezone,
+  utcToPickerDate,
+  type EventCategory,
+  type EventParticipantInput,
 } from "@workspace/calendar-core";
-import { formatEventDescription } from "@workspace/ui/components/calendar";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@workspace/ui/components/ui/alert";
+import { formatEventDescription, getColorSwatchValue } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
-import { getColorSwatchValue } from "@workspace/ui/components/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@workspace/ui/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import {
   AlertTriangle,
   AlignLeft,
   Bell,
-  CalendarDays,
-  Clock,
   CloudDownload,
   MapPin,
   RefreshCw,
+  Repeat,
   Server,
   Tag,
-  Users,
   Video,
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 
-import { SolaceAvatar } from "../solace-avatar";
+import { useNow } from "@/hooks/use-now";
 import { stopEventPropagation } from "@/lib/event-propagation";
-import type { EventCategory } from "@workspace/calendar-core";
 import { formatReminderMinutes } from "@/lib/event-editor-view-model";
+import type { UserSettings } from "@/lib/types/calendar";
+import { SolaceAvatar } from "../solace-avatar";
 import type { EventEditorFormState } from "./types";
-import { formatParticipantStatus } from "./event-editor-participant-utils";
-import { EventEditorRow } from "./event-editor-row";
-import type { EventParticipantInput } from "@workspace/calendar-core";
-import type { PickerDateRangeDisplay } from "@workspace/calendar-core";
 
 function SyncedEventInfoBadge() {
   return (
@@ -114,229 +109,264 @@ function SyncedEventInfoBadge() {
   );
 }
 
+export function DetailRow({
+  children,
+  destructive,
+  icon: Icon,
+  label,
+}: {
+  children: ReactNode;
+  destructive?: boolean;
+  icon: ComponentType<{ className?: string }>;
+  label: string;
+}) {
+  return (
+    <div className="flex gap-[15px] text-[15px] leading-normal max-md:gap-4 max-md:text-base">
+      <dt className={cn("mt-0.5 text-muted-foreground", destructive && "text-destructive")}>
+        <span className="sr-only">{label}</span>
+        <Icon aria-hidden className="size-[18px]" />
+      </dt>
+      <dd className="min-w-0 flex-1 break-words">{children}</dd>
+    </div>
+  );
+}
+
+function EventWhen({
+  allDay,
+  cancelled,
+  eventForm,
+  settings,
+}: {
+  allDay: boolean;
+  cancelled: boolean;
+  eventForm: EventEditorFormState;
+  settings: UserSettings | null | undefined;
+}) {
+  const now = useNow();
+  const timezone = resolveTimezone(settings?.timezone);
+  const event = eventForm.selectedEvent;
+  const start = event ? new Date(event.start) : null;
+  const end = event ? new Date(event.end) : null;
+  const countdown =
+    start && end && !allDay && !cancelled ? formatEventCountdown(start, end, now) : null;
+
+  return (
+    <div className="mt-2 text-base leading-normal text-muted-foreground tabular-nums max-md:text-[17px]">
+      <div>
+        {formatEventDayLine(
+          eventForm.eventStartDate,
+          eventForm.eventEndDate,
+          utcToPickerDate(now, timezone),
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-3">
+        {allDay || !start || !end
+          ? "All day"
+          : formatClockTimeRange(start, end, timezone, resolveTimeFormat(settings?.timeFormat))}
+        {countdown ? <span className="font-[550] text-accent">{countdown}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+export function EventLocationRow({ location }: { location: string }) {
+  const mapQuery = getEventLocationMapQuery(location);
+  return (
+    <DetailRow icon={MapPin} label="Location">
+      {location}
+      {mapQuery ? (
+        <a
+          href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(mapQuery)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block w-fit text-sm text-accent underline underline-offset-2 hover:text-accent/80"
+        >
+          Open in OpenStreetMap
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      ) : null}
+    </DetailRow>
+  );
+}
+
+export function EventRemindersRow({ minutes }: { minutes: number[] }) {
+  return (
+    <DetailRow icon={Bell} label="Reminders">
+      {minutes.map((entry) => `${formatReminderMinutes(entry)} before`).join(", ")}
+    </DetailRow>
+  );
+}
+
+type EventGuest = EventParticipantInput & { image?: string | null };
+
+export function GuestList({ guests }: { guests: EventGuest[] }) {
+  return (
+    <section aria-label="Guests">
+      <h4 className="mt-7 mb-2 text-[13.5px] font-medium text-muted-foreground">Guests</h4>
+      <ul>
+        {guests.map((guest) => {
+          const organizer = guest.role === "organizer";
+          const name = guest.displayName || guest.email;
+          const detail = [organizer ? "Organizer" : null, name === guest.email ? null : guest.email]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <li key={guest.email} className="flex min-h-[50px] items-center gap-[13px] leading-[1.35]">
+              <SolaceAvatar
+                email={guest.email}
+                name={guest.displayName}
+                src={guest.image}
+                className="size-[34px]"
+                title={name}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[15px]" title={name}>
+                  {name}
+                </div>
+                {detail ? (
+                  <div className="truncate text-[13.5px] text-muted-foreground" title={detail}>
+                    {detail}
+                  </div>
+                ) : null}
+              </div>
+              {organizer && (guest.status ?? "pending") === "pending" ? null : (
+                <span className="shrink-0 text-sm text-muted-foreground">
+                  {formatParticipantStatus(guest.status)}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function EventEditorReadView({
+  answer,
   categories,
-  eventDateDisplay,
   eventForm,
   participantItems,
   recurrenceSummary,
   reminderMinutes,
-  selectedCalendar,
+  settings,
 }: {
+  answer: ReactNode;
   categories: EventCategory[];
-  eventDateDisplay: PickerDateRangeDisplay;
   eventForm: EventEditorFormState;
-  participantItems: Array<
-    EventParticipantInput & { image?: string | null }
-  >;
+  participantItems: EventGuest[];
   recurrenceSummary: string;
   reminderMinutes: number[];
-  selectedCalendar?: { color?: string; name?: string } | null;
+  settings: UserSettings | null | undefined;
 }) {
-  const isCancelledEvent = eventForm.selectedEvent
-    ? isCancelledCalendarEvent(eventForm.selectedEvent)
-    : false;
-
-  const swatch = getColorSwatchValue(selectedCalendar?.color || "blue");
-  const categoryId =
-    eventForm.eventCategoryId || eventForm.selectedEvent?.categoryId || null;
+  const event = eventForm.selectedEvent;
+  const isCancelled = event ? isCancelledCalendarEvent(event) : false;
+  const categoryId = eventForm.eventCategoryId || event?.categoryId || null;
   const category = categoryId
-    ? (categories.find((entry) => entry.id === categoryId) ??
-      eventForm.selectedEvent?.category ??
-      null)
+    ? (categories.find((entry) => entry.id === categoryId) ?? event?.category ?? null)
     : null;
-  const callLink = isCancelledEvent
+  const callLink = isCancelled
     ? null
     : findEventCallLink({
         location: eventForm.eventLocation,
         description: eventForm.eventDescription,
       });
-  const mapQuery = getEventLocationMapQuery(eventForm.eventLocation);
 
   return (
-    <div className="space-y-3 py-1">
-      {isCancelledEvent && (
-        <Alert className="border-destructive/25 bg-destructive/[0.05]">
-          <AlertTriangle className="text-destructive" />
-          <AlertTitle className="text-destructive">Cancelled event</AlertTitle>
-          <AlertDescription>
-            <p>
-              The organiser cancelled this event. It stays on your calendar
-              until you remove it.
-            </p>
-            <p className="text-xs">
-              You can still review the original details below.
-            </p>
-          </AlertDescription>
-        </Alert>
-      )}
-
+    <>
       <div className="flex items-start gap-3">
         <h3
           className={cn(
-            "min-w-0 flex-1 break-words text-xl font-semibold leading-snug text-foreground",
-            isCancelledEvent && "line-through text-muted-foreground",
+            "min-w-0 flex-1 text-[26px] leading-[1.2] font-semibold break-words max-md:text-[29px] max-md:font-[650]",
+            isCancelled && "text-muted-foreground line-through",
           )}
         >
           {eventForm.eventTitle || "Untitled event"}
         </h3>
-        {eventForm.selectedEvent?.id && eventForm.selectedEvent.isSynced && (
-          <div className="flex h-8 items-center shrink-0">
+        {event?.id && event.isSynced ? (
+          <div className="flex h-8 shrink-0 items-center">
             <SyncedEventInfoBadge />
           </div>
-        )}
+        ) : null}
       </div>
-      {eventForm.selectedEvent?.contentUnavailable && (
-        <p className="text-sm text-muted-foreground">{EVENT_CONTENT_UNAVAILABLE_MESSAGE}</p>
-      )}
+      <EventWhen
+        allDay={eventForm.eventAllDay}
+        cancelled={isCancelled}
+        eventForm={eventForm}
+        settings={settings}
+      />
+      {event?.contentUnavailable ? (
+        <p className="mt-3 text-sm text-muted-foreground">{EVENT_CONTENT_UNAVAILABLE_MESSAGE}</p>
+      ) : null}
+      {answer}
 
-      <div className="space-y-1">
-        <EventEditorRow desktop icon={Clock} label="Date and time">
-          <div className="py-2 text-sm leading-snug">
-            <div className="text-foreground">
-              {eventDateDisplay.isSameDay ? (
-                eventDateDisplay.label
-              ) : (
-                <>
-                  {eventDateDisplay.startLabel}
-                  <span className="mx-1 text-muted-foreground">–</span>
-                  {eventDateDisplay.endLabel}
-                </>
-              )}
+      <dl className="mt-[26px] grid gap-[15px] empty:hidden max-md:gap-4">
+        {isCancelled ? (
+          <DetailRow icon={AlertTriangle} label="Status" destructive>
+            <div className="text-destructive">Cancelled event</div>
+            <div className="text-sm text-muted-foreground">
+              The organiser cancelled this event. It stays on your calendar until you remove it.
             </div>
-            <div className="text-muted-foreground">
-              {eventForm.eventAllDay
-                ? "All day"
-                : `${eventForm.eventStartTime} – ${eventForm.eventEndTime}`}
-              {eventForm.isRecurring && eventForm.recurrenceRule && (
-                <> · {recurrenceSummary}</>
-              )}
-            </div>
-          </div>
-        </EventEditorRow>
-
+          </DetailRow>
+        ) : null}
         {callLink ? (
-          <EventEditorRow desktop icon={Video} label="Video call">
-            <div className="flex min-h-9 items-center gap-2">
-              <Button asChild size="sm">
+          <DetailRow icon={Video} label="Video call">
+            <div className="flex min-h-9 items-center gap-3">
+              <Button asChild size="sm" className="shadow-none max-md:h-11">
                 <a
                   href={callLink}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Join video call on ${getEventLinkLabel(callLink)} (opens in a new tab)`}
                 >
-                  <Video className="size-4" aria-hidden />
                   Join
                 </a>
               </Button>
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
+              <span className="min-w-0 truncate text-sm text-muted-foreground">
                 {getEventLinkLabel(callLink)}
               </span>
             </div>
-          </EventEditorRow>
+          </DetailRow>
         ) : null}
-
-        <EventEditorRow desktop icon={CalendarDays} label="Calendar">
-          <div className="flex min-h-9 items-center gap-2 text-sm text-foreground">
-            <span
-              aria-hidden
-              className="size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: swatch }}
-            />
-            <span className="min-w-0 break-words">
-              {selectedCalendar?.name || "Unknown calendar"}
-            </span>
-          </div>
-        </EventEditorRow>
-
+        {eventForm.eventLocation ? (
+          <EventLocationRow location={eventForm.eventLocation} />
+        ) : null}
+        {eventForm.isRecurring && eventForm.recurrenceRule ? (
+          <DetailRow icon={Repeat} label="Repeats">
+            {recurrenceSummary}
+          </DetailRow>
+        ) : null}
+        {reminderMinutes.length > 0 ? (
+          <EventRemindersRow minutes={reminderMinutes} />
+        ) : eventForm.notificationsLoading ? (
+          <DetailRow icon={Bell} label="Reminders">
+            <span className="text-muted-foreground">Loading reminders…</span>
+          </DetailRow>
+        ) : null}
         {category ? (
-          <EventEditorRow desktop icon={Tag} label="Category">
-            <div className="flex min-h-9 items-center gap-2 text-sm text-foreground">
+          <DetailRow icon={Tag} label="Category">
+            <span className="inline-flex max-w-full items-center gap-2.5">
               <span
                 aria-hidden
-                className="size-2.5 shrink-0 rounded-full"
+                className="size-[11px] shrink-0 rounded-[4px]"
                 style={{ backgroundColor: getColorSwatchValue(category.color) }}
               />
               <span className="min-w-0 break-words">{category.name}</span>
-            </div>
-          </EventEditorRow>
+            </span>
+          </DetailRow>
         ) : null}
-
-        {hasOptionalEventParticipants(participantItems) && (
-          <EventEditorRow desktop icon={Users} label="Participants">
-            <div className="flex min-h-9 items-center text-sm text-muted-foreground">
-              {participantItems.length}{" "}
-              {participantItems.length === 1 ? "participant" : "participants"}
-            </div>
-            <ul className="space-y-1.5 pb-1">
-              {participantItems.map((participant) => (
-                <li
-                  key={participant.email}
-                  className="flex items-center gap-2.5 min-w-0"
-                >
-                  <SolaceAvatar
-                    email={participant.email}
-                    name={participant.displayName}
-                    src={participant.image}
-                    className="size-7"
-                    title={participant.displayName || participant.email}
-                  />
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div className="break-words text-sm text-foreground">
-                      {participant.displayName || participant.email}
-                    </div>
-                    <div className="break-words text-xs text-muted-foreground">
-                      {participant.role === "organizer"
-                        ? "Organizer"
-                        : formatParticipantStatus(participant.status)}
-                      {participant.displayName ? ` · ${participant.email}` : ""}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </EventEditorRow>
-        )}
-
-        {eventForm.eventLocation && (
-          <EventEditorRow desktop icon={MapPin} label="Location">
-            <div className="py-2 text-sm leading-snug text-foreground break-words">
-              {eventForm.eventLocation}
-              {mapQuery ? (
-                <a
-                  href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(mapQuery)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-0.5 block w-fit text-xs text-accent underline hover:text-accent/80"
-                >
-                  Open in OpenStreetMap
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              ) : null}
-            </div>
-          </EventEditorRow>
-        )}
-
-        {(eventForm.notificationsLoading || reminderMinutes.length > 0) && (
-          <EventEditorRow desktop icon={Bell} label="Reminders">
-            <div className="py-2 text-sm leading-snug text-foreground">
-              {reminderMinutes.length > 0
-                ? reminderMinutes
-                    .map((minutes) => `${formatReminderMinutes(minutes)} before`)
-                    .join(", ")
-                : <span className="text-muted-foreground">Loading reminders…</span>}
-            </div>
-          </EventEditorRow>
-        )}
-
-        {eventForm.eventDescription && (
-          <EventEditorRow desktop icon={AlignLeft} label="Description">
-            <div className="py-2 text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground">
+        {eventForm.eventDescription ? (
+          <DetailRow icon={AlignLeft} label="Description">
+            <div className="whitespace-pre-wrap">
               {formatEventDescription(eventForm.eventDescription)}
             </div>
-          </EventEditorRow>
-        )}
-      </div>
-    </div>
+          </DetailRow>
+        ) : null}
+      </dl>
+
+      {hasOptionalEventParticipants(participantItems) ? (
+        <GuestList guests={participantItems} />
+      ) : null}
+    </>
   );
 }

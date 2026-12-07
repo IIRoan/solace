@@ -31,6 +31,7 @@ import {
   type EventCategory,
   type TimeFormat,
 } from "@workspace/calendar-core";
+import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { summarizeRecurrenceRule } from "./event-detail-utils";
 import {
   pickerISOStringToUtc,
@@ -184,10 +185,7 @@ export function EventForm({
     fields.pickedCalendarId || (selectableCalendars[0]?.id ?? "");
   const selectedCalendar = calendars.find((c) => c.id === calendarId);
   const calendarSwatch = useCallback(
-    (calendar: Calendar) =>
-      theme.colors.calendar[
-        calendar.color as keyof typeof theme.colors.calendar
-      ]?.bg ?? calendar.color,
+    (calendar: Calendar) => resolveCalendarSwatchColor(calendar.color, theme),
     [theme],
   );
 

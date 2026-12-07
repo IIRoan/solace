@@ -7,7 +7,6 @@ import { addDays } from "date-fns";
 import { createRoot, type Root } from "react-dom/client";
 
 import { MonthDayCell } from "./month-day-cell";
-import { ThreeDayViewDayHeaders } from "./three-day-view-day-headers";
 import { WeekViewDayHeaders } from "./week-view-day-headers";
 
 (
@@ -42,7 +41,7 @@ describe("today in the calendar grids", () => {
   const currentMarks = () =>
     Array.from(container.querySelectorAll("[aria-current='date']"));
 
-  it("marks only today's week header, in both header layouts", () => {
+  it("marks only today's column header", () => {
     act(() => {
       root.render(
         <WeekViewDayHeaders currentDate={today} days={days} timezone={TIMEZONE} />,
@@ -50,26 +49,8 @@ describe("today in the calendar grids", () => {
     });
 
     const marks = currentMarks();
-    expect(marks).toHaveLength(2);
-    for (const mark of marks) {
-      expect(mark.textContent).toMatch(/^Today, /);
-    }
-  });
-
-  it("marks only today's three-day column header", () => {
-    act(() => {
-      root.render(
-        <ThreeDayViewDayHeaders
-          currentDate={today}
-          days={days}
-          timezone={TIMEZONE}
-        />,
-      );
-    });
-
-    const marks = currentMarks();
     expect(marks).toHaveLength(1);
-    expect(marks[0]?.textContent).toContain("Today, ");
+    expect(marks[0]?.textContent).toMatch(/^Today, /);
   });
 
   it("marks today's day number in the month grid and leaves other days plain", () => {

@@ -40,23 +40,18 @@ export function MailSecurityBadge(
   return (
     <DropdownPanel
       width={296}
+      align="start"
       trigger={
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={meta.label}
-          className="size-11 shrink-0 cursor-pointer"
+          className={cn(
+            "-mx-1.5 inline-flex min-h-6 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:text-foreground pointer-coarse:min-h-11",
+            warning && "text-destructive hover:text-destructive",
+          )}
         >
-          <Icon
-            className={cn({
-              "text-muted-foreground": !warning,
-              "text-destructive": warning,
-            })}
-            aria-hidden
-            strokeWidth={2}
-          />
-        </Button>
+          <Icon aria-hidden className={cn("size-4 shrink-0", !warning && "text-muted-foreground")} />
+          {meta.label}
+        </button>
       }
     >
       <div className="flex flex-col gap-2 p-3">

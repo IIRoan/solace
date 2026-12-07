@@ -3,27 +3,27 @@ import { buildInitialHistory } from "./command-palette-nav";
 
 export type PaletteChromeState = {
   navHistory: PaletteView[];
-  searchQuery: string;
   passkeyAddMode: boolean;
   subscriptionEditCalendarId: string | undefined;
 };
 
 export type PaletteChromeAction =
   | { type: "resetHistory"; view: PaletteView }
-  | { type: "goForward"; view: PaletteView; preservePasskeyAddMode?: boolean }
+  | {
+      type: "goForward";
+      view: PaletteView;
+      preservePasskeyAddMode?: boolean;
+    }
   | { type: "goBack" }
   | { type: "showMain" }
-  | { type: "setSearchQuery"; query: string }
   | { type: "setPasskeyAddMode"; enabled: boolean }
   | { type: "setSubscriptionEditCalendarId"; calendarId: string | undefined };
 
 export function createInitialChromeState(
   initialView: PaletteView,
-  initialSearchQuery = "",
 ): PaletteChromeState {
   return {
     navHistory: buildInitialHistory(initialView),
-    searchQuery: initialSearchQuery,
     passkeyAddMode: false,
     subscriptionEditCalendarId: undefined,
   };
@@ -38,13 +38,11 @@ export function paletteChromeReducer(
       return {
         ...state,
         navHistory: buildInitialHistory(action.view),
-        searchQuery: "",
         passkeyAddMode: false,
       };
     case "goForward":
       return {
         ...state,
-        searchQuery: "",
         passkeyAddMode: action.preservePasskeyAddMode
           ? state.passkeyAddMode
           : false,
@@ -53,7 +51,6 @@ export function paletteChromeReducer(
     case "goBack":
       return {
         ...state,
-        searchQuery: "",
         passkeyAddMode: false,
         navHistory:
           state.navHistory.length > 1
@@ -62,8 +59,6 @@ export function paletteChromeReducer(
       };
     case "showMain":
       return { ...state, navHistory: ["main"] };
-    case "setSearchQuery":
-      return { ...state, searchQuery: action.query };
     case "setPasskeyAddMode":
       return { ...state, passkeyAddMode: action.enabled };
     case "setSubscriptionEditCalendarId":

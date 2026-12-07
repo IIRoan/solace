@@ -1,24 +1,93 @@
-import { ArrowLeft, X } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@workspace/ui/components/ui/dialog";
+import { ArrowLeft } from "lucide-react";
+import { shouldShowInvitationActions } from "@workspace/calendar-core";
 import {
   Drawer,
   DrawerContent,
   DrawerShell,
   DrawerTitle,
 } from "@workspace/ui/components/ui/drawer";
-import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
-import { EncryptionStatusBadge } from "@workspace/ui/components/calendar";
 
 import { EventEditorBody } from "./event-editor-body";
 import { EventEditorFooter } from "./event-editor-footer";
-import { EventEditorDesktopHeader } from "./event-editor-header";
+import { EventEditorFormHeader } from "./event-editor-header";
+import { EventEditorPanelLayer } from "./event-editor-panel";
 import { EventEditorPopover } from "./event-editor-popover";
+import { EventEditorReadHeader } from "./event-editor-read-header";
+import { EventInvitationAnswer } from "./event-invitation-answer";
 import type { EventEditorViewProps } from "./types";
 import { useSaveShortcut } from "./use-save-shortcut";
+
+/** Cancelling an edit returns to the stored event; a new one goes back to the palette when embedded, else closes. */
+function cancelHandler({
+  close,
+  layout,
+  onBack,
+  onCancelEdit,
+  stored,
+}: Pick<EventEditorViewProps, "layout" | "onBack" | "onCancelEdit"> & { close: () => void; stored: boolean }) {
+  if (stored) return onCancelEdit;
+  return layout === "embedded" ? onBack : close;
+}
+
+/** The read header for a stored event, or the form header while editing; embedded in the palette it goes back instead of closing. */
+function EventEditorViewHeader({
+  badgeItem,
+  calendars,
+  dialogTitle,
+  eventForm,
+  flags,
+  handleEventDelete,
+  handleEventDownloadIcs,
+  layout,
+  onBack,
+  onClose,
+}: Pick<
+  EventEditorViewProps,
+  | "badgeItem"
+  | "calendars"
+  | "dialogTitle"
+  | "eventForm"
+  | "flags"
+  | "handleEventDelete"
+  | "handleEventDownloadIcs"
+  | "layout"
+  | "onBack"
+> & { onClose: () => void }) {
+  if (flags.isViewMode) {
+    return (
+      <EventEditorReadHeader
+        badgeItem={badgeItem}
+        calendar={calendars.find((calendar) => calendar.id === eventForm.eventCalendarId)}
+        canEditEvent={flags.canEdit}
+        eventForm={eventForm}
+        onClose={onClose}
+        onDelete={handleEventDelete}
+        onDownloadIcs={handleEventDownloadIcs}
+      />
+    );
+  }
+  const embedded = layout === "embedded";
+  return (
+    <EventEditorFormHeader
+      badgeItem={badgeItem}
+      desktop={layout !== "mobile"}
+      dialogTitle={dialogTitle}
+      leadingSlot={
+        embedded ? (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            className="-ml-1 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors cursor-pointer outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+        ) : null
+      }
+      onClose={embedded ? undefined : onClose}
+    />
+  );
+}
 
 export function EventEditorView({
   anchorPosition,
@@ -35,58 +104,66 @@ export function EventEditorView({
   handleInvitationResponse,
   invitationResponsePending,
   invitationStatus,
+  keyboardActive,
   layout,
   localSettings,
   onBack,
   onCancelEdit,
+  onLeaveThen,
   onOpenChange,
   open,
   recurringModal,
 }: EventEditorViewProps) {
   const close = () => onOpenChange(false);
-  useSaveShortcut(open && !flags.isViewMode, handleEventSave);
-  const embeddedLeadingSlot = (
-    <button
-      type="button"
-      onClick={onBack}
-      aria-label="Back"
-      className="-ml-1 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors cursor-pointer outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <ArrowLeft className="size-4" />
-    </button>
-  );
+  const desktop = layout !== "mobile";
+  const storedEvent = eventForm.selectedEvent?.id ? eventForm.selectedEvent : null;
+  const eventKey = storedEvent?.id ?? "new";
+  useSaveShortcut(open && keyboardActive && !flags.isViewMode, handleEventSave);
 
-  const desktopContent = (
-    <>
-      <EventEditorDesktopHeader
-        badgeItem={badgeItem}
-        dialogTitle={dialogTitle}
-        leadingSlot={layout === "embedded" ? embeddedLeadingSlot : null}
-        onClose={layout === "embedded" ? undefined : close}
-      />
-      <EventEditorBody
-        eventForm={eventForm}
-        isViewMode={flags.isViewMode}
-        localSettings={localSettings}
-        calendars={calendars}
-        categories={categories}
-        onSubmit={handleEventSave}
-        desktop
-      />
-      <EventEditorFooter
-        canEditEvent={flags.canEdit}
-        isViewMode={flags.isViewMode}
-        eventForm={eventForm}
-        handleEventSave={handleEventSave}
-        handleEventDelete={handleEventDelete}
-        handleEventDownloadIcs={handleEventDownloadIcs}
-        invitationResponsePending={invitationResponsePending}
-        invitationStatus={invitationStatus}
-        onInvitationResponse={handleInvitationResponse}
-        desktop
-        onClose={layout === "embedded" ? onBack : close}
-      />
-    </>
+  const header = (
+    <EventEditorViewHeader
+      badgeItem={badgeItem}
+      calendars={calendars}
+      dialogTitle={dialogTitle}
+      eventForm={eventForm}
+      flags={flags}
+      handleEventDelete={handleEventDelete}
+      handleEventDownloadIcs={handleEventDownloadIcs}
+      layout={layout}
+      onBack={onBack}
+      onClose={close}
+    />
+  );
+  const body = (
+    <EventEditorBody
+      key={eventKey}
+      answer={
+        shouldShowInvitationActions(storedEvent) ? (
+          <EventInvitationAnswer
+            className="mt-[22px]"
+            pending={invitationResponsePending}
+            status={invitationStatus}
+            onRespond={handleInvitationResponse}
+          />
+        ) : null
+      }
+      eventForm={eventForm}
+      isViewMode={flags.isViewMode}
+      localSettings={localSettings}
+      calendars={calendars}
+      categories={categories}
+      onSubmit={handleEventSave}
+      desktop={desktop}
+    />
+  );
+  const footer = flags.isViewMode ? null : (
+    <EventEditorFooter
+      canEditEvent={flags.canEdit}
+      desktop={desktop}
+      eventForm={eventForm}
+      handleEventSave={handleEventSave}
+      onCancel={cancelHandler({ close, layout, onBack, onCancelEdit, stored: storedEvent !== null })}
+    />
   );
 
   if (layout === "mobile") {
@@ -95,6 +172,10 @@ export function EventEditorView({
         <Drawer
           open={open}
           onOpenChange={onOpenChange}
+          // The form clears only after the slide, so the sheet does not empty while it leaves.
+          onAnimationEnd={(isOpen) => {
+            if (!isOpen) eventForm.resetForm();
+          }}
           direction="bottom"
           modal={true}
           // Swipes and outside taps cannot ask first, so unsaved changes close only through the buttons, which do.
@@ -103,61 +184,22 @@ export function EventEditorView({
           <DrawerContent
             responsive
             responsiveHeight="92dvh"
+            aria-describedby={undefined}
             // repo-rules-allow motion-compositor-only: vaul's responsive drawer snaps between real sheet heights, which transform cannot express.
-            className="rounded-t-[20px] bg-popover border-none flex flex-col gap-0 overflow-hidden pb-0 transition-[max-height,bottom] duration-200 ease-out"
+            className="rounded-t-[30px] bg-card border-none flex flex-col gap-0 overflow-hidden pb-0 transition-[max-height,bottom] duration-200 ease-out"
           >
             <DrawerTitle className="sr-only">{dialogTitle}</DrawerTitle>
             <DrawerShell
               data-testid="mobile-event-editor-shell"
-              header={
-                <div className="px-4 py-2 flex flex-row items-center gap-1.5 shrink-0">
-                  <h2 className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-muted-foreground">
-                    {dialogTitle}
-                    <EncryptionStatusBadge
-                      item={badgeItem}
-                      hidePlaintext={false}
-                      iconSize="sm"
-                    />
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={close}
-                    className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <X className="size-5" />
-                    <span className="sr-only">Close</span>
-                  </button>
-                </div>
-              }
-              footer={
-                <EventEditorFooter
-                  canEditEvent={flags.canEdit}
-                  isViewMode={flags.isViewMode}
-                  eventForm={eventForm}
-                  onBack={onBack}
-                  onCancelEdit={onCancelEdit}
-                  handleEventSave={handleEventSave}
-                  handleEventDelete={handleEventDelete}
-                  handleEventDownloadIcs={handleEventDownloadIcs}
-                  invitationResponsePending={invitationResponsePending}
-                  invitationStatus={invitationStatus}
-                  onInvitationResponse={handleInvitationResponse}
-                />
-              }
+              header={header}
+              footer={footer}
               bodyClassName="min-h-0"
             >
               <div
                 data-testid="mobile-event-editor-main"
                 className="flex min-h-0 flex-col overflow-hidden"
               >
-                <EventEditorBody
-                  eventForm={eventForm}
-                  isViewMode={flags.isViewMode}
-                  localSettings={localSettings}
-                  calendars={calendars}
-                  categories={categories}
-                  onSubmit={handleEventSave}
-                />
+                {body}
               </div>
             </DrawerShell>
           </DrawerContent>
@@ -166,6 +208,14 @@ export function EventEditorView({
       </>
     );
   }
+
+  const desktopContent = (
+    <>
+      {header}
+      {body}
+      {footer}
+    </>
+  );
 
   if (layout === "popover" && anchorPosition) {
     return (
@@ -191,19 +241,19 @@ export function EventEditorView({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        variant="spotlight"
-        showClose={false}
-        aria-describedby={undefined}
-        className="overflow-hidden p-0 bg-popover border-border shadow-lg rounded-xl w-[460px] max-w-[calc(100vw-2rem)] max-h-[min(750px,calc(100dvh-4rem))] flex flex-col"
+    <>
+      <EventEditorPanelLayer
+        open={open}
+        ariaLabel={dialogTitle}
+        confirmsDiscard={confirmsDiscard}
+        contentKey={eventKey}
+        keyboardActive={keyboardActive}
+        onClose={close}
+        onLeaveThen={onLeaveThen}
       >
-        <VisuallyHidden>
-          <DialogTitle>{dialogTitle}</DialogTitle>
-        </VisuallyHidden>
         {desktopContent}
-      </DialogContent>
+      </EventEditorPanelLayer>
       {recurringModal}
-    </Dialog>
+    </>
   );
 }

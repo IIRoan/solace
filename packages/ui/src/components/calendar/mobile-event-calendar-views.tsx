@@ -3,18 +3,14 @@
 import type { TimeFormat } from "@workspace/calendar-core";
 import { AgendaView } from "./agenda-view";
 import { DayView } from "./day-view";
-import { MobileDayView } from "./mobile-day-view";
 import { MobileThreeDayView } from "./mobile-three-day-view";
-import { MobileWeekView } from "./mobile-week-view";
 import { MonthView } from "./month-view";
-import { WeekView } from "./week-view";
 import type { CalendarEvent, CalendarView } from "./types";
 
 export function MobileEventCalendarViews({
   compactView,
   currentDate,
   events,
-  isMobile,
   onEventCreate,
   onEventSelect,
   showWeekNumbers,
@@ -27,7 +23,6 @@ export function MobileEventCalendarViews({
   compactView?: boolean;
   currentDate: Date;
   events: CalendarEvent[];
-  isMobile: boolean;
   onEventCreate: (startTime: Date, endTime?: Date) => void;
   onEventSelect: (event: CalendarEvent) => void;
   showWeekNumbers?: boolean;
@@ -37,95 +32,34 @@ export function MobileEventCalendarViews({
   weekStartDay?: number;
   workingDays?: number[];
 }) {
+  const shared = {
+    currentDate,
+    events,
+    onEventCreate,
+    onEventSelect,
+    timeFormat,
+    timezone,
+  };
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="relative min-h-0 flex-1">
       {view === "month" && (
-        <MonthView
-          currentDate={currentDate}
-          events={events}
-          onEventSelect={onEventSelect}
-          onEventCreate={onEventCreate}
-          showWeekNumbers={showWeekNumbers}
-          compactView={compactView}
-          timeFormat={timeFormat}
-          weekStartDay={weekStartDay}
-          workingDays={workingDays}
-          timezone={timezone}
-        />
-      )}
-      {view === "week" &&
-        (isMobile ? (
-          <MobileWeekView
-            currentDate={currentDate}
-            events={events}
-            onEventSelect={onEventSelect}
-            onEventCreate={onEventCreate}
-            timeFormat={timeFormat}
-            weekStartDay={weekStartDay as 0 | 1 | 2 | 3 | 4 | 5 | 6}
-            workingDays={workingDays}
-            timezone={timezone}
-            showMonthPicker={true}
-          />
-        ) : (
-          <WeekView
-            currentDate={currentDate}
-            events={events}
-            onEventSelect={onEventSelect}
-            onEventCreate={onEventCreate}
+        <div className="absolute inset-0 flex flex-col overflow-y-auto">
+          <MonthView
+            {...shared}
+            showWeekNumbers={showWeekNumbers}
             compactView={compactView}
-            timeFormat={timeFormat}
             weekStartDay={weekStartDay}
             workingDays={workingDays}
-            timezone={timezone}
           />
-        ))}
-      {view === "3day" && isMobile && (
-        <MobileThreeDayView
-          currentDate={currentDate}
-          events={events}
-          onEventSelect={onEventSelect}
-          onEventCreate={onEventCreate}
-          timeFormat={timeFormat}
-          weekStartDay={weekStartDay as 0 | 1 | 2 | 3 | 4 | 5 | 6}
-          workingDays={workingDays}
-          timezone={timezone}
-        />
+        </div>
       )}
-      {view === "day" &&
-        (isMobile ? (
-          <MobileDayView
-            currentDate={currentDate}
-            events={events}
-            onEventSelect={onEventSelect}
-            onEventCreate={onEventCreate}
-            timeFormat={timeFormat}
-            timezone={timezone}
-            workingDays={workingDays}
-            showMonthPicker={true}
-            weekStartDay={weekStartDay as 0 | 1 | 2 | 3 | 4 | 5 | 6}
-          />
-        ) : (
-          <DayView
-            currentDate={currentDate}
-            events={events}
-            onEventSelect={onEventSelect}
-            onEventCreate={onEventCreate}
-            compactView={compactView}
-            timeFormat={timeFormat}
-            workingDays={workingDays}
-            timezone={timezone}
-          />
-        ))}
-      {view === "agenda" && (
-        <AgendaView
-          currentDate={currentDate}
-          events={events}
-          onEventSelect={onEventSelect}
-          onEventCreate={onEventCreate}
-          timeFormat={timeFormat}
-          timezone={timezone}
-        />
+      {(view === "week" || view === "3day") && (
+        <div className="absolute inset-0">
+          <MobileThreeDayView {...shared} span={view} weekStartDay={weekStartDay} />
+        </div>
       )}
+      {view === "day" && <DayView {...shared} compactView={compactView} />}
+      {view === "agenda" && <AgendaView {...shared} />}
     </div>
   );
 }

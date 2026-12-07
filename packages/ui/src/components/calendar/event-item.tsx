@@ -12,18 +12,17 @@ import {
 
 import {
   getBorderRadiusClasses,
-  getEventColorClasses,
   getEventColorStyles,
-  isHexColor,
   isPreviewEvent,
   resolveInlineColorValue,
 } from "./utils";
 import { CalendarEvent, type CalendarView } from "./types";
 import { cn } from "../../lib/utils";
 import { formatEventDescription } from "./event-description-formatter";
+import { useIsSelectedEvent } from "./selected-event-context";
 import {
   formatEventAccessibleLabel,
-  formatTimeWithOptionalMinutesTZ,
+  formatChipTime,
 } from "./event-time-label";
 
 interface EventWrapperProps {
@@ -69,34 +68,20 @@ function EventWrapper({
   const isEventInPast = isPast(displayEnd);
   const isPreview = isPreviewEvent(event);
   const isInvitationGhost = isAwaitingUserInvitationResponse(event);
+  const isSelected = useIsSelectedEvent(event.id);
 
   if (isPreview) {
-    // Hex colors derive a translucent fill; named colors use their class at reduced opacity so the ghost reads in both themes.
-    const colorIsHex = isHexColor(event.color || "");
-    const hexColor = colorIsHex ? event.color : null;
-
     return (
       <div
         className={cn(
-          "flex h-full w-full overflow-hidden text-left font-medium transition-[color,background-color,border-color,opacity] duration-200 ease-out select-none",
+          "event-chip flex h-full w-full overflow-hidden text-left font-medium select-none",
           "min-h-[20px] sm:min-h-[24px]",
           "px-[2px] sm:px-2",
-          "border-2 border-dashed rounded-md",
+          "rounded-[9px] border-2 border-dashed border-current/60",
           "animate-in fade-in-0 duration-300",
-          // Use the event color classes for named colors so the border inherits the right color
-          !colorIsHex && getEventColorClasses(event.color),
           className,
         )}
-        style={
-          hexColor
-            ? {
-                borderColor: hexColor,
-                backgroundColor: `${hexColor}33`,
-                color: hexColor,
-                opacity: 0.85,
-              }
-            : { opacity: 0.85 }
-        }
+        style={getEventColorStyles(event.color)}
         data-preview-event="true"
         data-event-id={event.id}
       >
@@ -109,34 +94,36 @@ function EventWrapper({
     <button
       type="button"
       className={cn(
-        "group/ev relative flex h-full w-full overflow-hidden text-left transition-[color,background-color,border-color,box-shadow,opacity,filter] duration-150 ease-out outline-none select-none",
+        "event-chip group/ev @container/chip relative flex h-full w-full overflow-hidden text-left transition-[color,background-color,border-color,box-shadow,opacity,filter] duration-150 ease-out outline-none select-none",
         "focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]",
         "cursor-pointer",
         "data-dragging:cursor-grabbing data-dragging:shadow-lg data-dragging:z-20",
         // Desaturating instead of fading keeps chip text at 4.5:1; any opacity drops dark chips below it.
-        "data-past-event:saturate-[.4]",
+        "data-past-event:not-data-selected:saturate-[.4]",
         "data-invitation-ghost:border data-invitation-ghost:border-dashed data-invitation-ghost:border-current/60 data-invitation-ghost:bg-transparent data-invitation-ghost:opacity-75",
-        "hover:brightness-[1.04] hover:shadow-sm hover:ring-1 hover:ring-black/10 dark:hover:ring-foreground/15 hover:z-10",
+        "hover:z-10 hover:brightness-[1.04] dark:hover:brightness-110",
         "touch-manipulation",
         compact
           ? "min-h-0 px-1"
-          : "min-h-[20px] sm:min-h-[24px] px-1.5 sm:px-2",
-        getEventColorClasses(event.color),
+          : "min-h-[20px] sm:min-h-[24px] px-1.5 sm:px-[9px]",
         getBorderRadiusClasses(isFirstDay, isLastDay, { connectAcrossCells }),
         className,
       )}
       style={getEventColorStyles(event.color)}
-      aria-label={label}
       data-dragging={isDragging || undefined}
       data-past-event={isEventInPast || undefined}
       data-invitation-ghost={isInvitationGhost || undefined}
+      data-selected={isSelected || undefined}
       onClick={onClick}
       onMouseDown={onMouseDown}
       onTouchStart={onTouchStart}
       data-event-id={event.id}
       {...dndListeners}
     >
-      {children}
+      <span className="sr-only">{label}</span>
+      <span aria-hidden className="contents">
+        {children}
+      </span>
     </button>
   );
 }
@@ -184,6 +171,7 @@ export function EventItem({
   timezone,
 }: EventItemProps) {
   const eventColor = event.color;
+  const isSelected = useIsSelectedEvent(event.id);
   const label = formatEventAccessibleLabel(event, timeFormat, timezone);
 
   const displayStart = useMemo(() => {
@@ -214,7 +202,7 @@ export function EventItem({
           isDragging={dragging}
           onClick={onClick}
           className={cn(
-            "mt-[var(--event-gap)] h-[var(--event-height)] items-center text-[11px] sm:text-xs",
+            "mt-[var(--event-gap)] h-[var(--event-height)] items-center text-[11px] font-medium sm:text-[12.5px]",
             className,
           )}
           currentTime={currentTime}
@@ -249,12 +237,12 @@ export function EventItem({
         showTime &&
         !event.allDay;
 
-      const startLabel = formatTimeWithOptionalMinutesTZ(
+      const startLabel = formatChipTime(
         displayStart,
         timeFormat,
         timezone,
       );
-      const endLabel = formatTimeWithOptionalMinutesTZ(
+      const endLabel = formatChipTime(
         displayEnd,
         timeFormat,
         timezone,
@@ -270,19 +258,17 @@ export function EventItem({
           onClick={onClick}
           compact={isCompact}
           className={cn(
-            isCompact ? "" : isSmall ? "py-px" : "py-1 sm:py-1.5",
+            isCompact ? "" : isSmall ? "py-px" : "py-1 sm:py-[7px]",
             isCompact || isSmall
               ? "items-center"
               : showStacked
-                ? "flex-col justify-start gap-0.5"
+                ? "flex-col justify-start"
                 : "items-center",
             isCompact
               ? "text-[11px] leading-none"
               : isSmall
                 ? "text-[11px] leading-tight"
-                : view === "week"
-                  ? "text-[11px] leading-tight sm:text-xs sm:leading-snug"
-                  : "text-[13px] leading-snug",
+                : "text-[11px] leading-tight sm:text-[13px] sm:leading-[1.35]",
             className,
           )}
           currentTime={currentTime}
@@ -292,10 +278,11 @@ export function EventItem({
         >
           {showStacked ? (
             <>
-              <div className="flex items-center gap-1 w-full min-w-0">
+              <div className="flex w-full min-w-0 items-center gap-1">
                 <span
                   className={cn(
-                    "font-semibold flex-1 min-w-0 truncate",
+                    "min-w-0 flex-1 font-semibold",
+                    height != null && height >= 84 ? "line-clamp-2" : "truncate",
                     isCancelledCalendarEvent(event) && "line-through",
                   )}
                   title={event.title}
@@ -304,10 +291,9 @@ export function EventItem({
                 </span>
               </div>
               <div className="flex items-center w-full min-w-0">
-                <span className="text-[11px] font-normal tabular-nums truncate">
+                <span className="event-chip-time truncate tabular-nums">
                   {startLabel}
-                  <span className="mx-1">–</span>
-                  {endLabel}
+                  <span className="hidden @min-[84px]/chip:inline"> – {endLabel}</span>
                 </span>
               </div>
             </>
@@ -324,7 +310,7 @@ export function EventItem({
                 {event.title}
               </span>
               {!isCompact && showTime && !event.allDay && (
-                <span className="shrink-0 text-[11px] font-normal tabular-nums whitespace-nowrap">
+                <span className="event-chip-time hidden shrink-0 text-[11px] whitespace-nowrap tabular-nums @min-[104px]/chip:inline">
                   {startLabel}
                 </span>
               )}
@@ -334,12 +320,12 @@ export function EventItem({
       );
     }
 
-    const agendaTimeStart = formatTimeWithOptionalMinutesTZ(
+    const agendaTimeStart = formatChipTime(
       new Date(event.start),
       timeFormat,
       timezone,
     );
-    const agendaTimeEnd = formatTimeWithOptionalMinutesTZ(
+    const agendaTimeEnd = formatChipTime(
       new Date(event.end),
       timeFormat,
       timezone,
@@ -351,34 +337,35 @@ export function EventItem({
       <button
         type="button"
         className={cn(
-          "group/ev relative isolate w-full rounded-lg text-left transition-colors duration-150 ease-out outline-none",
-          "hover:bg-muted/60 active:bg-muted/80",
+          "group/ev relative isolate w-full rounded-xl text-left transition-colors duration-150 ease-out outline-none",
+          "hover:bg-hover/60 data-selected:bg-hover",
           "focus-visible:ring-ring focus-visible:ring-[3px]",
           "data-invitation-ghost:border data-invitation-ghost:border-dashed data-invitation-ghost:border-current/60 data-invitation-ghost:bg-muted/20 data-invitation-ghost:opacity-75",
           className,
         )}
         style={{ "--ev-accent": accentColor } as React.CSSProperties}
-        aria-label={event.location ? `${label}, ${event.location}` : label}
         data-past-event={isPast(new Date(event.end)) || undefined}
         data-invitation-ghost={isInvitationGhost || undefined}
+        data-selected={isSelected || undefined}
         data-event-id={event.id}
         onClick={onClick}
         onMouseDown={onMouseDown}
         onTouchStart={onTouchStart}
         {...dndListeners}
       >
-        <div className="flex items-start gap-3 px-2 py-3">
-          <div className="flex w-[68px] shrink-0 flex-col items-end pt-0.5 tabular-nums">
+        <span className="sr-only">{event.location ? `${label}, ${event.location}` : label}</span>
+        <div aria-hidden className="flex items-start gap-3.5 px-3.5 py-3">
+          <div className="flex w-[68px] shrink-0 flex-col items-start pt-px tabular-nums">
             {event.allDay ? (
-              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[15px] leading-snug text-muted-foreground">
                 All day
               </span>
             ) : (
               <>
-                <span className="text-[15px] font-semibold leading-tight text-foreground">
+                <span className="text-[15px] leading-snug text-foreground">
                   {agendaTimeStart}
                 </span>
-                <span className="text-[11px] leading-tight text-muted-foreground mt-0.5">
+                <span className="text-[13px] leading-tight text-muted-foreground">
                   {agendaTimeEnd}
                 </span>
               </>
@@ -387,7 +374,7 @@ export function EventItem({
 
           <span
             aria-hidden
-            className="mt-1.5 size-2.5 shrink-0 rounded-full ring-2 ring-background"
+            className="mt-[5px] size-[11px] shrink-0 rounded-[4px]"
             style={{ backgroundColor: "var(--ev-accent)" }}
           />
 
@@ -395,15 +382,15 @@ export function EventItem({
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className={cn(
-                  "truncate text-[15px] font-semibold leading-snug text-foreground tracking-tight group-data-past-event/ev:line-through",
-                  isCancelledCalendarEvent(event) && "line-through opacity-70",
+                  "truncate text-[15px] font-[550] leading-snug text-foreground group-data-past-event/ev:text-muted-foreground",
+                  isCancelledCalendarEvent(event) && "line-through",
                 )}
               >
                 {event.title}
               </span>
             </div>
             {event.location && (
-              <div className="flex items-center gap-1 text-[12px] text-muted-foreground min-w-0">
+              <div className="flex items-center gap-1 text-[13px] text-muted-foreground min-w-0">
                 <MapPinIcon
                   size={12}
                   className="shrink-0 opacity-70"
@@ -412,7 +399,7 @@ export function EventItem({
               </div>
             )}
             {event.description && (
-              <div className="mt-0.5 text-[12px] leading-snug text-muted-foreground line-clamp-2">
+              <div className="mt-0.5 text-[13px] leading-snug text-muted-foreground line-clamp-2">
                 {formatEventDescription(event.description, { links: false })}
               </div>
             )}

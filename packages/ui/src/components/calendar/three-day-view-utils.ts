@@ -17,8 +17,6 @@ export function getThreeDayCalendarDays(
   );
 }
 
-export const THREE_DAY_GRID_COLS = "grid-cols-[3rem_repeat(3,minmax(0,1fr))]";
-
 export function getThreeDayTimelineScrollTop(
   days: Date[],
   timezone?: string | null,

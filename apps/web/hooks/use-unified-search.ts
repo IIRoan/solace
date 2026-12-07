@@ -48,6 +48,8 @@ type UseUnifiedSearchOptions = {
   query: string;
   enabled?: boolean;
   limit?: number;
+  /** Caps mail and events at limit each, so one source scoring higher cannot push the other out. */
+  limitEachSource?: boolean;
   mailMessages?: JmapEmailMessage[];
   includeMail?: boolean;
   includeCalendar?: boolean;
@@ -120,6 +122,7 @@ export function useUnifiedSearch({
   query,
   enabled = true,
   limit = 12,
+  limitEachSource = false,
   mailMessages = [],
   includeMail = true,
   includeCalendar = true,
@@ -195,10 +198,14 @@ export function useUnifiedSearch({
           titleHitToUnifiedResult(hit, mailDocumentToMessageStub),
         ) as UnifiedSearchResult<JmapEmailMessage>[]);
     // Live calendar hits go first so a tie keeps the full event over the index's stub.
-    const results = mergeUnifiedSearchResults(
+    const merged = mergeUnifiedSearchResults(
       [calendarResults, localHits, mailResults],
-      limit,
+      limitEachSource ? Number.POSITIVE_INFINITY : limit,
     );
+    const kept = { mail: 0, calendar: 0 };
+    const results = limitEachSource
+      ? merged.filter((result) => ++kept[result.source] <= perSourceLimit)
+      : merged;
 
     return {
       results,

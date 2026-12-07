@@ -2,15 +2,10 @@
 
 import { useState, useEffect, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
-import type { UnifiedSearchResult } from "@workspace/calendar-core";
-import { formatCalendarDayKey } from "@workspace/calendar-core";
 import { useSettings } from "@/hooks/use-settings";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
-import { useCalendarContext } from "@workspace/ui/components/calendar";
-import type { CalendarEvent } from "@workspace/ui/components/calendar";
 import type { UserSettings } from "@/lib/types/calendar";
-import { useCommandPaletteSearch } from "@/hooks/use-command-palette-search";
+import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import { NAVIGATION_ITEMS } from "./navigation-config";
 import type { PaletteView } from "./constants";
 import { getDialogTitle } from "./command-palette-nav";
@@ -31,47 +26,38 @@ import { useSession } from "@/lib/auth-client";
 import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useNumberedShortcuts, useIsMobile } from "@workspace/ui/hooks";
-import type { JmapEmailMessage } from "@/lib/mail/types";
-import { buildMailUrlFromIds } from "@/lib/mail/mail-url";
-import { runCalendarPaletteCommand } from "@/lib/calendar-palette-commands";
+
+const ROOT_ITEMS = NAVIGATION_ITEMS.filter((item) => item.parent === null);
 
 type UseCommandPaletteControllerOptions = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onEventEdit?: (event: CalendarEvent) => void;
   initialView: string;
-  initialSearchQuery: string;
+  /** The list stays beside the pages, so a click shows a page and a double click enters it. */
+  beside: boolean;
 };
 
 export function useCommandPaletteController({
   open,
   onOpenChange,
-  onEventEdit,
   initialView,
-  initialSearchQuery,
+  beside,
 }: UseCommandPaletteControllerOptions) {
   const calendarData = useSharedCalendarData();
   const { calendars } = calendarData;
   const { settings, loading, updateSettings, resetSettings } = useSettings();
-  const { setTheme } = useTheme();
   const queryClient = useQueryClient();
   const { data: session, isPending: sessionLoading } = useSession();
   const sessionUserId = session?.user?.id ?? null;
   const sessionEmail = session?.user?.email ?? null;
   const accountsQuery = useLinkedAuthAccounts();
-  const { setCurrentDate, setCurrentView: setCalendarView } =
-    useCalendarContext();
 
   const isMobile = useIsMobile();
 
   const [chrome, dispatchChrome] = useReducer(
     paletteChromeReducer,
     undefined,
-    () =>
-      createInitialChromeState(
-        initialView as PaletteView,
-        initialSearchQuery,
-      ),
+    () => createInitialChromeState(initialView as PaletteView),
   );
   const currentView = chrome.navHistory[chrome.navHistory.length - 1] ?? "main";
   const [busy, dispatchBusy] = useReducer(paletteBusyReducer, initialBusyState);
@@ -156,9 +142,7 @@ export function useCommandPaletteController({
   }, [initialView, open]);
 
   useNumberedShortcuts(
-    NAVIGATION_ITEMS.flatMap((item) =>
-      item.parent === null ? [() => goForward(item.id as PaletteView)] : [],
-    ),
+    ROOT_ITEMS.map((item) => () => goForward(item.targetView as PaletteView)),
     open && currentView === "main",
   );
 
@@ -238,106 +222,15 @@ export function useCommandPaletteController({
     }
   };
 
-  const executeCommand = (cmd: {
-    execute: {
-      action: string;
-      payload?: Record<string, unknown>;
-    };
-  }) => {
-    const { action, payload } = cmd.execute;
-    switch (action) {
-      case "setTheme":
-        if (payload?.theme) {
-          setTheme(payload.theme as "light" | "dark" | "system");
-          onOpenChange(false);
-        }
-        break;
-      case "goToday":
-      case "setView":
-        if (
-          runCalendarPaletteCommand(action, payload, {
-            setCurrentDate,
-            setCalendarView,
-          })
-        ) {
-          onOpenChange(false);
-        }
-        break;
-      case "newEvent":
-        goForward("events");
-        break;
-      case "newCalendar":
-        goForward("calendar-create");
-        break;
-      case "openCalendars":
-        goForward("calendars");
-        break;
-      case "newCategory":
-        goForward("category-create");
-        break;
-      case "openTrash":
-        goForward("trash");
-        break;
-      case "newPasskey":
-        dispatchChrome({ type: "setPasskeyAddMode", enabled: true });
-        goForward("passkeys", { preservePasskeyAddMode: true });
-        break;
-      case "openPasskeys":
-        dispatchChrome({ type: "setPasskeyAddMode", enabled: false });
-        goForward("passkeys");
-        break;
-    }
-  };
-
-  const handleSearchResultSelect = (
-    result: UnifiedSearchResult<JmapEmailMessage>,
-  ) => {
-    if (result.source === "mail") {
-      onOpenChange(false);
-      window.location.href = buildMailUrlFromIds(
-        result.mailboxIds?.[0],
-        result.messageId,
-        result.message.messageId,
-      );
-      return;
-    }
-
-    const eventStart = new Date(result.event.start);
-    setCurrentDate(eventStart);
-    setCalendarView("week");
-
-    const dateParam = formatCalendarDayKey(eventStart);
-    const params = new URLSearchParams(window.location.search);
-    params.set("date", dateParam);
-    params.set("view", "week");
-    const newUrl = `${window.location.pathname}?${params.toString()}`;
-    window.history.pushState(null, "", newUrl);
-
-    onOpenChange(false);
-    if (onEventEdit) {
-      onEventEdit(result.event);
-    }
-  };
-
-  const paletteSearch = useCommandPaletteSearch({
+  const paletteList = useCommandPaletteList({
+    items: ROOT_ITEMS,
+    searchItems: NAVIGATION_ITEMS,
     open,
-    currentView,
-    initialSearchQuery,
-    searchQuery: chrome.searchQuery,
-    setSearchQuery: (query: string) =>
-      dispatchChrome({ type: "setSearchQuery", query }),
-    showMainView,
-    onOpenChange,
-    executeCommand,
-    goForward,
-    timezone: settings?.timezone,
-    onSearchResultSelect: handleSearchResultSelect,
+    atList: currentView === "main",
+    openItem: (item) => goForward(item.targetView as PaletteView),
+    showList: showMainView,
+    beside,
   });
-
-  const hasBothResults =
-    paletteSearch.showEventSearch &&
-    paletteSearch.searchResults.some((r) => r.source === "mail") &&
-    paletteSearch.searchResults.some((r) => r.source === "calendar");
 
   return {
     calendars,
@@ -359,8 +252,7 @@ export function useCommandPaletteController({
     handleDeleteAccount,
     handleChangePassword,
     handleUpdateProfile,
-    paletteSearch,
-    hasBothResults,
+    paletteList,
     title: getDialogTitle(currentView),
     setSubscriptionEditCalendarId: (calendarId: string | undefined) =>
       dispatchChrome({

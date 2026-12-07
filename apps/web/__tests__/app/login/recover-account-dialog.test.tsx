@@ -11,7 +11,7 @@ import {
 import { authClient } from "@/lib/auth-client";
 import { e2eeModule } from "@/lib/e2ee-crypto";
 import { toast } from "@workspace/ui/lib/toast";
-import { RecoverAccountDialog } from "@/app/login/recover-account-dialog";
+import { RecoverAccountDialog } from "@/app/(app)/login/recover-account-dialog";
 
 jest.mock("lucide-react", () => ({ XIcon: () => null }));
 

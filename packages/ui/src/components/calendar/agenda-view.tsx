@@ -62,13 +62,13 @@ export function AgendaView({
   );
 
   return (
-    <div className="absolute inset-0 border-border/70 border-t overflow-y-auto bg-background">
+    <div className="absolute inset-0 overflow-y-auto bg-card pe-[var(--calendar-room,0px)]">
       {!hasEvents ? (
         <div className="flex min-h-[70svh] flex-col items-center justify-center py-16 text-center">
           <span className="text-muted-foreground/50 mb-2">
             <CalendarIcon size={32} />
           </span>
-          <h3 className="text-lg font-medium">No events scheduled</h3>
+          <h3 className="text-lg font-semibold">No events scheduled</h3>
           <p className="text-muted-foreground">
             Events in this {AgendaDaysToShow}-day range show up here, grouped
             by day.
@@ -94,7 +94,7 @@ export function AgendaView({
           )}
         </div>
       ) : (
-        <div className="px-3 sm:px-6 py-4 space-y-6">
+        <div className="mx-auto w-full max-w-[760px] space-y-5 px-3 pt-1 pb-8 sm:px-6">
           {days.map((day) => {
             const dayEvents = getAgendaEventsForDay(
               events,
@@ -109,35 +109,15 @@ export function AgendaView({
             return (
               <section key={day.toString()} className="flex flex-col gap-1.5">
                 <header
-                  className="sticky top-0 z-10 -mx-3 sm:-mx-6 flex items-baseline gap-3 bg-background px-3 sm:px-6 pt-1 pb-2"
+                  className="sticky top-0 z-10 flex items-baseline gap-2 bg-card px-3.5 pt-3 pb-2"
                   data-today={today || undefined}
                 >
-                  <div className="flex items-baseline gap-2">
-                    <span
-                      className={cn(
-                        "text-2xl font-light tabular-nums leading-none tracking-tight",
-                        today ? "text-accent" : "text-foreground",
-                      )}
-                    >
-                      {format(day, "d")}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[11px] font-semibold uppercase tracking-wider",
-                        today ? "text-accent" : "text-muted-foreground",
-                      )}
-                    >
-                      {format(day, "EEE")}
-                    </span>
-                  </div>
-                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground/70">
-                    {format(day, "MMMM")}
+                  <h3 className={cn("text-[15px] font-semibold", today && "text-accent")}>
+                    {today ? "Today" : format(day, "EEEE")}
+                  </h3>
+                  <span className="text-[15px] text-muted-foreground tabular-nums">
+                    {format(day, "d MMMM")}
                   </span>
-                  {today && (
-                    <span className="ml-auto rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
-                      Today
-                    </span>
-                  )}
                 </header>
                 <div className="flex flex-col">
                   {dayEvents.map((event) => (

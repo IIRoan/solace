@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
@@ -10,13 +11,16 @@ import {
   DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import type { MessageReaderController, MessageReaderViewModel } from "../use-message-reader-controller";
+import { READER_COLUMN_CLASS } from "./constants";
 import { MessageReaderToolbar } from "./message-reader-toolbar";
 import { MessageReaderTitle } from "./message-reader-title";
 import { MessageReaderHeader } from "./message-reader-header";
 import { MessageReaderThreadStack } from "./message-reader-thread-stack";
-import { MessageReaderCalendarCards } from "./message-reader-calendar-cards";
 import { MessageReaderBody } from "./message-reader-body";
+import { MessageReaderHeaderAttachments } from "./message-reader-header-attachments";
+import { MessageReaderDetails } from "./message-reader-details";
 import { MessageReaderReplyBar } from "./message-reader-reply-bar";
+import { ReaderProgressLine } from "./reader-loading";
 
 export function MessageReaderShell({
   controller,
@@ -25,7 +29,7 @@ export function MessageReaderShell({
   controller: MessageReaderController;
   view: MessageReaderViewModel;
 }) {
-  const { showRawHtmlDialog, dispatchChrome } = controller;
+  const { detailsBeside, isMobile, showRawHtmlDialog, dispatchChrome } = controller;
   const { displayHtml, orderedConversationMessages, message } = view;
   const conversationThreadKey =
     orderedConversationMessages[0]?.threadId ??
@@ -42,24 +46,35 @@ export function MessageReaderShell({
     }
   };
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-l2-solid)]">
+  const sheet = (
+    <div
+      className={cn(
+        "@container/reader relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-card",
+        !isMobile && "rounded-sheet",
+      )}
+    >
+      {controller.isBodyLoading || controller.isDecrypting ? <ReaderProgressLine /> : null}
       <MessageReaderToolbar controller={controller} view={view} />
-      <MessageReaderTitle controller={controller} view={view} />
       <MessageReaderThreadStack
         key={conversationThreadKey}
         controller={controller}
         view={view}
+        title={<MessageReaderTitle controller={controller} view={view} />}
       >
-        <article className="flex flex-1 flex-col gap-4 p-4">
+        <article className="flex flex-col gap-5 pb-3 max-md:gap-4">
           <MessageReaderHeader controller={controller} view={view} />
-          <MessageReaderCalendarCards controller={controller} view={view} />
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className={cn(READER_COLUMN_CLASS, "flex flex-col gap-3")}>
             <MessageReaderBody controller={controller} view={view} />
+            {detailsBeside ? null : (
+              <MessageReaderHeaderAttachments
+                controller={controller}
+                attachments={controller.displayAttachmentItems}
+              />
+            )}
           </div>
-          <MessageReaderReplyBar controller={controller} view={view} />
         </article>
       </MessageReaderThreadStack>
+      <MessageReaderReplyBar controller={controller} view={view} />
       <Dialog
         open={showRawHtmlDialog}
         onOpenChange={(open) =>
@@ -84,6 +99,13 @@ export function MessageReaderShell({
           </div>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 gap-3">
+      {sheet}
+      {detailsBeside ? <MessageReaderDetails controller={controller} view={view} /> : null}
     </div>
   );
 }

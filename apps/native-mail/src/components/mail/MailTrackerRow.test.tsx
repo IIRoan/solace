@@ -4,7 +4,13 @@ import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MailTrackerRow } from "./MailTrackerRow";
 
-type PressableProps = { onPress: () => void; accessibilityLabel: string; style: { minHeight?: number }; children: ReactNode };
+type PressableProps = {
+  onPress: () => void;
+  accessibilityLabel: string;
+  hitSlop: { top: number; bottom: number; left: number; right: number };
+  style: (state: { pressed: boolean }) => ({ height?: number; minWidth?: number } | false)[];
+  children: ReactNode;
+};
 
 let mockPressable: PressableProps | null = null;
 
@@ -61,11 +67,14 @@ describe("MailTrackerRow", () => {
     act(() => root.unmount());
   });
 
-  it("names the count and lists the blocked hosts in its drawer", () => {
+  it("shows the count beside a shield, names it for screen readers and lists the blocked hosts in its drawer", () => {
     act(() => root.render(<MailTrackerRow trackers={{ count: 3, hosts: ["a.example", "b.example"] }} />));
-    expect(container.textContent).toBe("Blocked 3 trackers");
+    expect(container.textContent).toBe("3");
     expect(mockPressable?.accessibilityLabel).toBe("Blocked 3 trackers. Show details");
-    expect(mockPressable?.style.minHeight).toBeGreaterThanOrEqual(44);
+    const [chip] = mockPressable?.style({ pressed: false }) ?? [];
+    const slop = mockPressable?.hitSlop;
+    expect(chip && slop ? (chip.height ?? 0) + slop.top + slop.bottom : 0).toBeGreaterThanOrEqual(44);
+    expect(chip && slop ? (chip.minWidth ?? 0) + slop.left + slop.right : 0).toBeGreaterThanOrEqual(44);
 
     act(() => mockPressable?.onPress());
     const hosts = [...container.querySelectorAll("li")].map((item) => item.textContent);

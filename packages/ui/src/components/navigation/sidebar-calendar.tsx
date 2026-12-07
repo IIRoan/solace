@@ -152,19 +152,14 @@ export function SidebarCalendar({
 
   return (
     <div ref={containerRef} className={cn("w-full", className)}>
-      <div className="flex w-full items-center justify-between mb-1">
+      <div className="mb-1 flex h-9 w-full items-center justify-between">
         <button
           type="button"
           onClick={goToToday}
           aria-label={`${format(calendarMonth, "MMMM yyyy")}, go to today`}
-          className="text-sm tracking-tight text-left hover:opacity-80 transition-opacity cursor-pointer"
+          className="cursor-pointer rounded-md text-left text-[15.5px] font-semibold text-foreground outline-none hover:text-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="font-semibold text-foreground">
-            {format(calendarMonth, "MMMM")}
-          </span>{" "}
-          <span className="text-muted-foreground">
-            {format(calendarMonth, "yyyy")}
-          </span>
+          {format(calendarMonth, "MMMM yyyy")}
         </button>
         <div className="flex items-center">
           <button
@@ -172,7 +167,7 @@ export function SidebarCalendar({
             onClick={goToPreviousMonth}
             onMouseEnter={() => schedulePrefetch(subMonths(calendarMonth, 1))}
             onMouseLeave={cancelPrefetch}
-            className="size-7 flex items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground transition-colors cursor-pointer"
+            className="tap-target flex size-[34px] cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Previous month"
           >
             <ChevronLeft size={16} strokeWidth={2} />
@@ -182,7 +177,7 @@ export function SidebarCalendar({
             onClick={goToNextMonth}
             onMouseEnter={() => schedulePrefetch(addMonths(calendarMonth, 1))}
             onMouseLeave={cancelPrefetch}
-            className="size-7 flex items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground transition-colors cursor-pointer"
+            className="tap-target flex size-[34px] cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Next month"
           >
             <ChevronRight size={16} strokeWidth={2} />
@@ -192,18 +187,18 @@ export function SidebarCalendar({
 
       <div className="relative overflow-hidden">
         <div key={monthKey} ref={monthStageRef}>
-          <div className="grid grid-cols-7 mb-0.5" aria-hidden>
+          <div className="mb-1 grid grid-cols-7 gap-1" aria-hidden>
             {weekdayLabels.map((label, index) => (
               <div
                 key={`${label}-${index}`}
-                className="h-7 flex items-center justify-center text-[11px] font-medium text-muted-foreground uppercase"
+                className="flex h-[30px] items-center justify-center text-[13px] text-muted-foreground"
               >
                 {label}
               </div>
             ))}
           </div>
 
-          <div className="grid grid-cols-7">
+          <div className="grid grid-cols-7 gap-1">
             {grid.days.map((day) => {
               const isSelected = isSameDay(day, selectedDay);
               const isCurrentMonth = isSameMonth(day, calendarMonth);
@@ -225,63 +220,32 @@ export function SidebarCalendar({
                   onMouseEnter={() => schedulePrefetch(day)}
                   onMouseLeave={cancelPrefetch}
                   className={cn(
-                    "relative flex items-center justify-center tabular-nums",
-                    isMobile
-                      ? "aspect-square rounded-[12px] text-[14px] flex-col gap-1 cursor-pointer"
-                      : "aspect-square rounded-lg text-[13px] font-medium cursor-pointer",
-                    !isCurrentMonth && "text-muted-foreground",
-                    isCurrentMonth &&
-                      !isSelected &&
-                      !isCurrentDay &&
-                      "text-foreground hover:bg-hover/60",
-                    isCurrentDay &&
-                      !isSelected &&
-                      "ring-2 ring-inset ring-foreground/20 text-foreground font-bold hover:bg-hover/60",
-                    isCurrentDay &&
-                      isSelected &&
-                      "ring-2 ring-inset ring-foreground/40",
+                    "relative flex cursor-pointer items-center justify-center rounded-[10px] text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isMobile ? "h-11" : "h-9",
+                    isCurrentDay
+                      ? "bg-accent font-[650] text-accent-foreground"
+                      : isSelected
+                        ? "bg-muted font-semibold text-foreground"
+                        : isCurrentMonth
+                          ? "text-foreground/90 hover:bg-hover/60"
+                          : "text-muted-foreground hover:bg-hover/60",
                   )}
                 >
-                  {isSelected && (
-                    <div
-                      className={cn(
-                        "absolute inset-0.5 rounded-md bg-accent shadow-sm",
-                        isMobile && "inset-0 rounded-[12px]",
-                      )}
-                    />
-                  )}
-                  <span className="relative z-10 text-inherit data-[selected=true]:text-accent-foreground">
-                    <span
-                      className={cn(isSelected && "text-accent-foreground")}
-                    >
-                      {format(day, "d")}
-                    </span>
-                  </span>
+                  {format(day, "d")}
                   {dayEvents.length > 0 && (
-                    <div
-                      className={cn(
-                        "flex items-center justify-center z-10",
-                        isMobile
-                          ? "gap-0.5 mt-[-2px]"
-                          : "absolute bottom-[3px] gap-[2px] w-full",
-                      )}
-                    >
+                    <span aria-hidden className="absolute bottom-1 flex gap-[3px]">
                       {dayEvents.slice(0, 3).map((event, i) => (
-                        <div
+                        <span
                           key={`${event.id || "event"}-${i}`}
-                          className={cn(
-                            "rounded-full",
-                            isMobile ? "w-1 h-1" : "w-1 h-1",
-                            isSelected && "bg-accent-foreground",
-                          )}
+                          className={cn("size-1 rounded-full", isCurrentDay && "bg-accent-foreground")}
                           style={{
-                            backgroundColor: isSelected
+                            backgroundColor: isCurrentDay
                               ? undefined
                               : resolveInlineColorValue(event.color),
                           }}
                         />
                       ))}
-                    </div>
+                    </span>
                   )}
                 </button>
               );

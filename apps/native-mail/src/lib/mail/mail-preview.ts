@@ -1,4 +1,4 @@
-import { containsArmoredPgpMessage, stripHtmlTags } from "@workspace/calendar-core";
+import { containsArmoredPgpMessage, splitPlaintextQuote, stripHtmlTags } from "@workspace/calendar-core";
 import {
   classifyMessageEncryption,
   extractMessageBodies,
@@ -10,28 +10,12 @@ export const ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER = "Encrypted message";
 export type DecryptedMailPreviewContent = {
   text?: string | null;
   html?: string | null;
+  /** `text` is undecoded MIME source, because the message has no text part. */
+  rawMimeFallback?: boolean;
 };
 
 function collapseWhitespace(value: string): string {
   return value.replace(/\s+/g, " ").trim();
-}
-
-
-function stripQuotedReply(raw: string): string {
-  const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const patterns = [
-    /\n\n---[ \t]*\n(?:[ \t]*\n)*(?=On .+?wrote:)/,
-    /\n\n(?=On .{5,120}wrote:\s*\n)/,
-    /\n[-]{3,}\s*(?:Original|Forwarded) Message\s*[-]{3,}\n/i,
-  ];
-  for (const pattern of patterns) {
-    const match = normalized.match(pattern);
-    if (match?.index && match.index > 0) {
-      const body = normalized.slice(0, match.index).trimEnd();
-      if (body) return body;
-    }
-  }
-  return normalized;
 }
 
 function finalizePreview(raw: string): string {
@@ -41,7 +25,7 @@ function finalizePreview(raw: string): string {
   if (containsArmoredPgpMessage(raw)) {
     return "";
   }
-  return collapseWhitespace(stripQuotedReply(raw));
+  return collapseWhitespace(splitPlaintextQuote(raw).body);
 }
 
 /** True when conversation/list preview needs local decryption. */
@@ -68,7 +52,7 @@ export function buildMailPreviewSnippet(
   message: JmapEmailMessage,
   decrypted?: DecryptedMailPreviewContent | null,
 ): string {
-  if (decrypted?.text?.trim()) {
+  if (decrypted?.text?.trim() && !decrypted.rawMimeFallback) {
     return finalizePreview(decrypted.text);
   }
   if (decrypted?.html?.trim()) {

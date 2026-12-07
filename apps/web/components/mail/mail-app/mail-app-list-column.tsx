@@ -4,13 +4,15 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { cn } from "@workspace/ui/lib/utils";
 import { MOTION_EASING, moveFrom, slideFadeIn } from "@workspace/ui/lib/motion";
 import { toast } from "@workspace/ui/lib/toast";
+import { WorkspaceHeader } from "@workspace/ui/components/layout";
+import { SquarePen } from "lucide-react";
 import { getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
-import {
-  MAIL_LIST_NARROW_WIDTH_CLASS,
-} from "./mail-reader-transition";
+import { MAIL_LIST_WIDTH_CLASS } from "./mail-reader-transition";
 import { MessageList } from "../message-list";
 import { MailMailboxHeader } from "../mail-mailbox-header";
+import { MailboxMenu } from "../mailbox-menu";
+import { NextEventCard } from "@/components/workspace/next-event-card";
 import { applyMailListViewFilter } from "../mail-app-list-chrome-state";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
 
@@ -48,14 +50,25 @@ function MailSearchState({ loading, query, mailbox }: { loading: boolean; query:
 
 function MailAppListHeader({
   controller,
+  activeMailbox,
   title,
   unreadCount,
 }: {
   controller: MailAppContentController;
+  activeMailbox: NonNullable<MailAppContentController["activeMailbox"]>;
   title: string;
   unreadCount: number;
 }) {
   const {
+    activeLabelId,
+    handleOpenLabelsPalette,
+    handleOpenMailboxesPalette,
+    handleOpenScheduledPalette,
+    handleReorderMailboxes,
+    handleSelectLabel,
+    handleSelectMailbox,
+    labels,
+    scheduledSendCount,
     canEmptyFolder,
     emptyFolderLabel,
     canMarkFolderRead,
@@ -81,6 +94,27 @@ function MailAppListHeader({
     <MailMailboxHeader
       title={title}
       unreadCount={unreadCount}
+      renderMailboxMenu={(trigger) => (
+        <MailboxMenu
+          trigger={trigger}
+          mailboxes={activeMailbox.mailboxes}
+          selectedMailboxId={activeMailbox.selectedMailboxId}
+          onSelectMailbox={(id) => handleSelectMailbox(id)}
+          onOpenMailboxes={handleOpenMailboxesPalette}
+          onReorderMailboxes={(reordered) =>
+            void handleReorderMailboxes(reordered).catch((error) =>
+              log.error("Failed to reorder mailboxes", error),
+            )
+          }
+          isBusy={isBusy}
+          labels={labels}
+          activeLabelId={activeLabelId}
+          onSelectLabel={handleSelectLabel}
+          onOpenLabels={handleOpenLabelsPalette}
+          scheduledCount={scheduledSendCount}
+          onOpenScheduled={handleOpenScheduledPalette}
+        />
+      )}
       filter={{
         value: listViewFilter,
         onChange: (value) => patchListChrome({ listViewFilter: value }),
@@ -139,9 +173,13 @@ export function MailAppListColumn({
   controller: MailAppContentController;
 }) {
   const {
+    user,
     isMobile,
     showMobileDetailPane,
     selectedMailboxName,
+    handleOpenCompose,
+    handleSignOut,
+    setIsPaletteOpen,
     mailListSearch,
     listViewFilter,
     activeLabelId,
@@ -235,27 +273,35 @@ export function MailAppListColumn({
 
   return (
     <div
-      className={
-        isMobile
-          ? showMobileDetailPane
-            ? "hidden"
-            : "flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-          : cn(
-              "flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-e border-[var(--border-secondary)]",
-              MAIL_LIST_NARROW_WIDTH_CLASS,
-            )
-      }
+      className={cn(
+        "flex min-h-0 flex-col",
+        isMobile ? "safe-area-inset-top relative w-full" : ["shrink-0", MAIL_LIST_WIDTH_CLASS],
+      )}
+      inert={isMobile && showMobileDetailPane}
     >
+      <WorkspaceHeader
+        activeApp="mail"
+        user={user ?? { name: "User", email: "" }}
+        onLogout={() =>
+          void handleSignOut().catch((error) => log.error("Failed to sign out", error))
+        }
+        onOpenSettings={() => setIsPaletteOpen(true)}
+        primaryAction={{
+          label: "Compose",
+          icon: <SquarePen aria-hidden className="size-[18px]" />,
+          onClick: () => handleOpenCompose(),
+        }}
+        className="pr-1 pl-3.5 md:h-[74px] md:pt-1 max-md:h-[60px] max-md:px-4"
+      />
       <div className="flex min-h-0 flex-1 flex-col">
-        {!isMobile && (
-          <div ref={headerRef}>
-            <MailAppListHeader
-              controller={controller}
-              title={listTitle}
-              unreadCount={unreadCount}
-            />
-          </div>
-        )}
+        <div ref={headerRef} className="max-md:px-1.5">
+          <MailAppListHeader
+            controller={controller}
+            activeMailbox={activeMailbox}
+            title={listTitle}
+            unreadCount={unreadCount}
+          />
+        </div>
         <p role="status" className="sr-only">
           {listStatus}
         </p>
@@ -360,6 +406,7 @@ export function MailAppListColumn({
           )}
         </div>
       </div>
+      <NextEventCard className="mt-2 max-md:mx-3.5 max-md:mb-[max(12px,env(safe-area-inset-bottom))] max-md:bg-muted" />
     </div>
   );
 }

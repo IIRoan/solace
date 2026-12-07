@@ -93,7 +93,7 @@ export function CalendarDefaultsSettings({
           >
             <SelectTrigger
               aria-label="Default calendar"
-              className={`w-[140px] ${PALETTE_COMPACT_SELECT_CLASS}`}
+              className={`w-auto min-w-[140px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
               <SelectValue />
             </SelectTrigger>
@@ -116,7 +116,7 @@ export function CalendarDefaultsSettings({
           >
             <SelectTrigger
               aria-label="Default view"
-              className={`w-[120px] ${PALETTE_COMPACT_SELECT_CLASS}`}
+              className={`w-auto min-w-[120px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
               <SelectValue />
             </SelectTrigger>
@@ -139,7 +139,7 @@ export function CalendarDefaultsSettings({
           >
             <SelectTrigger
               aria-label="Default event duration"
-              className={`w-[120px] ${PALETTE_COMPACT_SELECT_CLASS}`}
+              className={`w-auto min-w-[120px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
               <SelectValue />
             </SelectTrigger>
@@ -164,7 +164,7 @@ export function CalendarDefaultsSettings({
           >
             <SelectTrigger
               aria-label="Default reminder"
-              className={`w-[140px] ${PALETTE_COMPACT_SELECT_CLASS}`}
+              className={`w-auto min-w-[140px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
               <SelectValue />
             </SelectTrigger>
@@ -187,7 +187,7 @@ export function CalendarDefaultsSettings({
           >
             <SelectTrigger
               aria-label="First day of week"
-              className={`w-[120px] ${PALETTE_COMPACT_SELECT_CLASS}`}
+              className={`w-auto min-w-[120px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
               <SelectValue />
             </SelectTrigger>

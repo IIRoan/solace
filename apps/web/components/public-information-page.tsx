@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { Logo, ThemeToggle } from "@workspace/ui/components/layout";
-import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-info";
+import Logo from "@workspace/ui/components/layout/logo";
+import { ThemeToggle } from "@workspace/ui/components/layout/theme-toggle";
+import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-routes";
 import { PublicPageWallpaper } from "@/components/public-page-wallpaper";
 
 export function PublicInformationPage({

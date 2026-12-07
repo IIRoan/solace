@@ -24,6 +24,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./auth-key-fetch": "./src/auth-key-fetch.ts",
     "./jmap-mail-client": "./src/jmap-mail-client.ts",
     "./account-query-options": "./src/account-query-options.ts",
     "./event-trash-query-options": "./src/event-trash-query-options.ts",

@@ -50,7 +50,7 @@ export function ThreeDayOverlapDrawer({
             </div>
           }
         >
-          <div className="overflow-y-auto p-2 pb-6">
+          <div className="flex flex-col gap-1 overflow-y-auto p-2 pb-6">
             {events.map((event) => {
               const eventStart = new Date(event.start);
               const eventEnd = new Date(event.end);

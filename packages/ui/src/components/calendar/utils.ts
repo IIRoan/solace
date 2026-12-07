@@ -22,7 +22,6 @@ import type { CalendarEvent } from "./types";
 export {
   getColorSwatchBorderValue,
   getColorSwatchValue,
-  getEventColorClasses,
   getEventColorStyles,
   isHexColor,
   resolveEventColorValue,
@@ -43,19 +42,19 @@ export function getBorderRadiusClasses(
   const connectAcrossCells = options?.connectAcrossCells !== false;
 
   if (isFirstDay && isLastDay) {
-    return "rounded";
+    return "rounded-[9px]";
   }
 
   if (isFirstDay) {
     return connectAcrossCells
-      ? "rounded-l rounded-r-none not-in-data-[slot=popover-content]:w-[calc(100%+5px)]"
-      : "rounded-l rounded-r-none";
+      ? "rounded-l-[9px] rounded-r-none not-in-data-[slot=popover-content]:w-[calc(100%+5px)]"
+      : "rounded-l-[9px] rounded-r-none";
   }
 
   if (isLastDay) {
     return connectAcrossCells
-      ? "rounded-r rounded-l-none not-in-data-[slot=popover-content]:w-[calc(100%+4px)] not-in-data-[slot=popover-content]:-translate-x-[4px]"
-      : "rounded-r rounded-l-none";
+      ? "rounded-r-[9px] rounded-l-none not-in-data-[slot=popover-content]:w-[calc(100%+4px)] not-in-data-[slot=popover-content]:-translate-x-[4px]"
+      : "rounded-r-[9px] rounded-l-none";
   }
 
   return connectAcrossCells

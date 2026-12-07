@@ -16,7 +16,6 @@ import { EventResizeHandles } from "./event-resize-handle";
 import { TimeGridSelection } from "./time-grid-selection";
 import { useTimeGridPointerRange } from "./use-time-grid-pointer-range";
 import type { PositionedTimelineEvent } from "./timeline-layout";
-import { THREE_DAY_GRID_COLS } from "./three-day-view-utils";
 import type { CalendarEvent } from "./types";
 import { WEEK_HOUR_VALUES, formatWeekHourLabel } from "./week-view-hours";
 
@@ -62,15 +61,15 @@ export function ThreeDayViewTimeGrid({
       ref={scrollRef}
       // Focusable so keyboard users can scroll empty days (WCAG 2.1.1).
       role="region"
-      aria-label="3-day schedule"
+      aria-label={`${days.length}-day schedule`}
       tabIndex={0}
-      className={cn(
-        "grid min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        THREE_DAY_GRID_COLS,
-      )}
-      style={{ scrollBehavior: "smooth", scrollbarGutter: "stable" }}
+      className="grid min-h-0 flex-1 overflow-y-auto pe-[var(--calendar-room,0px)] outline-none [scrollbar-gutter:stable] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      style={{
+        gridTemplateColumns: `var(--calendar-hours-width) repeat(${days.length}, minmax(0, 1fr))`,
+        scrollBehavior: "smooth",
+      }}
     >
-      <div className="border-r border-border/50 bg-background">
+      <div>
         {WEEK_HOUR_VALUES.map((hourValue) => (
           <div
             key={hourValue}
@@ -78,8 +77,8 @@ export function ThreeDayViewTimeGrid({
           >
             <span
               className={cn(
-                "absolute left-0 flex h-6 w-full items-center justify-end bg-background pe-1 text-[11px] tabular-nums text-muted-foreground",
-                hourValue === 0 ? "top-0" : "-top-3",
+                "absolute -top-3 left-0 flex h-6 w-full items-center justify-end pe-2 text-[11px] text-muted-foreground tabular-nums sm:pe-3 sm:text-[13px]",
+                hourValue === 0 && "hidden",
               )}
             >
               {formatWeekHourLabel(hourValue, timeFormat)}
@@ -92,10 +91,7 @@ export function ThreeDayViewTimeGrid({
         <div
           key={formatCalendarDayKey(day)}
           {...pointer.columnProps(day)}
-          className={cn(
-            "relative min-w-0 select-none border-r border-border/50 last:border-r-0",
-            isTodayInTimezone(day, timezone) && "bg-accent/5",
-          )}
+          className="relative min-w-0 border-l border-border/80 select-none"
         >
           {(processedDayEvents[dayIndex] ?? []).map((positionedEvent) => (
             // repo-rules-allow wcag-keyboard-access: positioning wrapper that only stops click propagation; the inner DraggableEvent button is the keyboard target
@@ -114,7 +110,10 @@ export function ThreeDayViewTimeGrid({
               }}
               onClick={(mouseEvent) => mouseEvent.stopPropagation()}
             >
-              <div className="h-full w-full overflow-hidden px-0.5">
+              <div className={cn(
+                  "h-full w-full overflow-hidden pb-[3px] sm:pr-[5px] sm:pl-1",
+                  days.length > 3 ? "px-px" : "px-[3px]",
+                )}>
                 {positionedEvent.event && (
                   <DraggableEvent
                     event={positionedEvent.event}
@@ -154,7 +153,7 @@ export function ThreeDayViewTimeGrid({
           {WEEK_HOUR_VALUES.map((hourValue) => (
             <div
               key={hourValue}
-              className="relative min-h-[var(--week-cells-height)] border-b border-border/50 last:border-b-0"
+              className="relative min-h-[var(--week-cells-height)] border-b border-border/60 last:border-b-0"
             >
               {[0, 1, 2, 3].map((quarter) => (
                 <DroppableCell

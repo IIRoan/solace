@@ -60,14 +60,14 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.9821 0 0);
-  --foreground: oklch(0.2435 0 0);
+  --background: oklch(0.957 0.006 80);
+  --foreground: oklch(0.22 0.008 70);
 
-  --card: oklch(0.9911 0 0);
-  --card-foreground: oklch(0.2435 0 0);
+  --card: oklch(0.993 0.002 80);
+  --card-foreground: oklch(0.22 0.008 70);
 
-  --popover: oklch(0.9911 0 0);
-  --popover-foreground: oklch(0.2435 0 0);
+  --popover: oklch(0.995 0.002 80);
+  --popover-foreground: oklch(0.22 0.008 70);
 
   --accent: oklch(0.4341 0.0392 41.9938);
   --accent-foreground: oklch(1 0 0);
@@ -75,27 +75,22 @@
   --secondary: oklch(0.92 0.0651 74.3695);
   --secondary-foreground: oklch(0.3499 0.0685 40.8288);
 
-  --muted: oklch(0.9521 0 0);
-  --muted-foreground: oklch(0.45 0 0);
+  --muted: oklch(0.925 0.008 80);
+  --muted-foreground: oklch(0.46 0.01 70);
 
-  --hover: oklch(0.931 0 0);
-  --hover-foreground: oklch(0.2435 0 0);
+  --hover: oklch(0.918 0.008 80);
+  --hover-foreground: oklch(0.22 0.008 70);
 
   --destructive: oklch(0.53 0.1936 33.339);
   --destructive-foreground: oklch(1 0 0);
 
-  --border: oklch(0.86 0 0);
-  --input: oklch(0.8822 0 0);
-  --input-border: oklch(0.63 0 0);
+  --border: oklch(0.3 0.02 70 / 0.12);
+  --scrim: oklch(0.2 0.01 70 / 0.45);
+  --input: oklch(0.925 0.008 80);
+  --input-border: oklch(0.62 0.01 75);
 
   --ring: oklch(0.4341 0.0392 41.9938);
 
-  --sidebar: oklch(0.9881 0 0);
-  --sidebar-foreground: oklch(0.2645 0 0);
-  --sidebar-hover: oklch(0.9761 0 0);
-  --sidebar-hover-foreground: oklch(0.325 0 0);
-  --sidebar-border: oklch(0.9401 0 0);
-  --sidebar-ring: oklch(0.7731 0 0);
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
@@ -135,79 +130,61 @@
 
   --calendar-accent: var(--accent);
   --calendar-accent-bg: oklch(0.85 0.02 42);
-  --calendar-workday: oklch(0.975 0.005 42);
-  --calendar-weekend: oklch(0.96 0.005 42);
+  --calendar-workday: oklch(0.993 0.002 80);
+  --calendar-weekend: oklch(0.979 0.004 80);
 
-  --event-sky: oklch(0.86 0.09 250);
-  --event-sky-foreground: oklch(0.28 0.12 250);
-  --event-violet: oklch(0.86 0.09 285);
-  --event-violet-foreground: oklch(0.28 0.12 285);
-  --event-orange: oklch(0.86 0.09 65);
-  --event-orange-foreground: oklch(0.28 0.12 65);
-  --event-rose: oklch(0.86 0.09 15);
-  --event-rose-foreground: oklch(0.28 0.12 15);
-  --event-emerald: oklch(0.86 0.09 150);
-  --event-emerald-foreground: oklch(0.28 0.12 150);
-  --event-red: oklch(0.86 0.09 30);
-  --event-red-foreground: oklch(0.28 0.12 30);
-  --event-cyan: oklch(0.86 0.09 205);
-  --event-cyan-foreground: oklch(0.28 0.12 205);
-  --event-lime: oklch(0.86 0.09 135);
-  --event-lime-foreground: oklch(0.28 0.12 135);
-  --event-amber: oklch(0.86 0.09 85);
-  --event-amber-foreground: oklch(0.28 0.12 85);
-  --event-indigo: oklch(0.86 0.09 270);
-  --event-indigo-foreground: oklch(0.28 0.12 270);
-  --event-pink: oklch(0.86 0.09 345);
-  --event-pink-foreground: oklch(0.28 0.12 345);
-  --event-teal: oklch(0.86 0.09 175);
-  --event-teal-foreground: oklch(0.28 0.12 175);
+  --event-sky: oklch(0.62 0.13 250);
+  --event-violet: oklch(0.62 0.13 285);
+  --event-orange: oklch(0.62 0.13 65);
+  --event-rose: oklch(0.62 0.13 15);
+  --event-emerald: oklch(0.62 0.13 150);
+  --event-red: oklch(0.62 0.13 30);
+  --event-cyan: oklch(0.62 0.13 205);
+  --event-lime: oklch(0.62 0.13 135);
+  --event-amber: oklch(0.62 0.13 85);
+  --event-indigo: oklch(0.62 0.13 270);
+  --event-pink: oklch(0.62 0.13 345);
+  --event-teal: oklch(0.62 0.13 175);
   --event-default: var(--event-sky);
-  --event-default-foreground: var(--event-sky-foreground);
 
   --success: oklch(0.49 0.12 150);
-  --warning: oklch(0.52 0.14 85);
+  --warning: oklch(0.49 0.13 85);
 
-  --info: oklch(0.53 0.16 250);
+  --info: oklch(0.49 0.16 250);
 }
 
 .dark {
-  --background: oklch(0.1776 0 0);
-  --foreground: oklch(0.9491 0 0);
+  --background: oklch(0.158 0.004 70);
+  --foreground: oklch(0.955 0.006 80);
 
-  --card: oklch(0.2134 0 0);
-  --card-foreground: oklch(0.9491 0 0);
+  --card: oklch(0.208 0.005 70);
+  --card-foreground: oklch(0.955 0.006 80);
 
-  --popover: oklch(0.2134 0 0);
-  --popover-foreground: oklch(0.9491 0 0);
+  --popover: oklch(0.238 0.006 70);
+  --popover-foreground: oklch(0.955 0.006 80);
 
   --accent: oklch(0.9247 0.0524 66.1732);
-  --accent-foreground: oklch(0.2029 0.024 200.1962);
+  --accent-foreground: oklch(0.2029 0.024 60);
 
   --secondary: oklch(0.3163 0.019 63.6992);
   --secondary-foreground: oklch(0.9247 0.0524 66.1732);
 
-  --muted: oklch(0.252 0 0);
-  --muted-foreground: oklch(0.7 0 0);
+  --muted: oklch(0.262 0.006 70);
+  --muted-foreground: oklch(0.68 0.009 75);
 
-  --hover: oklch(0.285 0 0);
-  --hover-foreground: oklch(0.9491 0 0);
+  --hover: oklch(0.262 0.006 70);
+  --hover-foreground: oklch(0.955 0.006 80);
 
   --destructive: oklch(0.677 0.1936 33.339);
   --destructive-foreground: oklch(0.2 0.03 33.339);
 
-  --border: oklch(0.3 0.0115 91.7467);
-  --input: oklch(0.32 0 0);
-  --input-border: oklch(0.53 0 0);
+  --border: oklch(0.95 0.02 80 / 0.1);
+  --scrim: oklch(0.06 0.004 70 / 0.78);
+  --input: oklch(0.262 0.006 70);
+  --input-border: oklch(0.54 0.008 75);
 
   --ring: oklch(0.9247 0.0524 66.1732);
 
-  --sidebar: oklch(0.2103 0.0059 285.8852);
-  --sidebar-foreground: oklch(0.9674 0.0013 286.3752);
-  --sidebar-hover: oklch(0.2739 0.0055 286.0326);
-  --sidebar-hover-foreground: oklch(0.9674 0.0013 286.3752);
-  --sidebar-border: oklch(0.2739 0.0055 286.0326);
-  --sidebar-ring: oklch(0.8711 0.0055 286.286);
 
   --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
   --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
@@ -227,35 +204,22 @@
 
   --calendar-accent: var(--accent);
   --calendar-accent-bg: oklch(0.25 0.02 66);
-  --calendar-workday: oklch(0.185 0.005 0);
-  --calendar-weekend: oklch(0.16 0.008 0);
+  --calendar-workday: oklch(0.208 0.005 70);
+  --calendar-weekend: oklch(0.195 0.005 70);
 
-  --event-sky: oklch(0.45 0.18 250);
-  --event-sky-foreground: oklch(0.92 0.04 250);
-  --event-violet: oklch(0.45 0.18 285);
-  --event-violet-foreground: oklch(0.92 0.04 285);
-  --event-orange: oklch(0.45 0.18 65);
-  --event-orange-foreground: oklch(0.92 0.04 65);
-  --event-rose: oklch(0.45 0.18 15);
-  --event-rose-foreground: oklch(0.92 0.04 15);
-  --event-emerald: oklch(0.45 0.18 150);
-  --event-emerald-foreground: oklch(0.92 0.04 150);
-  --event-red: oklch(0.45 0.18 30);
-  --event-red-foreground: oklch(0.92 0.04 30);
-  --event-cyan: oklch(0.45 0.18 205);
-  --event-cyan-foreground: oklch(0.92 0.04 205);
-  --event-lime: oklch(0.45 0.18 135);
-  --event-lime-foreground: oklch(0.92 0.04 135);
-  --event-amber: oklch(0.45 0.18 85);
-  --event-amber-foreground: oklch(0.92 0.04 85);
-  --event-indigo: oklch(0.45 0.18 270);
-  --event-indigo-foreground: oklch(0.92 0.04 270);
-  --event-pink: oklch(0.45 0.18 345);
-  --event-pink-foreground: oklch(0.92 0.04 345);
-  --event-teal: oklch(0.45 0.18 175);
-  --event-teal-foreground: oklch(0.92 0.04 175);
+  --event-sky: oklch(0.74 0.125 250);
+  --event-violet: oklch(0.74 0.125 285);
+  --event-orange: oklch(0.74 0.125 65);
+  --event-rose: oklch(0.74 0.125 15);
+  --event-emerald: oklch(0.74 0.125 150);
+  --event-red: oklch(0.74 0.125 30);
+  --event-cyan: oklch(0.74 0.125 205);
+  --event-lime: oklch(0.74 0.125 135);
+  --event-amber: oklch(0.74 0.125 85);
+  --event-indigo: oklch(0.74 0.125 270);
+  --event-pink: oklch(0.74 0.125 345);
+  --event-teal: oklch(0.74 0.125 175);
   --event-default: var(--event-sky);
-  --event-default-foreground: var(--event-sky-foreground);
 
   --success: oklch(0.68 0.15 150);
   --warning: oklch(0.72 0.16 85);
@@ -281,6 +245,7 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  --color-scrim: var(--scrim);
   --color-input: var(--input);
   --color-input-border: var(--input-border);
   --color-input-foreground: var(--input-foreground);
@@ -290,12 +255,6 @@
   --color-warning: var(--warning);
   --color-info: var(--info);
 
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-hover: var(--sidebar-hover);
-  --color-sidebar-hover-foreground: var(--sidebar-hover-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -309,6 +268,8 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-sheet: 22px;
+  --radius-card: 18px;
 
   --shadow-2xs: var(--shadow-2xs);
   --shadow-xs: var(--shadow-xs);
@@ -324,32 +285,6 @@
   --color-calendar-workday: var(--calendar-workday);
   --color-calendar-weekend: var(--calendar-weekend);
 
-  --color-event-sky: var(--event-sky);
-  --color-event-sky-foreground: var(--event-sky-foreground);
-  --color-event-violet: var(--event-violet);
-  --color-event-violet-foreground: var(--event-violet-foreground);
-  --color-event-orange: var(--event-orange);
-  --color-event-orange-foreground: var(--event-orange-foreground);
-  --color-event-rose: var(--event-rose);
-  --color-event-rose-foreground: var(--event-rose-foreground);
-  --color-event-emerald: var(--event-emerald);
-  --color-event-emerald-foreground: var(--event-emerald-foreground);
-  --color-event-red: var(--event-red);
-  --color-event-red-foreground: var(--event-red-foreground);
-  --color-event-cyan: var(--event-cyan);
-  --color-event-cyan-foreground: var(--event-cyan-foreground);
-  --color-event-lime: var(--event-lime);
-  --color-event-lime-foreground: var(--event-lime-foreground);
-  --color-event-amber: var(--event-amber);
-  --color-event-amber-foreground: var(--event-amber-foreground);
-  --color-event-indigo: var(--event-indigo);
-  --color-event-indigo-foreground: var(--event-indigo-foreground);
-  --color-event-pink: var(--event-pink);
-  --color-event-pink-foreground: var(--event-pink-foreground);
-  --color-event-teal: var(--event-teal);
-  --color-event-teal-foreground: var(--event-teal-foreground);
-  --color-event-default: var(--event-default);
-  --color-event-default-foreground: var(--event-default-foreground);
 
   /* Event color utility mapping used in UI controls (e.g., selects) */
   --color-blue-400: var(--event-sky);
@@ -360,22 +295,31 @@
 }
 
 /* Mixed in oklab, since oklch drags the hue toward the grey's hue 0; the text stays above 4.5:1 for any picked colour. */
-.event-hex-adaptive {
-  background-color: color-mix(
-    in oklab,
-    var(--event-hex-color) 25%,
-    oklch(0.96 0.005 0)
-  );
-  color: color-mix(in oklab, var(--event-hex-color) 40%, oklch(0.15 0 0));
+.event-chip {
+  background-color: color-mix(in oklab, var(--event-color) 24%, var(--card));
+  color: color-mix(in oklab, var(--event-color) 40%, oklch(0.15 0 0));
 }
 
-.dark .event-hex-adaptive {
-  background-color: color-mix(
-    in oklab,
-    var(--event-hex-color) 40%,
-    oklch(0.18 0 0)
-  );
-  color: color-mix(in oklab, var(--event-hex-color) 30%, oklch(0.95 0 0));
+.event-chip-time {
+  color: color-mix(in oklab, var(--event-color) 48%, oklch(0.15 0 0));
+}
+
+.dark .event-chip {
+  background-color: color-mix(in oklab, var(--event-color) 36%, var(--card));
+  color: color-mix(in oklab, var(--event-color) 20%, oklch(1 0 0));
+}
+
+.dark .event-chip-time {
+  color: color-mix(in oklab, var(--event-color) 40%, oklch(1 0 0));
+}
+
+.event-chip[data-selected] {
+  background-color: oklch(from var(--event-color) clamp(0.72, l, 0.92) c h);
+  color: oklch(0.2 0.02 250);
+}
+
+.event-chip[data-selected] .event-chip-time {
+  color: inherit;
 }
 
 @layer base {
@@ -469,12 +413,9 @@
   textarea,
   select {
     @apply bg-input text-input-foreground border border-input-border;
-    box-shadow: inset 0 1px 0
-      color-mix(in oklch, var(--background) 70%, transparent);
     transition:
       background-color 0.15s ease,
-      border-color 0.15s ease,
-      box-shadow 0.15s ease;
+      border-color 0.15s ease;
   }
 
   input::placeholder,

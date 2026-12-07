@@ -9,10 +9,7 @@ import {
   isSpamMailboxRole,
   isTrashMailboxRole,
 } from "@/lib/mail/mail-mailbox-roles";
-import {
-  MessageListBulkBar,
-  type MessageListBarTarget,
-} from "./message-list/message-list-bulk-bar";
+import { MessageListBulkBar } from "./message-list/message-list-bulk-bar";
 import { MessageListVirtualized } from "./message-list/message-list-virtualized";
 import {
   initialMessageListState,
@@ -27,7 +24,6 @@ import type {
 import {
   buildMessageListItems,
   buildMessageListThreadRows,
-  type MessageListThreadRow,
 } from "./message-list/message-list-utils";
 
 const MOVE_EXCLUDED_ROLES = new Set(["sent", "drafts"]);
@@ -52,28 +48,6 @@ function resolveMailboxActions(
     ),
     canReportSpam: canReport && !isInSpam && !isTrashMailboxRole(role) && hasSpamMailbox,
     canNotSpam: canRescue && isInSpam,
-  };
-}
-
-/** The bar acts on the checked conversations, else on the one open in the reader, else it is hidden. */
-function resolveBarTarget(
-  threadRows: MessageListThreadRow[],
-  selectedMessageId: string | null,
-  checkedIds: string[],
-  primaryIds: Set<string>,
-): MessageListBarTarget | null {
-  if (checkedIds.length > 0) return { kind: "selection", messageIds: checkedIds };
-  const openRow = selectedMessageId
-    ? threadRows.find((row) => row.messageIds.includes(selectedMessageId))
-    : undefined;
-  if (!openRow) return null;
-  return {
-    kind: "open",
-    messageIds: openRow.messageIds,
-    subject: openRow.latestMessage.subject || "(No subject)",
-    isRead: openRow.messages.every(
-      (entry) => !primaryIds.has(entry.id) || entry.keywords?.["$seen"],
-    ),
   };
 }
 
@@ -214,18 +188,16 @@ export function MessageList({
   const selectedIds = new Set(bulkIds);
   const hasBulkSelection = bulkIds.length > 0;
   const primaryIds = new Set(messages.map((message) => message.id));
-  const barTarget = resolveBarTarget(threadRows, selectedMessageId, bulkIds, primaryIds);
-  const barShown = barTarget !== null;
 
   useLayoutEffect(() => {
     const bar = barRef.current;
-    if (!bar || !barShown) return;
+    if (!bar || !hasBulkSelection) return;
     const enter = slideFadeIn(bar, { y: 8 }, {
       duration: 220,
       easing: MOTION_EASING.soft,
     });
     return () => enter?.cancel();
-  }, [barShown]);
+  }, [hasBulkSelection]);
 
 
   const handleToggleSelect = (event: React.MouseEvent, ids: string[]) => {
@@ -289,12 +261,11 @@ export function MessageList({
         presentation={presentation}
         pagination={{ hasMore, isLoadingMore, onLoadMore }}
         selectionActive={hasBulkSelection}
-        reserveBarSpace={barShown}
       />
-      {barTarget ? (
+      {hasBulkSelection ? (
         <MessageListBulkBar
           barRef={barRef}
-          target={barTarget}
+          messageIds={bulkIds}
           allMessageIds={messages.map((message) => message.id)}
           moveTargets={moveTargets}
           canReportSpam={canReportSpam}
@@ -314,11 +285,6 @@ export function MessageList({
           onBulkDelete={onBulkDelete}
           onBulkReportSpam={onBulkReportSpam}
           onBulkMove={onBulkMove}
-          onMarkAsRead={onMarkAsRead}
-          onMarkAsUnread={onMarkAsUnread}
-          onDelete={onDelete}
-          onReportSpam={onReportSpam}
-          onMove={onMove}
         />
       ) : null}
     </div>

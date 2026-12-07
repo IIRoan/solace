@@ -7,16 +7,11 @@ import {
   describe,
   expect,
   it,
-  jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../layout/theme-toggle", () => ({
-  ThemeToggle: () => null,
-}));
-
 import { EventCalendarToolbar } from "./event-calendar-toolbar";
-import { MobileEventCalendarToolbar } from "./mobile-event-calendar-toolbar";
+import { MobileTopNav } from "../navigation/mobile-top-nav";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -44,16 +39,19 @@ const toolbars = [
   [
     "mobile",
     (eventsLoading: boolean) => (
-      <MobileEventCalendarToolbar
-        {...sharedProps}
+      <MobileTopNav
+        currentDate={sharedProps.currentDate}
+        currentView="week"
         eventsLoading={eventsLoading}
-        onNewEvent={noop}
+        onToday={noop}
+        onOpenQuickNav={noop}
+        onOpenCalendars={noop}
       />
     ),
   ],
 ] as const;
 
-describe("calendar toolbar loading status", () => {
+describe("calendar toolbar", () => {
   let container: HTMLDivElement;
   let root: Root;
 

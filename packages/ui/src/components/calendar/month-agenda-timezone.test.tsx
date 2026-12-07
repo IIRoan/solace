@@ -10,10 +10,7 @@ jest.mock("./encryption-status", () => ({
 }));
 
 import { AgendaView } from "./agenda-view";
-import {
-  CalendarViewTitle,
-  MobileCalendarViewTitle,
-} from "./calendar-view-title";
+import { getCalendarViewTitle } from "./calendar-view-title";
 import { MonthView } from "./month-view";
 import type { CalendarEvent } from "./types";
 
@@ -102,29 +99,11 @@ describe("month and agenda views in the account time zone", () => {
 
   it.each(ZONES)("titles the %s month and agenda range", (timezone) => {
     const currentDate = wallClockToUtc(NOV_30, 23, 30, timezone);
-    const titles = (view: "month" | "agenda") => {
-      render(
-        <>
-          <CalendarViewTitle
-            currentDate={currentDate}
-            view={view}
-            weekStartDay={1}
-            timezone={timezone}
-          />
-          |
-          <MobileCalendarViewTitle
-            currentDate={currentDate}
-            view={view}
-            weekStartDay={1}
-            timezone={timezone}
-          />
-        </>,
-      );
-      return container.textContent;
-    };
+    const title = (view: "month" | "agenda") =>
+      getCalendarViewTitle({ currentDate, now: currentDate, view, weekStartDay: 1, timezone });
 
-    expect(titles("month")).toBe("November 2026|November 2026");
-    expect(titles("agenda")).toBe("Nov – Dec 2026|Nov – Dec 2026");
+    expect(title("month")).toBe("November 2026");
+    expect(title("agenda")).toBe("30 Nov – 29 Dec");
   });
 
   it.each(ZONES)(
@@ -162,8 +141,8 @@ describe("month and agenda views in the account time zone", () => {
       );
 
       expect(sections).toEqual([
-        { header: expect.stringMatching(/^30.*November/), events: ["late"] },
-        { header: expect.stringMatching(/^1.*December/), events: ["early"] },
+        { header: expect.stringMatching(/30 November$/), events: ["late"] },
+        { header: expect.stringMatching(/1 December$/), events: ["early"] },
       ]);
     },
   );

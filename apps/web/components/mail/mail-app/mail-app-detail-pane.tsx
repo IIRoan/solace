@@ -3,12 +3,13 @@
 import { useLayoutEffect, useRef } from "react";
 import { createLogger } from "@workspace/logger";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
+import { cn } from "@workspace/ui/lib/utils";
 import { Logo } from "@workspace/ui/components/layout";
 import { Typography, TypographySize, TypographyWeight } from "@workspace/ui/solace";
 import { ComposeForm } from "../compose-dialog";
 import { MessageReader } from "../message-reader";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
-import { MailReaderLayer, MailReaderPending, useMailReaderDrawer } from "./mail-reader-layer";
+import { MailReaderLayer, useMailReaderDrawer } from "./mail-reader-layer";
 
 const log = createLogger("mail-app-detail-pane");
 
@@ -19,7 +20,6 @@ export function MailAppDetailPane({
 }) {
   const {
     isMobile,
-    showMobileDetailPane,
     isFullCompose,
     selectedMessage,
     selectedIsDraft,
@@ -57,6 +57,7 @@ export function MailAppDetailPane({
     timeFormat,
     timezone,
     handleCloseMessage,
+    handleSearchAddress,
     handleNavigatePrev,
     handleNavigateNext,
     hasPrev,
@@ -78,7 +79,7 @@ export function MailAppDetailPane({
     handleFullComposeSend,
     handleComposeImageUpload,
   } = controller;
-  // Each conversation gets its own surface, so the last stays on screen until the next has loaded.
+  // Each conversation gets its own surface; it shows at once with its header while the rest loads.
   const openKey = selectedMessage && !selectedIsDraft ? (selectedMessage.threadId ?? selectedMessage.id) : null;
   const drawer = useMailReaderDrawer(openKey, isSelectedConversationReady);
 
@@ -86,6 +87,7 @@ export function MailAppDetailPane({
     return null;
   }
 
+  const sheetShown = drawer.layers.some((layer) => !layer.leaving);
   const panes = (
     <>
       <div
@@ -93,15 +95,26 @@ export function MailAppDetailPane({
         style={{
           opacity: isFullCompose ? 0 : 1,
           transform: isFullCompose ? "translateX(-16px)" : "translateX(0)",
-          pointerEvents: isFullCompose ? "none" : "auto",
+          pointerEvents: isFullCompose || isMobile ? "none" : "auto",
         }}
       >
         {/* On mobile the reader only shows once a message is picked, so it never needs the empty state. */}
-        {drawer.showEmpty && !isMobile ? <MailReaderEmptyState /> : null}
-        {drawer.layers.map(({ key, revealed, slideIn, leaving }) => (
+        {isMobile ? (
+          <div
+            aria-hidden
+            className={cn(
+              "absolute inset-0 bg-black/60 transition-opacity duration-200",
+              sheetShown ? "opacity-100" : "opacity-0",
+            )}
+          />
+        ) : drawer.showEmpty ? (
+          <MailReaderEmptyState />
+        ) : null}
+        {drawer.layers.map(({ key, slideIn, leaving }) => (
           <MailReaderLayer
             key={key}
-            revealed={revealed}
+            sheet={isMobile}
+            onClose={handleCloseMessage}
             slideIn={slideIn}
             leaving={leaving}
             onEntered={() => drawer.finishEnter(key)}
@@ -117,6 +130,7 @@ export function MailAppDetailPane({
                 loading={{
                   messageBody: isMessageBodyLoading,
                   decrypting: selectedMessageIsDecrypting,
+                  conversation: !drawer.loaded,
                 }}
                 onSelectConversationMessage={(id) =>
                   setSelectedConversationMessageId(id)
@@ -192,6 +206,7 @@ export function MailAppDetailPane({
                 labels={labels}
                 timeFormat={timeFormat}
                 timezone={timezone}
+                onSearchAddress={handleSearchAddress}
                 onClose={handleCloseMessage}
                 onNavigatePrev={handleNavigatePrev}
                 onNavigateNext={handleNavigateNext}
@@ -239,11 +254,10 @@ export function MailAppDetailPane({
             ) : undefined}
           </MailReaderLayer>
         ))}
-        {drawer.pending ? <MailReaderPending /> : null}
       </div>
 
       <div
-        className="absolute inset-0 flex flex-col transition-[transform,opacity] duration-200 ease-in-out motion-reduce:transition-opacity"
+        className="absolute inset-0 flex flex-col overflow-hidden bg-card transition-[transform,opacity] duration-200 ease-in-out motion-reduce:transition-opacity"
         style={{
           opacity: isFullCompose ? 1 : 0,
           transform: isFullCompose ? "translateX(0)" : "translateX(16px)",
@@ -272,23 +286,14 @@ export function MailAppDetailPane({
     </>
   );
 
-  if (isMobile) {
-    return (
-      <div
-        className={
-          showMobileDetailPane
-            ? "relative flex w-full min-h-0 flex-col overflow-hidden"
-            : "hidden"
-        }
-      >
-        {panes}
-      </div>
-    );
-  }
-
-  // The reader is always beside the list on desktop, so opening a message never moves the list.
   return (
-    <div className="relative min-w-0 flex-1 overflow-hidden">
+    <div
+      className={
+        isMobile
+          ? "pointer-events-none absolute inset-0 z-20 overflow-hidden"
+          : "relative min-w-0 flex-1 overflow-hidden rounded-sheet"
+      }
+    >
       {panes}
     </div>
   );
@@ -307,7 +312,7 @@ function MailReaderEmptyState() {
   }, []);
 
   return (
-    <div ref={rootRef} className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center">
+    <div ref={rootRef} className="absolute inset-0 flex flex-col items-center justify-center rounded-sheet bg-card p-8 text-center">
       <div data-empty-reveal aria-hidden className="relative h-[104px] w-[150px]">
         <span className="absolute top-1.5 left-4 h-[78px] w-[118px] -rotate-8 rounded-[10px] border-[1.5px] border-[var(--border-secondary)] bg-[var(--bg-l2-solid)]" />
         <span className="absolute top-1.5 left-4 h-[78px] w-[118px] rotate-6 rounded-[10px] border-[1.5px] border-[var(--border-secondary)] bg-[var(--bg-l2-solid)]" />

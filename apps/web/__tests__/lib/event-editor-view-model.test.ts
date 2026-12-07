@@ -8,7 +8,6 @@ import {
   buildEventEditorEncryptionPreview,
   formatReminderMinutes,
   getEnabledEmailReminderMinutes,
-  getEventDateDisplay,
   getRecurringRuleSummary,
   isRecurringEventDeleteCandidate,
 } from "../../lib/event-editor-view-model";
@@ -67,25 +66,7 @@ describe("event-editor-view-model", () => {
     ).toEqual({ encryptionState: "encrypted" });
   });
 
-  it("formats dates, reminders, and enabled reminder lists consistently", () => {
-    expect(
-      getEventDateDisplay(new Date(2026, 3, 24), new Date(2026, 3, 24)),
-    ).toEqual({
-      isSameDay: true,
-      label: "Friday, April 24, 2026",
-      startLabel: "Fri, Apr 24",
-      endLabel: "Fri, Apr 24",
-    });
-
-    expect(
-      getEventDateDisplay(new Date(2026, 3, 24), new Date(2026, 3, 25)),
-    ).toEqual({
-      endLabel: "Sat, Apr 25, 2026",
-      isSameDay: false,
-      label: "Friday, April 24, 2026",
-      startLabel: "Fri, Apr 24",
-    });
-
+  it("formats reminders and enabled reminder lists consistently", () => {
     expect(formatReminderMinutes(30)).toBe("30 min");
     expect(formatReminderMinutes(120)).toBe("2 hours");
     expect(formatReminderMinutes(2880)).toBe("2 days");

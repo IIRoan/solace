@@ -24,15 +24,20 @@ export const MAIL_ICON = {
 export const MAIL_LAYOUT = {
   hitSize: 44,
   avatarSize: 40,
-  /** Action row height inside {@link MailBottomActionBar}. */
-  bottomBarHeight: 52,
-  /** Padding above action row inside the dock. */
-  bottomBarPaddingTop: 8,
+  /** Raised bar that holds search and compose, or the bulk actions while selecting. */
+  bottomBarHeight: 64,
+  /** Canvas above the raised bar. */
+  bottomBarPaddingTop: 10,
+  /** Side margin of the raised bar, and its least distance from the bottom edge. */
+  bottomBarMargin: 14,
   selectBoxSize: 22,
   sheetSectionGap: 8,
   unreadDotSize: 8,
   /** Sender avatar in list rows; tapping it toggles selection. */
-  rowAvatarSize: 32,
+  rowAvatarSize: 44,
+  /** Canvas beside the rounded pressed and selected surface of a list row. */
+  rowInset: 8,
+  rowRadius: 16,
 } as const;
 
 export function mailSpacing(theme: ThemeTokens) {
@@ -80,7 +85,7 @@ export function mailSkin(theme: ThemeTokens, palette: MailPaletteTokens) {
     unreadDot: theme.colors.primaryBase,
     cta: palette.ctaPrimary,
     ctaForeground: palette.ctaPrimaryForeground,
-    textSecondary: theme.colors.mutedForeground,
+    textSecondary: theme.colors.foreground + "c7",
     textTertiary: palette.textTertiary,
     borderPrimary: palette.borderPrimary,
     borderTertiary: palette.borderTertiary,
@@ -89,17 +94,17 @@ export function mailSkin(theme: ThemeTokens, palette: MailPaletteTokens) {
     pressed: palette.cellHover,
     selected: palette.cellActive,
     largeTitle: {
-      fontSize: 28,
-      lineHeight: 34,
+      fontSize: 34,
+      lineHeight: 40,
       fontWeight: "700" as TextStyle["fontWeight"],
-      letterSpacing: -0.4,
+      letterSpacing: 0,
       color: theme.colors.foreground,
     },
     title: {
-      fontSize: 22,
-      lineHeight: 28,
+      fontSize: 27,
+      lineHeight: 33,
       fontWeight: "700" as TextStyle["fontWeight"],
-      letterSpacing: -0.2,
+      letterSpacing: 0,
       color: theme.colors.foreground,
     },
     body: {
@@ -148,12 +153,6 @@ export function mailTypography(theme: ThemeTokens) {
       color: theme.colors.mutedForeground,
     },
   };
-}
-
-/** Inset for list row separators so they start under the sender text. */
-export function mailListSeparatorInset(theme: ThemeTokens): number {
-  const s = mailSpacing(theme);
-  return s.rowH + MAIL_LAYOUT.rowAvatarSize + s.rowGap;
 }
 
 export function createMailHairlineBorder(theme: ThemeTokens): ViewStyle {

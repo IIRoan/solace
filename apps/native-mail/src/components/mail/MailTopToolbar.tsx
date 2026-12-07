@@ -9,165 +9,125 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { mailSpacing, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import {
+  MAIL_LAYOUT,
+  useMailSkin,
+  type MailSkin,
+} from "@workspace/native-core/components/mail/mail-ui";
+
+const ACCOUNT_AVATAR_SIZE = 38;
 
 export interface MailTopToolbarProps {
   mailboxName: string;
   unreadCount: number;
   filterActive: boolean;
-  onCompose: () => void;
   onOpenMailboxes: () => void;
   onOpenFilter: () => void;
   onOpenAccount: () => void;
-  onSearch?: () => void;
 }
 
-/** Mail header: mailbox title that opens the drawer, compose/filter/settings actions, and search field. */
+/** Mail header: mailbox title that opens the drawer, the list filter and the account avatar. */
 export function MailTopToolbar({
   mailboxName,
   unreadCount,
   filterActive,
-  onCompose,
   onOpenMailboxes,
   onOpenFilter,
   onOpenAccount,
-  onSearch,
 }: MailTopToolbarProps) {
   const { theme } = useTheme();
+  const { user } = useAuth();
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
 
   return (
     <View style={styles.shell}>
-      <View style={styles.actionsRow}>
-        <Pressable
-          onPress={onOpenMailboxes}
-          style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`${mailboxName}${unreadCount > 0 ? `, ${unreadCount} unread` : ""}. Switch mailbox`}
-        >
-          <Text style={styles.title} numberOfLines={1}>
-            {mailboxName}
-            {unreadCount > 0 ? (
-              <Text style={styles.count}>{` ${unreadCount > 999 ? "999+" : unreadCount}`}</Text>
-            ) : null}
+      <Pressable
+        onPress={onOpenMailboxes}
+        style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel={`${mailboxName}${unreadCount > 0 ? `, ${unreadCount} unread` : ""}. Switch mailbox`}
+      >
+        <Text style={styles.title} numberOfLines={1}>
+          {mailboxName}
+        </Text>
+        {unreadCount > 0 ? (
+          <Text style={styles.count}>
+            {unreadCount > 999 ? "999+" : unreadCount}
           </Text>
-          <Feather name="chevron-down" size={22} color={skin.textSecondary} />
-        </Pressable>
-        <View style={styles.iconGroup}>
-          <IconButton
-            styles={styles}
-            name="edit"
-            color={skin.textSecondary}
-            label="Compose message"
-            onPress={onCompose}
-          />
-          <IconButton
-            styles={styles}
-            name="filter"
-            color={filterActive ? skin.accent : skin.textSecondary}
-            label={filterActive ? "Filter messages, filter on" : "Filter messages"}
-            onPress={onOpenFilter}
-          />
-          <IconButton
-            styles={styles}
-            name="settings"
-            color={skin.textSecondary}
-            label="Settings"
-            onPress={onOpenAccount}
-          />
-        </View>
-      </View>
-
-      {onSearch ? (
+        ) : null}
+        <Feather name="chevron-down" size={24} color={skin.textTertiary} />
+      </Pressable>
+      <View style={styles.actions}>
         <Pressable
-          onPress={onSearch}
-          style={({ pressed }) => [styles.search, pressed && styles.searchPressed]}
-          accessibilityRole="search"
-          accessibilityLabel="Search messages"
+          onPress={onOpenFilter}
+          style={({ pressed }) => [styles.hit, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={
+            filterActive ? "Filter messages, filter on" : "Filter messages"
+          }
         >
-          <Feather name="search" size={16} color={skin.textTertiary} />
-          <Text style={styles.searchPlaceholder}>Search messages…</Text>
+          <Feather
+            name="filter"
+            size={22}
+            color={filterActive ? skin.accent : skin.textSecondary}
+          />
         </Pressable>
-      ) : null}
+        <Pressable
+          onPress={onOpenAccount}
+          style={({ pressed }) => [styles.hit, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+        >
+          <BlobatarAvatar
+            email={user?.email}
+            name={user?.name}
+            src={user?.image}
+            size={ACCOUNT_AVATAR_SIZE}
+            borderRadius={theme.borderRadius.xl}
+          />
+        </Pressable>
+      </View>
     </View>
   );
 }
 
-function IconButton({
-  styles,
-  name,
-  color,
-  label,
-  onPress,
-}: {
-  styles: ReturnType<typeof createStyles>;
-  name: keyof typeof Feather.glyphMap;
-  color: string;
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-    >
-      <Feather name={name} size={20} color={color} />
-    </Pressable>
-  );
-}
-
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
-  const pad = mailSpacing(theme);
   const view = {
     shell: {
-      paddingHorizontal: pad.rowH,
-      paddingBottom: theme.spacing["2"],
-      backgroundColor: theme.colors.background,
-    },
-    actionsRow: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       justifyContent: "space-between" as const,
       gap: theme.spacing["2"],
-      minHeight: 44,
-    },
-    iconGroup: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      marginRight: -10,
-    },
-    iconButton: {
-      width: 44,
-      height: 44,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-    },
-    pressed: {
-      opacity: 0.6,
+      minHeight: 56,
+      paddingLeft: theme.spacing["5"],
+      paddingRight: theme.spacing["4"],
+      paddingBottom: theme.spacing["2"],
+      backgroundColor: theme.colors.background,
     },
     titleButton: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       flexShrink: 1,
-      gap: 6,
-      minHeight: 44,
+      gap: theme.spacing["2"],
+      minHeight: MAIL_LAYOUT.hitSize,
     },
-    search: {
+    actions: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: theme.spacing["2"],
-      height: 40,
-      marginTop: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["3"],
-      borderRadius: theme.borderRadius.lg,
-      backgroundColor: skin.field,
     },
-    searchPressed: {
-      backgroundColor: skin.selected,
+    hit: {
+      width: MAIL_LAYOUT.hitSize,
+      height: MAIL_LAYOUT.hitSize,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    },
+    pressed: {
+      opacity: 0.6,
     },
   } satisfies Record<string, ViewStyle>;
 
@@ -177,13 +137,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexShrink: 1,
     },
     count: {
-      color: skin.textTertiary,
-      fontWeight: "500" as TextStyle["fontWeight"],
-    },
-    searchPlaceholder: {
-      fontSize: 15,
-      lineHeight: 20,
-      color: skin.textTertiary,
+      ...skin.largeTitle,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
+      color: skin.accent,
     },
   } satisfies Record<string, TextStyle>;
 

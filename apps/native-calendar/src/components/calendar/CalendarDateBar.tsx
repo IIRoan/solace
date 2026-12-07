@@ -7,6 +7,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { Feather } from "@expo/vector-icons";
 import type { CalendarView } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -17,17 +18,16 @@ interface CalendarDateBarProps {
   currentDate: Date;
   weekStartDay?: number;
   timezone?: string | null;
-  onTodayPress?: () => void;
-  onForwardPress?: () => void;
-  onBackwardPress?: () => void;
+  onForwardPress: () => void;
+  onBackwardPress: () => void;
 }
 
+/** Steps the active view one page at a time without swiping. */
 export function CalendarDateBar({
   activeView,
   currentDate,
   weekStartDay = 0,
   timezone,
-  onTodayPress,
   onForwardPress,
   onBackwardPress,
 }: CalendarDateBarProps) {
@@ -43,35 +43,34 @@ export function CalendarDateBar({
     <View style={styles.container}>
       <Pressable
         onPress={onBackwardPress}
-        style={styles.navButton}
+        style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel="Navigate backward"
       >
-        <Text style={styles.navArrow}>‹</Text>
+        <Feather
+          name="chevron-left"
+          size={22}
+          color={theme.colors.mutedForeground}
+        />
       </Pressable>
-
-      <View style={styles.dateHeader}>
-        <Text style={styles.dateHeaderText} numberOfLines={1}>
-          {dateHeader}
-        </Text>
-      </View>
-
-      <Pressable
-        onPress={onTodayPress}
-        style={styles.todayButton}
-        accessibilityRole="button"
-        accessibilityLabel="Go to today"
+      <Text
+        style={styles.dateHeaderText}
+        numberOfLines={1}
+        accessibilityLiveRegion="polite"
       >
-        <Text style={styles.todayText}>Today</Text>
-      </Pressable>
-
+        {dateHeader}
+      </Text>
       <Pressable
         onPress={onForwardPress}
-        style={styles.navButton}
+        style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel="Navigate forward"
       >
-        <Text style={styles.navArrow}>›</Text>
+        <Feather
+          name="chevron-right"
+          size={22}
+          color={theme.colors.mutedForeground}
+        />
       </Pressable>
     </View>
   );
@@ -82,55 +81,31 @@ function createStyles(theme: ThemeTokens) {
     container: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      backgroundColor: theme.colors.background,
-      paddingHorizontal: theme.spacing["2"],
-      paddingVertical: theme.spacing["2"],
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: theme.colors.border,
+      padding: theme.spacing["1"],
+      borderRadius: 16,
+      backgroundColor: theme.colors.muted,
     },
     navButton: {
-      paddingHorizontal: theme.spacing["2"],
-      paddingVertical: theme.spacing["1"],
-      minWidth: 36,
-      alignItems: "center" as const,
-    },
-    dateHeader: {
-      flex: 1,
+      width: 44,
+      height: 44,
       alignItems: "center" as const,
       justifyContent: "center" as const,
-      paddingVertical: theme.spacing["1"],
-      minWidth: 0,
     },
-    todayButton: {
-      paddingHorizontal: theme.spacing["2"],
-      paddingVertical: theme.spacing["1"],
-      borderRadius: theme.borderRadius.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      marginHorizontal: theme.spacing["1"],
+    pressed: {
+      opacity: 0.6,
     },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    navArrow: {
-      fontSize: theme.typography.fontSize["2xl"].size,
-      lineHeight: theme.typography.fontSize["2xl"].lineHeight,
-      color: theme.colors.foreground,
-    },
     dateHeaderText: {
+      flex: 1,
+      minWidth: 0,
       fontSize: theme.typography.fontSize.base.size,
       lineHeight: theme.typography.fontSize.base.lineHeight,
       fontWeight: theme.typography.fontWeight
         .semibold as TextStyle["fontWeight"],
       color: theme.colors.foreground,
-      flexShrink: 1,
       textAlign: "center" as const,
-    },
-    todayText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
     },
   } satisfies Record<string, TextStyle>;
 

@@ -1,8 +1,6 @@
 import React from "react";
 import { StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, {
-  Extrapolation,
-  interpolate,
   useAnimatedProps,
   useAnimatedStyle,
 } from "react-native-reanimated";
@@ -10,6 +8,10 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { MailSelectionBar } from "./MailSelectionBar";
 import { MailTopToolbar, type MailTopToolbarProps } from "./MailTopToolbar";
+import {
+  idleChromeOpacity,
+  selectionChromeOpacity,
+} from "./mail-selection-anim-utils";
 import { useSelectionProgress } from "./mail-selection-anim";
 
 const AnimatedView = Animated.createAnimatedComponent(View);
@@ -34,21 +36,11 @@ export function MailListHeader({
   const progress = useSelectionProgress();
 
   const toolbarStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      progress.value,
-      [0, 0.55, 1],
-      [1, 0.15, 0],
-      Extrapolation.CLAMP,
-    ),
+    opacity: idleChromeOpacity(progress.value),
   }));
 
   const selectionStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      progress.value,
-      [0, 0.45, 1],
-      [0, 0.85, 1],
-      Extrapolation.CLAMP,
-    ),
+    opacity: selectionChromeOpacity(progress.value),
   }));
 
   const toolbarPointerProps = useAnimatedProps(() => ({

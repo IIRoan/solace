@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DraggableEvent } from "./draggable-event";
 import { DroppableCell } from "./droppable-cell";
 import { EventItem } from "./event-item";
-import { formatTimeWithOptionalMinutesTZ } from "./event-time-label";
+import { formatChipTime } from "./event-time-label";
 import { getEventSegmentForCalendarDay, sortEvents } from "./utils";
 import { EventHeight, DefaultStartHour } from "./constants";
 import { CalendarEvent } from "./types";
@@ -95,7 +95,7 @@ export function MonthDayCell({
 
   return (
     <div
-      className={`group border-border/70 data-outside-cell:bg-muted/25 data-outside-cell:text-muted-foreground border-r border-b last:border-r-0 transition-[background-color,box-shadow] duration-200 hover:bg-hover/5 hover:shadow-sm ${
+      className={`group border-r border-b border-border/80 transition-colors duration-150 last:border-r-0 hover:bg-hover/40 data-outside-cell:text-muted-foreground ${
         isCurrentMonth ? DAY_SHADE_CLASS[shade ?? "none"] : ""
       }`}
       data-today={isToday || undefined}
@@ -112,7 +112,7 @@ export function MonthDayCell({
       >
         <div
           aria-current={isToday ? "date" : undefined}
-          className="group-data-today:bg-[var(--calendar-accent-bg)] group-data-today:text-[var(--calendar-accent)] group-data-today:font-semibold mt-1 inline-flex size-6 items-center justify-center rounded-full text-sm tabular-nums transition-[background-color] duration-200 hover:bg-hover/10"
+          className="mt-1 inline-flex h-[26px] min-w-[26px] items-center self-center px-1 justify-center rounded-lg text-sm tabular-nums group-data-today:bg-accent group-data-today:font-[650] group-data-today:text-accent-foreground"
         >
           {isToday && <span className="sr-only">Today, </span>}
           {format(day, "d")}
@@ -157,7 +157,7 @@ export function MonthDayCell({
                     <div className="invisible" aria-hidden={true}>
                       {!event.allDay && (
                         <span>
-                          {formatTimeWithOptionalMinutesTZ(
+                          {formatChipTime(
                             new Date(event.start),
                             timeFormat,
                             timezone,

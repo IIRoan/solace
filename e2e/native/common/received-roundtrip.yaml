@@ -14,5 +14,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro body survives encrypted draft storage.*"
     timeout: 60000
-- assertVisible: Reply
+- assertVisible: "Reply( to .*)?"
 - takeScreenshot: ${SCREENSHOT_DIR}/encrypted-message-decrypted-in-reader

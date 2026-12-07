@@ -50,7 +50,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
     icon: iconSet.Globe ?? FallbackIcon,
     description: "Timezone and format preferences",
     targetView: "time-region",
-    keywords: ["timezone", "time format", "region", "12 hour", "24 hour"],
+    keywords: ["timezone", "time zone", "time format", "region", "12 hour", "24 hour", "am pm"],
     parent: null,
   },
   {
@@ -67,6 +67,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
       "push",
       "iphone",
       "lock screen",
+      "device",
     ],
     parent: null,
   },
@@ -85,7 +86,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
     icon: iconSet.Shield ?? FallbackIcon,
     description: "Security settings",
     targetView: "security",
-    keywords: ["security", "passkey", "authentication", "password"],
+    keywords: ["security", "passkey", "authentication", "password", "recovery kit", "forgot password"],
     parent: "account",
   },
   {

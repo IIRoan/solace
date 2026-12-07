@@ -6,14 +6,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type TextStyle,
-  type ViewStyle,
-} from "react-native";
+import { StyleSheet, Text, View, type ViewStyle } from "react-native";
 import {
   CalendarBody,
   CalendarContainer,
@@ -22,8 +15,6 @@ import {
   type DateOrDateTime,
   type DraggingEventProps,
   type EventItem,
-  type OnCreateEventResponse,
-  type OnEventResponse,
   type PackedAllDayEvent,
   type PackedEvent,
   type RenderHourProps,
@@ -33,12 +24,7 @@ import type {
   DecoratedCalendarEvent,
   TimeFormat,
 } from "@workspace/calendar-core";
-import {
-  formatEventSpanLabel,
-  isCancelledCalendarEvent,
-  resolveTimezone,
-  eventSpansMultipleCalendarDays,
-} from "@workspace/calendar-core";
+import { resolveTimezone } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
 import {
@@ -48,12 +34,8 @@ import {
   KIT_INITIAL_SCROLL_Y,
   KIT_NUMBER_OF_DAYS,
   kitBackgroundToCreateSlot,
-  kitCreatedRangeToInstants,
-  kitDropToEventMove,
-  kitDropToVisibleDate,
   kitScrollByDay,
   parseKitVisibleDate,
-  shouldCommitDragVisibleDate,
   shouldSyncTimelineDate,
   fromKitPageDate,
   toKitDayShadeRegions,
@@ -67,17 +49,39 @@ import {
   type KitEventMove,
   type TimelineKitView,
 } from "./calendar-kit-adapter";
-import { toKitTheme } from "./calendar-kit-theme";
+import { TIMELINE_EVENT_INSET, TIMELINE_EVENT_RADIUS, toKitTheme } from "./calendar-kit-theme";
 import { TimelineDraggingEvent } from "./TimelineDraggingEvent";
-import { TimelineEventContent } from "./TimelineEventContent";
-import { AllDayEventContent } from "./AllDayEventContent";
-import {
-  resolveTimelineEventDensity,
-  timelineEventTitleLines,
-  timelineMinEventMinutes,
-} from "./timeline-event-content";
+import { TimelineEventBlock } from "./TimelineEventBlock";
+import { timelineMinEventMinutes } from "./timeline-event-content";
+import { useTimelineDrag } from "./use-timeline-drag";
 
 const TIMELINE_MIN_EVENT_MINUTES = timelineMinEventMinutes();
+
+function renderTimelineHour(props: RenderHourProps) {
+  return (
+    <Text
+      style={props.style}
+      numberOfLines={1}
+      ellipsizeMode="clip"
+      allowFontScaling={false}
+    >
+      {props.hourStr}
+    </Text>
+  );
+}
+
+/** Half-hour lines are left out to keep the grid quiet. */
+function renderTimelineHourLine({
+  index,
+  borderColor,
+}: {
+  index: number;
+  borderColor: string;
+}) {
+  return Number.isInteger(index) ? (
+    <View style={[styles.hourLine, { backgroundColor: borderColor }]} />
+  ) : null;
+}
 
 export type NativeTimelineCalendarHandle = {
   goToDate: (date: Date, options?: { animated?: boolean; hourScroll?: boolean }) => void;
@@ -129,11 +133,9 @@ export const NativeTimelineCalendar = forwardRef<
 ) {
   const { theme } = useTheme();
   const calendarRef = useRef<CalendarKitHandle>(null);
-  const isDraggingRef = useRef(false);
-  const dragOriginalRef = useRef<DecoratedCalendarEvent | null>(null);
   const resolvedTimezone = resolveTimezone(timezone);
   const allDayRowMinutes = (theme.spacing["8"] / KIT_HOUR_HEIGHT) * 60;
-  const kitTheme = useMemo(() => toKitTheme(theme), [theme]);
+  const kitTheme = useMemo(() => toKitTheme(theme, view), [theme, view]);
   const dayShadeRegions = useMemo(
     () =>
       toKitDayShadeRegions(workingDays, {
@@ -158,8 +160,10 @@ export const NativeTimelineCalendar = forwardRef<
           containerStyle:
             "date" in kitEvent.start
               ? {
-                  borderRadius: theme.borderRadius.sm,
+                  borderRadius: TIMELINE_EVENT_RADIUS,
                   marginTop: theme.spacing["1"],
+                  left: TIMELINE_EVENT_INSET,
+                  right: -TIMELINE_EVENT_INSET,
                   paddingHorizontal: 0,
                   paddingVertical: 0,
                 }
@@ -177,6 +181,22 @@ export const NativeTimelineCalendar = forwardRef<
     return map;
   }, [events]);
 
+  const {
+    isDraggingRef,
+    handleDragEventStart,
+    handleDragEventEnd,
+    handleDragCreateStart,
+    handleDragCreateEnd,
+  } = useTimelineDrag({
+    view,
+    timezone: resolvedTimezone,
+    eventsById,
+    lastDateKeyRef,
+    onDateChange,
+    onEventMove,
+    onTimeRangeCreate,
+  });
+
   const emitDate = useCallback(
     (value: string, committed: boolean) => {
       if (!shouldSyncTimelineDate(isDraggingRef.current)) {
@@ -190,7 +210,7 @@ export const NativeTimelineCalendar = forwardRef<
       }
       onDateChange(fromKitPageDate(view, kitDate), committed);
     },
-    [onDateChange, resolvedTimezone, view],
+    [isDraggingRef, onDateChange, resolvedTimezone, view],
   );
 
   const handleChange = useCallback(
@@ -230,139 +250,40 @@ export const NativeTimelineCalendar = forwardRef<
       const center = parseKitVisibleDate(date, resolvedTimezone);
       onDateChange(center, true);
     },
-    [onDateChange, resolvedTimezone],
-  );
-
-  const handleDragEventStart = useCallback(
-    (event: { id: string }) => {
-      isDraggingRef.current = true;
-      dragOriginalRef.current = eventsById.get(event.id) ?? null;
-    },
-    [eventsById],
-  );
-
-  const handleDragEventEnd = useCallback(
-    async (dropped: OnEventResponse) => {
-      const original =
-        eventsById.get(dropped.id) ?? dragOriginalRef.current ?? undefined;
-      isDraggingRef.current = false;
-      dragOriginalRef.current = null;
-
-      const move = kitDropToEventMove(dropped, original);
-      if (move) {
-        await onEventMove(move);
-      }
-
-      const destination = kitDropToVisibleDate(dropped, resolvedTimezone);
-      if (
-        destination &&
-        shouldCommitDragVisibleDate(
-          toKitPageDate(view, destination),
-          lastDateKeyRef.current,
-        )
-      ) {
-        onDateChange(destination, true);
-      }
-    },
-    [eventsById, onDateChange, onEventMove, resolvedTimezone, view],
-  );
-
-  const handleDragCreateStart = useCallback(() => {
-    isDraggingRef.current = true;
-  }, []);
-
-  const handleDragCreateEnd = useCallback(
-    (created: OnCreateEventResponse) => {
-      isDraggingRef.current = false;
-      const range = kitCreatedRangeToInstants(created);
-      if (range) onTimeRangeCreate(range);
-    },
-    [onTimeRangeCreate],
+    [isDraggingRef, onDateChange, resolvedTimezone],
   );
 
   const renderDraggingEvent = useCallback(
-    (props: DraggingEventProps) => <TimelineDraggingEvent {...props} />,
-    [],
+    (props: DraggingEventProps) => (
+      <TimelineDraggingEvent {...props} narrow={view === "week"} />
+    ),
+    [view],
   );
 
   const renderEventBlock = useCallback(
-    (
-      event: PackedEvent | PackedAllDayEvent,
-      options: { allDay: boolean },
-    ) => {
-      const source = eventsById.get(event.id);
-      const titleColor = event.titleColor ?? theme.colors.primaryForeground;
-      const durationMinutes = event._internal.duration ?? 0;
-      const density = resolveTimelineEventDensity({
-        durationMinutes,
-        allDay: options.allDay,
-      });
-      const titleLines = timelineEventTitleLines(density, durationMinutes);
-      const spanLabel =
-        options.allDay &&
-        source &&
-        eventSpansMultipleCalendarDays(source, resolvedTimezone)
-          ? formatEventSpanLabel(source, resolvedTimezone)
-          : null;
-
-      const title = source?.title ?? event.title ?? "";
-      const cancelled = source ? isCancelledCalendarEvent(source) : false;
-      const content = options.allDay ? (
-        <AllDayEventContent
-          title={title}
-          titleColor={titleColor}
-          cancelled={cancelled}
-          spanLabel={spanLabel}
-        />
-      ) : (
-        <TimelineEventContent
-          title={title}
-          titleColor={titleColor}
-          cancelled={cancelled}
-          density={density}
-          titleLines={titleLines}
-        />
-      );
-
-      if (event.editable !== false) {
-        return content;
-      }
-
-      return (
-        <Pressable
-          onPress={() => onEventPress(event.id)}
-          onLongPress={() => undefined}
-          style={StyleSheet.absoluteFill}
-        >
-          {content}
-        </Pressable>
-      );
-    },
-    [eventsById, onEventPress, resolvedTimezone, theme.colors.primaryForeground],
+    (event: PackedEvent | PackedAllDayEvent, allDay: boolean) => (
+      <TimelineEventBlock
+        event={event}
+        source={eventsById.get(event.id)}
+        allDay={allDay}
+        narrow={view === "week"}
+        timezone={resolvedTimezone}
+        timeFormat={timeFormat}
+        onEventPress={onEventPress}
+      />
+    ),
+    [eventsById, onEventPress, resolvedTimezone, timeFormat, view],
   );
 
   const renderEvent = useCallback(
-    (event: PackedEvent) => renderEventBlock(event, { allDay: false }),
+    (event: PackedEvent) => renderEventBlock(event, false),
     [renderEventBlock],
   );
 
   const renderAllDayEvent = useCallback(
-    (event: PackedAllDayEvent) => renderEventBlock(event, { allDay: true }),
+    (event: PackedAllDayEvent) => renderEventBlock(event, true),
     [renderEventBlock],
   );
-
-  const renderHour = useCallback((props: RenderHourProps) => {
-    return (
-      <Text
-        style={[props.style, styles.hourLabel]}
-        numberOfLines={1}
-        ellipsizeMode="clip"
-        allowFontScaling={false}
-      >
-        {props.hourStr}
-      </Text>
-    );
-  }, []);
 
   useImperativeHandle(
     ref,
@@ -408,7 +329,7 @@ export const NativeTimelineCalendar = forwardRef<
       animatedDate: true,
       hourScroll: false,
     });
-  }, [selectedDate, view]);
+  }, [isDraggingRef, selectedDate, view]);
 
   return (
     <View style={styles.container}>
@@ -433,6 +354,8 @@ export const NativeTimelineCalendar = forwardRef<
         maxTimeIntervalHeight={KIT_HOUR_HEIGHT}
         minRegularEventMinutes={TIMELINE_MIN_EVENT_MINUTES}
         useAllDayEvent
+        rightEdgeSpacing={TIMELINE_EVENT_INSET * 2}
+        overlapEventsSpacing={2}
         showWeekNumber={false}
         allowHorizontalSwipe={swipeEnabled}
         allowPinchToZoom={false}
@@ -455,7 +378,7 @@ export const NativeTimelineCalendar = forwardRef<
         onDragCreateEventEnd={handleDragCreateEnd}
       >
         <CalendarHeader
-          dayBarHeight={52}
+          dayBarHeight={56}
           eventMinMinutes={allDayRowMinutes}
           eventMaxMinutes={allDayRowMinutes}
           eventInitialMinutes={allDayRowMinutes}
@@ -463,7 +386,8 @@ export const NativeTimelineCalendar = forwardRef<
         />
         <CalendarBody
           hourFormat={toKitHourFormat(timeFormat)}
-          renderHour={renderHour}
+          renderHour={renderTimelineHour}
+          renderCustomHorizontalLine={renderTimelineHourLine}
           showNowIndicator
           initialScrollY={KIT_INITIAL_SCROLL_Y}
           bounces={false}
@@ -479,9 +403,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   } satisfies ViewStyle,
-  hourLabel: {
-    fontSize: 9,
-    lineHeight: 11,
-    includeFontPadding: false,
-  } satisfies TextStyle,
+  hourLine: {
+    height: StyleSheet.hairlineWidth,
+  } satisfies ViewStyle,
 });

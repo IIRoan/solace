@@ -4,7 +4,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
   type TextStyle,
   type ViewStyle,
@@ -12,48 +11,58 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
-  resolveMailContentIsDark,
   resolveReaderRemoteContent,
+  type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
-import { analyzeEmailHtml } from "@workspace/calendar-core/mail-html";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { useMailMessageContent } from "../../hooks/use-mail-message-content";
 import type { useMailMessageCalendar } from "../../hooks/use-mail-message-calendar";
 import { HtmlEmailView } from "./HtmlEmailView";
-import { MailTrackerRow } from "./MailTrackerRow";
-import { EventReminderBanner } from "./EventReminderBanner";
-import { CalendarInviteBanner } from "./CalendarInviteBanner";
+import { EventReminderSection } from "./EventReminderSection";
+import { CalendarInviteSection } from "./CalendarInviteSection";
+import { MailPage, MailPageActions, MailPageButton } from "./MailPage";
+import { READER_BLOCK_PADDING, readerSectionColor } from "./mail-reader-layout";
+import { MailSimpleLoginSection } from "./MailSimpleLoginSection";
 import { EventReminderMessageBody } from "./EventReminderMessageBody";
 import { EventReminderMessageBodyLoading } from "./EventReminderMessageBodyLoading";
-import { MessageDecryptingSkeleton } from "./MessageDecryptingLoader";
+import { MailBodyLoader } from "./MailBodyLoader";
 import {
   MAIL_LAYOUT,
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
+import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
 import { useMailDisplaySettings } from "../../hooks/use-mail-settings";
 import { useMailLinkPress } from "../../hooks/use-mail-link-press";
+import type { MailReaderBody } from "../../hooks/use-mail-reader-body";
+
+const QUOTE_DOTS_HEIGHT = 22;
 
 type MailMessageBodyProps = {
   messageId: string;
   content: ReturnType<typeof useMailMessageContent>;
   calendar: ReturnType<typeof useMailMessageCalendar>;
+  body: MailReaderBody;
   onOpenEvent: (eventId: string) => void;
-  showOriginalLook: boolean;
+  identities: JmapIdentity[];
+  simpleLoginPending: boolean;
+  onSimpleLoginAction: (message: JmapEmailMessage, mode: SimpleLoginActionMode) => void;
 };
 
 export function MailMessageBody({
   messageId,
   content,
   calendar,
+  body,
   onOpenEvent,
-  showOriginalLook,
+  identities,
+  simpleLoginPending,
+  onSimpleLoginAction,
 }: MailMessageBodyProps) {
   const { theme } = useTheme();
   const { toast } = useToast();
-  const isDark = useColorScheme() === "dark";
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
   const {
@@ -66,138 +75,147 @@ export function MailMessageBody({
     linkedCalendarEventId,
     linkedEventError,
   } = calendar;
-  const { decryptError, htmlContent, plainContent } = content;
+  const { decryptError } = content;
+  const { quoted, showsReminder, showsMailText, showsHtml } = body;
   const { settings: displaySettings, addTrustedSender } = useMailDisplaySettings();
   const onLinkPress = useMailLinkPress();
   const [loadedMessageId, setLoadedMessageId] = useState<string | null>(null);
+  const [openedAt] = useState(Date.now);
+  const loader = <MailBodyLoader openedAt={openedAt} encrypted={content.encryption !== "plain"} />;
   const senderEmail = content.message?.from?.[0]?.email ?? null;
-  const emailIsDark = isDark && resolveMailContentIsDark(displaySettings) && !showOriginalLook;
-  const { hasRemoteContent, trackers } = analyzeEmailHtml({
-    html: htmlContent ?? "",
-    isDark: emailIsDark,
-    blockTrackingPixels: displaySettings.blockTrackingPixels,
-  });
   const remoteContent = resolveReaderRemoteContent({
     settings: displaySettings,
-    hasRemoteContent,
+    hasRemoteContent: body.hasRemoteContent,
     senderEmail,
     loadedForMessage: loadedMessageId === messageId,
   });
-  const invite = calendarInvitation.mailCalendarInvite;
-  const inviteEvent = calendarInvitation.currentCalendarInviteEvent?.event;
-  const respondToCalendarInvite = (
-    status: "accepted" | "declined" | "tentative",
-  ) => {
-    void calendarInvitation.handleInvitationResponse(status)
-      .then((result) => {
-        if (result.ok) {
-          toast(result.message, "success");
-          return;
-        }
-        toast(result.error, "error");
-      })
-      .catch(() => toast("Couldn't send your RSVP.", "error"));
+  const invite = calendar.showsCalendarSection ? calendarInvitation.mailCalendarInvite : null;
+  const { message } = content;
+  const showOutcome = (action: Promise<{ ok: true; message: string } | { ok: false; error: string }>, failure: string) => {
+    action
+      .then((result) => (result.ok ? toast(result.message, "success") : toast(result.error, "error")))
+      .catch(() => toast(failure, "error"));
   };
 
   return (
     <>
-      {isEventReminderEmail && linkedCalendarEventId ? (
-        <EventReminderBanner
-          loading={isReminderEventLoading}
-          deleted={isLinkedEventDeleted}
-          error={
-            linkedEventError
-              ? getErrorMessage(
-                  linkedEventError,
-                  "Unable to load linked event details.",
-                )
-              : null
-          }
-          reminder={eventReminderView}
-          onOpenEvent={() => onOpenEvent(linkedCalendarEventId)}
-        />
-      ) : null}
-
-      {invite?.method === "REQUEST" ? (
-        <CalendarInviteBanner
-          invite={invite}
-          loading={calendarInvitation.currentCalendarInviteEvent?.loading}
-          error={calendarInvitation.currentCalendarInviteEvent?.error}
-          inviteDeclined={calendarInvitation.inviteDeclined}
-          invitationStatus={calendarInvitation.invitationStatus}
-          inviteResponsePending={calendarInvitation.inviteResponsePending}
-          formattedStart={calendar.formattedInviteStart}
-          onAccept={() => respondToCalendarInvite("accepted")}
-          onMaybe={() => respondToCalendarInvite("tentative")}
-          onDecline={() => respondToCalendarInvite("declined")}
-          onOpenEvent={inviteEvent ? () => onOpenEvent(inviteEvent.id) : undefined}
-        />
-      ) : null}
-
-      {content.isDecrypting ? (
-        <MessageDecryptingSkeleton attachedBelowBanner />
-      ) : decryptError ? (
-        <DecryptErrorCard
-          theme={theme}
+      {showsHtml && remoteContent.prompt ? (
+        <RemoteContentPrompt
           styles={styles}
-          error={getMailReadLimitNotice(decryptError) ?? getErrorMessage(decryptError, "Decryption failed")}
-          onRetry={() => content.refetchDecrypt()}
+          canLoadOnce={remoteContent.prompt.canLoadOnce}
+          canTrustSender={remoteContent.prompt.canTrustSender}
+          onLoadOnce={() => setLoadedMessageId(messageId)}
+          onTrustSender={() => {
+            if (!senderEmail) return;
+            addTrustedSender(senderEmail);
+            setLoadedMessageId(messageId);
+          }}
         />
-      ) : isEventReminderEmail && eventReminderView && isLinkedEventSuccess ? (
-        <EventReminderMessageBody
-          reminder={eventReminderView}
-          attachedBelowBanner
-          onOpenEvent={() => onOpenEvent(eventReminderView.eventId)}
-        />
-      ) : isReminderEventLoading ? (
-        <EventReminderMessageBodyLoading attachedBelowBanner />
-      ) : isEventReminderEmail && isLinkedEventSuccess && !eventReminderView ? (
-        <View style={styles.reminderBodyPlaceholder}>
-          <Text style={styles.mutedText}>
-            Event details couldn&apos;t be decrypted on this device.
-          </Text>
-        </View>
-      ) : htmlContent ? (
-        <>
-          <MailTrackerRow trackers={trackers} />
-          {remoteContent.prompt ? (
-            <RemoteContentBanner
-              theme={theme}
-              styles={styles}
-              canLoadOnce={remoteContent.prompt.canLoadOnce}
-              canTrustSender={remoteContent.prompt.canTrustSender}
-              onLoadOnce={() => setLoadedMessageId(messageId)}
-              onTrustSender={() => {
-                if (!senderEmail) return;
-                addTrustedSender(senderEmail);
-                setLoadedMessageId(messageId);
-              }}
-            />
-          ) : null}
+      ) : null}
+      <MailPage>
+        {invite ? (
+          <CalendarInviteSection
+            invite={invite}
+            invitation={calendarInvitation}
+            timezone={calendar.timezone}
+            timeFormat={calendar.timeFormat}
+            onRespond={(status) =>
+              showOutcome(calendarInvitation.handleInvitationResponse(status), "Couldn't send your RSVP.")
+            }
+            onRemove={() => showOutcome(calendarInvitation.handleCancelRemove(), "Couldn't remove the event.")}
+            onOpenEvent={onOpenEvent}
+          />
+        ) : null}
+        {message ? (
+          <MailSimpleLoginSection
+            message={message}
+            identities={identities}
+            pending={simpleLoginPending}
+            onRun={onSimpleLoginAction}
+          />
+        ) : null}
+        {isEventReminderEmail && linkedCalendarEventId && !showsReminder ? (
+          <EventReminderSection
+            loading={isReminderEventLoading}
+            deleted={isLinkedEventDeleted}
+            error={linkedEventError ? getErrorMessage(linkedEventError, "Unable to load linked event details.") : null}
+            reminder={eventReminderView}
+            onOpenEvent={() => onOpenEvent(linkedCalendarEventId)}
+          />
+        ) : null}
+
+        {content.isDecrypting ? (
+          loader
+        ) : decryptError ? (
+          <DecryptError
+            theme={theme}
+            styles={styles}
+            error={getMailReadLimitNotice(decryptError) ?? getErrorMessage(decryptError, "Decryption failed")}
+            onRetry={() => content.refetchDecrypt()}
+          />
+        ) : showsReminder && eventReminderView ? (
+          <EventReminderMessageBody
+            reminder={eventReminderView}
+            onOpenEvent={() => onOpenEvent(eventReminderView.eventId)}
+          />
+        ) : isReminderEventLoading ? (
+          <EventReminderMessageBodyLoading />
+        ) : isEventReminderEmail && isLinkedEventSuccess ? (
+          <Text style={styles.mutedText}>Event details couldn&apos;t be decrypted on this device.</Text>
+        ) : quoted.html ? (
           <HtmlEmailView
             key={messageId}
-            html={htmlContent}
-            isDark={emailIsDark}
+            html={quoted.html}
+            isDark={body.emailIsDark}
+            appIsDark={body.isDark}
             theme={theme}
             blockRemoteImages={remoteContent.blockRemoteImages}
             blockTrackingPixels={displaySettings.blockTrackingPixels}
             onLinkPress={onLinkPress}
+            loader={loader}
+            style={styles.fullWidth}
           />
-        </>
-      ) : plainContent ? (
-        <>
-          <Text testID="mail-message-text" style={styles.bodyText}>
-            {plainContent}
+        ) : quoted.text ? (
+          <Text testID="mail-message-text" style={styles.bodyText} selectable>
+            {quoted.text}
           </Text>
-        </>
-      ) : (
-        <Text style={styles.mutedText}>This message has no content.</Text>
-      )}
+        ) : (
+          <Text style={styles.mutedText}>This message has no content.</Text>
+        )}
+        {showsMailText && quoted.hasQuote ? (
+          <QuoteToggle styles={styles} shown={quoted.shown} onToggle={quoted.toggle} />
+        ) : null}
+      </MailPage>
     </>
   );
 }
 
-function DecryptErrorCard({
+function QuoteToggle({
+  styles,
+  shown,
+  onToggle,
+}: {
+  styles: ReturnType<typeof createStyles>;
+  shown: boolean;
+  onToggle: () => void;
+}) {
+  const skin = useMailSkin();
+  return (
+    <Pressable
+      testID="mail-quote-toggle"
+      onPress={onToggle}
+      hitSlop={(MAIL_LAYOUT.hitSize - QUOTE_DOTS_HEIGHT) / 2}
+      style={({ pressed }) => [styles.quoteToggle, pressed && styles.quoteTogglePressed]}
+      accessibilityRole="button"
+      accessibilityLabel={shown ? "Hide quoted text" : "Show quoted text"}
+      accessibilityState={{ expanded: shown }}
+    >
+      <Feather name="more-horizontal" size={16} color={skin.textSecondary} />
+    </Pressable>
+  );
+}
+
+function DecryptError({
   theme,
   styles,
   error,
@@ -209,7 +227,7 @@ function DecryptErrorCard({
   onRetry: () => void;
 }) {
   return (
-    <View style={styles.errorCard}>
+    <View style={styles.error}>
       <Feather
         name="alert-triangle"
         size={24}
@@ -217,65 +235,50 @@ function DecryptErrorCard({
       />
       <Text style={styles.errorTitle}>Could not decrypt message</Text>
       <Text style={styles.mutedText}>{error}</Text>
-      <Pressable onPress={onRetry} style={styles.retryButton}>
-        <Text style={styles.retryButtonText}>Retry</Text>
-      </Pressable>
+      <MailPageButton label="Retry" onPress={onRetry} />
     </View>
   );
 }
 
-function RemoteContentBanner({
-  theme,
+function RemoteContentPrompt({
   styles,
   canLoadOnce,
   canTrustSender,
   onLoadOnce,
   onTrustSender,
 }: {
-  theme: ThemeTokens;
   styles: ReturnType<typeof createStyles>;
   canLoadOnce: boolean;
   canTrustSender: boolean;
   onLoadOnce: () => void;
   onTrustSender: () => void;
 }) {
+  const skin = useMailSkin();
   return (
-    <View style={styles.remoteBanner}>
-      <View style={styles.remoteBannerMessage}>
-        <Feather name="lock" size={14} color={theme.colors.mutedForeground} />
-        <Text style={styles.remoteBannerText}>Remote images are blocked.</Text>
+    <View style={styles.prompt}>
+      <View style={styles.promptMessage}>
+        <Feather name="lock" size={14} color={skin.textSecondary} />
+        <Text style={styles.promptText}>Remote images are blocked.</Text>
       </View>
       {canLoadOnce || canTrustSender ? (
-        <View style={styles.remoteBannerActions}>
+        <MailPageActions>
           {canLoadOnce ? (
-            <Pressable
-              onPress={onLoadOnce}
-              style={({ pressed }) => [
-                styles.remoteBannerButton,
-                pressed && styles.remoteBannerButtonPressed,
-              ]}
-              accessibilityRole="button"
+            <MailPageButton
+              icon="image"
+              label="Load images"
               accessibilityLabel="Load images for this message"
-            >
-              <Feather name="image" size={14} color={theme.colors.foreground} />
-              <Text style={styles.remoteBannerButtonText}>Load images</Text>
-            </Pressable>
+              onPress={onLoadOnce}
+            />
           ) : null}
           {canTrustSender ? (
-            <Pressable
-              onPress={onTrustSender}
-              style={({ pressed }) => [
-                styles.remoteBannerButton,
-                pressed && styles.remoteBannerButtonPressed,
-              ]}
-              accessibilityRole="button"
+            <MailPageButton
+              icon="shield"
+              label="Trust sender"
               accessibilityLabel="Always load images from this sender"
-            >
-              <Feather name="shield" size={14} color={theme.colors.foreground} />
-              <Text style={styles.remoteBannerButtonText}>Trust sender</Text>
-            </Pressable>
+              onPress={onTrustSender}
+            />
           ) : null}
-        </View>
+        </MailPageActions>
       ) : null}
     </View>
   );
@@ -283,65 +286,36 @@ function RemoteContentBanner({
 
 function createStyles(theme: ThemeTokens, skin: MailSkin) {
   const view = {
-    errorCard: {
-      alignItems: "center" as const,
-      gap: theme.spacing["3"],
-      padding: theme.spacing["4"],
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.destructive,
-      backgroundColor: theme.colors.card,
+    fullWidth: {
+      marginHorizontal: -READER_BLOCK_PADDING,
     },
-    retryButton: {
-      paddingHorizontal: theme.spacing["4"],
-      paddingVertical: theme.spacing["2"],
-      borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.primaryBase,
-    },
-    remoteBanner: {
-      gap: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["3"],
-      paddingVertical: theme.spacing["2"],
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.card,
-    },
-    remoteBannerMessage: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: theme.spacing["2"],
-    },
-    remoteBannerActions: {
-      flexDirection: "row" as const,
-      flexWrap: "wrap" as const,
-      gap: theme.spacing["2"],
-    },
-    remoteBannerButton: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      gap: theme.spacing["1"],
-      minHeight: MAIL_LAYOUT.hitSize,
-      paddingHorizontal: theme.spacing["3"],
-      borderRadius: theme.borderRadius.md,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-    },
-    remoteBannerButtonPressed: {
-      backgroundColor: theme.colors.muted,
-    },
-    reminderBodyPlaceholder: {
+    quoteToggle: {
+      alignSelf: "flex-start" as const,
+      width: 38,
+      height: QUOTE_DOTS_HEIGHT,
       alignItems: "center" as const,
       justifyContent: "center" as const,
+      borderRadius: 7,
+      backgroundColor: theme.colors.muted,
+    },
+    quoteTogglePressed: {
+      opacity: 0.6,
+    },
+    error: {
+      alignItems: "center" as const,
+      gap: theme.spacing["3"],
+      paddingVertical: READER_BLOCK_PADDING,
+    },
+    prompt: {
+      gap: theme.spacing["3"],
+      padding: READER_BLOCK_PADDING,
+      borderRadius: MAIL_LAYOUT.rowRadius,
+      backgroundColor: readerSectionColor(theme),
+    },
+    promptMessage: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
       gap: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["4"],
-      paddingVertical: theme.spacing["8"],
-      borderWidth: StyleSheet.hairlineWidth,
-      borderTopWidth: 0,
-      borderColor: theme.colors.primaryBase + "26",
-      borderBottomLeftRadius: theme.borderRadius.lg,
-      borderBottomRightRadius: theme.borderRadius.lg,
-      backgroundColor: theme.colors.card,
     },
   } satisfies Record<string, ViewStyle>;
 
@@ -359,20 +333,11 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
         .semibold as TextStyle["fontWeight"],
       color: theme.colors.destructive,
     },
-    retryButtonText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      fontWeight: theme.typography.fontWeight
-        .semibold as TextStyle["fontWeight"],
-      color: theme.colors.primaryForeground,
-    },
-    remoteBannerText: {
+    promptText: {
       flex: 1,
-      fontSize: theme.typography.fontSize.xs.size,
-      color: theme.colors.mutedForeground,
-    },
-    remoteBannerButtonText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      color: theme.colors.foreground,
+      fontSize: 14.5,
+      lineHeight: 21,
+      color: skin.textSecondary,
     },
   } satisfies Record<string, TextStyle>;
 

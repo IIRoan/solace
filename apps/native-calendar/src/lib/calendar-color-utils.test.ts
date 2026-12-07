@@ -1,4 +1,5 @@
 import { nativeDarkTheme, nativeLightTheme } from "@workspace/design-tokens";
+import { CALENDAR_COLORS } from "../components/event/color-picker-utils";
 import {
   isNamedCalendarColor,
   isValidCalendarColorValue,
@@ -7,6 +8,32 @@ import {
   resolveCalendarSwatchForeground,
   resolveEventBlockColor,
 } from "./calendar-color-utils";
+
+function luminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
+    const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [low = 0, high = 0] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** Every named color plus a coarse walk of the whole picker cube. */
+const PICKABLE_COLORS = [
+  ...CALENDAR_COLORS,
+  ...["00", "33", "66", "99", "cc", "ff"].flatMap((r, _, steps) =>
+    steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)),
+  ),
+];
+
+const THEMES = [
+  ["light", nativeLightTheme],
+  ["dark", nativeDarkTheme],
+] as const;
 
 function lightness(hex: string): number {
   const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -55,7 +82,7 @@ describe("calendar-color-utils", () => {
 
   describe("resolveCalendarSwatchColor", () => {
     it("falls back to blue swatch for empty/nullish values", () => {
-      const fallback = nativeLightTheme.colors.calendar.blue.bg;
+      const fallback = resolveCalendarSwatchColor("blue", nativeLightTheme);
       expect(resolveCalendarSwatchColor(null, nativeLightTheme)).toBe(fallback);
       expect(resolveCalendarSwatchColor(undefined, nativeLightTheme)).toBe(
         fallback,
@@ -63,10 +90,14 @@ describe("calendar-color-utils", () => {
       expect(resolveCalendarSwatchColor("   ", nativeLightTheme)).toBe(fallback);
     });
 
-    it("resolves named colors to their theme bg", () => {
-      expect(resolveCalendarSwatchColor("red", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.calendar.red.bg,
+    it.each(THEMES)("keeps named swatches distinct and 3:1 on the %s sheet", (_, theme) => {
+      const swatches = CALENDAR_COLORS.map((color) =>
+        resolveCalendarSwatchColor(color, theme),
       );
+      expect(new Set(swatches).size).toBe(CALENDAR_COLORS.length);
+      for (const swatch of swatches) {
+        expect(contrast(swatch, theme.colors.card)).toBeGreaterThanOrEqual(3);
+      }
     });
 
     it("returns raw hex values unchanged", () => {
@@ -77,34 +108,27 @@ describe("calendar-color-utils", () => {
 
     it("falls back to blue for unrecognised values", () => {
       expect(resolveCalendarSwatchColor("bogus", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.calendar.blue.bg,
+        resolveCalendarSwatchColor("blue", nativeLightTheme),
       );
     });
 
     it("maps the web sky alias to blue", () => {
       expect(resolveCalendarSwatchColor("sky", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.calendar.blue.bg,
+        resolveCalendarSwatchColor("blue", nativeLightTheme),
       );
     });
   });
 
   describe("resolveCalendarSwatchForeground", () => {
-    it("pairs named colors with their theme fg", () => {
-      expect(resolveCalendarSwatchForeground("red", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.calendar.red.fg,
-      );
-      expect(resolveCalendarSwatchForeground("sky", nativeDarkTheme)).toBe(
-        nativeDarkTheme.colors.calendar.blue.fg,
-      );
-    });
-
-    it("uses the primary foreground for custom hex and blue fg for unknown values", () => {
-      expect(resolveCalendarSwatchForeground("#123abc", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.primaryForeground,
-      );
-      expect(resolveCalendarSwatchForeground("bogus", nativeLightTheme)).toBe(
-        nativeLightTheme.colors.calendar.blue.fg,
-      );
+    it.each(THEMES)("keeps the check mark 3:1 on every %s swatch", (_, theme) => {
+      for (const color of PICKABLE_COLORS) {
+        expect(
+          contrast(
+            resolveCalendarSwatchColor(color, theme),
+            resolveCalendarSwatchForeground(color, theme),
+          ),
+        ).toBeGreaterThanOrEqual(3);
+      }
     });
   });
 
@@ -124,16 +148,24 @@ describe("calendar-color-utils", () => {
 
   describe("resolveEventBlockColor", () => {
     it("uses the named palette for named colors", () => {
-      expect(resolveEventBlockColor("red", nativeLightTheme)).toEqual(
+      expect(resolveEventBlockColor("red", nativeLightTheme)).toMatchObject(
         nativeLightTheme.colors.calendar.red,
       );
     });
 
     it("falls back to blue for missing or unknown colors, like web", () => {
-      const blue = nativeLightTheme.colors.calendar.blue;
+      const blue = resolveEventBlockColor("blue", nativeLightTheme);
       expect(resolveEventBlockColor(undefined, nativeLightTheme)).toEqual(blue);
       expect(resolveEventBlockColor("bogus", nativeLightTheme)).toEqual(blue);
       expect(resolveEventBlockColor("sky", nativeLightTheme)).toEqual(blue);
+    });
+
+    it.each(THEMES)("keeps title and time above 4.5:1 for any picked color in %s", (_, theme) => {
+      for (const color of PICKABLE_COLORS) {
+        const { bg, fg, time } = resolveEventBlockColor(color, theme);
+        expect(contrast(bg, fg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(bg, time)).toBeGreaterThanOrEqual(4.5);
+      }
     });
 
     it("tints hex colors light in the light theme", () => {

@@ -16,16 +16,13 @@ export function WeekViewDayHeaders({
   days: Date[];
   timezone: string;
 }) {
-  // Matches the time grid and all-day row at every width so day columns line up.
-  const gridTemplateColumns = `3rem repeat(${days.length}, minmax(0, 1fr))`;
-
   return (
-    <div className="z-40 bg-background shrink-0 overflow-hidden [scrollbar-gutter:stable]">
+    <div className="shrink-0">
       <div
-        className="hidden w-full items-center justify-between pt-3 sm:grid border-b border-border/40"
-        style={{ gridTemplateColumns }}
+        className="@container z-40 grid h-[62px] w-full shrink-0 items-center overflow-hidden bg-card pe-[var(--calendar-room,0px)] [grid-template-columns:var(--calendar-hours-width)_repeat(var(--day-count),minmax(0,1fr))] [scrollbar-gutter:stable]"
+        style={{ "--day-count": days.length } as React.CSSProperties}
       >
-        <div className="caption text-right text-muted-foreground text-[11px] pr-1.5">
+        <div className="pe-1.5 text-right text-[10.5px] text-muted-foreground sm:pe-3 sm:text-xs">
           {formatInTimeZone(currentDate, timezone, "zzz")}
         </div>
         {days.map((day) => {
@@ -33,50 +30,27 @@ export function WeekViewDayHeaders({
           return (
             <div
               key={formatCalendarDayKey(day)}
-              className="caption w-full text-center text-muted-foreground tabular-nums"
+              aria-current={today ? "date" : undefined}
+              className={cn(
+                "flex w-full min-w-0 items-center justify-center text-sm tabular-nums",
+                days.length > 3 ? "flex-col @3xl:flex-row @3xl:gap-2" : "gap-2",
+                today ? "text-foreground" : "text-muted-foreground",
+              )}
             >
+              {today && <span className="sr-only">Today, </span>}
+              <span className="truncate">{format(day, "EEE")}</span>
               <span
-                aria-current={today ? "date" : undefined}
                 className={cn(
-                  "text-[11px] font-medium uppercase tracking-wider",
+                  "flex items-center justify-center text-[17px] leading-6",
+                  days.length > 3
+                    ? "h-[26px] min-w-[26px] rounded-lg @3xl:h-[34px] @3xl:min-w-[34px] @3xl:rounded-[10px]"
+                    : "h-[34px] min-w-[34px] rounded-[10px]",
                   today
-                    ? "rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground"
-                    : "",
+                    ? "bg-accent font-[650] text-accent-foreground"
+                    : "font-[550] text-foreground/85",
                 )}
               >
-                {today && <span className="sr-only">Today, </span>}
-                {format(day, "EEE")} {format(day, "d")}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div
-        className="sm:hidden grid border-b border-border/40 pt-2"
-        style={{ gridTemplateColumns }}
-      >
-        <div className="flex items-center justify-end text-[10px] font-medium text-muted-foreground pr-1">
-          {formatInTimeZone(currentDate, timezone, "zzz")}
-        </div>
-        {days.map((day) => {
-          const today = isTodayInTimezone(day, timezone);
-          return (
-            <div
-              key={formatCalendarDayKey(day)}
-              className="w-full text-center text-muted-foreground tabular-nums"
-            >
-              <span
-                aria-current={today ? "date" : undefined}
-                className={cn(
-                  "text-[11px] font-medium uppercase",
-                  today
-                    ? "rounded-md bg-accent px-1.5 py-0.5 font-medium text-accent-foreground"
-                    : "",
-                )}
-              >
-                {today && <span className="sr-only">Today, </span>}
-                {format(day, "E")[0]} {format(day, "d")}
+                {format(day, "d")}
               </span>
             </div>
           );

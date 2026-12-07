@@ -6,6 +6,8 @@ export const mailQueryKeys = {
   messages: () => [...mailQueryKeys.all, "messages"] as const,
   mailboxMessages: (mailboxId: string | null) =>
     [...mailQueryKeys.messages(), mailboxId] as const,
+  inboxSummary: (userId: string | null) =>
+    [...mailQueryKeys.all, "inbox-summary", userId] as const,
   message: (messageId: string) =>
     [...mailQueryKeys.all, "message", messageId] as const,
   threads: () => [...mailQueryKeys.all, "threads"] as const,
