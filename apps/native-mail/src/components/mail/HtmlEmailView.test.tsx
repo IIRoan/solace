@@ -45,10 +45,15 @@ function loaded(props: MockWebViewProps) {
 
 let mockAutoBoot = true;
 let mockAutoFrameLoad = true;
+let mockMailWidth = 300;
+let mockMailWindow: EventTarget & { innerWidth: number };
+let mockTimers: (() => void)[] = [];
 let mockNativeDocument: Document | null = null;
 let mockMailDocument: Document | null = null;
 function mockLoadShell(html: string) {
-  mockMailDocument = null;
+  mockMailDocument = new window.DOMParser().parseFromString("", "text/html");
+  Object.defineProperty(mockMailDocument, "readyState", { value: "loading" });
+  mockMailWindow = Object.assign(new EventTarget(), { innerWidth: mockMailWidth });
   mockNativeDocument = new window.DOMParser().parseFromString(
     html,
     "text/html",
@@ -58,10 +63,9 @@ function mockLoadShell(html: string) {
   });
   const frame = mockNativeDocument.querySelector("iframe");
   if (!frame) throw new Error("Reader sandbox missing");
-  let contentWindow: object;
   Object.defineProperties(frame, {
     contentDocument: { get: () => mockMailDocument },
-    contentWindow: { get: () => contentWindow },
+    contentWindow: { get: () => mockMailWindow },
     srcdoc: {
       set: (html: string) => {
         mockMailDocument = new window.DOMParser().parseFromString(
@@ -71,7 +75,7 @@ function mockLoadShell(html: string) {
         Object.defineProperty(mockMailDocument, "readyState", {
           value: "complete",
         });
-        contentWindow = Object.assign(new EventTarget(), { innerWidth: 300 });
+        mockMailWindow = Object.assign(new EventTarget(), { innerWidth: mockMailWidth });
         if (mockAutoFrameLoad) frame.onload?.(new Event("load"));
       },
     },
@@ -86,7 +90,7 @@ function mockApplyScript(script: string, props: MockWebViewProps) {
     document: mockNativeDocument,
     DOMParser: window.DOMParser,
     window: mockNativeWindow,
-    setTimeout: jest.fn(),
+    setTimeout: (callback: () => void) => mockTimers.push(callback),
     clearTimeout: jest.fn(),
   });
   mockWebViewHtml = mockMailDocument?.documentElement.outerHTML ?? null;
@@ -132,14 +136,14 @@ jest.mock("react-native-webview", () => ({
       const shell = mockLoadShell(initial.source.html);
       mockNativeWindow = Object.assign(new EventTarget(), {
         innerWidth: 300,
-        ReactNativeWebView: { postMessage: jest.fn() },
+        ReactNativeWebView: {
+          postMessage: jest.fn((data: string) => {
+            if (data === `${shell.documentElement.getAttribute("data-solace-page")}:ready`)
+              initial.onMessage({ nativeEvent: { data } });
+          }),
+        },
       });
-      if (mockAutoBoot)
-        initial.onMessage({
-          nativeEvent: {
-            data: `${shell.documentElement.getAttribute("data-solace-page")}:ready`,
-          },
-        });
+      if (mockAutoBoot) mockApplyScript(initial.injectedJavaScript, initial);
     }, []);
     mockWebViewProps = props;
     mockDocuments.set(
@@ -177,6 +181,8 @@ describe("HtmlEmailView", () => {
     mockWebViewMounts = 0;
     mockAutoBoot = true;
     mockAutoFrameLoad = true;
+    mockMailWidth = 300;
+    mockTimers = [];
     mockWebViewHtml = null;
     mockNativeDocument = null;
     mockMailDocument = null;
@@ -190,6 +196,23 @@ describe("HtmlEmailView", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("loads the mail without waiting for the empty shell's initial iframe", () => {
+    act(() =>
+      root.render(
+        <HtmlEmailView
+          html={EMAIL_HTML}
+          {...LIGHT_READER_PROPS}
+          onLinkPress={onLinkPress}
+        />,
+      ),
+    );
+    expect(mockWebViewHtml).toContain("Hello");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
   });
 
   it("reports readiness only after the current message's native document loads", () => {
@@ -609,58 +632,47 @@ describe("HtmlEmailView", () => {
   });
 
   it("fits wide mail after Android lays out the WebView and restores it when it fits", () => {
-    act(() =>
-      root.render(
-        <HtmlEmailView
-          messageId="message"
-          html={EMAIL_HTML}
-          isDark={false}
-          appIsDark={false}
-          theme={nativeMailLightTheme}
-          onLinkPress={onLinkPress}
-          loader={null}
-        />,
-      ),
-    );
-    if (!mockWebViewProps) throw new Error("WebView not rendered");
-    const document = window.document.implementation.createHTMLDocument();
-    Object.defineProperty(document, "readyState", { value: "complete" });
-    Object.defineProperty(document.body, "scrollWidth", { value: 600 });
-    document.documentElement.setAttribute("data-solace-page", "fixture");
-    const postMessage = jest.fn();
-    const viewport = Object.assign(new EventTarget(), {
-      innerWidth: 0,
-      ReactNativeWebView: { postMessage },
-    });
-    const delayed: (() => void)[] = [];
-    const context = {
-      window: viewport,
-      document,
-      setTimeout: (callback: () => void) => delayed.push(callback),
-      clearTimeout: jest.fn(),
-    };
-    runInNewContext(mockWebViewProps.injectedJavaScript, context);
-    expect(postMessage).toHaveBeenCalledWith("fixture:ready");
-    expect(document.body.style.transform).toBe("");
+    mockMailWidth = 0;
+    const render = (id: string) =>
+      act(() =>
+        root.render(
+          <HtmlEmailView
+            {...LIGHT_READER_PROPS}
+            messageId={id}
+            html={EMAIL_HTML}
+            onLinkPress={onLinkPress}
+          />,
+        ),
+      );
+    render("first");
+    if (!mockWebViewProps || !mockMailDocument) throw new Error("Mail not loaded");
+    const mailDocument = mockMailDocument;
+    Object.defineProperty(mailDocument.body, "scrollWidth", { value: 600 });
+    const viewport = mockMailWindow;
+    const postMessage = (
+      mockNativeWindow as { ReactNativeWebView: { postMessage: jest.Mock } }
+    ).ReactNativeWebView.postMessage;
+    expect(postMessage).toHaveBeenCalledWith(`${pageId(mockWebViewProps)}:ready`);
+    expect(mailDocument.body.style.transform).toBe("");
 
     viewport.innerWidth = 300;
     viewport.dispatchEvent(new Event("resize"));
-    expect(document.body.style.transform).toBe("scale(0.5)");
+    expect(mailDocument.body.style.transform).toBe("scale(0.5)");
 
     viewport.innerWidth = 600;
     viewport.dispatchEvent(new Event("resize"));
-    expect(document.body.style.transform).toBe("");
-    expect(document.body.style.width).toBe("");
+    expect(mailDocument.body.style.transform).toBe("");
+    expect(mailDocument.body.style.width).toBe("");
 
-    const oldTimers = delayed.slice();
-    document.documentElement.setAttribute("data-solace-page", "next");
-    runInNewContext(mockWebViewProps.injectedJavaScript, context);
-    document.body.style.width = "123px";
-    document.body.style.transform = "scale(0.75)";
+    const oldTimers = mockTimers.slice();
+    render("next");
+    mailDocument.body.style.width = "123px";
+    mailDocument.body.style.transform = "scale(0.75)";
     postMessage.mockClear();
     oldTimers.forEach((run) => run());
-    expect(document.body.style.width).toBe("123px");
-    expect(document.body.style.transform).toBe("scale(0.75)");
+    viewport.dispatchEvent(new Event("resize"));
+    expect(mailDocument.body.style.width).toBe("123px");
+    expect(mailDocument.body.style.transform).toBe("scale(0.75)");
     expect(postMessage).not.toHaveBeenCalled();
   });
 
@@ -688,7 +700,7 @@ describe("HtmlEmailView", () => {
       root.render(
         <HtmlEmailView
           messageId="message"
-          html={EMAIL_HTML}
+          html={'<a href="mailto:a@example.org">Write</a>'}
           isDark={false}
           appIsDark={false}
           theme={nativeMailLightTheme}
@@ -715,7 +727,15 @@ describe("HtmlEmailView", () => {
     expect(props.onShouldStartLoadWithRequest({ url: "about:srcdoc" })).toBe(
       false,
     );
-    expect(props.injectedJavaScript).toContain("'link:'");
+    const link = mockMailDocument?.querySelector("a");
+    if (!link) throw new Error("Mail link missing");
+    const click = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect((mockNativeWindow as { ReactNativeWebView: { postMessage: jest.Mock } })
+      .ReactNativeWebView.postMessage).toHaveBeenCalledWith(
+      `${pageId(props)}:link:{"href":"mailto:a@example.org","text":"Write"}`,
+    );
     expect(props.originWhitelist).toEqual(
       expect.arrayContaining(["mailto:*", "tel:*"]),
     );

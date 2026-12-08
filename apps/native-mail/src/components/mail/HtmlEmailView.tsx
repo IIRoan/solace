@@ -339,7 +339,8 @@ function HtmlEmailDocument({
           "tel:*",
         ]}
         source={source}
-        injectedJavaScript={FIT_AND_REPORT_SCRIPT}
+        // The empty iframe need not finish loading before it receives the mail.
+        injectedJavaScript={`window.ReactNativeWebView.postMessage(${JSON.stringify(`${rendererId}:boot:ready`)});true;`}
         onMessage={onMessage}
         onError={pending}
         onContentProcessDidTerminate={pending}

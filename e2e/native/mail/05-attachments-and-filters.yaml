@@ -51,10 +51,10 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
-      - tapOn:
-          text: Cancel
-          enabled: true
-          retryTapIfNoChange: false
+      # Use the system sheet's dismiss gesture; the Files Cancel tap can leave it open.
+      - swipe:
+          start: 50%,8%
+          end: 50%,75%
 - runFlow:
     when:
       platform: Android
