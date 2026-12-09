@@ -498,6 +498,7 @@ function createStyles(theme: ThemeTokens) {
     header: {
       gap: theme.spacing["2"],
       paddingTop: theme.spacing["3"],
+      paddingBottom: theme.spacing["3"],
     },
     bleed: {
       marginHorizontal: -theme.spacing["4"],
@@ -511,7 +512,7 @@ function createStyles(theme: ThemeTokens) {
     stagePage: {
       flexGrow: 1,
       paddingHorizontal: theme.spacing["4"],
-      paddingTop: theme.spacing["6"],
+      paddingTop: theme.spacing["3"],
       paddingBottom: theme.spacing["6"],
     },
     status: {
