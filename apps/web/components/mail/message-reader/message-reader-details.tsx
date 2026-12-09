@@ -106,7 +106,7 @@ function PersonDetails(details: DetailsProps) {
 
   return (
     <section aria-label={displayName}>
-      <SenderAvatar email={email} name={name ?? undefined} className="size-16" />
+      <SenderAvatar email={email} name={name ?? undefined} message={details.controller.message} className="size-16" />
       <p className="mt-3 text-[21px] leading-tight font-semibold [overflow-wrap:anywhere]">{displayName}</p>
       {email && displayName !== email ? (
         <p className="mt-1 text-[14.5px] text-muted-foreground [overflow-wrap:anywhere]">{email}</p>
@@ -180,7 +180,7 @@ function ConversationMessages({ controller, view }: DetailsProps) {
                 showActions && !current && "pointer-coarse:pr-12",
               )}
             >
-              <SenderAvatar email={email} name={name} className="size-8 shrink-0" />
+              <SenderAvatar email={email} name={name} message={threadMessage} className="size-8 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2 text-[14.5px] leading-[1.4]">
                   <span className={cn("min-w-0 truncate", isRead ? "font-[550]" : "font-semibold")}>{label}</span>

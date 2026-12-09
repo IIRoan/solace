@@ -1,4 +1,5 @@
 import { StyleSheet } from "react-native";
+import { senderLogoDomainFor } from "@workspace/calendar-core";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
@@ -7,7 +8,7 @@ import {
   BottomSheetScrollView,
   BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { SheetGroup, SheetItem } from "@workspace/native-core/components/sheet/SheetSections";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
@@ -67,7 +68,14 @@ export function MailConversationSheet({
                 label={name}
                 detail={(previews?.[message.id] ?? listPreviewSnippet(message)) || "(No body)"}
                 value={formatMessageDate(message.receivedAt, { timeFormat, timezone })}
-                leading={<BlobatarAvatar email={sender?.email} name={sender?.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.md} />}
+                leading={
+                  <IdentityAvatar
+                    email={sender?.email}
+                    name={sender?.name}
+                    logoDomain={senderLogoDomainFor(sender?.email, message)}
+                    size={AVATAR_SIZE}
+                  />
+                }
                 checked={isOpen}
                 accessibilityLabel={`Open message from ${name}${isUnread ? ", unread" : ""}`}
                 accessibilityState={{ selected: isOpen }}

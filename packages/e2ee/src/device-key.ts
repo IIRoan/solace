@@ -89,8 +89,12 @@ export function shouldUpgradePasswordEnvelope(input: {
   return envelope.kdfAlgorithm !== PASSWORD_ARGON2ID_ALGORITHM;
 }
 
-/** Why a signed-in device cannot open the account key; the session then ends instead of asking for a password. */
-export type E2eeLock = "sign-in-again" | "cannot-open" | "recovery-needed";
+/** Why a signed-in device cannot open the account key, or still holds a key only the sign-in password can upgrade; the session then ends. */
+export type E2eeLock =
+  | "sign-in-again"
+  | "cannot-open"
+  | "recovery-needed"
+  | "upgrade-required";
 
 /** Whether the server just accepted a password tried on the envelope; only that one shows the envelope is stale. */
 export type UnlockPassword = "sign-in" | "none";

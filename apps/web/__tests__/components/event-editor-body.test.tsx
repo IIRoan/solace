@@ -21,9 +21,9 @@ jest.mock("@workspace/ui/components/calendar", () => ({
   getColorSwatchValue: () => "#3b82f6",
 }));
 
-jest.mock("@workspace/ui/components/ui/blobatar-avatar", () => ({
-  BlobatarAvatar: ({ email }: { email?: string }) => (
-    <div data-testid="blobatar-avatar">{email}</div>
+jest.mock("@workspace/ui/components/ui/identity-avatar", () => ({
+  IdentityAvatar: ({ email }: { email?: string }) => (
+    <div data-testid="identity-avatar">{email}</div>
   ),
 }));
 jest.mock("@/components/solace-avatar", () => ({

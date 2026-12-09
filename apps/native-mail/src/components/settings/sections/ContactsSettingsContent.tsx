@@ -8,7 +8,7 @@ import {
   type RecentContactEntry,
 } from "@workspace/calendar-core";
 import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
   SheetButton,
   SheetCenteredState,
@@ -234,7 +234,7 @@ function ContactRow({
       label={label}
       detail={summary ? `${contact.email} · ${summary}` : contact.email}
       leading={
-        <BlobatarAvatar email={contact.email} name={label} size={AVATAR_SIZE} />
+        <IdentityAvatar email={contact.email} name={label} size={AVATAR_SIZE} />
       }
       chevron
       onPress={onPress}
@@ -274,7 +274,7 @@ function ContactDetailScreen({
             label={contact.email}
             detail={summary || undefined}
             leading={
-              <BlobatarAvatar email={contact.email} name={label} size={AVATAR_SIZE} />
+              <IdentityAvatar email={contact.email} name={label} size={AVATAR_SIZE} />
             }
           />
         </SheetGroup>

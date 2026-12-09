@@ -35,10 +35,10 @@ jest.mock("lucide-react", () => {
   };
 });
 
-jest.mock("@workspace/ui/components/ui/blobatar-avatar", () => {
+jest.mock("@workspace/ui/components/ui/identity-avatar", () => {
   const { useEffect } = jest.requireActual<typeof import("react")>("react");
   return {
-    BlobatarAvatar: ({
+    IdentityAvatar: ({
       email,
       src,
       onImageLoadedChange,
@@ -50,7 +50,7 @@ jest.mock("@workspace/ui/components/ui/blobatar-avatar", () => {
       useEffect(() => {
         onImageLoadedChange?.(Boolean(src) && !src?.includes("broken"));
       }, [onImageLoadedChange, src]);
-      return <div data-testid="blobatar-avatar">{email}</div>;
+      return <div data-testid="identity-avatar">{email}</div>;
     },
   };
 });

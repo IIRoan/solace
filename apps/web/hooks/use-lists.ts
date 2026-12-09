@@ -10,6 +10,7 @@ import {
 import {
   useAddListIdea as useSharedAddListIdea,
   useListIdeas as useSharedListIdeas,
+  useListPicturesRefresh as useSharedListPicturesRefresh,
   useListSearch as useSharedListSearch,
   useListSections as useSharedListSections,
   useListShareInvite as useSharedListShareInvite,
@@ -80,6 +81,12 @@ export function useListIdeas() {
   return { enabled, state, retry, ...shared };
 }
 
+/** Gives ideas saved before sharper pictures theirs, once per account; only the Lists page mounts it. */
+export function useListPicturesRefresh() {
+  const { unlocked, access } = useAccessQuery();
+  useSharedListPicturesRefresh(useListsPlatform(), unlocked && access.data === true);
+}
+
 type IdeaWrites = {
   remove: { mutate: (id: string) => unknown };
   create: { mutate: (change: { id: string; content: ListItemContent }) => unknown };
@@ -96,8 +103,8 @@ export function deleteListIdea(lists: IdeaWrites, idea: ListIdea) {
 }
 
 /** Films, series, anime and games matching what is typed in the Lists search field. */
-export function useListSearch(text: string) {
-  return useSharedListSearch(calendarApiService, text);
+export function useListSearch(text: string, kind: string | null) {
+  return useSharedListSearch(calendarApiService, text, kind);
 }
 
 /** Adds a search result, link or typed idea, offering Undo in a toast. */

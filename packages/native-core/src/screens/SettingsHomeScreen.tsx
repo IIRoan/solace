@@ -7,7 +7,7 @@ import {
   type SettingsHubId,
 } from "@workspace/calendar-core";
 import { AppScreen, StackScreenHeader } from "@workspace/native-core/components/layout";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
   SheetGroup,
   SheetItem,
@@ -63,7 +63,7 @@ export function SettingsHomeScreen({
             label={user?.name?.trim() || user?.email?.trim() || "Solace account"}
             detail={user?.name?.trim() ? user?.email ?? undefined : undefined}
             leading={
-              <BlobatarAvatar
+              <IdentityAvatar
                 email={user?.email}
                 name={user?.name}
                 src={user?.image}

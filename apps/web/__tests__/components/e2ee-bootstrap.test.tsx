@@ -282,6 +282,46 @@ describe("E2eeBootstrap component", () => {
     expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
   });
 
+  it("signs a restored session still on the first account key out, since only the sign-in password upgrades it", async () => {
+    mockEnsureE2eeBootstrap.mockResolvedValue({
+      activated: true,
+      bootstrap: createBootstrap({ passwordEnvelope: createPasswordEnvelope() }),
+      upgradeRequired: true,
+    });
+
+    await renderComponent();
+
+    expectSignedOutWith("upgrade-required");
+    expect(mockUpgradeStoredEncryption).not.toHaveBeenCalled();
+    expect(mockEnsureMailKeyUpgraded).not.toHaveBeenCalled();
+  });
+
+  it("keeps a restored session on the first account key when signing in again could not upgrade it", async () => {
+    mockEnsureE2eeBootstrap.mockResolvedValue({
+      activated: true,
+      bootstrap: createBootstrap({ passwordEnvelope: createPasswordEnvelope() }),
+    });
+
+    await renderComponent();
+
+    expect(mockEndLockedSession).not.toHaveBeenCalled();
+    expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a restored session whose account key is current", async () => {
+    mockEnsureE2eeBootstrap.mockResolvedValue({
+      activated: true,
+      bootstrap: createBootstrap({
+        passwordEnvelope: { ...createPasswordEnvelope(), keyVersion: 2 },
+      }),
+    });
+
+    await renderComponent();
+
+    expect(mockEndLockedSession).not.toHaveBeenCalled();
+    expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
+  });
+
   it("re-seals what is still stored in an older form once this browser unlocks", async () => {
     mockEnsureE2eeBootstrap.mockResolvedValue({
       activated: true,

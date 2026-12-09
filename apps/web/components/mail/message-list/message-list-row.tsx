@@ -162,13 +162,14 @@ type MessageListRowView = ReturnType<typeof buildMessageListRowView>;
 function MessageListRowAvatars({ senders }: { senders: MessageListRowView["avatarSenders"] }) {
   const [latest, other] = senders;
   if (!latest) return <span aria-hidden className={AVATAR_SIZE_CLASS} />;
-  if (!other) return <SenderAvatar email={latest.email} name={latest.name} className={AVATAR_SIZE_CLASS} />;
+  if (!other) return <SenderAvatar email={latest.email} name={latest.name} message={latest.message} className={AVATAR_SIZE_CLASS} />;
   return (
     <span aria-hidden className={cn("relative flex", AVATAR_SIZE_CLASS)}>
-      <SenderAvatar email={latest.email} name={latest.name} className="absolute top-0 left-0 size-[70%]" />
+      <SenderAvatar email={latest.email} name={latest.name} message={latest.message} className="absolute top-0 left-0 size-[70%]" />
       <SenderAvatar
         email={other.email}
         name={other.name}
+        message={other.message}
         className="absolute right-0 bottom-0 size-[70%] rounded-full ring-2 ring-background group-data-[marked]/row:ring-muted"
       />
     </span>

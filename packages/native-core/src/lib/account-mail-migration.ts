@@ -1,5 +1,6 @@
 import { getAccountKeyVersion } from "@workspace/e2ee";
 import type { Schema } from "@workspace/api-contracts";
+import { isApiError } from "@workspace/calendar-core";
 import {
   assertMailVaultGeneration,
   MAIL_PQ_SIGNED_VAULT_VERSION,
@@ -105,9 +106,21 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
     isCurrent,
   });
   assertCurrent();
-  if (!complete.migrated || complete.mailKeyVersion < targetVaultVersion)
+  if (!complete.migrated || complete.mailKeyVersion < targetVaultVersion) {
+    // A refusal repeats on every retry, so it waits for the next launch instead of looping.
+    if (isPermanentRefusal(failure)) return;
     throw failure;
+  }
   for (const listener of listeners) listener(session.userId);
+}
+
+function isPermanentRefusal(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    ![401, 408, 409, 429].includes(error.statusCode)
+  );
 }
 
 // TODO(crypto-maintainers): Remove this background mail-key upgrade after the retirement gates in docs/post-quantum-migration.md.

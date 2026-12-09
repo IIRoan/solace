@@ -1,17 +1,19 @@
-//! Title search for adding ideas: IMDb and MyAnimeList for watch ideas and Steam for games; the query is neither stored nor logged.
+//! Title search for adding ideas, one site per request: IMDb and MyAnimeList for watch ideas, Steam and IGDB for games; the query is neither stored nor logged.
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use solace_api_types::lists::{ListKind, ListSearchResult};
+use solace_api_types::lists::{ListKind, ListSearchResult, ListSearchSource};
 use tokio::task::JoinSet;
 
+use super::igdb::{self, Igdb};
 use super::preview::{TITLE_MAX, clean, non_empty, thumbnail};
 use super::watch::{IMDB_ID, IMDB_SEARCH, MAL_SEARCH, json, mal_url};
 use crate::integrations::safe_fetch::SafeFetch;
 
 const STEAM_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
 const PER_SOURCE: usize = 4;
+const GAMES_MAX: usize = 6;
 const IMDB_TYPES: [(&str, &str); 5] = [
     ("tvSeries", "TV series"),
     ("tvMiniSeries", "Mini-series"),
@@ -23,24 +25,35 @@ const IMDB_TYPES: [(&str, &str); 5] = [
 /// A result and the poster still to shrink for it.
 type Found = (ListSearchResult, Option<String>);
 
-/// Searches the three sites at once; a site that fails only leaves its results out.
-pub async fn search(fetch: &SafeFetch, query: &str) -> Vec<ListSearchResult> {
+/// Searches one site, so each answers on its own; a site that fails returns nothing.
+pub async fn search(
+    fetch: &SafeFetch,
+    igdb: Option<&Igdb>,
+    query: &str,
+    source: ListSearchSource,
+) -> Vec<ListSearchResult> {
     let keyword: String = query.trim().chars().take(100).collect();
     let encoded = utf8_percent_encode(&keyword, NON_ALPHANUMERIC).to_string();
-    let imdb_url = format!("{IMDB_SEARCH}{encoded}.json");
-    let mal_url = format!("{MAL_SEARCH}?type=anime&v=1&keyword={encoded}");
-    let steam_url = format!("{STEAM_SEARCH}?term={encoded}&l=english&cc=US");
-    let (imdb, mal, steam) = tokio::join!(
-        json(fetch, &imdb_url, "application/json", HeaderMap::new()),
-        json(fetch, &mal_url, "application/json", HeaderMap::new()),
-        json(fetch, &steam_url, "application/json", HeaderMap::new()),
-    );
-    let mut found = merge_same_shows(
-        imdb.as_ref().map(imdb_found).unwrap_or_default(),
-        mal.as_ref().map(mal_found).unwrap_or_default(),
-    );
-    found.extend(steam.as_ref().map(steam_found).unwrap_or_default());
-    with_thumbnails(fetch, found).await
+    let get =
+        |url: String| async move { json(fetch, &url, "application/json", HeaderMap::new()).await };
+    let found = match source {
+        ListSearchSource::Imdb => get(format!("{IMDB_SEARCH}{encoded}.json"))
+            .await
+            .map(|body| imdb_found(&body)),
+        ListSearchSource::Myanimelist => {
+            get(format!("{MAL_SEARCH}?type=anime&v=1&keyword={encoded}"))
+                .await
+                .map(|body| mal_found(&body))
+        }
+        ListSearchSource::Steam => get(format!("{STEAM_SEARCH}?term={encoded}&l=english&cc=US"))
+            .await
+            .map(|body| steam_found(&body)),
+        ListSearchSource::Igdb => match igdb {
+            Some(igdb) => Some(igdb_found(&igdb.search(fetch, &keyword).await, &keyword)),
+            None => None,
+        },
+    };
+    with_thumbnails(fetch, found.unwrap_or_default()).await
 }
 
 async fn with_thumbnails(fetch: &SafeFetch, found: Vec<Found>) -> Vec<ListSearchResult> {
@@ -62,36 +75,38 @@ async fn with_thumbnails(fetch: &SafeFetch, found: Vec<Found>) -> Vec<ListSearch
     results
 }
 
-/// An anime IMDb and MyAnimeList both list becomes one MyAnimeList result in IMDb's place; adding it links IMDb again.
-fn merge_same_shows(imdb: Vec<Found>, mal: Vec<Found>) -> Vec<Found> {
-    let mut merged = imdb;
-    let mut rest = Vec::new();
-    for (anime, poster) in mal {
-        let same = merged
-            .iter_mut()
-            .find(|(show, _)| show.site == "IMDb" && same_show(show, &anime));
-        match same {
-            Some(slot) => {
-                let poster = poster.or_else(|| slot.1.take());
-                *slot = (anime, poster);
-            }
-            None => rest.push((anime, poster)),
+/// IGDB's games, exact titles first; a game Steam sells is its Steam row, which the device merges with Steam's own.
+fn igdb_found(games: &[Value], keyword: &str) -> Vec<Found> {
+    let mut found: Vec<Found> = Vec::new();
+    for game in games {
+        let Some((row, cover)) = igdb::search_result(game) else {
+            continue;
+        };
+        let row = match igdb::steam_id(game) {
+            Some(app_id) => ListSearchResult {
+                url: igdb::steam_url(&app_id),
+                site: "Steam".into(),
+                ..row
+            },
+            None => row,
+        };
+        if !found.iter().any(|(listed, _)| listed.url == row.url) {
+            found.push((row, cover));
         }
     }
-    merged.extend(rest);
-    merged
+    let wanted = plain(keyword);
+    found.sort_by_key(|(game, _)| plain(&game.title) != wanted);
+    found.truncate(GAMES_MAX);
+    found
 }
 
-/// Same title, ignoring case and punctuation, and the same known year.
-fn same_show(a: &ListSearchResult, b: &ListSearchResult) -> bool {
-    let plain = |title: &str| -> String {
-        title
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    a.year.is_some() && a.year == b.year && plain(&a.title) == plain(&b.title)
+/// A title without case or punctuation.
+fn plain(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -267,35 +282,52 @@ mod tests {
     }
 
     #[test]
-    fn an_anime_on_both_sites_is_one_myanimelist_result_in_imdbs_place() {
-        let imdb = imdb_found(&json!({ "d": [
-            { "id": "tt0000001", "l": "Example Quest!", "y": 2014, "qid": "tvSeries",
-              "i": { "imageUrl": "https://m.media-amazon.com/images/M/poster._V1_.jpg" } },
-            { "id": "tt0000002", "l": "Example Quest", "y": 1989, "qid": "movie" },
-        ] }));
-        let mal = mal_found(&json!({ "categories": [{ "items": [
-            { "id": 7, "name": "Example quest!", "payload": { "start_year": 2014, "score": "7.49" } },
-            { "id": 8, "name": "Example Quest Recap", "payload": { "start_year": 2014 } },
-        ] }] }));
-        let merged = merge_same_shows(imdb, mal);
-        let sites: Vec<(&str, &str)> = merged
+    fn igdb_puts_exact_titles_first_and_names_games_on_steam_by_their_steam_page() {
+        let game = |name: &str, slug: &str, steam: Option<&str>| {
+            json!({
+                "name": name,
+                "url": format!("https://www.igdb.com/games/{slug}"),
+                "first_release_date": 1_600_000_000,
+                "total_rating": 88.0,
+                "cover": { "image_id": format!("co{slug}").replace('-', "") },
+                "platforms": [{ "abbreviation": "PC" }, { "abbreviation": "Switch" }],
+                "external_games": steam.map(|uid| json!([{ "external_game_source": 1, "uid": uid }])),
+            })
+        };
+        let games = [
+            game("Example Quest Deluxe", "example-quest-deluxe", None),
+            game("Example Quest", "example-quest", Some("10")),
+            game("Example Quest (Port)", "example-quest-port", Some("10")),
+        ];
+        let found = igdb_found(&games, "example quest");
+        let rows: Vec<(&str, &str, &str)> = found
             .iter()
-            .map(|(show, _)| (show.site.as_str(), show.title.as_str()))
+            .map(|(row, _)| (row.site.as_str(), row.title.as_str(), row.url.as_str()))
             .collect();
         assert_eq!(
-            sites,
+            rows,
             [
-                ("MyAnimeList", "Example quest!"),
-                ("IMDb", "Example Quest"),
-                ("MyAnimeList", "Example Quest Recap"),
+                (
+                    "Steam",
+                    "Example Quest",
+                    "https://store.steampowered.com/app/10/"
+                ),
+                (
+                    "IGDB",
+                    "Example Quest Deluxe",
+                    "https://www.igdb.com/games/example-quest-deluxe"
+                ),
             ]
         );
-        assert_eq!(merged[0].0.score, Some(7.49));
+        let (quest, cover) = &found[0];
+        assert_eq!(
+            (quest.year, quest.score, quest.media_type.as_deref()),
+            (Some(2020), Some(8.8), Some("PC, Switch"))
+        );
         assert!(
-            merged[0]
-                .1
+            cover
                 .as_deref()
-                .is_some_and(|poster| poster.contains("media-amazon"))
+                .is_some_and(|url| url.contains("images.igdb.com"))
         );
     }
 

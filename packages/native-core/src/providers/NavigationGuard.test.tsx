@@ -4,6 +4,8 @@ import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AppState } from "react-native";
 import {
+  ENCRYPTION_UPGRADE_NOTICE,
+  ENCRYPTION_UPGRADE_PHASE,
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
@@ -16,6 +18,14 @@ const mockQueryClient = { invalidateQueries: jest.fn(async () => undefined) };
 const mockSignOut = jest.fn(async (_notice?: string) => undefined);
 const mockUpgradeStoredEncryption = jest.fn(async () => true);
 const mockMigrateMailAccount = jest.fn<Promise<void>, []>();
+const migrationStatus = (migrated: boolean) => ({
+  accountKeyVersion: 2,
+  mailKeyVersion: migrated ? 3 : 1,
+  mailRequired: true,
+  migrated,
+});
+const mockMigrationStatus = jest.fn(async () => migrationStatus(true));
+let mockPendingPassword: string | null = null;
 const mockPrepareSession = jest.fn(
   async (_input: AuthenticatedSessionInput) => undefined,
 );
@@ -33,6 +43,7 @@ let mockAuth: {
   isLoading: boolean;
   user: { id: string; email: string; name: string } | null;
   signOut: typeof mockSignOut;
+  peekPendingAuthPassword: () => string | null;
 };
 
 jest.mock("react-native", () => ({
@@ -107,6 +118,7 @@ jest.mock("../lib/api", () => ({
   calendarApiService: {
     setE2eeProvider: () => undefined,
     ensureDefaultCalendars: () => Promise.resolve(false),
+    getEncryptionMigrationStatus: () => mockMigrationStatus(),
   },
 }));
 jest.mock("../lib/account-mail-migration", () => ({
@@ -142,16 +154,18 @@ const signIn = (id: string) => {
     isLoading: false,
     user: { id, email: `${id}@solace.test`, name: id },
     signOut: mockSignOut,
+    peekPendingAuthPassword: () => mockPendingPassword,
   };
 };
 
-const renderGuard = async () => {
+const renderGuard = async (migrateMailKeys = true) => {
   await act(async () => {
     root.render(
       <NavigationGuard
         homeRoute="/home"
         restoreSession={mockRestoreSession}
         prepareSession={mockPrepareSession}
+        migrateMailKeys={migrateMailKeys}
         pushTapHandler={{ route: () => null, invalidate: () => undefined }}
         notificationExtensionSecrets={{
           mailAuth: false,
@@ -168,6 +182,8 @@ beforeEach(() => {
   mockSignOut.mockClear();
   mockUpgradeStoredEncryption.mockClear();
   mockMigrateMailAccount.mockReset().mockResolvedValue(undefined);
+  mockMigrationStatus.mockReset().mockResolvedValue(migrationStatus(true));
+  mockPendingPassword = null;
   mockPrepareSession.mockReset().mockResolvedValue(undefined);
   mockRestoreSession.mockClear();
   jest.mocked(AppState.addEventListener).mockClear();
@@ -248,6 +264,48 @@ it("keeps the workspace available while mail migration is pending", async () => 
   ).toBeNull();
 });
 
+it("holds a fresh Mail sign-in on the loading screen until its encryption upgrade lands", async () => {
+  let finishUpgrade: () => void = () => undefined;
+  mockPendingPassword = "synthetic-password";
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  mockMigrationStatus
+    .mockResolvedValueOnce(migrationStatus(false))
+    .mockResolvedValue(migrationStatus(true));
+  mockMigrateMailAccount.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishUpgrade = () => resolve();
+      }),
+  );
+  signIn("fresh-mail");
+  await renderGuard();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    ENCRYPTION_UPGRADE_PHASE,
+  );
+  expect(mockPrepareSession).not.toHaveBeenCalled();
+
+  await act(async () => {
+    finishUpgrade();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(mockPrepareSession).toHaveBeenCalledTimes(1);
+});
+
+it("never touches mail keys in an app that does not migrate them", async () => {
+  mockE2eeReady = true;
+  mockPendingPassword = "synthetic-password";
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  signIn("calendar-only");
+  await renderGuard(false);
+
+  expect(mockPrepareSession).toHaveBeenCalledTimes(1);
+  expect(mockMigrateMailAccount).not.toHaveBeenCalled();
+});
+
 it("cancels background migration retries when the user signs out", async () => {
   jest.useFakeTimers();
   mockE2eeReady = true;
@@ -283,6 +341,7 @@ it.each([
   ["sign-in-again", SIGN_IN_TO_UNLOCK_NOTICE],
   ["cannot-open", UNLOCK_FAILED_NOTICE],
   ["recovery-needed", KEY_RECOVERY_NOTICE],
+  ["upgrade-required", ENCRYPTION_UPGRADE_NOTICE],
 ])(
   "ends a session that cannot open the account key (%s) instead of asking for a password",
   async (lock, notice) => {

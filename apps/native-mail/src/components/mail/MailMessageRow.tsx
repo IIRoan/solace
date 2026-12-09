@@ -14,7 +14,7 @@ import Animated, {
 } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { Feather, FontAwesome } from "@expo/vector-icons";
-import { resolveLabelDisplayColor, type ListDensity, type TimeFormat } from "@workspace/calendar-core";
+import { resolveLabelDisplayColor, type ListDensity, type TimeFormat, senderLogoDomainFor } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
@@ -45,7 +45,7 @@ import {
 } from "@workspace/native-core/components/mail/mail-ui";
 import { MAIL_SELECT_CHECK_SPRING } from "./mail-selection-anim-utils";
 import { MailIdentityBadge } from "./MailIdentityBadge";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 
 const EMPTY_LABELS: LabelDef[] = [];
 const EMPTY_IDENTITIES: JmapIdentity[] = [];
@@ -274,11 +274,11 @@ export function MailMessageRow({
           }
           accessibilityState={{ checked: selected }}
         >
-          <BlobatarAvatar
+          <IdentityAvatar
             email={addresses?.[0]?.email}
             name={addresses?.[0]?.name}
+            logoDomain={senderLogoDomainFor(addresses?.[0]?.email, message)}
             size={MAIL_LAYOUT.rowAvatarSize}
-            borderRadius={theme.borderRadius.xl}
           />
           <Animated.View
             style={[styles.checkFill, checkFillStyle]}

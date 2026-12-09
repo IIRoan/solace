@@ -11,6 +11,7 @@ use crate::integrations::safe_fetch::SafeFetch;
 use crate::integrations::stalwart::gate::StalwartGate;
 use crate::integrations::stalwart::mailer::MailerConfig;
 use crate::integrations::storage::AvatarStorage;
+use crate::lists::igdb::Igdb;
 use crate::mail::realtime::Realtime;
 use crate::mail::service::MailCache;
 use crate::mail::sync::SyncCache;
@@ -30,6 +31,8 @@ pub struct AppState {
     pub safe_fetch: SafeFetch,
     /// The avatar bucket; `None` when it is not configured.
     pub avatar_storage: Option<Arc<AvatarStorage>>,
+    /// IGDB with its cached app token; `None` without Twitch credentials.
+    pub igdb: Option<Arc<Igdb>>,
     /// Mail tokens per user, bridge passwords already set, and Stalwart's limits.
     pub mail_cache: Arc<MailCache>,
     /// SSE subscribers and the Stalwart EventSource listeners they keep open.
@@ -49,6 +52,7 @@ impl AppState {
                 .as_ref()
                 .and_then(|bucket| AvatarStorage::new(bucket, http.clone()))
                 .map(Arc::new),
+            igdb: config.igdb.as_ref().map(|igdb| Arc::new(Igdb::new(igdb))),
             safe_fetch: SafeFetch::new()?,
             origins: Arc::new(OriginPolicy::new(&config)),
             cookies: Arc::new(CookieSettings::new(&config)),

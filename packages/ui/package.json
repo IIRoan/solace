@@ -11,12 +11,10 @@
     "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
   },
   "dependencies": {
-    "@blobatar/react": "^2.7.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/utilities": "^3.2.2",
     "@workspace/calendar-core": "workspace:*",
     "@workspace/logger": "workspace:*",
-    "blobatar": "^2.7.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",

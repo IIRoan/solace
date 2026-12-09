@@ -2040,7 +2040,7 @@
         "tags": [
           "Lists"
         ],
-        "summary": "Films, series and anime from IMDb and MyAnimeList and games from Steam that match a typed title; nothing is stored or logged.",
+        "summary": "Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged.",
         "operationId": "searchListTitles",
         "requestBody": {
           "content": {
@@ -2481,6 +2481,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MailAccessToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mail/sender-logo": {
+      "post": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "The client asks only after DMARC passed for exactly this domain; the domain is neither stored nor logged.",
+        "operationId": "getMailSenderLogo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailSenderLogoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSenderLogo"
                 }
               }
             }
@@ -6667,6 +6697,7 @@
         "enum": [
           "myanimelist",
           "imdb",
+          "igdb",
           "web"
         ]
       },
@@ -6689,11 +6720,15 @@
       "ListSearchRequest": {
         "type": "object",
         "required": [
-          "query"
+          "query",
+          "source"
         ],
         "properties": {
           "query": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ListSearchSource"
           }
         },
         "additionalProperties": false
@@ -6737,7 +6772,7 @@
           },
           "site": {
             "type": "string",
-            "description": "Where it was found: IMDb, MyAnimeList or Steam."
+            "description": "Where it was found: IMDb, MyAnimeList, Steam or IGDB."
           },
           "title": {
             "type": "string"
@@ -6768,6 +6803,16 @@
             }
           }
         }
+      },
+      "ListSearchSource": {
+        "type": "string",
+        "description": "The site one search asks, so each site's titles show as soon as it answers.",
+        "enum": [
+          "imdb",
+          "myanimelist",
+          "steam",
+          "igdb"
+        ]
       },
       "ListShare": {
         "type": "object",
@@ -7376,6 +7421,36 @@
             "type": "string"
           }
         }
+      },
+      "MailSenderLogo": {
+        "type": "object",
+        "description": "The domain's verified BIMI logo as a small WebP `data:` URL, or null.",
+        "required": [
+          "logo"
+        ],
+        "properties": {
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MailSenderLogoRequest": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "A From domain whose DMARC pass the client checked; sent in the body so it never sits in a URL.",
+            "maxLength": 253,
+            "minLength": 4
+          }
+        },
+        "additionalProperties": false
       },
       "MailServerLimits": {
         "type": "object",

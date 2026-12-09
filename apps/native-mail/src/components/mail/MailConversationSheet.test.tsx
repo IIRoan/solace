@@ -27,8 +27,8 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheetScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   BottomSheetTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
-jest.mock("@workspace/native-core/components/BlobatarAvatar", () => ({
-  BlobatarAvatar: () => null,
+jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({
+  IdentityAvatar: () => null,
 }));
 jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
   SheetGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,

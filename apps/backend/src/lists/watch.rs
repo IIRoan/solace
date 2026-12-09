@@ -20,7 +20,7 @@ pub(super) const MAL_SEARCH: &str = "https://myanimelist.net/search/prefix.json"
 pub(super) const IMDB_SEARCH: &str = "https://v3.sg.media-imdb.com/suggestion/x/";
 const JUSTWATCH_GRAPHQL: &str = "https://apis.justwatch.com/graphql";
 const JUSTWATCH_QUERY: &str = "query WhereToWatch($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) { popularTitles(country: $country, first: $first, filter: $filter) { edges { node { content(country: $country, language: $language) { originalReleaseYear externalIds { imdbId } } offers(country: $country, platform: WEB) { monetizationType package { technicalName } } } } } }";
-const JSON_BYTES: usize = 1 << 20;
+pub(super) const JSON_BYTES: usize = 1 << 20;
 
 pub static IMDB_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^tt[0-9]{5,10}$"));
 pub static COUNTRY: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Z]{2}$"));

@@ -191,6 +191,7 @@ function CollapsedThreadMessage({
           <SenderAvatar
             email={email}
             name={name}
+            message={threadMessage}
             className="size-[30px] shrink-0 max-md:size-7"
           />
           <span

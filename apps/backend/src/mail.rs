@@ -8,6 +8,7 @@ mod queries;
 pub mod realtime;
 mod rotation;
 pub mod routes;
+pub mod sender_logo;
 pub mod service;
 pub mod sync;
 pub mod trust;

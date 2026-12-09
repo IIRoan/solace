@@ -130,3 +130,32 @@ export async function upgradeStoredEncryption(
   await api.resealRetainedContent().catch(() => undefined);
   return settingsSealed;
 }
+
+/** Upgrade attempts a fresh sign-in waits for before it lets the user in, background retries still running. */
+const MIGRATION_ATTEMPTS = 3;
+
+/** Holds a fresh sign-in until the server reports the account and mail keys current; false when they are not after a few attempts. */
+export async function finishEncryptionMigration(
+  api: Pick<CalendarApiService, "getEncryptionMigrationStatus">,
+  upgrade: () => Promise<unknown>,
+  isCurrent: () => boolean,
+  onUpgrading?: () => void,
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
+    const status = await api
+      .getEncryptionMigrationStatus({ isCurrent })
+      .catch(() => null);
+    if (status?.migrated) return true;
+    // An account key moves only inside the password unlock, which has already run, so no retry here can change it.
+    if (
+      attempt === MIGRATION_ATTEMPTS ||
+      !isCurrent() ||
+      (status && status.accountKeyVersion < 2)
+    )
+      return false;
+    if (attempt === 0) onUpgrading?.();
+    else await new Promise((resolve) => setTimeout(resolve, attempt * 2_000));
+    if (!isCurrent()) return false;
+    await upgrade().catch(() => undefined);
+  }
+}

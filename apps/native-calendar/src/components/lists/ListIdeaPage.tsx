@@ -122,9 +122,8 @@ export function ListStagePage({ id }: { id: string }) {
 }
 
 /** One idea opened in the drawer: its stage and rating, then a tab for each part of its kind, saved as they change. */
-export function ListIdeaPage({ id }: { id: string }) {
+export function ListIdeaPage({ id, onClose }: { id: string; onClose: () => void }) {
   const { ideas, update, remove } = useNativeListIdeas();
-  const { back } = useSheetPageNavigator();
   const idea = ideas.data?.find((candidate) => candidate.id === id);
 
   const confirmDelete = () =>
@@ -134,7 +133,7 @@ export function ListIdeaPage({ id }: { id: string }) {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          back();
+          onClose();
           remove.mutate(id);
         },
       },
@@ -143,7 +142,6 @@ export function ListIdeaPage({ id }: { id: string }) {
   return (
     <SheetSubPage
       title={idea?.content?.title ?? "Idea"}
-      backLabel="Back to Lists"
       rightAction={idea?.content ? <StageButton id={id} stage={idea.content.stage} /> : undefined}
     >
       {!idea ? (

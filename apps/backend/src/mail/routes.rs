@@ -106,6 +106,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(directory_key))
         .routes(routes!(access_token))
         .merge(super::trust::routes())
+        .merge(super::sender_logo::routes())
         .merge(super::proxy::routes())
         .merge(super::sync::routes())
         .merge(super::realtime::routes())

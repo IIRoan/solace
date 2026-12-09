@@ -14,23 +14,31 @@ import { createRoot, type Root } from "react-dom/client";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
-jest.mock("@workspace/ui/components/ui/blobatar-avatar", () => ({
-  BlobatarAvatar: ({
+jest.mock("@workspace/ui/components/ui/identity-avatar", () => ({
+  IdentityAvatar: ({
     email,
     name,
     src,
+    logo,
   }: {
     email?: string;
     name?: string;
     src?: string | null;
+    logo?: string | null;
   }) => (
     <div
-      data-testid="blobatar-avatar"
+      data-testid="identity-avatar"
       data-email={email}
       data-name={name}
       data-src={src ?? ""}
+      data-logo={logo ?? ""}
     />
   ),
+}));
+
+jest.mock("@workspace/calendar-client/use-sender-logo", () => ({
+  useSenderLogo: (_api: unknown, domain?: string | null) =>
+    domain === "bank.example" ? "data:image/webp;base64,BANK" : null,
 }));
 
 jest.mock("@/hooks/use-solace-profile-image", () => ({
@@ -59,17 +67,24 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-function render(props: { email: string; name?: string }) {
+const passedMail = {
+  from: [{ email: "noreply@bank.example" }],
+  "header:Authentication-Results:asText:all": [
+    "mx.solace.test; dmarc=pass header.from=bank.example policy.dmarc=reject",
+  ],
+};
+
+function render(props: Parameters<typeof SenderAvatar>[0]) {
   act(() => {
     root.render(<SenderAvatar {...props} />);
   });
 }
 
 describe("SenderAvatar", () => {
-  it("seeds the blobatar from the email address", () => {
+  it("passes the address the mark is drawn from", () => {
     render({ email: "alice@acme.com", name: "Alice Example" });
 
-    const avatar = container.querySelector("[data-testid='blobatar-avatar']");
+    const avatar = container.querySelector("[data-testid='identity-avatar']");
     expect(avatar?.getAttribute("data-email")).toBe("alice@acme.com");
     expect(avatar?.getAttribute("data-name")).toBe("Alice Example");
   });
@@ -77,16 +92,21 @@ describe("SenderAvatar", () => {
   it("shows a looked-up Solace profile picture when one exists", () => {
     render({ email: "alice@acme.com", name: "Alice Example" });
 
-    const avatar = container.querySelector("[data-testid='blobatar-avatar']");
+    const avatar = container.querySelector("[data-testid='identity-avatar']");
     expect(avatar?.getAttribute("data-src")).toBe(
       "https://api.solace.test/api/profiles/avatars/avatar-alice",
     );
   });
 
-  it("still seeds from email when no display name is provided", () => {
-    render({ email: "billing@acme.com" });
+  it("shows a logo only for the DMARC-passing sender of that mail", () => {
+    render({ email: "noreply@bank.example", message: passedMail });
+    const avatar = () => container.querySelector("[data-testid='identity-avatar']");
+    expect(avatar()?.getAttribute("data-logo")).toBe("data:image/webp;base64,BANK");
 
-    const avatar = container.querySelector("[data-testid='blobatar-avatar']");
-    expect(avatar?.getAttribute("data-email")).toBe("billing@acme.com");
+    render({ email: "noreply@bank.example" });
+    expect(avatar()?.getAttribute("data-logo")).toBe("");
+
+    render({ email: "ana@other.example", message: passedMail });
+    expect(avatar()?.getAttribute("data-logo")).toBe("");
   });
 });

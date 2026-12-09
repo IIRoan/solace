@@ -306,3 +306,19 @@ pub struct PutMailTrustRequest {
     #[schema(required = true, max_length = 1_400_000)]
     pub expected_encrypted_trust: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MailSenderLogoRequest {
+    /// A From domain whose DMARC pass the client checked; sent in the body so it never sits in a URL.
+    #[schema(min_length = 4, max_length = 253)]
+    pub domain: String,
+}
+
+/// The domain's verified BIMI logo as a small WebP `data:` URL, or null.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailSenderLogo {
+    #[schema(required = true)]
+    pub logo: Option<String>,
+}

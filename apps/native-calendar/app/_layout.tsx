@@ -1,6 +1,7 @@
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Stack } from "expo-router";
 import "@workspace/native-core/lib/install-native-crypto";
+import "@workspace/native-core/lib/reanimated-logger";
 import { QueryProvider } from "@workspace/native-core/providers/QueryProvider";
 import {
   AuthProvider,

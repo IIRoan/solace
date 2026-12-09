@@ -65,8 +65,8 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheetHeader: ({ children }: { children: ReactNode }) => children,
   BottomSheetScrollView: ({ children }: { children: ReactNode }) => children,
 }));
-jest.mock("@workspace/native-core/components/BlobatarAvatar", () => ({
-  BlobatarAvatar: () => null,
+jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({
+  IdentityAvatar: () => null,
 }));
 jest.mock("@workspace/native-core/lib/open-external-link", () => ({
   openExternalLink: jest.fn(),

@@ -10,7 +10,7 @@ import { ListDetail } from "@/components/lists/list-detail";
 import { ListsBoard } from "@/components/lists/lists-board";
 import { ListsColumn } from "@/components/lists/lists-column";
 import { ListsSettings } from "@/components/lists/lists-settings";
-import { deleteListIdea, useListIdeas, useListSections } from "@/hooks/use-lists";
+import { deleteListIdea, useListIdeas, useListPicturesRefresh, useListSections } from "@/hooks/use-lists";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { useSession } from "@/lib/auth-client";
@@ -156,6 +156,7 @@ export function ListsPageContent() {
   );
   const { ready } = useLoginRedirect();
   const lists = useListIdeas();
+  useListPicturesRefresh();
 
   return (
     <>

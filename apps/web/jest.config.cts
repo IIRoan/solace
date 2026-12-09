@@ -10,7 +10,7 @@ module.exports = {
   setupFiles: ["<rootDir>/jest.setup.ts"],
   testEnvironment: "node",
   transformIgnorePatterns: [
-    "/node_modules/(?!(better-auth|@better-auth|blobatar|@blobatar)/)",
+    "/node_modules/(?!(better-auth|@better-auth)/)",
   ],
   testMatch: [
     "<rootDir>/__tests__/**/*.test.ts",

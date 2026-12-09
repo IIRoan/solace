@@ -14,7 +14,7 @@ import type {
 } from "@workspace/calendar-core";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import {
   SheetPageStack,
@@ -112,7 +112,7 @@ export function MailRecipientsButton({ summary, fullDate }: MailRecipientsButton
                                 key={`${group.kind}:${index}`}
                                 label={recipient.self ? `${displayName(recipient)} · you` : displayName(recipient)}
                                 detail={recipient.name?.trim() ? recipient.email : undefined}
-                                leading={<BlobatarAvatar email={recipient.email} name={recipient.name} size={32} />}
+                                leading={<IdentityAvatar email={recipient.email} name={recipient.name} size={32} />}
                                 chevron
                                 onPress={() => pageStack.push(`${group.kind}:${index}`)}
                               />
@@ -144,7 +144,7 @@ function RecipientPage({ recipient, onDone }: { recipient: SummarizedMailRecipie
           <SheetGroup>
             <SheetItem
               label={recipient.email}
-              leading={<BlobatarAvatar email={recipient.email} name={recipient.name} size={32} />}
+              leading={<IdentityAvatar email={recipient.email} name={recipient.name} size={32} />}
             />
           </SheetGroup>
         </SheetSection>

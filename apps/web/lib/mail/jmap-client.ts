@@ -40,6 +40,7 @@ import {
   CONTENT_TYPE_JMAP_PROPERTY,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   SIMPLELOGIN_JMAP_PROPERTIES,
+  SENDER_LOGO_JMAP_PROPERTIES,
   encryptionProtocolHeaders,
   type MailboxNameCipher,
 } from "@workspace/calendar-core";
@@ -152,6 +153,7 @@ const EMAIL_LIST_GET_PROPERTIES = [
   "preview",
   "hasAttachment",
   CONTENT_TYPE_JMAP_PROPERTY,
+  ...SENDER_LOGO_JMAP_PROPERTIES,
   // Intentionally omit bodyStructure: Stalwart encryption-at-rest makes
   // MIME-tree fetches touch blobs for every list row (1–3s through the proxy).
   // Full bodyStructure is loaded when a message is opened.

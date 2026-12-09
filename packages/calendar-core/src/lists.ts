@@ -11,7 +11,7 @@ export function listShareInviteQueryKey(inviteId: string) {
 }
 
 export const LIST_KINDS = ["date", "watch", "play", "cook"] as const;
-export const LIST_STAGES = ["idea", "next", "doing", "done"] as const;
+export const LIST_STAGES = ["idea", "next", "doing", "hold", "done"] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
 export type ListStage = (typeof LIST_STAGES)[number];
 
@@ -35,6 +35,7 @@ export const LIST_STAGE_LABELS: Record<ListStage, string> = {
   idea: "Ideas",
   next: "Up next",
   doing: "Doing",
+  hold: "On hold",
   done: "Done",
 };
 
@@ -43,6 +44,7 @@ export const LIST_STAGE_SWITCH_LABELS: Record<ListStage, string> = {
   idea: "Idea",
   next: "Up next",
   doing: "Doing",
+  hold: "On hold",
   done: "Done",
 };
 
@@ -83,6 +85,9 @@ const webUrlSchema = z
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 export const LIST_IMAGE_PREFIX = "data:image/webp;base64,";
+
+/** Raised whenever link previews return better pictures, so every linked idea reads its link once more. */
+export const LIST_PICTURES_VERSION = 2;
 
 /** Pictures arrive from the API as small WebP data URLs, so viewers never contact an image host. */
 const imageSchema = z
@@ -203,6 +208,8 @@ const GAME_STORES: Record<string, string> = {
   "nintendo.com": "Nintendo Switch",
   "playstation.com": "PlayStation",
   "xbox.com": "Xbox",
+  "apps.apple.com": "App Store",
+  "play.google.com": "Google Play",
 };
 
 /** Where a game is played, read from its store link, or null for any other link. */
@@ -249,7 +256,7 @@ export function groupListIdeas(
   section: string | null,
   sections: readonly ListSection[],
 ): Record<ListStage, ListIdea[]> {
-  const groups: Record<ListStage, ListIdea[]> = { idea: [], next: [], doing: [], done: [] };
+  const groups: Record<ListStage, ListIdea[]> = { idea: [], next: [], doing: [], hold: [], done: [] };
   for (const idea of ideas) {
     if (!idea.content) {
       groups.idea.push(idea);
@@ -340,7 +347,11 @@ export function listContentFromPreview(preview: ListLinkPreview, fallbackKind: s
     ...(preview.englishTitle ? { englishTitle: preview.englishTitle } : {}),
   };
   const kind = preview.kind ?? fallbackKind;
-  const store = kind === "play" ? listGameStore(preview.url) : null;
+  // A game read from IGDB is played where its first store link points.
+  const store =
+    kind === "play"
+      ? [preview.url, ...preview.related.map((link) => link.url)].map(listGameStore).find(Boolean) ?? null
+      : null;
   const content = parseListItemContent({
     v: 1,
     kind,
@@ -390,21 +401,86 @@ export function listSearchQuery(text: string): string | null {
   return query.slice(0, LIST_SEARCH_MAX);
 }
 
-export function listSearchQueryKey(query: string) {
-  return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase()] as const;
+export type ListSearchSource = Schema<"ListSearchSource">;
+
+/** The sites a search asks, each on its own so its titles show as soon as it answers. */
+export const LIST_SEARCH_SITES = [
+  { source: "imdb", label: "IMDb" },
+  { source: "myanimelist", label: "MyAnimeList" },
+  { source: "steam", label: "Steam" },
+  { source: "igdb", label: "IGDB" },
+] as const satisfies readonly { source: ListSearchSource; label: string }[];
+
+export function listSearchQueryKey(query: string, source: ListSearchSource) {
+  return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase(), source] as const;
+}
+
+/** One site's titles for a search. */
+export type ListSearchAnswer = { source: ListSearchSource; results: readonly ListSearchResult[] };
+
+/** MyAnimeList's row for an anime IMDb also lists, and IGDB's for a game Steam sells, say more. */
+const RICHER_SOURCES: ReadonlySet<ListSearchSource> = new Set<ListSearchSource>(["myanimelist", "igdb"]);
+
+function plainTitle(title: string): string {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function sameListTitle(a: ListSearchResult, b: ListSearchResult): boolean {
+  return a.kind === b.kind && a.year != null && a.year === b.year && plainTitle(a.title) === plainTitle(b.title);
+}
+
+function titleWords(title: string): string[] {
+  return title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/** 0 for the title asked for, 1 for one starting with it, 2 for one holding each word, else 3. */
+function listTitleMatch(query: string, title: string): number {
+  const wanted = plainTitle(query);
+  const plain = plainTitle(title);
+  if (plain === wanted) return 0;
+  if (plain.startsWith(wanted)) return 1;
+  const words = titleWords(title);
+  return titleWords(query).every((word) => words.some((own) => own.startsWith(word))) ? 2 : 3;
+}
+
+/** One list across all sites, one row per title: the section in view's kind first, then the closest titles, each site's best before anyone's second; a title two sites found keeps the richer site's details. */
+export function mergeListSearchAnswers(
+  query: string,
+  answers: readonly ListSearchAnswer[],
+  kind: string | null = null,
+): ListSearchResult[] {
+  const rows: { source: ListSearchSource; result: ListSearchResult; place: number }[] = [];
+  for (const { source, results } of answers) {
+    results.forEach((result, place) => {
+      const index = rows.findIndex(
+        (row) => row.result.url === result.url || (row.source !== source && sameListTitle(row.result, result)),
+      );
+      const existing = rows[index];
+      if (!existing) {
+        rows.push({ source, result, place });
+        return;
+      }
+      const richer = RICHER_SOURCES.has(source) && !RICHER_SOURCES.has(existing.source);
+      const kept = richer ? { source, result } : existing;
+      const image = kept.result.image ?? (richer ? existing.result.image : result.image);
+      rows[index] = { source: kept.source, result: { ...kept.result, image }, place: Math.min(place, existing.place) };
+    });
+  }
+  const ranked = rows.map(({ result, place }) => ({
+    result,
+    place,
+    other: result.kind === kind ? 0 : 1,
+    match: listTitleMatch(query, result.title),
+  }));
+  // Array sort is stable, so equal rows stay in the order their sites answered.
+  ranked.sort((a, b) => a.other - b.other || a.match - b.match || a.place - b.place);
+  return ranked.map((row) => row.result);
 }
 
 /** "Anime · 2023 · MyAnimeList 9.24", or what of it is known. */
 export function listSearchResultSummary(result: ListSearchResult): string {
   const site = result.score != null ? `${result.site} ${result.score}` : result.site;
   return [result.mediaType, result.year, site].filter((part) => part != null && part !== "").join(" · ");
-}
-
-/** Results by kind in board order, leaving out kinds with none. */
-export function groupListSearchResults(results: readonly ListSearchResult[]) {
-  return LIST_KINDS.map((kind) => ({ kind, results: results.filter((result) => result.kind === kind) })).filter(
-    (group) => group.results.length > 0,
-  );
 }
 
 /** A typed idea without a link. */

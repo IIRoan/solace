@@ -312,6 +312,13 @@ export function E2eeProvider({
           getAccountKeyVersion(deviceKeys.accountKey) >=
             (envelope?.keyVersion ?? 1)
         ) {
+          // Only the sign-in password moves an account off its first key, and only when the envelope is known to hold this device's key.
+          if (
+            envelope?.keyVersion === 1 &&
+            !signInPassword &&
+            envelopeSalt === envelope.kdfSalt
+          )
+            return isStale() ? null : "upgrade-required";
           const { accountKey, blindIndexKey } = deviceKeys;
 
           if (isStale()) {
