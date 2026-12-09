@@ -54,7 +54,7 @@ static RESOLVER: LazyLock<Option<TokioResolver>> = LazyLock::new(|| {
 });
 /// DigiCert, GlobalSign and SSL.com mark roots (SSL.com also issues for Sectigo and Entrust), from each CA's site.
 static ROOTS: LazyLock<Vec<CertificateDer<'static>>> =
-    LazyLock::new(|| pem_certificates(include_bytes!("sender_logo/mark-roots.pem")));
+    LazyLock::new(|| pem_certificates(include_bytes!("sender_logo/mark-roots.crt")));
 
 #[allow(clippy::panic)]
 fn pattern(source: &str) -> Regex {
@@ -279,7 +279,7 @@ mod tests {
 
     use super::*;
 
-    const WISE: &[u8] = include_bytes!("sender_logo/test-wise.com.pem");
+    const WISE: &[u8] = include_bytes!("sender_logo/test-wise.com.crt");
 
     /// 2027-01-01, inside the fixture's validity (2026-07-01 to 2027-07-30).
     fn valid_time() -> UnixTime {
@@ -305,7 +305,7 @@ mod tests {
         assert!(verified_logo(pem.as_bytes(), "wise.com", valid_time()).is_none());
         assert!(
             verified_logo(
-                include_bytes!("sender_logo/mark-roots.pem"),
+                include_bytes!("sender_logo/mark-roots.crt"),
                 "wise.com",
                 valid_time()
             )
