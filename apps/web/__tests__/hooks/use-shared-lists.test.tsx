@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import {
   LIST_IDEAS_QUERY_KEY,
+  LIST_IMAGE_PREFIX,
+  LIST_PICTURES_VERSION,
   changeListSection,
   listContentFromTitle,
   resolveListSections,
@@ -16,6 +18,7 @@ import {
 } from "@workspace/calendar-core";
 import {
   useListIdeas,
+  useListPicturesRefresh,
   useListSections,
   useListSharing,
   type ListsApi,
@@ -169,5 +172,81 @@ describe("list sections", () => {
       await queryClient.refetchQueries({ queryKey: LIST_IDEAS_QUERY_KEY });
     });
     expect(refreshSettings).toHaveBeenCalled();
+  });
+});
+
+describe("refreshing old pictures", () => {
+  const url = "https://store.steampowered.com/app/1145350/";
+  const linked: ListIdea = {
+    ...idea("a".repeat(32), null),
+    content: { ...listContentFromTitle("Hades II", "play"), note: "Co-op night", source: { url }, image: `${LIST_IMAGE_PREFIX}b2xk` },
+  };
+  const sharper = `${LIST_IMAGE_PREFIX}bmV3`;
+
+  function mountRefresh(version: number | undefined) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const board: ListBoard = { ideas: [linked, idea("b".repeat(32), null)], share: null };
+    queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, board);
+    const api = {
+      listListIdeas: jest.fn<ListsApi["listListIdeas"]>(() => Promise.resolve(board)),
+      updateListIdea: jest.fn<ListsApi["updateListIdea"]>((id, saved) => Promise.resolve({ ...idea(id, null), content: saved })),
+      previewListLink: jest.fn((link: string) => Promise.resolve({ url: link, image: sharper })),
+      getUserSettings: jest.fn(() => Promise.resolve({ listPicturesVersion: version })),
+      updateUserSettings: jest.fn((_update: unknown, _isCurrent?: () => boolean) => Promise.resolve({})),
+    };
+    // The refresh calls only these methods.
+    const platform: ListsPlatform = { api: api as unknown as ListsApi, notify: jest.fn(), refreshSettings: jest.fn() };
+    function Probe() {
+      useListPicturesRefresh(platform, true);
+      return null;
+    }
+    root = createRoot(document.createElement("div"));
+    act(() => root?.render(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>));
+    return { api, queryClient };
+  }
+
+  it("swaps in each linked idea's sharper picture, keeps everything else and marks the account done", async () => {
+    const { api, queryClient } = mountRefresh(LIST_PICTURES_VERSION - 1);
+    await settle();
+    await settle();
+
+    expect(api.previewListLink).toHaveBeenCalledTimes(1);
+    expect(api.updateListIdea).toHaveBeenCalledWith("a".repeat(32), { ...linked.content, image: sharper }, null);
+    expect(api.updateUserSettings).toHaveBeenCalledWith({ listPicturesVersion: LIST_PICTURES_VERSION }, expect.any(Function));
+    const cached = queryClient.getQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY);
+    expect(cached?.ideas[0]?.content?.note).toBe("Co-op night");
+    expect(cached?.ideas[0]?.content?.image).toBe(sharper);
+  });
+
+  it("reads no links once the account has this version's pictures", async () => {
+    const { api } = mountRefresh(LIST_PICTURES_VERSION);
+    await settle();
+
+    expect(api.previewListLink).not.toHaveBeenCalled();
+    expect(api.updateListIdea).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a page the API could not read", { error: "Validation Error", message: "That page could not be read.", statusCode: 400 }, true],
+    ["a rate-limited read", { error: "Too Many Requests", message: "Slow down.", statusCode: 429 }, false],
+    ["a dropped connection", new TypeError("Failed to fetch"), false],
+  ])("after %s, marks the account done only when that read cannot succeed later", async (_case, failure, done) => {
+    const { api } = mountRefresh(LIST_PICTURES_VERSION - 1);
+    api.previewListLink.mockImplementation(() => Promise.reject(failure));
+    await settle();
+    await settle();
+
+    expect(api.updateListIdea).not.toHaveBeenCalled();
+    expect(api.updateUserSettings).toHaveBeenCalledTimes(done ? 1 : 0);
+  });
+
+  it("leaves an idea whose picture did not change untouched", async () => {
+    const { api } = mountRefresh(LIST_PICTURES_VERSION - 1);
+    api.previewListLink.mockImplementation((link: string) => Promise.resolve({ url: link, image: `${LIST_IMAGE_PREFIX}b2xk` }));
+    await settle();
+    await settle();
+
+    expect(api.updateListIdea).not.toHaveBeenCalled();
+    expect(api.updateUserSettings).toHaveBeenCalledTimes(1);
   });
 });

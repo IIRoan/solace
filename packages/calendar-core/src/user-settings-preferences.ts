@@ -32,6 +32,7 @@ export const SEALED_USER_SETTINGS_FIELDS = [
   "lists",
   "listSections",
   "listInvite",
+  "listPicturesVersion",
 ] as const satisfies ReadonlyArray<keyof UserSettings>;
 
 export type UserSettingsPreferences = Pick<
@@ -78,6 +79,7 @@ const preferenceSchemas = {
   lists: listsPreferencesSchema,
   listSections: listSectionsSchema,
   listInvite: listInviteLinkSchema,
+  listPicturesVersion: z.number().int().min(1),
 } satisfies Record<keyof UserSettingsPreferences, z.ZodTypeAny>;
 
 function isSealedField(key: string): key is keyof UserSettingsPreferences {

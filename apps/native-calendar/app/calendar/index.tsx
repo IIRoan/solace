@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { StyleSheet, View, type ViewStyle } from "react-native";
+import { StyleSheet, type ViewStyle } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   buildPaddedCalendarMonthRanges,
@@ -27,7 +27,7 @@ import {
 import { getSurroundingCalendarDateRange } from "../../src/components/calendar/navigation-utils";
 import { AppScreen } from "@workspace/native-core/components/layout";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import { CalendarScreenToolbar, ListsLayer } from "../../src/components/lists/ListsPage";
+import { CalendarScreenToolbar, ListsCard } from "../../src/components/lists/ListsPage";
 import { ListsSheet } from "../../src/components/lists/ListsSheet";
 import { useListsPage } from "../../src/hooks/use-lists-page";
 import { CalendarDrawerSheet } from "../../src/components/calendar/CalendarDrawerSheet";
@@ -252,7 +252,7 @@ export default function CalendarScreen() {
           />
         }
       >
-        <View style={styles.sheet}>
+        <ListsCard lists={lists} style={styles.sheet}>
           {settingsFirstLoad ? (
             // Views wait for the account time zone so they never paint a day in the wrong zone first.
             <CenteredLoader
@@ -304,8 +304,7 @@ export default function CalendarScreen() {
               onEventPress={handleTimelineEventPress}
             />
           )}
-          {lists.shown ? <ListsLayer lists={lists} /> : null}
-        </View>
+        </ListsCard>
       </AppScreen>
       <CalendarDrawerSheet
         visible={drawerOpen}

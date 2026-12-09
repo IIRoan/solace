@@ -9,6 +9,7 @@ import {
 import {
   useAddListIdea,
   useListIdeas,
+  useListPicturesRefresh,
   useListSearch,
   useListSections,
   useListShareInvite,
@@ -46,9 +47,15 @@ export function useNativeListIdeas() {
   return useListIdeas(useListsPlatform(), useNativeListsEnabled() && isReady);
 }
 
+/** Gives ideas saved before sharper pictures theirs, once per account; only the Lists page mounts it. */
+export function useNativeListPicturesRefresh() {
+  const { isReady } = useE2ee();
+  useListPicturesRefresh(useListsPlatform(), useNativeListsEnabled() && isReady);
+}
+
 /** Films, series, anime and games matching what is typed in the Lists search field. */
-export function useNativeListSearch(text: string) {
-  return useListSearch(calendarApiService, text);
+export function useNativeListSearch(text: string, kind: string | null) {
+  return useListSearch(calendarApiService, text, kind);
 }
 
 /** Adds a search result, link or typed idea, offering Undo in a toast. */

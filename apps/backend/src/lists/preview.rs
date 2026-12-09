@@ -196,9 +196,18 @@ pub async fn preview(
             None => None,
         }
     };
-    let (picture, ()) = tokio::join!(picture, watch::link_related(fetch, &mut preview));
+    let (mut picture, ()) = tokio::join!(picture, watch::link_related(fetch, &mut preview));
+    // MyAnimeList's pictures are at most 425 pixels wide; IMDb's poster of the same anime is sharp.
+    if let (ListLinkSource::Myanimelist, Some(id)) = (preview.source, preview.imdb_id.as_deref()) {
+        picture = imdb_poster(fetch, id).await.or(picture);
+    }
     preview.image = picture;
     Ok(preview)
+}
+
+async fn imdb_poster(fetch: &SafeFetch, id: &str) -> Option<String> {
+    let (_, poster) = imdb(fetch, id).await.ok()?;
+    image(fetch, &poster?).await
 }
 
 fn host(url: &Url) -> String {

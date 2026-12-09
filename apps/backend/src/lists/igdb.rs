@@ -96,10 +96,8 @@ impl Igdb {
         let body = success(response)?;
         let value = body.get("access_token")?.as_str()?.to_owned();
         let lifetime = Duration::from_secs(body.get("expires_in")?.as_u64()?);
-        *cached = Some((
-            value.clone(),
-            Instant::now() + lifetime.saturating_sub(TOKEN_MARGIN),
-        ));
+        let expires = Instant::now().checked_add(lifetime.saturating_sub(TOKEN_MARGIN))?;
+        *cached = Some((value.clone(), expires));
         Some(value)
     }
 
@@ -560,5 +558,26 @@ mod tests {
             .unwrap();
         assert_eq!(renewed[0]["name"], "Bearer token-2");
         assert_eq!(tokens.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_token_lifetime_past_any_clock_is_refused_instead_of_overflowing() {
+        let app = Router::new().route(
+            "/token",
+            route(|| async {
+                axum::Json(json!({ "access_token": "token", "expires_in": u64::MAX }))
+            }),
+        );
+        let base = format!("http://igdb.test:{}", serve(app).await);
+        let igdb = Igdb::at(
+            &IgdbConfig {
+                client_id: "example-client".into(),
+                client_secret: "example-secret".into(),
+            },
+            &format!("{base}/token"),
+            &format!("{base}/v4"),
+        );
+
+        assert!(igdb.token(&safe_fetch(public_lookup())).await.is_none());
     }
 }

@@ -18,7 +18,6 @@ import {
   addListIngredient,
   addListStep,
   groupListIdeas,
-  groupListSearchResults,
   isListLink,
   listContentFromPreview,
   listContentFromSearchResult,
@@ -156,8 +155,26 @@ describe("searching titles", () => {
     expect(listSearchResultSummary(game)).toBe("Game · Steam");
   });
 
-  it("groups results by kind in board order", () => {
-    expect(groupListSearchResults([game, frieren]).map((group) => group.kind)).toEqual(["watch", "play"]);
+  it("ranks one list across sites by how closely each title matches, not by which site answered first", () => {
+    const imdb = (title: string, id: number) => ({ ...frieren, title, url: `https://www.imdb.com/title/tt000000${id}/`, site: "IMDb", mediaType: "TV series", year: 2010 + id });
+    const steam = (title: string, id: number) => ({ ...game, title, url: `https://store.steampowered.com/app/${id}/` });
+    const answers = [
+      { source: "imdb" as const, results: [imdb("Hollow Kingdom", 1), imdb("The Hollow Knight Story", 2)] },
+      { source: "steam" as const, results: [steam("Hollow Knight: Silksong", 3), steam("Hollow Knight", 4)] },
+    ];
+    expect(mergeListSearchAnswers("hollow knight", answers).map((row) => row.title)).toEqual([
+      "Hollow Knight",
+      "Hollow Knight: Silksong",
+      "The Hollow Knight Story",
+      "Hollow Kingdom",
+    ]);
+    expect(mergeListSearchAnswers("hollow", answers).map((row) => row.title)).toEqual([
+      "Hollow Kingdom",
+      "Hollow Knight: Silksong",
+      "Hollow Knight",
+      "The Hollow Knight Story",
+    ]);
+    expect(mergeListSearchAnswers("hollow", answers, "play").map((row) => row.kind)).toEqual(["play", "play", "watch", "watch"]);
   });
 
   it("merges each site's answer as it comes, keeping one row per title with the richer site's details", () => {

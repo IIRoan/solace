@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import {
   LISTS_ACCESS_QUERY_KEY,
   LIST_IDEAS_QUERY_KEY,
+  LIST_PICTURES_VERSION,
   LIST_SEARCH_SITES,
   getErrorMessage,
+  isApiError,
   listContentFromPreview,
   listContentFromSearchResult,
   listContentFromTitle,
@@ -46,6 +48,8 @@ export type ListsApi = Pick<
   | "joinListShare"
   | "endListShare"
   | "saveListSections"
+  | "getUserSettings"
+  | "updateUserSettings"
 >;
 
 /** What differs per app: its API instance, its toasts (with Undo when `undo` is given) and re-reading its settings. */
@@ -107,8 +111,8 @@ function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | 
   return { site, search };
 }
 
-/** Titles matching what is typed, each site asked once typing pauses and shown as it answers; `sites` says which have, `message` why there are none. */
-export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string) {
+/** Titles matching what is typed, each site asked once typing pauses and shown as it answers, the section in view's `kind` first; `sites` says which have, `message` why there are none. */
+export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null) {
   const typed = listSearchQuery(text);
   const [query, setQuery] = useState(typed);
   useEffect(() => {
@@ -131,7 +135,7 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
     .filter(({ search }) => search.data !== undefined)
     .sort((a, b) => a.search.dataUpdatedAt - b.search.dataUpdatedAt)
     .map(({ site, search }) => ({ source: site.source, results: search.data ?? [] }));
-  const results = typed === null ? [] : mergeListSearchAnswers(typed, arrived);
+  const results = typed === null ? [] : mergeListSearchAnswers(typed, arrived, kind);
   const searching = typed !== null && sites.some((site) => !site.done);
   let message: string | null = null;
   if (answered && !searching && results.length === 0) {
@@ -244,6 +248,65 @@ export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   });
 
   return { ideas, share, create, update, remove, preview };
+}
+
+/** Under the API's 30 link reads a minute, leaving room for the ideas the user adds meanwhile. */
+const PICTURE_REFRESH_PACE_MS = 2_500;
+
+/** Once per `LIST_PICTURES_VERSION`, reads each linked idea's link again so ideas saved before sharper pictures get them; mount it once, where the board shows. */
+export function useListPicturesRefresh(platform: ListsPlatform, enabled: boolean) {
+  const queryClient = useQueryClient();
+  const api = platform.api;
+  const loaded = useQuery({ ...boardQuery(platform, enabled), select: () => true }).data === true;
+  const { mutateAsync: swapPicture } = useMutation({
+    scope: LIST_WRITES,
+    // Read when its turn comes, so edits queued before it are kept.
+    mutationFn: async ({ id, image }: { id: string; image: string }) => {
+      const board = cachedBoard(queryClient);
+      const content = board?.ideas.find((idea) => idea.id === id)?.content;
+      return content && content.image !== image
+        ? api.updateListIdea(id, { ...content, image }, editShare(board, id))
+        : null;
+    },
+    onSuccess: (idea) => {
+      if (idea) storeIdea(queryClient, idea);
+    },
+  });
+
+  useEffect(() => {
+    if (!loaded) return;
+    let stopped = false;
+    const refresh = async () => {
+      if (((await api.getUserSettings()).listPicturesVersion ?? 0) >= LIST_PICTURES_VERSION) return;
+      const linked = (cachedBoard(queryClient)?.ideas ?? []).flatMap((idea) =>
+        idea.content?.source ? [{ id: idea.id, url: idea.content.source.url }] : [],
+      );
+      let complete = true;
+      for (const [index, { id, url }] of linked.entries()) {
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, PICTURE_REFRESH_PACE_MS));
+        if (stopped) return;
+        const image = await api.previewListLink(url).then(
+          (preview) => preview.image,
+          (error: unknown) => {
+            // A page the API could not read stays as it is; a dropped or limited read is tried again next time.
+            if (!isApiError(error) || error.statusCode >= 500 || [408, 429].includes(error.statusCode))
+              complete = false;
+            return null;
+          },
+        );
+        if (image && !stopped)
+          await swapPicture({ id, image }).catch(() => {
+            complete = false;
+          });
+      }
+      if (!stopped && complete)
+        await api.updateUserSettings({ listPicturesVersion: LIST_PICTURES_VERSION }, () => !stopped);
+    };
+    refresh().catch(() => undefined);
+    return () => {
+      stopped = true;
+    };
+  }, [api, loaded, queryClient, swapPicture]);
 }
 
 /** The account's own sections, kept in its sealed settings by the app. */

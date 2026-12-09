@@ -12,13 +12,12 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
   LIST_STAGES,
   LIST_STAGE_LABELS,
   groupListIdeas,
-  groupListSearchResults,
   isListLink,
   listLinkHost,
   listOrderAt,
@@ -43,10 +42,12 @@ import {
   type SheetItemProps,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
+import { useKeyboard } from "@workspace/native-core/hooks/use-keyboard";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useNativeAddListIdea,
   useNativeListIdeas,
+  useNativeListPicturesRefresh,
   useNativeListSearch,
   useNativeListSections,
   useNativeListsPreferences,
@@ -109,14 +110,16 @@ function OwnIdeaBar({
         </Pressable>
       </View>
       {picking ? (
-        <ListKindChips
-          value={target.id}
-          onChange={(next) => {
-            setChosen(next);
-            setPicking(false);
-          }}
-          sections={sections}
-        />
+        <View style={styles.bleed}>
+          <ListKindChips
+            value={target.id}
+            onChange={(next) => {
+              setChosen(next);
+              setPicking(false);
+            }}
+            sections={sections}
+          />
+        </View>
       ) : null}
     </>
   );
@@ -166,25 +169,22 @@ function SiteChips({ sites }: { sites: ReturnType<typeof useNativeListSearch>["s
   );
 }
 
-/** What typing in the add field shows in place of the board: matching titles, or the link. */
+/** What typing in the add field shows in place of the board: one list of matching titles across every site, or the link. */
 function ListsSearchResults({
   add,
   text,
   kind,
-  sections,
   onDone,
 }: {
   add: ReturnType<typeof useNativeAddListIdea>;
   text: string;
   kind: string | null;
-  sections: readonly ListSection[];
   onDone: () => void;
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { results, sites, message } = useNativeListSearch(text);
+  const { results, sites, message } = useNativeListSearch(text, kind);
   const value = text.trim();
-  const groups = groupListSearchResults(results);
 
   if (isListLink(value)) {
     return (
@@ -207,11 +207,11 @@ function ListsSearchResults({
   return (
     <>
       {listSearchQuery(value) !== null ? <SiteChips sites={sites} /> : null}
-      {groups.map((group) => (
-        <Arriving key={group.kind}>
-          <SheetSection title={listSectionOf(sections, group.kind).label}>
+      {results.length > 0 ? (
+        <Arriving>
+          <SheetSection>
             <SheetGroup>
-              {group.results.map((result) => (
+              {results.map((result) => (
                 <ArrivingItem
                   key={result.url}
                   leading={
@@ -233,7 +233,7 @@ function ListsSearchResults({
             </SheetGroup>
           </SheetSection>
         </Arriving>
-      ))}
+      ) : null}
       {message ? <Text style={[styles.meta, styles.status]}>{message}</Text> : null}
     </>
   );
@@ -269,8 +269,14 @@ function ListsSearchView({
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const value = text.trim();
+  // The keyboard and the bar riding on it cover the list's foot, so the last results scroll up above them.
+  const { settledInset } = useKeyboard();
   return (
-    <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <ScrollView
+      contentContainerStyle={[styles.results, { paddingBottom: theme.spacing["6"] + settledInset }]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       {isListLink(value) ? null : (
         <OwnIdeaBar
           value={value}
@@ -283,7 +289,7 @@ function ListsSearchView({
         />
       )}
       <AddingStatus adding={add.adding} />
-      <ListsSearchResults add={add} text={text} kind={kind} sections={sections} onDone={onDone} />
+      <ListsSearchResults add={add} text={text} kind={kind} onDone={onDone} />
     </ScrollView>
   );
 }
@@ -293,6 +299,7 @@ function StagePager({
   stages,
   shown,
   pagerRef,
+  progress,
   locked,
   onSettle,
   renderStage,
@@ -300,6 +307,7 @@ function StagePager({
   stages: readonly ListStage[];
   shown: ListStage;
   pagerRef: RefObject<FlatList<ListStage> | null>;
+  progress: SharedValue<number>;
   locked: boolean;
   onSettle: (stage: ListStage) => void;
   renderStage: (stage: ListStage) => ReactNode;
@@ -307,6 +315,13 @@ function StagePager({
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [width, setWidth] = useState(0);
+  const { settledInset } = useKeyboard();
+  // Only a swipe moves the tabs as it goes; a tapped tab's own scroll would flick through the stages between.
+  const swiping = useRef(false);
+  const follow = (x: number) => {
+    const next = stages[pagerIndexAt(x, width, stages.length)];
+    if (next && next !== shown) onSettle(next);
+  };
   return (
     <View style={styles.page} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       {width > 0 ? (
@@ -315,21 +330,33 @@ function StagePager({
           ref={pagerRef}
           data={stages}
           keyExtractor={(stage) => stage}
-          extraData={renderStage}
+          extraData={[renderStage, settledInset]}
           horizontal
           pagingEnabled
           scrollEnabled={!locked}
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={Math.max(stages.indexOf(shown), 0)}
           getItemLayout={(_data, index) => ({ length: width, offset: width * index, index })}
+          // A new pager starts on the shown stage without a scroll event, so the stage pill is placed there by hand.
+          onLayout={() => progress.set(Math.max(stages.indexOf(shown), 0))}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={() => {
+            swiping.current = true;
+          }}
+          onScroll={(event) => {
+            const x = event.nativeEvent.contentOffset.x;
+            progress.set(width > 0 ? x / width : 0);
+            if (swiping.current) follow(x);
+          }}
           onMomentumScrollEnd={(event) => {
-            const next = stages[pagerIndexAt(event.nativeEvent.contentOffset.x, width, stages.length)];
-            if (next) onSettle(next);
+            swiping.current = false;
+            follow(event.nativeEvent.contentOffset.x);
           }}
           renderItem={({ item }) => (
             <ScrollView
               style={{ width }}
-              contentContainerStyle={styles.stagePage}
+              contentContainerStyle={[styles.stagePage, { paddingBottom: theme.spacing["6"] + settledInset }]}
+              keyboardShouldPersistTaps="handled"
               scrollEnabled={!locked}
               showsVerticalScrollIndicator={false}
               accessibilityElementsHidden={item !== shown}
@@ -344,7 +371,7 @@ function StagePager({
   );
 }
 
-/** The Lists page: stage tabs and a kind filter over the stages, swiped through side by side; typing in the bottom bar swaps them for results. */
+/** The Lists page: stage tabs and a section filter over the stages, swiped through side by side; typing in the bottom bar swaps them for results. */
 export function ListsBoardPage({
   text,
   onAdded,
@@ -357,6 +384,7 @@ export function ListsBoardPage({
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const lists = useNativeListIdeas();
+  useNativeListPicturesRefresh();
   const { ideas } = lists;
   const add = useNativeAddListIdea(lists);
   const [stage, setStage] = useState<ListStage>("idea");
@@ -367,6 +395,7 @@ export function ListsBoardPage({
   const kind = sections.some((section) => section.id === chosenKind) ? chosenKind : null;
   const [move, setMove] = useState<ListMove | null>(null);
   const pager = useRef<FlatList<ListStage>>(null);
+  const progress = useSharedValue(0);
 
   const groups = groupListIdeas(withListMove(ideas.data ?? [], move), kind, sections);
   const moveTo = (idea: ListIdea, target: ListStage, index: number) => {
@@ -434,6 +463,7 @@ export function ListsBoardPage({
         stages={stages}
         shown={shownStage}
         pagerRef={pager}
+        progress={progress}
         locked={drag.lifted !== null}
         onSettle={setStage}
         renderStage={stagePage}
@@ -448,7 +478,7 @@ export function ListsBoardPage({
         <>
           <View style={styles.header}>
             <AddingStatus adding={add.adding} />
-            <ListStageSwitch value={shownStage} onChange={showStage} labels={LIST_STAGE_LABELS} counts={counts} stages={stages} />
+            <ListStageSwitch value={shownStage} onChange={showStage} stages={stages} counts={counts} progress={progress} />
             <ListKindChips value={kind} onChange={setKind} sections={sections} allLabel="All" />
           </View>
           {body}
@@ -466,9 +496,11 @@ function createStyles(theme: ThemeTokens) {
       minHeight: 0,
     },
     header: {
-      gap: 6,
-      paddingHorizontal: theme.spacing["4"],
+      gap: theme.spacing["2"],
       paddingTop: theme.spacing["3"],
+    },
+    bleed: {
+      marginHorizontal: -theme.spacing["4"],
     },
     results: {
       gap: theme.spacing["6"],

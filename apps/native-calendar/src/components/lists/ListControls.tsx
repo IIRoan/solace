@@ -1,9 +1,10 @@
-import React, { useMemo } from "react";
-import { Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
   LIST_DETAIL_TAB_LABELS,
-  LIST_STAGES,
+  LIST_STAGE_LABELS,
   listSectionIcon,
   type ListDetailTab,
   type ListSection,
@@ -11,53 +12,16 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { mixWithSheet, resolveEventBlockColor } from "../../lib/calendar-color-utils";
 import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
 
-/** The board's stage tabs and an open idea's stage switch. */
-export function ListStageSwitch({
-  value,
-  onChange,
-  labels,
-  counts,
-  stages = LIST_STAGES,
-}: {
-  value: ListStage;
-  onChange: (stage: ListStage) => void;
-  labels: Record<ListStage, string>;
-  counts?: Record<ListStage, number>;
-  stages?: readonly ListStage[];
-}) {
-  const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  return (
-    <View style={styles.track} accessibilityRole="tablist">
-      {stages.map((stage) => {
-        const selected = stage === value;
-        const count = counts?.[stage];
-        return (
-          <Pressable
-            key={stage}
-            onPress={() => {
-              if (!selected) onChange(stage);
-            }}
-            style={({ pressed }) => [
-              styles.segment,
-              selected && styles.segmentSelected,
-              pressed && !selected && styles.pressed,
-            ]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            accessibilityLabel={count === undefined ? labels[stage] : `${labels[stage]}, ${count}`}
-          >
-            <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-              {labels[stage]}
-              {count === undefined ? null : <Text style={styles.count}> {count}</Text>}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
+/** Keeps the chosen pill of a sideways row in view, so a stage swiped to off-screen scrolls into sight. */
+function useScrollIntoView<T>(index: number) {
+  const row = useRef<FlatList<T>>(null);
+  useEffect(() => {
+    if (index >= 0) row.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+  }, [index]);
+  return row;
 }
 
 /** An open idea's tabs: text that sits on a muted pill when chosen. */
@@ -95,7 +59,106 @@ export function ListDetailTabs({
   );
 }
 
-/** Section filter, each chip with its section's icon; `allLabel` adds the unfiltered choice first. */
+type KindChoice = { kind: string | null; label: string; icon: keyof typeof Feather.glyphMap; tint: { bg: string; fg: string } };
+
+function StageCell({
+  index,
+  stage,
+  count,
+  selected,
+  progress,
+  onPress,
+  styles,
+}: {
+  index: number;
+  stage: ListStage;
+  count: number;
+  selected: boolean;
+  progress: SharedValue<number>;
+  onPress: () => void;
+  styles: ControlStyles;
+}) {
+  // The label is drawn twice, plain and on the pill, and crossfades as the pill passes under it.
+  const onPill = useAnimatedStyle(() => ({ opacity: Math.max(1 - Math.abs(progress.value - index), 0) }));
+  const plain = useAnimatedStyle(() => ({ opacity: Math.min(Math.abs(progress.value - index), 1) }));
+  const label = LIST_STAGE_LABELS[stage];
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 2, bottom: 2 }}
+      style={({ pressed }) => [styles.stage, pressed && !selected && styles.pressed]}
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`${label}, ${count}`}
+    >
+      <Animated.View style={[styles.stageText, plain]}>
+        <Text style={styles.stageLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        <Text style={styles.stageCount}>{count}</Text>
+      </Animated.View>
+      <Animated.View style={[styles.stageText, styles.stageOnPill, onPill]}>
+        <Text style={[styles.stageLabel, styles.onPill]} numberOfLines={1}>
+          {label}
+        </Text>
+        <Text style={[styles.stageCount, styles.onPill, styles.countOnPill]}>{count}</Text>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+/** Every stage in one row with its count, a dark pill gliding under the one shown as the pages are swiped. */
+export function ListStageSwitch({
+  value,
+  onChange,
+  stages,
+  counts,
+  progress,
+}: {
+  value: ListStage;
+  onChange: (stage: ListStage) => void;
+  stages: readonly ListStage[];
+  counts: Record<ListStage, number>;
+  progress: SharedValue<number>;
+}) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const [width, setWidth] = useState(0);
+  const gap = theme.spacing["1"];
+  const cell = stages.length > 0 ? (width - gap * (stages.length - 1)) / stages.length : 0;
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: progress.value * (cell + gap) }] }));
+  return (
+    <View style={styles.stages} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      {width > 0 ? <Animated.View style={[styles.pill, { width: cell }, pill]} /> : null}
+      {stages.map((stage, index) => (
+        <StageCell
+          key={stage}
+          index={index}
+          stage={stage}
+          count={counts[stage]}
+          selected={stage === value}
+          progress={progress}
+          onPress={() => {
+            if (stage !== value) onChange(stage);
+          }}
+          styles={styles}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** All is solid once chosen and muted otherwise; a section is half its colour, and full with an outline once chosen. */
+function chipLook(kind: string | null, tint: KindChoice["tint"], selected: boolean, theme: ThemeTokens) {
+  if (kind === null) {
+    return selected
+      ? { bg: tint.bg, border: "transparent", color: tint.fg }
+      : { bg: theme.colors.muted, border: "transparent", color: theme.colors.foreground };
+  }
+  return { bg: selected ? tint.bg : mixWithSheet(tint.bg, 0.5, theme), border: selected ? tint.fg : "transparent", color: tint.fg };
+}
+
+/** Section filter as one sideways row: each section softly in its colour, the chosen one full with a tick, All solid while nothing is chosen. */
 export function ListKindChips({
   value,
   onChange,
@@ -109,56 +172,87 @@ export function ListKindChips({
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const choices: { kind: string | null; label: string; icon: keyof typeof Feather.glyphMap }[] = [
-    ...(allLabel ? [{ kind: null, label: allLabel, icon: "layers" as const }] : []),
-    ...sections.map((section) => ({ kind: section.id, label: section.label, icon: LIST_SECTION_FEATHER[listSectionIcon(section)] })),
+  const choices: KindChoice[] = [
+    ...(allLabel ? [{ kind: null, label: allLabel, icon: "layers" as const, tint: { bg: theme.colors.foreground, fg: theme.colors.card } }] : []),
+    ...sections.map((section) => ({
+      kind: section.id,
+      label: section.label,
+      icon: LIST_SECTION_FEATHER[listSectionIcon(section)],
+      tint: resolveEventBlockColor(section.color, theme),
+    })),
   ];
+  const row = useScrollIntoView<KindChoice>(choices.findIndex((choice) => choice.kind === value));
   return (
-    <View style={styles.chips}>
-      {choices.map(({ kind, label, icon }) => {
+    <FlatList
+      ref={row}
+      data={choices}
+      keyExtractor={(choice) => choice.kind ?? "all"}
+      extraData={value}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.row}
+      keyboardShouldPersistTaps="handled"
+      onScrollToIndexFailed={() => undefined}
+      renderItem={({ item: { kind, label, icon, tint } }) => {
         const selected = kind === value;
+        const look = chipLook(kind, tint, selected, theme);
         return (
           <Pressable
-            key={kind ?? "all"}
             onPress={() => onChange(kind)}
+            hitSlop={{ top: 4, bottom: 4 }}
             style={({ pressed }) => [
               styles.chip,
-              selected && styles.chipSelected,
+              { backgroundColor: look.bg, borderColor: look.border },
               pressed && !selected && styles.pressed,
             ]}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
             accessibilityLabel={label}
           >
-            <Feather name={icon} size={15} style={[styles.chipLabel, selected && styles.chipLabelSelected]} />
-            <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{label}</Text>
+            <Feather name={selected && kind !== null ? "check" : icon} size={13} color={look.color} />
+            <Text style={[styles.chipLabel, { color: look.color }]}>{label}</Text>
           </Pressable>
         );
-      })}
-    </View>
+      }}
+    />
   );
 }
 
 function createStyles(theme: ThemeTokens) {
   const view = {
-    track: {
-      flexDirection: "row",
-      padding: 3,
+    row: {
       gap: theme.spacing["1"],
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.muted,
+      paddingHorizontal: theme.spacing["4"],
     },
-    segment: {
+    stages: {
+      flexDirection: "row",
+      gap: theme.spacing["1"],
+      marginHorizontal: theme.spacing["4"],
+    },
+    pill: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: theme.colors.foreground,
+    },
+    stage: {
       flex: 1,
       minWidth: 0,
-      minHeight: 44,
-      alignItems: "center",
+      height: 40,
       justifyContent: "center",
-      borderRadius: theme.borderRadius.full,
-      paddingHorizontal: theme.spacing["1"],
     },
-    segmentSelected: {
-      backgroundColor: theme.colors.background,
+    stageText: {
+      flexDirection: "row",
+      alignItems: "baseline",
+      justifyContent: "center",
+      gap: 3,
+    },
+    stageOnPill: {
+      position: "absolute",
+      left: 0,
+      right: 0,
     },
     pressed: {
       opacity: 0.6,
@@ -177,22 +271,14 @@ function createStyles(theme: ThemeTokens) {
     tabSelected: {
       backgroundColor: theme.colors.muted,
     },
-    chips: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: theme.spacing["1"],
-    },
     chip: {
-      minHeight: 44,
+      height: 36,
       flexDirection: "row",
       alignItems: "center",
-      gap: 6,
-      paddingHorizontal: theme.spacing["4"],
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.muted,
-    },
-    chipSelected: {
-      backgroundColor: theme.colors.foreground,
+      gap: 5,
+      paddingHorizontal: 10,
+      borderRadius: 12,
+      borderWidth: 1.5,
     },
   } satisfies Record<string, ViewStyle>;
 
@@ -207,20 +293,33 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.foreground,
       fontWeight: "600",
     },
-    count: {
+    stageLabel: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: "600",
+      letterSpacing: -0.1,
+      color: theme.colors.foreground,
+    },
+    stageCount: {
+      fontSize: 11.5,
+      lineHeight: 16,
+      fontVariant: ["tabular-nums"],
       color: theme.colors.mutedForeground,
-      fontWeight: "400",
+    },
+    onPill: {
+      color: theme.colors.card,
+    },
+    countOnPill: {
+      opacity: 0.7,
     },
     chipLabel: {
       fontSize: 14,
       lineHeight: 19,
-      fontWeight: "500",
-      color: theme.colors.foreground,
-    },
-    chipLabelSelected: {
-      color: theme.colors.background,
+      fontWeight: "600",
     },
   } satisfies Record<string, TextStyle>;
 
   return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
 }
+
+type ControlStyles = ReturnType<typeof createStyles>;

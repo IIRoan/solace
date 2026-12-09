@@ -428,6 +428,8 @@ export interface UserSettings {
   listSections?: import("./lists-sections").ListSection[];
   /** The last invite link this account made; shown again while the server still lists that invite as open. */
   listInvite?: string;
+  /** The `LIST_PICTURES_VERSION` every idea with a link was last given pictures of. */
+  listPicturesVersion?: number;
   createdAt: Date;
   updatedAt: Date;
 }

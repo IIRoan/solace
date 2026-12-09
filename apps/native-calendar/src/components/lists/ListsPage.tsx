@@ -1,8 +1,9 @@
-import React, { useMemo, type ComponentProps } from "react";
-import { StyleSheet } from "react-native";
-import Animated from "react-native-reanimated";
+import React, { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useNativeHideDone } from "../../hooks/use-lists";
 import type { ListsPageState } from "../../hooks/use-lists-page";
@@ -26,20 +27,55 @@ export function CalendarScreenToolbar({ lists, ...toolbar }: ToolbarProps & { li
   return lists.shown ? <ListsToolbar lists={lists} {...toolbar} /> : <CalendarTopToolbar {...toolbar} />;
 }
 
-/** The Lists page laid over the calendar in its card, so switching back finds the calendar as it was. */
-export function ListsLayer({ lists }: { lists: ListsPageState }) {
+const PUSH = { duration: 240, easing: Easing.out(Easing.cubic) };
+
+/** The calendar's card with the Lists page beside it: both are pushed across together from the frame after the switch paints, and back the same way; the calendar stays mounted, so switching back finds it as it was. */
+export function ListsCard({ lists, style, children }: { lists: ListsPageState; style: StyleProp<ViewStyle>; children: ReactNode }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const fade = useFadeInAfterPaint(180);
+  const shown = lists.shown;
+  // The page stays mounted until it has been pushed back out.
+  const [present, setPresent] = useState(shown);
+  if (shown && !present) setPresent(true);
+  const width = useSharedValue(0);
+  const progress = useSharedValue(shown ? 1 : 0);
+  useEffect(
+    () =>
+      afterPaint(() => {
+        progress.set(
+          withTiming(shown ? 1 : 0, PUSH, (finished) => {
+            if (finished && !shown) scheduleOnRN(setPresent, false);
+          }),
+        );
+      }),
+    [progress, shown],
+  );
+  const calendarPush = useAnimatedStyle(() => ({ transform: [{ translateX: -width.get() * progress.get() }] }));
+  const listsPush = useAnimatedStyle(() => ({ transform: [{ translateX: width.get() * (1 - progress.get()) }] }));
   return (
-    <Animated.View style={[styles.layer, fade]}>
-      <ListsBoardPage text={lists.text} onAdded={() => lists.setText("")} onOpenIdea={lists.openIdea} />
-    </Animated.View>
+    <View style={style} onLayout={(event) => width.set(event.nativeEvent.layout.width)}>
+      <Animated.View
+        style={[styles.calendar, calendarPush]}
+        accessibilityElementsHidden={shown}
+        importantForAccessibility={shown ? "no-hide-descendants" : "auto"}
+      >
+        {children}
+      </Animated.View>
+      {present ? (
+        <Animated.View style={[styles.layer, listsPush]}>
+          <ListsBoardPage text={lists.text} onAdded={() => lists.setText("")} onOpenIdea={lists.openIdea} />
+        </Animated.View>
+      ) : null}
+    </View>
   );
 }
 
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
+    calendar: {
+      flex: 1,
+      minHeight: 0,
+    },
     layer: {
       position: "absolute",
       top: 0,

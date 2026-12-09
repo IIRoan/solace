@@ -86,6 +86,9 @@ const text = (max: number) => z.string().trim().min(1).max(max);
 
 export const LIST_IMAGE_PREFIX = "data:image/webp;base64,";
 
+/** Raised whenever link previews return better pictures, so every linked idea reads its link once more. */
+export const LIST_PICTURES_VERSION = 2;
+
 /** Pictures arrive from the API as small WebP data URLs, so viewers never contact an image host. */
 const imageSchema = z
   .string()
@@ -426,41 +429,58 @@ function sameListTitle(a: ListSearchResult, b: ListSearchResult): boolean {
   return a.kind === b.kind && a.year != null && a.year === b.year && plainTitle(a.title) === plainTitle(b.title);
 }
 
-/** Answers in the order the sites gave them, one row per title and exact titles first; a title two sites found keeps its place and the richer site's details. */
-export function mergeListSearchAnswers(query: string, answers: readonly ListSearchAnswer[]): ListSearchResult[] {
-  const rows: { source: ListSearchSource; result: ListSearchResult }[] = [];
+function titleWords(title: string): string[] {
+  return title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/** 0 for the title asked for, 1 for one starting with it, 2 for one holding each word, else 3. */
+function listTitleMatch(query: string, title: string): number {
+  const wanted = plainTitle(query);
+  const plain = plainTitle(title);
+  if (plain === wanted) return 0;
+  if (plain.startsWith(wanted)) return 1;
+  const words = titleWords(title);
+  return titleWords(query).every((word) => words.some((own) => own.startsWith(word))) ? 2 : 3;
+}
+
+/** One list across all sites, one row per title: the section in view's kind first, then the closest titles, each site's best before anyone's second; a title two sites found keeps the richer site's details. */
+export function mergeListSearchAnswers(
+  query: string,
+  answers: readonly ListSearchAnswer[],
+  kind: string | null = null,
+): ListSearchResult[] {
+  const rows: { source: ListSearchSource; result: ListSearchResult; place: number }[] = [];
   for (const { source, results } of answers) {
-    for (const result of results) {
+    results.forEach((result, place) => {
       const index = rows.findIndex(
         (row) => row.result.url === result.url || (row.source !== source && sameListTitle(row.result, result)),
       );
       const existing = rows[index];
       if (!existing) {
-        rows.push({ source, result });
-        continue;
+        rows.push({ source, result, place });
+        return;
       }
       const richer = RICHER_SOURCES.has(source) && !RICHER_SOURCES.has(existing.source);
       const kept = richer ? { source, result } : existing;
       const image = kept.result.image ?? (richer ? existing.result.image : result.image);
-      rows[index] = { source: kept.source, result: { ...kept.result, image } };
-    }
+      rows[index] = { source: kept.source, result: { ...kept.result, image }, place: Math.min(place, existing.place) };
+    });
   }
-  const wanted = plainTitle(query);
-  const rank = (result: ListSearchResult) => (plainTitle(result.title) === wanted ? 0 : 1);
-  return rows.map((row) => row.result).sort((a, b) => rank(a) - rank(b));
+  const ranked = rows.map(({ result, place }) => ({
+    result,
+    place,
+    other: result.kind === kind ? 0 : 1,
+    match: listTitleMatch(query, result.title),
+  }));
+  // Array sort is stable, so equal rows stay in the order their sites answered.
+  ranked.sort((a, b) => a.other - b.other || a.match - b.match || a.place - b.place);
+  return ranked.map((row) => row.result);
 }
 
 /** "Anime · 2023 · MyAnimeList 9.24", or what of it is known. */
 export function listSearchResultSummary(result: ListSearchResult): string {
   const site = result.score != null ? `${result.site} ${result.score}` : result.site;
   return [result.mediaType, result.year, site].filter((part) => part != null && part !== "").join(" · ");
-}
-
-/** Results by kind in board order, leaving out kinds with none. */
-export function groupListSearchResults(results: readonly ListSearchResult[]) {
-  return LIST_KINDS.map((kind) => ({ kind, results: results.filter((result) => result.kind === kind) })).filter(
-    (group) => group.results.length > 0,
-  );
 }
 
 /** A typed idea without a link. */

@@ -3,8 +3,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Check, ChevronDown, Link2, LoaderCircle, Plus, Search } from "lucide-react";
 import {
-  LIST_KINDS,
-  groupListSearchResults,
   isListLink,
   listLinkHost,
   listSearchQuery,
@@ -96,17 +94,15 @@ function SkeletonRows({ count }: { count: number }) {
   );
 }
 
-/** What the typed text offers: matching titles by kind, or the link. */
-function useSearchChoices(text: string) {
-  const { results, sites, searching, message } = useListSearch(text);
+/** What the typed text offers: one list of matching titles across every site, the section in view's first, or the link. */
+function useSearchChoices(text: string, kind: string | null) {
+  const { results: ordered, sites, searching, message } = useListSearch(text, kind);
   const value = text.trim();
   const link = isListLink(value) ? value : null;
-  const groups = groupListSearchResults(results);
-  const ordered = groups.flatMap((group) => group.results);
   const choices: Choice[] = link ? [{ type: "link", url: link }] : ordered.map((result) => ({ type: "result", result }));
   const searched = !link && listSearchQuery(value) !== null;
-  const rows = [...groups.map((group) => group.kind), ...ordered.map((result) => result.url), String(searching)];
-  return { value, link, groups, ordered, sites, searched, searching, message, choices, key: `${value}\n${ordered.length}`, rows: rows.join("\n") };
+  const rows = [...ordered.map((result) => result.url), String(searching)];
+  return { value, link, ordered, sites, searched, searching, message, choices, key: `${value}\n${ordered.length}`, rows: rows.join("\n") };
 }
 
 type SearchChoices = ReturnType<typeof useSearchChoices>;
@@ -200,32 +196,12 @@ function LinkOption({ link, active, optionId, onPick }: { link: string } & Omit<
   );
 }
 
-function SearchOptions({ view, active, optionId, onPick, sections }: OptionsProps & { sections: readonly ListSection[] }) {
+function SearchOptions({ view, active, optionId, onPick }: OptionsProps) {
   if (view.link) return <LinkOption link={view.link} active={active} optionId={optionId} onPick={onPick} />;
   return (
     <>
-      {view.groups.map((group) => (
-        <div key={group.kind} role="group" aria-labelledby={optionId(-2 - LIST_KINDS.indexOf(group.kind))} className="flex flex-col gap-1">
-          <div
-            id={optionId(-2 - LIST_KINDS.indexOf(group.kind))}
-            data-row={group.kind}
-            className="px-2 pt-1.5 pb-0.5 text-[12.5px] font-medium text-muted-foreground"
-          >
-            {listSectionOf(sections, group.kind).label}
-          </div>
-          {group.results.map((result) => {
-            const index = view.ordered.indexOf(result);
-            return (
-              <ResultRow
-                key={result.url}
-                result={result}
-                id={optionId(index)}
-                active={active === index}
-                onPick={() => onPick(index)}
-              />
-            );
-          })}
-        </div>
+      {view.ordered.map((result, index) => (
+        <ResultRow key={result.url} result={result} id={optionId(index)} active={active === index} onPick={() => onPick(index)} />
       ))}
       {view.searching ? <SkeletonRows count={view.ordered.length > 0 ? 1 : 2} /> : null}
       {view.message ? (
@@ -343,7 +319,7 @@ export function ListsSearch({
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const add = useAddListIdea(lists);
-  const view = useSearchChoices(text);
+  const view = useSearchChoices(text, kind);
   const { value, key, choices } = view;
   const active = highlight.key === key ? highlight.index : 0;
   const showing = open && value.length > 0 && lists.enabled;
@@ -452,7 +428,7 @@ export function ListsSearch({
               !view.link && "mb-1 border-b border-border/50 pb-1",
             )}
           >
-            <SearchOptions view={view} active={active} optionId={optionId} onPick={pick} sections={sections} />
+            <SearchOptions view={view} active={active} optionId={optionId} onPick={pick} />
           </div>
           {view.link ? null : (
             <OwnIdeaBar
