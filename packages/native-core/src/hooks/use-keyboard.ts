@@ -5,7 +5,7 @@ import { Easing, useSharedValue, withTiming, type SharedValue } from "react-nati
 /** Close to UIKit's keyboard curve, so what rides on the keyboard moves with it. */
 const KEYBOARD_EASING = Easing.bezier(0.17, 0.59, 0.4, 0.77);
 
-export type ComposeKeyboard = {
+export type KeyboardState = {
   open: boolean;
   /** The keyboard's height as it animates (iOS; Android resizes the window instead). */
   height: SharedValue<number>;
@@ -13,7 +13,7 @@ export type ComposeKeyboard = {
   settledInset: number;
 };
 
-export function useComposeKeyboard(): ComposeKeyboard {
+export function useKeyboard(): KeyboardState {
   const [open, setOpen] = useState(false);
   const [settledInset, setSettledInset] = useState(0);
   const height = useSharedValue(0);

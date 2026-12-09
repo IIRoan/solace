@@ -44,7 +44,7 @@ jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({
 jest.mock("@workspace/native-core/components/BottomSheet", () => ({ BottomSheet: ({ children }: { children: React.ReactNode }) => <>{children}</>, BottomSheetHeader: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: jest.requireActual<typeof import("@workspace/design-tokens")>("@workspace/design-tokens").nativeMailLightTheme }) }));
 jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({ useMailSkin: () => ({ body: { fontSize: 14 }, meta: {}, borderTertiary: "synthetic", textTertiary: "synthetic" }) }));
-jest.mock("../../hooks/use-compose-keyboard", () => ({ useComposeKeyboard: () => ({ open: mockKeyboardOpen, height: { get: () => 0, set: () => undefined }, settledInset: 0 }) }));
+jest.mock("@workspace/native-core/hooks/use-keyboard", () => ({ useKeyboard: () => ({ open: mockKeyboardOpen, height: { get: () => 0, set: () => undefined }, settledInset: 0 }) }));
 jest.mock("../../lib/mail/use-mail", () => ({ useMailAccount: () => ({ data: { provisioned: true } }), useMailRuntime: () => ({ data: undefined, isLoading: false }), useMailMessage: () => ({ data: null }) }));
 jest.mock("../../hooks/use-mail-settings", () => ({ useMailComposeSettings: () => ({ settings: mockSettings, isLoaded: true }) }));
 jest.mock("../../hooks/use-compose-identity", () => ({ useComposeIdentity: () => ({ identities: mockIdentities, selectedIdentity: mockIdentities[0], selectedIdentityId: "id-1", composeContext: null, pickerOpen: false, setPickerOpen: jest.fn(), pick: mockPick }) }));
