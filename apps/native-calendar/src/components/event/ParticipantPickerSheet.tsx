@@ -20,7 +20,7 @@ import {
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { RecipientSuggestInput } from "@workspace/native-core/components/mail/RecipientSuggestInput";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { SheetActions, SheetPrimaryButton } from "@workspace/native-core/components/sheet";
 import { PickerSheet } from "./EventPickerSheets";
 import { createEditorFieldStyle } from "./event-editor-styles";
@@ -45,7 +45,7 @@ export function EventParticipantList({
         const name = participant.displayName || participant.email;
         return (
           <View key={participant.email} style={styles.row}>
-            <BlobatarAvatar
+            <IdentityAvatar
               email={participant.email}
               name={participant.displayName}
               size={28}

@@ -17,7 +17,7 @@ import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useMailCompose } from "../../providers/MailComposeProvider";
 import { BottomSheet, BottomSheetHeader } from "@workspace/native-core/components/BottomSheet";
 import { SheetRow } from "@workspace/native-core/components/sheet/SheetRow";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { MailSheetList } from "./MailSheetList";
 import { MailSheetPanel } from "./MailSheetPanel";
 import { MAIL_LAYOUT, mailSpacing } from "@workspace/native-core/components/mail/mail-ui";
@@ -95,7 +95,7 @@ export function RecipientSheet({
           >
             <BottomSheetHeader>
               <View style={styles.header}>
-                <BlobatarAvatar
+                <IdentityAvatar
                   email={recipient.email}
                   name={recipient.name}
                   size={MAIL_LAYOUT.avatarSize}

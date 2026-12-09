@@ -7,15 +7,16 @@ use std::time::Duration;
 
 use base64::Engine;
 use image::imageops::FilterType;
-use image::{ImageReader, Limits};
+use image::{DynamicImage, ImageReader, Limits};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex_lite::Regex;
 use reqwest::Method;
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use serde_json::Value;
-use solace_api_types::lists::{ListKind, ListLinkPreview, ListLinkSource};
+use solace_api_types::lists::{ListKind, ListLinkPreview, ListLinkSource, ListRelatedLink};
 use url::Url;
 
+use super::igdb::{self, Igdb};
 use super::watch;
 use crate::error::AppError;
 use crate::integrations::safe_fetch::{
@@ -27,13 +28,17 @@ const MAX_REDIRECTS: usize = 5;
 const PAGE_BYTES: usize = 4 << 20;
 const IMAGE_BYTES: usize = 10 << 20;
 const IMAGE_MAX_SIDE: u32 = 8000;
-const IMAGE_WIDTH: u32 = 480;
-const IMAGE_HEIGHT: u32 = 720;
+/// Sharp on a high-density screen at the largest size an idea's picture is shown.
+const IMAGE_WIDTH: u32 = 720;
+const IMAGE_HEIGHT: u32 = 1080;
 const THUMBNAIL_WIDTH: u32 = 96;
 const THUMBNAIL_HEIGHT: u32 = 144;
-const WEBP_QUALITY: f32 = 72.0;
+/// A picture this long as a `data:` URL still fits in a sealed idea beside its notes.
+const IMAGE_BUDGET: usize = 280_000;
+/// Each step is tried in turn until the picture fits the budget: a share of the size and a WebP quality.
+const IMAGE_STEPS: [(u32, f32); 3] = [(4, 78.0), (3, 72.0), (2, 65.0)];
 pub(super) const TITLE_MAX: usize = 300;
-const DESCRIPTION_MAX: usize = 600;
+pub(super) const DESCRIPTION_MAX: usize = 600;
 const INGREDIENT_MAX: usize = 200;
 const INGREDIENTS_MAX: usize = 40;
 const STEP_MAX: usize = 1000;
@@ -135,23 +140,56 @@ pub(super) async fn get_with(
 }
 
 /// Reads the link and its image; a missing or broken image only leaves `image` empty.
-pub async fn preview(fetch: &SafeFetch, raw_url: &str) -> Result<ListLinkPreview, AppError> {
+pub async fn preview(
+    fetch: &SafeFetch,
+    igdb: Option<&Igdb>,
+    raw_url: &str,
+) -> Result<ListLinkPreview, AppError> {
     let url = Url::parse(raw_url.trim()).map_err(|_| fetch_error(SafeFetchError::InvalidUrl))?;
-    let (mut preview, image_url) = match imdb_title(&url) {
-        Some(id) => imdb(fetch, &id).await?,
-        None => {
-            let page = get(
-                fetch,
-                url.as_str(),
-                "text/html,application/xhtml+xml",
-                PAGE_BYTES,
-                &[],
-            )
-            .await?;
-            let html = String::from_utf8_lossy(&page.body);
-            read_page(&url, &html)
+    let read = async {
+        if let Some(id) = imdb_title(&url) {
+            return imdb(fetch, &id).await;
+        }
+        if let Some(slug) = igdb::slug(&url) {
+            // igdb.com pages challenge servers, so a game is read only through the API.
+            let game = match igdb {
+                Some(igdb) => igdb.game(fetch, &slug).await,
+                None => None,
+            };
+            return game
+                .as_ref()
+                .and_then(igdb::link_preview)
+                .ok_or_else(unreadable);
+        }
+        let page = get(
+            fetch,
+            url.as_str(),
+            "text/html,application/xhtml+xml",
+            PAGE_BYTES,
+            &[],
+        )
+        .await?;
+        Ok(read_page(&url, &String::from_utf8_lossy(&page.body)))
+    };
+    let steam = async {
+        match (igdb, igdb::steam_app(url.as_str())) {
+            (Some(igdb), Some(app_id)) => igdb.steam_game(fetch, &app_id).await,
+            _ => None,
         }
     };
+    let (read, steam) = tokio::join!(read, steam);
+    let (mut preview, mut image_url) = read?;
+    if let Some(game) = steam {
+        if let Some(url) = igdb::igdb_url(&game) {
+            preview.related.push(ListRelatedLink {
+                label: "IGDB".into(),
+                url,
+            });
+        }
+        preview.year = preview.year.or(igdb::year(&game));
+        // Steam's page offers a small wide banner; the cover is portrait and sharp.
+        image_url = igdb::cover(&game, "t_1080p").or(image_url);
+    }
     let picture = async {
         match image_url {
             Some(image_url) => image(fetch, &image_url).await,
@@ -205,7 +243,7 @@ async fn imdb(fetch: &SafeFetch, id: &str) -> Result<(ListLinkPreview, Option<St
         return Err(unreadable());
     }
     let image_url = text_at(title, "/primaryImage/url")
-        .map(|poster| poster.replace("._V1_.", "._V1_QL80_UX480_."));
+        .map(|poster| poster.replace("._V1_.", &format!("._V1_QL90_UX{IMAGE_WIDTH}_.")));
     Ok((
         ListLinkPreview {
             url: format!("https://www.imdb.com/title/{id}/"),
@@ -643,14 +681,14 @@ async fn picture(fetch: &SafeFetch, url: &str, width: u32, height: u32) -> Optio
     )
     .await
     .ok()?;
-    tokio::task::spawn_blocking(move || shrink(&response.body, width, height))
+    tokio::task::spawn_blocking(move || shrink(&response.body, width, height, IMAGE_BUDGET))
         .await
         .ok()
         .flatten()
 }
 
-/// Decodes the image with size limits and re-encodes it within `width`×`height` as WebP, which also drops its metadata.
-fn shrink(source: &[u8], width: u32, height: u32) -> Option<String> {
+/// Decodes the image with size limits and re-encodes it within `width`×`height` as WebP, which also drops its metadata; a picture too detailed for `budget` is made smaller.
+fn shrink(source: &[u8], width: u32, height: u32, budget: usize) -> Option<String> {
     let mut reader = ImageReader::new(Cursor::new(source))
         .with_guessed_format()
         .ok()?;
@@ -659,14 +697,28 @@ fn shrink(source: &[u8], width: u32, height: u32) -> Option<String> {
     limits.max_image_height = Some(IMAGE_MAX_SIDE);
     reader.limits(limits);
     let decoded = reader.decode().ok()?;
+    IMAGE_STEPS.into_iter().find_map(|(quarters, quality)| {
+        webp_url(
+            &decoded,
+            width * quarters / 4,
+            height * quarters / 4,
+            quality,
+        )
+        .filter(|url| url.len() <= budget)
+    })
+}
+
+fn webp_url(decoded: &DynamicImage, width: u32, height: u32, quality: f32) -> Option<String> {
+    let resized;
     let image = if decoded.width() > width || decoded.height() > height {
-        decoded.resize(width, height, FilterType::Lanczos3)
+        resized = decoded.resize(width, height, FilterType::Lanczos3);
+        &resized
     } else {
         decoded
     };
     let pixels = image.to_rgb8();
     let encoded = webp::Encoder::from_rgb(&pixels, pixels.width(), pixels.height())
-        .encode_simple(false, WEBP_QUALITY)
+        .encode_simple(false, quality)
         .ok()?;
     Some(format!(
         "data:image/webp;base64,{}",
@@ -866,16 +918,40 @@ mod tests {
         bytes
     }
 
-    #[test]
-    fn images_shrink_to_a_small_webp_and_garbage_is_dropped() {
-        let data = shrink(&png(1200, 1800), IMAGE_WIDTH, IMAGE_HEIGHT).unwrap();
+    fn size_of(data: &str) -> (u32, u32) {
         let encoded = data.strip_prefix("data:image/webp;base64,").unwrap();
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .unwrap();
         let decoded = image::load_from_memory(&bytes).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (480, 720));
-        assert!(shrink(b"not an image", IMAGE_WIDTH, IMAGE_HEIGHT).is_none());
+        (decoded.width(), decoded.height())
+    }
+
+    #[test]
+    fn images_shrink_to_a_sharp_webp_and_garbage_is_dropped() {
+        let data = shrink(&png(1200, 1800), IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_BUDGET).unwrap();
+        assert_eq!(size_of(&data), (720, 1080));
+        let small = shrink(&png(64, 48), IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_BUDGET).unwrap();
+        assert_eq!(size_of(&small), (64, 48));
+        assert!(shrink(b"not an image", IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_BUDGET).is_none());
+    }
+
+    #[test]
+    fn a_picture_too_detailed_for_the_budget_is_made_smaller() {
+        let mut noisy = image::RgbImage::new(1200, 1800);
+        for (x, y, pixel) in noisy.enumerate_pixels_mut() {
+            let seed = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503);
+            *pixel = image::Rgb([(seed >> 3) as u8, (seed >> 11) as u8, (seed >> 19) as u8]);
+        }
+        let mut bytes = Vec::new();
+        DynamicImage::ImageRgb8(noisy)
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        let full = webp_url(&decoded, IMAGE_WIDTH, IMAGE_HEIGHT, 78.0).unwrap();
+        let fitted = shrink(&bytes, IMAGE_WIDTH, IMAGE_HEIGHT, full.len() - 1).unwrap();
+        assert_eq!(size_of(&fitted), (540, 810));
+        assert!(shrink(&bytes, IMAGE_WIDTH, IMAGE_HEIGHT, 100).is_none());
     }
 
     #[tokio::test]
@@ -896,7 +972,7 @@ mod tests {
         let port = serve(app).await;
         let fetch = safe_fetch(public_lookup());
 
-        let preview = preview(&fetch, &format!("http://recipes.test:{port}/curry/"))
+        let preview = preview(&fetch, None, &format!("http://recipes.test:{port}/curry/"))
             .await
             .unwrap();
 
@@ -917,7 +993,7 @@ mod tests {
             "ftp://files.example.com/",
             "not a link",
         ] {
-            let error = preview(&fetch, link).await.unwrap_err();
+            let error = preview(&fetch, None, link).await.unwrap_err();
             assert!(
                 matches!(error, AppError::Validation { .. }),
                 "{link}: {error}"

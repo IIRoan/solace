@@ -7,7 +7,8 @@ use sea_orm::{
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
     CreateListItemRequest, ListItem, ListItemList, ListLinkPreview, ListSearchResults,
-    ListWhereToWatch, ListWhereToWatchRequest, ListsAccess, UpdateListItemRequest,
+    ListSearchSource, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
+    UpdateListItemRequest,
 };
 
 use super::{preview, search as title_search, share, watch};
@@ -200,17 +201,20 @@ pub async fn preview(
 ) -> Result<ListLinkPreview, AppError> {
     require_access(state, user).await?;
     rate_limit::enforce("list-link-preview", &user.id, Limit::per_minute(30))?;
-    preview::preview(&state.safe_fetch, url).await
+    preview::preview(&state.safe_fetch, state.igdb.as_deref(), url).await
 }
 
 pub async fn search(
     state: &AppState,
     user: &RouteUser,
     query: &str,
+    source: ListSearchSource,
 ) -> Result<ListSearchResults, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-search", &user.id, Limit::per_minute(90))?;
-    let results = title_search::search(&state.safe_fetch, query).await;
+    // Four sites per search, so the same 90 searches a minute as when one request asked them all.
+    rate_limit::enforce("list-search", &user.id, Limit::per_minute(360))?;
+    let results =
+        title_search::search(&state.safe_fetch, state.igdb.as_deref(), query, source).await;
     Ok(ListSearchResults { results })
 }
 

@@ -1,5 +1,5 @@
 export { Avatar, AvatarFallback, AvatarImage } from "./avatar";
-export { BlobatarAvatar } from "./blobatar-avatar";
+export { IdentityAvatar } from "./identity-avatar";
 export { Badge } from "./badge";
 export { Button } from "./button";
 export { buttonVariants } from "./button-variants";

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import {
   LISTS_ACCESS_QUERY_KEY,
   LIST_IDEAS_QUERY_KEY,
+  LIST_SEARCH_SITES,
   getErrorMessage,
   listContentFromPreview,
   listContentFromSearchResult,
@@ -14,6 +15,7 @@ import {
   listSectionOf,
   listSharePartner,
   listWriteShare,
+  mergeListSearchAnswers,
   parseListInvite,
   newClientEntityId,
   resolveListSections,
@@ -90,7 +92,22 @@ export function useListWhereToWatch(
   });
 }
 
-/** Titles matching what is typed, searched once typing pauses; `message` says why there are none. */
+type ListSearchSite = (typeof LIST_SEARCH_SITES)[number];
+
+/** One site's titles; its last answer stays shown until it answers the newer query. */
+function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | null, site: ListSearchSite) {
+  const search = useQuery({
+    queryKey: listSearchQueryKey(query ?? "", site.source),
+    queryFn: () => (query ? api.searchListTitles(query, site.source) : Promise.resolve([])),
+    enabled: query !== null,
+    placeholderData: (previous) => previous,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  return { site, search };
+}
+
+/** Titles matching what is typed, each site asked once typing pauses and shown as it answers; `sites` says which have, `message` why there are none. */
 export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string) {
   const typed = listSearchQuery(text);
   const [query, setQuery] = useState(typed);
@@ -98,22 +115,31 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
     const timer = setTimeout(() => setQuery(typed), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [typed]);
-  const results = useQuery({
-    queryKey: listSearchQueryKey(query ?? ""),
-    queryFn: () => (query ? api.searchListTitles(query) : Promise.resolve([])),
-    enabled: query !== null,
-    placeholderData: (previous) => previous,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
+  // One hook per site, not useQueries, so each keeps its placeholder when the query changes.
+  const answers = [
+    useSiteSearch(api, query, LIST_SEARCH_SITES[0]),
+    useSiteSearch(api, query, LIST_SEARCH_SITES[1]),
+    useSiteSearch(api, query, LIST_SEARCH_SITES[2]),
+    useSiteSearch(api, query, LIST_SEARCH_SITES[3]),
+  ];
   const answered = typed !== null && typed === query;
-  const shown = typed === null ? [] : (results.data ?? []);
+  const sites = answers.map(({ site, search }) => ({
+    ...site,
+    done: answered && !search.isPlaceholderData && !search.isFetching,
+  }));
+  const arrived = answers
+    .filter(({ search }) => search.data !== undefined)
+    .sort((a, b) => a.search.dataUpdatedAt - b.search.dataUpdatedAt)
+    .map(({ site, search }) => ({ source: site.source, results: search.data ?? [] }));
+  const results = typed === null ? [] : mergeListSearchAnswers(typed, arrived);
+  const searching = typed !== null && sites.some((site) => !site.done);
   let message: string | null = null;
-  if (answered && results.isError) message = "Search is not available right now.";
-  else if (answered && results.isSuccess && !results.isPlaceholderData && shown.length === 0) {
-    message = "No shows, anime or games match.";
+  if (answered && !searching && results.length === 0) {
+    message = answers.every(({ search }) => search.isError)
+      ? "Search is not available right now."
+      : "No shows, anime or games match.";
   }
-  return { results: shown, loading: typed !== null && shown.length === 0 && (!answered || results.isFetching), message };
+  return { results, sites, searching, message };
 }
 
 async function changeCachedIdeas(

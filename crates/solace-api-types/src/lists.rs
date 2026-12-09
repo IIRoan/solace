@@ -154,6 +154,7 @@ pub struct ListLinkPreviewRequest {
 pub enum ListLinkSource {
     Myanimelist,
     Imdb,
+    Igdb,
     Web,
 }
 
@@ -170,6 +171,17 @@ pub enum ListKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListSearchRequest {
     pub query: String,
+    pub source: ListSearchSource,
+}
+
+/// The site one search asks, so each site's titles show as soon as it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ListSearchSource {
+    Imdb,
+    Myanimelist,
+    Steam,
+    Igdb,
 }
 
 /// A title the search found; adding it reads `url` like a pasted link.
@@ -179,7 +191,7 @@ pub struct ListSearchResult {
     pub kind: ListKind,
     pub title: String,
     pub url: String,
-    /// Where it was found: IMDb, MyAnimeList or Steam.
+    /// Where it was found: IMDb, MyAnimeList, Steam or IGDB.
     pub site: String,
     #[schema(required = true)]
     pub media_type: Option<String>,

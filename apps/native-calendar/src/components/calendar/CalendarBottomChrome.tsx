@@ -8,20 +8,84 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import Animated, {
+  useAnimatedKeyboard,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import type { ListsPageState } from "../../hooks/use-lists-page";
+import { ListsAddInput } from "../lists/ListsAddInput";
+
+export type CalendarScreenMode = "calendar" | "lists";
 
 interface CalendarBottomChromeProps {
   onTodayPress: () => void;
   onSearchPress: () => void;
   onNewEvent: () => void;
+  /** For accounts with Lists the Calendar/Lists switch takes Today's place, and the Lists page's add field takes event search's. */
+  lists?: ListsPageState;
+}
+
+const MODES: readonly {
+  mode: CalendarScreenMode;
+  icon: keyof typeof Feather.glyphMap;
+  label: string;
+}[] = [
+  { mode: "calendar", icon: "calendar", label: "Calendar" },
+  { mode: "lists", icon: "list", label: "Lists" },
+];
+
+function ModeSwitch({
+  mode,
+  onChange,
+  styles,
+  theme,
+}: {
+  mode: CalendarScreenMode;
+  onChange: (mode: CalendarScreenMode) => void;
+  styles: ChromeStyles;
+  theme: ThemeTokens;
+}) {
+  return (
+    <View style={styles.switch} accessibilityRole="tablist">
+      {MODES.map((item) => {
+        const selected = item.mode === mode;
+        return (
+          <Pressable
+            key={item.mode}
+            onPress={() => {
+              if (!selected) onChange(item.mode);
+            }}
+            style={({ pressed }) => [
+              styles.switchSegment,
+              selected && styles.switchSelected,
+              pressed && !selected && styles.pressed,
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={item.label}
+          >
+            <Feather
+              name={item.icon}
+              size={20}
+              color={
+                selected ? theme.colors.foreground : theme.colors.mutedForeground
+              }
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 }
 
 export function CalendarBottomChrome({
   onTodayPress,
   onSearchPress,
   onNewEvent,
+  lists,
 }: CalendarBottomChromeProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -29,47 +93,82 @@ export function CalendarBottomChrome({
     () => createStyles(theme, insets.bottom),
     [theme, insets.bottom],
   );
+  const bottomPadding = Math.max(insets.bottom, 14);
+  const keyboard = useAnimatedKeyboard();
+  const listsShown = lists?.shown === true;
+  // The Lists add field rides above the keyboard; the bar never moves for other fields.
+  const lift = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY: listsShown
+          ? -Math.max(keyboard.height.value - bottomPadding + 8, 0)
+          : 0,
+      },
+    ],
+  }));
 
   return (
-    <View style={styles.shell}>
+    <Animated.View style={[styles.shell, lift]}>
       <View style={styles.bar}>
-        <Pressable
-          onPress={onTodayPress}
-          style={({ pressed }) => [styles.today, pressed && styles.pressedScale]}
-          accessibilityRole="button"
-          accessibilityLabel="Go to today"
-        >
-          <Text style={styles.todayText} maxFontSizeMultiplier={1.4}>
-            Today
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={onSearchPress}
-          style={({ pressed }) => [styles.search, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel="Search events"
-        >
-          <Feather
-            name="search"
-            size={19}
-            color={theme.colors.mutedForeground}
+        {lists?.enabled ? (
+          <ModeSwitch
+            mode={listsShown ? "lists" : "calendar"}
+            onChange={lists.setMode}
+            styles={styles}
+            theme={theme}
           />
-          <Text
-            style={styles.searchText}
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.4}
+        ) : (
+          <Pressable
+            onPress={onTodayPress}
+            style={({ pressed }) => [
+              styles.today,
+              pressed && styles.pressedScale,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Go to today"
           >
-            Search events
-          </Text>
-        </Pressable>
+            <Text style={styles.todayText} maxFontSizeMultiplier={1.4}>
+              Today
+            </Text>
+          </Pressable>
+        )}
+        {lists && listsShown ? (
+          <ListsAddInput
+            value={lists.text}
+            onChangeText={lists.setText}
+            inputRef={lists.inputRef}
+          />
+        ) : (
+          <Pressable
+            onPress={onSearchPress}
+            style={({ pressed }) => [styles.search, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Search events"
+          >
+            <Feather
+              name="search"
+              size={19}
+              color={theme.colors.mutedForeground}
+            />
+            <Text
+              style={styles.searchText}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.4}
+            >
+              Search events
+            </Text>
+          </Pressable>
+        )}
         <Pressable
-          onPress={onNewEvent}
+          onPress={
+            listsShown ? () => lists?.inputRef.current?.focus() : onNewEvent
+          }
           style={({ pressed }) => [
             styles.newEvent,
             pressed && styles.pressedScale,
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Create new event"
+          accessibilityLabel={listsShown ? "Add an idea" : "Create new event"}
         >
           <Feather
             name="plus"
@@ -78,9 +177,11 @@ export function CalendarBottomChrome({
           />
         </Pressable>
       </View>
-    </View>
+    </Animated.View>
   );
 }
+
+type ChromeStyles = ReturnType<typeof createStyles>;
 
 function createStyles(theme: ThemeTokens, bottomInset: number) {
   const view = {
@@ -105,6 +206,23 @@ function createStyles(theme: ThemeTokens, bottomInset: number) {
       paddingHorizontal: 18,
       borderRadius: 17,
       backgroundColor: theme.colors.foreground + "14",
+    },
+    switch: {
+      flexDirection: "row" as const,
+      gap: theme.spacing["1"],
+      padding: 3,
+      borderRadius: 17,
+      backgroundColor: theme.colors.foreground + "14",
+    },
+    switchSegment: {
+      width: 44,
+      height: 44,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      borderRadius: 14,
+    },
+    switchSelected: {
+      backgroundColor: theme.colors.card,
     },
     search: {
       flex: 1,

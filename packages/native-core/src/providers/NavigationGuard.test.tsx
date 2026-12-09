@@ -145,13 +145,14 @@ const signIn = (id: string) => {
   };
 };
 
-const renderGuard = async () => {
+const renderGuard = async (migrateMailKeys = true) => {
   await act(async () => {
     root.render(
       <NavigationGuard
         homeRoute="/home"
         restoreSession={mockRestoreSession}
         prepareSession={mockPrepareSession}
+        migrateMailKeys={migrateMailKeys}
         pushTapHandler={{ route: () => null, invalidate: () => undefined }}
         notificationExtensionSecrets={{
           mailAuth: false,
@@ -246,6 +247,16 @@ it("keeps the workspace available while mail migration is pending", async () => 
       .querySelector('[data-testid="workspace-action"]')
       ?.closest('[aria-hidden="true"]'),
   ).toBeNull();
+});
+
+it("never touches mail keys in an app that does not migrate them", async () => {
+  mockE2eeReady = true;
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  signIn("calendar-only");
+  await renderGuard(false);
+
+  expect(mockPrepareSession).toHaveBeenCalledTimes(1);
+  expect(mockMigrateMailAccount).not.toHaveBeenCalled();
 });
 
 it("cancels background migration retries when the user signs out", async () => {

@@ -24,6 +24,7 @@ import {
   listContentFromSearchResult,
   listSearchQuery,
   listSearchResultSummary,
+  mergeListSearchAnswers,
   listIngredientsToBuy,
   listItemAad,
   listSourceSummary,
@@ -159,6 +160,43 @@ describe("searching titles", () => {
     expect(groupListSearchResults([game, frieren]).map((group) => group.kind)).toEqual(["watch", "play"]);
   });
 
+  it("merges each site's answer as it comes, keeping one row per title with the richer site's details", () => {
+    const imdbShow = { ...frieren, title: "Example Quest!", url: "https://www.imdb.com/title/tt0000001/", site: "IMDb", mediaType: "TV series", score: null, year: 2014 };
+    const imdbFilm = { ...imdbShow, title: "Example Quest", url: "https://www.imdb.com/title/tt0000002/", year: 1989 };
+    const malShow = { ...frieren, title: "Example quest", url: "https://myanimelist.net/anime/7", year: 2014, score: 7.5, image: null };
+    const steamGame = { ...game, title: "Example Quest", url: "https://store.steampowered.com/app/10/" };
+    const igdbSteamGame = { ...steamGame, title: "Example Quest", mediaType: "PC, Switch", year: 2020, score: 8.8, image: "data:image/webp;base64,Y292ZXI=" };
+    const igdbOnly = { ...igdbSteamGame, title: "Example Quest Deluxe", url: "https://www.igdb.com/games/example-quest-deluxe", site: "IGDB" };
+
+    const recap = { ...imdbFilm, title: "Example Quest Recap", url: "https://www.imdb.com/title/tt0000003/" };
+    const early = mergeListSearchAnswers("example quest", [
+      { source: "steam", results: [steamGame] },
+      { source: "imdb", results: [recap, imdbFilm] },
+    ]);
+    expect(early.map((row) => row.url)).toEqual([steamGame.url, imdbFilm.url, recap.url]);
+
+    const all = mergeListSearchAnswers("example quest", [
+      { source: "steam", results: [steamGame] },
+      { source: "imdb", results: [imdbShow, imdbFilm] },
+      { source: "myanimelist", results: [malShow] },
+      { source: "igdb", results: [igdbSteamGame, igdbOnly] },
+    ]);
+    expect(all.map((row) => [row.site, row.title])).toEqual([
+      ["Steam", "Example Quest"],
+      ["MyAnimeList", "Example quest"],
+      ["IMDb", "Example Quest"],
+      ["IGDB", "Example Quest Deluxe"],
+    ]);
+    expect(all[0]).toMatchObject({ mediaType: "PC, Switch", year: 2020, image: igdbSteamGame.image });
+    expect(all[1]?.image).toBe(imdbShow.image);
+
+    const late = mergeListSearchAnswers("example quest", [
+      { source: "igdb", results: [igdbSteamGame] },
+      { source: "steam", results: [steamGame] },
+    ]);
+    expect(late).toEqual([igdbSteamGame]);
+  });
+
   it("adds a result as it was found when its page cannot be read", () => {
     expect(listContentFromSearchResult(frieren)).toMatchObject({
       kind: "watch",
@@ -190,9 +228,11 @@ describe("stages", () => {
       idea("d", "2026-11-01T00:00:00Z", content({ stage: "done", doneAt: "2026-12-05T00:00:00Z" })),
       idea("e", "2026-12-04T00:00:00Z", content({ stage: "done", doneAt: "2026-12-04T00:00:00Z" })),
       idea("f", "2026-11-30T00:00:00Z", null),
+      idea("g", "2026-11-29T00:00:00Z", content({ stage: "hold" })),
     ];
     const all = groupListIdeas(ideas, null, DEFAULT_LIST_SECTIONS);
     expect(all.idea.map(({ id }) => id)).toEqual(["b", "c", "a", "f"]);
+    expect(all.hold.map(({ id }) => id)).toEqual(["g"]);
     expect(all.done.map(({ id }) => id)).toEqual(["d", "e"]);
     expect(groupListIdeas(ideas, "watch", DEFAULT_LIST_SECTIONS).idea.map(({ id }) => id)).toEqual(["c", "a", "f"]);
   });
@@ -403,6 +443,26 @@ describe("games", () => {
     expect(steam("Save 50% on Example Quest on Steam").title).toBe("Example Quest");
     expect(listContentFromPreview(preview({ kind: "watch" }), "watch").platform).toBeUndefined();
   });
+
+  it("plays a game from IGDB where its first store link points and keeps the stores as links", () => {
+    const stores = [
+      { label: "Nintendo eShop", url: "https://www.nintendo.com/store/products/example-quest-switch/" },
+      { label: "Google Play", url: "https://play.google.com/store/apps/details?id=example.quest" },
+    ];
+    const content = listContentFromPreview(
+      preview({
+        url: "https://www.igdb.com/games/example-quest",
+        source: "igdb",
+        siteName: "IGDB",
+        title: "Example Quest",
+        kind: "play",
+        related: stores,
+      }),
+      "play",
+    );
+    expect(content).toMatchObject({ title: "Example Quest", platform: "Nintendo Switch", links: stores });
+    expect(listGameStore(stores[1]?.url ?? "")).toBe("Google Play");
+  });
 });
 
 describe("where to watch", () => {
@@ -442,6 +502,8 @@ describe("where to watch", () => {
     expect(listsPreferencesSchema.safeParse(preferences()).success).toBe(true);
     expect(listsPreferencesSchema.safeParse(preferences({ country: "XX" })).success).toBe(false);
     expect(listsPreferencesSchema.safeParse(preferences({ animeSite: "javascript:alert(1)" })).success).toBe(false);
+    expect(listsPreferencesSchema.safeParse(preferences({ hideDone: true })).success).toBe(true);
+    expect(readUserSettingsPreferences({ lists: { ...preferences(), hideDone: "yes" } })).toEqual({});
     expect(splitUserSettingsUpdate({ lists: preferences() })).toEqual({ readable: {}, preferences: { lists: preferences() } });
     expect(readUserSettingsPreferences({ lists: { ...preferences(), country: "nl" } })).toEqual({});
   });

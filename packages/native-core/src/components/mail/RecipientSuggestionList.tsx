@@ -14,7 +14,7 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "../../providers/ThemeProvider";
-import { BlobatarAvatar } from "../BlobatarAvatar";
+import { IdentityAvatar } from "../IdentityAvatar";
 import { LAYOUT_METRICS } from "../../lib/app-layout";
 import { mailSpacing, mailTypography } from "./mail-ui";
 
@@ -80,7 +80,7 @@ export function RecipientSuggestionList({
             accessibilityRole="button"
             accessibilityLabel={label}
           >
-            <BlobatarAvatar
+            <IdentityAvatar
               email={item.email}
               name={item.displayName}
               size={32}

@@ -1,13 +1,28 @@
-import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
+import React, { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ImageStyle,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import Animated from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
+  LIST_STAGES,
   LIST_STAGE_LABELS,
   groupListIdeas,
   groupListSearchResults,
   isListLink,
   listLinkHost,
   listOrderAt,
+  listSearchQuery,
   listSearchResultSummary,
   listSectionIcon,
   listSectionOf,
@@ -20,25 +35,25 @@ import {
   type ListStage,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
   SheetCenteredState,
   SheetGroup,
   SheetItem,
-  SheetScroll,
-  SheetSearchField,
   SheetSection,
+  type SheetItemProps,
 } from "@workspace/native-core/components/sheet/SheetSections";
+import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useNativeAddListIdea,
   useNativeListIdeas,
   useNativeListSearch,
   useNativeListSections,
+  useNativeListsPreferences,
 } from "../../hooks/use-lists";
 import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
 import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
-import { listIdeaPage, splitMosaic } from "../../lib/lists-sheet";
+import { pagerIndexAt, splitMosaic } from "../../lib/lists-sheet";
 import { ListKindChips, ListStageSwitch } from "./ListControls";
 import { DraggableIdeaTile, ListDragLayer, useListDrag } from "./ListsDrag";
 
@@ -107,6 +122,50 @@ function OwnIdeaBar({
   );
 }
 
+/** Fades its content in once painted, so titles show up as their site answers. */
+function Arriving({ children }: { children: ReactNode }) {
+  const fade = useFadeInAfterPaint(220);
+  return <Animated.View style={fade}>{children}</Animated.View>;
+}
+
+/** A result row that fades in; it takes SheetItem's props so SheetGroup still lines its divider up under the text. */
+function ArrivingItem(props: SheetItemProps) {
+  return (
+    <Arriving>
+      <SheetItem {...props} />
+    </Arriving>
+  );
+}
+
+/** The sites a search asks, each spinning until it answers, since they can take seconds. */
+function SiteChips({ sites }: { sites: ReturnType<typeof useNativeListSearch>["sites"] }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  return (
+    <View style={styles.chips}>
+      {sites.map((site) => (
+        <View
+          key={site.source}
+          style={styles.chip}
+          accessible
+          accessibilityLabel={`${site.label}, ${site.done ? "answered" : "searching"}`}
+        >
+          <View style={styles.chipMark}>
+            {site.done ? (
+              <Arriving>
+                <Feather name="check" size={12} color={theme.colors.primaryBase} />
+              </Arriving>
+            ) : (
+              <ActivityIndicator size="small" color={theme.colors.mutedForeground} style={styles.chipSpinner} />
+            )}
+          </View>
+          <Text style={[styles.chipLabel, site.done && styles.chipDone]}>{site.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** What typing in the add field shows in place of the board: matching titles, or the link. */
 function ListsSearchResults({
   add,
@@ -123,7 +182,7 @@ function ListsSearchResults({
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { results, loading, message } = useNativeListSearch(text);
+  const { results, sites, message } = useNativeListSearch(text);
   const value = text.trim();
   const groups = groupListSearchResults(results);
 
@@ -147,53 +206,61 @@ function ListsSearchResults({
 
   return (
     <>
+      {listSearchQuery(value) !== null ? <SiteChips sites={sites} /> : null}
       {groups.map((group) => (
-        <SheetSection key={group.kind} title={listSectionOf(sections, group.kind).label}>
-          <SheetGroup>
-            {group.results.map((result) => (
-              <SheetItem
-                key={result.url}
-                leading={
-                  result.image ? (
-                    <Image source={{ uri: result.image }} style={styles.thumb} accessibilityIgnoresInvertColors />
-                  ) : (
-                    <View style={[styles.thumb, styles.thumbEmpty]} />
-                  )
-                }
-                label={result.title}
-                detail={listSearchResultSummary(result)}
-                accessibilityLabel={`Add ${result.title}, ${listSearchResultSummary(result)}`}
-                onPress={() => {
-                  add.addResult(result);
-                  onDone();
-                }}
-              />
-            ))}
-          </SheetGroup>
-        </SheetSection>
+        <Arriving key={group.kind}>
+          <SheetSection title={listSectionOf(sections, group.kind).label}>
+            <SheetGroup>
+              {group.results.map((result) => (
+                <ArrivingItem
+                  key={result.url}
+                  leading={
+                    result.image ? (
+                      <Image source={{ uri: result.image }} style={styles.thumb} accessibilityIgnoresInvertColors />
+                    ) : (
+                      <View style={[styles.thumb, styles.thumbEmpty]} />
+                    )
+                  }
+                  label={result.title}
+                  detail={listSearchResultSummary(result)}
+                  accessibilityLabel={`Add ${result.title}, ${listSearchResultSummary(result)}`}
+                  onPress={() => {
+                    add.addResult(result);
+                    onDone();
+                  }}
+                />
+              ))}
+            </SheetGroup>
+          </SheetSection>
+        </Arriving>
       ))}
-      {loading ? (
-        <View style={styles.status}>
-          <ActivityIndicator size="small" color={theme.colors.mutedForeground} />
-          <Text style={styles.meta}>Searching…</Text>
-        </View>
-      ) : null}
       {message ? <Text style={[styles.meta, styles.status]}>{message}</Text> : null}
     </>
   );
 }
 
-/** The add field, with the bar for the typed text and what is being added under it. */
-function ListsAddField({
+/** What is being added, while a title or link is on its way in. */
+function AddingStatus({ adding }: { adding: string | null }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  if (!adding) return null;
+  return (
+    <View style={styles.status} accessibilityLiveRegion="polite">
+      <ActivityIndicator size="small" color={theme.colors.mutedForeground} />
+      <Text style={styles.meta}>{isListLink(adding) ? "Reading the link…" : `Adding ${adding}…`}</Text>
+    </View>
+  );
+}
+
+/** Typing in the bottom bar: the typed text as an idea of the user's own, then matching titles or the link. */
+function ListsSearchView({
   text,
-  onText,
   kind,
   sections,
   add,
   onDone,
 }: {
   text: string;
-  onText: (text: string) => void;
   kind: string | null;
   sections: readonly ListSection[];
   add: ReturnType<typeof useNativeAddListIdea>;
@@ -203,14 +270,8 @@ function ListsAddField({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const value = text.trim();
   return (
-    <SheetSection>
-      <SheetSearchField
-        value={text}
-        onChangeText={onText}
-        placeholder="Search or paste a link"
-        accessibilityLabel="Search or paste a link to add an idea"
-      />
-      {value && !isListLink(value) ? (
+    <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      {isListLink(value) ? null : (
         <OwnIdeaBar
           value={value}
           kind={kind}
@@ -220,36 +281,92 @@ function ListsAddField({
             onDone();
           }}
         />
-      ) : null}
-      {add.adding ? (
-        <View style={styles.status} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="small" color={theme.colors.mutedForeground} />
-          <Text style={styles.meta}>{isListLink(add.adding) ? "Reading the link…" : `Adding ${add.adding}…`}</Text>
-        </View>
-      ) : null}
-    </SheetSection>
+      )}
+      <AddingStatus adding={add.adding} />
+      <ListsSearchResults add={add} text={text} kind={kind} sections={sections} onDone={onDone} />
+    </ScrollView>
   );
 }
 
-/** The board: the add field, stage tabs, a kind filter and a two-column mosaic of the stage's ideas; typing swaps the board for results. */
-export function ListsBoardPage() {
+/** The stages side by side, a page wide each, swiped through or chosen on the switch above; a lifted tile holds them still. */
+function StagePager({
+  stages,
+  shown,
+  pagerRef,
+  locked,
+  onSettle,
+  renderStage,
+}: {
+  stages: readonly ListStage[];
+  shown: ListStage;
+  pagerRef: RefObject<FlatList<ListStage> | null>;
+  locked: boolean;
+  onSettle: (stage: ListStage) => void;
+  renderStage: (stage: ListStage) => ReactNode;
+}) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { push } = useSheetPageNavigator();
+  const [width, setWidth] = useState(0);
+  return (
+    <View style={styles.page} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      {width > 0 ? (
+        <FlatList
+          key={`${stages.length}:${width}`}
+          ref={pagerRef}
+          data={stages}
+          keyExtractor={(stage) => stage}
+          extraData={renderStage}
+          horizontal
+          pagingEnabled
+          scrollEnabled={!locked}
+          showsHorizontalScrollIndicator={false}
+          initialScrollIndex={Math.max(stages.indexOf(shown), 0)}
+          getItemLayout={(_data, index) => ({ length: width, offset: width * index, index })}
+          onMomentumScrollEnd={(event) => {
+            const next = stages[pagerIndexAt(event.nativeEvent.contentOffset.x, width, stages.length)];
+            if (next) onSettle(next);
+          }}
+          renderItem={({ item }) => (
+            <ScrollView
+              style={{ width }}
+              contentContainerStyle={styles.stagePage}
+              scrollEnabled={!locked}
+              showsVerticalScrollIndicator={false}
+              accessibilityElementsHidden={item !== shown}
+              importantForAccessibility={item === shown ? "auto" : "no-hide-descendants"}
+            >
+              {renderStage(item)}
+            </ScrollView>
+          )}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The Lists page: stage tabs and a kind filter over the stages, swiped through side by side; typing in the bottom bar swaps them for results. */
+export function ListsBoardPage({
+  text,
+  onAdded,
+  onOpenIdea,
+}: {
+  text: string;
+  onAdded: () => void;
+  onOpenIdea: (id: string) => void;
+}) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const lists = useNativeListIdeas();
   const { ideas } = lists;
   const add = useNativeAddListIdea(lists);
   const [stage, setStage] = useState<ListStage>("idea");
   const [chosenKind, setKind] = useState<string | null>(null);
   const { sections } = useNativeListSections();
+  const { preferences } = useNativeListsPreferences();
   // A section removed here or by the other account falls back to every idea.
   const kind = sections.some((section) => section.id === chosenKind) ? chosenKind : null;
-  const [text, setText] = useState("");
   const [move, setMove] = useState<ListMove | null>(null);
-  const done = () => {
-    setText("");
-    setStage("idea");
-  };
+  const pager = useRef<FlatList<ListStage>>(null);
 
   const groups = groupListIdeas(withListMove(ideas.data ?? [], move), kind, sections);
   const moveTo = (idea: ListIdea, target: ListStage, index: number) => {
@@ -260,11 +377,28 @@ export function ListsBoardPage() {
     setMove(place);
     lists.update.mutate({ id: idea.id, content: withListPlace(idea.content, place) }, { onError: () => setMove(null) });
   };
-  const { pageRef, ...drag } = useListDrag(groups[stage], moveTo);
-  const counts = { idea: groups.idea.length, next: groups.next.length, doing: groups.doing.length, done: groups.done.length };
-  const [left, right] = splitMosaic(groups[stage]);
+  const hideDone = preferences.hideDone === true;
+  const stages: readonly ListStage[] = hideDone ? LIST_STAGES.filter((item) => item !== "done") : LIST_STAGES;
+  // Done hidden from the toolbar falls back to Ideas.
+  const shownStage = hideDone && stage === "done" ? "idea" : stage;
+  const { pageRef, ...drag } = useListDrag(groups[shownStage], moveTo);
+  const counts = {
+    idea: groups.idea.length,
+    next: groups.next.length,
+    doing: groups.doing.length,
+    hold: groups.hold.length,
+    done: groups.done.length,
+  };
+  const showStage = (next: ListStage, animated = true) => {
+    setStage(next);
+    pager.current?.scrollToIndex({ index: Math.max(stages.indexOf(next), 0), animated });
+  };
+  const done = () => {
+    onAdded();
+    showStage("idea", false);
+  };
 
-  const column = (items: typeof left) => (
+  const column = (items: readonly ListIdea[]) => (
     <View style={styles.column}>
       {items.map((idea) => (
         <DraggableIdeaTile
@@ -272,7 +406,7 @@ export function ListsBoardPage() {
           idea={idea}
           sections={sections}
           drag={drag}
-          onPress={() => push(listIdeaPage(idea.id))}
+          onPress={() => onOpenIdea(idea.id)}
           onStep={() => {
             if (idea.content) lists.update.mutate({ id: idea.id, content: stepListProgress(idea.content, 1) });
           }}
@@ -280,45 +414,46 @@ export function ListsBoardPage() {
       ))}
     </View>
   );
+  const stagePage = (item: ListStage) => {
+    if (groups[item].length === 0) return <SheetCenteredState message={`Nothing in ${LIST_STAGE_LABELS[item]} yet.`} />;
+    const [left, right] = splitMosaic(groups[item]);
+    return (
+      <View style={styles.mosaic}>
+        {column(left)}
+        {column(right)}
+      </View>
+    );
+  };
 
-  const searching = text.trim().length > 0;
+  let body: ReactNode;
+  if (ideas.isPending) body = <SheetCenteredState loading message="Loading your lists…" />;
+  else if (ideas.isError) body = <SheetCenteredState tone="destructive" message="Your lists could not be loaded." />;
+  else
+    body = (
+      <StagePager
+        stages={stages}
+        shown={shownStage}
+        pagerRef={pager}
+        locked={drag.lifted !== null}
+        onSettle={setStage}
+        renderStage={stagePage}
+      />
+    );
 
   return (
     <View ref={pageRef} collapsable={false} style={styles.page}>
-      <SheetScroll>
-        <ListsAddField text={text} onText={setText} kind={kind} sections={sections} add={add} onDone={done} />
-
-        {searching ? (
-          <ListsSearchResults
-            add={add}
-            text={text}
-            kind={kind}
-            sections={sections}
-            onDone={done}
-          />
-        ) : (
-          <>
-            <SheetSection>
-              <ListStageSwitch value={stage} onChange={setStage} labels={LIST_STAGE_LABELS} counts={counts} />
-              <ListKindChips value={kind} onChange={setKind} sections={sections} allLabel="All" />
-            </SheetSection>
-
-            {ideas.isPending ? (
-              <SheetCenteredState loading message="Loading your lists…" />
-            ) : ideas.isError ? (
-              <SheetCenteredState tone="destructive" message="Your lists could not be loaded." />
-            ) : groups[stage].length === 0 ? (
-              <SheetCenteredState message={`Nothing in ${LIST_STAGE_LABELS[stage]} yet.`} />
-            ) : (
-              <View style={styles.mosaic}>
-                {column(left)}
-                {column(right)}
-              </View>
-            )}
-
-          </>
-        )}
-      </SheetScroll>
+      {text.trim() ? (
+        <ListsSearchView text={text} kind={kind} sections={sections} add={add} onDone={done} />
+      ) : (
+        <>
+          <View style={styles.header}>
+            <AddingStatus adding={add.adding} />
+            <ListStageSwitch value={shownStage} onChange={showStage} labels={LIST_STAGE_LABELS} counts={counts} stages={stages} />
+            <ListKindChips value={kind} onChange={setKind} sections={sections} allLabel="All" />
+          </View>
+          {body}
+        </>
+      )}
       <ListDragLayer drag={drag} counts={counts} sections={sections} />
     </View>
   );
@@ -328,12 +463,55 @@ function createStyles(theme: ThemeTokens) {
   const view = {
     page: {
       flex: 1,
+      minHeight: 0,
+    },
+    header: {
+      gap: 6,
+      paddingHorizontal: theme.spacing["4"],
+      paddingTop: theme.spacing["3"],
+    },
+    results: {
+      gap: theme.spacing["6"],
+      paddingHorizontal: theme.spacing["4"],
+      paddingTop: theme.spacing["3"],
+      paddingBottom: theme.spacing["6"],
+    },
+    stagePage: {
+      flexGrow: 1,
+      paddingHorizontal: theme.spacing["4"],
+      paddingTop: theme.spacing["6"],
+      paddingBottom: theme.spacing["6"],
     },
     status: {
       flexDirection: "row",
       alignItems: "center",
       gap: theme.spacing["2"],
       paddingHorizontal: theme.spacing["4"],
+    },
+    chips: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+      paddingHorizontal: theme.spacing["4"],
+    },
+    chip: {
+      height: 28,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingLeft: theme.spacing["2"],
+      paddingRight: theme.spacing["3"],
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.muted,
+    },
+    chipMark: {
+      width: 12,
+      height: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    chipSpinner: {
+      transform: [{ scale: 0.6 }],
     },
     mosaic: {
       flexDirection: "row",
@@ -405,6 +583,15 @@ function createStyles(theme: ThemeTokens) {
       fontSize: 14,
       lineHeight: 19,
       fontWeight: "500",
+    },
+    chipLabel: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: "500",
+      color: theme.colors.mutedForeground,
+    },
+    chipDone: {
+      color: theme.colors.foreground,
     },
     meta: {
       fontSize: 13,

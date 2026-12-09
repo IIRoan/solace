@@ -22,7 +22,7 @@ import { useTheme } from "../providers/ThemeProvider";
 import { useAuth } from "../providers/AuthProvider";
 import { useToast } from "../providers/ToastProvider";
 import { BottomSheet } from "./BottomSheet";
-import { BlobatarAvatar } from "./BlobatarAvatar";
+import { IdentityAvatar } from "./IdentityAvatar";
 import {
   SheetPageStack,
   SheetSubPage,
@@ -133,7 +133,7 @@ export function AccountSheet({
     <SheetScroll>
       {searching ? null : (
         <View style={styles.profile}>
-          <BlobatarAvatar
+          <IdentityAvatar
             email={user?.email}
             name={user?.name}
             src={user?.image}

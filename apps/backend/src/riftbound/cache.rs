@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Public Riftbound data shared by every user for a few minutes, bounded by approximate bytes.
-pub(super) struct TtlCache<V> {
+/// Public data shared by every user for a while, bounded by approximate bytes.
+pub(crate) struct TtlCache<V> {
     ttl: Duration,
     budget: usize,
     inner: Mutex<Inner<V>>,
@@ -17,7 +17,7 @@ struct Inner<V> {
 }
 
 impl<V: Clone> TtlCache<V> {
-    pub(super) fn new(ttl: Duration, budget: usize) -> Self {
+    pub(crate) fn new(ttl: Duration, budget: usize) -> Self {
         Self {
             ttl,
             budget,
@@ -28,13 +28,13 @@ impl<V: Clone> TtlCache<V> {
         }
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<V> {
+    pub(crate) fn get(&self, key: &str) -> Option<V> {
         let inner = self.inner.lock().ok()?;
         let (stored, _, value) = inner.entries.get(key)?;
         (stored.elapsed() < self.ttl).then(|| value.clone())
     }
 
-    pub(super) fn insert(&self, key: String, weight: usize, value: V) {
+    pub(crate) fn insert(&self, key: String, weight: usize, value: V) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };

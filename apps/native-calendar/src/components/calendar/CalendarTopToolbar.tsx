@@ -10,11 +10,19 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { utcToPickerDate } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { formatCalendarHeaderTitle } from "./calendar-header-utils";
 import { useCurrentDateTime } from "./useCurrentDateTime";
+
+/** The Lists page's toolbar actions, shown in place of the month and calendars. */
+export interface ListsToolbarActions {
+  doneHidden: boolean;
+  doneCount: number;
+  onToggleDone: () => void;
+  onOpenSettings: () => void;
+}
 
 interface CalendarTopToolbarProps {
   currentDate: Date;
@@ -22,6 +30,7 @@ interface CalendarTopToolbarProps {
   onOpenDrawer: () => void;
   onOpenCalendars: () => void;
   onOpenAccount: () => void;
+  lists?: ListsToolbarActions;
 }
 
 export function CalendarTopToolbar({
@@ -30,6 +39,7 @@ export function CalendarTopToolbar({
   onOpenDrawer,
   onOpenCalendars,
   onOpenAccount,
+  lists,
 }: CalendarTopToolbarProps) {
   const { theme } = useTheme();
   const { user } = useAuth();
@@ -42,36 +52,86 @@ export function CalendarTopToolbar({
 
   return (
     <View style={styles.shell}>
-      <Pressable
-        onPress={onOpenDrawer}
-        style={({ pressed }) => [styles.title, pressed && styles.pressed]}
-        accessibilityRole="button"
-        accessibilityLabel="Choose date and view"
-      >
-        <Text
-          style={styles.titleText}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.7}
-          maxFontSizeMultiplier={1.4}
-        >
-          {month}
-          {year ? <Text style={styles.year}> {year}</Text> : null}
-        </Text>
-        <Feather
-          name="chevron-down"
-          size={24}
-          color={theme.colors.mutedForeground}
-        />
-      </Pressable>
-      <Pressable
-        onPress={onOpenCalendars}
-        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-        accessibilityRole="button"
-        accessibilityLabel="Calendars"
-      >
-        <Feather name="layers" size={21} color={theme.colors.foreground} />
-      </Pressable>
+      {lists ? (
+        <>
+          <Text
+            style={[styles.titleText, styles.listsTitle]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.4}
+            accessibilityRole="header"
+          >
+            Lists
+          </Text>
+          <Pressable
+            onPress={lists.onToggleDone}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              lists.doneHidden ? `Show Done, ${lists.doneCount}` : "Hide Done"
+            }
+          >
+            <Feather
+              name={lists.doneHidden ? "eye" : "eye-off"}
+              size={21}
+              color={theme.colors.foreground}
+            />
+          </Pressable>
+          <Pressable
+            onPress={lists.onOpenSettings}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Lists settings"
+          >
+            <Feather
+              name="settings"
+              size={21}
+              color={theme.colors.foreground}
+            />
+          </Pressable>
+        </>
+      ) : (
+        <>
+          <Pressable
+            onPress={onOpenDrawer}
+            style={({ pressed }) => [styles.title, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Choose date and view"
+          >
+            <Text
+              style={styles.titleText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              maxFontSizeMultiplier={1.4}
+            >
+              {month}
+              {year ? <Text style={styles.year}> {year}</Text> : null}
+            </Text>
+            <Feather
+              name="chevron-down"
+              size={24}
+              color={theme.colors.mutedForeground}
+            />
+          </Pressable>
+          <Pressable
+            onPress={onOpenCalendars}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Calendars"
+          >
+            <Feather name="layers" size={21} color={theme.colors.foreground} />
+          </Pressable>
+        </>
+      )}
       <Pressable
         onPress={onOpenAccount}
         style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
@@ -82,7 +142,7 @@ export function CalendarTopToolbar({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <BlobatarAvatar
+          <IdentityAvatar
             email={user?.email}
             name={user?.name}
             src={user?.image}
@@ -134,6 +194,9 @@ function createStyles(theme: ThemeTokens) {
       letterSpacing: 0,
       fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
       color: theme.colors.foreground,
+    },
+    listsTitle: {
+      flex: 1,
     },
     year: {
       fontWeight: theme.typography.fontWeight.normal as TextStyle["fontWeight"],

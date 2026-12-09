@@ -27,7 +27,12 @@ import {
 import { getSurroundingCalendarDateRange } from "../../src/components/calendar/navigation-utils";
 import { AppScreen } from "@workspace/native-core/components/layout";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import { CalendarTopToolbar } from "../../src/components/calendar/CalendarTopToolbar";
+import {
+  CalendarScreenToolbar,
+  ListsPageLayer,
+  ListsPageSheet,
+} from "../../src/components/lists/ListsPage";
+import { useListsPage } from "../../src/hooks/use-lists-page";
 import { CalendarDrawerSheet } from "../../src/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "../../src/components/CalendarAccountSheet";
 import { CalendarsSheet } from "../../src/components/calendars/CalendarsSheet";
@@ -67,6 +72,7 @@ export default function CalendarScreen() {
   const openCalendars = useCallback(() => setCalendarsOpen(true), []);
   const closeCalendars = useCallback(() => setCalendarsOpen(false), []);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
+  const lists = useListsPage();
 
   const {
     data: settings,
@@ -231,7 +237,8 @@ export default function CalendarScreen() {
     <>
       <AppScreen
         header={
-          <CalendarTopToolbar
+          <CalendarScreenToolbar
+            lists={lists}
             currentDate={switcherDate}
             timezone={resolvedTimezone}
             onOpenDrawer={openDrawer}
@@ -244,6 +251,7 @@ export default function CalendarScreen() {
             onTodayPress={handleTodayPress}
             onSearchPress={openSearch}
             onNewEvent={handleNewEvent}
+            lists={lists}
           />
         }
       >
@@ -299,6 +307,7 @@ export default function CalendarScreen() {
               onEventPress={handleTimelineEventPress}
             />
           )}
+          <ListsPageLayer lists={lists} />
         </View>
       </AppScreen>
       <CalendarDrawerSheet
@@ -310,6 +319,7 @@ export default function CalendarScreen() {
       />
       <CalendarsSheet visible={calendarsOpen} onDismiss={closeCalendars} />
       <CalendarAccountSheet visible={accountOpen} onDismiss={closeAccount} />
+      <ListsPageSheet lists={lists} />
     </>
   );
 }

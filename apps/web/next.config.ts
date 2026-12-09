@@ -38,8 +38,6 @@ const nextConfig: NextConfig = {
   },
   transpilePackages: [
     ...workspacePackages,
-    "blobatar",
-    "@blobatar/react",
     "@paper-design/shaders-react",
     "@paper-design/shaders",
   ],

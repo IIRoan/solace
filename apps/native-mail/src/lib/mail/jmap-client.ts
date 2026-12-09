@@ -29,6 +29,7 @@ import {
   AUTH_RESULTS_JMAP_PROPERTY,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   SIMPLELOGIN_JMAP_PROPERTIES,
+  SENDER_LOGO_JMAP_PROPERTIES,
   type MailboxNameCipher,
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
@@ -126,6 +127,7 @@ const EMAIL_DETAIL_GET_PROPERTIES = [
 const EMAIL_ROW_GET_PROPERTIES = [
   ...EMAIL_GET_PROPERTIES.filter((property) => property !== "bodyValues"),
   "preview",
+  ...SENDER_LOGO_JMAP_PROPERTIES,
 ] as const;
 
 type EmailGetView = "detail" | "row" | "index";

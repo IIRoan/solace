@@ -252,7 +252,7 @@ function DropSegment({
   return (
     <View style={[styles.segment, current && styles.segmentCurrent]}>
       <Animated.View style={[styles.segmentHover, highlight]} />
-      <Text style={styles.label} numberOfLines={1}>
+      <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {LIST_STAGE_LABELS[stage]}
         <Text style={styles.count}> {count}</Text>
       </Text>
@@ -260,7 +260,7 @@ function DropSegment({
   );
 }
 
-/** The four stages a lifted tile can be dropped on, pinned to the foot of the page so they are in reach wherever it is scrolled. */
+/** The five stages a lifted tile can be dropped on, Done even while it is hidden, pinned to the foot of the page so they are in reach wherever it is scrolled. */
 function DropBar({ lifted, values, counts }: { lifted: Lifted; values: ListDrag["values"]; counts: Record<ListStage, number> }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_LISTS_PREFERENCES,
   getErrorMessage,
+  groupListIdeas,
   type ListWhereToWatchRequest,
   type ListsPreferences,
 } from "@workspace/calendar-core";
@@ -99,4 +100,17 @@ export function useNativeListsPreferences() {
     );
   };
   return { preferences, save };
+}
+
+/** Whether Done is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
+export function useNativeHideDone() {
+  const { preferences, save } = useNativeListsPreferences();
+  const { ideas } = useNativeListIdeas();
+  const { sections } = useNativeListSections();
+  const hidden = preferences.hideDone === true;
+  return {
+    hidden,
+    count: groupListIdeas(ideas.data ?? [], null, sections).done.length,
+    toggle: () => save({ hideDone: !hidden }),
+  };
 }

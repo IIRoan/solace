@@ -20,7 +20,7 @@
       {
         "files": [
           "**/components/mail/AttachmentPreviewModal.tsx",
-          "**/components/BlobatarAvatar.tsx",
+          "**/components/IdentityAvatar.tsx",
           "**/components/settings/AppUpdateScreen.tsx"
         ],
         "rules": ["react-doctor/rn-prefer-expo-image"]

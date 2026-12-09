@@ -20,7 +20,7 @@ import {
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { BottomSheetScrollView } from "@workspace/native-core/components/BottomSheet";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
 import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { EncryptionStatusIcon } from "../calendar/EncryptionStatusIcon";
@@ -206,7 +206,7 @@ function GuestRow({
       accessible
       accessibilityLabel={[name, detail, status].filter(Boolean).join(", ")}
     >
-      <BlobatarAvatar
+      <IdentityAvatar
         email={guest.email}
         name={guest.displayName}
         src={guest.image}

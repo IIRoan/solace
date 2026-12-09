@@ -12,12 +12,13 @@ import {
   summarizeMailRecipients,
   type EmailTrackerSummary,
   type TimeFormat,
+  senderLogoDomainFor,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { formatMessageDate } from "../../lib/mail/mail-helpers";
 import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { MailAuthResultsBadge } from "./MailAuthResultsBadge";
 import { MailRecipientsButton } from "./MailRecipientsSheet";
 import { MailTrackerRow } from "./MailTrackerRow";
@@ -76,10 +77,15 @@ export function MailMessageHeader({
     <View style={styles.senderRow}>
       {sender ? (
         <RecipientSheet recipient={sender}>
-          <BlobatarAvatar email={sender.email} name={sender.name} size={AVATAR_SIZE} borderRadius={theme.borderRadius.lg} />
+          <IdentityAvatar
+            email={sender.email}
+            name={sender.name}
+            logoDomain={senderLogoDomainFor(sender.email, message)}
+            size={AVATAR_SIZE}
+          />
         </RecipientSheet>
       ) : (
-        <BlobatarAvatar size={AVATAR_SIZE} borderRadius={theme.borderRadius.lg} />
+        <IdentityAvatar size={AVATAR_SIZE} />
       )}
 
       <View style={styles.senderColumn}>

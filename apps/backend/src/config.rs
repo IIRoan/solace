@@ -90,6 +90,14 @@ pub struct Config {
     pub mail_bridge_hmac_key: Option<String>,
     /// The private profile-picture bucket; uploads are unavailable without it.
     pub avatar_bucket: Option<AvatarBucketConfig>,
+    /// Twitch app credentials for IGDB; Lists finds games only on Steam without them.
+    pub igdb: Option<IgdbConfig>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IgdbConfig {
+    pub client_id: String,
+    pub client_secret: String,
 }
 
 /// `env.avatarBucket`: an S3-compatible bucket holding only re-encoded avatar variants.
@@ -175,6 +183,7 @@ impl Config {
             },
             mail_bridge_hmac_key: trimmed(&var, "MAIL_BRIDGE_HMAC_KEY"),
             avatar_bucket: avatar_bucket(&var),
+            igdb: igdb(&var),
             backend_url,
         })
     }
@@ -219,6 +228,13 @@ fn avatar_bucket(var: &impl Fn(&str) -> Option<String>) -> Option<AvatarBucketCo
         region: trimmed(var, "AVATAR_BUCKET_REGION").unwrap_or_else(|| "auto".into()),
         access_key_id: trimmed(var, "AVATAR_BUCKET_ACCESS_KEY_ID")?,
         secret_access_key: trimmed(var, "AVATAR_BUCKET_SECRET_ACCESS_KEY")?,
+    })
+}
+
+fn igdb(var: &impl Fn(&str) -> Option<String>) -> Option<IgdbConfig> {
+    Some(IgdbConfig {
+        client_id: trimmed(var, "IGDB_CLIENT_ID")?,
+        client_secret: trimmed(var, "IGDB_CLIENT_SECRET")?,
     })
 }
 

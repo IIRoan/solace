@@ -82,7 +82,6 @@ export function WorkspaceLoadingScreen({
             },
           )
         : 1,
-    [revealing],
   );
 
   useEffect(() => {

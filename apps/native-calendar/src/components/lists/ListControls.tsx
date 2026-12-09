@@ -19,17 +19,19 @@ export function ListStageSwitch({
   onChange,
   labels,
   counts,
+  stages = LIST_STAGES,
 }: {
   value: ListStage;
   onChange: (stage: ListStage) => void;
   labels: Record<ListStage, string>;
   counts?: Record<ListStage, number>;
+  stages?: readonly ListStage[];
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   return (
     <View style={styles.track} accessibilityRole="tablist">
-      {LIST_STAGES.map((stage) => {
+      {stages.map((stage) => {
         const selected = stage === value;
         const count = counts?.[stage];
         return (
@@ -47,7 +49,7 @@ export function ListStageSwitch({
             accessibilityState={{ selected }}
             accessibilityLabel={count === undefined ? labels[stage] : `${labels[stage]}, ${count}`}
           >
-            <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1}>
+            <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
               {labels[stage]}
               {count === undefined ? null : <Text style={styles.count}> {count}</Text>}
             </Text>

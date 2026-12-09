@@ -26,7 +26,7 @@ jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
   MAIL_LAYOUT: { avatarSize: 40, hitSize: 44 },
   useMailSkin: () => ({ meta: {}, field: "synthetic", pressed: "synthetic", textSecondary: "synthetic" }),
 }));
-jest.mock("@workspace/native-core/components/BlobatarAvatar", () => ({ BlobatarAvatar: () => null }));
+jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({ IdentityAvatar: () => null }));
 jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheet: ({ visible, children }: { visible: boolean; children?: ReactNode }) => (visible ? <div>{children}</div> : null),
 }));

@@ -102,6 +102,7 @@ export * from "./mail-links";
 export * from "./mail-trackers";
 export * from "./mail-unsubscribe";
 export * from "./mail-auth-results";
+export * from "./sender-identity";
 
 export * from "./recurring-event-target";
 export * from "./event-categories";

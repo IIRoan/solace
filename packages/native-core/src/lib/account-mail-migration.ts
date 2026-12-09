@@ -105,9 +105,23 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
     isCurrent,
   });
   assertCurrent();
-  if (!complete.migrated || complete.mailKeyVersion < targetVaultVersion)
+  if (!complete.migrated || complete.mailKeyVersion < targetVaultVersion) {
+    // A refusal repeats on every retry, so it waits for the next launch instead of looping.
+    if (isPermanentRefusal(failure)) return;
     throw failure;
+  }
   for (const listener of listeners) listener(session.userId);
+}
+
+function isPermanentRefusal(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { statusCode } = error as { statusCode?: unknown };
+  return (
+    typeof statusCode === "number" &&
+    statusCode >= 400 &&
+    statusCode < 500 &&
+    ![401, 408, 409, 429].includes(statusCode)
+  );
 }
 
 // TODO(crypto-maintainers): Remove this background mail-key upgrade after the retirement gates in docs/post-quantum-migration.md.

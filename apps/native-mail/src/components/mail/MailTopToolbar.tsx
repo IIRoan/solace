@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
@@ -82,7 +82,7 @@ export function MailTopToolbar({
           accessibilityRole="button"
           accessibilityLabel="Settings"
         >
-          <BlobatarAvatar
+          <IdentityAvatar
             email={user?.email}
             name={user?.name}
             src={user?.image}

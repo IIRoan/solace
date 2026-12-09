@@ -62,11 +62,12 @@ const ownSiteSchema = z.union([
     }, "Enter a web address that starts with http or https."),
 ]);
 
-/** Lists settings, sealed with the other app preferences: the country streaming is checked in and own sites for what none of the services carry. */
+/** Lists settings, sealed with the other app preferences: the country streaming is checked in, own sites for what none of the services carry, and whether Done is hidden. */
 export const listsPreferencesSchema = z.strictObject({
   country: z.union([z.literal(""), z.string().refine((code) => listCountryName(code) !== null)]),
   animeSite: ownSiteSchema,
   watchSite: ownSiteSchema,
+  hideDone: z.boolean().optional(),
 });
 
 export type ListsPreferences = z.infer<typeof listsPreferencesSchema>;

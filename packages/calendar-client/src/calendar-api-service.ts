@@ -1479,11 +1479,22 @@ export class CalendarApiService {
     }
   }
 
-  /** Films, series, anime and games matching a typed title; the API neither stores nor logs the query. */
-  async searchListTitles(query: string): Promise<Schema<"ListSearchResult">[]> {
+  /** A verified BIMI logo for a DMARC-passing From domain; the API neither stores nor logs the domain. */
+  async getMailSenderLogo(domain: string): Promise<string | null> {
+    const answer = await this.client.post<Schema<"MailSenderLogo">>(
+      "/api/mail/sender-logo",
+      { domain } satisfies Schema<"MailSenderLogoRequest">,
+      { retries: 0 },
+    );
+    return answer.logo;
+  }
+
+  /** One site's films, series, anime or games matching a typed title; the API neither stores nor logs the query. */
+  async searchListTitles(query: string, source: Schema<"ListSearchSource">): Promise<Schema<"ListSearchResult">[]> {
     try {
       const answer = await this.client.post<Schema<"ListSearchResults">>("/api/lists/search", {
         query,
+        source,
       } satisfies Schema<"ListSearchRequest">);
       return answer.results;
     } catch (error) {

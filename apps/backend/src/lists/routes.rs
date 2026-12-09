@@ -86,6 +86,7 @@ request_schema!(ListLinkPreviewRequest => zod::object([
 
 request_schema!(ListSearchRequest => zod::object([
     ("query", zod::string().trim().min(2).max(100)),
+    ("source", zod::enumeration(&["imdb", "myanimelist", "steam", "igdb"])),
 ])
 .strict());
 
@@ -249,7 +250,7 @@ pub async fn preview(
     Ok(Json(service::preview(&state, &user, &body.url).await?))
 }
 
-/// Films, series and anime from IMDb and MyAnimeList and games from Steam that match a typed title; nothing is stored or logged.
+/// Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged.
 #[utoipa::path(post, path = "/api/lists/search", operation_id = "searchListTitles", tag = "Lists", request_body = ListSearchRequest, responses((status = 200, body = ListSearchResults)))]
 #[tracing::instrument(skip_all)]
 pub async fn search(
@@ -257,7 +258,9 @@ pub async fn search(
     user: RouteUser,
     ValidJson(body): ValidJson<ListSearchRequest>,
 ) -> Result<Json<ListSearchResults>, AppError> {
-    Ok(Json(service::search(&state, &user, &body.query).await?))
+    Ok(Json(
+        service::search(&state, &user, &body.query, body.source).await?,
+    ))
 }
 
 /// Which of Netflix, Prime Video and Crunchyroll stream a title in the caller's country (JustWatch); nothing is stored or logged.

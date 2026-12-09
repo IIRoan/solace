@@ -211,12 +211,12 @@ function SharingSections() {
 const SHARED_FOOTER = "You both see and change the same ideas. Each account opens them with its own key, so Solace cannot read them.";
 const INVITE_FOOTER = "The link works once, for 7 days, so send it only to that person.";
 
-/** Lists settings in the account drawer: sharing, the board's sections, the country streaming is checked in and the sites that open what the services lack. */
+/** Lists settings in Lists' drawer: sharing, the board's sections, the country streaming is checked in and the sites that open what the services lack. */
 export function ListsSettingsPage() {
   const { preferences, save } = useNativeListsPreferences();
   const { push } = useSheetPageNavigator();
   return (
-    <SheetSubPage title="Lists settings" backLabel="Back to Lists">
+    <SheetSubPage title="Lists settings">
       <SheetScroll>
         <SharingSections />
         <ListSectionsSection />

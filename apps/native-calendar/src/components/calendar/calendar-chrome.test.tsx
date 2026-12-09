@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { CalendarBottomChrome } from "./CalendarBottomChrome";
 import { CalendarDateBar } from "./CalendarDateBar";
 import { CalendarTopToolbar } from "./CalendarTopToolbar";
+import type { ListsPageState } from "../../hooks/use-lists-page";
 
 jest.mock("./useCurrentDateTime", () => ({
   useCurrentDateTime: () => new Date("2026-12-03T13:20:00.000Z"),
@@ -26,6 +27,17 @@ jest.mock("react-native", () => ({
       {children}
     </button>
   ),
+  TextInput: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
+    <input aria-label={accessibilityLabel} />
+  ),
+}));
+jest.mock("react-native-reanimated", () => ({
+  __esModule: true,
+  default: {
+    View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  },
+  useAnimatedKeyboard: () => ({ height: { value: 0 } }),
+  useAnimatedStyle: (style: () => object) => style(),
 }));
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
 jest.mock("react-native-safe-area-context", () => ({
@@ -39,8 +51,8 @@ jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { email: "me@example.com", name: "Me" } }),
 }));
-jest.mock("@workspace/native-core/components/BlobatarAvatar", () => ({
-  BlobatarAvatar: () => null,
+jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({
+  IdentityAvatar: () => null,
 }));
 
 let container: HTMLDivElement;
@@ -111,6 +123,87 @@ it("goes to today, searches and creates from the bottom bar", () => {
   expect(onTodayPress).toHaveBeenCalledTimes(1);
   expect(onSearchPress).toHaveBeenCalledTimes(1);
   expect(onNewEvent).toHaveBeenCalledTimes(1);
+});
+
+function listsPage(change: Partial<ListsPageState>): ListsPageState {
+  return {
+    enabled: true,
+    shown: false,
+    setMode: jest.fn(),
+    text: "",
+    setText: jest.fn(),
+    inputRef: { current: null },
+    sheet: { root: "lists-settings", count: 0, open: false },
+    openIdea: jest.fn(),
+    openSettings: jest.fn(),
+    closeSheet: jest.fn(),
+    ...change,
+  };
+}
+
+it("switches to Lists from the bottom bar in Today's place", () => {
+  const lists = listsPage({});
+  render(
+    <CalendarBottomChrome
+      onTodayPress={jest.fn()}
+      onSearchPress={jest.fn()}
+      onNewEvent={jest.fn()}
+      lists={lists}
+    />,
+  );
+  expect(container.querySelector('button[aria-label="Go to today"]')).toBeNull();
+  press("Lists");
+  expect(lists.setMode).toHaveBeenCalledWith("lists");
+});
+
+it("adds ideas from the bottom bar on the Lists page", () => {
+  const focus = jest.fn();
+  const onNewEvent = jest.fn();
+  const lists = listsPage({ shown: true });
+  Object.assign(lists.inputRef, { current: { focus } });
+  render(
+    <CalendarBottomChrome
+      onTodayPress={jest.fn()}
+      onSearchPress={jest.fn()}
+      onNewEvent={onNewEvent}
+      lists={lists}
+    />,
+  );
+  expect(
+    container.querySelector('input[aria-label="Search or paste a link to add an idea"]'),
+  ).not.toBeNull();
+  expect(container.querySelector('button[aria-label="Search events"]')).toBeNull();
+  press("Add an idea");
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(onNewEvent).not.toHaveBeenCalled();
+  press("Calendar");
+  expect(lists.setMode).toHaveBeenCalledWith("calendar");
+});
+
+it("hides Done and opens Lists settings from the Lists toolbar", () => {
+  const onToggleDone = jest.fn();
+  const onOpenSettings = jest.fn();
+  const header = (doneHidden: boolean) => (
+    <CalendarTopToolbar
+      currentDate={new Date(2026, 11, 3)}
+      timezone="Europe/Amsterdam"
+      onOpenDrawer={jest.fn()}
+      onOpenCalendars={jest.fn()}
+      onOpenAccount={jest.fn()}
+      lists={{ doneHidden, doneCount: 3, onToggleDone, onOpenSettings }}
+    />
+  );
+  render(header(false));
+  expect(container.textContent).toBe("Lists");
+  expect(container.querySelector('button[aria-label="Calendars"]')).toBeNull();
+  press("Hide Done");
+  press("Lists settings");
+  expect(onToggleDone).toHaveBeenCalledTimes(1);
+  expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+  render(header(true));
+  press("Show Done, 3");
+  expect(onToggleDone).toHaveBeenCalledTimes(2);
 });
 
 it("steps the view back and forward from the drawer", () => {

@@ -9,7 +9,7 @@ import {
 } from "@workspace/calendar-core";
 import { SettingsPage } from "../SettingsPage";
 import { SettingsPasswordForm } from "../SettingsAccountForms";
-import { BlobatarAvatar } from "../../BlobatarAvatar";
+import { IdentityAvatar } from "../../IdentityAvatar";
 import {
   SheetGroup,
   SheetItem,
@@ -169,7 +169,7 @@ export function AccountSettingsContent() {
     [accountsQuery.data],
   );
   const [pictureLoaded, setPictureLoaded] = useState(false);
-  // A broken or still-loading picture shows the Blobatar, so treat it as no picture.
+  // A broken or still-loading picture shows the mark, so treat it as no picture.
   const hasProfilePicture = Boolean(user?.image) && pictureLoaded;
   const accountActions = useMemo(
     () =>
@@ -366,7 +366,7 @@ export function AccountSettingsContent() {
             detail={displayName ? (displayEmail ?? undefined) : undefined}
             // oxlint-disable-next-line react-doctor/jsx-no-jsx-as-prop -- SheetItem is not memoized, so a fresh element costs nothing.
             leading={
-              <BlobatarAvatar
+              <IdentityAvatar
                 email={user?.email}
                 name={user?.name}
                 src={user?.image}

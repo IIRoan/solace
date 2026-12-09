@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Link2, Plus, Search } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { Check, ChevronDown, Link2, LoaderCircle, Plus, Search } from "lucide-react";
 import {
   LIST_KINDS,
   groupListSearchResults,
   isListLink,
   listLinkHost,
+  listSearchQuery,
   listSearchResultSummary,
   listSectionIcon,
   listSectionOf,
@@ -16,6 +17,7 @@ import {
 import { getEventColorStyles } from "@workspace/ui/components/calendar";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import { Skeleton } from "@workspace/ui/components/ui/skeleton";
+import { MOTION_EASING, moveFrom, slideFadeIn } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
 
 import { useAddListIdea, useListSearch, type useListIdeas } from "@/hooks/use-lists";
@@ -51,6 +53,7 @@ function ResultRow({
       type="button"
       role="option"
       id={id}
+      data-row={result.url}
       aria-selected={active}
       tabIndex={-1}
       onClick={onPick}
@@ -76,11 +79,12 @@ function ResultRow({
   );
 }
 
-function SkeletonRows() {
+/** Stand-ins for titles still on their way: two before any site answers, one after. */
+function SkeletonRows({ count }: { count: number }) {
   return (
     <div aria-hidden className="flex flex-col gap-1">
-      {[0, 1, 2].map((row) => (
-        <div key={row} className="flex items-center gap-3 px-2 py-1.5">
+      {Array.from({ length: count }, (_, row) => (
+        <div key={row} data-row={`skeleton-${row}`} className="flex items-center gap-3 px-2 py-1.5">
           <Skeleton className="h-[50px] w-9 shrink-0 rounded-md" />
           <span className="flex flex-1 flex-col gap-1.5">
             <Skeleton className="h-3.5 w-2/3" />
@@ -94,23 +98,82 @@ function SkeletonRows() {
 
 /** What the typed text offers: matching titles by kind, or the link. */
 function useSearchChoices(text: string) {
-  const { results, loading, message } = useListSearch(text);
+  const { results, sites, searching, message } = useListSearch(text);
   const value = text.trim();
   const link = isListLink(value) ? value : null;
   const groups = groupListSearchResults(results);
   const ordered = groups.flatMap((group) => group.results);
   const choices: Choice[] = link ? [{ type: "link", url: link }] : ordered.map((result) => ({ type: "result", result }));
-  return { value, link, groups, ordered, loading, message, choices, key: `${value}\n${ordered.length}` };
+  const searched = !link && listSearchQuery(value) !== null;
+  const rows = [...groups.map((group) => group.kind), ...ordered.map((result) => result.url), String(searching)];
+  return { value, link, groups, ordered, sites, searched, searching, message, choices, key: `${value}\n${ordered.length}`, rows: rows.join("\n") };
 }
 
 type SearchChoices = ReturnType<typeof useSearchChoices>;
 
-function searchStatus({ link, loading, message, ordered }: SearchChoices): string {
+function searchStatus({ link, searching, message, ordered }: SearchChoices): string {
   if (link) return "";
-  if (loading) return "Searching…";
+  if (searching && ordered.length === 0) return "Searching…";
   if (message) return message;
   if (ordered.length === 0) return "";
-  return ordered.length === 1 ? "1 match" : `${ordered.length} matches`;
+  const matches = ordered.length === 1 ? "1 match" : `${ordered.length} matches`;
+  return searching ? `${matches}, still searching` : matches;
+}
+
+/** A check that pops in where the spinner was once its site has answered. */
+function AnsweredMark() {
+  const markRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!markRef.current) return;
+    const pop = slideFadeIn(markRef.current, { scale: 0.6 }, { duration: 220, easing: MOTION_EASING.overshoot });
+    return () => pop?.cancel();
+  }, []);
+  return (
+    <span ref={markRef} aria-hidden className="flex">
+      <Check className="size-3 text-accent" />
+    </span>
+  );
+}
+
+/** The sites a search asks, each spinning until it answers, since they can take seconds. */
+function SiteChips({ sites }: { sites: SearchChoices["sites"] }) {
+  return (
+    <ul aria-label="Sites searched" className="flex flex-wrap gap-1.5 px-1 pb-2">
+      {sites.map((site) => (
+        <li
+          key={site.source}
+          className={cn(
+            "flex h-[26px] items-center gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-[12px] font-medium transition-colors",
+            site.done ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {site.done ? <AnsweredMark /> : <LoaderCircle aria-hidden className="size-3 motion-safe:animate-spin" />}
+          {site.label}
+          <span className="sr-only">{site.done ? ", answered" : ", searching"}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Rows fade in as their site answers and glide when a later answer moves them; rows already there when the list opens stay put. */
+function useArrivingRows(list: RefObject<HTMLDivElement | null>, rows: string) {
+  const seen = useRef<{ root: HTMLElement | null; tops: Map<string, number> }>({ root: null, tops: new Map() });
+  useLayoutEffect(() => {
+    const root = list.current;
+    if (!root) return;
+    const known = seen.current.root === root;
+    const tops = new Map<string, number>();
+    for (const row of root.querySelectorAll<HTMLElement>("[data-row]")) {
+      const id = row.dataset.row ?? "";
+      const from = seen.current.tops.get(id);
+      tops.set(id, row.offsetTop);
+      if (!known) continue;
+      if (from === undefined) slideFadeIn(row, { y: 6 }, { duration: 220 });
+      else if (from !== row.offsetTop) moveFrom(row, { y: from - row.offsetTop }, { duration: 260 });
+    }
+    seen.current = { root, tops };
+  }, [list, rows]);
 }
 
 type OptionsProps = { view: SearchChoices; active: number; optionId: (index: number) => string; onPick: (index: number) => void };
@@ -143,7 +206,11 @@ function SearchOptions({ view, active, optionId, onPick, sections }: OptionsProp
     <>
       {view.groups.map((group) => (
         <div key={group.kind} role="group" aria-labelledby={optionId(-2 - LIST_KINDS.indexOf(group.kind))} className="flex flex-col gap-1">
-          <div id={optionId(-2 - LIST_KINDS.indexOf(group.kind))} className="px-2 pt-1.5 pb-0.5 text-[12.5px] font-medium text-muted-foreground">
+          <div
+            id={optionId(-2 - LIST_KINDS.indexOf(group.kind))}
+            data-row={group.kind}
+            className="px-2 pt-1.5 pb-0.5 text-[12.5px] font-medium text-muted-foreground"
+          >
             {listSectionOf(sections, group.kind).label}
           </div>
           {group.results.map((result) => {
@@ -160,7 +227,7 @@ function SearchOptions({ view, active, optionId, onPick, sections }: OptionsProp
           })}
         </div>
       ))}
-      {view.loading ? <SkeletonRows /> : null}
+      {view.searching ? <SkeletonRows count={view.ordered.length > 0 ? 1 : 2} /> : null}
       {view.message ? (
         <p aria-hidden className="px-2 pt-1.5 text-[13.5px] text-muted-foreground">
           {view.message}
@@ -273,6 +340,7 @@ export function ListsSearch({
   const [chosen, setChosen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const add = useAddListIdea(lists);
   const view = useSearchChoices(text);
@@ -282,6 +350,7 @@ export function ListsSearch({
   const optionId = (index: number) => `${listboxId}-${index}`;
   // The bar starts on the section in view until the user picks another.
   const target = listSectionOf(sections, chosen ?? kind ?? "date");
+  useArrivingRows(listRef, view.rows);
 
   const done = () => {
     setText("");
@@ -308,11 +377,12 @@ export function ListsSearch({
     if (choices.length > 0) setHighlight({ key, index: (active + step + choices.length) % choices.length });
   };
 
-  // Shift Enter, or Enter once a search found nothing, adds the text itself; Enter otherwise waits for results unless one is chosen.
+  // Shift Enter, or Enter once a search found nothing, adds the text itself; Enter otherwise waits for a first result unless one is chosen.
   const enter = (shift: boolean) => {
+    const waiting = view.searching && choices.length === 0;
     if (view.link) pick(0);
-    else if (shift || (!view.loading && choices.length === 0)) addOwn();
-    else if (!view.loading || highlight.key === key) pick(active);
+    else if (shift || (!waiting && choices.length === 0)) addOwn();
+    else if (!waiting || highlight.key === key) pick(active);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -371,12 +441,14 @@ export function ListsSearch({
             if (event.target instanceof Node && anchorRef.current?.contains(event.target)) event.preventDefault();
           }}
         >
+          {view.searched ? <SiteChips sites={view.sites} /> : null}
           <div
+            ref={listRef}
             id={listboxId}
             role="listbox"
             aria-label="Add an idea"
             className={cn(
-              "flex max-h-[min(52dvh,440px)] flex-col gap-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] empty:hidden",
+              "relative flex max-h-[min(52dvh,440px)] flex-col gap-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] empty:hidden",
               !view.link && "mb-1 border-b border-border/50 pb-1",
             )}
           >

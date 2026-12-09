@@ -652,6 +652,8 @@ function createStyles(theme: ThemeTokens) {
     },
 
     sheetShadow: {
+      // iOS derives a shadow from content every frame unless the view is opaque.
+      backgroundColor: theme.colors.card,
       borderTopLeftRadius: theme.borderRadius.sheet,
       borderTopRightRadius: theme.borderRadius.sheet,
       ...(Platform.OS === "ios"

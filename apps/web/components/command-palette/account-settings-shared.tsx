@@ -1,6 +1,6 @@
 "use client";
 
-import { BlobatarAvatar } from "@workspace/ui/components/ui/blobatar-avatar";
+import { IdentityAvatar } from "@workspace/ui/components/ui/identity-avatar";
 
 export function AccountAvatar({
   name,
@@ -19,13 +19,12 @@ export function AccountAvatar({
     size === "lg" ? "size-14" : size === "sm" ? "size-8" : "size-10";
 
   return (
-    <BlobatarAvatar
+    <IdentityAvatar
       email={email}
       name={name}
       src={imageUrl}
       className={sizeClass}
       title={name || email || undefined}
-      animate="hover"
       onImageLoadedChange={onImageLoadedChange}
     />
   );

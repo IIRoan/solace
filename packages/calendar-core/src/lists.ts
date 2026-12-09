@@ -11,7 +11,7 @@ export function listShareInviteQueryKey(inviteId: string) {
 }
 
 export const LIST_KINDS = ["date", "watch", "play", "cook"] as const;
-export const LIST_STAGES = ["idea", "next", "doing", "done"] as const;
+export const LIST_STAGES = ["idea", "next", "doing", "hold", "done"] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
 export type ListStage = (typeof LIST_STAGES)[number];
 
@@ -35,6 +35,7 @@ export const LIST_STAGE_LABELS: Record<ListStage, string> = {
   idea: "Ideas",
   next: "Up next",
   doing: "Doing",
+  hold: "On hold",
   done: "Done",
 };
 
@@ -43,6 +44,7 @@ export const LIST_STAGE_SWITCH_LABELS: Record<ListStage, string> = {
   idea: "Idea",
   next: "Up next",
   doing: "Doing",
+  hold: "On hold",
   done: "Done",
 };
 
@@ -203,6 +205,8 @@ const GAME_STORES: Record<string, string> = {
   "nintendo.com": "Nintendo Switch",
   "playstation.com": "PlayStation",
   "xbox.com": "Xbox",
+  "apps.apple.com": "App Store",
+  "play.google.com": "Google Play",
 };
 
 /** Where a game is played, read from its store link, or null for any other link. */
@@ -249,7 +253,7 @@ export function groupListIdeas(
   section: string | null,
   sections: readonly ListSection[],
 ): Record<ListStage, ListIdea[]> {
-  const groups: Record<ListStage, ListIdea[]> = { idea: [], next: [], doing: [], done: [] };
+  const groups: Record<ListStage, ListIdea[]> = { idea: [], next: [], doing: [], hold: [], done: [] };
   for (const idea of ideas) {
     if (!idea.content) {
       groups.idea.push(idea);
@@ -340,7 +344,11 @@ export function listContentFromPreview(preview: ListLinkPreview, fallbackKind: s
     ...(preview.englishTitle ? { englishTitle: preview.englishTitle } : {}),
   };
   const kind = preview.kind ?? fallbackKind;
-  const store = kind === "play" ? listGameStore(preview.url) : null;
+  // A game read from IGDB is played where its first store link points.
+  const store =
+    kind === "play"
+      ? [preview.url, ...preview.related.map((link) => link.url)].map(listGameStore).find(Boolean) ?? null
+      : null;
   const content = parseListItemContent({
     v: 1,
     kind,
@@ -390,8 +398,56 @@ export function listSearchQuery(text: string): string | null {
   return query.slice(0, LIST_SEARCH_MAX);
 }
 
-export function listSearchQueryKey(query: string) {
-  return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase()] as const;
+export type ListSearchSource = Schema<"ListSearchSource">;
+
+/** The sites a search asks, each on its own so its titles show as soon as it answers. */
+export const LIST_SEARCH_SITES = [
+  { source: "imdb", label: "IMDb" },
+  { source: "myanimelist", label: "MyAnimeList" },
+  { source: "steam", label: "Steam" },
+  { source: "igdb", label: "IGDB" },
+] as const satisfies readonly { source: ListSearchSource; label: string }[];
+
+export function listSearchQueryKey(query: string, source: ListSearchSource) {
+  return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase(), source] as const;
+}
+
+/** One site's titles for a search. */
+export type ListSearchAnswer = { source: ListSearchSource; results: readonly ListSearchResult[] };
+
+/** MyAnimeList's row for an anime IMDb also lists, and IGDB's for a game Steam sells, say more. */
+const RICHER_SOURCES: ReadonlySet<ListSearchSource> = new Set<ListSearchSource>(["myanimelist", "igdb"]);
+
+function plainTitle(title: string): string {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function sameListTitle(a: ListSearchResult, b: ListSearchResult): boolean {
+  return a.kind === b.kind && a.year != null && a.year === b.year && plainTitle(a.title) === plainTitle(b.title);
+}
+
+/** Answers in the order the sites gave them, one row per title and exact titles first; a title two sites found keeps its place and the richer site's details. */
+export function mergeListSearchAnswers(query: string, answers: readonly ListSearchAnswer[]): ListSearchResult[] {
+  const rows: { source: ListSearchSource; result: ListSearchResult }[] = [];
+  for (const { source, results } of answers) {
+    for (const result of results) {
+      const index = rows.findIndex(
+        (row) => row.result.url === result.url || (row.source !== source && sameListTitle(row.result, result)),
+      );
+      const existing = rows[index];
+      if (!existing) {
+        rows.push({ source, result });
+        continue;
+      }
+      const richer = RICHER_SOURCES.has(source) && !RICHER_SOURCES.has(existing.source);
+      const kept = richer ? { source, result } : existing;
+      const image = kept.result.image ?? (richer ? existing.result.image : result.image);
+      rows[index] = { source: kept.source, result: { ...kept.result, image } };
+    }
+  }
+  const wanted = plainTitle(query);
+  const rank = (result: ListSearchResult) => (plainTitle(result.title) === wanted ? 0 : 1);
+  return rows.map((row) => row.result).sort((a, b) => rank(a) - rank(b));
 }
 
 /** "Anime · 2023 · MyAnimeList 9.24", or what of it is known. */

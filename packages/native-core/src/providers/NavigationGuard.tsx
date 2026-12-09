@@ -52,6 +52,8 @@ export interface NavigationGuardProps {
   ) => Promise<boolean>;
   pushTapHandler: PushTapHandler;
   notificationExtensionSecrets: NotificationExtensionSecrets;
+  /** Only Mail upgrades mailbox keys; Calendar never touches mail. */
+  migrateMailKeys?: boolean;
 }
 
 interface StartupState {
@@ -129,6 +131,7 @@ export function NavigationGuard({
   restoreSession,
   pushTapHandler,
   notificationExtensionSecrets,
+  migrateMailKeys = false,
 }: NavigationGuardProps) {
   const { isAuthenticated, isLoading, user, signOut } = useAuth();
   const { isReady: isE2eeReady, bootstrap, clearSession, provider } = useE2ee();
@@ -236,7 +239,7 @@ export function NavigationGuard({
         encryptionReady = true;
       }
 
-      if (!stopMigration) {
+      if (migrateMailKeys && !stopMigration) {
         stopMigration = retrySessionStartup(
           () =>
             import("../lib/account-mail-migration").then((migration) =>
@@ -308,6 +311,7 @@ export function NavigationGuard({
     user,
     bootstrap,
     clearSession,
+    migrateMailKeys,
     prepareSession,
     provider,
     queryClient,

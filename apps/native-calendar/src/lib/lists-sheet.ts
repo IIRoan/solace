@@ -1,6 +1,5 @@
-import { listSectionIdSchema } from "@workspace/calendar-core";
+import { LIST_STAGES, listSectionIdSchema } from "@workspace/calendar-core";
 
-export const LISTS_ROOT_PAGE = "lists";
 export const LISTS_SETTINGS_PAGE = "lists-settings";
 export const LISTS_COUNTRY_PAGE = "lists-country";
 export const LISTS_NEW_SECTION_PAGE = "lists-section-new";
@@ -39,17 +38,10 @@ export function listSectionPageId(page: string): string | null {
   return id.success ? id.data : null;
 }
 
-/** True when a page-stack key belongs to Lists, so the account drawer can host its pages. */
-export function isListsSheetPage(page: string): boolean {
-  return (
-    page === LISTS_ROOT_PAGE ||
-    page === LISTS_SETTINGS_PAGE ||
-    page === LISTS_COUNTRY_PAGE ||
-    page === LISTS_NEW_SECTION_PAGE ||
-    listSectionPageId(page) !== null ||
-    listIdeaPageId(page) !== null ||
-    listStagePageId(page) !== null
-  );
+/** The stage page a pager scrolled `offset` across pages of `width` shows, clamped to the pages there are. */
+export function pagerIndexAt(offset: number, width: number, count: number): number {
+  if (width <= 0 || count <= 0) return 0;
+  return Math.min(Math.max(Math.round(offset / width), 0), count - 1);
 }
 
 /** Two columns filled alternately, so the newest ideas sit at the top of both. */
@@ -65,9 +57,9 @@ export type ListBox = { x: number; y: number; width: number; height: number };
 
 /** How far above or below the drop bar a finger still counts as on it. */
 const DROP_BAR_SLOP = 24;
-const STAGE_COUNT = 4;
+const STAGE_COUNT = LIST_STAGES.length;
 
-/** Which of the drop bar's four stages is under a finger, or -1 when it is not on the bar. */
+/** Which of the drop bar's stages is under a finger, or -1 when it is not on the bar. */
 export function dropStageIndex(bar: ListBox, x: number, y: number): number {
   "worklet";
   if (bar.width <= 0 || y < bar.y - DROP_BAR_SLOP || y > bar.y + bar.height + DROP_BAR_SLOP) return -1;
