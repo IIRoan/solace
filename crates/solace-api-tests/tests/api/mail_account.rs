@@ -2,12 +2,18 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use pgp::composed::{ArmorOptions, Deserializable, Message, SignedPublicKey, SignedSecretKey};
+use pgp::composed::{
+    ArmorOptions, Deserializable, KeyType, Message, SecretKeyParamsBuilder, SignedPublicKey,
+    SignedSecretKey,
+};
 use pgp::packet::{
     KeyFlags, SecretKey, Signature, SignatureConfig, SignatureType, Subpacket, SubpacketData,
     UserId,
 };
-use pgp::types::{Duration, KeyDetails, PacketHeaderVersion, Password, Tag, Timestamp};
+use pgp::ser::Serialize;
+use pgp::types::{
+    Duration, KeyDetails, KeyVersion, PacketHeaderVersion, Password, SigningKey, Tag, Timestamp,
+};
 use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::client::ApiResponse;
@@ -1857,9 +1863,71 @@ impl Candidate {
         self
     }
 
+    /// Adds a version 4 certification by a classical `signer` framed as RFC 9580 §5.2.4 and openpgp.js frame it, which rPGP's own signer does not.
+    fn certify_v4(mut self, signer: &SignedSecretKey) -> Self {
+        let config = signature_config(&signer.primary_key, SignatureType::CertGeneric, now(), None);
+        let mut data = vec![0x99];
+        data.extend(
+            u16::try_from(self.key.primary_key.write_len())
+                .expect("key length")
+                .to_be_bytes(),
+        );
+        self.key.primary_key.to_writer(&mut data).expect("key");
+        data.push(0xB4);
+        data.extend(
+            u32::try_from(self.id.write_len())
+                .expect("user ID length")
+                .to_be_bytes(),
+        );
+        self.id.to_writer(&mut data).expect("user ID");
+        let mut subpackets = Vec::new();
+        for subpacket in config.hashed_subpackets() {
+            subpacket.to_writer(&mut subpackets).expect("subpacket");
+        }
+        let start = data.len();
+        data.extend([
+            u8::from(config.version()),
+            u8::from(config.typ),
+            u8::from(config.pub_alg),
+            u8::from(config.hash_alg),
+        ]);
+        data.extend(
+            u16::try_from(subpackets.len())
+                .expect("hashed area length")
+                .to_be_bytes(),
+        );
+        data.extend(subpackets);
+        data.extend(config.trailer(data.len() - start).expect("trailer"));
+        let digest = config.hash_alg.digest(&data).expect("digest");
+        let bytes = signer
+            .primary_key
+            .sign(&Password::empty(), config.hash_alg, &digest)
+            .expect("signature");
+        let signature =
+            Signature::from_config(config, [digest[0], digest[1]], bytes).expect("certification");
+        if let Some(user) = self.key.details.users.last_mut() {
+            user.signatures.push(signature);
+        }
+        self
+    }
+
     fn armored(&self) -> String {
         armored(&self.key)
     }
+}
+
+/// A classical version 4 Ed25519 mailbox key, as accounts made before post-quantum mail hold.
+fn classical_key() -> SignedSecretKey {
+    SecretKeyParamsBuilder::default()
+        .version(KeyVersion::V4)
+        .key_type(KeyType::Ed25519Legacy)
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id("Synthetic Fixture <fixture@solace.test>".into())
+        .build()
+        .expect("classical key parameters")
+        .generate(rand08::thread_rng())
+        .expect("classical key")
 }
 
 /// Key `index` for `email`, certified now by the origin key a `rotation_mailbox` starts with.
@@ -2657,6 +2725,32 @@ async fn key_rotation_needs_a_current_certification_by_the_live_key_it_replaces(
         .expect("restored directory key");
 
     let request = rotation_request(&owner.signup.email, 0, &before.encrypted_vault_b64);
+    let rotated: MailSignup = ok(rotate(&mut owner.user, json_body(&request))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(rotated.fingerprint, rotation_fingerprint(0));
+}
+
+#[tokio::test]
+async fn a_classical_mailbox_key_certifies_its_post_quantum_successor_as_openpgpjs_signs_it() {
+    let app = TestApp::spawn().await;
+    let mut owner = rotation_mailbox(&app).await;
+    upgrade_account_key(&app, &owner.user.id).await;
+    let before = stored_vault(&mut owner.user).await;
+    let uid = format!("Synthetic Owner <{}>", owner.signup.email);
+    let (classical, stranger) = (classical_key(), classical_key());
+    sqlx::query("UPDATE mail_directory_entry SET public_key_armored = $1 WHERE user_id = $2")
+        .bind(armored(&classical.to_public_key()))
+        .bind(&owner.user.id)
+        .execute(&app.db)
+        .await
+        .expect("classical directory key");
+    let keys = vec![candidate(0, &uid).certify_v4(&stranger).armored()];
+    expect_refused_rotations(&app.db, &mut owner, &before, keys, UNCERTIFIED).await;
+
+    let mut request = rotation_request(&owner.signup.email, 0, &before.encrypted_vault_b64);
+    request.public_key_armored = candidate(0, &uid).certify_v4(&classical).armored();
     let rotated: MailSignup = ok(rotate(&mut owner.user, json_body(&request))
         .await
         .expect_status(200)
