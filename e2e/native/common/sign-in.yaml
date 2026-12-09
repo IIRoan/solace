@@ -30,6 +30,6 @@ appId: ${APP_ID}
     text: Sign in
     retryTapIfNoChange: false
 - extendedWaitUntil:
-    visible: "(Create new event|Compose message|Not Now)"
+    visible: "(Create new event|Compose message|Not Now|.*Would Like to Send You Notifications)"
     timeout: 180000
 - runFlow: wait-for-home.yaml

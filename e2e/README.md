@@ -43,7 +43,7 @@ Before each Android journey the harness verifies the disposable API process and 
 
 Password sign-in rejects explicit credential errors. Recovery after a lost response requires a changed signed session cookie and the requested account; an existing session alone cannot validate the newly entered password. The first Calendar journey signs out, signs in again and reads the retained default calendars so a broken password envelope fails before dependent content journeys.
 
-The iOS home-screen wait dismisses the system Save Password prompt, including when it appears after authentication. Four bounded 45-second readiness observations preserve the existing three-minute home wait; only system-prompt dismissal and readiness are repeated, never sign-in, application mutations or a failed journey.
+The iOS home-screen wait dismisses the system Save Password and notification-permission prompts, including when they appear after authentication. Maestro shortens every wait by the time since the last tap, so the home wait allows three minutes from sign-in, as on Android, and returns early when a prompt appears; only system-prompt dismissal and readiness are repeated, never sign-in, application mutations or a failed journey.
 
 Android input waits for the software keyboard to appear; category fields tap the section label to verify blur, then refocus before entering the name. Hiding the Android keyboard alone leaves the field focused. Replies wait for recipient layout changes and tap the visible upper editor area, because its accessibility frame can extend behind the keyboard. Before Send, the new reply text must appear below Subject and must not appear in the recipient input. Mailbox renaming scrolls the inline editor into view after the keyboard opens.
 
