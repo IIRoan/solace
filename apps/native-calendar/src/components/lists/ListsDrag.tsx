@@ -1,10 +1,15 @@
-import React, { useMemo, useRef, useState, type ComponentRef } from "react";
+import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Feather } from "@expo/vector-icons";
 import Animated, {
-  FadeOutDown,
+  Easing,
+  FadeOut,
+  SlideOutDown,
   useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -12,17 +17,41 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { LIST_STAGES, LIST_STAGE_LABELS, type ListIdea, type ListSection, type ListStage } from "@workspace/calendar-core";
+import {
+  LIST_STAGES,
+  LIST_STAGE_LABELS,
+  afterPaint,
+  listSectionIcon,
+  listSectionOf,
+  type ListIdea,
+  type ListSection,
+  type ListStage,
+} from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { dropSlotIndex, dropStageCenter, dropStageIndex, type ListBox, type ListSlot } from "../../lib/lists-sheet";
+import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "../../lib/list-section-icons";
+import {
+  dropNearness,
+  dropSlotIndex,
+  dropStageCenter,
+  dropStageIndex,
+  type ListBox,
+  type ListSlot,
+} from "../../lib/lists-sheet";
 import { ListIdeaTile } from "./ListIdeaTile";
 
 const LIFT_DELAY_MS = 280;
 const LIFT_MS = 150;
 const LAND_MS = 200;
 const BACK_SPRING = { damping: 20, stiffness: 240 };
+const RISE_MS = 220;
+const DRAWER_START = 200;
+const HOVER_MS = 120;
+/** How far above the finger the chip rides, so the column under it stays readable. */
+const CHIP_RISE = 62;
+const CHIP_HEIGHT = 40;
 const NO_BOX: ListBox = { x: 0, y: 0, width: 0, height: 0 };
 
 type Lifted = { idea: ListIdea; origin: ListBox; slots: ListSlot[] };
@@ -32,28 +61,42 @@ function measure(view: TileView) {
   return new Promise<ListBox>((resolve) => view.measureInWindow((x, y, width, height) => resolve({ x, y, width, height })));
 }
 
-/** Long-press dragging of the shown tiles onto another tile, to take its place, or onto a bar of the four stages; `onDrop` saves the place. */
+/** Long-press dragging of the shown tiles onto another tile, to take its place, or onto a stage in the dock that rises meanwhile; `onDrop` saves the place. */
 export function useListDrag(shown: readonly ListIdea[], onDrop: (idea: ListIdea, stage: ListStage, index: number) => void) {
   const pageRef = useRef<TileView>(null);
   const tiles = useRef(new Map<string, TileView>());
+  // Cleared on release, so a pick-up still measuring then never opens the dock after the finger is gone.
+  const held = useRef(false);
   const [lifted, setLifted] = useState<Lifted | null>(null);
+  const [open, setOpen] = useState(false);
   const values = {
     page: useSharedValue({ x: 0, y: 0 }),
     origin: useSharedValue(NO_BOX),
-    bar: useSharedValue(NO_BOX),
+    dock: useSharedValue(NO_BOX),
     slots: useSharedValue<ListSlot[]>([]),
     dx: useSharedValue(0),
     dy: useSharedValue(0),
+    fingerX: useSharedValue(0),
+    fingerY: useSharedValue(0),
+    near: useSharedValue(0),
     hover: useSharedValue(-1),
     slot: useSharedValue(-1),
     lift: useSharedValue(0),
     land: useSharedValue(0),
   };
 
+  /** Closes the dock and dim as the finger lets go anywhere but a stage, while the tile itself glides back or into place. */
+  const letGo = () => {
+    held.current = false;
+    setOpen(false);
+  };
+
   const putBack = () => {
+    letGo();
     setLifted(null);
     values.dx.value = 0;
     values.dy.value = 0;
+    values.near.value = 0;
     values.lift.value = 0;
     values.land.value = 0;
     values.hover.value = -1;
@@ -64,6 +107,7 @@ export function useListDrag(shown: readonly ListIdea[], onDrop: (idea: ListIdea,
   const pickUp = (idea: ListIdea) => {
     const page = pageRef.current;
     if (!page) return;
+    held.current = true;
     Haptics.selectionAsync().catch(() => undefined);
     const views = shown.flatMap((item, index) => {
       const view = tiles.current.get(item.id);
@@ -74,12 +118,13 @@ export function useListDrag(shown: readonly ListIdea[], onDrop: (idea: ListIdea,
       .then(([pageBox, boxes]) => {
         const all = boxes.map(({ id, index, box }) => ({ id, slot: { ...box, x: box.x - pageBox.x, y: box.y - pageBox.y, index } }));
         const origin = all.find(({ id }) => id === idea.id)?.slot;
-        if (!origin) return;
+        if (!origin || !held.current) return;
         const slots = all.filter(({ id }) => id !== idea.id).map(({ slot }) => slot);
         values.page.value = { x: pageBox.x, y: pageBox.y };
         values.origin.value = origin;
         values.slots.value = slots;
         setLifted({ idea, origin, slots });
+        setOpen(true);
       })
       .catch(() => undefined);
   };
@@ -103,7 +148,7 @@ export function useListDrag(shown: readonly ListIdea[], onDrop: (idea: ListIdea,
     };
   };
 
-  return { pageRef, register, lifted, values, pickUp, putBack, drop };
+  return { pageRef, register, lifted, open, values, pickUp, letGo, putBack, drop };
 }
 
 export type ListDrag = Omit<ReturnType<typeof useListDrag>, "pageRef">;
@@ -122,7 +167,7 @@ export function DraggableIdeaTile({
   onPress: () => void;
   onStep?: () => void;
 }) {
-  const { page, origin, bar, slots, dx, dy, hover, slot, lift, land } = drag.values;
+  const { page, origin, dock, slots, dx, dy, fingerX, fingerY, near, hover, slot, lift, land } = drag.values;
   const stage = idea.content?.stage;
   const from = stage ? LIST_STAGES.indexOf(stage) : -1;
   const pickUp = () => drag.pickUp(idea);
@@ -140,6 +185,7 @@ export function DraggableIdeaTile({
     .onStart(() => {
       dx.value = 0;
       dy.value = 0;
+      near.value = 0;
       land.value = 0;
       lift.value = withTiming(1, { duration: LIFT_MS });
       scheduleOnRN(pickUp);
@@ -149,7 +195,10 @@ export function DraggableIdeaTile({
       dy.value = event.translationY;
       const x = event.absoluteX - page.value.x;
       const y = event.absoluteY - page.value.y;
-      const index = dropStageIndex(bar.value, x, y);
+      fingerX.value = x;
+      fingerY.value = y;
+      near.value = dropNearness(dock.value, y);
+      const index = dropStageIndex(dock.value, x, y);
       hover.value = index === from ? -1 : index;
       slot.value = index >= 0 ? -1 : dropSlotIndex(slots.value, x, y);
     })
@@ -160,14 +209,17 @@ export function DraggableIdeaTile({
       slot.value = -1;
       const box = origin.value;
       if (index >= 0) {
-        const target = dropStageCenter(bar.value, index);
-        dx.value = withTiming(target.x - box.x - box.width / 2, { duration: LAND_MS });
-        dy.value = withTiming(target.y - box.y - box.height / 2, { duration: LAND_MS });
+        // The chip flies into its column and shrinks away there.
+        const target = dropStageCenter(dock.value, index);
+        fingerX.value = withTiming(target.x, { duration: LAND_MS });
+        fingerY.value = withTiming(target.y, { duration: LAND_MS });
         land.value = withTiming(1, { duration: LAND_MS }, (finished) => {
           if (finished) scheduleOnRN(dropOnStage, index);
         });
         return;
       }
+      scheduleOnRN(drag.letGo);
+      near.value = withTiming(0, { duration: LIFT_MS });
       const target = slots.value.find((candidate) => candidate.index === place);
       if (target) {
         lift.value = withTiming(0, { duration: LAND_MS });
@@ -202,13 +254,14 @@ function LiftedCopy({
   values: ListDrag["values"];
   sections: readonly ListSection[];
 }) {
-  const { dx, dy, lift, land } = values;
+  const { dx, dy, lift, near } = values;
+  // On the way down to the dock the tile shrinks and fades into its chip.
   const motion = useAnimatedStyle(() => ({
-    opacity: 1 - land.value,
+    opacity: 1 - near.value,
     transform: [
       { translateX: dx.value },
       { translateY: dy.value },
-      { scale: (1 + 0.04 * lift.value) * (1 - 0.8 * land.value) },
+      { scale: (1 + 0.04 * lift.value) * (1 - 0.45 * near.value) },
     ],
   }));
   const { origin } = lifted;
@@ -223,6 +276,38 @@ function LiftedCopy({
   );
 }
 
+/** The lifted idea as a small chip riding above the finger near the dock, its section's icon and colour beside its title. */
+function LiftedChip({ lifted, values, sections }: { lifted: Lifted; values: ListDrag["values"]; sections: readonly ListSection[] }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const { fingerX, fingerY, near, land } = values;
+  const width = useSharedValue(0);
+  const motion = useAnimatedStyle(() => ({
+    opacity: near.value * (1 - land.value),
+    transform: [
+      { translateX: fingerX.value - width.value / 2 },
+      { translateY: fingerY.value - CHIP_RISE * (1 - land.value) - CHIP_HEIGHT / 2 },
+      { scale: (0.8 + 0.2 * near.value) * (1 - 0.6 * land.value) },
+    ],
+  }));
+  const content = lifted.idea.content;
+  const section = content ? listSectionOf(sections, content.kind) : null;
+  const tint = resolveEventBlockColor(section?.color, theme);
+  return (
+    <Animated.View
+      style={[styles.chip, { backgroundColor: tint.bg }, motion]}
+      onLayout={(event) => width.set(event.nativeEvent.layout.width)}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      {section ? <Feather name={LIST_SECTION_FEATHER[listSectionIcon(section)]} size={14} color={tint.fg} /> : null}
+      <Text style={[styles.chipLabel, { color: tint.fg }]} numberOfLines={1}>
+        {content?.title ?? "Idea"}
+      </Text>
+    </Animated.View>
+  );
+}
+
 /** An outline around the tile the lifted one would take the place of. */
 function SlotMarker({ slot, current, styles }: { slot: ListSlot; current: SharedValue<number>; styles: DragStyles }) {
   const shown = useAnimatedStyle(() => ({
@@ -231,12 +316,14 @@ function SlotMarker({ slot, current, styles }: { slot: ListSlot; current: Shared
   return <Animated.View style={[styles.marker, { left: slot.x, top: slot.y, width: slot.width, height: slot.height }, shown]} />;
 }
 
-function DropSegment({
+/** One stage's column in the dock; under the finger it turns solid, like the stage switch's pill, and rises a little. */
+function DropColumn({
   index,
   stage,
   count,
   current,
   hover,
+  theme,
   styles,
 }: {
   index: number;
@@ -244,52 +331,106 @@ function DropSegment({
   count: number;
   current: boolean;
   hover: SharedValue<number>;
+  theme: ThemeTokens;
   styles: DragStyles;
 }) {
-  const highlight = useAnimatedStyle(() => ({
-    opacity: withTiming(hover.value === index ? 1 : 0, { duration: 120 }),
-  }));
+  const on = useDerivedValue(() => withTiming(hover.value === index ? 1 : 0, { duration: HOVER_MS }));
+  const rise = useAnimatedStyle(() => ({ transform: [{ translateY: -6 * on.value }] }));
+  const solid = useAnimatedStyle(() => ({ opacity: on.value }));
+  const plain = useAnimatedStyle(() => ({ opacity: 1 - on.value }));
+  const icon = LIST_STAGE_FEATHER[stage];
+  const label = LIST_STAGE_LABELS[stage];
   return (
-    <View style={[styles.segment, current && styles.segmentCurrent]}>
-      <Animated.View style={[styles.segmentHover, highlight]} />
-      <Text style={styles.label} numberOfLines={1}>
-        {LIST_STAGE_LABELS[stage]}
-        <Text style={styles.count}> {count}</Text>
-      </Text>
-    </View>
-  );
-}
-
-/** The four stages a lifted tile can be dropped on, pinned to the foot of the page so they are in reach wherever it is scrolled. */
-function DropBar({ lifted, values, counts }: { lifted: Lifted; values: ListDrag["values"]; counts: Record<ListStage, number> }) {
-  const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  const insets = useSafeAreaInsets();
-  const fade = useFadeInAfterPaint(160);
-  return (
-    <Animated.View
-      exiting={FadeOutDown.duration(140)}
-      style={[styles.bar, { bottom: insets.bottom + theme.spacing["3"] }, fade]}
-      onLayout={(event) => {
-        values.bar.set(event.nativeEvent.layout);
-      }}
-    >
-      {LIST_STAGES.map((stage, index) => (
-        <DropSegment
-          key={stage}
-          index={index}
-          stage={stage}
-          count={counts[stage]}
-          current={stage === lifted.idea.content?.stage}
-          hover={values.hover}
-          styles={styles}
-        />
-      ))}
+    <Animated.View style={[styles.column, current && styles.columnCurrent, rise]}>
+      <Animated.View style={[styles.fill, styles.columnSolid, solid]} />
+      <Animated.View style={[styles.face, plain]}>
+        <Feather name={icon} size={18} color={current ? theme.colors.mutedForeground : theme.colors.foreground} />
+        <Text style={[styles.label, current && styles.labelCurrent]} numberOfLines={1}>
+          {label}
+        </Text>
+        <Text style={styles.count}>{current ? "Here" : count}</Text>
+      </Animated.View>
+      {current ? null : (
+        <Animated.View style={[styles.fill, styles.face, solid]}>
+          <Feather name={icon} size={18} color={theme.colors.card} />
+          <Text style={[styles.label, styles.onSolid]} numberOfLines={1}>
+            {label}
+          </Text>
+          <Text style={[styles.count, styles.countOnSolid]}>{count}</Text>
+        </Animated.View>
+      )}
     </Animated.View>
   );
 }
 
-/** The lifted tile, the places it can take and the drop bar, above the page while a tile is dragged. */
+/** The five stages a lifted tile can be dropped on, Done even while it is hidden, as columns side by side in a short drawer that rises from the foot of the dimmed page. */
+function DropDock({ lifted, values, counts }: { lifted: Lifted; values: ListDrag["values"]; counts: Record<ListStage, number> }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
+  const boxes = useRef({ drawer: NO_BOX, dock: NO_BOX });
+  const height = useSharedValue(DRAWER_START);
+  const risen = useSharedValue(reduceMotion ? 1 : 0);
+  useEffect(() => {
+    if (reduceMotion) return;
+    return afterPaint(() => {
+      risen.value = withTiming(1, { duration: RISE_MS, easing: Easing.out(Easing.cubic) });
+    });
+  }, [reduceMotion, risen]);
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - risen.value) * height.value }] }));
+  // The columns' box on the page is the drawer's place plus the columns' place inside it.
+  const publish = () => {
+    const { drawer, dock } = boxes.current;
+    if (drawer.width > 0 && dock.width > 0) {
+      values.dock.set({ x: drawer.x + dock.x, y: drawer.y + dock.y, width: dock.width, height: dock.height });
+    }
+  };
+  return (
+    <Animated.View
+      exiting={SlideOutDown.duration(160)}
+      style={[styles.drawer, { paddingBottom: insets.bottom + theme.spacing["3"] }, slide]}
+      onLayout={(event) => {
+        boxes.current.drawer = event.nativeEvent.layout;
+        height.set(event.nativeEvent.layout.height);
+        publish();
+      }}
+    >
+      <View style={styles.grabber} />
+      <View
+        style={styles.dock}
+        onLayout={(event) => {
+          boxes.current.dock = event.nativeEvent.layout;
+          publish();
+        }}
+      >
+        {LIST_STAGES.map((stage, index) => (
+          <DropColumn
+            key={stage}
+            index={index}
+            stage={stage}
+            count={counts[stage]}
+            current={stage === lifted.idea.content?.stage}
+            hover={values.hover}
+            theme={theme}
+            styles={styles}
+          />
+        ))}
+      </View>
+    </Animated.View>
+  );
+}
+
+function Dim({ styles }: { styles: DragStyles }) {
+  const fade = useFadeInAfterPaint(RISE_MS);
+  return (
+    <Animated.View exiting={FadeOut.duration(140)} style={[StyleSheet.absoluteFill, fade]}>
+      <View style={[StyleSheet.absoluteFill, styles.dim]} />
+    </Animated.View>
+  );
+}
+
+/** The dimmed page, the places the lifted tile can take, the stage dock and the tile or its chip, while a tile is dragged. */
 export function ListDragLayer({
   drag,
   counts,
@@ -301,12 +442,14 @@ export function ListDragLayer({
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { lifted, values } = drag;
+  const { lifted, open, values } = drag;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {lifted && open ? <Dim styles={styles} /> : null}
       {lifted?.slots.map((slot) => <SlotMarker key={slot.index} slot={slot} current={values.slot} styles={styles} />)}
+      {lifted && open ? <DropDock lifted={lifted} values={values} counts={counts} /> : null}
       {lifted ? <LiftedCopy lifted={lifted} values={values} sections={sections} /> : null}
-      {lifted ? <DropBar lifted={lifted} values={values} counts={counts} /> : null}
+      {lifted ? <LiftedChip lifted={lifted} values={values} sections={sections} /> : null}
     </View>
   );
 }
@@ -320,27 +463,74 @@ type DragStyles = ReturnType<typeof createStyles>;
 
 function createStyles(theme: ThemeTokens) {
   const view = {
-    bar: {
+    drawer: {
       position: "absolute",
-      left: theme.spacing["4"],
-      right: theme.spacing["4"],
-      flexDirection: "row",
-      gap: theme.spacing["1"],
-      padding: 3,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingTop: 10,
+      paddingHorizontal: theme.spacing["3"],
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      backgroundColor: theme.colors.card,
+    },
+    grabber: {
+      alignSelf: "center",
+      width: 36,
+      height: 4,
+      marginBottom: theme.spacing["3"],
       borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.border,
+    },
+    dock: {
+      flexDirection: "row",
+      gap: 6,
+    },
+    column: {
+      flex: 1,
+      height: 96,
+      borderRadius: 18,
+      overflow: "hidden",
       backgroundColor: theme.colors.muted,
     },
-    segment: {
+    columnCurrent: {
+      borderWidth: 1.5,
+      borderStyle: "dashed",
+      borderColor: theme.colors.border,
+      backgroundColor: "transparent",
+    },
+    columnSolid: {
+      backgroundColor: theme.colors.foreground,
+    },
+    face: {
       flex: 1,
-      minWidth: 0,
-      minHeight: 52,
       alignItems: "center",
       justifyContent: "center",
-      borderRadius: theme.borderRadius.full,
-      paddingHorizontal: theme.spacing["1"],
+      gap: 6,
+      paddingHorizontal: 2,
     },
-    segmentCurrent: {
-      opacity: 0.45,
+    fill: {
+      position: "absolute",
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    },
+    chip: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      maxWidth: 220,
+      height: CHIP_HEIGHT,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing["2"],
+      paddingHorizontal: theme.spacing["3"],
+      borderRadius: 14,
+    },
+    dim: {
+      backgroundColor: theme.colors.overlay,
+      opacity: 0.35,
     },
     marker: {
       position: "absolute",
@@ -348,26 +538,36 @@ function createStyles(theme: ThemeTokens) {
       borderColor: theme.colors.primaryBase,
       borderRadius: theme.borderRadius["2xl"],
     },
-    segmentHover: {
-      position: "absolute",
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.background,
-    },
   } satisfies Record<string, ViewStyle>;
 
   const text = {
     label: {
-      fontSize: 14,
+      fontSize: 12.5,
+      lineHeight: 16,
       fontWeight: "600",
       color: theme.colors.foreground,
     },
-    count: {
-      fontWeight: "400",
+    labelCurrent: {
       color: theme.colors.mutedForeground,
+    },
+    onSolid: {
+      color: theme.colors.card,
+    },
+    count: {
+      fontSize: 11.5,
+      lineHeight: 15,
+      fontVariant: ["tabular-nums"],
+      color: theme.colors.mutedForeground,
+    },
+    countOnSolid: {
+      color: theme.colors.card,
+      opacity: 0.7,
+    },
+    chipLabel: {
+      flexShrink: 1,
+      fontSize: 13,
+      lineHeight: 17,
+      fontWeight: "600",
     },
   } satisfies Record<string, TextStyle>;
 

@@ -163,6 +163,8 @@ pub use common::{ErrorResponse, SuccessMessage, Timestamp};
     mail::MailChangedEvent,
     mail::StalwartWebhookResult,
     mail::StalwartWebhookError,
+    mail::MailSenderLogoRequest,
+    mail::MailSenderLogo,
     mail_settings::MailSettings,
     mail_settings::PutMailSettingsRequest,
     notifications::UpdateEventNotificationsRequest,

@@ -4,9 +4,9 @@ use std::io::Read;
 
 use pgp::composed::{Deserializable, SignedPublicKey};
 use pgp::crypto::hash::HashAlgorithm;
-use pgp::packet::{Signature, SignatureType};
+use pgp::packet::{PublicKey, Signature, SignatureConfig, SignatureType, SignatureVersion, UserId};
 use pgp::ser::Serialize;
-use pgp::types::{Duration, KeyDetails, KeyVersion, SignedUser, Tag, Timestamp};
+use pgp::types::{Duration, KeyDetails, KeyVersion, SignedUser, Tag, Timestamp, VerifyingKey};
 use solace_api_types::SuccessMessage;
 use solace_api_types::mail::{MailAccountId, MailKeyRotationRequest, MailSignup};
 
@@ -61,6 +61,16 @@ pub fn certifies_rotation(next_armored: &str, current_armored: &str, email: &str
     live_primary(&current, None, now)
         && next.details.users.iter().any(|user| {
             let by_current = |signature: &Signature| {
+                if signature.version() == SignatureVersion::V4
+                    && next.primary_key.version() == KeyVersion::V6
+                {
+                    return v4_certifies(
+                        signature,
+                        &next.primary_key,
+                        &current.primary_key,
+                        &user.id,
+                    );
+                }
                 signature
                     .verify_third_party_certification(
                         &next.primary_key,
@@ -79,6 +89,71 @@ pub fn certifies_rotation(next_armored: &str, current_armored: &str, email: &str
                     signature.typ() == Some(SignatureType::CertRevocation) && by_current(signature)
                 })
         })
+}
+
+/// RFC 9580 §5.2.4 frames the signed key by the signature's version, which rPGP frames by the key's, so it cannot check the v4 certification an old mailbox key gives its v6 successor.
+fn v4_certifies(
+    signature: &Signature,
+    signee: &PublicKey,
+    signer: &PublicKey,
+    id: &UserId,
+) -> bool {
+    let verified = || -> Option<()> {
+        let config = signature.config()?;
+        let issuers = signature.issuer_key_id();
+        let fingerprints = signature.issuer_fingerprint();
+        let issued = (issuers.is_empty() && fingerprints.is_empty())
+            || issuers.iter().any(|&id| *id == signer.legacy_key_id())
+            || fingerprints.iter().any(|&fp| *fp == signer.fingerprint());
+        if signer.version() != KeyVersion::V4 || !issued {
+            return None;
+        }
+        // rPGP's own checks of the hashed area, such as unknown critical subpackets.
+        config
+            .hash_signature_data(&mut config.hash_alg.new_hasher().ok()?)
+            .ok()?;
+        let digest = config
+            .hash_alg
+            .digest(&v4_certification_data(config, signee, id)?)
+            .ok()?;
+        if signature.signed_hash_value()?.as_slice() != digest.get(..2)? {
+            return None;
+        }
+        signer
+            .verify(config.hash_alg, &digest, signature.signature()?)
+            .ok()
+    };
+    verified().is_some()
+}
+
+/// What a version 4 certification of `id` on `signee` signs: the key as `0x99` and a 2-octet length, the user ID, then the hashed area and trailer.
+fn v4_certification_data(
+    config: &SignatureConfig,
+    signee: &PublicKey,
+    id: &UserId,
+) -> Option<Vec<u8>> {
+    let mut data = vec![0x99];
+    data.extend(u16::try_from(signee.write_len()).ok()?.to_be_bytes());
+    signee.to_writer(&mut data).ok()?;
+    data.push(0xB4);
+    data.extend(u32::try_from(id.write_len()).ok()?.to_be_bytes());
+    id.to_writer(&mut data).ok()?;
+    let mut subpackets = Vec::new();
+    for subpacket in config.hashed_subpackets() {
+        subpacket.to_writer(&mut subpackets).ok()?;
+    }
+    let start = data.len();
+    data.extend([
+        u8::from(config.version()),
+        u8::from(config.typ),
+        u8::from(config.pub_alg),
+        u8::from(config.hash_alg),
+    ]);
+    data.extend(u16::try_from(subpackets.len()).ok()?.to_be_bytes());
+    data.extend(subpackets);
+    let trailer = config.trailer(data.len() - start).ok()?;
+    data.extend(trailer);
+    Some(data)
 }
 
 fn read_key(armored: &str) -> Option<SignedPublicKey> {
@@ -554,6 +629,56 @@ mod tests {
             email
         ));
         assert!(!certifies_rotation(fixture!("pq1.asc"), "not a key", email));
+    }
+
+    #[test]
+    fn an_openpgpjs_v4_certification_of_its_v6_successor_proves_the_rotation() {
+        let (origin, next) = (
+            fixture!("openpgpjs-rotation-origin.asc"),
+            fixture!("openpgpjs-rotation-next.asc"),
+        );
+        assert!(certifies_rotation(next, origin, "typo@solace.test"));
+        assert!(!certifies_rotation(
+            next,
+            fixture!("test1.asc"),
+            "typo@solace.test"
+        ));
+        assert!(!certifies_rotation(next, origin, "other@solace.test"));
+    }
+
+    #[test]
+    fn a_v4_certification_binds_the_exact_key_and_user_id_it_signed() {
+        let origin = super::read_key(fixture!("openpgpjs-rotation-origin.asc")).unwrap();
+        let next = super::read_key(fixture!("openpgpjs-rotation-next.asc")).unwrap();
+        let other = super::read_key(fixture!("pq-signed.asc")).unwrap();
+        let user = &next.details.users[0];
+        let by_origin = user
+            .signatures
+            .iter()
+            .filter(|signature| {
+                super::v4_certifies(signature, &next.primary_key, &origin.primary_key, &user.id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(by_origin.len(), 1);
+        let signature = by_origin[0];
+        assert!(!super::v4_certifies(
+            signature,
+            &other.primary_key,
+            &origin.primary_key,
+            &user.id
+        ));
+        assert!(!super::v4_certifies(
+            signature,
+            &next.primary_key,
+            &origin.primary_key,
+            &other.details.users[0].id
+        ));
+        assert!(!super::v4_certifies(
+            signature,
+            &next.primary_key,
+            &other.primary_key,
+            &user.id
+        ));
     }
 
     #[test]

@@ -1,12 +1,11 @@
 import {
-  LISTS_COUNTRY_PAGE,
   LISTS_NEW_SECTION_PAGE,
-  LISTS_ROOT_PAGE,
   LISTS_SETTINGS_PAGE,
+  dropNearness,
   dropStageCenter,
   dropSlotIndex,
   dropStageIndex,
-  isListsSheetPage,
+  pagerIndexAt,
   listIdeaPage,
   listIdeaPageId,
   listSectionPage,
@@ -17,17 +16,10 @@ import {
 } from "./lists-sheet";
 
 describe("lists sheet pages", () => {
-  it("round-trips idea pages and leaves other drawers' pages alone", () => {
+  it("round-trips idea pages and leaves other pages alone", () => {
     expect(listIdeaPageId(listIdeaPage("abc123"))).toBe("abc123");
-    expect(listIdeaPageId(LISTS_ROOT_PAGE)).toBeNull();
     expect(listIdeaPageId("list-idea:")).toBeNull();
-    expect(isListsSheetPage(LISTS_ROOT_PAGE)).toBe(true);
-    expect(isListsSheetPage(listIdeaPage("abc123"))).toBe(true);
-    expect(isListsSheetPage(LISTS_SETTINGS_PAGE)).toBe(true);
-    expect(isListsSheetPage(LISTS_COUNTRY_PAGE)).toBe(true);
     expect(listIdeaPageId(LISTS_SETTINGS_PAGE)).toBeNull();
-    expect(isListsSheetPage("calendars")).toBe(false);
-    expect(isListsSheetPage("calendar-edit:abc")).toBe(false);
   });
 
   it("opens an idea's Move to page apart from the idea itself", () => {
@@ -35,7 +27,6 @@ describe("lists sheet pages", () => {
     expect(listStagePageId(listIdeaPage("abc123"))).toBeNull();
     expect(listIdeaPageId(listStagePage("abc123"))).toBeNull();
     expect(listStagePageId("list-stage:")).toBeNull();
-    expect(isListsSheetPage(listStagePage("abc123"))).toBe(true);
   });
 
   it("opens a section's page in Lists settings only for a real section id", () => {
@@ -44,8 +35,16 @@ describe("lists sheet pages", () => {
     expect(listSectionPageId(listSectionPage("watch"))).toBe("watch");
     expect(listSectionPageId(listSectionPage("hikes"))).toBeNull();
     expect(listSectionPageId(LISTS_NEW_SECTION_PAGE)).toBeNull();
-    expect(isListsSheetPage(listSectionPage(custom))).toBe(true);
-    expect(isListsSheetPage(LISTS_NEW_SECTION_PAGE)).toBe(true);
+  });
+});
+
+describe("swiping between stages", () => {
+  it("settles on the nearest stage page and never past the last", () => {
+    expect(pagerIndexAt(0, 390, 5)).toBe(0);
+    expect(pagerIndexAt(390 * 1.4, 390, 5)).toBe(1);
+    expect(pagerIndexAt(390 * 1.6, 390, 5)).toBe(2);
+    expect(pagerIndexAt(390 * 4, 390, 4)).toBe(3);
+    expect(pagerIndexAt(-40, 390, 4)).toBe(0);
   });
 });
 
@@ -69,22 +68,30 @@ describe("lists sheet content edits", () => {
   });
 });
 
-describe("dragging a tile onto the drop bar", () => {
-  const bar = { x: 20, y: 600, width: 400, height: 56 };
+describe("dragging a tile onto the drop dock", () => {
+  const dock = { x: 20, y: 500, width: 350, height: 96 };
 
-  it("finds the stage under the finger, with some room above and below the bar", () => {
-    expect(dropStageIndex(bar, 30, 620)).toBe(0);
-    expect(dropStageIndex(bar, 250, 590)).toBe(2);
-    expect(dropStageIndex(bar, 415, 670)).toBe(3);
-    expect(dropStageIndex(bar, 5, 620)).toBe(0);
+  it("finds the stage column under the finger, with some room above and the end columns past either side", () => {
+    expect(dropStageIndex(dock, 30, 540)).toBe(0);
+    expect(dropStageIndex(dock, 200, 480)).toBe(2);
+    expect(dropStageIndex(dock, 365, 620)).toBe(4);
+    expect(dropStageIndex(dock, 5, 540)).toBe(0);
+    expect(dropStageIndex(dock, 389, 540)).toBe(4);
   });
 
-  it("finds nothing away from the bar or before it is laid out", () => {
-    expect(dropStageIndex(bar, 200, 400)).toBe(-1);
+  it("finds nothing above the columns or before they are laid out", () => {
+    expect(dropStageIndex(dock, 200, 460)).toBe(-1);
     expect(dropStageIndex({ x: 0, y: 0, width: 0, height: 0 }, 0, 0)).toBe(-1);
   });
 
-  it("aims a dropped tile at the middle of its stage", () => {
-    expect(dropStageCenter(bar, 1)).toEqual({ x: 170, y: 628 });
+  it("aims a dropped chip at the middle of its column", () => {
+    expect(dropStageCenter(dock, 1)).toEqual({ x: 125, y: 548 });
+  });
+
+  it("turns the tile into its chip on the way down to the columns", () => {
+    expect(dropNearness(dock, 300)).toBe(0);
+    expect(dropNearness(dock, 436)).toBe(0.5);
+    expect(dropNearness(dock, 476)).toBe(1);
+    expect(dropNearness({ x: 0, y: 0, width: 0, height: 0 }, 500)).toBe(0);
   });
 });

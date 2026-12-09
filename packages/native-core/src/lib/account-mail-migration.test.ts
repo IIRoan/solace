@@ -174,6 +174,39 @@ it.each([1, 2])(
   120_000,
 );
 
+it("stops retrying when the server refuses the new key until the next launch", async () => {
+  const { crypto, accountKey } = await session();
+  const sealed = await createEncryptedMailVault(
+    { ...fixture.expectedVault, vaultVersion: 2 },
+    fixture.passphrase,
+    { memoryKiB: 8192, iterations: 1, parallelism: 1 },
+  );
+  status.mockResolvedValue(pending);
+  read.mockResolvedValue({
+    ...sealed,
+    email: fixture.expectedVault.email,
+    vaultVersion: 2,
+    wrappedSecret: JSON.stringify(
+      await crypto.encryptJsonPayload(
+        accountKey,
+        { secret: fixture.passphrase },
+        "mail-vault-secret",
+      ),
+    ),
+    wrapAlgorithm: "e2ee-account-key-v2",
+  });
+  submit.mockRejectedValue({
+    error: "Validation Error",
+    message: "The new mailbox key must be certified by the key it replaces.",
+    statusCode: 400,
+  });
+  const listener = jest.fn();
+  stop = subscribeMailKeyMigration(listener);
+  await expect(migrateMailAccountInBackground()).resolves.toBeUndefined();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(listener).not.toHaveBeenCalled();
+}, 120_000);
+
 it("skips completed accounts before opening any mail key material", async () => {
   await session();
   status.mockResolvedValue(complete);

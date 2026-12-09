@@ -66,7 +66,7 @@ import {
   type ComposeBodyEditorHandle,
 } from "./ComposeBodyEditor";
 import { ComposeLinkSheet } from "./ComposeLinkSheet";
-import { useComposeKeyboard } from "../../hooks/use-compose-keyboard";
+import { useKeyboard } from "@workspace/native-core/hooks/use-keyboard";
 import { ComposeFormatDock } from "./ComposeFormatDock";
 import { ComposeHeader } from "./ComposeHeader";
 import { ComposeFormatBar } from "./ComposeFormatBar";
@@ -125,7 +125,7 @@ function ComposeSession({
 }: Omit<ComposeSheetProps, "request"> & { params: ComposeRequest }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const keyboard = useComposeKeyboard();
+  const keyboard = useKeyboard();
   const sheetRef = useRef<BottomSheetHandle>(null);
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);

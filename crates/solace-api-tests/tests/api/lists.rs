@@ -142,7 +142,10 @@ async fn anonymous_callers_are_refused() {
         .post("/api/lists/where-to-watch", watch_request())
         .await));
     expect_unauthorized(&ok(anon
-        .post("/api/lists/search", json!({"query": "example"}))
+        .post(
+            "/api/lists/search",
+            json!({"query": "example", "source": "imdb"}),
+        )
         .await));
     expect_unauthorized(&ok(anon.post("/api/lists/share", sealed_key()).await));
     expect_unauthorized(&ok(anon.delete("/api/lists/share").await));
@@ -184,8 +187,11 @@ async fn accounts_without_the_grant_see_it_disabled_and_are_refused() {
         .await,
         user.post("/api/lists/where-to-watch", watch_request())
             .await,
-        user.post("/api/lists/search", json!({"query": "example"}))
-            .await,
+        user.post(
+            "/api/lists/search",
+            json!({"query": "example", "source": "imdb"}),
+        )
+        .await,
         user.post("/api/lists/share", {
             let mut body = sealed_key();
             body["id"] = json!(hex(16));
@@ -415,6 +421,20 @@ async fn link_previews_refuse_private_hosts_and_non_web_links() {
 }
 
 #[tokio::test]
+async fn an_igdb_link_is_read_only_through_igdbs_api() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    grant(&app.db, &user).await;
+    let response = user
+        .post(
+            "/api/lists/link-preview",
+            json!({"url": "https://www.igdb.com/games/solace-test-missing-game"}),
+        )
+        .await;
+    expect_field_error(&response, "That page could not be read.", "url");
+}
+
+#[tokio::test]
 async fn where_to_watch_validates_the_title_and_country_before_any_lookup() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
@@ -446,7 +466,7 @@ async fn where_to_watch_validates_the_title_and_country_before_any_lookup() {
 }
 
 #[tokio::test]
-async fn title_search_needs_two_to_a_hundred_characters() {
+async fn title_search_needs_two_to_a_hundred_characters_and_a_known_site() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     grant(&app.db, &user).await;
@@ -459,17 +479,30 @@ async fn title_search_needs_two_to_a_hundred_characters() {
     ] {
         expect_invalid(
             &user
-                .post("/api/lists/search", json!({"query": query}))
+                .post(
+                    "/api/lists/search",
+                    json!({"query": query, "source": "steam"}),
+                )
                 .await,
             message,
             "query",
         );
     }
+    expect_invalid(
+        &user
+            .post(
+                "/api/lists/search",
+                json!({"query": "example", "source": "example.com"}),
+            )
+            .await,
+        "Invalid enum value. Expected 'imdb' | 'myanimelist' | 'steam' | 'igdb', received 'example.com'",
+        "source",
+    );
     expect_unknown_field(
         &user
             .post(
                 "/api/lists/search",
-                json!({"query": "example", "userId": "someone-else"}),
+                json!({"query": "example", "source": "igdb", "userId": "someone-else"}),
             )
             .await,
         "userId",

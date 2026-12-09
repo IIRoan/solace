@@ -78,7 +78,9 @@ function resolveBootstrapLock(
 ) {
   const bootstrap = result.bootstrap;
   if (result.recoveryNeeded) return "recovery-needed";
-  if (!bootstrap || result.activated) return null;
+  // Only the sign-in password moves an account off its first key, so a restored session a sign-in can upgrade signs in again.
+  if (result.activated) return result.upgradeRequired ? "upgrade-required" : null;
+  if (!bootstrap) return null;
   return lockWithoutDeviceKeys({
     hasEnvelope: Boolean(bootstrap.passwordEnvelope),
     hasOtherDevices: bootstrap.devices.length > 0,
@@ -105,13 +107,14 @@ async function runBootstrapCycle(input: {
       return;
     }
 
-    if (result.activated) {
-      await refreshEncryptedQueries(queryClient, isStale);
+    const lock = resolveBootstrapLock(result);
+    if (lock) {
+      endLockedSession(lock);
+      return;
     }
 
-    const lock = resolveBootstrapLock(result);
-    if (lock && !isStale()) {
-      endLockedSession(lock);
+    if (result.activated) {
+      await refreshEncryptedQueries(queryClient, isStale);
     }
   } catch (bootstrapError) {
     if (isStale()) {

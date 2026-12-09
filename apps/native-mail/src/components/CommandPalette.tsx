@@ -7,17 +7,17 @@ import {
   privateSearchCoverageText,
   type MailSearchContext,
   type TimeFormat,
+  senderLogoDomainFor,
 } from "@workspace/calendar-core";
 import { useEffect, useRef, useState } from "react";
 import { type TextInputInstance } from "react-native";
 import { useRouter } from "expo-router";
-import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useCommandPalette } from "@workspace/native-core/providers/CommandPaletteProvider";
 import { useDeferredSheetAction } from "@workspace/native-core/hooks/use-deferred-sheet-action";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
-import { BlobatarAvatar } from "@workspace/native-core/components/BlobatarAvatar";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
   SheetCenteredState,
   SheetGroup,
@@ -46,7 +46,6 @@ const SEARCH_HINT = "Search by subject, sender or message text, or type from:, i
 
 /** Search-only drawer over the on-device subject index and live mailbox results. */
 export function CommandPalette() {
-  const { theme } = useTheme();
   const { isOpen, close } = useCommandPalette();
   const { push } = useRouter();
   const inputRef = useRef<TextInputInstance>(null);
@@ -184,11 +183,11 @@ export function CommandPalette() {
                 <SheetItem
                   key={result.id}
                   leading={
-                    <BlobatarAvatar
+                    <IdentityAvatar
                       email={result.message.from?.[0]?.email}
                       name={result.from}
+                      logoDomain={senderLogoDomainFor(result.message.from?.[0]?.email, result.message)}
                       size={RESULT_AVATAR_SIZE}
-                      borderRadius={theme.borderRadius.md}
                     />
                   }
                   label={result.title || "(no subject)"}

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Check, List, LogOut, Settings } from "lucide-react";
 
-import { BlobatarAvatar } from "../ui/blobatar-avatar";
+import { IdentityAvatar } from "../ui/identity-avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,19 +44,18 @@ export function NavUser({
           aria-label={`Account menu, ${user.name || user.email}`}
           className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl outline-none transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <BlobatarAvatar
+          <IdentityAvatar
             email={user.email}
             name={user.name}
             src={user.avatar}
             className="size-9 shrink-0"
             title={user.name}
-            animate="hover"
           />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-60" side="bottom" align="end" sideOffset={8}>
         <div className="flex items-center gap-2 px-2 py-1.5">
-          <BlobatarAvatar
+          <IdentityAvatar
             email={user.email}
             name={user.name}
             src={user.avatar}

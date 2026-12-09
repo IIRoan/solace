@@ -53,6 +53,7 @@ export function MessageReaderHeader({
         <SenderAvatar
           email={senderEmail}
           name={enrichedSender.name ?? undefined}
+          message={message}
           className="size-[46px] shrink-0 max-md:size-11"
         />
         <div className="flex min-w-0 flex-1 flex-col">

@@ -11,7 +11,9 @@ anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 cuid.workspace = true
+flate2.workspace = true
 hex.workspace = true
+hickory-resolver.workspace = true
 hmac.workspace = true
 http-body.workspace = true
 icu_collator.workspace = true
@@ -23,6 +25,9 @@ pgp.workspace = true
 rand.workspace = true
 regex-lite.workspace = true
 reqwest.workspace = true
+resvg.workspace = true
+rustls-pki-types.workspace = true
+rustls-webpki.workspace = true
 rusty-s3.workspace = true
 scrypt.workspace = true
 sea-orm.workspace = true
@@ -47,9 +52,9 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 webauthn-rs-core.workspace = true
 webp.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
 rand08.workspace = true
 # Paused time for the subscription scheduler's timer tests.
 tokio = { workspace = true, features = ["test-util"] }

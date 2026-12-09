@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useAfterPaintProgress } from "../../hooks/use-after-paint-progress";
-import type { ComposeKeyboard } from "../../hooks/use-compose-keyboard";
+import type { KeyboardState } from "@workspace/native-core/hooks/use-keyboard";
 
 const ENTER_MS = 200;
 const EXIT_MS = 120;
@@ -16,7 +16,7 @@ export function ComposeFormatDock({
   children,
 }: {
   visible: boolean;
-  keyboard: ComposeKeyboard;
+  keyboard: KeyboardState;
   /** The home-indicator inset it sits above while the keyboard is down. */
   bottomInset: number;
   children: ReactNode;

@@ -10,9 +10,14 @@ jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 const mockAddTitle = jest.fn();
 const mockAddResult = jest.fn();
 let mockResults: ListSearchResult[] = [];
+let mockSearching = false;
+const mockSites = () => [
+  { source: "imdb", label: "IMDb", done: true },
+  { source: "steam", label: "Steam", done: !mockSearching },
+];
 
 jest.mock("@/hooks/use-lists", () => ({
-  useListSearch: () => ({ results: mockResults, loading: false, message: null }),
+  useListSearch: () => ({ results: mockResults, sites: mockSites(), searching: mockSearching, message: null }),
   useAddListIdea: () => ({ adding: null, addResult: mockAddResult, addLink: jest.fn(), addTitle: mockAddTitle }),
 }));
 jest.mock("../../components/lists/list-tile", () => ({ ListPicture: () => null }));
@@ -60,6 +65,7 @@ describe("ListsSearch", () => {
 
   beforeEach(() => {
     mockResults = [];
+    mockSearching = false;
     mockAddTitle.mockClear();
     mockAddResult.mockClear();
     container = document.createElement("div");
@@ -95,5 +101,15 @@ describe("ListsSearch", () => {
     type("Japan");
     press({ key: "Enter" });
     expect(mockAddResult).toHaveBeenCalledWith(film);
+  });
+
+  it("shows which sites have answered and waits for a first result before Enter adds anything", () => {
+    mockSearching = true;
+    type("Japan");
+    const chips = Array.from(document.querySelectorAll('[aria-label="Sites searched"] li'), (chip) => chip.textContent);
+    expect(chips).toEqual(["IMDb, answered", "Steam, searching"]);
+    press({ key: "Enter" });
+    expect(mockAddTitle).not.toHaveBeenCalled();
+    expect(mockAddResult).not.toHaveBeenCalled();
   });
 });

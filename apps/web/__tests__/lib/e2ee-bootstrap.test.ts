@@ -419,6 +419,27 @@ describe("e2ee bootstrap guards", () => {
     );
   });
 
+  it.each([
+    ["asks a restored session to sign in again when the envelope holds its key", "salt-1", true],
+    ["keeps a restored session whose key the envelope is not known to hold", "other-salt", undefined],
+  ] as const)("%s", async (_case, envelopeSalt, upgradeRequired) => {
+    mockPeekPendingAuthPassword.mockReturnValue(null);
+    mockGetStoredE2eeDevice.mockResolvedValue({
+      ...createLocalDeviceRecord("user-1"),
+      envelopeSalt,
+    });
+    mockGetBootstrap.mockResolvedValue({
+      ...createRemoteBootstrap("user-1"),
+      passwordEnvelope,
+    });
+
+    const attempt = await ensureE2eeBootstrap("user-1");
+
+    expect(attempt.activated).toBe(true);
+    expect(attempt.upgradeRequired).toBe(upgradeRequired);
+    expect(e2eeApiService.migrateAccountKeys).not.toHaveBeenCalled();
+  });
+
   it("discards a stale bootstrap result after reset", async () => {
     let resolveBootstrap!: (
       value: ReturnType<typeof createRemoteBootstrap>,

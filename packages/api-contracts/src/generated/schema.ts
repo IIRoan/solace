@@ -880,7 +880,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Films, series and anime from IMDb and MyAnimeList and games from Steam that match a typed title; nothing is stored or logged. */
+        /** Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged. */
         post: operations["searchListTitles"];
         delete?: never;
         options?: never;
@@ -1123,6 +1123,23 @@ export interface paths {
         get: operations["getMailAccessToken"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/sender-logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The client asks only after DMARC passed for exactly this domain; the domain is neither stored nor logged. */
+        post: operations["getMailSenderLogo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2394,7 +2411,7 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
-        ListLinkSource: "myanimelist" | "imdb" | "web";
+        ListLinkSource: "myanimelist" | "imdb" | "igdb" | "web";
         /** @description A page about the same title, such as an anime's MyAnimeList entry found for its IMDb link. */
         ListRelatedLink: {
             label: string;
@@ -2402,6 +2419,7 @@ export interface components {
         };
         ListSearchRequest: {
             query: string;
+            source: components["schemas"]["ListSearchSource"];
         };
         /** @description A title the search found; adding it reads `url` like a pasted link. */
         ListSearchResult: {
@@ -2411,7 +2429,7 @@ export interface components {
             mediaType: string | null;
             /** Format: double */
             score: number | null;
-            /** @description Where it was found: IMDb, MyAnimeList or Steam. */
+            /** @description Where it was found: IMDb, MyAnimeList, Steam or IGDB. */
             site: string;
             title: string;
             url: string;
@@ -2422,6 +2440,11 @@ export interface components {
         ListSearchResults: {
             results: components["schemas"]["ListSearchResult"][];
         };
+        /**
+         * @description The site one search asks, so each site's titles show as soon as it answers.
+         * @enum {string}
+         */
+        ListSearchSource: "imdb" | "myanimelist" | "steam" | "igdb";
         /** @description A list two accounts share: one key, sealed separately with each member's own account key. */
         ListShare: {
             /** @description The list key sealed with the caller's account key and bound to the list's id. */
@@ -2598,6 +2621,14 @@ export interface components {
         };
         MailOAuthConfig: {
             mailTokenEndpoint: string;
+        };
+        /** @description The domain's verified BIMI logo as a small WebP `data:` URL, or null. */
+        MailSenderLogo: {
+            logo: string | null;
+        };
+        MailSenderLogoRequest: {
+            /** @description A From domain whose DMARC pass the client checked; sent in the body so it never sits in a URL. */
+            domain: string;
         };
         /** @description Stalwart's Email and Jmap singleton limits; a field is absent when Stalwart did not report it. */
         MailServerLimits: {
@@ -5461,6 +5492,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MailAccessToken"];
+                };
+            };
+        };
+    };
+    getMailSenderLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSenderLogoRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSenderLogo"];
                 };
             };
         };

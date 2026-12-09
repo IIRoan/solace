@@ -69,16 +69,16 @@ export function getSecondaryThreadMessages(
 /** Up to two senders for a row's avatar stack, the latest first. */
 export function getThreadAvatarSenders(
   messages: JmapEmailMessage[],
-): { email: string; name?: string }[] {
+): { email: string; name?: string; message: JmapEmailMessage }[] {
   const newestFirst = [...messages].sort(
     (left, right) => Date.parse(right.receivedAt ?? "") - Date.parse(left.receivedAt ?? ""),
   );
-  const senders: { email: string; name?: string }[] = [];
+  const senders: { email: string; name?: string; message: JmapEmailMessage }[] = [];
   for (const message of newestFirst) {
     const from = message.from?.[0];
     const email = from?.email?.toLowerCase();
     if (!email || senders.some((sender) => sender.email === email)) continue;
-    senders.push({ email, name: from?.name ?? undefined });
+    senders.push({ email, name: from?.name ?? undefined, message });
     if (senders.length === 2) break;
   }
   return senders;

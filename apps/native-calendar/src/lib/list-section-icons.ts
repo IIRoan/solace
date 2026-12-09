@@ -1,5 +1,13 @@
 import type { Feather } from "@expo/vector-icons";
-import type { ListSectionIcon } from "@workspace/calendar-core";
+import type { ListSectionIcon, ListStage } from "@workspace/calendar-core";
+
+export const LIST_STAGE_FEATHER: Record<ListStage, keyof typeof Feather.glyphMap> = {
+  idea: "zap",
+  next: "inbox",
+  doing: "play",
+  hold: "pause",
+  done: "check-circle",
+};
 
 /** Feather has no game controller, chef's hat, mountain or plane, so those take its nearest icon. */
 export const LIST_SECTION_FEATHER: Record<ListSectionIcon, keyof typeof Feather.glyphMap> = {

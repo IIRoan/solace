@@ -131,6 +131,11 @@ export function mixHexInOklch(hex: string, weight: number, base: Oklch): string 
   });
 }
 
+/** A hex colour mixed toward the sheet, like `color-mix(in oklch, hex weight%, card)`. */
+export function mixWithSheet(hex: string, weight: number, theme: ThemeTokens): string {
+  return HEX_COLOR_PATTERN.test(hex) ? mixHexInOklch(hex, weight, hexToOklch(theme.colors.card)) : hex;
+}
+
 function isDarkTheme(theme: ThemeTokens): boolean {
   const background = theme.colors.background;
   return HEX_COLOR_PATTERN.test(background) && hexToOklch(background).l < 0.5;

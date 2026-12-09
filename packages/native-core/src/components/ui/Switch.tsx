@@ -31,9 +31,8 @@ export function Switch({ value }: { value: boolean }) {
     [theme.shadows.sm],
   );
 
-  const progress = useDerivedValue(
-    () => withTiming(value ? 1 : 0, { duration: 180 }),
-    [value],
+  const progress = useDerivedValue(() =>
+    withTiming(value ? 1 : 0, { duration: 180 }),
   );
 
   const trackStyle = useAnimatedStyle(() => ({

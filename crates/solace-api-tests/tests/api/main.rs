@@ -27,6 +27,7 @@ mod mail_admin;
 mod mail_jmap;
 mod mail_policy_health;
 mod mail_realtime;
+mod mail_sender_logo;
 mod mail_support;
 mod mail_sync;
 mod mail_trust;

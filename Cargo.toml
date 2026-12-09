@@ -73,8 +73,14 @@ rand08 = { package = "rand", version = "0.8" }
 regex-lite = "0.1"
 # Decompression matches Bun's fetch, and safe fetch caps bodies after decoding.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "query", "form", "stream", "gzip", "deflate", "brotli"] }
-# Gzip bodies for the safe-fetch decompression tests (already in the tree through reqwest).
+# Gzip: the logo inside a mark certificate, and the safe-fetch decompression tests (already in the tree through reqwest).
 flate2 = "1"
+# BIMI sender logos: TXT lookups, mark-certificate chains to pinned roots, and the logo rasterized to WebP.
+hickory-resolver = { version = "0.26", default-features = false, features = ["system-config", "tokio"] }
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"] }
+x509-parser = { version = "0.18", default-features = false }
+resvg = { version = "0.51", default-features = false }
 # Profile pictures: decode the uploaded PNG/JPEG/WebP crop and resize it into variants.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # Lossy WebP (quality 80, as Bun.Image wrote it); `image` only encodes lossless WebP.

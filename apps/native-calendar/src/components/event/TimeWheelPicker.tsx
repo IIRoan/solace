@@ -236,7 +236,6 @@ function WheelColumn({
         );
       },
     },
-    [count, settle, tick, totalRows],
   );
 
   const pressRow = useCallback(

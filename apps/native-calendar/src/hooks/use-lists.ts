@@ -2,12 +2,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_LISTS_PREFERENCES,
   getErrorMessage,
+  groupListIdeas,
   type ListWhereToWatchRequest,
   type ListsPreferences,
 } from "@workspace/calendar-core";
 import {
   useAddListIdea,
   useListIdeas,
+  useListPicturesRefresh,
   useListSearch,
   useListSections,
   useListShareInvite,
@@ -45,9 +47,15 @@ export function useNativeListIdeas() {
   return useListIdeas(useListsPlatform(), useNativeListsEnabled() && isReady);
 }
 
+/** Gives ideas saved before sharper pictures theirs, once per account; only the Lists page mounts it. */
+export function useNativeListPicturesRefresh() {
+  const { isReady } = useE2ee();
+  useListPicturesRefresh(useListsPlatform(), useNativeListsEnabled() && isReady);
+}
+
 /** Films, series, anime and games matching what is typed in the Lists search field. */
-export function useNativeListSearch(text: string) {
-  return useListSearch(calendarApiService, text);
+export function useNativeListSearch(text: string, kind: string | null) {
+  return useListSearch(calendarApiService, text, kind);
 }
 
 /** Adds a search result, link or typed idea, offering Undo in a toast. */
@@ -99,4 +107,17 @@ export function useNativeListsPreferences() {
     );
   };
   return { preferences, save };
+}
+
+/** Whether Done is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
+export function useNativeHideDone() {
+  const { preferences, save } = useNativeListsPreferences();
+  const { ideas } = useNativeListIdeas();
+  const { sections } = useNativeListSections();
+  const hidden = preferences.hideDone === true;
+  return {
+    hidden,
+    count: groupListIdeas(ideas.data ?? [], null, sections).done.length,
+    toggle: () => save({ hideDone: !hidden }),
+  };
 }

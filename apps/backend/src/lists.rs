@@ -1,5 +1,6 @@
 //! Lists: date, watch, play and cook ideas sealed on the device, for accounts granted access.
 
+pub mod igdb;
 pub mod preview;
 pub mod routes;
 pub mod search;
