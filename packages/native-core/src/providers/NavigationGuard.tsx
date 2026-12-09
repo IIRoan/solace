@@ -3,8 +3,13 @@ import { View } from "react-native";
 import { useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { createLogger } from "@workspace/logger";
-import { upgradeStoredEncryption } from "@workspace/calendar-client";
 import {
+  finishEncryptionMigration,
+  upgradeStoredEncryption,
+} from "@workspace/calendar-client";
+import {
+  ENCRYPTION_UPGRADE_NOTICE,
+  ENCRYPTION_UPGRADE_PHASE,
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
@@ -133,7 +138,8 @@ export function NavigationGuard({
   notificationExtensionSecrets,
   migrateMailKeys = false,
 }: NavigationGuardProps) {
-  const { isAuthenticated, isLoading, user, signOut } = useAuth();
+  const { isAuthenticated, isLoading, user, signOut, peekPendingAuthPassword } =
+    useAuth();
   const { isReady: isE2eeReady, bootstrap, clearSession, provider } = useE2ee();
   useNotificationExtensionSync(notificationExtensionSecrets);
   useAccountTimezoneSeed(isAuthenticated && Boolean(user));
@@ -191,6 +197,7 @@ export function NavigationGuard({
     let restoreAttempted = false;
     let encryptionReady = false;
     let restoreRetired = false;
+    let freshSignIn = false;
     let stopMigration: (() => void) | null = null;
 
     const initializeSession = async () => {
@@ -222,6 +229,7 @@ export function NavigationGuard({
       }
 
       if (!encryptionReady) {
+        freshSignIn = Boolean(peekPendingAuthPassword());
         const lock = await bootstrap(user.id, API_BASE_URL, user.email);
         if (cancelled) return;
         // An authoritative lock ends the session; an unavailable API keeps the password for the next attempt.
@@ -232,11 +240,30 @@ export function NavigationGuard({
               ? KEY_RECOVERY_NOTICE
               : lock === "cannot-open"
                 ? UNLOCK_FAILED_NOTICE
-                : SIGN_IN_TO_UNLOCK_NOTICE,
+                : lock === "upgrade-required"
+                  ? ENCRYPTION_UPGRADE_NOTICE
+                  : SIGN_IN_TO_UNLOCK_NOTICE,
           );
           return;
         }
         encryptionReady = true;
+      }
+
+      // A fresh sign-in waits until its mail key is current too, so the first send never meets an older key.
+      if (migrateMailKeys && freshSignIn) {
+        freshSignIn = false;
+        const { migrateMailAccountInBackground } = await import(
+          "../lib/account-mail-migration"
+        );
+        const finished = await finishEncryptionMigration(
+          calendarApiService,
+          migrateMailAccountInBackground,
+          () => !cancelled,
+          () => dispatchStartup({ type: "phase", message: ENCRYPTION_UPGRADE_PHASE }),
+        );
+        if (cancelled) return;
+        // The background upgrade below keeps retrying after this.
+        if (!finished) log.warn("The encryption upgrade did not finish during sign-in");
       }
 
       if (migrateMailKeys && !stopMigration) {
@@ -312,6 +339,7 @@ export function NavigationGuard({
     bootstrap,
     clearSession,
     migrateMailKeys,
+    peekPendingAuthPassword,
     prepareSession,
     provider,
     queryClient,

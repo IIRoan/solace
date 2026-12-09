@@ -9,7 +9,11 @@ import type {
   E2eePasswordRecord,
 } from "@workspace/calendar-core";
 import * as SecureStore from "expo-secure-store";
-import { createE2eeModule, type E2eeModule } from "@workspace/e2ee";
+import {
+  createE2eeModule,
+  getAccountKeyVersion,
+  type E2eeModule,
+} from "@workspace/e2ee";
 import { createNativeCryptoProvider } from "../lib/native-crypto-provider";
 import { useAuth } from "./AuthProvider";
 import { E2eeProvider, useE2ee } from "./E2eeProvider";
@@ -340,6 +344,7 @@ describe("E2eeProvider", () => {
 
     peekPendingAuthPassword = jest.fn().mockReturnValue(null);
     consumePendingAuthPassword = jest.fn().mockReturnValue(null);
+    jest.mocked(getAccountKeyVersion).mockReturnValue(1);
     clearPendingAuthPassword = jest.fn();
 
     mockGetItemAsync.mockReset();
@@ -438,6 +443,7 @@ describe("E2eeProvider", () => {
     "keeps encryption unready after %s and restores the same device keys when the API recovers",
     async (failure) => {
       storeDevice("salt");
+      jest.mocked(getAccountKeyVersion).mockReturnValue(2);
       mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
       mockE2eeModule.unwrapBlindIndexKey.mockResolvedValue(blindIndexKey);
       if (failure === "offline") {
@@ -461,7 +467,7 @@ describe("E2eeProvider", () => {
         jsonResponse(
           createBootstrapResponse({
             devices: [storedDeviceRecord],
-            passwordEnvelope: createPasswordRecord(),
+            passwordEnvelope: createPasswordRecord({ keyVersion: 2 }),
           }),
         ),
       );
@@ -1449,11 +1455,12 @@ describe("E2eeProvider", () => {
         peekPendingAuthPassword
           .mockReturnValueOnce("secret-password")
           .mockReturnValue(null);
+        jest.mocked(getAccountKeyVersion).mockReturnValue(2);
         storeUnlockableDevice(deviceSalt);
         mockE2eeModule.unwrapAccountKey
           .mockResolvedValueOnce(accountKey)
           .mockResolvedValueOnce(otherAccountKey);
-        mockApi(createPasswordRecord({ kdfIterations: 310000 }), [
+        mockApi(createPasswordRecord({ kdfIterations: 310000, keyVersion: 2 }), [
           storedDeviceRecord,
         ]);
         const held = deviceSalt
@@ -1643,7 +1650,7 @@ describe("E2eeProvider", () => {
     );
   });
 
-  it("unwraps its own copy of the keys, never the server's", async () => {
+  it("signs a restored session still on the first account key out, since only the sign-in password upgrades it", async () => {
     storeDevice("salt");
     mockCryptoProvider.subtle.importKey.mockResolvedValue({ kid: "private" });
     mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
@@ -1654,6 +1661,68 @@ describe("E2eeProvider", () => {
           createBootstrapResponse({
             devices: [storedDeviceRecord],
             passwordEnvelope: createPasswordRecord(),
+          }),
+        );
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await renderProvider();
+    let lock: unknown;
+    await act(async () => {
+      lock = await getE2ee().bootstrap("user-1", "https://api.solace.test");
+    });
+
+    expect(lock).toBe("upgrade-required");
+    expect(getActiveE2eeSession()).toBeNull();
+    expect(mockE2eeModule.generateAccountKey).not.toHaveBeenCalled();
+  });
+
+  it("keeps a restored session on the first account key when the envelope is not known to hold its key", async () => {
+    storeDevice("another-envelope-salt");
+    mockCryptoProvider.subtle.importKey.mockResolvedValue({ kid: "private" });
+    mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
+    mockE2eeModule.unwrapBlindIndexKey.mockResolvedValue(blindIndexKey);
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith("/api/e2ee/bootstrap")) {
+        return jsonResponse(
+          createBootstrapResponse({
+            devices: [storedDeviceRecord],
+            passwordEnvelope: createPasswordRecord(),
+          }),
+        );
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await renderProvider();
+    let lock: unknown;
+    await act(async () => {
+      lock = await getE2ee().bootstrap("user-1", "https://api.solace.test");
+    });
+    await flushBootstrap();
+
+    expect(lock).toBeNull();
+    expect(getActiveE2eeSession()).toMatchObject({
+      deviceId: "device-1",
+      accountKey,
+    });
+  });
+
+  it("unwraps its own copy of the keys, never the server's", async () => {
+    storeDevice("salt");
+    jest.mocked(getAccountKeyVersion).mockReturnValue(2);
+    mockCryptoProvider.subtle.importKey.mockResolvedValue({ kid: "private" });
+    mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
+    mockE2eeModule.unwrapBlindIndexKey.mockResolvedValue(blindIndexKey);
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith("/api/e2ee/bootstrap")) {
+        return jsonResponse(
+          createBootstrapResponse({
+            devices: [storedDeviceRecord],
+            passwordEnvelope: createPasswordRecord({ keyVersion: 2 }),
           }),
         );
       }

@@ -11,7 +11,8 @@ export type LoginSearchParams = {
 function readE2eeLock(value: string | null): E2eeLock | null {
   return value === "sign-in-again" ||
     value === "cannot-open" ||
-    value === "recovery-needed"
+    value === "recovery-needed" ||
+    value === "upgrade-required"
     ? value
     : null;
 }

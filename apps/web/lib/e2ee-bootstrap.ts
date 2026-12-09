@@ -54,6 +54,7 @@ export interface E2eeBootstrapAttempt {
   bootstrap: E2eeBootstrapResponse | null;
   passwordUnlockFailed?: boolean;
   recoveryNeeded?: boolean;
+  upgradeRequired?: boolean;
 }
 
 const bootstrapPromises = new Map<string, Promise<E2eeBootstrapAttempt>>();
@@ -63,13 +64,18 @@ let activeBootstrapUserId: string | null = null;
 function createAttempt(
   activated: boolean,
   bootstrap: E2eeBootstrapResponse | null,
-  extras?: { passwordUnlockFailed?: boolean; recoveryNeeded?: boolean },
+  extras?: {
+    passwordUnlockFailed?: boolean;
+    recoveryNeeded?: boolean;
+    upgradeRequired?: boolean;
+  },
 ): E2eeBootstrapAttempt {
   return {
     activated,
     bootstrap,
     ...(extras?.passwordUnlockFailed ? { passwordUnlockFailed: true } : {}),
     ...(extras?.recoveryNeeded ? { recoveryNeeded: true } : {}),
+    ...(extras?.upgradeRequired ? { upgradeRequired: true } : {}),
   };
 }
 
@@ -164,7 +170,13 @@ async function activateFromRemote(
       password,
     );
   }
-  return createAttempt(true, bootstrap);
+  // Signing in again upgrades the first account key only when the envelope is known to hold this browser's key.
+  return createAttempt(true, bootstrap, {
+    upgradeRequired:
+      !password &&
+      bootstrap.passwordEnvelope?.keyVersion === 1 &&
+      verifiedSalt === bootstrap.passwordEnvelope.kdfSalt,
+  });
 }
 
 /** The wrapped keys stay in this browser only; the server keeps no copy a key could be swapped into. */

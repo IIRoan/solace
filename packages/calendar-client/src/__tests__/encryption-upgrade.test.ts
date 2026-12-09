@@ -18,7 +18,10 @@ import {
 } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
-import { upgradeStoredEncryption } from "../encryption-upgrade";
+import {
+  finishEncryptionMigration,
+  upgradeStoredEncryption,
+} from "../encryption-upgrade";
 import { HttpClient } from "../http-client";
 
 class SealingProvider extends NoopE2eeProvider {
@@ -426,5 +429,72 @@ describe("upgradeStoredEncryption", () => {
       expect.objectContaining({ readableInvitations: true }),
       undefined,
     );
+  });
+});
+
+describe("finishEncryptionMigration", () => {
+  const status = (accountKeyVersion: number, migrated: boolean) => ({
+    accountKeyVersion,
+    mailKeyVersion: migrated ? 3 : 1,
+    mailRequired: true,
+    migrated,
+  });
+  const statusApi = (...answers: ReturnType<typeof status>[]) => ({
+    getEncryptionMigrationStatus: jest.fn(
+      async () => answers.shift() ?? status(2, false),
+    ),
+  });
+
+  it("lets a migrated account straight in without upgrading", async () => {
+    const upgrade = jest.fn(async () => undefined);
+    const onUpgrading = jest.fn();
+    await expect(
+      finishEncryptionMigration(
+        statusApi(status(2, true)),
+        upgrade,
+        () => true,
+        onUpgrading,
+      ),
+    ).resolves.toBe(true);
+    expect(upgrade).not.toHaveBeenCalled();
+    expect(onUpgrading).not.toHaveBeenCalled();
+  });
+
+  it("waits for the mail key upgrade to land", async () => {
+    const upgrade = jest.fn(async () => undefined);
+    const onUpgrading = jest.fn();
+    await expect(
+      finishEncryptionMigration(
+        statusApi(status(2, false), status(2, true)),
+        upgrade,
+        () => true,
+        onUpgrading,
+      ),
+    ).resolves.toBe(true);
+    expect(upgrade).toHaveBeenCalledTimes(1);
+    expect(onUpgrading).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry an account key only a password unlock can move", async () => {
+    const upgrade = jest.fn(async () => undefined);
+    await expect(
+      finishEncryptionMigration(statusApi(status(1, false)), upgrade, () => true),
+    ).resolves.toBe(false);
+    expect(upgrade).not.toHaveBeenCalled();
+  });
+
+  it("gives up after a few failed attempts", async () => {
+    jest.useFakeTimers();
+    try {
+      const upgrade = jest.fn(async () => {
+        throw new Error("mail server unavailable");
+      });
+      const finished = finishEncryptionMigration(statusApi(), upgrade, () => true);
+      await jest.runAllTimersAsync();
+      await expect(finished).resolves.toBe(false);
+      expect(upgrade).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -30,7 +30,10 @@ export type {
 } from "./recurring-event-persistence";
 export { loadEventSearchCorpus } from "./event-search-corpus";
 export { loadCalendarIcsExport } from "./calendar-ics-export";
-export { upgradeStoredEncryption } from "./encryption-upgrade";
+export {
+  finishEncryptionMigration,
+  upgradeStoredEncryption,
+} from "./encryption-upgrade";
 export { respondToMailInvitation } from "./mail-invitation-response";
 export type {
   MailInvitationResponse,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 import { readLoginSearchParams } from "../../app/(app)/login/login-form-params";
 import { createInitialLoginFormChrome } from "../../app/(app)/login/login-form-state";
 import {
+  ENCRYPTION_UPGRADE_NOTICE,
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
 } from "@workspace/calendar-core/product-info";
@@ -24,6 +25,7 @@ describe("readLoginSearchParams", () => {
       readLoginSearchParams(new URLSearchParams(query)).e2eeLock;
     expect(lockOf("e2ee=sign-in-again")).toBe("sign-in-again");
     expect(lockOf("e2ee=cannot-open")).toBe("cannot-open");
+    expect(lockOf("e2ee=upgrade-required")).toBe("upgrade-required");
     expect(lockOf("e2ee=other")).toBeNull();
   });
 });
@@ -37,6 +39,10 @@ describe("createInitialLoginFormChrome", () => {
     expect(createInitialLoginFormChrome("cannot-open")).toMatchObject({
       notice: null,
       error: UNLOCK_FAILED_NOTICE,
+    });
+    expect(createInitialLoginFormChrome("upgrade-required")).toMatchObject({
+      notice: ENCRYPTION_UPGRADE_NOTICE,
+      error: null,
     });
     expect(createInitialLoginFormChrome(null)).toMatchObject({
       notice: null,

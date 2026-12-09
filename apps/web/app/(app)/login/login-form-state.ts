@@ -1,4 +1,5 @@
 import {
+  ENCRYPTION_UPGRADE_NOTICE,
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
@@ -83,7 +84,12 @@ export function createInitialLoginFormChrome(
         : e2eeLock === "cannot-open"
           ? UNLOCK_FAILED_NOTICE
           : null,
-    notice: e2eeLock === "sign-in-again" ? SIGN_IN_TO_UNLOCK_NOTICE : null,
+    notice:
+      e2eeLock === "sign-in-again"
+        ? SIGN_IN_TO_UNLOCK_NOTICE
+        : e2eeLock === "upgrade-required"
+          ? ENCRYPTION_UPGRADE_NOTICE
+          : null,
   };
 }
 
