@@ -17,7 +17,7 @@ import { formatCalendarHeaderTitle } from "./calendar-header-utils";
 import { useCurrentDateTime } from "./useCurrentDateTime";
 
 /** The Lists page's toolbar actions, shown in place of the month and calendars. */
-export interface ListsToolbarActions {
+interface ListsToolbarActions {
   doneHidden: boolean;
   doneCount: number;
   onToggleDone: () => void;

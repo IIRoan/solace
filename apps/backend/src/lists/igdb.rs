@@ -13,14 +13,14 @@ use solace_api_types::lists::{
 };
 use tokio::sync::Mutex;
 
-use super::preview::{DESCRIPTION_MAX, FETCH_TIMEOUT, TITLE_MAX, clean, non_empty};
+use super::preview::{DESCRIPTION_MAX, FETCH_TIMEOUT, TITLE_MAX, clean, non_empty, pattern};
+use super::watch::JSON_BYTES;
 use crate::config::IgdbConfig;
 use crate::integrations::safe_fetch::{SafeFetch, SafeRequest, SafeResponse};
 
 const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 const API_URL: &str = "https://api.igdb.com/v4";
 const IMAGE_URL: &str = "https://images.igdb.com/igdb/image/upload";
-const JSON_BYTES: usize = 1 << 20;
 /// Renewed this long before Twitch's expiry, so no request carries a token that lapses on the way.
 const TOKEN_MARGIN: Duration = Duration::from_secs(600);
 const GAME_FIELDS: &str = "name,url,summary,first_release_date,total_rating,total_rating_count,cover.image_id,platforms.abbreviation,external_games.external_game_source,external_games.uid,websites.type,websites.url";
@@ -46,11 +46,6 @@ const STORES: [(i64, &str); 9] = [
 
 static SLUG: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/games/([a-z0-9-]{1,200})/?$"));
 static STEAM_APP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/app/([0-9]{1,10})(?:/|$)"));
-
-#[allow(clippy::panic)]
-fn pattern(source: &str) -> Regex {
-    Regex::new(source).unwrap_or_else(|error| panic!("igdb pattern: {error}"))
-}
 
 /// The app's Twitch credentials and the app token they bought, shared by every request.
 pub struct Igdb {
@@ -203,17 +198,7 @@ fn success(response: SafeResponse) -> Option<Value> {
 
 /// The search words without what could end Apicalypse's quoted string.
 fn quoted(keyword: &str) -> String {
-    let kept: String = keyword
-        .chars()
-        .map(|c| {
-            if c == '"' || c == '\\' || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+    clean(Some(&keyword.replace(['"', '\\'], " ")), usize::MAX)
 }
 
 /// The slug of an igdb.com game page.
@@ -228,8 +213,7 @@ pub fn slug(url: &url::Url) -> Option<String> {
 }
 
 /// The app id of a Steam store page.
-pub fn steam_app(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
+pub fn steam_app(url: &url::Url) -> Option<String> {
     if url.host_str()? != "store.steampowered.com" {
         return None;
     }
@@ -340,8 +324,9 @@ fn stores(game: &Value) -> Vec<ListRelatedLink> {
 
 /// The game's igdb.com page.
 pub fn igdb_url(game: &Value) -> Option<String> {
-    let url = https(game.get("url")?.as_str()?)?;
-    slug(&url::Url::parse(url).ok()?).map(|_| url.to_owned())
+    let raw = game.get("url")?.as_str()?;
+    let url = url::Url::parse(raw).ok()?;
+    (url.scheme() == "https" && slug(&url).is_some()).then(|| raw.to_owned())
 }
 
 /// A search row for a game, and the cover still to shrink for it.
@@ -506,11 +491,12 @@ mod tests {
         assert_eq!(link("https://www.igdb.com/companies/example"), None);
         assert_eq!(link("https://igdb.example.com/games/example"), None);
         assert_eq!(quoted("the \"quoted\\\" game\n"), "the quoted game");
+        let steam = |raw: &str| steam_app(&url::Url::parse(raw).unwrap());
         assert_eq!(
-            steam_app("https://store.steampowered.com/app/1145360/Hades/").as_deref(),
+            steam("https://store.steampowered.com/app/1145360/Hades/").as_deref(),
             Some("1145360")
         );
-        assert_eq!(steam_app("https://steamcommunity.com/app/1145360/"), None);
+        assert_eq!(steam("https://steamcommunity.com/app/1145360/"), None);
     }
 
     #[tokio::test]

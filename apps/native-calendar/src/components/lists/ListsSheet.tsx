@@ -1,6 +1,7 @@
 import React from "react";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { SheetPageStack, useSheetPageStack } from "@workspace/native-core/components/sheet/SheetPageStack";
+import type { ListsPageState } from "../../hooks/use-lists-page";
 import {
   LISTS_COUNTRY_PAGE,
   LISTS_NEW_SECTION_PAGE,
@@ -32,21 +33,13 @@ function ListsPageStack({ root, active, onClose }: { root: string; active: boole
   return <SheetPageStack state={state} renderPage={(pageId) => <ListsSheetContent pageId={pageId} onClose={onClose} />} />;
 }
 
-/** The drawer an idea or Lists settings opens in over the Lists page; each opening starts a fresh page stack at `root`. */
-export function ListsSheet({
-  root,
-  openCount,
-  visible,
-  onDismiss,
-}: {
-  root: string;
-  openCount: number;
-  visible: boolean;
-  onDismiss: () => void;
-}) {
+/** The drawer an idea or Lists settings opens in over the Lists page; each opening starts a fresh page stack at its root. */
+export function ListsSheet({ lists }: { lists: ListsPageState }) {
+  if (!lists.enabled) return null;
+  const { root, count, open } = lists.sheet;
   return (
-    <BottomSheet visible={visible} onDismiss={onDismiss} presentKey={openCount} snapPoints={[0.92]}>
-      <ListsPageStack key={openCount} root={root} active={visible} onClose={onDismiss} />
+    <BottomSheet visible={open} onDismiss={lists.closeSheet} presentKey={count} snapPoints={[0.92]}>
+      <ListsPageStack key={count} root={root} active={open} onClose={lists.closeSheet} />
     </BottomSheet>
   );
 }

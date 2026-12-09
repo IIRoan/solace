@@ -11,11 +11,12 @@ use base64::Engine;
 use hickory_resolver::TokioResolver;
 use hickory_resolver::proto::rr::RData;
 use regex_lite::Regex;
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use solace_api_types::mail::{MailSenderLogo, MailSenderLogoRequest};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use webpki::{EndEntityCert, KeyUsage};
-use x509_parser::pem::Pem;
+use x509_parser::asn1_rs::{Any, Class, FromDer, Tag};
 
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
@@ -29,7 +30,6 @@ use crate::state::AppState;
 
 /// id-kp-BIMI (RFC 9495 registry), required on the mark certificate itself.
 const BIMI_EKU: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x1f];
-const BIMI_EKU_OID: &str = "1.3.6.1.5.5.7.3.31";
 /// id-pe-logotype (RFC 9399), which carries the gzipped SVG.
 const LOGOTYPE_OID: &str = "1.3.6.1.5.5.7.1.12";
 const SVG_DATA_PREFIX: &[u8] = b"data:image/svg+xml;base64,";
@@ -41,7 +41,6 @@ const WEBP_QUALITY: f32 = 80.0;
 const MAX_LOOKUPS: usize = 3;
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CACHE_BYTES: usize = 4 << 20;
-const LIMIT: Limit = Limit::per_minute(120);
 
 static DOMAIN: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"));
@@ -78,7 +77,7 @@ pub async fn logo(
     State(state): State<AppState>,
     ValidJson(body): ValidJson<MailSenderLogoRequest>,
 ) -> Result<Json<MailSenderLogo>, AppError> {
-    rate_limit::enforce("mail-sender-logo", &user.id, LIMIT)?;
+    rate_limit::enforce("mail-sender-logo", &user.id, Limit::per_minute(120))?;
     let logo = match CACHE.get(&body.domain) {
         Some(logo) => logo,
         None => {
@@ -169,10 +168,8 @@ async fn fetch_certificate(fetch: &SafeFetch, url: &str) -> Option<Vec<u8>> {
 }
 
 fn pem_certificates(pem: &[u8]) -> Vec<CertificateDer<'static>> {
-    Pem::iter_from_buffer(pem)
+    CertificateDer::pem_slice_iter(pem)
         .filter_map(Result::ok)
-        .filter(|block| block.label == "CERTIFICATE")
-        .map(|block| CertificateDer::from(block.contents))
         .collect()
 }
 
@@ -202,12 +199,7 @@ fn verified_logo(pem: &[u8], domain: &str, now: UnixTime) -> Option<Vec<u8>> {
         .ok()?;
     let (_, parsed) = x509_parser::parse_x509_certificate(leaf).ok()?;
     let eku = parsed.extended_key_usage().ok()??;
-    if !eku
-        .value
-        .other
-        .iter()
-        .any(|oid| oid.to_id_string() == BIMI_EKU_OID)
-    {
+    if !eku.value.other.iter().any(|oid| oid.as_bytes() == BIMI_EKU) {
         return None;
     }
     let extension = parsed
@@ -228,43 +220,22 @@ fn verified_logo(pem: &[u8], domain: &str, now: UnixTime) -> Option<Vec<u8>> {
 /// The first SVG data URL anywhere in the logotype extension's DER.
 fn find_logo(mut input: &[u8], depth: u8) -> Option<&[u8]> {
     while !input.is_empty() {
-        let (tag, content, rest) = tlv(input)?;
-        if tag & 0x20 != 0 {
+        let (rest, any) = Any::from_der(input).ok()?;
+        if any.header.is_constructed() {
             if depth < 12
-                && let Some(found) = find_logo(content, depth + 1)
+                && let Some(found) = find_logo(any.data, depth + 1)
             {
                 return Some(found);
             }
-        } else if tag == 0x16
-            && let Some(data) = content.strip_prefix(SVG_DATA_PREFIX)
+        } else if any.header.class() == Class::Universal
+            && any.header.tag() == Tag::Ia5String
+            && let Some(data) = any.data.strip_prefix(SVG_DATA_PREFIX)
         {
             return Some(data);
         }
         input = rest;
     }
     None
-}
-
-fn tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, rest) = input.split_first()?;
-    let (&first, rest) = rest.split_first()?;
-    let (length, rest) = if first < 0x80 {
-        (usize::from(first), rest)
-    } else {
-        let count = usize::from(first & 0x7f);
-        if count == 0 || count > 3 || rest.len() < count {
-            return None;
-        }
-        let (bytes, rest) = rest.split_at(count);
-        let length = bytes
-            .iter()
-            .fold(0usize, |total, &byte| (total << 8) | usize::from(byte));
-        (length, rest)
-    };
-    (rest.len() >= length).then(|| {
-        let (content, rest) = rest.split_at(length);
-        (tag, content, rest)
-    })
 }
 
 /// Renders the SVG square, never loading the files or images it might name.

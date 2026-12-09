@@ -8,7 +8,6 @@ import { useNativeHideDone } from "../../hooks/use-lists";
 import type { ListsPageState } from "../../hooks/use-lists-page";
 import { CalendarTopToolbar } from "../calendar/CalendarTopToolbar";
 import { ListsBoardPage } from "./ListsBoardPage";
-import { ListsSheet } from "./ListsSheet";
 
 type ToolbarProps = Omit<ComponentProps<typeof CalendarTopToolbar>, "lists">;
 
@@ -27,7 +26,8 @@ export function CalendarScreenToolbar({ lists, ...toolbar }: ToolbarProps & { li
   return lists.shown ? <ListsToolbar lists={lists} {...toolbar} /> : <CalendarTopToolbar {...toolbar} />;
 }
 
-function ListsLayer({ lists }: { lists: ListsPageState }) {
+/** The Lists page laid over the calendar in its card, so switching back finds the calendar as it was. */
+export function ListsLayer({ lists }: { lists: ListsPageState }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const fade = useFadeInAfterPaint(180);
@@ -36,17 +36,6 @@ function ListsLayer({ lists }: { lists: ListsPageState }) {
       <ListsBoardPage text={lists.text} onAdded={() => lists.setText("")} onOpenIdea={lists.openIdea} />
     </Animated.View>
   );
-}
-
-/** The Lists page laid over the calendar in its card, so switching back finds the calendar as it was. */
-export function ListsPageLayer({ lists }: { lists: ListsPageState }) {
-  return lists.shown ? <ListsLayer lists={lists} /> : null;
-}
-
-/** The drawer an idea or Lists settings opens in. */
-export function ListsPageSheet({ lists }: { lists: ListsPageState }) {
-  if (!lists.enabled) return null;
-  return <ListsSheet root={lists.sheet.root} openCount={lists.sheet.count} visible={lists.sheet.open} onDismiss={lists.closeSheet} />;
 }
 
 function createStyles(theme: ThemeTokens) {

@@ -1,24 +1,16 @@
 import { useMemo, useState } from "react";
-import {
-  Image,
-  PixelRatio,
-  StyleSheet,
-  Text,
-  View,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
+import { Image, PixelRatio, StyleSheet, Text, View } from "react-native";
 import Svg, { Path, Rect } from "react-native-svg";
 import {
   isSolaceProfileAvatarUrl,
   resolveSolaceProfileAvatarUrl,
   senderInitial,
-  senderKind,
+  isRoleAddress,
   senderStamp,
 } from "@workspace/calendar-core";
-import { useSenderLogo } from "../hooks/use-sender-logo";
+import { useSenderLogo } from "@workspace/calendar-client/use-sender-logo";
 import { useSolaceProfileImage } from "../hooks/use-solace-profile-image";
-import { getAuthHeaders } from "../lib/api";
+import { calendarApiService, getAuthHeaders } from "../lib/api";
 import { API_BASE_URL } from "../lib/constants";
 import { useTheme } from "../providers/ThemeProvider";
 
@@ -30,7 +22,6 @@ export function IdentityAvatar({
   logoDomain,
   size,
   borderRadius,
-  style,
   onImageLoadedChange,
 }: {
   email?: string | null;
@@ -41,7 +32,6 @@ export function IdentityAvatar({
   size: number;
   /** The account's own avatar keeps its toolbar shape; senders take the circle or tile. */
   borderRadius?: number;
-  style?: StyleProp<ViewStyle>;
   onImageLoadedChange?: (loaded: boolean) => void;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -51,9 +41,9 @@ export function IdentityAvatar({
     API_BASE_URL,
     PixelRatio.getPixelSizeForLayoutSize(size),
   );
-  const logo = useSenderLogo(imageSrc ? null : logoDomain);
+  const logo = useSenderLogo(calendarApiService, imageSrc ? null : logoDomain);
   const label = name || email || "Avatar";
-  const tile = !imageSrc && (Boolean(logo) || senderKind(email) === "organization");
+  const tile = !imageSrc && (Boolean(logo) || isRoleAddress(email));
   const imageSource = useMemo(() => {
     if (!imageSrc) return null;
     return isSolaceProfileAvatarUrl(imageSrc)
@@ -63,15 +53,12 @@ export function IdentityAvatar({
 
   // A failure only applies to the src that failed, so a new src starts clean without an effect.
   const failed = imageSrc !== null && failedSrc === imageSrc;
-  const boxStyle = [
-    {
-      width: size,
-      height: size,
-      borderRadius: borderRadius ?? (tile ? size * 0.3 : size / 2),
-      overflow: "hidden" as const,
-    },
-    style,
-  ];
+  const boxStyle = {
+    width: size,
+    height: size,
+    borderRadius: borderRadius ?? (tile ? size * 0.3 : size / 2),
+    overflow: "hidden" as const,
+  };
 
   // The mark stays underneath so a loading or broken picture never shows an empty circle.
   return (
@@ -79,7 +66,7 @@ export function IdentityAvatar({
       <SenderMark
         email={email}
         name={name}
-        logo={imageSrc ? null : logo}
+        logo={logo}
         tile={tile}
         size={size}
       />

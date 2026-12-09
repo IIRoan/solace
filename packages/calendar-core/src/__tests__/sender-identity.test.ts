@@ -1,9 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
-  senderEmailDomain,
+  isRoleAddress,
   senderInitial,
-  senderKind,
   senderStamp,
   verifiedSenderLogoDomain,
 } from "../sender-identity";
@@ -67,11 +66,9 @@ describe("verifiedSenderLogoDomain", () => {
 });
 
 describe("sender identity", () => {
-  it("reads the domain, kind and initial", () => {
-    expect(senderEmailDomain("Ana <x>@Mail.Example.COM")).toBe("mail.example.com");
-    expect(senderEmailDomain("not-an-address")).toBeNull();
-    expect(senderKind("no-reply@shop.example")).toBe("organization");
-    expect(senderKind("ana.ferreira@shop.example")).toBe("person");
+  it("reads the role and initial", () => {
+    expect(isRoleAddress("no-reply@shop.example")).toBe(true);
+    expect(isRoleAddress("ana.ferreira@shop.example")).toBe(false);
     expect(senderInitial("  élan", "x@y.example")).toBe("É");
     expect(senderInitial("", "maya@y.example")).toBe("M");
   });

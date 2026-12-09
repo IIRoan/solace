@@ -1,5 +1,6 @@
 import { getAccountKeyVersion } from "@workspace/e2ee";
 import type { Schema } from "@workspace/api-contracts";
+import { isApiError } from "@workspace/calendar-core";
 import {
   assertMailVaultGeneration,
   MAIL_PQ_SIGNED_VAULT_VERSION,
@@ -114,13 +115,11 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
 }
 
 function isPermanentRefusal(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const { statusCode } = error as { statusCode?: unknown };
   return (
-    typeof statusCode === "number" &&
-    statusCode >= 400 &&
-    statusCode < 500 &&
-    ![401, 408, 409, 429].includes(statusCode)
+    isApiError(error) &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    ![401, 408, 409, 429].includes(error.statusCode)
   );
 }
 

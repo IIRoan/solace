@@ -36,8 +36,8 @@ jest.mock("@workspace/ui/components/ui/identity-avatar", () => ({
   ),
 }));
 
-jest.mock("@/hooks/use-sender-logo", () => ({
-  useSenderLogo: (domain?: string | null) =>
+jest.mock("@workspace/calendar-client/use-sender-logo", () => ({
+  useSenderLogo: (_api: unknown, domain?: string | null) =>
     domain === "bank.example" ? "data:image/webp;base64,BANK" : null,
 }));
 

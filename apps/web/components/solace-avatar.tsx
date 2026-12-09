@@ -2,9 +2,10 @@
 
 import { IdentityAvatar } from "@workspace/ui/components/ui/identity-avatar";
 import { isSolaceProfileAvatarUrl } from "@workspace/calendar-core";
-import { useSenderLogo } from "@/hooks/use-sender-logo";
+import { useSenderLogo } from "@workspace/calendar-client/use-sender-logo";
 import { useSolaceProfileImage } from "@/hooks/use-solace-profile-image";
 import { resolveAvatarUrl } from "@/lib/profile-picture";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 export function SolaceAvatar({
   email,
@@ -25,7 +26,7 @@ export function SolaceAvatar({
   const resolvedSrc = resolveAvatarUrl(src);
   const lookedUp = useSolaceProfileImage(email, { enabled: !resolvedSrc });
   const displaySrc = resolvedSrc || lookedUp;
-  const logo = useSenderLogo(displaySrc ? null : logoDomain);
+  const logo = useSenderLogo(calendarApiService, displaySrc ? null : logoDomain);
 
   return (
     <IdentityAvatar

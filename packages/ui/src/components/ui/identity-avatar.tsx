@@ -1,6 +1,6 @@
 "use client";
 
-import { senderInitial, senderKind, senderStamp } from "@workspace/calendar-core";
+import { isRoleAddress, senderInitial, senderStamp } from "@workspace/calendar-core";
 
 import { cn } from "@workspace/ui/lib/utils";
 
@@ -28,12 +28,10 @@ export function IdentityAvatar({
   onImageLoadedChange?: (loaded: boolean) => void;
 }) {
   const label = title ?? name ?? email ?? "Avatar";
-  const tile = !src && (Boolean(logo) || senderKind(email) === "organization");
+  const tile = !src && (Boolean(logo) || isRoleAddress(email));
 
   return (
-    <Avatar
-      className={cn("@container size-8 shrink-0", tile && "rounded-[30%]", className)}
-    >
+    <Avatar className={cn("@container", tile && "rounded-[30%]", className)}>
       {src ? (
         <AvatarImage
           src={src}
@@ -44,10 +42,7 @@ export function IdentityAvatar({
         />
       ) : null}
       {/* A remounted row's cached picture loads within the delay, so it never flashes the mark first. */}
-      <AvatarFallback
-        className={cn("bg-transparent", tile && "rounded-[30%]")}
-        delayMs={src ? 300 : undefined}
-      >
+      <AvatarFallback className="bg-transparent" delayMs={src ? 300 : undefined}>
         {logo && !src ? (
           <img src={logo} alt={label} className="size-full object-cover" />
         ) : tile ? (

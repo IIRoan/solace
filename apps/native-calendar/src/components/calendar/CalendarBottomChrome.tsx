@@ -89,11 +89,11 @@ export function CalendarBottomChrome({
 }: CalendarBottomChromeProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(
-    () => createStyles(theme, insets.bottom),
-    [theme, insets.bottom],
-  );
   const bottomPadding = Math.max(insets.bottom, 14);
+  const styles = useMemo(
+    () => createStyles(theme, bottomPadding),
+    [theme, bottomPadding],
+  );
   const keyboard = useAnimatedKeyboard();
   const listsShown = lists?.shown === true;
   // The Lists add field rides above the keyboard; the bar never moves for other fields.
@@ -183,12 +183,12 @@ export function CalendarBottomChrome({
 
 type ChromeStyles = ReturnType<typeof createStyles>;
 
-function createStyles(theme: ThemeTokens, bottomInset: number) {
+function createStyles(theme: ThemeTokens, bottomPadding: number) {
   const view = {
     shell: {
       paddingTop: theme.spacing["2"],
       paddingHorizontal: 14,
-      paddingBottom: Math.max(bottomInset, 14),
+      paddingBottom: bottomPadding,
       backgroundColor: theme.colors.card,
     },
     bar: {

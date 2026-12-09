@@ -27,11 +27,8 @@ import {
 import { getSurroundingCalendarDateRange } from "../../src/components/calendar/navigation-utils";
 import { AppScreen } from "@workspace/native-core/components/layout";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import {
-  CalendarScreenToolbar,
-  ListsPageLayer,
-  ListsPageSheet,
-} from "../../src/components/lists/ListsPage";
+import { CalendarScreenToolbar, ListsLayer } from "../../src/components/lists/ListsPage";
+import { ListsSheet } from "../../src/components/lists/ListsSheet";
 import { useListsPage } from "../../src/hooks/use-lists-page";
 import { CalendarDrawerSheet } from "../../src/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "../../src/components/CalendarAccountSheet";
@@ -307,7 +304,7 @@ export default function CalendarScreen() {
               onEventPress={handleTimelineEventPress}
             />
           )}
-          <ListsPageLayer lists={lists} />
+          {lists.shown ? <ListsLayer lists={lists} /> : null}
         </View>
       </AppScreen>
       <CalendarDrawerSheet
@@ -319,7 +316,7 @@ export default function CalendarScreen() {
       />
       <CalendarsSheet visible={calendarsOpen} onDismiss={closeCalendars} />
       <CalendarAccountSheet visible={accountOpen} onDismiss={closeAccount} />
-      <ListsPageSheet lists={lists} />
+      <ListsSheet lists={lists} />
     </>
   );
 }

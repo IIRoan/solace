@@ -72,7 +72,7 @@ static ENTITY: LazyLock<Regex> =
 static TAG: LazyLock<Regex> = LazyLock::new(|| pattern(r"<[^>]*>"));
 
 #[allow(clippy::panic)]
-fn pattern(source: &str) -> Regex {
+pub(super) fn pattern(source: &str) -> Regex {
     Regex::new(source).unwrap_or_else(|error| panic!("list preview pattern: {error}"))
 }
 
@@ -172,7 +172,7 @@ pub async fn preview(
         Ok(read_page(&url, &String::from_utf8_lossy(&page.body)))
     };
     let steam = async {
-        match (igdb, igdb::steam_app(url.as_str())) {
+        match (igdb, igdb::steam_app(&url)) {
             (Some(igdb), Some(app_id)) => igdb.steam_game(fetch, &app_id).await,
             _ => None,
         }

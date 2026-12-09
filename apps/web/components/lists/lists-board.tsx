@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { DndContext, DragOverlay, useDraggable, useDroppable } from "@dnd-kit/core";
 import { Eye, EyeOff } from "lucide-react";
 import {
@@ -159,9 +159,7 @@ function columnRects(board: HTMLElement | null) {
 /** Whether Done is hidden, saved with the account; the other columns glide into the room it leaves or gives back. */
 function useHideDone(boardRef: React.RefObject<HTMLDivElement | null>) {
   const { preferences, save } = useListsPreferences();
-  // Shown at once while the save is on its way, so the columns can glide; the saved value takes over when it lands.
-  const [pending, setPending] = useState<boolean | null>(null);
-  const hidden = pending ?? preferences.hideDone === true;
+  const hidden = preferences.hideDone === true;
   const before = useRef<Map<string, DOMRect> | null>(null);
   useLayoutEffect(() => {
     const rects = before.current;
@@ -176,10 +174,7 @@ function useHideDone(boardRef: React.RefObject<HTMLDivElement | null>) {
   }, [boardRef, hidden]);
   const apply = (next: boolean) => {
     before.current = columnRects(boardRef.current);
-    setPending(next);
-    save({ hideDone: next })
-      .finally(() => setPending(null))
-      .catch((error: unknown) => toast.error(getErrorMessage(error, "Lists settings could not be saved.")));
+    save({ hideDone: next }).catch((error: unknown) => toast.error(getErrorMessage(error, "Lists settings could not be saved.")));
   };
   const toggle = () => {
     const done = boardRef.current?.querySelector<HTMLElement>('[data-stage="done"]');

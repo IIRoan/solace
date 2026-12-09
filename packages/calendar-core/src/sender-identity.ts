@@ -3,21 +3,19 @@ import {
   getTrustedAuthResultsHeader,
   type MailAuthResultsFields,
 } from "./mail-auth-results";
-
-const SIMPLELOGIN_MARKER_JMAP_PROPERTY = "header:X-Solace-SimpleLogin:asText";
+import { getEmailDomain } from "./mail-addresses";
+import type { MailSimpleLoginFields } from "./mail-simplelogin";
 
 /** The headers a list row needs to decide on a sender logo, cheap enough to fetch with every row. */
 export const SENDER_LOGO_JMAP_PROPERTIES = [
   AUTH_RESULTS_JMAP_PROPERTY,
-  SIMPLELOGIN_MARKER_JMAP_PROPERTY,
+  "header:X-Solace-SimpleLogin:asText",
 ] as const;
 
-export type SenderLogoFields = MailAuthResultsFields & {
-  [SIMPLELOGIN_MARKER_JMAP_PROPERTY]?: string | null;
-  from?: readonly { email?: string | null }[] | null;
-};
-
-export type SenderKind = "person" | "organization";
+export type SenderLogoFields = MailAuthResultsFields &
+  Pick<MailSimpleLoginFields, "header:X-Solace-SimpleLogin:asText"> & {
+    from?: readonly { email?: string | null }[] | null;
+  };
 
 export type SenderStamp = {
   ground: string;
@@ -28,8 +26,6 @@ export type SenderStamp = {
 
 const ROLE_LOCAL_PART =
   /^(no-?reply|do-?not-?reply|notifications?|notify|alerts?|hello|info|support|help|team|news(letter)?|updates?|billing|invoices?|orders?|accounts?|security|service|mailer-daemon|postmaster)$/;
-
-const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /** Earthy two-tone pairs that sit beside Solace's brown accent; hex because native SVG has no oklch. */
 const STAMP_PALETTES = [
@@ -69,16 +65,10 @@ function hash(value: string): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-export function senderEmailDomain(email: string | null | undefined): string | null {
-  const at = email?.lastIndexOf("@") ?? -1;
-  if (!email || at < 1) return null;
-  const domain = email.slice(at + 1).trim().toLowerCase();
-  return DOMAIN.test(domain) ? domain : null;
-}
-
-export function senderKind(email: string | null | undefined): SenderKind {
+/** Role addresses (no-reply, support, …) get a letter tile instead of a person's stamp. */
+export function isRoleAddress(email: string | null | undefined): boolean {
   const local = email?.slice(0, email.lastIndexOf("@")).trim().toLowerCase() ?? "";
-  return ROLE_LOCAL_PART.test(local) ? "organization" : "person";
+  return ROLE_LOCAL_PART.test(local);
 }
 
 export function senderInitial(
@@ -105,8 +95,8 @@ export function senderStamp(seed: string | null | undefined): SenderStamp {
 /** A logo may show only when our MX saw DMARC pass under an enforcing policy for exactly the From domain. */
 export function verifiedSenderLogoDomain(message: SenderLogoFields): string | null {
   if (message.from?.length !== 1) return null;
-  if (message[SIMPLELOGIN_MARKER_JMAP_PROPERTY]?.trim().toLowerCase() === "forward") return null;
-  const domain = senderEmailDomain(message.from[0]?.email);
+  if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() === "forward") return null;
+  const domain = getEmailDomain(message.from[0]?.email ?? "");
   const header = getTrustedAuthResultsHeader(message);
   if (!domain || !header) return null;
   const dmarc = header
@@ -130,5 +120,5 @@ export function senderLogoDomainFor(
   message: SenderLogoFields | null | undefined,
 ): string | null {
   const domain = message ? verifiedSenderLogoDomain(message) : null;
-  return domain && senderEmailDomain(email) === domain ? domain : null;
+  return domain && getEmailDomain(email ?? "") === domain ? domain : null;
 }

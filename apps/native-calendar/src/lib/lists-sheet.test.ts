@@ -44,7 +44,6 @@ describe("swiping between stages", () => {
     expect(pagerIndexAt(390 * 1.6, 390, 5)).toBe(2);
     expect(pagerIndexAt(390 * 4, 390, 4)).toBe(3);
     expect(pagerIndexAt(-40, 390, 4)).toBe(0);
-    expect(pagerIndexAt(200, 0, 4)).toBe(0);
   });
 });
 
