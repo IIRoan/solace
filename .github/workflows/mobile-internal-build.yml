@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@0fc7fd914070e07cca22606e4cab3cfeaf43711d # v6
+        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
         with:
           node-version-file: .node-version
 
@@ -200,7 +200,7 @@ jobs:
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" /tmp
 
       - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@0fc7fd914070e07cca22606e4cab3cfeaf43711d # v6
+        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
         with:
           node-version-file: .node-version
 
@@ -261,7 +261,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@0fc7fd914070e07cca22606e4cab3cfeaf43711d # v6
+        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
         with:
           node-version-file: .node-version
 
