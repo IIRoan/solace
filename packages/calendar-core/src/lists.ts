@@ -169,7 +169,6 @@ export const LIST_DETAIL_TAB_LABELS = {
   progress: "Progress",
   ingredients: "Ingredients",
   steps: "Steps",
-  plan: "Plan",
   notes: "Notes",
 } as const;
 
@@ -180,8 +179,17 @@ export const LIST_DETAIL_TABS: Record<ListKind, readonly ListDetailTab[]> = {
   watch: ["watch", "progress", "notes"],
   cook: ["ingredients", "steps", "notes"],
   play: ["notes"],
-  date: ["plan", "notes"],
+  date: ["notes"],
 };
+
+/** A date's plan, shown together at the top of the open idea: when, where and what it costs. */
+export const LIST_DATE_PLAN_FIELDS = [
+  { field: "when", label: "When", placeholder: "Add a day", maxLength: 80 },
+  { field: "place", label: "Where", placeholder: "Add a place", maxLength: 200 },
+  { field: "cost", label: "Cost", placeholder: "Add a cost", maxLength: 40 },
+] as const;
+
+export type ListDatePlanField = (typeof LIST_DATE_PLAN_FIELDS)[number]["field"];
 
 const FILM_TYPE = /film|movie|special/i;
 
@@ -668,14 +676,69 @@ function listBlockFilled(content: ListItemContent, block: ListBlock): boolean {
   }
 }
 
-/** The blocks an idea's notes show: those with something in them and those just added; a date keeps its cost in Plan. */
+/** A date keeps when it is and what it costs in its plan, not in blocks. */
+function inDatePlan(content: ListItemContent, block: ListBlock): boolean {
+  return content.kind === "date" && (block === "when" || block === "budget");
+}
+
+/** The blocks an idea's notes show: those with something in them and those just added. */
 export function listShownBlocks(content: ListItemContent, added: readonly ListBlock[]): ListBlock[] {
-  return LIST_BLOCKS.filter(
-    (block) => !(block === "budget" && content.kind === "date") && (added.includes(block) || listBlockFilled(content, block)),
-  );
+  return LIST_BLOCKS.filter((block) => !inDatePlan(content, block) && (added.includes(block) || listBlockFilled(content, block)));
 }
 
 /** What the Add menu still offers once `shown` are on the page. */
 export function listOfferedBlocks(content: ListItemContent, shown: readonly ListBlock[]): ListBlock[] {
-  return LIST_BLOCKS.filter((block) => !shown.includes(block) && !(block === "budget" && content.kind === "date"));
+  return LIST_BLOCKS.filter((block) => !shown.includes(block) && !inDatePlan(content, block));
+}
+
+/** What one of an open idea's round buttons does. */
+export type ListIdeaAction =
+  | { type: "watch" }
+  | { type: "link"; label: string; url: string }
+  | { type: "schedule" }
+  | { type: "places" }
+  | { type: "maps"; url: string }
+  | { type: "episode" }
+  | { type: "toBuy"; count: number }
+  | { type: "todos"; summary: string }
+  | { type: "note" }
+  | { type: "add" };
+
+/** A game's store page: the first of its links a store sells it on, else its own link. */
+function listGameLink(content: ListItemContent): { label: string; url: string } | null {
+  const urls = [content.source?.url, ...content.links.map((link) => link.url)].filter((url): url is string => Boolean(url));
+  const url = urls.find((candidate) => listGameStore(candidate)) ?? urls[0];
+  if (!url) return null;
+  return { label: listGameStore(url) ?? content.source?.site ?? listLinkHost(url) ?? "Open", url };
+}
+
+function listMainAction(content: ListItemContent): ListIdeaAction {
+  if (content.kind === "watch") return { type: "watch" };
+  if (content.kind === "date") return { type: "schedule" };
+  if (content.kind === "cook" && content.source) return { type: "link", label: "Recipe", url: content.source.url };
+  const game = content.kind === "play" ? listGameLink(content) : null;
+  if (game) return { type: "link", ...game };
+  if (!isListKind(content.kind) && (content.places ?? []).length > 0) return { type: "places" };
+  return { type: "note" };
+}
+
+function listNextAction(content: ListItemContent, main: ListIdeaAction): ListIdeaAction {
+  if (listCountsEpisodes(content) && content.stage !== "done") return { type: "episode" };
+  if (content.kind === "cook" && content.ingredients.length > 0) return { type: "toBuy", count: listIngredientsToBuy(content) };
+  if (content.kind === "date" && content.place) return { type: "maps", url: listPlaceMapsUrl({ name: content.place }) };
+  if ((content.todos ?? []).length > 0) return { type: "todos", summary: listTodosSummary(content) };
+  return main.type === "note" ? { type: "add" } : { type: "note" };
+}
+
+/** An open idea's two round buttons beside its stage: the one thing to do with it, then the next small step. */
+export function listIdeaActions(content: ListItemContent): [ListIdeaAction, ListIdeaAction] {
+  const main = listMainAction(content);
+  return [main, listNextAction(content, main)];
+}
+
+/** The new event a date idea is scheduled as: its title, and its place as the location. */
+export function listEventSeed(content: ListItemContent): { title: string; location?: string } {
+  // Event titles stop at 255 characters, list titles at 300.
+  const title = content.title.slice(0, 255);
+  return content.place ? { title, location: content.place } : { title };
 }

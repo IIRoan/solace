@@ -12,7 +12,7 @@ import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
-import { setNewEventGuest } from "@/lib/new-event-guest";
+import { setNewEventSeed } from "@/lib/new-event-seed";
 import { SenderAvatar } from "../mail-avatar";
 import { getMailComposeBridge } from "../mail-compose-bridge";
 import { formatMessageDate } from "../mail-helpers";
@@ -126,7 +126,7 @@ function PersonDetails(details: DetailsProps) {
             <Button asChild variant="secondary" className={cn(MAIL_PAGE_BUTTON_CLASS, "px-0")}>
               <Link
                 href={CALENDAR_HOME_PATH}
-                onNavigate={() => setNewEventGuest({ email, name })}
+                onNavigate={() => setNewEventSeed({ guest: { email, name } })}
                 aria-label={`Event with ${displayName}`}
               >
                 <CalendarPlus aria-hidden className="size-4" />

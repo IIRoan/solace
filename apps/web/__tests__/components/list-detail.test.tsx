@@ -12,8 +12,22 @@ jest.mock("@/hooks/use-lists", () => ({
   useListsPreferences: () => ({ preferences: {} }),
 }));
 jest.mock("../../components/lists/list-tile", () => ({ ListPicture: () => null, UnavailableIdea: () => null }));
+jest.mock("next/link", () => ({
+  __esModule: true,
+  default: ({ href, onNavigate, ...rest }: { href: string; onNavigate?: () => void } & React.ComponentProps<"a">) => (
+    <a
+      href={String(href)}
+      onClick={(event) => {
+        event.preventDefault();
+        onNavigate?.();
+      }}
+      {...rest}
+    />
+  ),
+}));
 
 import { ListDetail } from "../../components/lists/list-detail";
+import { takeNewEventSeed } from "../../lib/new-event-seed";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,12 +95,28 @@ describe("ListDetail", () => {
     expect(byLabel("Add a place")).toBeNull();
   });
 
-  it("leaves a date's cost to its plan", () => {
+  it("leaves a date's day and cost to its plan", () => {
     render(idea({ kind: "date" }));
-    act(() => void Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === "Notes")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     key(button("Add"), { key: "Enter" });
     expect(button("Budget")).toBeUndefined();
+    expect(button("When")).toBeUndefined();
     expect(button("Places")).toBeDefined();
+  });
+
+  it("saves a date's place from its plan and schedules it as a new event", () => {
+    render(idea({ kind: "date", title: "Picnic" }));
+    const where = document.querySelector<HTMLInputElement>('input[placeholder="Add a place"]');
+    if (!where) throw new Error("no place field");
+    act(() => where.focus());
+    type(where, " Vondelpark ");
+    act(() => where.blur());
+    expect(saved()?.place).toBe("Vondelpark");
+
+    render(idea({ kind: "date", title: "Picnic", place: "Vondelpark" }));
+    const schedule = Array.from(document.querySelectorAll("a")).find((link) => link.textContent === "Schedule");
+    expect(schedule?.getAttribute("href")).toBe("/calendar");
+    act(() => schedule?.click());
+    expect(takeNewEventSeed()).toEqual({ title: "Picnic", location: "Vondelpark" });
   });
 
   it("names the stage beside the section and leaves moving it to the board", () => {

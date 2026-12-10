@@ -1,15 +1,18 @@
 //! Sealed ideas, the caller's own and their shared list's, behind the per-account Lists grant.
 
+use std::collections::HashMap;
+
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
-    CreateListItemRequest, ListItem, ListItemList, ListLinkPreview, ListSearchResults,
-    ListSearchSource, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
+    CreateListItemRequest, ListItem, ListItemList, ListItemSyncRequest, ListLinkPreview,
+    ListSearchResults, ListSearchSource, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
     UpdateListItemRequest,
 };
+use time::PrimitiveDateTime;
 
 use super::{preview, search as title_search, share, watch};
 use crate::auth::guard::RouteUser;
@@ -66,20 +69,51 @@ fn visible(user: &RouteUser, member: Option<&share::Member>) -> Condition {
     }
 }
 
-pub async fn list(state: &AppState, user: &RouteUser) -> Result<ListItemList, AppError> {
+/// Pictures make a board megabytes, so only ideas the device lacks at their current version are read and sent sealed.
+pub async fn sync(
+    state: &AppState,
+    user: &RouteUser,
+    body: ListItemSyncRequest,
+) -> Result<ListItemList, AppError> {
     require_access(state, user).await?;
     let member = share::membership(&state.db, &user.id).await?;
-    let items = list_item::Entity::find()
+    let known: HashMap<String, String> = body
+        .known
+        .into_iter()
+        .map(|version| (version.id, version.updated_at))
+        .collect();
+    let versions: Vec<(String, PrimitiveDateTime)> = list_item::Entity::find()
+        .select_only()
+        .column(list_item::Column::Id)
+        .column(list_item::Column::UpdatedAt)
         .filter(visible(user, member.as_ref()))
         .order_by_asc(list_item::Column::CreatedAt)
         .order_by_asc(list_item::Column::Id)
+        .into_tuple()
         .all(&state.db)
         .await?;
+    let changed: Vec<&String> = versions
+        .iter()
+        .filter(|(id, updated_at)| known.get(id) != Some(&instant::iso(*updated_at).0))
+        .map(|(id, _)| id)
+        .collect();
+    let items = if changed.is_empty() {
+        Vec::new()
+    } else {
+        list_item::Entity::find()
+            .filter(visible(user, member.as_ref()))
+            .filter(list_item::Column::Id.is_in(changed))
+            .order_by_asc(list_item::Column::CreatedAt)
+            .order_by_asc(list_item::Column::Id)
+            .all(&state.db)
+            .await?
+    };
     let share = match &member {
         Some(member) => Some(share::view(&state.db, member).await?),
         None => None,
     };
     Ok(ListItemList {
+        ids: versions.into_iter().map(|(id, _)| id.into()).collect(),
         items: items.into_iter().map(dto).collect(),
         share,
     })
@@ -165,7 +199,11 @@ pub async fn update(
 ) -> Result<ListItem, AppError> {
     require_access(state, user).await?;
     let transaction = state.db.begin().await?;
-    let mut row = editable(&transaction, user, id).await?.into_active_model();
+    let current = editable(&transaction, user, id).await?;
+    // Sync compares versions by `updated_at`, so a second write in the same millisecond must still move it.
+    let updated_at = instant::now().max(current.updated_at + time::Duration::milliseconds(1));
+    let mut row = current.into_active_model();
+    row.updated_at = Set(updated_at);
     let share_id = destination(&transaction, user, request.share_id).await?;
     row.user_id = Set(owner(user, &share_id));
     row.share_id = Set(share_id);

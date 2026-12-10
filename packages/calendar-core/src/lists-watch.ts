@@ -91,6 +91,17 @@ export function listStreamingServiceUrl(service: ListStreamingService, content: 
   return `${LIST_STREAMING_SERVICE_SEARCH[service]}${encodeURIComponent(lookupTitle(content))}`;
 }
 
+/** Where a watch idea's main button opens: the first service that has it, else the user's own site once none does; null until then. */
+export function listWatchTarget(
+  content: ListItemContent,
+  services: readonly ListStreamingService[] | undefined,
+  site: string | null,
+): { label: string; url: string } | null {
+  const service = services?.[0];
+  if (service) return { label: LIST_STREAMING_SERVICE_LABELS[service], url: listStreamingServiceUrl(service, content) };
+  return services && site ? { label: "Watch", url: listOwnSiteUrl(site, content) } : null;
+}
+
 /** What the API is asked for a watch idea; null for other kinds or before a country is set. */
 export function listWhereToWatchRequest(
   content: ListItemContent,

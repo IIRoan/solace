@@ -151,11 +151,19 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
     .replace(/=+$/g, "");
 }
 
+let platformBase64Decoder: ((base64: string) => ArrayBuffer) | null = null;
+
+/** Hermes decodes base64 one character at a time, so native apps hand in a native decoder for megabytes of ciphertext. */
+export function setBase64Decoder(decode: ((base64: string) => ArrayBuffer) | null): void {
+  platformBase64Decoder = decode;
+}
+
 export function base64UrlToArrayBuffer(value: string): ArrayBuffer {
   const padded = value
     .replace(/-/g, "+")
     .replace(/_/g, "/")
     .padEnd(Math.ceil(value.length / 4) * 4, "=");
+  if (platformBase64Decoder) return platformBase64Decoder(padded);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
 

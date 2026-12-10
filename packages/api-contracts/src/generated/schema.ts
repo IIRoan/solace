@@ -829,7 +829,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["listListItems"];
+        get?: never;
         put?: never;
         post: operations["createListItem"];
         delete?: never;
@@ -951,6 +951,23 @@ export interface paths {
         /** Replaces the list's sealed sections, only over the version the caller changed. */
         put: operations["updateListShareSettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The caller's board: every idea by id, sealed only where the device does not already hold it at its current version. */
+        post: operations["syncListItems"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2364,8 +2381,20 @@ export interface components {
         };
         ListItemId: string;
         ListItemList: {
+            /** @description Every idea the caller sees, in board order; ideas missing here are gone. */
+            ids: components["schemas"]["ListItemId"][];
+            /** @description Only the ideas the request did not already hold at their current `updated_at`. */
             items: components["schemas"]["ListItem"][];
             share: components["schemas"]["ListShare"] | null;
+        };
+        ListItemSyncRequest: {
+            /** @description Ideas the device already opened; they come back sealed only once they have changed. */
+            known: components["schemas"]["ListItemVersion"][];
+        };
+        /** @description An idea a device already holds opened, at the `updated_at` it was read with. */
+        ListItemVersion: {
+            id: string;
+            updatedAt: string;
         };
         /** @enum {string} */
         ListKind: "date" | "watch" | "play" | "cook";
@@ -5007,25 +5036,6 @@ export interface operations {
             };
         };
     };
-    listListItems: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListItemList"];
-                };
-            };
-        };
-    };
     createListItem: {
         parameters: {
             query?: never;
@@ -5243,6 +5253,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    syncListItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListItemSyncRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListItemList"];
+                };
             };
         };
     };

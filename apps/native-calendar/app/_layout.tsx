@@ -32,6 +32,7 @@ import {
   CALENDAR_PUSH_TAP_HANDLER,
 } from "../src/lib/calendar-routes";
 import { clearIcsExportCache } from "../src/lib/event-ics-share";
+import { clearSealedLists } from "../src/lib/lists-sealed-store";
 
 /** Calendar pushes are reminders, so the extension only needs the title key, never the session cookie. */
 const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {
@@ -39,8 +40,12 @@ const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {
   notificationKey: true,
 };
 
-/** A plaintext .ics a killed share sheet left behind goes with the session. */
-const CALENDAR_AUTH_LIFECYCLE: AuthLifecycle = { onSignedOut: clearIcsExportCache };
+/** A plaintext .ics a killed share sheet left behind and the kept Lists ideas go with the session. */
+const CALENDAR_AUTH_LIFECYCLE: AuthLifecycle = {
+  onSignedOut: async () => {
+    await Promise.all([clearIcsExportCache(), clearSealedLists()]);
+  },
+};
 
 function RootLayout() {
   return (

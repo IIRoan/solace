@@ -265,7 +265,7 @@ import {
   type MessageReaderProps,
 } from "../../components/mail/message-reader";
 import { calendarApiService } from "@/lib/calendar-api-service";
-import { takeNewEventGuest } from "@/lib/new-event-guest";
+import { takeNewEventSeed } from "@/lib/new-event-seed";
 import { composeBridgeRef } from "../../components/mail/mail-compose-bridge";
 
 const mockToast = jest.mocked(toast);
@@ -1919,7 +1919,7 @@ describe("MessageReader — details beside", () => {
   afterEach(() => {
     mockDetailsBeside = false;
     composeBridgeRef.current = null;
-    takeNewEventGuest();
+    takeNewEventSeed();
   });
 
   const details = () => {
@@ -2017,7 +2017,7 @@ describe("MessageReader — details beside", () => {
     expect(onSearchAddress).toHaveBeenCalledWith("alice@example.com");
     press("Event with Alice Smith");
     expect(details().querySelector('[aria-label="Event with Alice Smith"]')?.getAttribute("href")).toBe("/calendar");
-    expect(takeNewEventGuest()).toEqual({ email: "alice@example.com", name: "Alice Smith" });
+    expect(takeNewEventSeed()).toEqual({ guest: { email: "alice@example.com", name: "Alice Smith" } });
   });
 
   it("is about the person a mail of the user's own went to", () => {

@@ -5,6 +5,7 @@ export const LISTS_COUNTRY_PAGE = "lists-country";
 export const LISTS_NEW_SECTION_PAGE = "lists-section-new";
 const LIST_IDEA_PREFIX = "list-idea:";
 const LIST_STAGE_PREFIX = "list-stage:";
+const LIST_MORE_PREFIX = "list-more:";
 const LIST_SECTION_PREFIX = "lists-section:";
 
 export function listIdeaPage(id: string): string {
@@ -25,6 +26,15 @@ export function listStagePage(id: string): string {
 /** The idea whose Move to page a page-stack key opens, or null for other pages. */
 export function listStagePageId(page: string): string | null {
   return page.startsWith(LIST_STAGE_PREFIX) && page.length > LIST_STAGE_PREFIX.length ? page.slice(LIST_STAGE_PREFIX.length) : null;
+}
+
+export function listMorePage(id: string): string {
+  return `${LIST_MORE_PREFIX}${id}`;
+}
+
+/** The idea whose More page (rename, move, delete) a page-stack key opens, or null for other pages. */
+export function listMorePageId(page: string): string | null {
+  return page.startsWith(LIST_MORE_PREFIX) && page.length > LIST_MORE_PREFIX.length ? page.slice(LIST_MORE_PREFIX.length) : null;
 }
 
 export function listSectionPage(id: string): string {

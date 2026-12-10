@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ComponentRef,
   type ComponentType,
   type EffectCallback,
   type ReactNode,
@@ -47,6 +48,7 @@ import GorhomBottomSheet, {
   useBottomSheetInternal,
   type BottomSheetBackdropProps,
   type BottomSheetBackgroundProps,
+  type BottomSheetScrollViewMethods,
 } from "@gorhom/bottom-sheet";
 import { Feather } from "@expo/vector-icons";
 import { useTheme } from "../providers/ThemeProvider";
@@ -225,14 +227,32 @@ export function BottomSheetBody({
   return <View style={[styles.body, style]}>{children}</View>;
 }
 
+/** What a page may ask of its scroll view, like scrolling to the section a button jumps to. */
+export type SheetScrollHandle = {
+  scrollTo: (options: { y: number; animated?: boolean }) => void;
+};
+
 /** Sheet-aware scroll view: coordinates with the sheet drag inside a sheet, plain scroll view elsewhere. */
 export function BottomSheetScrollView({
   children,
   style,
   contentContainerStyle,
+  scrollRef,
   ...props
-}: ComponentProps<typeof ScrollView>) {
+}: ComponentProps<typeof ScrollView> & { scrollRef?: Ref<SheetScrollHandle> }) {
   const sheet = useBottomSheetInternal(true);
+  const sheetScroll = useRef<BottomSheetScrollViewMethods>(null);
+  const plainScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  useImperativeHandle(
+    scrollRef,
+    () => ({
+      scrollTo: (options) => {
+        if (sheetScroll.current) sheetScroll.current.scrollTo(options);
+        else plainScroll.current?.scrollTo(options);
+      },
+    }),
+    [],
+  );
   const shared = {
     keyboardShouldPersistTaps: "handled" as const,
     keyboardDismissMode: "on-drag" as const,
@@ -246,6 +266,7 @@ export function BottomSheetScrollView({
     return (
       <GorhomBottomSheetScrollView
         {...shared}
+        ref={sheetScroll}
         focusHook={useSheetScrollFocusEffect}
       >
         {children}
@@ -253,7 +274,11 @@ export function BottomSheetScrollView({
     );
   }
 
-  return <ScrollView {...shared}>{children}</ScrollView>;
+  return (
+    <ScrollView {...shared} ref={plainScroll}>
+      {children}
+    </ScrollView>
+  );
 }
 
 BottomSheetScrollView.displayName = "BottomSheetScrollView";

@@ -60,6 +60,11 @@ describe("eventSheetInitialValues", () => {
   it("leaves a plain create unseeded", () => {
     expect(eventSheetInitialValues({ type: "create" }, undefined, TIMEZONE)).toBeUndefined();
   });
+
+  it("starts a scheduled list idea from its title and place alone", () => {
+    const values = { title: "Pottery class", location: "Studio Klei, Utrecht" };
+    expect(eventSheetInitialValues({ type: "create", values }, undefined, TIMEZONE)).toEqual(values);
+  });
 });
 
 describe("eventDuplicateInitialValues", () => {

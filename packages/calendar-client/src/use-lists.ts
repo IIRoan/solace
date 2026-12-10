@@ -31,6 +31,9 @@ import {
   type ListWhereToWatchRequest,
 } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
+import type { SealedListStore } from "./sealed-list-store";
+
+export type { SealedListStore } from "./sealed-list-store";
 
 export type ListsApi = Pick<
   CalendarApiService,
@@ -52,11 +55,12 @@ export type ListsApi = Pick<
   | "updateUserSettings"
 >;
 
-/** What differs per app: its API instance, its toasts (with Undo when `undo` is given) and re-reading its settings. */
+/** What differs per app: its API instance, its toasts (with Undo when `undo` is given), re-reading its settings and where it keeps sealed ideas between launches. */
 export type ListsPlatform = {
   api: ListsApi;
   notify: (message: string, kind: "success" | "error", undo?: () => void) => void;
   refreshSettings: () => void;
+  sealedStore?: SealedListStore;
 };
 
 const SEARCH_DELAY_MS = 300;
@@ -179,11 +183,11 @@ function editShare(board: ListBoard | undefined, id: string) {
   return share;
 }
 
-function boardQuery(platform: ListsPlatform, enabled: boolean) {
+function boardQuery(platform: ListsPlatform, queryClient: QueryClient, enabled: boolean) {
   return {
     queryKey: LIST_IDEAS_QUERY_KEY,
     queryFn: async () => {
-      const board = await platform.api.listListIdeas();
+      const board = await platform.api.listListIdeas(cachedBoard(queryClient), platform.sealedStore);
       // Leaving an ended shared list moved its sections into the account's settings.
       if (board.leftShare) platform.refreshSettings();
       return board;
@@ -196,8 +200,8 @@ function boardQuery(platform: ListsPlatform, enabled: boolean) {
 /** The board's ideas with optimistic writes; a failed write rolls back and reloads the list. */
 export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   const queryClient = useQueryClient();
-  const ideas = useQuery({ ...boardQuery(platform, enabled), select: (board: ListBoard) => board.ideas });
-  const share = useQuery({ ...boardQuery(platform, enabled), select: (board: ListBoard) => board.share });
+  const ideas = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.ideas });
+  const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share });
   const failed = (error: unknown, fallback: string, context: IdeasSnapshot | undefined) => {
     if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
     platform.notify(getErrorMessage(error, fallback), "error");
@@ -257,7 +261,7 @@ const PICTURE_REFRESH_PACE_MS = 2_500;
 export function useListPicturesRefresh(platform: ListsPlatform, enabled: boolean) {
   const queryClient = useQueryClient();
   const api = platform.api;
-  const loaded = useQuery({ ...boardQuery(platform, enabled), select: () => true }).data === true;
+  const loaded = useQuery({ ...boardQuery(platform, queryClient, enabled), select: () => true }).data === true;
   const { mutateAsync: swapPicture } = useMutation({
     scope: LIST_WRITES,
     // Read when its turn comes, so edits queued before it are kept.
@@ -317,7 +321,7 @@ export type ListSectionsChange = (sections: ListSection[]) => ListSection[];
 /** The board's sections: the shared list's while this device holds its key, else the account's own. */
 export function useListSections(platform: ListsPlatform, enabled: boolean, own: OwnListSections) {
   const queryClient = useQueryClient();
-  const share = useQuery({ ...boardQuery(platform, enabled), select: (board: ListBoard) => board.share });
+  const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share });
   const shared = share.data?.key ? share.data : null;
   const sections = resolveListSections(shared ? shared.sections : own.saved);
 
@@ -377,7 +381,7 @@ export function useListSharing(platform: ListsPlatform, origin: () => string) {
       if (listSharePartner(share)) throw new Error("Stop sharing with your partner before joining another list.");
       if (share) {
         await platform.api.endListShare();
-        await queryClient.fetchQuery({ queryKey: LIST_IDEAS_QUERY_KEY, queryFn: () => platform.api.listListIdeas(), staleTime: 0 });
+        await queryClient.fetchQuery({ ...boardQuery(platform, queryClient, true), staleTime: 0 });
       }
       await platform.api.joinListShare(found);
     },

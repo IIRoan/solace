@@ -331,6 +331,7 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<events::InvitationByExternalIdQuery>(),
         check::<lists::JoinListShareRequest>(),
         check::<account::InviteTokenQuery>(),
+        check::<lists::ListItemSyncRequest>(),
         check::<lists::ListLinkPreviewRequest>(),
         check::<lists::ListWhereToWatchRequest>(),
         check::<lists::ListSearchRequest>(),

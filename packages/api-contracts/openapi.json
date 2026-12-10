@@ -1894,23 +1894,6 @@
       }
     },
     "/api/lists/items": {
-      "get": {
-        "tags": [
-          "Lists"
-        ],
-        "operationId": "listListItems",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListItemList"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "tags": [
           "Lists"
@@ -2182,6 +2165,36 @@
         },
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/lists/sync": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The caller's board: every idea by id, sealed only where the device does not already hold it at its current version.",
+        "operationId": "syncListItems",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListItemSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItemList"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -6500,15 +6513,24 @@
       "ListItemList": {
         "type": "object",
         "required": [
+          "ids",
           "items",
           "share"
         ],
         "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListItemId"
+            },
+            "description": "Every idea the caller sees, in board order; ideas missing here are gone."
+          },
           "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ListItem"
-            }
+            },
+            "description": "Only the ideas the request did not already hold at their current `updated_at`."
           },
           "share": {
             "oneOf": [
@@ -6522,6 +6544,39 @@
             ]
           }
         }
+      },
+      "ListItemSyncRequest": {
+        "type": "object",
+        "required": [
+          "known"
+        ],
+        "properties": {
+          "known": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListItemVersion"
+            },
+            "description": "Ideas the device already opened; they come back sealed only once they have changed."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListItemVersion": {
+        "type": "object",
+        "description": "An idea a device already holds opened, at the `updated_at` it was read with.",
+        "required": [
+          "id",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ListKind": {
         "type": "string",

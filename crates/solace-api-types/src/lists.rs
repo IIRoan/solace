@@ -29,10 +29,28 @@ pub struct ListItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListItemList {
+    /// Every idea the caller sees, in board order; ideas missing here are gone.
+    pub ids: Vec<ListItemId>,
+    /// Only the ideas the request did not already hold at their current `updated_at`.
     pub items: Vec<ListItem>,
     /// The shared list this account belongs to; null when it shares none.
     #[schema(required = true)]
     pub share: Option<ListShare>,
+}
+
+/// An idea a device already holds opened, at the `updated_at` it was read with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListItemVersion {
+    pub id: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListItemSyncRequest {
+    /// Ideas the device already opened; they come back sealed only once they have changed.
+    pub known: Vec<ListItemVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

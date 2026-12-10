@@ -43,7 +43,7 @@ import { useFeedSyncWhileOpen } from "@/hooks/use-subscriptions";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
 import { createDraftCalendarEvent } from "@/lib/calendar-event-drafts";
-import { takeNewEventGuest, type NewEventGuest } from "@/lib/new-event-guest";
+import { takeNewEventSeed, type NewEventSeed } from "@/lib/new-event-seed";
 import { readCalendarLinkSearchParams } from "./calendar-link-params";
 import {
   createContext,
@@ -154,38 +154,40 @@ function CalendarSearchParamHandlers() {
   return null;
 }
 
-/** Opens the new event Mail asked for, with the person it was asked about as a guest. */
-function NewEventGuestHandler() {
+/** Opens the new event Mail or Lists asked for: Mail's person as a guest, or a list idea's title and place. */
+function NewEventSeedHandler() {
   const { openEventEditor } = useCommandPaletteContext();
   const { settings, loading: settingsLoading } = useSettings();
   const { calendars } = useSharedCalendarData();
   const ready = !settingsLoading && calendars.length > 0;
-  const openFor = useEffectEvent((guest: NewEventGuest) => {
-    const participant = {
-      id: "",
-      eventId: "",
-      email: guest.email,
-      displayName: guest.name ?? null,
-      role: "attendee" as const,
-      status: "pending" as const,
-    };
+  const openFor = useEffectEvent(({ guest, title, location }: NewEventSeed) => {
+    const draft = createDraftCalendarEvent({
+      defaultCalendarId: settings?.defaultCalendarId,
+      fallbackCalendarId: calendars[0]?.id,
+      durationMinutes: settings?.defaultEventDuration,
+    });
+    const participants = guest
+      ? [
+          {
+            id: "",
+            eventId: "",
+            email: guest.email,
+            displayName: guest.name ?? null,
+            role: "attendee" as const,
+            status: "pending" as const,
+          },
+        ]
+      : undefined;
     openEventEditor(
-      {
-        ...createDraftCalendarEvent({
-          defaultCalendarId: settings?.defaultCalendarId,
-          fallbackCalendarId: calendars[0]?.id,
-          durationMinutes: settings?.defaultEventDuration,
-        }),
-        participants: [participant],
-      },
+      { ...draft, title: title ?? draft.title, ...(location ? { location } : {}), ...(participants ? { participants } : {}) },
       { eventViewMode: "edit" },
     );
   });
 
   useEffect(() => {
     if (!ready) return;
-    const guest = takeNewEventGuest();
-    if (guest) openFor(guest);
+    const seed = takeNewEventSeed();
+    if (seed) openFor(seed);
   }, [ready]);
 
   return null;
@@ -347,7 +349,7 @@ export function CalendarShell({ children }: { children: ReactNode }) {
                   <Suspense fallback={null}>
                     <CalendarUrlSyncWrapper />
                     <CalendarSearchParamHandlers />
-                    <NewEventGuestHandler />
+                    <NewEventSeedHandler />
                   </Suspense>
 
                   {children}

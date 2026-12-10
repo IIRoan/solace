@@ -8,6 +8,8 @@ import {
   pagerIndexAt,
   listIdeaPage,
   listIdeaPageId,
+  listMorePage,
+  listMorePageId,
   listSectionPage,
   listSectionPageId,
   listStagePage,
@@ -27,6 +29,13 @@ describe("lists sheet pages", () => {
     expect(listStagePageId(listIdeaPage("abc123"))).toBeNull();
     expect(listIdeaPageId(listStagePage("abc123"))).toBeNull();
     expect(listStagePageId("list-stage:")).toBeNull();
+  });
+
+  it("opens an idea's More page apart from the idea and its Move to", () => {
+    expect(listMorePageId(listMorePage("abc123"))).toBe("abc123");
+    expect(listMorePageId(listStagePage("abc123"))).toBeNull();
+    expect(listIdeaPageId(listMorePage("abc123"))).toBeNull();
+    expect(listMorePageId("list-more:")).toBeNull();
   });
 
   it("opens a section's page in Lists settings only for a real section id", () => {

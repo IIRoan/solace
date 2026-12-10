@@ -43,6 +43,8 @@ export type EventSheetMode =
       end?: string;
       /** A copy of another event; it wins over every other seed. */
       duplicate?: EventSheetDuplicate;
+      /** Fields the new event starts with, like a list idea's title and place; time and reminders keep their defaults. */
+      values?: Partial<CreateEventRequest>;
     }
   | { type: "view"; eventId: string }
   | {

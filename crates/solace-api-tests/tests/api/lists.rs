@@ -45,8 +45,12 @@ async fn create(user: &mut TestUser) -> ListItem {
 }
 
 async fn board(user: &mut TestUser) -> ListItemList {
+    sync(user, json!([])).await
+}
+
+async fn sync(user: &mut TestUser, known: Value) -> ListItemList {
     ok(user
-        .get("/api/lists/items")
+        .post("/api/lists/sync", json!({"known": known}))
         .await
         .expect_status(200)
         .and_then(|r| r.dto()))
@@ -130,7 +134,9 @@ async fn anonymous_callers_are_refused() {
     let app = TestApp::spawn().await;
     let mut anon = app.anonymous();
     expect_unauthorized(&ok(anon.get("/api/lists/access").await));
-    expect_unauthorized(&ok(anon.get("/api/lists/items").await));
+    expect_unauthorized(&ok(anon
+        .post("/api/lists/sync", json!({"known": []}))
+        .await));
     expect_unauthorized(&ok(anon.post("/api/lists/items", sealed(&hex(16))).await));
     expect_unauthorized(&ok(anon
         .post(
@@ -172,7 +178,7 @@ async fn accounts_without_the_grant_see_it_disabled_and_are_refused() {
         .and_then(|r| r.dto()));
     assert_eq!(access, ListsAccess { enabled: false });
     let refused = [
-        user.get("/api/lists/items").await,
+        user.post("/api/lists/sync", json!({"known": []})).await,
         user.post("/api/lists/items", sealed(&hex(16))).await,
         user.put(
             &format!("/api/lists/items/{}", hex(16)),
@@ -321,6 +327,87 @@ async fn owners_list_update_and_delete_only_their_own_ideas() {
         .delete(&format!("/api/lists/items/{}", second.id))
         .await
         .expect_error(404, "Not Found", NOT_FOUND));
+}
+
+fn held(item: &ListItem) -> Value {
+    json!({"id": item.id.0, "updatedAt": item.updated_at.0})
+}
+
+#[tokio::test]
+async fn sync_sends_only_ideas_the_device_lacks_at_their_current_version() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.user().await;
+    grant(&app.db, &user).await;
+    grant(&app.db, &other).await;
+    let first = create(&mut user).await;
+    let second = create(&mut user).await;
+    let third = create(&mut user).await;
+    let foreign = create(&mut other).await;
+
+    let unchanged = sync(
+        &mut user,
+        json!([held(&first), held(&second), held(&third), held(&foreign)]),
+    )
+    .await;
+    assert_eq!(
+        unchanged.ids,
+        [first.id.clone(), second.id.clone(), third.id.clone()]
+    );
+    assert!(unchanged.items.is_empty());
+
+    let body = json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2});
+    let mut edited = second.clone();
+    for _ in 0..2 {
+        let next: ListItem = ok(user
+            .put(&format!("/api/lists/items/{}", second.id), body.clone())
+            .await
+            .expect_status(200)
+            .and_then(|r| r.dto()));
+        assert!(next.updated_at.0 > edited.updated_at.0, "{next:?}");
+        edited = next;
+    }
+    ok(user
+        .delete(&format!("/api/lists/items/{}", third.id))
+        .await
+        .expect_status(200));
+    let changed = sync(
+        &mut user,
+        json!([held(&first), held(&second), held(&third)]),
+    )
+    .await;
+    assert_eq!(changed.ids, [first.id.clone(), second.id.clone()]);
+    assert_eq!(changed.items, [edited.clone()]);
+    assert_eq!(
+        sync(&mut user, json!([held(&second)])).await.items,
+        [first.clone(), edited]
+    );
+
+    expect_unknown_field(
+        &user
+            .post(
+                "/api/lists/sync",
+                json!({"known": [{"id": first.id.0, "updatedAt": first.updated_at.0, "userId": other.id}]}),
+            )
+            .await,
+        "userId",
+    );
+    expect_invalid(
+        &user
+            .post(
+                "/api/lists/sync",
+                json!({"known": [{"id": first.id.0, "updatedAt": "yesterday"}]}),
+            )
+            .await,
+        "Invalid datetime",
+        "known.0.updatedAt",
+    );
+    let flood: Vec<Value> = (0..10_001).map(|_| held(&first)).collect();
+    expect_invalid(
+        &user.post("/api/lists/sync", json!({"known": flood})).await,
+        "Array must contain at most 10000 element(s)",
+        "known",
+    );
 }
 
 #[tokio::test]
@@ -743,6 +830,7 @@ async fn an_ended_list_takes_no_writes_and_goes_when_its_last_member_leaves() {
     assert_eq!(
         board(&mut owner).await,
         ListItemList {
+            ids: vec![copy.id.clone()],
             items: vec![copy],
             share: None,
         }
