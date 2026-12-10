@@ -1,0 +1,24 @@
+appId: ${APP_ID}
+---
+# A row tapped while the drawer still slides up moves before the tap lands and opens another mailbox.
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            notVisible: "${MAILBOX}(, [0-9]+ unread)?[.] Switch mailbox"
+          commands:
+            - tapOn:
+                text: ".*Switch mailbox"
+                retryTapIfNoChange: false
+            - extendedWaitUntil:
+                visible: ${MAILBOX}
+                timeout: 30000
+            - waitForAnimationToEnd
+            - tapOn:
+                text: ${MAILBOX}
+                retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: "${MAILBOX}(, [0-9]+ unread)?[.] Switch mailbox"
+          timeout: 15000
+      - waitForAnimationToEnd

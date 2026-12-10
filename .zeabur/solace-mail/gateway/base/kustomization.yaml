@@ -7,4 +7,4 @@ generatorOptions:
     kustomize.toolkit.fluxcd.io/substitute: disabled
 configMapGenerator:
   - name: mail-live-config
-    files: [admin-gate.lua, config.json, haproxy.cfg]
+    files: [admin-gate.lua, config.json, haproxy.cfg, database-ca.mts]

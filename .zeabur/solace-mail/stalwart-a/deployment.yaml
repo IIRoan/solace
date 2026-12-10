@@ -101,9 +101,31 @@ spec:
               name: runtime
             - mountPath: /tmp
               name: tmp
+        - name: database-ca
+          image: cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05
+          command: [node, /opt/mail/database-ca.mts]
+          resources:
+            requests: {cpu: 5m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8087}
+            periodSeconds: 5
+            timeoutSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /opt/mail, readOnly: true}
+            - {name: gateway-tmp, mountPath: /tmp}
+            - {name: mail-database-ca, mountPath: /etc/mail-database-ca, readOnly: true}
+      initContainers:
         - command:
             - haproxy
+            - -W
             - -db
+            - -S
+            - /tmp/solace-haproxy-master.sock,mode,600,level,admin
             - -f
             - /opt/mail/haproxy.cfg
           env:
@@ -115,12 +137,21 @@ spec:
               value: '8080'
             - name: STALWART_GATE_LUA_PATH
               value: /opt/mail/admin-gate.lua
+            - name: STALWART_STARTUP_PORT
+              value: '8086'
+            - name: STALWART_DATABASE_CA_PATH
+              value: /etc/mail-database-ca/ca.crt
           envFrom:
             - secretRef:
                 name: mail-live-auth
           image: cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
           imagePullPolicy: IfNotPresent
           name: gateway
+          restartPolicy: Always
+          startupProbe:
+            httpGet: {path: /started, port: 8086}
+            periodSeconds: 1
+            failureThreshold: 60
           resources:
             limits:
               cpu: 400m
@@ -139,6 +170,9 @@ spec:
           volumeMounts:
             - mountPath: /etc/relay-secondary
               name: standby-relay
+              readOnly: true
+            - mountPath: /etc/mail-database-ca
+              name: mail-database-ca
               readOnly: true
             - mountPath: /opt/mail
               name: config
@@ -177,6 +211,13 @@ spec:
           secret:
             defaultMode: 288
             secretName: mail-standby-relay-tls
+        - name: mail-database-ca
+          secret:
+            defaultMode: 420
+            secretName: mail-database-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
         - configMap:
             defaultMode: 420
             name: mail-live-config-a

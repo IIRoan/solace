@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Platform,
   ScrollView,
+  type ScrollViewInstance,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withDecay,
@@ -21,52 +23,57 @@ const ZOOM_SPRING = { damping: 22, stiffness: 240, mass: 0.75 };
 const ZOOM_ACTIVE_EPS = 0.02;
 
 type MailZoomScrollViewProps = {
+  resetKey: string;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
 };
 
 /** Pinch-zoom body scroller: native UIScrollView zoom on iOS, Reanimated pinch/pan on Android. */
-export function MailZoomScrollView({
+export function MailZoomScrollView(props: MailZoomScrollViewProps) {
+  if (Platform.OS === "ios") return <IOSZoomScrollView {...props} />;
+  return <AndroidZoomScrollView {...props} />;
+}
+
+function IOSZoomScrollView({
+  resetKey,
   children,
   style,
   contentContainerStyle,
 }: MailZoomScrollViewProps) {
-  if (Platform.OS === "ios") {
-    return (
-      <ScrollView
-        style={style}
-        contentContainerStyle={contentContainerStyle}
-        maximumZoomScale={IOS_MAX_ZOOM}
-        minimumZoomScale={1}
-        bouncesZoom
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator
-        decelerationRate="normal"
-        scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-      >
-        {children}
-      </ScrollView>
-    );
-  }
-
+  const scroll = useRef<ScrollViewInstance>(null);
+  useLayoutEffect(() => {
+    scroll.current?.setNativeProps({ zoomScale: 1 });
+    scroll.current?.scrollTo({ x: 0, y: 0, animated: false });
+  }, [resetKey]);
   return (
-    <AndroidZoomScrollView
+    <ScrollView
+      ref={scroll}
       style={style}
       contentContainerStyle={contentContainerStyle}
+      maximumZoomScale={IOS_MAX_ZOOM}
+      minimumZoomScale={1}
+      bouncesZoom
+      showsHorizontalScrollIndicator={false}
+      showsVerticalScrollIndicator
+      decelerationRate="normal"
+      scrollEventThrottle={16}
+      keyboardShouldPersistTaps="handled"
     >
       {children}
-    </AndroidZoomScrollView>
+    </ScrollView>
   );
 }
 
 function AndroidZoomScrollView({
+  resetKey,
   children,
   style,
   contentContainerStyle,
 }: MailZoomScrollViewProps) {
-  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const [zoomed, setZoomedState] = useState({ resetKey, active: false });
+  const scrollEnabled = zoomed.resetKey !== resetKey || !zoomed.active;
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -78,8 +85,33 @@ function AndroidZoomScrollView({
   const originTX = useSharedValue(0);
   const originTY = useSharedValue(0);
 
+  useLayoutEffect(() => {
+    cancelAnimation(scale);
+    cancelAnimation(translateX);
+    cancelAnimation(translateY);
+    scale.set(1);
+    savedScale.set(1);
+    translateX.set(0);
+    translateY.set(0);
+    savedTX.set(0);
+    savedTY.set(0);
+    originTX.set(0);
+    originTY.set(0);
+    scroll.current?.scrollTo({ x: 0, y: 0, animated: false });
+  }, [
+    resetKey,
+    scale,
+    savedScale,
+    translateX,
+    translateY,
+    savedTX,
+    savedTY,
+    originTX,
+    originTY,
+  ]);
+
   const setZoomed = (active: boolean) => {
-    setScrollEnabled(!active);
+    setZoomedState({ resetKey, active });
   };
 
   const clampTranslation = (
@@ -98,8 +130,8 @@ function AndroidZoomScrollView({
 
   const pinch = Gesture.Pinch()
     .onStart(() => {
-      originTX.value = translateX.value;
-      originTY.value = translateY.value;
+      originTX.set(translateX.value);
+      originTY.set(translateY.value);
     })
     .onUpdate((e) => {
       const next = Math.min(
@@ -110,36 +142,36 @@ function AndroidZoomScrollView({
       const nextX = e.focalX - (e.focalX - originTX.value) * focusScale;
       const nextY = e.focalY - (e.focalY - originTY.value) * focusScale;
       const clamped = clampTranslation(nextX, nextY, next);
-      scale.value = next;
-      translateX.value = clamped.x;
-      translateY.value = clamped.y;
+      scale.set(next);
+      translateX.set(clamped.x);
+      translateY.set(clamped.y);
     })
     .onEnd(() => {
       if (scale.value < 1) {
-        scale.value = withSpring(1, ZOOM_SPRING);
-        translateX.value = withSpring(0, ZOOM_SPRING);
-        translateY.value = withSpring(0, ZOOM_SPRING);
-        savedScale.value = 1;
-        savedTX.value = 0;
-        savedTY.value = 0;
+        scale.set(withSpring(1, ZOOM_SPRING));
+        translateX.set(withSpring(0, ZOOM_SPRING));
+        translateY.set(withSpring(0, ZOOM_SPRING));
+        savedScale.set(1);
+        savedTX.set(0);
+        savedTY.set(0);
         scheduleOnRN(setZoomed, false);
         return;
       }
 
       const capped = Math.min(ANDROID_MAX_ZOOM, scale.value);
       if (capped !== scale.value) {
-        scale.value = withSpring(capped, ZOOM_SPRING);
+        scale.set(withSpring(capped, ZOOM_SPRING));
       }
       const clamped = clampTranslation(
         translateX.value,
         translateY.value,
         capped,
       );
-      translateX.value = withSpring(clamped.x, ZOOM_SPRING);
-      translateY.value = withSpring(clamped.y, ZOOM_SPRING);
-      savedScale.value = capped;
-      savedTX.value = clamped.x;
-      savedTY.value = clamped.y;
+      translateX.set(withSpring(clamped.x, ZOOM_SPRING));
+      translateY.set(withSpring(clamped.y, ZOOM_SPRING));
+      savedScale.set(capped);
+      savedTX.set(clamped.x);
+      savedTY.set(clamped.y);
       scheduleOnRN(setZoomed, capped > 1 + ZOOM_ACTIVE_EPS);
     });
 
@@ -156,8 +188,8 @@ function AndroidZoomScrollView({
       const nextX = savedTX.value + e.translationX;
       const nextY = savedTY.value + e.translationY;
       const clamped = clampTranslation(nextX, nextY, scale.value);
-      translateX.value = clamped.x;
-      translateY.value = clamped.y;
+      translateX.set(clamped.x);
+      translateY.set(clamped.y);
     })
     .onEnd((e) => {
       const maxX = Math.max(
@@ -168,26 +200,30 @@ function AndroidZoomScrollView({
         0,
         (layoutH.value * scale.value - layoutH.value) / 2,
       );
-      translateX.value = withDecay({
-        velocity: e.velocityX,
-        clamp: [-maxX, maxX],
-        deceleration: 0.997,
-      });
-      translateY.value = withDecay(
-        {
-          velocity: e.velocityY,
-          clamp: [-maxY, maxY],
+      translateX.set(
+        withDecay({
+          velocity: e.velocityX,
+          clamp: [-maxX, maxX],
           deceleration: 0.997,
-        },
-        (finished) => {
-          if (finished) {
-            savedTX.value = translateX.value;
-            savedTY.value = translateY.value;
-          }
-        },
+        }),
       );
-      savedTX.value = translateX.value;
-      savedTY.value = translateY.value;
+      translateY.set(
+        withDecay(
+          {
+            velocity: e.velocityY,
+            clamp: [-maxY, maxY],
+            deceleration: 0.997,
+          },
+          (finished) => {
+            if (finished) {
+              savedTX.value = translateX.value;
+              savedTY.value = translateY.value;
+            }
+          },
+        ),
+      );
+      savedTX.set(translateX.value);
+      savedTY.set(translateY.value);
     });
 
   const doubleTap = Gesture.Tap()
@@ -195,12 +231,12 @@ function AndroidZoomScrollView({
     .maxDuration(250)
     .onEnd((e) => {
       if (scale.value > 1 + ZOOM_ACTIVE_EPS) {
-        scale.value = withSpring(1, ZOOM_SPRING);
-        translateX.value = withSpring(0, ZOOM_SPRING);
-        translateY.value = withSpring(0, ZOOM_SPRING);
-        savedScale.value = 1;
-        savedTX.value = 0;
-        savedTY.value = 0;
+        scale.set(withSpring(1, ZOOM_SPRING));
+        translateX.set(withSpring(0, ZOOM_SPRING));
+        translateY.set(withSpring(0, ZOOM_SPRING));
+        savedScale.set(1);
+        savedTX.set(0);
+        savedTY.set(0);
         scheduleOnRN(setZoomed, false);
         return;
       }
@@ -210,12 +246,12 @@ function AndroidZoomScrollView({
       const nextX = e.x - (e.x - translateX.value) * focusScale;
       const nextY = e.y - (e.y - translateY.value) * focusScale;
       const clamped = clampTranslation(nextX, nextY, target);
-      scale.value = withSpring(target, ZOOM_SPRING);
-      translateX.value = withSpring(clamped.x, ZOOM_SPRING);
-      translateY.value = withSpring(clamped.y, ZOOM_SPRING);
-      savedScale.value = target;
-      savedTX.value = clamped.x;
-      savedTY.value = clamped.y;
+      scale.set(withSpring(target, ZOOM_SPRING));
+      translateX.set(withSpring(clamped.x, ZOOM_SPRING));
+      translateY.set(withSpring(clamped.y, ZOOM_SPRING));
+      savedScale.set(target);
+      savedTX.set(clamped.x);
+      savedTY.set(clamped.y);
       scheduleOnRN(setZoomed, true);
     });
 
@@ -234,6 +270,7 @@ function AndroidZoomScrollView({
 
   return (
     <ScrollView
+      ref={scroll}
       style={style}
       contentContainerStyle={contentContainerStyle}
       scrollEnabled={scrollEnabled}
@@ -249,8 +286,8 @@ function AndroidZoomScrollView({
           collapsable={false}
           style={animatedStyle}
           onLayout={(e) => {
-            layoutW.value = e.nativeEvent.layout.width;
-            layoutH.value = e.nativeEvent.layout.height;
+            layoutW.set(e.nativeEvent.layout.width);
+            layoutH.set(e.nativeEvent.layout.height);
           }}
         >
           {children}

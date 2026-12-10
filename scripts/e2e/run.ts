@@ -263,6 +263,36 @@ export function collectReaderTimings(traces: string) {
   return measurements;
 }
 
+function collectReaderDocumentTimings(traces: string) {
+  const observed = new Set<string>();
+  const measurements: { document: number; status: "completed" | "failed"; tapToReadyMs: number | null; readyAssertionMs: number; readyWaitBudgetMs: number }[] = [];
+  for (const [, entries] of traceEntries(traces)) {
+    let tap: number | null = null;
+    for (const entry of entries) {
+      const timestamp = timestampOf(entry);
+      const duration = bounded(at(entry, "metadata", "duration"));
+      const status = at(entry, "metadata", "status");
+      if (timestamp === null || duration === null) continue;
+      const command = at(entry, "metadata", "evaluatedCommand") ?? at(entry, "command");
+      if (status === "COMPLETED" && at(command, "tapOnElement") !== undefined) tap = timestamp;
+      const assertion = at(command, "assertConditionCommand");
+      if (at(assertion, "label") !== "Wait for the current HTML document" || at(assertion, "condition", "visible", "idRegex") !== "mail-html-body-ready" || at(assertion, "timeout") !== "10000") continue;
+      if (status !== "COMPLETED" && status !== "FAILED") continue;
+      const key = `${timestamp} ${duration} ${status}`;
+      if (observed.has(key)) continue;
+      observed.add(key);
+      measurements.push({
+        document: measurements.length + 1,
+        status: status === "COMPLETED" ? "completed" : "failed",
+        tapToReadyMs: status === "COMPLETED" && tap !== null ? bounded(timestamp + duration - tap) : null,
+        readyAssertionMs: duration,
+        readyWaitBudgetMs: 10000,
+      });
+    }
+  }
+  return measurements;
+}
+
 function timestampOf(entry: unknown): number | null {
   const timestamp = at(entry, "metadata", "timestamp");
   return typeof timestamp === "number" && Number.isInteger(timestamp) && timestamp > 0 ? timestamp : null;
@@ -861,7 +891,9 @@ export async function runJourney(
   }
   if (app === "mail" && CONVERSATION_JOURNEYS.includes(journey)) {
     const openings = collectReaderTimings(traces);
-    writeJson(artifact(`reader-timings/${journey}.json`), { openings });
+    const documents = collectReaderDocumentTimings(traces);
+    writeJson(artifact(`reader-timings/${journey}.json`), { openings, documents });
+    if (documents.length === 0 && openings.length > 0) reason ??= "missing-reader-document-timings";
     if (openings.length === 0) reason ??= "missing-reader-timings";
   }
   const passed = reason === null;

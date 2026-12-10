@@ -11,7 +11,7 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
-      # A delayed system password prompt can cover the already authenticated workspace.
+      # A delayed system prompt can cover the already authenticated workspace.
       - retry:
           maxRetries: 3
           commands:
@@ -22,11 +22,22 @@ appId: ${APP_ID}
                   - tapOn:
                       text: Not Now
                       retryTapIfNoChange: false
+            # Maestro's launch grant does not always reach the app before it asks once unlocked.
+            - runFlow:
+                when:
+                  visible: ".*Would Like to Send You Notifications"
+                commands:
+                  - tapOn:
+                      text: Allow
+                      retryTapIfNoChange: false
+            # Maestro subtracts the time since the last tap, so this is Android's three minutes from sign-in.
             - extendedWaitUntil:
-                visible: ${HOME_LABEL}
-                timeout: 45000
+                visible: "(${HOME_LABEL}|Save Password\\?|.*Would Like to Send You Notifications)"
+                timeout: 180000
             - waitForAnimationToEnd
+            - assertVisible: ${HOME_LABEL}
             - assertNotVisible: "Save Password\\?"
+            - assertNotVisible: ".*Would Like to Send You Notifications"
 - extendedWaitUntil:
     notVisible:
       id: workspace-loading-screen

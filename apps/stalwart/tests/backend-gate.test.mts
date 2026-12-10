@@ -58,6 +58,7 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
       STALWART_PUBLIC_PORT: String(publicPort),
       STALWART_HTTP_PORT: String(await listen(upstream.server)),
       STALWART_GATE_KEY_SHA256: createHash("sha256").update(KEY).digest("hex"),
+      STALWART_DATABASE_CA_PATH: "/etc/relay-secondary/ca.crt",
     };
     const config = GATE_FIXTURE ? join(GATE_FIXTURE, "haproxy.cfg") : join(ROOT, "backend-gate.cfg");
     gate = await startGate(config, env, gatePort);

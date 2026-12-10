@@ -137,7 +137,7 @@ jobs:
               -v "$GITHUB_WORKSPACE/apps/stalwart:/work:ro" \
               -v "$gateway:/gateway:ro" -v "$relay:/etc/relay-secondary:ro" -v "$relay/resolv.conf:/etc/resolv.conf:ro" \
               --workdir /work --entrypoint node solace-gateway-check \
-              --test tests/backend-gate.test.mts
+              --test tests/backend-gate.test.mts tests/postgres-tls.test.mts
           done < "$gateway/images"
 
       - name: Check mail service helpers

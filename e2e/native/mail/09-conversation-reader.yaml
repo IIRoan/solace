@@ -2,7 +2,10 @@ appId: ${APP_ID}
 ---
 - runFlow: ../common/open-app.yaml
 - runFlow: ../common/conversation-inbox.yaml
-- tapOn: ".*Maestro conversation.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro conversation.*"
 - runFlow:
     file: ../common/conversation-body.yaml
     env:
@@ -14,7 +17,10 @@ appId: ${APP_ID}
 - takeScreenshot: ${SCREENSHOT_DIR}/conversation-cached-message-switching
 - runFlow: ../common/go-back.yaml
 - waitForAnimationToEnd
-- tapOn: ".*Maestro conversation.*"
+- runFlow:
+    file: ../common/open-mail-row.yaml
+    env:
+      MAIL_SUBJECT_PATTERN: ".*Maestro conversation.*"
 - runFlow:
     file: ../common/conversation-body.yaml
     env:

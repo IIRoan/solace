@@ -1,1 +1,1 @@
-{"@type": "PostgreSql", "host": "mail-pg", "port": 5432, "database": "stalwart_v1", "authUsername": "stalwart", "authSecret": {"@type": "EnvironmentVariable", "variableName": "PGPASSWORD"}, "useTls": false, "allowInvalidCerts": false, "poolMaxConnections": 8}
+{"@type": "PostgreSql", "host": "127.0.0.1", "port": 15432, "database": "stalwart_v1", "authUsername": "stalwart", "authSecret": {"@type": "EnvironmentVariable", "variableName": "PGPASSWORD"}, "useTls": false, "allowInvalidCerts": false, "poolMaxConnections": 8}

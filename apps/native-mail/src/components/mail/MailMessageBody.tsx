@@ -164,7 +164,7 @@ export function MailMessageBody({
           <Text style={styles.mutedText}>Event details couldn&apos;t be decrypted on this device.</Text>
         ) : quoted.html ? (
           <HtmlEmailView
-            key={messageId}
+            messageId={messageId}
             html={quoted.html}
             isDark={body.emailIsDark}
             appIsDark={body.isDark}

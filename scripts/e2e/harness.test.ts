@@ -1054,6 +1054,198 @@ it("reader timings export only numeric observations from the expanded body", () 
   expect(readings).toEqual([{ opening: 1, tapToBodyMs: 600, bodyAssertionMs: 200, bodyWaitBudgetMs: 5000 }]);
 });
 
+function assertConversationBodyFlow(parsed: unknown) {
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing body flow");
+  const commands = parsed[1];
+  expect(commands[0]).toEqual({ extendedWaitUntil: {
+    label: "Wait for the current HTML document",
+    visible: { id: "mail-html-body-ready" },
+    timeout: 10000,
+  } });
+  expect(commands[1]).toEqual({ extendedWaitUntil: {
+    label: "Wait for the expanded message body",
+    visible: { id: "mail-html-body", containsDescendants: [{ text: "${BODY_TEXT}" }] },
+    timeout: "${OPEN_TIMEOUT_MS}",
+  } });
+  expect(commands[2].assertVisible).toContain("SIGNATURE_LABEL");
+  expect(commands[3]).toEqual({ assertNotVisible: "This message has no content." });
+  expect(commands[4].runFlow.when).toEqual({ true: '${typeof CHECK_QUOTE !== "undefined"}' });
+  const quoteCommands = commands[4].runFlow.commands;
+  const assertions = quoteCommands.filter((command: { assertVisible?: { text?: string } }) => command.assertVisible?.text === "${BODY_TEXT}");
+  expect(assertions).toHaveLength(1);
+  expect(assertions[0]).toEqual({ assertVisible: {
+    text: "${BODY_TEXT}",
+    below: { text: commands[2].assertVisible },
+    above: { text: ".*wrote:.*" },
+  } });
+  const reveals = quoteCommands.filter((command: { tapOn?: string }) => command.tapOn === "Show quoted text");
+  if (reveals.length > 0) {
+    expect(reveals).toHaveLength(1);
+    const reveal = quoteCommands.indexOf(reveals[0]);
+    expect(quoteCommands[reveal - 1]).toEqual({ assertNotVisible: ".*wrote:.*" });
+    expect(quoteCommands[reveal + 1]).toEqual({ extendedWaitUntil: { label: "Wait for the quoted message", visible: { text: ".*wrote:.*" }, timeout: "${OPEN_TIMEOUT_MS}" } });
+    expect(quoteCommands.indexOf(assertions[0])).toBeGreaterThan(reveal + 1);
+  }
+  expect(commands[5].runFlow.commands[0]).toEqual({ assertNotVisible: { id: "mail-html-body", containsDescendants: [{ text: "${EXCLUDED_TEXT}" }] } });
+}
+
+it("a fresh selected HTML document must finish loading before content checks", () => {
+  assertConversationBodyFlow(Bun.YAML.parse(readFileSync(join(REPO, "e2e/native/common/conversation-body.yaml"), "utf8")));
+});
+
+it("quote checks accept reveal prerequisites but reject missing, ambiguous or weakened assertions", () => {
+  const parsed = Bun.YAML.parse(readFileSync(join(REPO, "e2e/native/common/conversation-body.yaml"), "utf8"));
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing body flow");
+  const quoteCommands = parsed[1][4].runFlow.commands;
+  quoteCommands.splice(0, quoteCommands.length,
+    { assertNotVisible: ".*wrote:.*" },
+    { tapOn: "Show quoted text" },
+    { extendedWaitUntil: { label: "Wait for the quoted message", visible: { text: ".*wrote:.*" }, timeout: "${OPEN_TIMEOUT_MS}" } },
+    { assertVisible: { text: "${BODY_TEXT}", below: { text: parsed[1][2].assertVisible }, above: { text: ".*wrote:.*" } } },
+  );
+  assertConversationBodyFlow(parsed);
+  for (const defect of ["removed", "duplicate", "body", "signature", "quote", "order"]) {
+    const invalid = structuredClone(parsed);
+    const commands = invalid[1][4].runFlow.commands;
+    if (defect === "removed") commands.pop();
+    if (defect === "duplicate") commands.push(structuredClone(commands[3]));
+    if (defect === "body") commands[3].assertVisible.text = "Unrelated text";
+    if (defect === "signature") delete commands[3].assertVisible.below;
+    if (defect === "quote") delete commands[3].assertVisible.above;
+    if (defect === "order") commands.unshift(commands.pop());
+    expect(() => assertConversationBodyFlow(invalid)).toThrow();
+  }
+});
+
+it("mailbox row opens distinguish parent labels and use the main region in either expansion state", () => {
+  const parsed = Bun.YAML.parse(readFileSync(join(REPO, "e2e/native/common/open-mail-row.yaml"), "utf8"));
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing row-open flow");
+  const tap = parsed[1][0].tapOn;
+  expect(tap.retryTapIfNoChange).toBe(false);
+  const label = new RegExp(tap.text.replace("${MAIL_SUBJECT_PATTERN}", ".*Maestro round trip.*"));
+  for (const text of ["Maestro Journey: Maestro round trip", "Unread, Maestro Journey: Maestro round trip", "Maestro Correspondent: Re: Maestro round trip, labels Fixture", "journey@solace.test: Maestro round trip", "correspondent@solace.test: Re: Maestro round trip", "Maestro Journey, Maestro Correspondent: Maestro round trip"])
+    expect(label.test(text)).toBe(true);
+  for (const text of ["Maestro round trip", "Re: Maestro round trip", "Show 2 messages", "Maestro Journey", "Select conversation", "Maestro Journey: Maestro retained draft", "unrelated@solace.test: Maestro round trip", "journey@solaceXtest: Maestro round trip", "Maestro Stranger: Maestro round trip"])
+    expect(label.test(text)).toBe(false);
+
+  const inside = (point: number[], rect: number[]) => point[0] > rect[0] && point[0] < rect[2] && point[1] > rect[1] && point[1] < rect[3];
+  const percentages = tap.point.split(",").map((part: string) => Number(part.replace("%", "")) / 100);
+  for (const fixture of [
+    { state: "collapsed", row: [8, 156, 432, 270], earlier: null },
+    { state: "expanded", row: [8, 156, 432, 270], earlier: [76, 218, 432, 270] },
+    { state: "expanded-three-messages", row: [8, 156, 432, 310], earlier: [76, 218, 432, 310] },
+  ]) {
+    const [left, top, right, bottom] = fixture.row;
+    const point = [left + percentages[0] * (right - left), top + percentages[1] * (bottom - top)];
+    expect(inside(point, [360, 156, 432, 200])).toBe(true);
+    expect(inside(point, [18, 156, 76, 218])).toBe(false);
+    expect(inside(point, [180, 155, 260, 220])).toBe(false);
+    if (fixture.earlier) {
+      expect(inside(point, fixture.earlier)).toBe(false);
+      expect(inside([left + 0.5 * (right - left), top + 0.85 * (bottom - top)], fixture.earlier)).toBe(true);
+    }
+  }
+  expect(tap).toEqual({ text: "^(Unread, )?(Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test)(, (Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test))?( [+][0-9]+)?: ${MAIL_SUBJECT_PATTERN}$", point: "95%,15%", retryTapIfNoChange: false });
+});
+
+it("mailbox-open helpers do not replace drafts, search results or conversation-drawer actions", () => {
+  let opens = 0;
+  for (const name of ["common/online-recovery", "common/received-roundtrip", "mail/02-delivery-and-reader", "mail/06-message-actions", "mail/07-conversation-first-message", "mail/08-conversation-replies", "mail/09-conversation-reader", "mail/offline", "mail/sign-out"]) {
+    const parsed = Bun.YAML.parse(readFileSync(join(REPO, `e2e/native/${name}.yaml`), "utf8"));
+    if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing mailbox flow");
+    for (const command of parsed[1]) {
+      if (!command.runFlow?.file?.endsWith("open-mail-row.yaml")) continue;
+      expect([".*Maestro round trip.*", ".*Maestro conversation.*"]).toContain(command.runFlow.env.MAIL_SUBJECT_PATTERN);
+      opens += 1;
+    }
+  }
+  expect(opens).toBe(16);
+  for (const name of ["mail/01-unlock-and-draft", "mail/03-mailboxes-and-settings", "common/conversation-cycle", "common/conversation-reply", "common/open-conversation-message"])
+    expect(readFileSync(join(REPO, `e2e/native/${name}.yaml`), "utf8")).not.toContain("open-mail-row.yaml");
+});
+
+function assertConversationSelectionFlow(parsed: unknown) {
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing conversation selection flow");
+  expect(parsed[1]).toEqual([
+    { scrollUntilVisible: { element: { id: "mail-conversation-open" }, direction: "UP" } },
+    { tapOn: { id: "mail-conversation-open" } },
+    { waitForAnimationToEnd: { timeout: 3000 } },
+    { tapOn: { id: "mail-thread-message-${INDEX}", retryTapIfNoChange: false } },
+    { waitForAnimationToEnd: { timeout: 3000 } },
+  ]);
+}
+
+it("conversation selection opens the drawer before selecting its indexed message without a replay", () => {
+  const parsed = Bun.YAML.parse(readFileSync(join(REPO, "e2e/native/common/open-conversation-message.yaml"), "utf8"));
+  assertConversationSelectionFlow(parsed);
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) throw new Error("Missing conversation selection flow");
+  for (const defect of ["order", "target", "retry", "missing-open"]) {
+    const invalid = structuredClone(parsed);
+    const commands = invalid[1];
+    if (defect === "order") [commands[1], commands[3]] = [commands[3], commands[1]];
+    if (defect === "target") commands[3].tapOn.id = "mail-conversation-open";
+    if (defect === "retry") commands[3].tapOn.retryTapIfNoChange = true;
+    if (defect === "missing-open") commands.splice(1, 1);
+    expect(() => assertConversationSelectionFlow(invalid)).toThrow();
+  }
+});
+
+it("drawer reader timings begin at message selection and retain animation and readiness overhead", async () => {
+  const root = journeyRoot();
+  runDeps.runMaestro = async (command, _env, log) => {
+    write(log, "");
+    const traces = command[command.indexOf("--test-output-dir") + 1];
+    write(join(traces, "commands.json"), [
+      entry("COMPLETED", { tapOnElement: { selector: { idRegex: "mail-conversation-open", textRegex: "private-drawer-sentinel" } } }, { timestamp: 1000, duration: 100 }),
+      entry("COMPLETED", { waitForAnimationToEnd: { timeout: "3000" } }, { timestamp: 1100, duration: 400 }),
+      entry("COMPLETED", { tapOnElement: { selector: { idRegex: "mail-thread-message-1", textRegex: "private-message-sentinel" } } }, { timestamp: 3000, duration: 100 }),
+      entry("COMPLETED", { waitForAnimationToEnd: { timeout: "3000" } }, { timestamp: 3100, duration: 500 }),
+      entry("COMPLETED", { assertConditionCommand: { label: "Wait for the current HTML document", condition: { visible: { idRegex: "mail-html-body-ready" } }, timeout: "10000" } }, { timestamp: 3600, duration: 200 }),
+      entry("COMPLETED", { assertConditionCommand: { label: "Wait for the expanded message body", condition: { visible: { idRegex: "mail-html-body", containsDescendants: [{ textRegex: "private-body-sentinel" }] } }, timeout: "5000" } }, { timestamp: 3900, duration: 100 }),
+    ]);
+    return 0;
+  };
+  const results: JourneyResult[] = [];
+  expect(await runJourney("ios", "mail", "09-conversation-reader.yaml", results)).toBe(true);
+  const evidence = read(join(root, "artifacts/reader-timings/09-conversation-reader.json"));
+  expect(evidence.openings).toEqual([{ opening: 1, tapToBodyMs: 1000, bodyAssertionMs: 100, bodyWaitBudgetMs: 5000 }]);
+  expect(evidence.documents).toEqual([{ document: 1, status: "completed", tapToReadyMs: 800, readyAssertionMs: 200, readyWaitBudgetMs: 10000 }]);
+  expect(JSON.stringify(evidence)).not.toContain("sentinel");
+});
+
+it("conversation evidence separates document readiness without rebasing tap-to-body", async () => {
+  const root = journeyRoot();
+  const ready = (status: string, timestamp: number) => entry(status, { assertConditionCommand: {
+    label: "Wait for the current HTML document",
+    condition: { visible: { idRegex: "mail-html-body-ready" } },
+    timeout: "10000",
+  } }, { timestamp, duration: 6000 });
+  runDeps.runMaestro = async (command, _env, log) => {
+    write(log, "");
+    const traces = command[command.indexOf("--test-output-dir") + 1];
+    write(join(traces, "commands.json"), [
+      entry("COMPLETED", { tapOnElement: { selector: "private-tap-sentinel" } }, { timestamp: 1000, duration: 50 }),
+      ready("COMPLETED", 1100),
+      entry("COMPLETED", { assertConditionCommand: { label: "Wait for the expanded message body", condition: { visible: { idRegex: "mail-html-body", containsDescendants: [{ textRegex: "private-body-sentinel" }] } }, timeout: "5000" } }, { timestamp: 7200, duration: 400 }),
+      entry("COMPLETED", { tapOnElement: {} }, { timestamp: 8000, duration: 10 }),
+      ready("FAILED", 8100),
+      ready("RUNNING", 15000),
+      { ...ready("COMPLETED", 16000), metadata: { ...ready("COMPLETED", 16000).metadata, duration: 1_200_001 } },
+      entry("COMPLETED", { assertConditionCommand: { label: "private-label-sentinel", condition: { visible: { idRegex: "private-id-sentinel" } }, timeout: "10000" } }, { timestamp: 17000, duration: 1 }),
+    ]);
+    return 1;
+  };
+  const results: JourneyResult[] = [];
+  expect(await runJourney("ios", "mail", "09-conversation-reader.yaml", results)).toBe(false);
+  const evidence = read(join(root, "artifacts/reader-timings/09-conversation-reader.json"));
+  expect(evidence.openings).toEqual([{ opening: 1, tapToBodyMs: 6600, bodyAssertionMs: 400, bodyWaitBudgetMs: 5000 }]);
+  expect(evidence.documents).toEqual([
+    { document: 1, status: "completed", tapToReadyMs: 6100, readyAssertionMs: 6000, readyWaitBudgetMs: 10000 },
+    { document: 2, status: "failed", tapToReadyMs: null, readyAssertionMs: 6000, readyWaitBudgetMs: 10000 },
+  ]);
+  expect(JSON.stringify(evidence)).not.toContain("sentinel");
+});
+
 it("reader timings reject failed, unbounded, and external trace records", () => {
   const root = temp();
   const traces = join(root, "traces");

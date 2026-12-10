@@ -1,6 +1,6 @@
 # Solace mail in production
 
-Solace runs the API, notifications worker and two Stalwart replicas on Zeabur OSS on K3s. Vercel serves the web app. The current cluster and host layout is documented here and in the [mail VPS runbook](vps/README.md).
+Solace runs the web app, API, notifications worker and two Stalwart replicas on Zeabur OSS on K3s. The current cluster and host layout is documented here and in the [mail VPS runbook](vps/README.md).
 
 ## Workloads and data
 
@@ -11,7 +11,7 @@ Solace runs the API, notifications worker and two Stalwart replicas on Zeabur OS
 | `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata and queues. The write Service is `mail-database-rw`. The old `mail-pg` and `mail-pg-standby` StatefulSets are scaled to zero. |
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each Webdock worker, with a third witness on `roan-server`. |
 | `solace-mail` | `mail-s3` | Solace's mail blob storage. The observed StatefulSet has one replica. |
-| `solace-mail` | `app-postgres` | Application PostgreSQL on `webdock-1`. |
+| `solace-mail` | `app-database`                               | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. The old `app-postgres` StatefulSet is retained separately; verify actual clients before treating it as active. |
 
 `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller. Keep the API, notifications and both Stalwart replicas on the Webdock workers.
 
@@ -20,6 +20,7 @@ Solace runs the API, notifications worker and two Stalwart replicas on Zeabur OS
 - **Public HTTPS.** DNS-only records send traffic to Traefik on the two Webdock workers. Traefik routes `api.solace.onl` to `solace-api-direct:8085`. It routes `mail.solace.onl`, MTA-STS and discovery hosts to `mail-public-direct:8085`, the public mail gateway. Web and native clients use the Solace API's JMAP proxy.
 - **Private JMAP.** The API and worker send the shared `STALWART_GATE_KEY` through the origin-restricted `StalwartGate`. Their pods map the compatibility hostname `stalwart-gate.railway.internal` to the local HAProxy sidecar on port 8081. The sidecars forward to `mail-live.solace-mail.svc.cluster.local:8081`. The hostname keeps the client origin check compatible.
 - **SMTP.** Public port 25 goes to HAProxy on each MX host and then directly over TCP to Stalwart with PROXY v2. Stalwart presents the STARTTLS certificate. The VPS runbook covers MX order, outbound relays and routine checks.
+- **Mail database.** The desired bootstrap targets only `127.0.0.1:15432`. The existing gateway requires TLS 1.3 and PostgreSQL ALPN to `mail-database-rw`, verifies its hostname and trusts the projected CNPG `ca.crt` for that hop. Both CNPG clusters and the mail gateway prefer X25519MLKEM768 with classical fallback. This source policy requires a separately authorized A-then-B rollout; see the [measured state, tests and remaining transport gates](../../docs/crypto-policy.md#transport-evidence-2026-12-04). The gateway starts before Stalwart. Projected CA changes trigger a graceful HAProxy worker reload through its local master socket; existing connections drain without restarting Stalwart. Keep Stalwart's plaintext PostgreSQL connection on pod loopback; its own `useTls` option permits plaintext fallback.
 
 The DATA stage runs the [SimpleLogin Sieve script](stalwart/sieve/solace-simplelogin.sieve). It strips incoming `X-Solace-*` markers and annotates DKIM-verified SimpleLogin forwards. `tests/simplelogin-sieve.test.mts` keeps the script and the MTA plan in sync.
 

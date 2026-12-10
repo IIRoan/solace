@@ -901,6 +901,7 @@ spec:
       shared_preload_libraries: ''
       ssl_max_protocol_version: TLSv1.3
       ssl_min_protocol_version: TLSv1.3
+      ssl_groups: X25519MLKEM768:X25519:prime256v1
       wal_keep_size: 128MB
       wal_level: logical
       wal_log_hints: 'on'

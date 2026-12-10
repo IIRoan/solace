@@ -88,8 +88,8 @@ export class ProxyV2Upstream {
   });
 }
 
-export async function startGate(config: string, env: NodeJS.ProcessEnv, port: number): Promise<ChildProcess> {
-  const gate = spawn(HAPROXY, ["-db", "-f", config], { env: { ...process.env, ...env }, stdio: "inherit" });
+export async function startGate(config: string, env: NodeJS.ProcessEnv, port: number, args: string[] = []): Promise<ChildProcess> {
+  const gate = spawn(HAPROXY, [...args, "-db", "-f", config], { env: { ...process.env, STALWART_STARTUP_PORT: String(await freePort()), ...env }, stdio: "inherit" });
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if (gate.exitCode !== null) throw new Error("gate configuration failed");

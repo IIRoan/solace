@@ -6,7 +6,10 @@ appId: ${APP_ID}
 - assertVisible: Drafts
 - assertVisible: Sent Items
 - assertVisible: Deleted Items
-- tapOn: Inbox
+- waitForAnimationToEnd
+- tapOn:
+    text: Inbox
+    retryTapIfNoChange: false
 - assertVisible: ".*Maestro round trip.*"
 - tapOn: Settings
 - assertVisible: Search settings
