@@ -71,6 +71,8 @@ pub use common::{ErrorResponse, SuccessMessage, Timestamp};
     lists::ListsAccess,
     lists::ListItem,
     lists::ListItemList,
+    lists::ListItemVersion,
+    lists::ListItemSyncRequest,
     lists::CreateListItemRequest,
     lists::UpdateListItemRequest,
     lists::ListShare,

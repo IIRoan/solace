@@ -61,6 +61,7 @@ export function eventSheetInitialValues(
   }
   if (mode?.type !== "create") return undefined;
   if (mode.duplicate) return mode.duplicate.values;
+  if (mode.values) return mode.values;
   if (mode.start && mode.end) {
     return {
       start: toTimezonePickerISOString(new Date(mode.start), timezone),

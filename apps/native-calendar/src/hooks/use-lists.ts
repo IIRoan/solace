@@ -25,14 +25,17 @@ import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { sealedListStore } from "../lib/lists-sealed-store";
 
 function useListsPlatform(): ListsPlatform {
   const { toast } = useToast();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   return {
     api: calendarApiService,
     notify: (message, kind, undo) => toast(message, kind, undo ? { action: { label: "Undo", onPress: undo } } : undefined),
     refreshSettings: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings() }),
+    sealedStore: user ? sealedListStore(user.id) : undefined,
   };
 }
 

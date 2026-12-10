@@ -6,10 +6,10 @@ use axum::http::StatusCode;
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
     CreateListItemRequest, CreateListShareInviteRequest, CreateListShareRequest,
-    JoinListShareRequest, ListItem, ListItemList, ListLinkPreview, ListLinkPreviewRequest,
-    ListSearchRequest, ListSearchResults, ListShare, ListShareInvite, ListShareInviteCreated,
-    ListWhereToWatch, ListWhereToWatchRequest, ListsAccess, UpdateListItemRequest,
-    UpdateListShareSettingsRequest,
+    JoinListShareRequest, ListItem, ListItemList, ListItemSyncRequest, ListLinkPreview,
+    ListLinkPreviewRequest, ListSearchRequest, ListSearchResults, ListShare, ListShareInvite,
+    ListShareInviteCreated, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
+    UpdateListItemRequest, UpdateListShareSettingsRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -29,6 +29,9 @@ const MAX_ENCRYPTED_CONTENT: usize = 512 * 1024;
 
 /// A sealed 32-byte list key is a couple of hundred characters.
 const MAX_SEALED_KEY: usize = 2048;
+
+/// Far more ideas than any board holds, so a sync request stays small.
+const MAX_KNOWN_ITEMS: usize = 10_000;
 
 fn key_version() -> zod::Schema {
     zod::number().int().gte(1.0).max(zod::I32_MAX)
@@ -57,6 +60,16 @@ request_schema!(CreateListItemRequest => zod::object([("id", client_entity_id_sc
     .strict());
 
 request_schema!(UpdateListItemRequest => zod::object(sealed_fields()).strict());
+
+request_schema!(ListItemSyncRequest => zod::object([
+    ("known", zod::array(zod::object([
+        ("id", zod::string().min(1).max(64)),
+        ("updatedAt", zod::string().datetime()),
+    ])
+    .strict())
+    .max(MAX_KNOWN_ITEMS)),
+])
+.strict());
 
 request_schema!(CreateListShareRequest => zod::object([
     ("id", client_entity_id_schema()),
@@ -101,7 +114,8 @@ request_schema!(ListWhereToWatchRequest => zod::object([
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(access))
-        .routes(routes!(list, create))
+        .routes(routes!(sync))
+        .routes(routes!(create))
         .routes(routes!(update, delete))
         .routes(routes!(create_share, leave_share))
         .routes(routes!(end_share))
@@ -124,13 +138,15 @@ pub async fn access(
     Ok(Json(service::access(&state, &user).await?))
 }
 
-#[utoipa::path(get, path = "/api/lists/items", operation_id = "listListItems", tag = "Lists", responses((status = 200, body = ListItemList)))]
+/// The caller's board: every idea by id, sealed only where the device does not already hold it at its current version.
+#[utoipa::path(post, path = "/api/lists/sync", operation_id = "syncListItems", tag = "Lists", request_body = ListItemSyncRequest, responses((status = 200, body = ListItemList)))]
 #[tracing::instrument(skip_all)]
-pub async fn list(
+pub async fn sync(
     State(state): State<AppState>,
     user: RouteUser,
+    ValidJson(body): ValidJson<ListItemSyncRequest>,
 ) -> Result<Json<ListItemList>, AppError> {
-    Ok(Json(service::list(&state, &user).await?))
+    Ok(Json(service::sync(&state, &user, body).await?))
 }
 
 #[utoipa::path(post, path = "/api/lists/items", operation_id = "createListItem", tag = "Lists", request_body = CreateListItemRequest, responses((status = 200, body = ListItem)))]

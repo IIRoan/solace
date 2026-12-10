@@ -14,6 +14,8 @@ import {
   listCountsEpisodes,
   listDetailTabs,
   listDoingSummary,
+  listEventSeed,
+  listIdeaActions,
   listGameStore,
   addListIngredient,
   addListStep,
@@ -46,6 +48,7 @@ import {
   listOwnSite,
   listOwnSiteUrl,
   listStreamingServiceUrl,
+  listWatchTarget,
   listWhereToWatchQueryKey,
   listWhereToWatchRequest,
   listsPreferencesSchema,
@@ -425,10 +428,75 @@ describe("an idea's notes", () => {
     expect(listShownBlocks(film, [])).toEqual(["links"]);
   });
 
-  it("leaves a date's cost to its plan", () => {
-    const date = content({ kind: "date", cost: "about €20" });
-    expect(listShownBlocks(date, ["budget"])).toEqual([]);
-    expect(listOfferedBlocks(date, [])).not.toContain("budget");
+  it("leaves a date's day and cost to its plan", () => {
+    const date = content({ kind: "date", cost: "about €20", when: "Saturday" });
+    expect(listDetailTabs(date)).toEqual(["notes"]);
+    expect(listShownBlocks(date, ["budget", "when"])).toEqual([]);
+    expect(listOfferedBlocks(date, [])).toEqual(["places", "todos", "links"]);
+  });
+});
+
+describe("an open idea's round buttons", () => {
+  const types = (idea: ListItemContent) => listIdeaActions(idea).map((action) => action.type);
+
+  it("plays a show and moves it on an episode until it is done", () => {
+    expect(types(content({ stage: "doing" }))).toEqual(["watch", "episode"]);
+    expect(types(content({ stage: "done" }))).toEqual(["watch", "note"]);
+    expect(types(content({ source: { url: "https://www.imdb.com/title/tt0000001/", mediaType: "Movie" } }))).toEqual(["watch", "note"]);
+  });
+
+  it("opens a game's store, preferring a store link over its own page", () => {
+    const game = content({
+      kind: "play",
+      source: { url: "https://www.igdb.com/games/example", site: "IGDB" },
+      links: [{ label: "Store", url: "https://store.steampowered.com/app/1/" }],
+    });
+    expect(listIdeaActions(game)[0]).toEqual({ type: "link", label: "Steam", url: "https://store.steampowered.com/app/1/" });
+    expect(listIdeaActions(content({ kind: "play" }))).toEqual([{ type: "note" }, { type: "add" }]);
+  });
+
+  it("opens a recipe and counts what is left to buy", () => {
+    const recipe = content({
+      kind: "cook",
+      source: { url: "https://cookbook.example/shakshuka" },
+      ingredients: [{ name: "Eggs", have: true }, { name: "Feta", have: false }],
+    });
+    expect(listIdeaActions(recipe)).toEqual([
+      { type: "link", label: "Recipe", url: "https://cookbook.example/shakshuka" },
+      { type: "toBuy", count: 1 },
+    ]);
+  });
+
+  it("schedules a date and opens its place in Maps once it has one", () => {
+    expect(types(content({ kind: "date" }))).toEqual(["schedule", "note"]);
+    expect(listIdeaActions(content({ kind: "date", place: "Studio Klei" }))[1]).toEqual({
+      type: "maps",
+      url: "https://maps.apple.com/?q=Studio%20Klei",
+    });
+  });
+
+  it("goes to an own section's places and to-dos, else its note", () => {
+    const trip = content({ kind: "c".repeat(32), places: [{ name: "Nara Park" }], todos: [{ text: "Rail pass", done: true }] });
+    expect(listIdeaActions(trip)).toEqual([{ type: "places" }, { type: "todos", summary: "1 of 1" }]);
+    expect(types(content({ kind: "c".repeat(32) }))).toEqual(["note", "add"]);
+  });
+
+  it("schedules a date as an event with its place, within an event's title limit", () => {
+    expect(listEventSeed(content({ kind: "date", title: "Pottery class", place: "Studio Klei, Utrecht" }))).toEqual({
+      title: "Pottery class",
+      location: "Studio Klei, Utrecht",
+    });
+    expect(listEventSeed(content({ title: "x".repeat(300) })).title).toHaveLength(255);
+  });
+
+  it("watches on the first service that has it, else the user's own site once none does", () => {
+    const show = content({ title: "Example show" });
+    expect(listWatchTarget(show, ["netflix"], null)?.label).toBe("Netflix");
+    expect(listWatchTarget(show, [], "https://example.com/search?q={title}")).toEqual({
+      label: "Watch",
+      url: "https://example.com/search?q=Example%20show",
+    });
+    expect(listWatchTarget(show, undefined, "https://example.com/search?q={title}")).toBeNull();
   });
 });
 

@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
+import { setBase64Decoder } from "@workspace/e2ee";
 import { createLogger } from "@workspace/logger";
-import { loadQuickCrypto } from "./load-quick-crypto";
+import { loadQuickBase64, loadQuickCrypto } from "./load-quick-crypto";
 
 const log = createLogger("native:crypto-install");
 
@@ -79,6 +80,10 @@ export function installNativeCrypto(): boolean {
   if (!hasUsableWebCrypto() && quickCrypto.subtle) {
     assignGlobalCrypto(quickCrypto);
   }
+
+  const base64 = loadQuickBase64();
+  // toByteArray wraps the ArrayBuffer the native decoder returns, so `.buffer` is exactly the decoded bytes.
+  if (base64) setBase64Decoder((value) => base64.toByteArray(value).buffer as ArrayBuffer);
 
   nativeCryptoReady = hasUsableWebCrypto();
 

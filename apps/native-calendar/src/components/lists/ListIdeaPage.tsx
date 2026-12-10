@@ -1,5 +1,18 @@
-import React, { useMemo, useState } from "react";
-import { Alert, Image, Pressable, StyleSheet, Text, View, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
+import React, { useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Alert,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type ImageStyle,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import {
   addListIngredient,
@@ -9,6 +22,7 @@ import {
   getErrorMessage,
   isListLink,
   LIST_BLOCK_LABELS,
+  LIST_DATE_PLAN_FIELDS,
   LIST_PLACES_MAX,
   LIST_STAGE_LABELS,
   LIST_STAGE_SWITCH_LABELS,
@@ -17,17 +31,23 @@ import {
   LIST_STREAMING_SERVICE_LABELS,
   LIST_TODOS_MAX,
   listCountryName,
-  listIngredientsToBuy,
+  listCountsEpisodes,
   listDetailTabs,
+  listEventSeed,
+  listIdeaActions,
+  listIngredientsToBuy,
   listLinkHost,
   listOfferedBlocks,
   listOwnSite,
   listOwnSiteUrl,
   listPlaceMapsUrl,
+  listSectionIcon,
+  listSectionOf,
   listShownBlocks,
   listSourceSummary,
   listStreamingServiceUrl,
   listTodosSummary,
+  listWatchTarget,
   listWhereToWatchRequest,
   parseListItemContent,
   removeListIngredient,
@@ -41,12 +61,18 @@ import {
   withListLink,
   withListProgressTotal,
   withListStage,
+  type CreateEventRequest,
   type ListBlock,
+  type ListDatePlanField,
   type ListDetailTab,
+  type ListIdeaAction,
   type ListItemContent,
+  type ListPlace,
+  type ListSection,
   type ListStage,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { BottomSheetScrollView, BottomSheetTextInput, type SheetScrollHandle } from "@workspace/native-core/components/BottomSheet";
 import { HeaderIconButton } from "@workspace/native-core/components/layout/HeaderIconButton";
 import { SheetSubPage, useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
@@ -63,36 +89,48 @@ import {
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useNativeListIdeas, useNativeListWhereToWatch, useNativeListsPreferences } from "../../hooks/use-lists";
-import { LISTS_SETTINGS_PAGE, listStagePage } from "../../lib/lists-sheet";
+import {
+  useNativeListIdeas,
+  useNativeListSections,
+  useNativeListWhereToWatch,
+  useNativeListsPreferences,
+} from "../../hooks/use-lists";
+import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "../../lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "../../lib/list-section-icons";
+import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "../../lib/lists-sheet";
 import { ListDetailTabs } from "./ListControls";
 import { LIST_UNAVAILABLE_MESSAGE } from "./ListIdeaTile";
 
-/** The open idea's stage in the drawer's header; tapping it opens Move to, the one way to move it without dragging its tile. */
-function StageButton({ id, stage }: { id: string; stage: ListStage }) {
-  const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  const { push } = useSheetPageNavigator();
-  const label = LIST_STAGE_SWITCH_LABELS[stage];
-  return (
-    <Pressable
-      onPress={() => push(listStagePage(id))}
-      hitSlop={6}
-      style={({ pressed }) => [styles.stageButton, pressed && styles.pressed]}
-      accessibilityRole="button"
-      accessibilityLabel={`Stage: ${label}`}
-      accessibilityHint="Moves the idea to another stage"
-    >
-      <View style={styles.stageDot} />
-      <Text style={styles.stageLabel} numberOfLines={1}>
-        {label}
-      </Text>
-      <Feather name="chevron-down" size={15} color={theme.colors.foreground} />
-    </Pressable>
-  );
+type FeatherName = keyof typeof Feather.glyphMap;
+type Save = (next: ListItemContent) => void;
+type Styles = ReturnType<typeof createStyles>;
+type TextField = "note" | ListDatePlanField;
+type Jump = "tabs" | "note" | "add" | ListBlock;
+type JumpTo = (key: Jump, on: ListDetailTab) => void;
+type Measure = (key: Jump | "body", y: number) => void;
+
+/** Room the folded header takes over the top of the page, so a jump never lands under it. */
+const HEADER_ROOM = 72;
+
+/** Saves an idea, refusing content that would not parse back and so leave the idea unopenable. */
+function useSaveIdea(id: string, content: ListItemContent | null | undefined): Save {
+  const { update } = useNativeListIdeas();
+  const { toast } = useToast();
+  return (next) => {
+    if (next === content) return;
+    if (parseListItemContent(next)) update.mutate({ id, content: next });
+    else toast("That change could not be saved.", "error");
+  };
 }
 
-/** The four stages for an open idea; picking one moves it there and goes back to the idea. */
+function confirmDeleteIdea(onDelete: () => void) {
+  Alert.alert("Delete this idea?", "It is removed from your lists on every device.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Delete", style: "destructive", onPress: onDelete },
+  ]);
+}
+
+/** The five stages for an open idea; picking one moves it there and goes back. */
 export function ListStagePage({ id }: { id: string }) {
   const { ideas, update } = useNativeListIdeas();
   const { back } = useSheetPageNavigator();
@@ -102,7 +140,7 @@ export function ListStagePage({ id }: { id: string }) {
     back();
   };
   return (
-    <SheetSubPage title="Move to" backLabel="Back to idea">
+    <SheetSubPage title="Move to" backLabel="Back">
       <SheetScroll>
         <SheetGroup>
           {LIST_STAGES.map((stage) => (
@@ -121,50 +159,99 @@ export function ListStagePage({ id }: { id: string }) {
   );
 }
 
-/** One idea opened in the drawer: its stage and rating, then a tab for each part of its kind, saved as they change. */
-export function ListIdeaPage({ id, onClose }: { id: string; onClose: () => void }) {
-  const { ideas, update, remove } = useNativeListIdeas();
-  const idea = ideas.data?.find((candidate) => candidate.id === id);
-
-  const confirmDelete = () =>
-    Alert.alert("Delete this idea?", "It is removed from your lists on every device.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          onClose();
-          remove.mutate(id);
-        },
-      },
-    ]);
+/** What an open idea keeps out of the way: its name, Move to, its source page and Delete. */
+export function ListMorePage({ id, onClose }: { id: string; onClose: () => void }) {
+  const { ideas, remove } = useNativeListIdeas();
+  const { push } = useSheetPageNavigator();
+  const content = ideas.data?.find((candidate) => candidate.id === id)?.content;
+  const save = useSaveIdea(id, content);
+  const source = content?.source;
+  const deleteIdea = () =>
+    confirmDeleteIdea(() => {
+      onClose();
+      remove.mutate(id);
+    });
 
   return (
-    <SheetSubPage
-      title={idea?.content?.title ?? "Idea"}
-      rightAction={idea?.content ? <StageButton id={id} stage={idea.content.stage} /> : undefined}
-    >
+    <SheetSubPage title="More" backLabel="Back to idea">
+      <SheetScroll>
+        {content ? (
+          <>
+            <SheetSection title="Name">
+              <SheetGroup>
+                <SheetTextField
+                  key={`title:${content.title}`}
+                  defaultValue={content.title}
+                  maxLength={300}
+                  returnKeyType="done"
+                  onEndEditing={(event) => {
+                    const title = event.nativeEvent.text.replace(/\s+/g, " ").trim();
+                    if (title && title !== content.title) save({ ...content, title });
+                  }}
+                  accessibilityLabel="Name"
+                />
+              </SheetGroup>
+            </SheetSection>
+            <SheetGroup>
+              <SheetItem
+                label="Move to"
+                detail={LIST_STAGE_LABELS[content.stage]}
+                icon={LIST_STAGE_FEATHER[content.stage]}
+                chevron
+                onPress={() => push(listStagePage(id))}
+              />
+              {source ? (
+                <SheetItem
+                  label={`Open on ${source.site ?? listLinkHost(source.url) ?? "the web"}`}
+                  icon="external-link"
+                  onPress={() => openExternalLink(source.url)}
+                />
+              ) : null}
+            </SheetGroup>
+          </>
+        ) : null}
+        <SheetButton label="Delete idea" variant="destructive" onPress={deleteIdea} />
+      </SheetScroll>
+    </SheetSubPage>
+  );
+}
+
+/** One idea opened in the drawer: its picture or date ticket, three round buttons, then a tab for each part of its kind. */
+export function ListIdeaPage({
+  id,
+  onClose,
+  onSchedule,
+}: {
+  id: string;
+  onClose: () => void;
+  onSchedule: (values: Partial<CreateEventRequest>) => void;
+}) {
+  const { ideas, remove } = useNativeListIdeas();
+  const idea = ideas.data?.find((candidate) => candidate.id === id);
+
+  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onClose={onClose} onSchedule={onSchedule} />;
+  return (
+    <SheetSubPage title="Idea">
       {!idea ? (
         <SheetCenteredState loading={ideas.isPending} message={ideas.isPending ? "Loading…" : "This idea is gone."} />
-      ) : idea.content ? (
-        <IdeaDetails
-          id={id}
-          content={idea.content}
-          onSave={(content) => update.mutate({ id, content })}
-          onDelete={confirmDelete}
-        />
       ) : (
         <SheetScroll>
           <SheetMessage text={LIST_UNAVAILABLE_MESSAGE} />
-          <SheetButton label="Delete idea" variant="destructive" onPress={confirmDelete} />
+          <SheetButton
+            label="Delete idea"
+            variant="destructive"
+            onPress={() =>
+              confirmDeleteIdea(() => {
+                onClose();
+                remove.mutate(id);
+              })
+            }
+          />
         </SheetScroll>
       )}
     </SheetSubPage>
   );
 }
-
-type Save = (next: ListItemContent) => void;
-type Styles = ReturnType<typeof createStyles>;
 
 function WhereToWatchTab({ id, content, save }: { id: string; content: ListItemContent; save: Save }) {
   const { preferences } = useNativeListsPreferences();
@@ -241,7 +328,6 @@ function WhereToWatchTab({ id, content, save }: { id: string; content: ListItemC
   );
 }
 
-/** A game's platform, filled in from its store link, and that store page. */
 function ProgressTab({ content, save, styles }: { content: ListItemContent; save: Save; styles: Styles }) {
   const progress = content.progress;
   return (
@@ -354,36 +440,20 @@ function StepsTab({ content, save, styles }: { content: ListItemContent; save: S
   );
 }
 
-function PlanTab({ content, saveText }: { content: ListItemContent; saveText: (field: TextField, value: string) => void }) {
-  return (
-    <SheetGroup>
-      <SheetTextField
-        defaultValue={content.place ?? ""}
-        placeholder="Where"
-        maxLength={200}
-        onEndEditing={(event) => saveText("place", event.nativeEvent.text)}
-        accessibilityLabel="Where"
-      />
-      <SheetTextField
-        defaultValue={content.cost ?? ""}
-        placeholder="Cost, like about €20"
-        maxLength={40}
-        onEndEditing={(event) => saveText("cost", event.nativeEvent.text)}
-        accessibilityLabel="Cost"
-      />
-    </SheetGroup>
-  );
-}
-
-type TextField = "note" | "place" | "cost" | "when";
 type BlockProps = { content: ListItemContent; save: Save; focus: boolean };
 
-const BLOCK_ICONS: Record<ListBlock, keyof typeof Feather.glyphMap> = {
+const BLOCK_ICONS: Record<ListBlock, FeatherName> = {
   places: "map-pin",
   todos: "check-square",
   links: "link",
   when: "calendar",
   budget: "credit-card",
+};
+
+const PLAN_ICONS: Record<ListDatePlanField, FeatherName> = {
+  when: "calendar",
+  place: "map-pin",
+  cost: "credit-card",
 };
 
 function PlacesBlock({ content, save, focus }: BlockProps) {
@@ -394,7 +464,7 @@ function PlacesBlock({ content, save, focus }: BlockProps) {
       <SheetGroup>
         {places.map((entry, index) => (
           <SheetItem
-            key={`${entry.name}, ${entry.area ?? ""}`}
+            key={placeKey(entry)}
             label={entry.name}
             detail={entry.area}
             icon="map-pin"
@@ -618,169 +688,860 @@ function NotesTab({
   content,
   save,
   saveText,
+  added,
+  focus,
+  choosing,
+  onAdd,
+  onChoosing,
+  measure,
   styles,
 }: {
   content: ListItemContent;
   save: Save;
   saveText: (field: TextField, value: string) => void;
+  added: readonly ListBlock[];
+  focus: ListBlock | null;
+  choosing: boolean;
+  onAdd: (block: ListBlock) => void;
+  onChoosing: (choosing: boolean) => void;
+  measure: Measure;
   styles: Styles;
 }) {
-  const [added, setAdded] = useState<ListBlock[]>([]);
-  const [focus, setFocus] = useState<ListBlock | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const shown = listShownBlocks(content, added);
   const offered = listOfferedBlocks(content, shown);
 
   return (
     <>
       {shown.map((block) => (
-        <NoteBlock key={block} block={block} content={content} save={save} saveText={saveText} focus={focus === block} />
+        <Anchor key={block} name={block} onMeasure={measure}>
+          <NoteBlock block={block} content={content} save={save} saveText={saveText} focus={focus === block} />
+        </Anchor>
       ))}
 
-      <SheetSection title="Note">
-        <SheetGroup>
-          <SheetTextField
-            defaultValue={content.note ?? ""}
-            placeholder="Anything to remember"
-            multiline
-            maxLength={4000}
-            onEndEditing={(event) => saveText("note", event.nativeEvent.text)}
-            accessibilityLabel="Note"
-            style={styles.note}
-          />
-        </SheetGroup>
-      </SheetSection>
+      <Anchor name="note" onMeasure={measure}>
+        <SheetSection title="Note">
+          <SheetGroup>
+            <SheetTextField
+              defaultValue={content.note ?? ""}
+              placeholder="Anything to remember"
+              multiline
+              maxLength={4000}
+              onEndEditing={(event) => saveText("note", event.nativeEvent.text)}
+              accessibilityLabel="Note"
+              style={styles.note}
+            />
+          </SheetGroup>
+        </SheetSection>
+      </Anchor>
 
       {offered.length > 0 ? (
-        <SheetGroup>
-          <SheetItem
-            label={choosing ? "Cancel" : "Add"}
-            icon={choosing ? "x" : "plus"}
-            tone="accent"
-            onPress={() => setChoosing(!choosing)}
-          />
-          {choosing
-            ? offered.map((block) => (
-                <SheetItem
-                  key={block}
-                  label={LIST_BLOCK_LABELS[block].label}
-                  detail={LIST_BLOCK_LABELS[block].detail}
-                  icon={BLOCK_ICONS[block]}
-                  onPress={() => {
-                    setAdded([...added, block]);
-                    setFocus(block);
-                    setChoosing(false);
-                  }}
-                />
-              ))
-            : null}
-        </SheetGroup>
+        <Anchor name="add" onMeasure={measure}>
+          <SheetGroup>
+            <SheetItem
+              label={choosing ? "Cancel" : "Add"}
+              icon={choosing ? "x" : "plus"}
+              tone="accent"
+              onPress={() => onChoosing(!choosing)}
+            />
+            {choosing
+              ? offered.map((block) => (
+                  <SheetItem
+                    key={block}
+                    label={LIST_BLOCK_LABELS[block].label}
+                    detail={LIST_BLOCK_LABELS[block].detail}
+                    icon={BLOCK_ICONS[block]}
+                    onPress={() => onAdd(block)}
+                  />
+                ))
+              : null}
+          </SheetGroup>
+        </Anchor>
       ) : null}
     </>
   );
 }
 
-/** The title, edited in place as a heading; Return finishes. */
-function TitleField({ content, save, styles }: { content: ListItemContent; save: Save; styles: Styles }) {
+/** Reports where its part sits on the page, so a round button can jump to it. */
+function Anchor({
+  name,
+  onMeasure,
+  style,
+  children,
+}: {
+  name: Jump | "body";
+  onMeasure: Measure;
+  style?: ViewStyle;
+  children: ReactNode;
+}) {
   return (
-    <SheetTextField
-      key={`title:${content.title}`}
-      defaultValue={content.title}
-      multiline
-      submitBehavior="blurAndSubmit"
-      returnKeyType="done"
-      maxLength={300}
-      onEndEditing={(event) => {
-        const title = event.nativeEvent.text.replace(/\s+/g, " ").trim();
-        if (title && title !== content.title) save({ ...content, title });
+    <View style={style} onLayout={(event) => onMeasure(name, event.nativeEvent.layout.y)}>
+      {children}
+    </View>
+  );
+}
+
+/** The open tab and the jumps to a part of the page, switching tabs first when the part lives on another. */
+function useIdeaJumps(tabs: readonly ListDetailTab[]) {
+  const [tab, setTab] = useState<ListDetailTab>(tabs[0] ?? "notes");
+  const scrollRef = useRef<SheetScrollHandle>(null);
+  const anchors = useRef(new Map<Jump | "body", number>());
+  const pendingJump = useRef<Jump | null>(null);
+
+  const scrollToAnchor = (key: Jump) => {
+    const body = anchors.current.get("body");
+    const y = anchors.current.get(key);
+    if (body === undefined || y === undefined) {
+      pendingJump.current = key;
+      return;
+    }
+    scrollRef.current?.scrollTo({ y: Math.max(0, body + y - HEADER_ROOM), animated: true });
+  };
+
+  // A part on another tab is measured once that tab renders, and the jump finishes then.
+  const jump: JumpTo = (key, on) => {
+    if (tab !== on && tabs.includes(on)) {
+      if (key !== "tabs") anchors.current.delete(key);
+      setTab(on);
+    }
+    scrollToAnchor(key);
+  };
+
+  const measure: Measure = (key, y) => {
+    anchors.current.set(key, y);
+    if (key !== "body" && pendingJump.current === key) {
+      pendingJump.current = null;
+      scrollToAnchor(key);
+    }
+  };
+
+  return { tab, setTab, scrollRef, jump, measure };
+}
+
+function placeKey(place: ListPlace): string {
+  return `${place.name}, ${place.area ?? ""}`;
+}
+
+/** The idea's own picture, shown whole at its own shape; a guess by kind holds its place until it loads. */
+function Picture({ uri, kind, styles }: { uri: string; kind: string; styles: Styles }) {
+  const { width } = useWindowDimensions();
+  const [ratio, setRatio] = useState<number | null>(null);
+  const shape = ratio ?? (kind === "watch" || kind === "play" ? 2 / 3 : 4 / 3);
+  const pictureWidth = Math.min(width - 80, 300 * shape);
+  return (
+    <Image
+      source={{ uri }}
+      onLoad={(event) => {
+        const { width: loadedWidth, height: loadedHeight } = event.nativeEvent.source;
+        if (loadedWidth > 0 && loadedHeight > 0) setRatio(loadedWidth / loadedHeight);
       }}
-      accessibilityLabel="Title"
-      style={styles.title}
+      resizeMode="cover"
+      style={[styles.picture, { width: pictureWidth, height: pictureWidth / shape }]}
+      accessibilityIgnoresInvertColors
     />
   );
 }
 
-function IdeaDetails({
+/** Two or more places as one route; past four, the last stop counts the rest. */
+function Route({ places, tint, styles }: { places: readonly ListPlace[]; tint: ResolvedEventColor; styles: Styles }) {
+  const stops = places.length > 4 ? [...places.slice(0, 3), { name: `+${places.length - 3}` }] : places;
+  const inset = `${50 / stops.length}%` as const;
+  return (
+    <View style={styles.route} accessible accessibilityLabel={`Route: ${places.map((place) => place.name).join(", ")}`}>
+      <View style={[styles.routeLine, { left: inset, right: inset, backgroundColor: tint.fg }]} />
+      {stops.map((stop) => (
+        <View key={placeKey(stop)} style={styles.stop}>
+          <View style={[styles.stopDot, { borderColor: tint.fg }]} />
+          <Text style={styles.stopName} numberOfLines={2}>
+            {stop.name}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** An idea without a picture: its section's icon, its route and what it holds at a glance. */
+function Postcard({
+  content,
+  section,
+  tint,
+  styles,
+}: {
+  content: ListItemContent;
+  section: ListSection;
+  tint: ResolvedEventColor;
+  styles: Styles;
+}) {
+  const places = content.places ?? [];
+  const [onlyPlace] = places;
+  const facts: { icon: FeatherName; text: string }[] = [];
+  if (places.length === 1 && onlyPlace) facts.push({ icon: "map-pin", text: onlyPlace.name });
+  if (content.when) facts.push({ icon: "calendar", text: content.when });
+  if (content.cost) facts.push({ icon: "credit-card", text: content.cost });
+  return (
+    <View style={styles.postcard}>
+      <View style={styles.postcardIcon}>
+        <Feather name={LIST_SECTION_FEATHER[listSectionIcon(section)]} size={30} color={tint.fg} />
+      </View>
+      {places.length > 1 ? <Route places={places} tint={tint} styles={styles} /> : null}
+      {facts.length > 0 ? (
+        <View style={styles.facts}>
+          {facts.map((fact) => (
+            <View key={fact.icon} style={styles.fact}>
+              <Feather name={fact.icon} size={13} color={tint.fg} />
+              <Text style={styles.factText} numberOfLines={1}>
+                {fact.text}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** A date as a ticket: its name over the perforation, then when, where and what it costs, each edited in place. */
+function DateTicket({
+  content,
+  section,
+  tint,
+  plate,
+  saveText,
+  styles,
+  theme,
+}: {
+  content: ListItemContent;
+  section: ListSection;
+  tint: ResolvedEventColor;
+  plate: string;
+  saveText: (field: TextField, value: string) => void;
+  styles: Styles;
+  theme: ThemeTokens;
+}) {
+  return (
+    <View style={styles.ticket}>
+      <View style={styles.ticketHead}>
+        <Text style={[styles.ticketLabel, { color: tint.fg }]} numberOfLines={1}>
+          {section.label}
+        </Text>
+        <Text style={styles.ticketTitle} accessibilityRole="header">
+          {content.title}
+        </Text>
+      </View>
+      <View style={styles.perforation}>
+        <View style={[styles.notch, styles.notchLeft, { backgroundColor: plate }]} />
+        <View style={styles.dashClip}>
+          <View style={styles.dash} />
+        </View>
+        <View style={[styles.notch, styles.notchRight, { backgroundColor: plate }]} />
+      </View>
+      <View style={styles.ticketRows}>
+        {LIST_DATE_PLAN_FIELDS.map((row) => (
+          <View key={row.field} style={styles.ticketRow}>
+            <Feather name={PLAN_ICONS[row.field]} size={17} color={tint.fg} />
+            <Text style={styles.ticketRowLabel}>{row.label}</Text>
+            <BottomSheetTextInput
+              key={`${row.field}:${content[row.field] ?? ""}`}
+              defaultValue={content[row.field] ?? ""}
+              placeholder={row.placeholder}
+              placeholderTextColor={theme.colors.mutedForeground}
+              maxLength={row.maxLength}
+              returnKeyType="done"
+              onEndEditing={(event) => saveText(row.field, event.nativeEvent.text)}
+              accessibilityLabel={row.label}
+              style={styles.ticketInput}
+            />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function Stars({ content, save, styles, theme }: { content: ListItemContent; save: Save; styles: Styles; theme: ThemeTokens }) {
+  return (
+    <View style={styles.stars}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Pressable
+          key={star}
+          onPress={() => save({ ...content, rating: star })}
+          style={({ pressed }) => [styles.star, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`Rate ${star} of 5`}
+          accessibilityState={{ selected: star === content.rating }}
+        >
+          <Feather
+            name="star"
+            size={22}
+            color={star <= (content.rating ?? 0) ? theme.colors.primaryBase : theme.colors.mutedForeground}
+          />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+type ActionLook = { icon: FeatherName; label: string; accessibilityLabel?: string; disabled?: boolean };
+
+function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { label: string } | null): ActionLook {
+  switch (action.type) {
+    case "watch":
+      return watch
+        ? { icon: "play", label: watch.label, accessibilityLabel: `Watch on ${watch.label}` }
+        : { icon: "play", label: "Watch", accessibilityLabel: "Where to watch" };
+    case "link":
+      return { icon: "external-link", label: action.label, accessibilityLabel: `Open ${action.label}` };
+    case "schedule":
+      return { icon: "calendar", label: "Schedule", accessibilityLabel: "Schedule as an event" };
+    case "places":
+      return { icon: "map-pin", label: "Places" };
+    case "maps":
+      return { icon: "navigation", label: "Maps", accessibilityLabel: "Open the place in Maps" };
+    case "episode": {
+      const current = content.progress?.current ?? 0;
+      const total = content.progress?.total;
+      if (total && current >= total) return { icon: "check", label: "All watched", disabled: true };
+      return { icon: "plus", label: `Episode ${current + 1}`, accessibilityLabel: `Mark episode ${current + 1} watched` };
+    }
+    case "toBuy":
+      return { icon: "shopping-cart", label: action.count > 0 ? `${action.count} to buy` : "Ingredients" };
+    case "todos":
+      return { icon: "check-square", label: `${action.summary} done`, accessibilityLabel: `To do, ${action.summary} done` };
+    case "note":
+      return { icon: "edit-3", label: "Note" };
+    case "add":
+      return { icon: "plus", label: "Add", accessibilityLabel: "Add places, a to-do list or links" };
+  }
+}
+
+function RoundButton({
+  icon,
+  label,
+  accessibilityLabel,
+  accessibilityHint,
+  disabled,
+  accent,
+  chevron,
+  onPress,
+  styles,
+  theme,
+}: ActionLook & {
+  accessibilityHint?: string;
+  accent?: boolean;
+  chevron?: boolean;
+  onPress: () => void;
+  styles: Styles;
+  theme: ThemeTokens;
+}) {
+  const color = accent ? theme.colors.primaryForeground : theme.colors.foreground;
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [styles.roundButton, (pressed || disabled) && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: Boolean(disabled) }}
+    >
+      <View style={[styles.roundCircle, accent && styles.roundCircleAccent]}>
+        <Feather name={icon} size={22} color={color} />
+      </View>
+      <View style={styles.roundLabelRow}>
+        <Text style={styles.roundLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        {chevron ? <Feather name="chevron-down" size={13} color={theme.colors.mutedForeground} /> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+function FloatingButton({
+  icon,
+  label,
+  onPress,
+  style,
+  styles,
+  theme,
+}: {
+  icon: FeatherName;
+  label: string;
+  onPress: () => void;
+  style: ViewStyle;
+  styles: Styles;
+  theme: ThemeTokens;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => [styles.floating, style, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Feather name={icon} size={20} color={theme.colors.foreground} />
+    </Pressable>
+  );
+}
+
+function IdeaSpotlight({
   id,
   content,
-  onSave,
-  onDelete,
+  onClose,
+  onSchedule,
 }: {
   id: string;
   content: ListItemContent;
-  onSave: (content: ListItemContent) => void;
-  onDelete: () => void;
+  onClose: () => void;
+  onSchedule: (values: Partial<CreateEventRequest>) => void;
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { toast } = useToast();
-  const tabs = listDetailTabs(content);
-  const [tab, setTab] = useState<ListDetailTab>(tabs[0] ?? "notes");
+  const insets = useSafeAreaInsets();
+  const { push } = useSheetPageNavigator();
+  const { sections } = useNativeListSections();
+  const save = useSaveIdea(id, content);
+  const section = listSectionOf(sections, content.kind);
+  const tint = resolveEventBlockColor(section.color, theme);
+  const plate = mixWithSheet(tint.bg, 0.6, theme);
 
-  // Content that would not parse back would leave the idea unopenable, so it is never sent.
-  const save = (next: ListItemContent) => {
-    if (next === content) return;
-    if (parseListItemContent(next)) onSave(next);
-    else toast("That change could not be saved.", "error");
-  };
+  const tabs = listDetailTabs(content);
+  const { tab, setTab, scrollRef, jump, measure } = useIdeaJumps(tabs);
+  const [added, setAdded] = useState<ListBlock[]>([]);
+  const [focus, setFocus] = useState<ListBlock | null>(null);
+  const [choosing, setChoosing] = useState(false);
+
+  const scrollY = useSharedValue(0);
+  const foldAt = useSharedValue(100_000);
+  const foldedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.get(), [foldAt.get() - 40, foldAt.get()], [0, 1], Extrapolation.CLAMP),
+  }));
 
   const saveText = (field: TextField, value: string) => {
     const trimmed = value.trim();
-    if ((content[field] ?? "") === trimmed) return;
-    save({ ...content, [field]: trimmed || undefined });
+    if ((content[field] ?? "") !== trimmed) save({ ...content, [field]: trimmed || undefined });
   };
 
-  const summary = listSourceSummary(content);
+  return (
+    <View style={styles.page}>
+      <BottomSheetScrollView
+        scrollRef={scrollRef}
+        onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={16}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + theme.spacing["6"] }]}
+      >
+        <View
+          style={[styles.plate, { backgroundColor: plate }]}
+          onLayout={(event) => foldAt.set(event.nativeEvent.layout.y + event.nativeEvent.layout.height - HEADER_ROOM)}
+        >
+          <IdeaPlate content={content} section={section} tint={tint} plate={plate} saveText={saveText} styles={styles} theme={theme} />
+        </View>
+        <IdeaHeadline content={content} save={save} styles={styles} theme={theme} />
+        <IdeaActions
+          id={id}
+          content={content}
+          save={save}
+          jump={jump}
+          onSchedule={onSchedule}
+          onAdd={() => setChoosing(true)}
+          styles={styles}
+          theme={theme}
+        />
+
+        <Anchor name="body" onMeasure={measure} style={styles.body}>
+          {tabs.length > 1 ? (
+            <Anchor name="tabs" onMeasure={measure}>
+              <ListDetailTabs tabs={tabs} value={tab} onChange={setTab} />
+            </Anchor>
+          ) : null}
+          {tab === "watch" ? <WhereToWatchTab id={id} content={content} save={save} /> : null}
+          {tab === "progress" ? <ProgressTab content={content} save={save} styles={styles} /> : null}
+          {tab === "ingredients" ? <IngredientsTab content={content} save={save} /> : null}
+          {tab === "steps" ? <StepsTab content={content} save={save} styles={styles} /> : null}
+          {tab === "notes" ? (
+            <NotesTab
+              content={content}
+              save={save}
+              saveText={saveText}
+              added={added}
+              focus={focus}
+              choosing={choosing}
+              onAdd={(block) => {
+                setAdded([...added, block]);
+                setFocus(block);
+                setChoosing(false);
+              }}
+              onChoosing={setChoosing}
+              measure={measure}
+              styles={styles}
+            />
+          ) : null}
+        </Anchor>
+      </BottomSheetScrollView>
+
+      <Animated.View style={[styles.folded, foldedStyle]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {content.image ? <Image source={{ uri: content.image }} style={styles.foldedThumb} accessibilityIgnoresInvertColors /> : null}
+        <Text style={styles.foldedTitle} numberOfLines={1}>
+          {content.title}
+        </Text>
+      </Animated.View>
+      <FloatingButton icon="chevron-down" label="Close" onPress={onClose} style={styles.closeButton} styles={styles} theme={theme} />
+      <FloatingButton
+        icon="more-horizontal"
+        label="More"
+        onPress={() => push(listMorePage(id))}
+        style={styles.moreButton}
+        styles={styles}
+        theme={theme}
+      />
+    </View>
+  );
+}
+
+function IdeaPlate({
+  content,
+  section,
+  tint,
+  plate,
+  saveText,
+  styles,
+  theme,
+}: {
+  content: ListItemContent;
+  section: ListSection;
+  tint: ResolvedEventColor;
+  plate: string;
+  saveText: (field: TextField, value: string) => void;
+  styles: Styles;
+  theme: ThemeTokens;
+}) {
+  if (content.kind === "date") {
+    return <DateTicket content={content} section={section} tint={tint} plate={plate} saveText={saveText} styles={styles} theme={theme} />;
+  }
+  if (content.image) return <Picture uri={content.image} kind={content.kind} styles={styles} />;
+  return <Postcard content={content} section={section} tint={tint} styles={styles} />;
+}
+
+/** The title under the picture, where it came from, a show's episodes and, once done, its rating; a date's title is on its ticket. */
+function IdeaHeadline({ content, save, styles, theme }: { content: ListItemContent; save: Save; styles: Styles; theme: ThemeTokens }) {
+  const done = content.stage === "done";
+  if (content.kind === "date" && !done) return null;
+  const summary = content.kind === "date" ? null : listSourceSummary(content);
+  const current = content.progress?.current ?? 0;
+  const total = listCountsEpisodes(content) && !done ? content.progress?.total : undefined;
+  return (
+    <View style={styles.headline}>
+      {content.kind === "date" ? null : (
+        <Text style={styles.title} accessibilityRole="header">
+          {content.title}
+        </Text>
+      )}
+      {summary ? <Text style={styles.meta}>{summary}</Text> : null}
+      {total ? (
+        <View style={styles.progress} accessible accessibilityLabel={`${current} of ${total} episodes watched`}>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${Math.min(100, (current / total) * 100)}%` }]} />
+          </View>
+          <Text style={styles.progressText}>
+            {current} of {total}
+          </Text>
+        </View>
+      ) : null}
+      {done ? <Stars content={content} save={save} styles={styles} theme={theme} /> : null}
+    </View>
+  );
+}
+
+/** The idea's stage, the one thing to do with it and the next small step, as three round buttons. */
+function IdeaActions({
+  id,
+  content,
+  save,
+  jump,
+  onSchedule,
+  onAdd,
+  styles,
+  theme,
+}: {
+  id: string;
+  content: ListItemContent;
+  save: Save;
+  jump: JumpTo;
+  onSchedule: (values: Partial<CreateEventRequest>) => void;
+  onAdd: () => void;
+  styles: Styles;
+  theme: ThemeTokens;
+}) {
+  const { push } = useSheetPageNavigator();
+  const { preferences } = useNativeListsPreferences();
+  const services = useNativeListWhereToWatch(id, listWhereToWatchRequest(content, preferences));
+  const watch = listWatchTarget(content, services.data, listOwnSite(content, preferences));
+  const [main, next] = listIdeaActions(content);
+
+  const run = (action: ListIdeaAction) => {
+    switch (action.type) {
+      case "watch":
+        if (watch) openExternalLink(watch.url);
+        else jump("tabs", "watch");
+        return;
+      case "link":
+      case "maps":
+        openExternalLink(action.url);
+        return;
+      case "schedule":
+        onSchedule(listEventSeed(content));
+        return;
+      case "places":
+        jump("places", "notes");
+        return;
+      case "episode":
+        save(stepListProgress(content, 1));
+        return;
+      case "toBuy":
+        jump("tabs", "ingredients");
+        return;
+      case "todos":
+        jump("todos", "notes");
+        return;
+      case "note":
+        jump("note", "notes");
+        return;
+      case "add":
+        onAdd();
+        jump("add", "notes");
+        return;
+    }
+  };
 
   return (
-    <SheetScroll>
-      <View style={styles.hero}>
-        {content.image ? <Image source={{ uri: content.image }} style={styles.picture} accessibilityIgnoresInvertColors /> : null}
-        <TitleField content={content} save={save} styles={styles} />
-        {summary ? <Text style={styles.meta}>{summary}</Text> : null}
-      </View>
-
-      {content.stage === "done" ? (
-        <SheetSection title="Rating">
-          <View style={styles.stars}>
-            {[1, 2, 3, 4, 5].map((star) => (
-              <Pressable
-                key={star}
-                onPress={() => save({ ...content, rating: star })}
-                style={({ pressed }) => [styles.star, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel={`Rate ${star} of 5`}
-                accessibilityState={{ selected: star === content.rating }}
-              >
-                <Feather
-                  name="star"
-                  size={22}
-                  color={star <= (content.rating ?? 0) ? theme.colors.primaryBase : theme.colors.mutedForeground}
-                />
-              </Pressable>
-            ))}
-          </View>
-        </SheetSection>
-      ) : null}
-
-      {tabs.length > 1 ? <ListDetailTabs tabs={tabs} value={tab} onChange={setTab} /> : null}
-
-      {tab === "watch" ? <WhereToWatchTab id={id} content={content} save={save} /> : null}
-      {tab === "progress" ? <ProgressTab content={content} save={save} styles={styles} /> : null}
-      {tab === "ingredients" ? <IngredientsTab content={content} save={save} /> : null}
-      {tab === "steps" ? <StepsTab content={content} save={save} styles={styles} /> : null}
-      {tab === "plan" ? <PlanTab content={content} saveText={saveText} /> : null}
-      {tab === "notes" ? <NotesTab content={content} save={save} saveText={saveText} styles={styles} /> : null}
-
-      <SheetButton label="Delete idea" variant="destructive" onPress={onDelete} />
-    </SheetScroll>
+    <View style={styles.actions}>
+      <RoundButton
+        icon={LIST_STAGE_FEATHER[content.stage]}
+        label={LIST_STAGE_SWITCH_LABELS[content.stage]}
+        accessibilityLabel={`Stage: ${LIST_STAGE_SWITCH_LABELS[content.stage]}`}
+        accessibilityHint="Moves the idea to another stage"
+        chevron
+        onPress={() => push(listStagePage(id))}
+        styles={styles}
+        theme={theme}
+      />
+      <RoundButton {...actionLook(main, content, watch)} accent onPress={() => run(main)} styles={styles} theme={theme} />
+      <RoundButton {...actionLook(next, content, watch)} onPress={() => run(next)} styles={styles} theme={theme} />
+    </View>
   );
 }
 
 function createStyles(theme: ThemeTokens) {
+  const buttonTop = theme.spacing["3"] + theme.spacing["2"];
+  const buttonInset = theme.spacing["4"] + theme.spacing["2"];
   const view = {
-    hero: {
+    page: {
+      flex: 1,
+      minHeight: 0,
+    },
+    content: {
+      paddingHorizontal: theme.spacing["4"],
+      paddingTop: theme.spacing["3"],
+      gap: theme.spacing["5"],
+    },
+    plate: {
+      alignItems: "center",
+      paddingTop: 64,
+      paddingBottom: theme.spacing["6"],
+      paddingHorizontal: theme.spacing["4"],
+      borderRadius: theme.borderRadius["2xl"],
+    },
+    floating: {
+      position: "absolute",
+      top: buttonTop,
+      width: 40,
+      height: 40,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.card,
+    },
+    closeButton: {
+      left: buttonInset,
+    },
+    moreButton: {
+      right: buttonInset,
+    },
+    folded: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      height: HEADER_ROOM,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: theme.spacing["2"],
+      paddingTop: buttonTop - theme.spacing["2"],
+      paddingHorizontal: buttonInset + 40 + theme.spacing["3"],
+      backgroundColor: theme.colors.card,
+      pointerEvents: "none",
+    },
+    postcard: {
+      alignSelf: "stretch",
+      alignItems: "center",
+      gap: theme.spacing["4"],
+    },
+    postcardIcon: {
+      width: 72,
+      height: 72,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: theme.borderRadius["2xl"],
+      backgroundColor: theme.colors.card,
+    },
+    route: {
+      alignSelf: "stretch",
+      flexDirection: "row",
+    },
+    routeLine: {
+      position: "absolute",
+      top: 5,
+      height: 2,
+      opacity: 0.35,
+    },
+    stop: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: "center",
+      gap: theme.spacing["2"],
+      paddingHorizontal: theme.spacing["1"],
+    },
+    stopDot: {
+      width: 12,
+      height: 12,
+      borderWidth: 2,
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.card,
+    },
+    facts: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "center",
+      gap: theme.spacing["2"],
+    },
+    fact: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      maxWidth: "100%",
+      height: 30,
+      paddingHorizontal: theme.spacing["3"],
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.card,
+    },
+    ticket: {
+      alignSelf: "stretch",
+      overflow: "hidden",
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.colors.card,
+    },
+    ticketHead: {
       gap: theme.spacing["1"],
+      paddingHorizontal: theme.spacing["5"],
+      paddingTop: theme.spacing["5"],
+      paddingBottom: theme.spacing["3"],
+    },
+    perforation: {
+      flexDirection: "row",
+      alignItems: "center",
+      height: 20,
+    },
+    notch: {
+      position: "absolute",
+      top: 0,
+      width: 20,
+      height: 20,
+      borderRadius: theme.borderRadius.full,
+    },
+    notchLeft: {
+      left: -10,
+    },
+    notchRight: {
+      right: -10,
+    },
+    dashClip: {
+      flex: 1,
+      height: 1,
+      marginHorizontal: theme.spacing["4"],
+      overflow: "hidden",
+    },
+    dash: {
+      height: 2,
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: theme.colors.border,
+    },
+    ticketRows: {
+      paddingHorizontal: theme.spacing["5"],
+      paddingTop: theme.spacing["1"],
+      paddingBottom: theme.spacing["3"],
+    },
+    ticketRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing["3"],
+      minHeight: 44,
+    },
+    headline: {
+      alignItems: "center",
+      gap: theme.spacing["1"],
+    },
+    progress: {
+      alignSelf: "stretch",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing["3"],
+      paddingTop: theme.spacing["2"],
+      paddingHorizontal: theme.spacing["6"],
+    },
+    progressTrack: {
+      flex: 1,
+      height: 4,
+      overflow: "hidden",
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.muted,
+    },
+    progressFill: {
+      height: 4,
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.primaryBase,
+    },
+    actions: {
+      flexDirection: "row",
+      justifyContent: "center",
+      gap: theme.spacing["4"],
+    },
+    roundButton: {
+      width: 88,
+      alignItems: "center",
+      gap: 6,
+    },
+    roundCircle: {
+      width: 56,
+      height: 56,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: theme.borderRadius.full,
+      backgroundColor: theme.colors.muted,
+    },
+    roundCircleAccent: {
+      backgroundColor: theme.colors.primaryBase,
+    },
+    roundLabelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+      maxWidth: "100%",
+    },
+    body: {
+      gap: theme.spacing["6"],
     },
     stepper: {
       flexDirection: "row",
@@ -808,52 +1569,87 @@ function createStyles(theme: ThemeTokens) {
     pressed: {
       opacity: 0.6,
     },
-    stageButton: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      height: 32,
-      maxWidth: 140,
-      paddingLeft: theme.spacing["3"],
-      paddingRight: 10,
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.muted,
-    },
-    stageDot: {
-      width: 7,
-      height: 7,
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.primaryBase,
-    },
   } satisfies Record<string, ViewStyle>;
 
   const image = {
     picture: {
-      width: "100%",
-      height: 180,
-      borderRadius: theme.borderRadius["2xl"],
-      marginBottom: theme.spacing["2"],
+      borderRadius: theme.borderRadius.xl,
+    },
+    foldedThumb: {
+      width: 28,
+      height: 28,
+      borderRadius: theme.borderRadius.md,
     },
   } satisfies Record<string, ImageStyle>;
 
   const text = {
     title: {
-      minHeight: 0,
-      paddingHorizontal: 0,
-      paddingVertical: theme.spacing["1"],
       fontSize: 22,
       lineHeight: 28,
       fontWeight: "700",
+      textAlign: "center",
       color: theme.colors.foreground,
     },
     meta: {
       fontSize: 14,
       lineHeight: 19,
+      textAlign: "center",
       color: theme.colors.mutedForeground,
     },
-    stageLabel: {
+    foldedTitle: {
       flexShrink: 1,
+      fontSize: 16,
+      fontWeight: "600",
+      color: theme.colors.foreground,
+    },
+    stopName: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: "500",
+      textAlign: "center",
+      color: theme.colors.foreground,
+    },
+    factText: {
+      flexShrink: 1,
+      fontSize: 13,
+      fontWeight: "500",
+      color: theme.colors.foreground,
+    },
+    ticketLabel: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: "600",
+      textTransform: "uppercase",
+      letterSpacing: 0.6,
+    },
+    ticketTitle: {
+      fontSize: 22,
+      lineHeight: 28,
+      fontWeight: "700",
+      color: theme.colors.foreground,
+    },
+    ticketRowLabel: {
+      width: 52,
       fontSize: 14,
+      color: theme.colors.mutedForeground,
+    },
+    ticketInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 44,
+      paddingVertical: 0,
+      fontSize: 16,
+      color: theme.colors.foreground,
+    },
+    progressText: {
+      fontSize: 13,
+      color: theme.colors.mutedForeground,
+      fontVariant: ["tabular-nums"],
+    },
+    roundLabel: {
+      flexShrink: 1,
+      fontSize: 12,
+      lineHeight: 16,
       fontWeight: "500",
       color: theme.colors.foreground,
     },

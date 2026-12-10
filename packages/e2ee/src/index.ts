@@ -3,7 +3,7 @@ export type { CryptoProvider } from "./crypto-provider";
 export type { E2eeProvider } from "./provider";
 export { NoopE2eeProvider } from "./provider";
 
-export { createE2eeModule } from "./e2ee-module";
+export { createE2eeModule, setBase64Decoder } from "./e2ee-module";
 export {
   lockWithoutDeviceKeys,
   accountKeyRingCovers,

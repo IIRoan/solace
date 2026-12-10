@@ -1,5 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import { resealRetainedContent } from "./retained-content";
+import { readKeptListItems, sealedListItem, type SealedListStore } from "./sealed-list-store";
 import { HttpClient, type ApiResponse, type RequestOptions } from "./http-client";
 import {
   NoopE2eeProvider,
@@ -1175,10 +1176,10 @@ export class CalendarApiService {
     }
   }
 
-  /** Every idea this account sees, opened on this device; sharing's background moves that fail are retried on the next load. */
-  async listListIdeas(): Promise<ListBoard> {
+  /** Every idea this account sees, opened on this device; ideas `cached`, or on a cold start `store`, holds at their current version are not downloaded again. */
+  async listListIdeas(cached?: ListBoard, store?: SealedListStore): Promise<ListBoard> {
     try {
-      const board = await this.loadListBoard();
+      const board = await this.loadListBoard(cached, store);
       const share = board.share;
       if (share?.ended && share.key) return await this.leaveEndedListShare(board).catch(() => board);
       const target = listWriteShare(share);
@@ -1190,14 +1191,30 @@ export class CalendarApiService {
     }
   }
 
-  private async loadListBoard(): Promise<ListBoard> {
-    const { items, share } = await this.client.get<Schema<"ListItemList">>("/api/lists/items");
+  private async loadListBoard(cached: ListBoard | undefined, store: SealedListStore | undefined): Promise<ListBoard> {
+    const held = new Map((cached?.ideas ?? []).flatMap((idea) => (idea.content ? [[idea.id, idea] as const] : [])));
+    // A cold start opens the sealed ideas this device kept instead of downloading them again.
+    const kept = store && !cached ? await readKeptListItems(store) : new Map<string, ApiResponse<"ListItem">>();
+    const { ids, items, share } = await this.syncListItems([
+      ...[...held.values()].map((idea) => ({ id: idea.id, updatedAt: idea.updatedAt.toISOString() })),
+      ...[...kept.values()].map((item) => ({ id: item.id, updatedAt: item.updatedAt.toISOString() })),
+    ]);
+    // Saving runs beside opening; a failed save only means those ideas are downloaded next launch.
+    store?.keep(ids, items.map(sealedListItem)).catch(() => undefined);
+    const sent = new Set(items.map((item) => item.id));
+    const sealed = [...items, ...ids.flatMap((id) => (sent.has(id) ? [] : (kept.get(id) ?? [])))];
     const view = share ? await this.openListShare(share) : null;
-    const ideas = await Promise.all(items.map((item) => this.openListIdea(item, view)));
-    return { ideas, share: view };
+    const opened = await Promise.all(sealed.map((item) => this.openListIdea(item, view)));
+    const fresh = new Map(opened.map((idea) => [idea.id, idea]));
+    return { ideas: ids.flatMap((id) => fresh.get(id) ?? held.get(id) ?? []), share: view };
+  }
+
+  private syncListItems(known: Schema<"ListItemVersion">[]) {
+    return this.client.post<Schema<"ListItemList">>("/api/lists/sync", { known } satisfies Schema<"ListItemSyncRequest">);
   }
 
   private async openListShare(share: ApiResponse<"ListShare">): Promise<ListShareView> {
+    const inviteLink = share.openInviteId ? this.openListInviteLink(share.openInviteId) : null;
     const opened = await this.e2ee
       .decryptJson(share.encryptedKey, listShareKeyAad(share.id))
       .catch(() => null);
@@ -1214,7 +1231,7 @@ export class CalendarApiService {
       key,
       sections: parseListShareSettings(settings),
       encryptedSettings,
-      inviteLink: share.openInviteId ? await this.openListInviteLink(share.openInviteId) : null,
+      inviteLink: await inviteLink,
     };
   }
 
@@ -1250,7 +1267,7 @@ export class CalendarApiService {
       return { ...share, sections, encryptedSettings };
     } catch (error) {
       if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
-      const { share: fresh } = await this.client.get<Schema<"ListItemList">>("/api/lists/items");
+      const { share: fresh } = await this.syncListItems([]);
       if (fresh?.id !== target.id) throw error;
       return this.writeListSections(await this.openListShare(fresh), change, attempt + 1);
     }

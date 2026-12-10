@@ -1,9 +1,24 @@
 "use client";
 
 import { useId, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, ExternalLink, Link2, ListChecks, MapPin, Minus, Plus, Star, Wallet, X, type LucideIcon } from "lucide-react";
+import Link from "next/link";
+import {
+  CalendarDays,
+  CalendarPlus,
+  ExternalLink,
+  Link2,
+  ListChecks,
+  MapPin,
+  Minus,
+  Plus,
+  Star,
+  Wallet,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   LIST_BLOCK_LABELS,
+  LIST_DATE_PLAN_FIELDS,
   LIST_DETAIL_TAB_LABELS,
   LIST_LINKS_MAX,
   LIST_PLACES_MAX,
@@ -20,6 +35,7 @@ import {
   listCountryName,
   listIngredientsToBuy,
   listDetailTabs,
+  listEventSeed,
   listLinkHost,
   listOfferedBlocks,
   listOwnSite,
@@ -60,6 +76,8 @@ import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 
 import { deleteListIdea, useListWhereToWatch, useListsPreferences, type useListIdeas } from "@/hooks/use-lists";
+import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
+import { setNewEventSeed } from "@/lib/new-event-seed";
 
 import { ListPicture, UnavailableIdea } from "./list-tile";
 import { SectionGlyph } from "./section-glyph";
@@ -661,29 +679,40 @@ function NotesTab({
   );
 }
 
-function TextInput({
-  label,
-  field,
-  content,
-  saveText,
-  maxLength,
-}: {
-  label: string;
-  field: Exclude<TextField, "note">;
-  content: ListItemContent;
-  saveText: (field: TextField, value: string) => void;
-  maxLength: number;
-}) {
+/** A date's plan under its title: when, where and what it costs, then Schedule to make it a new event in Calendar. */
+function DatePlan({ content, saveText }: { content: ListItemContent; saveText: (field: TextField, value: string) => void }) {
   return (
-    <label className="flex flex-col gap-1 text-[13px] text-muted-foreground">
-      {label}
-      <input
-        defaultValue={content[field] ?? ""}
-        maxLength={maxLength}
-        onBlur={(event) => saveText(field, event.target.value)}
-        className={FIELD_CLASS}
-      />
-    </label>
+    <div className="mt-4 flex flex-col gap-3">
+      {LIST_DATE_PLAN_FIELDS.map((row) => (
+        <label key={row.field} className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+          {row.label}
+          <input
+            key={`${row.field}:${content[row.field] ?? ""}`}
+            defaultValue={content[row.field] ?? ""}
+            placeholder={row.placeholder}
+            maxLength={row.maxLength}
+            onBlur={(event) => saveText(row.field, event.target.value)}
+            className={FIELD_CLASS}
+          />
+        </label>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button asChild>
+          <Link href={CALENDAR_HOME_PATH} onNavigate={() => setNewEventSeed(listEventSeed(content))}>
+            <CalendarPlus aria-hidden />
+            Schedule
+          </Link>
+        </Button>
+        {content.place ? (
+          <Button asChild variant="outline">
+            <a href={listPlaceMapsUrl({ name: content.place })} target="_blank" rel="noopener noreferrer">
+              <MapPin aria-hidden />
+              Maps
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -755,13 +784,6 @@ function TabPanel({
       return <Ingredients content={content} save={save} />;
     case "steps":
       return <Steps content={content} save={save} />;
-    case "plan":
-      return (
-        <div className="flex flex-col gap-2">
-          <TextInput label="Place" field="place" content={content} saveText={saveText} maxLength={200} />
-          <TextInput label="Cost" field="cost" content={content} saveText={saveText} maxLength={40} />
-        </div>
-      );
     case "notes":
       return <NotesTab content={content} save={save} saveText={saveText} />;
   }
@@ -854,6 +876,7 @@ export function ListDetail({
       {content.image ? <ListPicture src={content.image} className="mt-2 aspect-[16/10] w-full rounded-2xl" /> : null}
       <TitleInput key={`title:${content.title}`} content={content} save={save} />
       {summary ? <p className="mt-1 text-[13.5px] text-muted-foreground">{summary}</p> : null}
+      {content.kind === "date" ? <DatePlan content={content} saveText={saveText} /> : null}
 
       {content.stage === "done" ? <RatingPicker content={content} save={save} /> : null}
 

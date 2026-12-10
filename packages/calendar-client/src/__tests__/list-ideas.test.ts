@@ -65,15 +65,24 @@ function item(id: string, shareId: string | null, sealed: string) {
   return { id, shareId, encryptedContent: sealed, encryptionKeyVersion: 1, createdAt: at, updatedAt: at };
 }
 
+type Item = ReturnType<typeof item>;
+
 function setup(e2ee = new SealingProvider()) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
+  let synced: { ids: string[]; items: Item[]; share: unknown } = { ids: [], items: [], share: null };
   const post = jest
     .spyOn(client, "post")
-    .mockImplementation(async (_path: string, body: unknown) => ({ ...(body as object), createdAt: at, updatedAt: at }) as never);
+    .mockImplementation(async (path: string, body: unknown) =>
+      (path === "/api/lists/sync" ? synced : { ...(body as object), createdAt: at, updatedAt: at }) as never,
+    );
   const put = jest
     .spyOn(client, "put")
     .mockImplementation(async (path: string, body: unknown) => ({ id: path.split("/").pop(), ...(body as object), createdAt: at, updatedAt: at }) as never);
-  return { client, post, put, service: new CalendarApiService(client, e2ee) };
+  /** What the next sync answers: every idea's id, and `items` sealed. */
+  const serve = (items: Item[], share: unknown = null, ids = items.map((entry) => entry.id)) => {
+    synced = { ids, items, share };
+  };
+  return { client, post, put, serve, service: new CalendarApiService(client, e2ee) };
 }
 
 describe("list ideas", () => {
@@ -100,20 +109,79 @@ describe("list ideas", () => {
   });
 
   it("opens ideas and leaves moved or unreadable ones without content", async () => {
-    const { client, service } = setup();
-    jest.spyOn(client, "get").mockResolvedValue({
-      items: [
-        item(ID, null, `sealed(list-item:v1:${ID}):${JSON.stringify(content)}`),
-        item(OTHER_ID, null, `sealed(list-item:v1:${ID}):${JSON.stringify(content)}`),
-        item(ID, null, `sealed(list-item:v1:${ID}):${JSON.stringify({ title: "no kind" })}`),
-      ],
-      share: null,
-    } as never);
+    const { serve, service } = setup();
+    const THIRD_ID = "a".repeat(32);
+    serve([
+      item(ID, null, `sealed(list-item:v1:${ID}):${JSON.stringify(content)}`),
+      item(OTHER_ID, null, `sealed(list-item:v1:${ID}):${JSON.stringify(content)}`),
+      item(THIRD_ID, null, `sealed(list-item:v1:${THIRD_ID}):${JSON.stringify({ title: "no kind" })}`),
+    ]);
 
     const board = await service.listListIdeas();
 
     expect(board.ideas.map((idea) => idea.content)).toEqual([content, null, null]);
     expect(board.share).toBeNull();
+  });
+
+  it("downloads only ideas the cached board lacks at their version and drops ideas gone from the server", async () => {
+    const { post, serve, service } = setup();
+    const THIRD_ID = "a".repeat(32);
+    const later = new Date("2026-12-07T12:00:00.000Z");
+    const cached = {
+      share: null,
+      ideas: [
+        { id: ID, shareId: null, createdAt: at, updatedAt: at, content },
+        { id: OTHER_ID, shareId: null, createdAt: at, updatedAt: at, content },
+        { id: THIRD_ID, shareId: null, createdAt: at, updatedAt: at, content },
+        { id: "b".repeat(32), shareId: null, createdAt: at, updatedAt: at, content: null },
+      ],
+    };
+    const edited = { ...content, stage: "next" as const };
+    serve(
+      [{ ...item(OTHER_ID, null, `sealed(list-item:v1:${OTHER_ID}):${JSON.stringify(edited)}`), updatedAt: later }],
+      null,
+      [OTHER_ID, ID],
+    );
+
+    const board = await service.listListIdeas(cached);
+
+    expect(post).toHaveBeenCalledWith("/api/lists/sync", {
+      known: [ID, OTHER_ID, THIRD_ID].map((id) => ({ id, updatedAt: at.toISOString() })),
+    });
+    expect(board.ideas).toEqual([
+      { id: OTHER_ID, shareId: null, createdAt: at, updatedAt: later, content: edited },
+      cached.ideas[0],
+    ]);
+  });
+
+  it("opens the sealed ideas a device kept on a cold start and keeps only what changed", async () => {
+    const { post, serve, service } = setup();
+    const THIRD_ID = "a".repeat(32);
+    const later = new Date("2026-12-07T12:00:00.000Z");
+    const wire = (id: string, updatedAt = at, value: unknown = content) => ({
+      ...item(id, null, `sealed(list-item:v1:${id}):${JSON.stringify(value)}`),
+      createdAt: at.toISOString(),
+      updatedAt: updatedAt.toISOString(),
+    });
+    const keep = jest.fn(async () => undefined);
+    const store = { read: async () => [wire(ID), wire(OTHER_ID), wire(THIRD_ID), { id: "not hex" }], keep };
+    const edited = { ...content, stage: "next" as const };
+    serve(
+      [{ ...item(OTHER_ID, null, `sealed(list-item:v1:${OTHER_ID}):${JSON.stringify(edited)}`), updatedAt: later }],
+      null,
+      [OTHER_ID, ID],
+    );
+
+    const board = await service.listListIdeas(undefined, store);
+
+    expect(post).toHaveBeenCalledWith("/api/lists/sync", {
+      known: [ID, OTHER_ID, THIRD_ID].map((id) => ({ id, updatedAt: at.toISOString() })),
+    });
+    expect(board.ideas).toEqual([
+      { id: OTHER_ID, shareId: null, createdAt: at, updatedAt: later, content: edited },
+      { id: ID, shareId: null, createdAt: at, updatedAt: at, content },
+    ]);
+    expect(keep).toHaveBeenCalledWith([OTHER_ID, ID], [wire(OTHER_ID, later, edited)]);
   });
 });
 
@@ -133,14 +201,14 @@ describe("shared lists", () => {
   });
 
   it("opens the list key with the account's own sealed copy and moves the account's ideas into the shared list", async () => {
-    const { client, put, service } = setup();
-    jest.spyOn(client, "get").mockResolvedValue({
-      items: [
+    const { put, serve, service } = setup();
+    serve(
+      [
         item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`),
         item(OTHER_ID, null, `sealed(list-item:v1:${OTHER_ID}):${JSON.stringify(content)}`),
       ],
-      share: { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: false, members: [member(true), member(false)] },
-    } as never);
+      { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: false, members: [member(true), member(false)] },
+    );
 
     const board = await service.listListIdeas();
 
@@ -157,11 +225,11 @@ describe("shared lists", () => {
   });
 
   it("keeps a copy of every idea of an ended shared list before leaving it", async () => {
-    const { client, post, service } = setup();
-    jest.spyOn(client, "get").mockResolvedValue({
-      items: [item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`)],
-      share: { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] },
-    } as never);
+    const { client, post, serve, service } = setup();
+    serve(
+      [item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`)],
+      { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] },
+    );
     const leave = jest.spyOn(client, "delete").mockResolvedValue({ success: true, message: "Left" } as never);
 
     const board = await service.listListIdeas();
@@ -173,7 +241,7 @@ describe("shared lists", () => {
       encryptionKeyVersion: 1,
       shareId: null,
     });
-    expect(post.mock.invocationCallOrder[0]).toBeLessThan(leave.mock.invocationCallOrder[0] ?? 0);
+    expect(post.mock.invocationCallOrder.at(-1)).toBeLessThan(leave.mock.invocationCallOrder[0] ?? 0);
     expect(leave).toHaveBeenCalledWith("/api/lists/share");
     expect(board).toEqual({
       ideas: [expect.objectContaining({ id: copyId, shareId: null, content })],
@@ -183,12 +251,16 @@ describe("shared lists", () => {
   });
 
   it("stays in an ended shared list while a copy cannot be saved", async () => {
-    const { client, post, service } = setup();
-    jest.spyOn(client, "get").mockResolvedValue({
-      items: [item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`)],
-      share: { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] },
-    } as never);
-    post.mockRejectedValueOnce(new TypeError("offline"));
+    const { client, post, serve, service } = setup();
+    serve(
+      [item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`)],
+      { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] },
+    );
+    const sync = post.getMockImplementation();
+    post.mockImplementation(async (path: string, body: unknown) => {
+      if (path === "/api/lists/items") throw new TypeError("offline");
+      return sync?.(path, body) as never;
+    });
     const leave = jest.spyOn(client, "delete");
 
     const board = await service.listListIdeas();
@@ -222,15 +294,11 @@ describe("shared lists", () => {
   });
 
   it("shows the saved link again only while the server still lists that invite as open", async () => {
-    const { client, service } = setup();
+    const { serve, service } = setup();
     const link = `https://solace.test/lists#join=${OTHER_ID}.${Buffer.from(new Uint8Array(32).fill(3)).toString("base64url")}`;
     const settings = jest.spyOn(service, "getUserSettings").mockResolvedValue({ listInvite: link } as UserSettings);
-    const get = jest.spyOn(client, "get");
     const load = (openInviteId: string | null) => {
-      get.mockResolvedValueOnce({
-        items: [],
-        share: { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: false, members: [member(true)], openInviteId },
-      } as never);
+      serve([], { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: false, members: [member(true)], openInviteId });
       return service.listListIdeas();
     };
 
@@ -287,12 +355,9 @@ describe("shared list sections", () => {
   });
 
   it("carries the account's own sections into the shared list before its ideas", async () => {
-    const { client, put, service } = setup();
+    const { put, serve, service } = setup();
     ownSections(service, [hikes]);
-    jest.spyOn(client, "get").mockResolvedValue({
-      items: [item(OTHER_ID, null, `sealed(list-item:v1:${OTHER_ID}):${JSON.stringify(content)}`)],
-      share: share(false, [books]),
-    } as never);
+    serve([item(OTHER_ID, null, `sealed(list-item:v1:${OTHER_ID}):${JSON.stringify(content)}`)], share(false, [books]));
 
     const board = await service.listListIdeas();
 
@@ -306,9 +371,9 @@ describe("shared list sections", () => {
   });
 
   it("makes a section change again over the other member's newer sections", async () => {
-    const { client, put, service } = setup();
+    const { put, serve, service } = setup();
     put.mockRejectedValueOnce({ error: "Conflict", message: "changed", statusCode: 409 });
-    jest.spyOn(client, "get").mockResolvedValue({ items: [], share: share(false, [books]) } as never);
+    serve([], share(false, [books]));
     const opened = { id: SHARE_ID, ended: false, members: [], key: LIST_KEY, sections: null, encryptedSettings: null, inviteLink: null };
 
     const saved = await service.saveListSections(opened, (current) => [...current, hikes]);
@@ -322,10 +387,10 @@ describe("shared list sections", () => {
   });
 
   it("moves an ended shared list's sections into the account's settings before leaving it", async () => {
-    const { client, service } = setup();
+    const { client, serve, service } = setup();
     ownSections(service, [books]);
     const write = jest.spyOn(service, "updateUserSettings").mockResolvedValue({} as UserSettings);
-    jest.spyOn(client, "get").mockResolvedValue({ items: [], share: share(true, [hikes]) } as never);
+    serve([], share(true, [hikes]));
     const leave = jest.spyOn(client, "delete").mockResolvedValue({ success: true, message: "Left" } as never);
 
     const board = await service.listListIdeas();
