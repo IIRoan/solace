@@ -8,10 +8,10 @@ Solace runs the web app, API, notifications worker and two Stalwart replicas on 
 | --- | --- | --- |
 | `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `webdock-mail`; B runs on `webdock-1`. The `mail-live` Service selects the ready replicas. |
 | `solace-mail` | `solace-api`, `notifications` | API on `webdock-1`, worker on `webdock-mail`. Each has a local HAProxy route to the private mail gate. |
-| `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata and queues. The write Service is `mail-database-rw`. The old `mail-pg` and `mail-pg-standby` StatefulSets are scaled to zero. |
+| `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata and queues. The write Service is `mail-database-rw`; `mail-pg` is a compatibility alias to its primary. |
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each Webdock worker, with a third witness on `roan-server`. |
 | `solace-mail` | `mail-s3` | Solace's mail blob storage. The observed StatefulSet has one replica. |
-| `solace-mail` | `app-database`                               | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. The old `app-postgres` StatefulSet is retained separately; verify actual clients before treating it as active. |
+| `solace-mail` | `app-database` | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. |
 
 `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller. Keep the API, notifications and both Stalwart replicas on the Webdock workers.
 

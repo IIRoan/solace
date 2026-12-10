@@ -2,12 +2,7 @@ apiVersion: v1
 kind: Namespace
 metadata:
   annotations:
-    zeabur.com/description: "Production across both Webdock VPSs\nHTTPS \u2192 Traefik\
-      \ on both Webdock VPSs \u2192 Solace API and Stalwart\nSMTP \u2192 Webdock MX\
-      \ gateways \u2192 Stalwart\nSolace API and notifications \u2192 Stalwart and\
-      \ application PostgreSQL\nStalwart \u2192 mail PostgreSQL, Redis and SeaweedFS\n\
-      Mail PostgreSQL has a synchronous standby.\nApplication PostgreSQL uses one\
-      \ instance. Redis has a replica. SeaweedFS has one writer on replicated storage."
+    zeabur.com/description: Solace Mail and Calendar, notifications, Stalwart mail and the status page.
     zeabur.com/display-name: Solace
     builder.zeabur.com/build-cpu: '4'
     builder.zeabur.com/build-memory: 8Gi
