@@ -33,7 +33,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/build/Build/Products/Release-iphonesimulator
           key: ${{ matrix.app }}-simulator-app-v2-${{ hashFiles('bun.lock', 'patches/**', 'packages/*/package.json', 'packages/*/*.json', 'packages/*/*.ts', 'packages/*/*.cts', 'packages/*/*.mts', 'packages/*/src/**', 'packages/native-core/plugins/**', format('apps/native-{0}/app/**', matrix.app), format('apps/native-{0}/src/**', matrix.app), format('apps/native-{0}/assets/**', matrix.app), format('apps/native-{0}/*.json', matrix.app), format('apps/native-{0}/*.ts', matrix.app), format('apps/native-{0}/*.js', matrix.app), format('apps/native-{0}/*.cts', matrix.app), format('apps/native-{0}/*.mts', matrix.app)) }}
-      - uses: chainguard-actions/actions-setup-node@0fc7fd914070e07cca22606e4cab3cfeaf43711d # v6
+      - uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
         with:
           node-version-file: .node-version
       - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
