@@ -1,8 +1,10 @@
 appId: ${APP_ID}
 ---
 - runFlow: ../common/open-app.yaml
-- tapOn: ".*Switch mailbox"
-- tapOn: Inbox
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Inbox
 - runFlow:
     file: ../common/open-mail-row.yaml
     env:
@@ -38,14 +40,18 @@ appId: ${APP_ID}
     visible: "No messages (here|match this filter)"
     timeout: 30000
 - assertNotVisible: ".*Maestro round trip.*"
-- tapOn: ".*Switch mailbox"
-- tapOn: Maestro renamed folder
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Maestro renamed folder
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
 - runFlow: ../common/open-app.yaml
-- tapOn: ".*Switch mailbox"
-- tapOn: Maestro renamed folder
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Maestro renamed folder
 - runFlow:
     file: ../common/open-mail-row.yaml
     env:
@@ -59,8 +65,10 @@ appId: ${APP_ID}
     visible: "No messages (here|match this filter)"
     timeout: 30000
 - assertNotVisible: ".*Maestro round trip.*"
-- tapOn: ".*Switch mailbox"
-- tapOn: Deleted Items
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Deleted Items
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
@@ -75,8 +83,10 @@ appId: ${APP_ID}
     visible: Compose message
     timeout: 30000
 - assertNotVisible: ".*Maestro round trip.*"
-- tapOn: ".*Switch mailbox"
-- tapOn: Inbox
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Inbox
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000

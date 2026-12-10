@@ -20,8 +20,10 @@ appId: ${APP_ID}
 - runFlow: ../common/close-compose.yaml
 - runFlow: ../common/go-back.yaml
 - assertVisible: ".*Maestro round trip.*"
-- tapOn: ".*Switch mailbox"
-- tapOn: Sent Items
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Sent Items
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 60000

@@ -44,15 +44,19 @@ appId: ${APP_ID}
     file: ../common/close-compose.yaml
     env:
       EXPECT_DRAFT_PROMPT: "true"
-- tapOn: ".*Switch mailbox"
-- tapOn: Drafts
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Drafts
 - extendedWaitUntil:
     visible: ".*Maestro retained draft.*"
     timeout: 60000
 - takeScreenshot: ${SCREENSHOT_DIR}/encrypted-draft-list
 - runFlow: ../common/open-app.yaml
-- tapOn: ".*Switch mailbox"
-- tapOn: Drafts
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Drafts
 - tapOn: ".*Maestro retained draft.*"
 - assertVisible: ".*Maestro retained draft.*"
 - extendedWaitUntil:

@@ -1,11 +1,21 @@
 appId: ${APP_ID}
 ---
 - waitForAnimationToEnd
-- tapOn:
-    text: "Reply( to .*)?"
-    enabled: true
-    retryTapIfNoChange: false
-- assertVisible: Send
+# A tap that lands while the reader settles after reconnecting opens nothing, so only a missing composer taps Reply again.
+- retry:
+    maxRetries: 1
+    commands:
+      - runFlow:
+          when:
+            notVisible: Send
+          commands:
+            - tapOn:
+                text: "Reply( to .*)?"
+                enabled: true
+                retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: Send
+          timeout: 20000
 - waitForAnimationToEnd
 - runFlow:
     when:

@@ -1,8 +1,10 @@
 appId: ${APP_ID}
 ---
 - runFlow: open-app.yaml
-- tapOn: ".*Switch mailbox"
-- tapOn: Inbox
+- runFlow:
+    file: open-mailbox.yaml
+    env:
+      MAILBOX: Inbox
 - swipe:
     start: 50%,30%
     end: 50%,80%

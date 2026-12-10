@@ -3,8 +3,10 @@ appId: ${APP_ID}
 - runFlow: ../common/sign-out.yaml
 - assertNotVisible: ".*Maestro round trip.*"
 - runFlow: ../common/sign-in.yaml
-- tapOn: ".*Switch mailbox"
-- tapOn: Inbox
+- runFlow:
+    file: ../common/open-mailbox.yaml
+    env:
+      MAILBOX: Inbox
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 60000
