@@ -8,9 +8,11 @@ import {
   listPlaceLabel,
   listPlaceMapsUrl,
   listPlaceResultDetail,
+  listPlaceResultKey,
   removeListPlace,
   replaceListPlace,
   withListWhere,
+  type ListItemContent,
   type ListMapsApp,
   type ListPlace,
 } from "@workspace/calendar-core";
@@ -31,7 +33,11 @@ const MAPS_APP_ICONS: Record<ListMapsApp, ImageSourcePropType> = {
 const MAPS_APP_DETAILS: Record<ListMapsApp, string> = { apple: "Directions and Look Around", google: "Directions and Street View" };
 
 const ListMapsContext = createContext<((place: ListPlace) => void) | null>(null);
-export const ListMapsProvider = ListMapsContext.Provider;
+
+/** Lets an idea's places open the maps drawer. */
+export function ListMapsProvider({ value, children }: { value: (place: ListPlace) => void; children: React.ReactNode }) {
+  return <ListMapsContext value={value}>{children}</ListMapsContext>;
+}
 
 /** Opens the drawer that opens a place in a maps app. */
 export function useOpenListMaps() {
@@ -111,7 +117,11 @@ export function ListMapsSheet({
 export type ListPlaceSearchTarget = { id: string; target: "where" | "places"; index?: number };
 
 const ListPlaceSearchContext = createContext<((search: ListPlaceSearchTarget) => void) | null>(null);
-export const ListPlaceSearchProvider = ListPlaceSearchContext.Provider;
+
+/** Lets an idea open the place search over Lists' drawer. */
+export function ListPlaceSearchProvider({ value, children }: { value: (search: ListPlaceSearchTarget) => void; children: React.ReactNode }) {
+  return <ListPlaceSearchContext value={value}>{children}</ListPlaceSearchContext>;
+}
 
 /** Opens the place search over Lists' drawer. */
 export function useOpenListPlaceSearch() {
@@ -144,13 +154,12 @@ export function ListPlaceSheet({
 
 /** Apple Maps' places for what is typed, the one tapped shown in a tray with its map and Use, or the typed text itself. */
 function ListPlaceSearch({ request, onDone }: { request: ListPlaceSearchTarget; onDone: () => void }) {
-  const { id, target, index } = request;
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { ideas } = useNativeListIdeas();
-  const content = ideas.data?.find((candidate) => candidate.id === id)?.content;
-  const save = useNativeSaveListIdea(id, content);
-  const current = target === "where" ? content?.place : index === undefined ? undefined : content?.places?.[index];
+  const content = ideas.data?.find((candidate) => candidate.id === request.id)?.content;
+  const save = useNativeSaveListIdea(request.id, content);
+  const current = placeBeingChanged(content, request);
   const initial = current ? listPlaceLabel(current) : "";
   const [text, setText] = useState(initial);
   // Nothing is on a map until a place is tapped.
@@ -172,15 +181,9 @@ function ListPlaceSearch({ request, onDone }: { request: ListPlaceSearchTarget; 
 
   const pick = (place: ListPlace | null) => {
     if (!content || !place) return;
-    if (target === "where") save(withListWhere(content, place));
-    else save(index === undefined ? addListPlace(content, place) : replaceListPlace(content, index, place));
+    save(withPickedPlace(content, request, place));
     onDone();
   };
-
-  let footer = "Search Apple Maps for a place, or type one of your own.";
-  if (typed && search.searching && search.results.length === 0) footer = "Searching Apple Maps…";
-  else if (typed && search.message) footer = search.message;
-  else if (search.results.length > 0) footer = "Tap a place to see it on the map. Places and maps from Apple Maps.";
 
   return (
     <View style={styles.body}>
@@ -195,12 +198,12 @@ function ListPlaceSearch({ request, onDone }: { request: ListPlaceSearchTarget; 
           accessibilityLabel={placeSearchTitle(request)}
           inputRef={inputRef}
         />
-        <SheetSection footer={footer}>
+        <SheetSection footer={placeSearchFooter(typed, search)}>
           {typed ? (
             <SheetGroup>
               {search.results.map((result, index) => (
                 <SheetItem
-                  key={`${result.name}\n${result.address ?? ""}\n${index}`}
+                  key={listPlaceResultKey(result)}
                   label={result.name}
                   detail={listPlaceResultDetail(result) || undefined}
                   leading={<ListPlaceMark index={index} shown={index === pointed} />}
@@ -222,7 +225,7 @@ function ListPlaceSearch({ request, onDone }: { request: ListPlaceSearchTarget; 
             label="Remove place"
             variant="destructive"
             onPress={() => {
-              save(target === "where" || index === undefined ? withListWhere(content, null) : removeListPlace(content, index));
+              save(withoutPlaceBeingChanged(content, request));
               onDone();
             }}
           />
@@ -240,6 +243,27 @@ function ListPlaceSearch({ request, onDone }: { request: ListPlaceSearchTarget; 
       ) : null}
     </View>
   );
+}
+
+function placeBeingChanged(content: ListItemContent | null | undefined, { target, index }: ListPlaceSearchTarget) {
+  if (target === "where") return content?.place;
+  return index === undefined ? undefined : content?.places?.[index];
+}
+
+function withPickedPlace(content: ListItemContent, { target, index }: ListPlaceSearchTarget, place: ListPlace): ListItemContent {
+  if (target === "where") return withListWhere(content, place);
+  return index === undefined ? addListPlace(content, place) : replaceListPlace(content, index, place);
+}
+
+function withoutPlaceBeingChanged(content: ListItemContent, { target, index }: ListPlaceSearchTarget): ListItemContent {
+  return target === "where" || index === undefined ? withListWhere(content, null) : removeListPlace(content, index);
+}
+
+function placeSearchFooter(typed: string, search: ReturnType<typeof useNativeListPlaceSearch>): string {
+  if (typed && search.searching && search.results.length === 0) return "Searching Apple Maps…";
+  if (typed && search.message) return search.message;
+  if (search.results.length > 0) return "Tap a place to see it on the map. Places and maps from Apple Maps.";
+  return "Search Apple Maps for a place, or type one of your own.";
 }
 
 function placeSearchTitle({ target, index }: ListPlaceSearchTarget): string {

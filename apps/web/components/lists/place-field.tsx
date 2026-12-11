@@ -8,6 +8,7 @@ import {
   listPlaceLabel,
   listPlaceNameParts,
   listPlaceResultDetail,
+  listPlaceResultKey,
   type ListPlace,
   type ListPlaceResult,
 } from "@workspace/calendar-core";
@@ -261,7 +262,7 @@ function PlaceSearch({
           >
             {options.map((option, index) => (
               <OptionRow
-                key={option.type === "result" ? `${option.result.name}\n${option.result.address ?? ""}\n${index}` : "typed"}
+                key={option.type === "result" ? listPlaceResultKey(option.result) : "typed"}
                 option={option}
                 typed={typed}
                 id={optionId(index)}

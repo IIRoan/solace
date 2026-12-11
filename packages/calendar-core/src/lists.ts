@@ -708,6 +708,11 @@ export function listPlaceResultDetail(result: ListPlaceResult): string {
   return [result.locality ?? result.address, distance].filter(Boolean).join(" · ");
 }
 
+/** A found place's key among the results: the API lists each place once, so its name and spot tell them apart. */
+export function listPlaceResultKey(result: ListPlaceResult): string {
+  return `${result.name}\n${result.latitude},${result.longitude}`;
+}
+
 /** A found place's name in parts, the start of each word that begins with a typed word marked, as search fields bold what matched. */
 export function listPlaceNameParts(name: string, typed: string): { text: string; match: boolean }[] {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
