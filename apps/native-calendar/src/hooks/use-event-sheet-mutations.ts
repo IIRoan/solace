@@ -46,6 +46,9 @@ export function useCreateEventMutation(input: {
   ) => void;
   onDismiss: () => void;
   onServerErrors: (errors: string[]) => void;
+  onSaved?: (event: CalendarEvent) => void;
+  /** The id the new event takes, when its opener needs to know it ahead. */
+  newEventId?: string;
 }) {
   const {
     userId,
@@ -54,6 +57,8 @@ export function useCreateEventMutation(input: {
     recordUsage,
     onDismiss,
     onServerErrors,
+    onSaved,
+    newEventId,
   } = input;
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -61,7 +66,7 @@ export function useCreateEventMutation(input: {
 
   return useMutation({
     mutationFn: ({ request }: EventFormSubmission) =>
-      calendarApiService.createEvent(request),
+      calendarApiService.createEvent(request, newEventId),
     onMutate: async ({ request }: EventFormSubmission) => {
       const tempId = generateOptimisticId();
       const optimisticEvent = buildOptimisticEvent(
@@ -102,6 +107,7 @@ export function useCreateEventMutation(input: {
       }
       toast("Event created");
       toastOperationWarnings(toast, savedEvent);
+      onSaved?.(savedEvent);
     },
     onError: (err: unknown) => {
       rollbackFromSnapshot(queryClient, snapshotRef.current);
@@ -121,6 +127,7 @@ export function useUpdateEventMutation(input: {
   ) => void;
   onDismiss: () => void;
   onServerErrors: (errors: string[]) => void;
+  onSaved?: (event: CalendarEvent) => void;
 }) {
   const {
     event,
@@ -130,6 +137,7 @@ export function useUpdateEventMutation(input: {
     recordUsage,
     onDismiss,
     onServerErrors,
+    onSaved,
   } = input;
   const eventId = event?.id;
   const queryClient = useQueryClient();
@@ -179,6 +187,7 @@ export function useUpdateEventMutation(input: {
       onServerErrors([]);
       toast("Event updated");
       toastOperationWarnings(toast, savedEvent);
+      onSaved?.(savedEvent);
       onDismiss();
     },
     onError: (err: unknown) => {
@@ -190,8 +199,9 @@ export function useUpdateEventMutation(input: {
 export function useDeleteEventMutation(input: {
   event: CalendarEvent | undefined;
   onDismiss: () => void;
+  onDeleted?: () => void;
 }) {
-  const { event, onDismiss } = input;
+  const { event, onDismiss, onDeleted } = input;
   const eventId = event?.id;
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -218,6 +228,7 @@ export function useDeleteEventMutation(input: {
       }
     },
     onSuccess: (trashId) => {
+      onDeleted?.();
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
       if (eventId) {
         queryClient.invalidateQueries({

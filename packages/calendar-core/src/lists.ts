@@ -5,6 +5,8 @@ import { z } from "./zod";
 export const LISTS_ACCESS_QUERY_KEY = ["lists", "access"] as const;
 export const LIST_IDEAS_QUERY_KEY = ["lists", "ideas"] as const;
 const LIST_SEARCH_QUERY_KEY = ["lists", "search"] as const;
+const LIST_PLACE_SEARCH_QUERY_KEY = ["lists", "places"] as const;
+const LIST_PLACE_MAP_QUERY_KEY = ["lists", "place-map"] as const;
 
 export function listShareInviteQueryKey(inviteId: string) {
   return ["lists", "invite", inviteId] as const;
@@ -69,6 +71,7 @@ export function listItemAad(id: string): string {
 
 export type ListLinkPreview = Schema<"ListLinkPreview">;
 export type ListSearchResult = Schema<"ListSearchResult">;
+export type ListPlaceResult = Schema<"ListPlaceResult">;
 
 const webUrlSchema = z
   .string()
@@ -108,11 +111,22 @@ export const listIngredientSchema = z.object({
 export const listPlaceSchema = z.object({
   name: text(200),
   area: text(200).optional(),
+  /** Where Apple Maps put it, so maps open on the place itself; places typed by hand have none. */
+  coordinate: z
+    .object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) })
+    .optional(),
 });
 
 export const listTodoSchema = z.object({
   text: text(300),
   done: z.boolean(),
+});
+
+/** A date's day; `id` names this planning, from which each member's account keys its own calendar event, and is missing only on days planned before dates were shared. */
+const listPlannedSchema = z.object({
+  start: z.string().datetime(),
+  end: z.string().datetime(),
+  id: z.string().regex(/^[0-9a-f]{32}$/).optional(),
 });
 
 export const listItemContentSchema = z.object({
@@ -148,9 +162,11 @@ export const listItemContentSchema = z.object({
   steps: z.array(text(1000)).max(40).default([]),
   places: z.array(listPlaceSchema).max(30).optional(),
   todos: z.array(listTodoSchema).max(60).optional(),
-  place: text(200).optional(),
+  /** A date's place; one saved before places were picked is its name alone. */
+  place: z.union([listPlaceSchema, text(200).transform((name): ListPlace => ({ name }))]).optional(),
   cost: text(40).optional(),
   when: text(80).optional(),
+  planned: listPlannedSchema.optional(),
   platform: text(80).optional(),
   rating: z.number().int().min(1).max(5).optional(),
   doneAt: z.string().datetime().optional(),
@@ -163,6 +179,7 @@ export type ListLink = z.infer<typeof listLinkSchema>;
 export type ListIngredient = z.infer<typeof listIngredientSchema>;
 export type ListPlace = z.infer<typeof listPlaceSchema>;
 export type ListTodo = z.infer<typeof listTodoSchema>;
+export type ListPlanned = z.infer<typeof listPlannedSchema>;
 
 export const LIST_DETAIL_TAB_LABELS = {
   watch: "Where to watch",
@@ -182,12 +199,8 @@ export const LIST_DETAIL_TABS: Record<ListKind, readonly ListDetailTab[]> = {
   date: ["notes"],
 };
 
-/** A date's plan, shown together at the top of the open idea: when, where and what it costs. */
-export const LIST_DATE_PLAN_FIELDS = [
-  { field: "when", label: "When", placeholder: "Add a day", maxLength: 80 },
-  { field: "place", label: "Where", placeholder: "Add a place", maxLength: 200 },
-  { field: "cost", label: "Cost", placeholder: "Add a cost", maxLength: 40 },
-] as const;
+/** A date's plan under its day and place, shown together at the top of the open idea: what it costs. */
+export const LIST_DATE_PLAN_FIELDS = [{ field: "cost", label: "Cost", placeholder: "Add a cost", maxLength: 40 }] as const;
 
 export type ListDatePlanField = (typeof LIST_DATE_PLAN_FIELDS)[number]["field"];
 
@@ -510,14 +523,14 @@ export function listDoingSummary(content: ListItemContent, label: string): strin
   }
   const host = content.source ? listLinkHost(content.source.url) : null;
   const store = content.source ? listGameStore(content.source.url) : null;
-  const where = store ?? content.platform ?? content.place ?? content.links[0]?.label ?? host;
+  const where = store ?? content.platform ?? content.place?.name ?? content.links[0]?.label ?? host;
   return where ? `${label} · ${where}` : label;
 }
 
 /** "8.6 IMDb · 2022 · 9 episodes", or what of it is known. */
 export function listSourceSummary(content: ListItemContent): string {
   const source = content.source;
-  if (!source) return content.platform ?? content.place ?? "";
+  if (!source) return content.platform ?? content.place?.name ?? "";
   const parts = [
     source.score != null ? `${source.score} ${source.site ?? ""}`.trim() : source.site,
     source.year,
@@ -607,11 +620,19 @@ export function listPlaceFromText(value: string): ListPlace | null {
   return area ? { name: trimmed, area } : { name: trimmed };
 }
 
-/** Adds a typed place; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
-export function addListPlace(content: ListItemContent, value: string): ListItemContent {
-  const place = listPlaceFromText(value);
+/** A place Apple Maps suggested, with its address as its area. */
+export function listPlaceFromResult(result: ListPlaceResult): ListPlace {
+  const name = result.name.trim().slice(0, 200);
+  const area = result.address?.trim().slice(0, 200);
+  const coordinate = { latitude: result.latitude, longitude: result.longitude };
+  return area ? { name, area, coordinate } : { name, coordinate };
+}
+
+/** Adds a picked or typed place; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
+export function addListPlace(content: ListItemContent, value: string | ListPlace): ListItemContent {
+  const place = typeof value === "string" ? listPlaceFromText(value) : value;
   const places = content.places ?? [];
-  const label = (entry: ListPlace) => `${entry.name}, ${entry.area ?? ""}`.toLowerCase();
+  const label = (entry: ListPlace) => listPlaceLabel(entry).toLowerCase();
   if (!place || places.length >= LIST_PLACES_MAX || places.some((entry) => label(entry) === label(place))) return content;
   return { ...content, places: [...places, place] };
 }
@@ -620,10 +641,94 @@ export function removeListPlace(content: ListItemContent, index: number): ListIt
   return { ...content, places: (content.places ?? []).filter((_, at) => at !== index) };
 }
 
-/** Apple Maps searched for the place by name, opened only when the user asks. */
-export function listPlaceMapsUrl(place: ListPlace): string {
-  const query = place.area ? `${place.name}, ${place.area}` : place.name;
-  return `https://maps.apple.com/?q=${encodeURIComponent(query)}`;
+/** An idea's place changed to another; changed to one it already lists, the two become one. */
+export function replaceListPlace(content: ListItemContent, index: number, place: ListPlace): ListItemContent {
+  const places = content.places ?? [];
+  const label = listPlaceLabel(place).toLowerCase();
+  if (places.some((entry, at) => at !== index && listPlaceLabel(entry).toLowerCase() === label)) return removeListPlace(content, index);
+  return { ...content, places: places.map((entry, at) => (at === index ? place : entry)) };
+}
+
+/** A date with its place, or without one. */
+export function withListWhere(content: ListItemContent, place: ListPlace | null): ListItemContent {
+  const { place: _previous, ...rest } = content;
+  return place ? { ...rest, place } : rest;
+}
+
+/** "Nara Park, Nara": the place and its area on one line. */
+export function listPlaceLabel(place: ListPlace): string {
+  return place.area ? `${place.name}, ${place.area}` : place.name;
+}
+
+export const LIST_MAPS_APPS = [
+  { app: "apple", label: "Apple Maps" },
+  { app: "google", label: "Google Maps" },
+] as const;
+export type ListMapsApp = (typeof LIST_MAPS_APPS)[number]["app"];
+
+/** The place in Apple or Google Maps, opened only when the user asks: Apple Maps pins it where Apple found it, Google Maps searches its name and address. */
+export function listPlaceMapsUrl(place: ListPlace, app: ListMapsApp): string {
+  const query = encodeURIComponent(listPlaceLabel(place));
+  if (app === "google") return `https://www.google.com/maps/search/?api=1&query=${query}`;
+  const at = place.coordinate;
+  return at ? `https://maps.apple.com/?q=${encodeURIComponent(place.name)}&ll=${at.latitude},${at.longitude}` : `https://maps.apple.com/?q=${query}`;
+}
+
+/** The places to suggest for what is typed, or null for text too short to search. */
+export function listPlaceSearchQuery(text: string): string | null {
+  const query = text.trim();
+  return query.length < LIST_SEARCH_MIN ? null : query.slice(0, LIST_SEARCH_MAX);
+}
+
+export function listPlaceSearchQueryKey(query: string) {
+  return [...LIST_PLACE_SEARCH_QUERY_KEY, query.toLowerCase()] as const;
+}
+
+export type ListMapColorScheme = Schema<"ListMapColorScheme">;
+
+/** Where a place's map is centred, to the five decimals the API asks Apple for. */
+export function listPlaceMapCentre(place: { latitude: number; longitude: number }): string {
+  return `${place.latitude.toFixed(5)},${place.longitude.toFixed(5)}`;
+}
+
+export function listPlaceMapQueryKey(centre: string, scheme: ListMapColorScheme) {
+  return [...LIST_PLACE_MAP_QUERY_KEY, centre, scheme] as const;
+}
+
+/** "800 m", "4.2 km", "45 km" or "7,900 km". */
+export function listPlaceDistanceLabel(km: number): string {
+  if (km < 1) return `${Math.max(100, Math.round(km * 10) * 100)} m`;
+  if (km < 10) return `${km.toFixed(1).replace(/\.0$/, "")} km`;
+  return `${String(Math.round(km)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} km`;
+}
+
+/** What a found place's second line says: its town, else its address, and how far it is. */
+export function listPlaceResultDetail(result: ListPlaceResult): string {
+  const distance = result.distanceKm === null ? null : listPlaceDistanceLabel(result.distanceKm);
+  return [result.locality ?? result.address, distance].filter(Boolean).join(" · ");
+}
+
+/** A found place's key among the results: the API lists each place once, so its name and spot tell them apart. */
+export function listPlaceResultKey(result: ListPlaceResult): string {
+  return `${result.name}\n${result.latitude},${result.longitude}`;
+}
+
+/** A found place's name in parts, the start of each word that begins with a typed word marked, as search fields bold what matched. */
+export function listPlaceNameParts(name: string, typed: string): { text: string; match: boolean }[] {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  const parts: { text: string; match: boolean }[] = [];
+  let at = 0;
+  for (const word of name.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const start = word.index ?? at;
+    const lower = word[0].toLowerCase();
+    const length = Math.max(0, ...words.filter((typedWord) => lower.startsWith(typedWord)).map((typedWord) => typedWord.length));
+    if (length === 0) continue;
+    if (start > at) parts.push({ text: name.slice(at, start), match: false });
+    parts.push({ text: name.slice(start, start + length), match: true });
+    at = start + length;
+  }
+  if (at < name.length) parts.push({ text: name.slice(at), match: false });
+  return parts;
 }
 
 /** Adds a typed to-do at the end; blank ones, ones already listed (ignoring case) and ones past the limit are skipped. */
@@ -676,9 +781,9 @@ function listBlockFilled(content: ListItemContent, block: ListBlock): boolean {
   }
 }
 
-/** A date keeps when it is and what it costs in its plan, not in blocks. */
+/** A date keeps its day and cost in its plan; a "when" written before days were picked still shows until it is cleared. */
 function inDatePlan(content: ListItemContent, block: ListBlock): boolean {
-  return content.kind === "date" && (block === "when" || block === "budget");
+  return content.kind === "date" && (block === "budget" || (block === "when" && !content.when));
 }
 
 /** The blocks an idea's notes show: those with something in them and those just added. */
@@ -695,9 +800,9 @@ export function listOfferedBlocks(content: ListItemContent, shown: readonly List
 export type ListIdeaAction =
   | { type: "watch" }
   | { type: "link"; label: string; url: string }
-  | { type: "schedule" }
+  | { type: "when" }
   | { type: "places" }
-  | { type: "maps"; url: string }
+  | { type: "maps"; place: ListPlace }
   | { type: "episode" }
   | { type: "toBuy"; count: number }
   | { type: "todos"; summary: string }
@@ -714,7 +819,7 @@ function listGameLink(content: ListItemContent): { label: string; url: string } 
 
 function listMainAction(content: ListItemContent): ListIdeaAction {
   if (content.kind === "watch") return { type: "watch" };
-  if (content.kind === "date") return { type: "schedule" };
+  if (content.kind === "date") return { type: "when" };
   if (content.kind === "cook" && content.source) return { type: "link", label: "Recipe", url: content.source.url };
   const game = content.kind === "play" ? listGameLink(content) : null;
   if (game) return { type: "link", ...game };
@@ -725,7 +830,7 @@ function listMainAction(content: ListItemContent): ListIdeaAction {
 function listNextAction(content: ListItemContent, main: ListIdeaAction): ListIdeaAction {
   if (listCountsEpisodes(content) && content.stage !== "done") return { type: "episode" };
   if (content.kind === "cook" && content.ingredients.length > 0) return { type: "toBuy", count: listIngredientsToBuy(content) };
-  if (content.kind === "date" && content.place) return { type: "maps", url: listPlaceMapsUrl({ name: content.place }) };
+  if (content.kind === "date" && content.place) return { type: "maps", place: content.place };
   if ((content.todos ?? []).length > 0) return { type: "todos", summary: listTodosSummary(content) };
   return main.type === "note" ? { type: "add" } : { type: "note" };
 }
@@ -740,5 +845,5 @@ export function listIdeaActions(content: ListItemContent): [ListIdeaAction, List
 export function listEventSeed(content: ListItemContent): { title: string; location?: string } {
   // Event titles stop at 255 characters, list titles at 300.
   const title = content.title.slice(0, 255);
-  return content.place ? { title, location: content.place } : { title };
+  return content.place ? { title, location: listPlaceLabel(content.place).slice(0, 255) } : { title };
 }

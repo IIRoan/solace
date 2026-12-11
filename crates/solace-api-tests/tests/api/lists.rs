@@ -1,4 +1,4 @@
-//! `/api/lists`: the per-account grant, sealed ideas scoped to their owner or shared list, shared lists and their invites, link previews that refuse private hosts, title search and where-to-watch lookups.
+//! `/api/lists`: the per-account grant, sealed ideas scoped to their owner or shared list, shared lists and their invites, link previews that refuse private hosts, title and place search and where-to-watch lookups.
 
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
@@ -153,6 +153,15 @@ async fn anonymous_callers_are_refused() {
             json!({"query": "example", "source": "imdb"}),
         )
         .await));
+    expect_unauthorized(&ok(anon
+        .post("/api/lists/places", json!({"query": "example park"}))
+        .await));
+    expect_unauthorized(&ok(anon
+        .post(
+            "/api/lists/places/map",
+            json!({"latitude": 52.0, "longitude": 4.0, "colorScheme": "dark"}),
+        )
+        .await));
     expect_unauthorized(&ok(anon.post("/api/lists/share", sealed_key()).await));
     expect_unauthorized(&ok(anon.delete("/api/lists/share").await));
     expect_unauthorized(&ok(anon.post("/api/lists/share/end", json!({})).await));
@@ -196,6 +205,13 @@ async fn accounts_without_the_grant_see_it_disabled_and_are_refused() {
         user.post(
             "/api/lists/search",
             json!({"query": "example", "source": "imdb"}),
+        )
+        .await,
+        user.post("/api/lists/places", json!({"query": "example park"}))
+            .await,
+        user.post(
+            "/api/lists/places/map",
+            json!({"latitude": 52.0, "longitude": 4.0, "colorScheme": "dark"}),
         )
         .await,
         user.post("/api/lists/share", {
@@ -594,6 +610,89 @@ async fn title_search_needs_two_to_a_hundred_characters_and_a_known_site() {
             .await,
         "userId",
     );
+}
+
+#[tokio::test]
+async fn place_search_takes_two_to_a_hundred_characters_and_says_when_apple_maps_is_off() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    grant(&app.db, &user).await;
+    for (query, message) in [
+        (json!(" a "), "String must contain at least 2 character(s)"),
+        (
+            json!("x".repeat(101)),
+            "String must contain at most 100 character(s)",
+        ),
+    ] {
+        expect_invalid(
+            &user
+                .post("/api/lists/places", json!({"query": query}))
+                .await,
+            message,
+            "query",
+        );
+    }
+    expect_unknown_field(
+        &user
+            .post(
+                "/api/lists/places",
+                json!({"query": "example park", "userId": "someone-else"}),
+            )
+            .await,
+        "userId",
+    );
+    // The suite runs without a Maps ID key, so the search is off and says so instead of finding nothing.
+    ok(user
+        .post("/api/lists/places", json!({"query": "example park"}))
+        .await
+        .expect_error(
+            503,
+            "Upstream Service Error",
+            "Place search is not available right now.",
+        ));
+}
+
+#[tokio::test]
+async fn place_maps_take_a_point_on_earth_and_a_scheme_and_say_when_apple_maps_is_off() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let map = |latitude: f64, longitude: f64, scheme: &str| json!({"latitude": latitude, "longitude": longitude, "colorScheme": scheme});
+    grant(&app.db, &user).await;
+    for (body, message, field) in [
+        (
+            map(90.5, 4.0, "dark"),
+            "Number must be less than or equal to 90",
+            "latitude",
+        ),
+        (
+            map(52.0, -180.5, "dark"),
+            "Number must be greater than or equal to -180",
+            "longitude",
+        ),
+        (
+            map(52.0, 4.0, "sepia"),
+            "Invalid enum value. Expected 'light' | 'dark', received 'sepia'",
+            "colorScheme",
+        ),
+    ] {
+        expect_invalid(
+            &user.post("/api/lists/places/map", body).await,
+            message,
+            field,
+        );
+    }
+    let mut extra = map(52.0, 4.0, "light");
+    extra["userId"] = json!("someone-else");
+    expect_unknown_field(&user.post("/api/lists/places/map", extra).await, "userId");
+    // The suite runs without a Maps ID key, so the map is off and says so.
+    ok(user
+        .post("/api/lists/places/map", map(52.0, 4.0, "light"))
+        .await
+        .expect_error(
+            503,
+            "Upstream Service Error",
+            "The map is not available right now.",
+        ));
 }
 
 #[tokio::test]

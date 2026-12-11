@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, jest } from "@jest/globals";
 import { NoopE2eeProvider } from "@workspace/e2ee";
 import {
@@ -6,6 +7,7 @@ import {
   listShareSettingsAad,
   mergeListSections,
   resolveListSections,
+  type Calendar,
   type ListItemContent,
   type ListSection,
   type UserSettings,
@@ -13,6 +15,7 @@ import {
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { syncListDateEvents } from "../use-lists";
 
 class SealingProvider extends NoopE2eeProvider {
   async hasActiveSession() {
@@ -398,5 +401,77 @@ describe("shared list sections", () => {
     expect(write).toHaveBeenCalledWith({ listSections: mergeListSections([hikes], resolveListSections([books])) });
     expect(write.mock.invocationCallOrder[0]).toBeLessThan(leave.mock.invocationCallOrder[0] ?? 0);
     expect(board.leftShare).toBe(true);
+  });
+});
+
+describe("a planned date's own event in each account's calendar", () => {
+  const PLAN = "d".repeat(32);
+  const GONE = "f".repeat(32);
+  const day = { start: "2026-12-19T18:00:00.000Z", end: "2026-12-19T20:00:00.000Z" };
+  const later = { start: "2026-12-20T18:00:00.000Z", end: "2026-12-20T20:00:00.000Z" };
+  const settings = { timezone: "Europe/Amsterdam", defaultCalendarId: "cal" };
+  const notFound = { statusCode: 404, message: "Not found" };
+  const calendars = async () => [{ id: "cal", kind: "owned", isSyncOnly: false, isDefault: true, isVisible: true, name: "Home" } as Calendar];
+  const dateIdea = (range: typeof day) => ({
+    id: ID,
+    shareId: "s".repeat(32),
+    createdAt: at,
+    updatedAt: at,
+    content: { ...content, kind: "date", planned: { ...range, id: PLAN } } as ListItemContent,
+  });
+
+  function eventsApi(create: () => Promise<never> = async () => ({ id: "x" }) as never) {
+    return {
+      listDateEventId: jest.fn(async (plan: string) => `event-${plan.slice(0, 4)}`),
+      createEvent: jest.fn(async (..._args: unknown[]) => create()),
+      updateEvent: jest.fn(async (..._args: unknown[]) => ({}) as never),
+      deleteEvent: jest.fn(async (..._args: unknown[]): Promise<never> => {
+        throw notFound;
+      }),
+    };
+  }
+
+  it("makes the account's own event under its keyed id for a date the other member planned", async () => {
+    const api = eventsApi();
+    await expect(syncListDateEvents(api, [dateIdea(day)], {}, settings, calendars)).resolves.toEqual({ held: { [PLAN]: day }, failed: [] });
+    expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ title: content.title, calendarId: "cal", ...day }), "event-dddd");
+  });
+
+  it("takes over the event another device or the event editor already made", async () => {
+    const api = eventsApi(async () => {
+      throw { statusCode: 409, message: "Resource already exists" };
+    });
+    await expect(syncListDateEvents(api, [dateIdea(day)], {}, settings, calendars)).resolves.toEqual({ held: { [PLAN]: day }, failed: [] });
+    expect(api.updateEvent).toHaveBeenCalledWith("event-dddd", { ...day, timezone: "Europe/Amsterdam" });
+  });
+
+  it("moves its event with the date, and removes the one of a date that is gone", async () => {
+    const api = eventsApi();
+    const result = await syncListDateEvents(api, [dateIdea(later)], { [PLAN]: day, [GONE]: day }, settings, calendars);
+    expect(result).toEqual({ held: { [PLAN]: later }, failed: [] });
+    expect(api.updateEvent).toHaveBeenCalledWith("event-dddd", { ...later, timezone: "Europe/Amsterdam" });
+    expect(api.deleteEvent).toHaveBeenCalledWith("event-ffff");
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps a step that failed as it was, to try again", async () => {
+    const api = eventsApi(async () => {
+      throw { statusCode: 500, message: "Server error" };
+    });
+    await expect(syncListDateEvents(api, [dateIdea(day)], {}, settings, calendars)).resolves.toEqual({ held: {}, failed: [PLAN] });
+  });
+
+  it("keys each date's event by the account", async () => {
+    // Stands in for the account's HMAC, which gives every planning its own token.
+    class KeyedProvider extends SealingProvider {
+      async createBlindIndexTokens(value: string) {
+        return [createHash("sha256").update(`account:${value}`).digest("base64url")];
+      }
+    }
+    const { service } = setup(new KeyedProvider());
+    const id = await service.listDateEventId(PLAN);
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    await expect(service.listDateEventId(PLAN)).resolves.toBe(id);
+    await expect(service.listDateEventId(GONE)).resolves.not.toBe(id);
   });
 });

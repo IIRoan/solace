@@ -38,7 +38,7 @@ import type { EventEditorFormState } from "./types";
 
 const DEFAULT_CUSTOM_RULE: RecurrenceRule = { frequency: "weekly", interval: 1 };
 
-function DateChip({
+export function DateChip({
   align,
   desktop,
   disabled,

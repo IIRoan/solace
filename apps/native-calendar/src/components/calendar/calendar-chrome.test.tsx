@@ -180,30 +180,39 @@ it("adds ideas from the bottom bar on the Lists page", () => {
   expect(lists.setMode).toHaveBeenCalledWith("calendar");
 });
 
-it("hides Done and opens Lists settings from the Lists toolbar", () => {
-  const onToggleDone = jest.fn();
+it("hides On hold and Done and opens Lists settings from the Lists toolbar", () => {
+  const toggleHold = jest.fn();
+  const toggleDone = jest.fn();
   const onOpenSettings = jest.fn();
-  const header = (doneHidden: boolean) => (
+  const header = (hidden: boolean) => (
     <CalendarTopToolbar
       currentDate={new Date(2026, 11, 3)}
       timezone="Europe/Amsterdam"
       onOpenDrawer={jest.fn()}
       onOpenCalendars={jest.fn()}
       onOpenAccount={jest.fn()}
-      lists={{ doneHidden, doneCount: 3, onToggleDone, onOpenSettings }}
+      lists={{
+        hold: { hidden, count: 5, toggle: toggleHold },
+        done: { hidden, count: 3, toggle: toggleDone },
+        onOpenSettings,
+      }}
     />
   );
   render(header(false));
   expect(container.textContent).toBe("Lists");
   expect(container.querySelector('button[aria-label="Calendars"]')).toBeNull();
+  press("Hide On hold");
   press("Hide Done");
   press("Lists settings");
-  expect(onToggleDone).toHaveBeenCalledTimes(1);
+  expect(toggleHold).toHaveBeenCalledTimes(1);
+  expect(toggleDone).toHaveBeenCalledTimes(1);
   expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
   render(header(true));
+  press("Show On hold, 5");
   press("Show Done, 3");
-  expect(onToggleDone).toHaveBeenCalledTimes(2);
+  expect(toggleHold).toHaveBeenCalledTimes(2);
+  expect(toggleDone).toHaveBeenCalledTimes(2);
 });
 
 it("steps the view back and forward from the drawer", () => {

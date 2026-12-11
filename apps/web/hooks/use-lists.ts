@@ -2,6 +2,8 @@
 
 import {
   DEFAULT_LISTS_PREFERENCES,
+  resolveTimeFormat,
+  resolveTimezone,
   type ListIdea,
   type ListItemContent,
   type ListWhereToWatchRequest,
@@ -9,8 +11,13 @@ import {
 } from "@workspace/calendar-core";
 import {
   useAddListIdea as useSharedAddListIdea,
+  useListDateEvents as useSharedListDateEvents,
+  useListDateShared as useSharedListDateShared,
   useListIdeas as useSharedListIdeas,
   useListPicturesRefresh as useSharedListPicturesRefresh,
+  useListPlaceMap as useSharedListPlaceMap,
+  useListPlaceSearch as useSharedListPlaceSearch,
+  useListPlan as useSharedListPlan,
   useListSearch as useSharedListSearch,
   useListSections as useSharedListSections,
   useListShareInvite as useSharedListShareInvite,
@@ -20,6 +27,7 @@ import {
   type ListsPlatform,
 } from "@workspace/calendar-client/use-lists";
 import { toast } from "@workspace/ui/lib/toast";
+import { useTheme } from "next-themes";
 
 import { useSettings } from "@/hooks/use-settings";
 import { useUnlockedUserId } from "@/hooks/use-unlocked-user-id";
@@ -87,6 +95,35 @@ export function useListPicturesRefresh() {
   useSharedListPicturesRefresh(useListsPlatform(), unlocked && access.data === true);
 }
 
+/** Keeps this account's calendar holding its own event for each planned date, the other member's of a shared list included; only the Lists page mounts it. */
+export function useListDateEvents() {
+  const { unlocked, access } = useAccessQuery();
+  const { settings } = useSettings();
+  useSharedListDateEvents(
+    useListsPlatform(),
+    {
+      timezone: resolveTimezone(settings?.timezone),
+      defaultCalendarId: settings?.defaultCalendarId,
+      held: settings ? (settings.listDateEvents ?? {}) : undefined,
+    },
+    unlocked && access.data === true,
+  );
+}
+
+type WeekStart = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+/** Puts a date idea's day in the calendar, with the time zone, clock and week start its fields use; `shared` when it goes in the other member's calendar too. */
+export function useListPlan(idea: ListIdea) {
+  const { settings } = useSettings();
+  const { unlocked, access } = useAccessQuery();
+  const platform = useListsPlatform();
+  const timezone = resolveTimezone(settings?.timezone);
+  const plan = useSharedListPlan(platform, { timezone, defaultCalendarId: settings?.defaultCalendarId });
+  const shared = useSharedListDateShared(platform, unlocked && access.data === true, idea);
+  const weekStartsOn = ((settings?.weekStartDay ?? 1) % 7) as WeekStart;
+  return { plan, shared, timezone, timeFormat: resolveTimeFormat(settings?.timeFormat), weekStartsOn };
+}
+
 type IdeaWrites = {
   remove: { mutate: (id: string) => unknown };
   create: { mutate: (change: { id: string; content: ListItemContent }) => unknown };
@@ -105,6 +142,17 @@ export function deleteListIdea(lists: IdeaWrites, idea: ListIdea) {
 /** Films, series, anime and games matching what is typed in the Lists search field. */
 export function useListSearch(text: string, kind: string | null) {
   return useSharedListSearch(calendarApiService, text, kind);
+}
+
+/** Places Apple Maps suggests for what is typed in a place field. */
+export function useListPlaceSearch(text: string) {
+  return useSharedListPlaceSearch(calendarApiService, text);
+}
+
+/** Apple's map around a place, drawn for the theme on screen. */
+export function useListPlaceMap(place: { latitude: number; longitude: number } | null) {
+  const { resolvedTheme } = useTheme();
+  return useSharedListPlaceMap(calendarApiService, place, resolvedTheme === "dark" ? "dark" : "light");
 }
 
 /** Adds a search result, link or typed idea, offering Undo in a toast. */

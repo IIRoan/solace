@@ -83,6 +83,7 @@ export * from "./invitation-encryption";
 export * from "./operation-warnings";
 export * from "./recent-contacts";
 export * from "./lists";
+export * from "./lists-plan";
 export * from "./lists-sections";
 export * from "./lists-share";
 export * from "./lists-watch";

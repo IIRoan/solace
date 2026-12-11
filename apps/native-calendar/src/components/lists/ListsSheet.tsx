@@ -1,8 +1,6 @@
-import React from "react";
-import type { CreateEventRequest } from "@workspace/calendar-core";
+import React, { useCallback, useState } from "react";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { SheetPageStack, useSheetPageStack } from "@workspace/native-core/components/sheet/SheetPageStack";
-import { useDeferredSheetAction } from "@workspace/native-core/hooks/use-deferred-sheet-action";
 import type { ListsPageState } from "../../hooks/use-lists-page";
 import {
   LISTS_COUNTRY_PAGE,
@@ -13,20 +11,19 @@ import {
   listSectionPageId,
   listStagePageId,
 } from "../../lib/lists-sheet";
-import { useSheet } from "../../providers/SheetProvider";
 import { ListIdeaPage, ListMorePage, ListStagePage } from "./ListIdeaPage";
+import type { ListPlace } from "@workspace/calendar-core";
+import { ListMapsProvider, ListMapsSheet, ListPlaceSearchProvider, ListPlaceSheet, type ListPlaceSearchTarget } from "./ListPlaceSheet";
 import { ListNewSectionPage, ListSectionPage } from "./ListSectionPages";
 import { ListsCountryPage, ListsSettingsPage } from "./ListsSettingsPage";
 
-type Schedule = (values: Partial<CreateEventRequest>) => void;
-
-/** One page of Lists' drawer: an idea, its More and Move to, or Lists settings and the pages under it. */
-function ListsSheetContent({ pageId, onClose, onSchedule }: { pageId: string; onClose: () => void; onSchedule: Schedule }) {
+/** One page of Lists' drawer: an idea, its More and Move to pages, or Lists settings and the pages under it. */
+function ListsSheetContent({ pageId, onClose }: { pageId: string; onClose: () => void }) {
   const ideaId = listIdeaPageId(pageId);
   const sectionId = listSectionPageId(pageId);
   const stageId = listStagePageId(pageId);
   const moreId = listMorePageId(pageId);
-  if (ideaId) return <ListIdeaPage id={ideaId} onClose={onClose} onSchedule={onSchedule} />;
+  if (ideaId) return <ListIdeaPage id={ideaId} onClose={onClose} />;
   if (stageId) return <ListStagePage id={stageId} />;
   if (moreId) return <ListMorePage id={moreId} onClose={onClose} />;
   if (pageId === LISTS_SETTINGS_PAGE) return <ListsSettingsPage />;
@@ -36,37 +33,39 @@ function ListsSheetContent({ pageId, onClose, onSchedule }: { pageId: string; on
   return null;
 }
 
-function ListsPageStack({
-  root,
-  active,
-  onClose,
-  onSchedule,
-}: {
-  root: string;
-  active: boolean;
-  onClose: () => void;
-  onSchedule: Schedule;
-}) {
+function ListsPageStack({ root, active, onClose }: { root: string; active: boolean; onClose: () => void }) {
   const state = useSheetPageStack(root, active);
-  return (
-    <SheetPageStack
-      state={state}
-      renderPage={(pageId) => <ListsSheetContent pageId={pageId} onClose={onClose} onSchedule={onSchedule} />}
-    />
-  );
+  return <SheetPageStack state={state} renderPage={(pageId) => <ListsSheetContent pageId={pageId} onClose={onClose} />} />;
 }
 
-/** The drawer an idea or Lists settings opens in over the Lists page; each opening starts a fresh page stack at its root. */
+/** A drawer risen over Lists' drawer, kept to the opening of it that it belongs to, so a later opening never shows it again. */
+function useOverSheet<T>(drawer: number, drawerOpen: boolean) {
+  const [state, setState] = useState<{ value: T; drawer: number; key: number; open: boolean } | null>(null);
+  const show = useCallback((value: T) => setState((current) => ({ value, drawer, key: (current?.key ?? 0) + 1, open: true })), [drawer]);
+  return {
+    value: state?.value ?? null,
+    visible: drawerOpen && state?.open === true && state.drawer === drawer,
+    presentKey: state?.key ?? 0,
+    show,
+    dismiss: () => setState((current) => current && { ...current, open: false }),
+  };
+}
+
+/** The drawer an idea or Lists settings opens in over the Lists page, each opening starting a fresh page stack at its root, and the place search and maps drawers that rise over it. */
 export function ListsSheet({ lists }: { lists: ListsPageState }) {
-  const { openEventSheet } = useSheet();
-  const { runAfterClose, onCloseComplete } = useDeferredSheetAction(lists.closeSheet);
-  if (!lists.enabled) return null;
   const { root, count, open } = lists.sheet;
-  // A scheduled idea opens the new event once this drawer has gone, so the two never slide at once.
-  const schedule: Schedule = (values) => runAfterClose(() => openEventSheet({ type: "create", values }));
+  const place = useOverSheet<ListPlaceSearchTarget>(count, open);
+  const maps = useOverSheet<ListPlace>(count, open);
+  if (!lists.enabled) return null;
   return (
-    <BottomSheet visible={open} onDismiss={lists.closeSheet} onCloseComplete={onCloseComplete} presentKey={count} snapPoints={[0.92]}>
-      <ListsPageStack key={count} root={root} active={open} onClose={lists.closeSheet} onSchedule={schedule} />
-    </BottomSheet>
+    <ListMapsProvider value={maps.show}>
+      <BottomSheet visible={open} onDismiss={lists.closeSheet} presentKey={count} snapPoints={[0.92]}>
+        <ListPlaceSearchProvider value={place.show}>
+          <ListsPageStack key={count} root={root} active={open} onClose={lists.closeSheet} />
+        </ListPlaceSearchProvider>
+      </BottomSheet>
+      <ListPlaceSheet search={place.value} visible={place.visible} presentKey={place.presentKey} onDismiss={place.dismiss} />
+      <ListMapsSheet place={maps.value} visible={maps.visible} presentKey={maps.presentKey} onDismiss={maps.dismiss} />
+    </ListMapsProvider>
   );
 }

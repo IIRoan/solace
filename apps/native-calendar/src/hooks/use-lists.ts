@@ -3,13 +3,32 @@ import {
   DEFAULT_LISTS_PREFERENCES,
   getErrorMessage,
   groupListIdeas,
+  isApiError,
+  listEventSeed,
+  listPlanDraft,
+  listDateShared,
+  listPlanRange,
+  listPlanWording,
+  listStageHidden,
+  listStageVisibility,
+  newClientEntityId,
+  parseListItemContent,
+  resolveTimeFormat,
+  resolveTimezone,
+  type CalendarEvent,
+  type ListHideableStage,
+  type ListItemContent,
   type ListWhereToWatchRequest,
   type ListsPreferences,
 } from "@workspace/calendar-core";
 import {
   useAddListIdea,
+  useListDateEvents,
   useListIdeas,
   useListPicturesRefresh,
+  useListPlaceMap,
+  useListPlaceSearch,
+  useListPlanned,
   useListSearch,
   useListSections,
   useListShareInvite,
@@ -24,8 +43,10 @@ import { calendarApiService } from "@workspace/native-core/lib/api";
 import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { sealedListStore } from "../lib/lists-sealed-store";
+import { useSheet } from "../providers/SheetProvider";
 
 function useListsPlatform(): ListsPlatform {
   const { toast } = useToast();
@@ -56,9 +77,95 @@ export function useNativeListPicturesRefresh() {
   useListPicturesRefresh(useListsPlatform(), useNativeListsEnabled() && isReady);
 }
 
+/** Keeps this account's calendar holding its own event for each planned date, the other member's of a shared list included; only the Lists page mounts it. */
+export function useNativeListDateEvents() {
+  const { isReady } = useE2ee();
+  const { settings } = useNativeUserSettings();
+  useListDateEvents(
+    useListsPlatform(),
+    {
+      timezone: resolveTimezone(settings?.timezone),
+      defaultCalendarId: settings?.defaultCalendarId,
+      held: settings ? (settings.listDateEvents ?? {}) : undefined,
+    },
+    useNativeListsEnabled() && isReady,
+  );
+}
+
+/** How planning this date is worded, naming both calendars when it sits on a list someone has joined. */
+export function useNativeListPlanWording(id: string) {
+  const { ideas, share } = useNativeListIdeas();
+  const idea = ideas.data?.find((candidate) => candidate.id === id);
+  return listPlanWording(idea ? listDateShared(idea, share.data) : false);
+}
+
+/** The time zone and clock a date's day shows in. */
+export function useNativeListPlan() {
+  const { settings } = useNativeUserSettings();
+  return { timezone: resolveTimezone(settings?.timezone), timeFormat: resolveTimeFormat(settings?.timeFormat) };
+}
+
+/** Opens this account's event for a date in the event editor, or a new one seeded from the date on its day, else this evening; what the editor saves or deletes goes back on the date, and so to the other member's calendar. */
+export function useNativeListEventSheet() {
+  const { openEventSheet } = useSheet();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { timezone } = useNativeListPlan();
+  const { mutate: keep } = useListPlanned(useListsPlatform());
+  // An event deleted in Calendar, or not yet made on this account for a date the other member planned, is not found, so the date starts it anew.
+  const linkedEvent = (eventId: string) =>
+    queryClient
+      .fetchQuery({ queryKey: QUERY_KEYS.eventDetail(eventId), queryFn: () => calendarApiService.getEvent(eventId) })
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (isApiError(error) && error.statusCode === 404) return false;
+          throw error;
+        },
+      );
+  const open = async (id: string, content: ListItemContent) => {
+    const planned = content.planned;
+    const plan = planned?.id ?? newClientEntityId();
+    const eventId = await calendarApiService.listDateEventId(plan);
+    const onSaved = (event: CalendarEvent) =>
+      keep({ id, planned: { start: new Date(event.start).toISOString(), end: new Date(event.end).toISOString(), id: plan } });
+    if (planned?.id && (await linkedEvent(eventId))) {
+      openEventSheet({ type: "edit", eventId, onSaved, onDeleted: () => keep({ id, planned: null }) });
+      return;
+    }
+    const range = planned ? { start: planned.start, end: planned.end } : listPlanRange(listPlanDraft(undefined, timezone), timezone);
+    openEventSheet({ type: "create", eventId, values: listEventSeed(content), ...range, onSaved });
+  };
+  return (id: string, content: ListItemContent) => {
+    open(id, content).catch((error: unknown) => toast(getErrorMessage(error, "The date's event could not be opened."), "error"));
+  };
+}
+
 /** Films, series, anime and games matching what is typed in the Lists search field. */
 export function useNativeListSearch(text: string, kind: string | null) {
   return useListSearch(calendarApiService, text, kind);
+}
+
+/** Saves an idea, refusing content that would not parse back and so leave the idea unopenable. */
+export function useNativeSaveListIdea(id: string, content: ListItemContent | null | undefined) {
+  const { update } = useNativeListIdeas();
+  const { toast } = useToast();
+  return (next: ListItemContent) => {
+    if (next === content) return;
+    if (parseListItemContent(next)) update.mutate({ id, content: next });
+    else toast("That change could not be saved.", "error");
+  };
+}
+
+/** Places Apple Maps suggests for what is typed in a place field. */
+export function useNativeListPlaceSearch(text: string) {
+  return useListPlaceSearch(calendarApiService, text);
+}
+
+/** Apple's map around the place shown above a place page's results, in the app's appearance. */
+export function useNativeListPlaceMap(place: { latitude: number; longitude: number } | null) {
+  const { colorScheme } = useTheme();
+  return useListPlaceMap(calendarApiService, place, colorScheme);
 }
 
 /** Adds a search result, link or typed idea, offering Undo in a toast. */
@@ -112,15 +219,15 @@ export function useNativeListsPreferences() {
   return { preferences, save };
 }
 
-/** Whether Done is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
-export function useNativeHideDone() {
+/** Whether Done or On hold is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
+export function useNativeHideStage(stage: ListHideableStage) {
   const { preferences, save } = useNativeListsPreferences();
   const { ideas } = useNativeListIdeas();
   const { sections } = useNativeListSections();
-  const hidden = preferences.hideDone === true;
+  const hidden = listStageHidden(preferences, stage);
   return {
     hidden,
-    count: groupListIdeas(ideas.data ?? [], null, sections).done.length,
-    toggle: () => save({ hideDone: !hidden }),
+    count: groupListIdeas(ideas.data ?? [], null, sections)[stage].length,
+    toggle: () => save(listStageVisibility(stage, !hidden)),
   };
 }

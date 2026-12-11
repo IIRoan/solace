@@ -871,6 +871,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lists/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Places Apple Maps suggests for a typed place, for an idea's places and a date's where; nothing is stored or logged. */
+        post: operations["searchListPlaces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lists/places/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apple's map around a place the search found, shown beside the results; nothing is stored or logged. */
+        post: operations["getListPlaceMap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lists/search": {
         parameters: {
             query?: never;
@@ -2441,6 +2475,51 @@ export interface components {
         };
         /** @enum {string} */
         ListLinkSource: "myanimelist" | "imdb" | "igdb" | "web";
+        /**
+         * @description The map style matching the app's appearance.
+         * @enum {string}
+         */
+        ListMapColorScheme: "light" | "dark";
+        /** @description Apple's map around a place; neither the place nor the map is stored or logged. */
+        ListPlaceMap: {
+            /** @description A 5:3 WebP `data:` URL with the place at its centre, so devices never contact Apple. */
+            image: string;
+        };
+        ListPlaceMapRequest: {
+            colorScheme: components["schemas"]["ListMapColorScheme"];
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+        };
+        /** @description A place Apple Maps suggests for what is typed. */
+        ListPlaceResult: {
+            /** @description Its address on one line, such as "Nara Park, Nara, Japan". */
+            address: string | null;
+            /** @description Apple's kind of place, such as "Museum" or "Movie theater". */
+            category: string | null;
+            /**
+             * Format: double
+             * @description Kilometres from the search's `near` city, to a tenth.
+             */
+            distanceKm: number | null;
+            /** Format: double */
+            latitude: number;
+            /** @description The town or city it is in, such as "Nara". */
+            locality: string | null;
+            /** Format: double */
+            longitude: number;
+            name: string;
+        };
+        ListPlaceSearchRequest: {
+            query: string;
+        };
+        /** @description Places matching a typed search; neither the query nor the places are stored or logged. */
+        ListPlaceSearchResults: {
+            /** @description The principal city of the account's time zone, which places were ranked near and are measured from, such as "Amsterdam". */
+            near: string | null;
+            results: components["schemas"]["ListPlaceResult"][];
+        };
         /** @description A page about the same title, such as an anime's MyAnimeList entry found for its IMDb link. */
         ListRelatedLink: {
             label: string;
@@ -5124,6 +5203,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListLinkPreview"];
+                };
+            };
+        };
+    };
+    searchListPlaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListPlaceSearchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPlaceSearchResults"];
+                };
+            };
+        };
+    };
+    getListPlaceMap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListPlaceMapRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPlaceMap"];
                 };
             };
         };

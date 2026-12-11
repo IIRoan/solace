@@ -430,6 +430,8 @@ export interface UserSettings {
   listInvite?: string;
   /** The `LIST_PICTURES_VERSION` every idea with a link was last given pictures of. */
   listPicturesVersion?: number;
+  /** The planned dates this account's calendar holds its own event for, the other member's of a shared list included. */
+  listDateEvents?: import("./lists-plan").ListDateEvents;
   createdAt: Date;
   updatedAt: Date;
 }

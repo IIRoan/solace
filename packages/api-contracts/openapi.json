@@ -2018,6 +2018,66 @@
         }
       }
     },
+    "/api/lists/places": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Places Apple Maps suggests for a typed place, for an idea's places and a date's where; nothing is stored or logged.",
+        "operationId": "searchListPlaces",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListPlaceSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListPlaceSearchResults"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lists/places/map": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Apple's map around a place the search found, shown beside the results; nothing is stored or logged.",
+        "operationId": "getListPlaceMap",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListPlaceMapRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListPlaceMap"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/lists/search": {
       "post": {
         "tags": [
@@ -6755,6 +6815,139 @@
           "igdb",
           "web"
         ]
+      },
+      "ListMapColorScheme": {
+        "type": "string",
+        "description": "The map style matching the app's appearance.",
+        "enum": [
+          "light",
+          "dark"
+        ]
+      },
+      "ListPlaceMap": {
+        "type": "object",
+        "description": "Apple's map around a place; neither the place nor the map is stored or logged.",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "A 5:3 WebP `data:` URL with the place at its centre, so devices never contact Apple."
+          }
+        }
+      },
+      "ListPlaceMapRequest": {
+        "type": "object",
+        "required": [
+          "latitude",
+          "longitude",
+          "colorScheme"
+        ],
+        "properties": {
+          "colorScheme": {
+            "$ref": "#/components/schemas/ListMapColorScheme"
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListPlaceResult": {
+        "type": "object",
+        "description": "A place Apple Maps suggests for what is typed.",
+        "required": [
+          "name",
+          "address",
+          "locality",
+          "category",
+          "distanceKm",
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address on one line, such as \"Nara Park, Nara, Japan\"."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Apple's kind of place, such as \"Museum\" or \"Movie theater\"."
+          },
+          "distanceKm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Kilometres from the search's `near` city, to a tenth."
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "locality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The town or city it is in, such as \"Nara\"."
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ListPlaceSearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListPlaceSearchResults": {
+        "type": "object",
+        "description": "Places matching a typed search; neither the query nor the places are stored or logged.",
+        "required": [
+          "results",
+          "near"
+        ],
+        "properties": {
+          "near": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The principal city of the account's time zone, which places were ranked near and are measured from, such as \"Amsterdam\"."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListPlaceResult"
+            }
+          }
+        }
       },
       "ListRelatedLink": {
         "type": "object",

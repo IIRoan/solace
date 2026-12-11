@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
+  CALENDARS_QUERY_KEY,
+  EVENTS_QUERY_KEY,
   LISTS_ACCESS_QUERY_KEY,
   LIST_IDEAS_QUERY_KEY,
   LIST_PICTURES_VERSION,
@@ -10,6 +12,16 @@ import {
   listContentFromPreview,
   listContentFromSearchResult,
   listContentFromTitle,
+  listDateEventChanges,
+  listDateShared,
+  listPlanWording,
+  listPlanCalendarId,
+  listPlanEvent,
+  listPlanRange,
+  listPlaceMapCentre,
+  listPlaceMapQueryKey,
+  listPlaceSearchQuery,
+  listPlaceSearchQueryKey,
   listSearchQuery,
   listSearchQueryKey,
   listWhereToWatchQueryKey,
@@ -21,16 +33,23 @@ import {
   parseListInvite,
   newClientEntityId,
   resolveListSections,
+  withListPlanned,
+  type Calendar,
   type ListBoard,
+  type ListDateEvents,
   type ListIdea,
   type ListItemContent,
+  type ListMapColorScheme,
   type ListLinkPreview,
+  type ListPlanDraft,
+  type ListPlanned,
   type ListSearchResult,
   type ListSection,
   type ListShareInviteView,
   type ListWhereToWatchRequest,
 } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
+import { invalidateEventTrash } from "./event-trash-query-options";
 import type { SealedListStore } from "./sealed-list-store";
 
 export type { SealedListStore } from "./sealed-list-store";
@@ -38,6 +57,11 @@ export type { SealedListStore } from "./sealed-list-store";
 export type ListsApi = Pick<
   CalendarApiService,
   | "getListsAccess"
+  | "getCalendars"
+  | "createEvent"
+  | "listDateEventId"
+  | "updateEvent"
+  | "deleteEvent"
   | "listListIdeas"
   | "createListIdea"
   | "updateListIdea"
@@ -45,6 +69,8 @@ export type ListsApi = Pick<
   | "previewListLink"
   | "listWhereToWatch"
   | "searchListTitles"
+  | "searchListPlaces"
+  | "getListPlaceMap"
   | "createListShare"
   | "createListShareInvite"
   | "openListShareInvite"
@@ -115,14 +141,20 @@ function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | 
   return { site, search };
 }
 
+/** `value` once it has stayed the same for a moment, so typing asks once it pauses. */
+function useSettled<T>(value: T): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return settled;
+}
+
 /** Titles matching what is typed, each site asked once typing pauses and shown as it answers, the section in view's `kind` first; `sites` says which have, `message` why there are none. */
 export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null) {
   const typed = listSearchQuery(text);
-  const [query, setQuery] = useState(typed);
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(typed), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const query = useSettled(typed);
   // One hook per site, not useQueries, so each keeps its placeholder when the query changes.
   const answers = [
     useSiteSearch(api, query, LIST_SEARCH_SITES[0]),
@@ -148,6 +180,49 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
       : "No shows, anime or games match.";
   }
   return { results, sites, searching, message };
+}
+
+/** Places Apple Maps suggests for what is typed, asked once typing pauses; `near` names the city they are measured from, `message` says why there are none. */
+export function useListPlaceSearch(api: Pick<ListsApi, "searchListPlaces">, text: string) {
+  const typed = listPlaceSearchQuery(text);
+  const query = useSettled(typed);
+  const search = useQuery({
+    queryKey: listPlaceSearchQueryKey(query ?? ""),
+    queryFn: () => (query ? api.searchListPlaces(query) : Promise.resolve({ results: [], near: null })),
+    enabled: query !== null,
+    placeholderData: (previous) => previous,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const searching = typed !== null && (typed !== query || search.isFetching);
+  const results = typed === null ? [] : (search.data?.results ?? []);
+  let message: string | null = null;
+  if (typed !== null && !searching && results.length === 0) {
+    message = search.isError ? getErrorMessage(search.error, "Place search is not available right now.") : "No places match.";
+  }
+  return { results, near: search.data?.near ?? null, searching, message };
+}
+
+/** Apple's map around the place shown beside the results, asked once the highlight rests on it; `failed` when there is none to show. */
+export function useListPlaceMap(
+  api: Pick<ListsApi, "getListPlaceMap">,
+  place: { latitude: number; longitude: number } | null,
+  scheme: ListMapColorScheme,
+) {
+  const centre = useSettled(place ? listPlaceMapCentre(place) : null);
+  const map = useQuery({
+    queryKey: listPlaceMapQueryKey(centre ?? "", scheme),
+    queryFn: () => {
+      const [latitude = 0, longitude = 0] = (centre ?? "").split(",").map(Number);
+      return api.getListPlaceMap({ latitude, longitude, colorScheme: scheme });
+    },
+    enabled: centre !== null,
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: false,
+  });
+  const current = place !== null && centre === listPlaceMapCentre(place);
+  return { image: current ? (map.data ?? null) : null, failed: current && map.isError };
 }
 
 async function changeCachedIdeas(
@@ -252,6 +327,180 @@ export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   });
 
   return { ideas, share, create, update, remove, preview };
+}
+
+/** Where planned dates go: the account's time zone and default calendar. */
+export type ListPlanSettings = { timezone: string; defaultCalendarId: string | null | undefined };
+
+/** A date idea given a day, a new one, or none when `draft` is null. */
+export type ListPlanChange = { id: string; content: ListItemContent; draft: ListPlanDraft | null };
+
+type ListEventsApi = Pick<ListsApi, "createEvent" | "updateEvent" | "deleteEvent" | "listDateEventId">;
+
+function ignoreNotFound(error: unknown): void {
+  if (!isApiError(error) || error.statusCode !== 404) throw error;
+}
+
+/** Whether planning this date reaches the other member's calendar too. */
+export function useListDateShared(platform: ListsPlatform, enabled: boolean, idea: Pick<ListIdea, "shareId"> | undefined): boolean {
+  const queryClient = useQueryClient();
+  const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share }).data;
+  return idea ? listDateShared(idea, share) : false;
+}
+
+/** Makes, moves and removes this account's own event for each planned date on the board, and says what its calendar then holds; a step that fails stays as it was, to be tried again. */
+export async function syncListDateEvents(
+  api: ListEventsApi,
+  ideas: readonly ListIdea[],
+  held: ListDateEvents,
+  settings: ListPlanSettings,
+  calendars: () => Promise<Calendar[]>,
+  cleared?: string,
+): Promise<{ held: ListDateEvents; failed: string[] }> {
+  const { add, move, remove } = listDateEventChanges(ideas, held, cleared);
+  const next: ListDateEvents = { ...held };
+  const failed: string[] = [];
+  const step = (plan: string, run: () => Promise<void>) =>
+    run().catch(() => {
+      failed.push(plan);
+    });
+  const timezone = settings.timezone;
+  await Promise.all([
+    ...add.map(({ plan, content, range }) =>
+      step(plan, async () => {
+        const calendarId = listPlanCalendarId(await calendars(), settings.defaultCalendarId);
+        if (!calendarId) throw new Error("No calendar to plan in");
+        const id = await api.listDateEventId(plan);
+        await api.createEvent(listPlanEvent(content, range, calendarId, timezone), id).catch(async (error: unknown) => {
+          // Another of this account's devices, or the event editor, made it already.
+          if (!isApiError(error) || error.statusCode !== 409) throw error;
+          await api.updateEvent(id, { ...range, timezone });
+        });
+        next[plan] = range;
+      }),
+    ),
+    ...move.map(({ plan, range }) =>
+      step(plan, async () => {
+        // One deleted in Calendar stays deleted.
+        await api.updateEvent(await api.listDateEventId(plan), { ...range, timezone }).catch(ignoreNotFound);
+        next[plan] = range;
+      }),
+    ),
+    ...remove.map((plan) =>
+      step(plan, async () => {
+        await api.deleteEvent(await api.listDateEventId(plan)).catch(ignoreNotFound);
+        delete next[plan];
+      }),
+    ),
+  ]);
+  return { held: next, failed };
+}
+
+/** Brings the calendar in line with the cached board from the account's settings as they are now, keeping what it then holds there. */
+async function syncDates(platform: ListsPlatform, queryClient: QueryClient, settings: ListPlanSettings, cleared?: string) {
+  const ideas = cachedBoard(queryClient)?.ideas ?? [];
+  const held = (await platform.api.getUserSettings()).listDateEvents ?? {};
+  const calendars = () =>
+    queryClient.fetchQuery({ queryKey: CALENDARS_QUERY_KEY, queryFn: () => platform.api.getCalendars(), staleTime: 60_000 });
+  const result = await syncListDateEvents(platform.api, ideas, held, settings, calendars, cleared);
+  const changed = JSON.stringify(result.held) !== JSON.stringify(held);
+  if (changed) {
+    await platform.api.updateUserSettings({ listDateEvents: result.held });
+    platform.refreshSettings();
+    await Promise.all([queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY }), invalidateEventTrash(queryClient)]);
+  }
+  return result;
+}
+
+/** Keeps this account's calendar holding its own event for each planned date on the board, the other member's of a shared list included; `held` is the account's `listDateEvents` once its settings loaded. Mount it once, where the board loads. */
+export function useListDateEvents(
+  platform: ListsPlatform,
+  settings: ListPlanSettings & { held: ListDateEvents | undefined },
+  enabled: boolean,
+) {
+  const queryClient = useQueryClient();
+  const ideas = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.ideas }).data;
+  const { timezone, defaultCalendarId, held } = settings;
+  const { mutate } = useMutation({
+    scope: LIST_WRITES,
+    mutationFn: () => syncDates(platform, queryClient, { timezone, defaultCalendarId }),
+  });
+  const { add, move, remove } = ideas && held ? listDateEventChanges(ideas, held) : { add: [], move: [], remove: [] };
+  const pending = add.length + move.length + remove.length > 0;
+  useEffect(() => {
+    if (pending) mutate();
+  }, [ideas, pending, mutate]);
+}
+
+/** Gives a date idea its day, moves it or clears it; this account's event follows at once, and the other member's when their Solace next loads the board. */
+export function useListPlan(platform: ListsPlatform, settings: ListPlanSettings) {
+  const queryClient = useQueryClient();
+  const calendars = () =>
+    queryClient.fetchQuery({ queryKey: CALENDARS_QUERY_KEY, queryFn: () => platform.api.getCalendars(), staleTime: 60_000 });
+  return useMutation({
+    scope: LIST_WRITES,
+    mutationFn: async ({ id, content, draft }: ListPlanChange) => {
+      const range = draft ? listPlanRange(draft, settings.timezone) : null;
+      if (range && !listPlanCalendarId(await calendars(), settings.defaultCalendarId))
+        throw new Error("Add a calendar first, then plan the date.");
+      const plan = content.planned?.id ?? newClientEntityId();
+      const board = cachedBoard(queryClient);
+      const cached = board?.ideas.find((idea) => idea.id === id);
+      const wording = listPlanWording(cached ? listDateShared(cached, board?.share) : false);
+      // Other edits may have landed meanwhile, so the day goes onto the idea as it is now.
+      const latest = cached?.content ?? content;
+      const idea = await platform.api.updateListIdea(
+        id,
+        withListPlanned(latest, range ? { ...range, id: plan } : null),
+        editShare(cachedBoard(queryClient), id),
+      );
+      storeIdea(queryClient, idea);
+      const { failed } = await syncDates(platform, queryClient, settings, range ? undefined : plan);
+      if (failed.includes(plan)) throw new Error("The date is saved, but your calendar could not follow it yet.");
+      if (!range) return wording.removed;
+      return content.planned?.id ? wording.moved : wording.added;
+    },
+    onMutate: ({ id, content, draft }) => {
+      const plan = content.planned?.id;
+      const next = withListPlanned(content, draft ? { ...listPlanRange(draft, settings.timezone), ...(plan ? { id: plan } : {}) } : null);
+      return changeCachedIdeas(queryClient, (cached) => cached.map((idea) => (idea.id === id ? { ...idea, content: next } : idea)));
+    },
+    onSuccess: (message) => platform.notify(message, "success"),
+    onError: (error, _change, context) => {
+      if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
+      platform.notify(getErrorMessage(error, "The date could not be planned."), "error");
+      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
+    },
+  });
+}
+
+/** A date given the day of the event the event editor saved for it, or none once that event is deleted. */
+export type ListPlannedChange = { id: string; planned: ListPlanned | null };
+
+/** Keeps on a date the day of its event as the event editor saved it, for apps that plan dates in that editor. */
+export function useListPlanned(platform: ListsPlatform) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    scope: LIST_WRITES,
+    // Read when its turn comes, so edits queued before it are kept.
+    mutationFn: async ({ id, planned }: ListPlannedChange) => {
+      const board = cachedBoard(queryClient);
+      const content = board?.ideas.find((idea) => idea.id === id)?.content;
+      return content ? platform.api.updateListIdea(id, withListPlanned(content, planned), editShare(board, id)) : null;
+    },
+    onMutate: ({ id, planned }) =>
+      changeCachedIdeas(queryClient, (cached) =>
+        cached.map((idea) => (idea.id === id && idea.content ? { ...idea, content: withListPlanned(idea.content, planned) } : idea)),
+      ),
+    onSuccess: (idea) => {
+      if (idea) storeIdea(queryClient, idea);
+    },
+    onError: (error, _change, context) => {
+      if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
+      platform.notify(getErrorMessage(error, "The date could not keep its day."), "error");
+      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
+    },
+  });
 }
 
 /** Under the API's 30 link reads a minute, leaving room for the ideas the user adds meanwhile. */

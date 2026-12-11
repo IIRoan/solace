@@ -592,6 +592,35 @@
     ::view-transition-new(root) {
       animation-name: route-root-enter;
     }
+
+    /* Lists folding a stage (use-stage-rails.ts): each idea glides and resizes as a clipped box at its own size, so text never stretches. */
+    html[data-lists-motion]::view-transition-group(*) {
+      animation-duration: 320ms;
+      animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+      border-radius: 16px;
+      overflow: clip;
+    }
+
+    html[data-lists-motion]::view-transition-old(*),
+    html[data-lists-motion]::view-transition-new(*) {
+      animation-duration: 200ms;
+      block-size: auto;
+      inline-size: auto;
+    }
+
+    html[data-lists-motion]::view-transition-group(root) {
+      animation: none;
+      border-radius: 0;
+      overflow: visible;
+    }
+
+    html[data-lists-motion]::view-transition-old(root) {
+      display: none;
+    }
+
+    html[data-lists-motion]::view-transition-new(root) {
+      animation: none;
+    }
   }
 
   /* No filter: blur() here; it forces a full-page repaint per frame instead of a composited fade. */
