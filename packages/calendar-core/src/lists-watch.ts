@@ -1,5 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
-import type { ListItemContent } from "./lists";
+import { LIST_STAGES, type ListItemContent, type ListStage } from "./lists";
 import { z } from "./zod";
 
 export type ListStreamingService = Schema<"ListStreamingService">;
@@ -62,15 +62,34 @@ const ownSiteSchema = z.union([
     }, "Enter a web address that starts with http or https."),
 ]);
 
-/** Lists settings, sealed with the other app preferences: the country streaming is checked in, own sites for what none of the services carry, and whether Done is hidden. */
+/** Lists settings, sealed with the other app preferences: the country streaming is checked in, own sites for what none of the services carry, and whether Done and On hold are hidden. */
 export const listsPreferencesSchema = z.strictObject({
   country: z.union([z.literal(""), z.string().refine((code) => listCountryName(code) !== null)]),
   animeSite: ownSiteSchema,
   watchSite: ownSiteSchema,
   hideDone: z.boolean().optional(),
+  hideHold: z.boolean().optional(),
 });
 
 export type ListsPreferences = z.infer<typeof listsPreferencesSchema>;
+
+/** The stages the board can hide. */
+export type ListHideableStage = "done" | "hold";
+
+export function listStageHidden(preferences: ListsPreferences, stage: ListStage): boolean {
+  if (stage === "done") return preferences.hideDone === true;
+  return stage === "hold" && preferences.hideHold === true;
+}
+
+/** The stages the board shows, in order. */
+export function listShownStages(preferences: ListsPreferences): ListStage[] {
+  return LIST_STAGES.filter((stage) => !listStageHidden(preferences, stage));
+}
+
+/** The settings change that hides or shows Done or On hold. */
+export function listStageVisibility(stage: ListHideableStage, hidden: boolean): Partial<ListsPreferences> {
+  return stage === "done" ? { hideDone: hidden } : { hideHold: hidden };
+}
 
 export const DEFAULT_LISTS_PREFERENCES: ListsPreferences = { country: "", animeSite: "", watchSite: "" };
 

@@ -9,11 +9,14 @@ import {
   listDateShared,
   listPlanRange,
   listPlanWording,
+  listStageHidden,
+  listStageVisibility,
   newClientEntityId,
   parseListItemContent,
   resolveTimeFormat,
   resolveTimezone,
   type CalendarEvent,
+  type ListHideableStage,
   type ListItemContent,
   type ListWhereToWatchRequest,
   type ListsPreferences,
@@ -216,15 +219,15 @@ export function useNativeListsPreferences() {
   return { preferences, save };
 }
 
-/** Whether Done is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
-export function useNativeHideDone() {
+/** Whether Done or On hold is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
+export function useNativeHideStage(stage: ListHideableStage) {
   const { preferences, save } = useNativeListsPreferences();
   const { ideas } = useNativeListIdeas();
   const { sections } = useNativeListSections();
-  const hidden = preferences.hideDone === true;
+  const hidden = listStageHidden(preferences, stage);
   return {
     hidden,
-    count: groupListIdeas(ideas.data ?? [], null, sections).done.length,
-    toggle: () => save({ hideDone: !hidden }),
+    count: groupListIdeas(ideas.data ?? [], null, sections)[stage].length,
+    toggle: () => save(listStageVisibility(stage, !hidden)),
   };
 }

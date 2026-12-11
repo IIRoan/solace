@@ -8,7 +8,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { utcToPickerDate } from "@workspace/calendar-core";
+import { LIST_STAGE_LABELS, utcToPickerDate, type ListHideableStage } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
@@ -16,13 +16,22 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { formatCalendarHeaderTitle } from "./calendar-header-utils";
 import { useCurrentDateTime } from "./useCurrentDateTime";
 
+/** A stage the Lists page can hide: whether it is hidden, how many ideas it holds, and the toggle. */
+interface StageToggle {
+  hidden: boolean;
+  count: number;
+  toggle: () => void;
+}
+
 /** The Lists page's toolbar actions, shown in place of the month and calendars. */
 interface ListsToolbarActions {
-  doneHidden: boolean;
-  doneCount: number;
-  onToggleDone: () => void;
+  hold: StageToggle;
+  done: StageToggle;
   onOpenSettings: () => void;
 }
+
+// Both toggles are eyes, so each carries its stage's mark.
+const STAGE_MARK: Record<ListHideableStage, keyof typeof Feather.glyphMap> = { hold: "pause", done: "check" };
 
 interface CalendarTopToolbarProps {
   currentDate: Date;
@@ -62,23 +71,15 @@ export function CalendarTopToolbar({
           >
             Lists
           </Text>
-          <Pressable
-            onPress={lists.onToggleDone}
-            style={({ pressed }) => [
-              styles.iconButton,
-              pressed && styles.pressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={
-              lists.doneHidden ? `Show Done, ${lists.doneCount}` : "Hide Done"
-            }
-          >
-            <Feather
-              name={lists.doneHidden ? "eye" : "eye-off"}
-              size={21}
-              color={theme.colors.foreground}
+          {(["hold", "done"] as const).map((stage) => (
+            <StageToggleButton
+              key={stage}
+              stage={stage}
+              toggle={lists[stage]}
+              styles={styles}
+              theme={theme}
             />
-          </Pressable>
+          ))}
           <Pressable
             onPress={lists.onOpenSettings}
             style={({ pressed }) => [
@@ -155,6 +156,43 @@ export function CalendarTopToolbar({
   );
 }
 
+function StageToggleButton({
+  stage,
+  toggle,
+  styles,
+  theme,
+}: {
+  stage: ListHideableStage;
+  toggle: StageToggle;
+  styles: ReturnType<typeof createStyles>;
+  theme: ThemeTokens;
+}) {
+  const label = LIST_STAGE_LABELS[stage];
+  return (
+    <Pressable
+      onPress={toggle.toggle}
+      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={
+        toggle.hidden ? `Show ${label}, ${toggle.count}` : `Hide ${label}`
+      }
+    >
+      <Feather
+        name={toggle.hidden ? "eye" : "eye-off"}
+        size={21}
+        color={theme.colors.foreground}
+      />
+      <View style={styles.stageMark}>
+        <Feather
+          name={STAGE_MARK[stage]}
+          size={11}
+          color={theme.colors.foreground}
+        />
+      </View>
+    </Pressable>
+  );
+}
+
 function createStyles(theme: ThemeTokens) {
   const view = {
     shell: {
@@ -183,6 +221,19 @@ function createStyles(theme: ThemeTokens) {
     },
     pressed: {
       opacity: 0.6,
+    },
+    stageMark: {
+      position: "absolute" as const,
+      right: 3,
+      bottom: 4,
+      width: 18,
+      height: 18,
+      borderRadius: theme.borderRadius.full,
+      borderWidth: 2,
+      borderColor: theme.colors.background,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      backgroundColor: theme.colors.muted,
     },
   } satisfies Record<string, ViewStyle>;
 

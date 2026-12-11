@@ -15,7 +15,6 @@ import {
 import Animated, { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
-  LIST_STAGES,
   LIST_STAGE_LABELS,
   groupListIdeas,
   isListLink,
@@ -25,6 +24,7 @@ import {
   listSearchResultSummary,
   listSectionIcon,
   listSectionOf,
+  listShownStages,
   stepListProgress,
   withListMove,
   withListPlace,
@@ -408,10 +408,9 @@ export function ListsBoardPage({
     setMove(place);
     lists.update.mutate({ id: idea.id, content: withListPlace(idea.content, place) }, { onError: () => setMove(null) });
   };
-  const hideDone = preferences.hideDone === true;
-  const stages: readonly ListStage[] = hideDone ? LIST_STAGES.filter((item) => item !== "done") : LIST_STAGES;
-  // Done hidden from the toolbar falls back to Ideas.
-  const shownStage = hideDone && stage === "done" ? "idea" : stage;
+  const stages = listShownStages(preferences);
+  // A stage hidden from the toolbar falls back to Ideas.
+  const shownStage = stages.includes(stage) ? stage : "idea";
   const { pageRef, ...drag } = useListDrag(groups[shownStage], moveTo);
   const counts = {
     idea: groups.idea.length,

@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { DndContext, DragOverlay, useDraggable, useDroppable } from "@dnd-kit/core";
 import { Eye, EyeOff } from "lucide-react";
 import {
-  LIST_STAGES,
   LIST_STAGE_LABELS,
-  getErrorMessage,
   listSectionOf,
+  type ListHideableStage,
   type ListIdea,
   type ListItemContent,
   type ListSection,
@@ -15,15 +14,15 @@ import {
 } from "@workspace/calendar-core";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { Button } from "@workspace/ui/components/ui/button";
-import { MOTION_EASING, moveFrom, moveTo, slideFadeIn, slideFadeOut } from "@workspace/ui/lib/motion";
-import { toast } from "@workspace/ui/lib/toast";
+import { MOTION_EASING, moveTo } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
 
-import { useListsPreferences, type ListsState, type useListIdeas } from "@/hooks/use-lists";
+import { type ListsState, type useListIdeas } from "@/hooks/use-lists";
 
 import { ListTile } from "./list-tile";
 import { ListTileMenu } from "./list-tile-menu";
 import { BOARD_DROP_ANIMATION, useBoardDrag } from "./use-board-drag";
+import { useStageRails } from "./use-stage-rails";
 
 const EMPTY_COLUMN: Record<ListStage, string> = {
   idea: "Paste a link or type an idea to start.",
@@ -149,49 +148,29 @@ function BoardStatus({ children }: { children: React.ReactNode }) {
   return <div className="px-6 pt-2 text-[14px] text-muted-foreground">{children}</div>;
 }
 
-const STAGES_WITHOUT_DONE = LIST_STAGES.filter((stage) => stage !== "done");
-
-function columnRects(board: HTMLElement | null) {
-  const columns = board ? Array.from(board.querySelectorAll<HTMLElement>("[data-stage]")) : [];
-  return new Map(columns.map((column) => [column.dataset.stage ?? "", column.getBoundingClientRect()]));
-}
-
-/** Whether Done is hidden, saved with the account; the other columns glide into the room it leaves or gives back. */
-function useHideDone(boardRef: React.RefObject<HTMLDivElement | null>) {
-  const { preferences, save } = useListsPreferences();
-  const hidden = preferences.hideDone === true;
-  const before = useRef<Map<string, DOMRect> | null>(null);
-  useLayoutEffect(() => {
-    const rects = before.current;
-    before.current = null;
-    if (!rects) return;
-    for (const column of boardRef.current?.querySelectorAll<HTMLElement>("[data-stage]") ?? []) {
-      const from = rects.get(column.dataset.stage ?? "");
-      const x = from ? from.left - column.getBoundingClientRect().left : 0;
-      if (!from) slideFadeIn(column, { y: 6 }, { duration: 200, delay: 120 });
-      else if (Math.abs(x) > 0.5) moveFrom(column, { x }, { duration: 320, easing: MOTION_EASING.soft });
-    }
-  }, [boardRef, hidden]);
-  const apply = (next: boolean) => {
-    before.current = columnRects(boardRef.current);
-    save({ hideDone: next }).catch((error: unknown) => toast.error(getErrorMessage(error, "Lists settings could not be saved.")));
-  };
-  const toggle = () => {
-    const done = boardRef.current?.querySelector<HTMLElement>('[data-stage="done"]');
-    const fade = !hidden && done ? slideFadeOut(done, { y: 6 }, { duration: 140 }) : null;
-    if (fade) fade.onfinish = () => apply(true);
-    else apply(!hidden);
-  };
-  const stages: readonly ListStage[] = hidden ? STAGES_WITHOUT_DONE : LIST_STAGES;
-  const columns = hidden ? "grid-cols-[minmax(340px,2fr)_repeat(3,minmax(200px,1fr))]" : "grid-cols-[minmax(280px,1.5fr)_repeat(4,minmax(150px,1fr))]";
-  return { hidden, stages, columns, toggle };
-}
-
-function HideDoneButton({ hidden, count, onToggle }: { hidden: boolean; count: number; onToggle: () => void }) {
+/** A hidden stage folded to a narrow rail in its place, showing its count; pressing it shows the stage again. */
+function StageRail({ stage, count, onShow }: { stage: ListHideableStage; count: number; onShow: () => void }) {
+  const label = LIST_STAGE_LABELS[stage];
   return (
-    <Button type="button" variant="ghost" size="sm" onClick={onToggle} className="ml-auto self-center text-muted-foreground">
+    <button
+      type="button"
+      data-stage-rail={stage}
+      onClick={onShow}
+      aria-label={`Show ${label}, ${count === 1 ? "1 idea" : `${count} ideas`}`}
+      className="flex h-fit w-11 cursor-pointer flex-col items-center gap-2.5 rounded-2xl bg-hover/40 py-3 text-[15px] font-[600] text-foreground outline-none transition-colors duration-150 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring @max-[560px]:w-full @max-[560px]:flex-row @max-[560px]:px-3 @max-[560px]:py-2"
+    >
+      <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
+      <span className="[writing-mode:vertical-rl] @max-[560px]:[writing-mode:horizontal-tb]">{label}</span>
+    </button>
+  );
+}
+
+function HideStageButton({ stage, hidden, count, onToggle }: { stage: ListHideableStage; hidden: boolean; count: number; onToggle: () => void }) {
+  const label = LIST_STAGE_LABELS[stage];
+  return (
+    <Button type="button" variant="ghost" size="sm" onClick={onToggle} data-stage-toggle={stage} className="text-muted-foreground">
       {hidden ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
-      {hidden ? `Show Done · ${count}` : "Hide Done"}
+      {hidden ? `Show ${label} · ${count}` : `Hide ${label}`}
     </Button>
   );
 }
@@ -221,24 +200,30 @@ export function ListsBoard({
   className?: string;
 }) {
   const { groups, boardRef, active, activeId, justDropped, context } = useBoardDrag(ideas, kind, sections, update);
+  const sheetRef = useRef<HTMLElement>(null);
   const reducedMotion = usePrefersReducedMotion();
   const open = (id: string) => {
     if (!justDropped()) onOpen(id);
   };
   const actions: TileActions = { onOpen: open, onSave: (id, content) => update.mutate({ id, content }), onDelete };
-  const { hidden, stages, columns, toggle } = useHideDone(boardRef);
-  const shown = stages.reduce((total, stage) => total + groups[stage].length, 0);
+  const { hidden, shown, slots, columns, toggle } = useStageRails(sheetRef, boardRef);
+  const count = shown.reduce((total, stage) => total + groups[stage].length, 0);
   return (
     <section
+      ref={sheetRef}
       aria-label="Lists board"
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col rounded-sheet bg-card max-md:rounded-t-[30px] max-md:rounded-b-none", className)}
     >
-      <header className="flex shrink-0 items-baseline gap-2.5 px-6 pt-5 pb-3">
+      <header className="flex shrink-0 flex-wrap items-baseline gap-x-2.5 px-6 pt-5 pb-3">
         <h1 className="text-[26px] leading-8 font-[650] text-foreground">{kind ? listSectionOf(sections, kind).label : "Lists"}</h1>
         {state === "ready" ? (
           <>
-            <span className="text-[14px] text-muted-foreground tabular-nums">{shown === 1 ? "1 idea" : `${shown} ideas`}</span>
-            <HideDoneButton hidden={hidden} count={groups.done.length} onToggle={toggle} />
+            <span className="text-[14px] text-muted-foreground tabular-nums">{count === 1 ? "1 idea" : `${count} ideas`}</span>
+            <div className="ml-auto flex gap-1 self-center">
+              {(["hold", "done"] as const).map((stage) => (
+                <HideStageButton key={stage} stage={stage} hidden={hidden(stage)} count={groups[stage].length} onToggle={() => toggle(stage)} />
+              ))}
+            </div>
           </>
         ) : null}
       </header>
@@ -254,18 +239,26 @@ export function ListsBoard({
       {state === "ready" ? (
         <DndContext {...context}>
           <div className="@container min-h-0 flex-1 overflow-auto overscroll-contain px-6 pb-6 [scrollbar-width:thin]">
-            <div ref={boardRef} className={cn("grid gap-4 @max-[560px]:grid-cols-1", columns)}>
-              {stages.map((stage) => (
-                <BoardColumn
-                  key={stage}
-                  stage={stage}
-                  ideas={groups[stage]}
-                  draggingId={activeId}
-                  selectedId={selectedId}
-                  sections={sections}
-                  actions={actions}
-                />
-              ))}
+            <div ref={boardRef} style={{ "--board-columns": columns } as React.CSSProperties} className="grid grid-cols-(--board-columns) gap-4 @max-[560px]:grid-cols-1">
+              {slots.map((slot) =>
+                "rails" in slot ? (
+                  <div key="rails" className="flex flex-col gap-2">
+                    {slot.rails.map((stage) => (
+                      <StageRail key={stage} stage={stage} count={groups[stage].length} onShow={() => toggle(stage)} />
+                    ))}
+                  </div>
+                ) : (
+                  <BoardColumn
+                    key={slot.stage}
+                    stage={slot.stage}
+                    ideas={groups[slot.stage]}
+                    draggingId={activeId}
+                    selectedId={selectedId}
+                    sections={sections}
+                    actions={actions}
+                  />
+                ),
+              )}
             </div>
           </div>
           <DragOverlay dropAnimation={reducedMotion ? null : BOARD_DROP_ANIMATION}>

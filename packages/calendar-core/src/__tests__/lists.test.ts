@@ -59,6 +59,8 @@ import {
   listWatchTarget,
   listWhereToWatchQueryKey,
   listWhereToWatchRequest,
+  listShownStages,
+  listStageVisibility,
   listsPreferencesSchema,
   type ListsPreferences,
 } from "../lists-watch";
@@ -658,6 +660,14 @@ describe("where to watch", () => {
     expect(readUserSettingsPreferences({ lists: { ...preferences(), hideDone: "yes" } })).toEqual({});
     expect(splitUserSettingsUpdate({ lists: preferences() })).toEqual({ readable: {}, preferences: { lists: preferences() } });
     expect(readUserSettingsPreferences({ lists: { ...preferences(), country: "nl" } })).toEqual({});
+  });
+
+  it("hides Done and On hold from the board on their own", () => {
+    expect(listShownStages(preferences())).toEqual(["idea", "next", "doing", "hold", "done"]);
+    expect(listShownStages(preferences(listStageVisibility("hold", true)))).toEqual(["idea", "next", "doing", "done"]);
+    expect(listShownStages(preferences({ hideDone: true, hideHold: true }))).toEqual(["idea", "next", "doing"]);
+    expect(listStageVisibility("done", false)).toEqual({ hideDone: false });
+    expect(listsPreferencesSchema.safeParse(preferences({ hideHold: true })).success).toBe(true);
   });
 });
 
