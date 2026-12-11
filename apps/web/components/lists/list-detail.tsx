@@ -1,10 +1,8 @@
 "use client";
 
 import { useId, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
 import {
   CalendarDays,
-  CalendarPlus,
   ExternalLink,
   Link2,
   ListChecks,
@@ -35,12 +33,12 @@ import {
   listCountryName,
   listIngredientsToBuy,
   listDetailTabs,
-  listEventSeed,
   listLinkHost,
   listOfferedBlocks,
   listOwnSite,
   listOwnSiteUrl,
-  listPlaceMapsUrl,
+  listPlanDraft,
+  listPlanWording,
   listSectionIcon,
   listSectionOf,
   listShownBlocks,
@@ -52,6 +50,7 @@ import {
   removeListIngredient,
   removeListLink,
   removeListPlace,
+  replaceListPlace,
   removeListStep,
   removeListTodo,
   stepListProgress,
@@ -59,14 +58,17 @@ import {
   toggleListTodo,
   withListLink,
   withListProgressTotal,
+  withListWhere,
   type ListBlock,
   type ListDetailTab,
   type ListIdea,
   type ListItemContent,
   type ListLink,
+  type ListPlanDraft,
   type ListSection,
 } from "@workspace/calendar-core";
 import { getEventColorStyles } from "@workspace/ui/components/calendar";
+import { ShadcnAutocomleteTimePicker } from "@workspace/ui/components/ui/autocompletetimepicker";
 import { Button } from "@workspace/ui/components/ui/button";
 import { Checkbox } from "@workspace/ui/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@workspace/ui/components/ui/dropdown-menu";
@@ -75,15 +77,18 @@ import { Textarea } from "@workspace/ui/components/ui/textarea";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 
-import { deleteListIdea, useListWhereToWatch, useListsPreferences, type useListIdeas } from "@/hooks/use-lists";
-import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
-import { setNewEventSeed } from "@/lib/new-event-seed";
+import { DateChip } from "@/components/event-editor/event-editor-datetime-fields";
+import { chipClass } from "@/components/event-editor/event-editor-styles";
+import { deleteListIdea, useListPlan, useListWhereToWatch, useListsPreferences, type useListIdeas } from "@/hooks/use-lists";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
 
 import { ListPicture, UnavailableIdea } from "./list-tile";
+import { PlaceField } from "./place-field";
 import { SectionGlyph } from "./section-glyph";
 
 type Lists = ReturnType<typeof useListIdeas>;
-type TextField = "place" | "cost" | "when" | "note";
+type TextField = "cost" | "when" | "note";
 type Save = (next: ListItemContent) => void;
 
 const FIELD_CLASS =
@@ -455,40 +460,22 @@ function PlacesBlock({ content, save, inputId }: BlockProps) {
   const places = content.places ?? [];
   return (
     <Section title="Places" aside={places.length || undefined}>
-      <ul className="flex flex-col gap-1">
+      <ul className="flex flex-col gap-2">
         {places.map((place, index) => (
-          <li key={`${place.name}, ${place.area ?? ""}`} className={ROW_CLASS}>
-            <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <MapPin className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1 py-1">
-              <span className="block text-[14px] font-medium [overflow-wrap:anywhere]">{place.name}</span>
-              {place.area ? <span className="block text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{place.area}</span> : null}
-            </span>
-            <a
-              href={listPlaceMapsUrl(place)}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open ${place.name} in Maps`}
-              className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-accent outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-            >
-              Maps
-              <ExternalLink aria-hidden className="size-3.5" />
-            </a>
-            <button type="button" aria-label={`Remove ${place.name}`} onClick={() => save(removeListPlace(content, index))} className={ICON_BUTTON_CLASS}>
-              <X aria-hidden className="size-4" />
-            </button>
+          <li key={`${place.name}, ${place.area ?? ""}`}>
+            <PlaceField
+              label="Place"
+              place={place}
+              onPick={(next) => save(replaceListPlace(content, index, next))}
+              onClear={() => save(removeListPlace(content, index))}
+            />
           </li>
         ))}
       </ul>
       {places.length < LIST_PLACES_MAX ? (
-        <EntryField
-          id={inputId}
-          label="Add a place"
-          placeholder="Add a place, like Nara Park, Nara"
-          maxLength={402}
-          onAdd={(value) => save(addListPlace(content, value))}
-        />
+        <div className="mt-2 flex">
+          <PlaceField id={inputId} label="Add a place" onPick={(place) => save(addListPlace(content, place))} />
+        </div>
       ) : null}
     </Section>
   );
@@ -679,10 +666,107 @@ function NotesTab({
   );
 }
 
-/** A date's plan under its title: when, where and what it costs, then Schedule to make it a new event in Calendar. */
-function DatePlan({ content, saveText }: { content: ListItemContent; saveText: (field: TextField, value: string) => void }) {
+function sameDraft(a: ListPlanDraft, b: ListPlanDraft): boolean {
+  return a.day.getTime() === b.day.getTime() && a.start === b.start && a.end === b.end;
+}
+
+/** A date's day, picked with the event editor's date and time fields; adding it puts it in the calendar, and the other member's too on a shared list. */
+function PlanWhen({ idea, content }: { idea: ListIdea; content: ListItemContent }) {
+  const { plan, shared, timezone, timeFormat, weekStartsOn } = useListPlan(idea);
+  const wording = listPlanWording(shared);
+  const desktop = useMediaQuery("(min-width: 768px)");
+  const labelId = useId();
+  const [draft, setDraft] = useState(() => listPlanDraft(content.planned, timezone));
+  const [dayOpen, setDayOpen] = useState(false);
+  const planned = content.planned;
+  const changed = !planned || !sameDraft(draft, listPlanDraft(planned, timezone));
+  const save = (next: ListPlanDraft | null) => plan.mutate({ id: idea.id, content, draft: next });
+  return (
+    <div role="group" aria-labelledby={labelId} className="flex flex-col gap-1">
+      <span id={labelId} className="text-[13px] text-muted-foreground">
+        When
+      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <DateChip
+          align="start"
+          desktop={desktop}
+          label="Day"
+          open={dayOpen}
+          onOpenChange={setDayOpen}
+          value={draft.day}
+          weekStartsOn={weekStartsOn}
+          onSelect={(day) => {
+            setDraft({ ...draft, day });
+            setDayOpen(false);
+          }}
+        />
+        <ShadcnAutocomleteTimePicker
+          inline
+          label="Start time"
+          value={wallClockToPickerTime(draft.start)}
+          onChange={(time) => setDraft({ ...draft, start: pickerTimeToWallClock(time) })}
+          timeFormat={timeFormat}
+          className={chipClass(desktop)}
+        />
+        <span aria-hidden className="px-0.5 text-sm text-muted-foreground">
+          –
+        </span>
+        <ShadcnAutocomleteTimePicker
+          inline
+          label="End time"
+          value={wallClockToPickerTime(draft.end)}
+          onChange={(time) => setDraft({ ...draft, end: pickerTimeToWallClock(time) })}
+          timeFormat={timeFormat}
+          className={chipClass(desktop)}
+        />
+      </div>
+      <p className="text-[12.5px] text-muted-foreground">
+        {planned ? wording.plannedHint : wording.hint}
+      </p>
+      {changed || planned ? (
+        <div className="mt-1 flex flex-wrap gap-2">
+          {changed ? (
+            <Button size="sm" onClick={() => save(draft)}>
+              <CalendarDays aria-hidden />
+              {planned ? "Save" : wording.add}
+            </Button>
+          ) : null}
+          {planned ? (
+            <Button size="sm" variant="ghost" onClick={() => save(null)}>
+              {wording.remove}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A date's plan under its title: its day, which puts it in the calendar, then where, picked from Apple Maps, and what it costs. */
+function DatePlan({
+  idea,
+  content,
+  save,
+  saveText,
+}: {
+  idea: ListIdea;
+  content: ListItemContent;
+  save: Save;
+  saveText: (field: TextField, value: string) => void;
+}) {
+  const place = content.place;
   return (
     <div className="mt-4 flex flex-col gap-3">
+      <PlanWhen key={`${content.planned?.start ?? ""}-${content.planned?.end ?? ""}`} idea={idea} content={content} />
+      <div className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+        <span>Where</span>
+        <PlaceField
+          label="Where"
+          place={place}
+          onPick={(next) => save(withListWhere(content, next))}
+          onClear={() => save(withListWhere(content, null))}
+        />
+      </div>
       {LIST_DATE_PLAN_FIELDS.map((row) => (
         <label key={row.field} className="flex flex-col gap-1 text-[13px] text-muted-foreground">
           {row.label}
@@ -696,22 +780,6 @@ function DatePlan({ content, saveText }: { content: ListItemContent; saveText: (
           />
         </label>
       ))}
-      <div className="flex flex-wrap gap-2">
-        <Button asChild>
-          <Link href={CALENDAR_HOME_PATH} onNavigate={() => setNewEventSeed(listEventSeed(content))}>
-            <CalendarPlus aria-hidden />
-            Schedule
-          </Link>
-        </Button>
-        {content.place ? (
-          <Button asChild variant="outline">
-            <a href={listPlaceMapsUrl({ name: content.place })} target="_blank" rel="noopener noreferrer">
-              <MapPin aria-hidden />
-              Maps
-            </a>
-          </Button>
-        ) : null}
-      </div>
     </div>
   );
 }
@@ -876,7 +944,7 @@ export function ListDetail({
       {content.image ? <ListPicture src={content.image} className="mt-2 aspect-[16/10] w-full rounded-2xl" /> : null}
       <TitleInput key={`title:${content.title}`} content={content} save={save} />
       {summary ? <p className="mt-1 text-[13.5px] text-muted-foreground">{summary}</p> : null}
-      {content.kind === "date" ? <DatePlan content={content} saveText={saveText} /> : null}
+      {content.kind === "date" ? <DatePlan idea={idea} content={content} save={save} saveText={saveText} /> : null}
 
       {content.stage === "done" ? <RatingPicker content={content} save={save} /> : null}
 

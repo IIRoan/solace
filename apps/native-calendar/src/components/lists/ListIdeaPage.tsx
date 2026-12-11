@@ -16,7 +16,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import {
   addListIngredient,
-  addListPlace,
   addListStep,
   addListTodo,
   getErrorMessage,
@@ -33,14 +32,15 @@ import {
   listCountryName,
   listCountsEpisodes,
   listDetailTabs,
-  listEventSeed,
   listIdeaActions,
   listIngredientsToBuy,
   listLinkHost,
   listOfferedBlocks,
   listOwnSite,
   listOwnSiteUrl,
-  listPlaceMapsUrl,
+  listPlaceLabel,
+  listPlanLabel,
+  type listPlanWording,
   listSectionIcon,
   listSectionOf,
   listShownBlocks,
@@ -49,7 +49,6 @@ import {
   listTodosSummary,
   listWatchTarget,
   listWhereToWatchRequest,
-  parseListItemContent,
   removeListIngredient,
   removeListLink,
   removeListPlace,
@@ -61,7 +60,6 @@ import {
   withListLink,
   withListProgressTotal,
   withListStage,
-  type CreateEventRequest,
   type ListBlock,
   type ListDatePlanField,
   type ListDetailTab,
@@ -88,40 +86,33 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
+  useNativeListEventSheet,
   useNativeListIdeas,
+  useNativeListPlan,
+  useNativeListPlanWording,
   useNativeListSections,
   useNativeListWhereToWatch,
   useNativeListsPreferences,
+  useNativeSaveListIdea,
 } from "../../hooks/use-lists";
 import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "../../lib/calendar-color-utils";
 import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "../../lib/list-section-icons";
 import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "../../lib/lists-sheet";
 import { ListDetailTabs } from "./ListControls";
 import { LIST_UNAVAILABLE_MESSAGE } from "./ListIdeaTile";
+import { ListPlaceDirections, useOpenListMaps, useOpenListPlaceSearch } from "./ListPlaceSheet";
 
 type FeatherName = keyof typeof Feather.glyphMap;
 type Save = (next: ListItemContent) => void;
 type Styles = ReturnType<typeof createStyles>;
-type TextField = "note" | ListDatePlanField;
+type TextField = "note" | "when" | ListDatePlanField;
 type Jump = "tabs" | "note" | "add" | ListBlock;
 type JumpTo = (key: Jump, on: ListDetailTab) => void;
 type Measure = (key: Jump | "body", y: number) => void;
 
 /** Room the folded header takes over the top of the page, so a jump never lands under it. */
 const HEADER_ROOM = 72;
-
-/** Saves an idea, refusing content that would not parse back and so leave the idea unopenable. */
-function useSaveIdea(id: string, content: ListItemContent | null | undefined): Save {
-  const { update } = useNativeListIdeas();
-  const { toast } = useToast();
-  return (next) => {
-    if (next === content) return;
-    if (parseListItemContent(next)) update.mutate({ id, content: next });
-    else toast("That change could not be saved.", "error");
-  };
-}
 
 function confirmDeleteIdea(onDelete: () => void) {
   Alert.alert("Delete this idea?", "It is removed from your lists on every device.", [
@@ -164,7 +155,7 @@ export function ListMorePage({ id, onClose }: { id: string; onClose: () => void 
   const { ideas, remove } = useNativeListIdeas();
   const { push } = useSheetPageNavigator();
   const content = ideas.data?.find((candidate) => candidate.id === id)?.content;
-  const save = useSaveIdea(id, content);
+  const save = useNativeSaveListIdea(id, content);
   const source = content?.source;
   const deleteIdea = () =>
     confirmDeleteIdea(() => {
@@ -217,19 +208,11 @@ export function ListMorePage({ id, onClose }: { id: string; onClose: () => void 
 }
 
 /** One idea opened in the drawer: its picture or date ticket, three round buttons, then a tab for each part of its kind. */
-export function ListIdeaPage({
-  id,
-  onClose,
-  onSchedule,
-}: {
-  id: string;
-  onClose: () => void;
-  onSchedule: (values: Partial<CreateEventRequest>) => void;
-}) {
+export function ListIdeaPage({ id, onClose }: { id: string; onClose: () => void }) {
   const { ideas, remove } = useNativeListIdeas();
   const idea = ideas.data?.find((candidate) => candidate.id === id);
 
-  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onClose={onClose} onSchedule={onSchedule} />;
+  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onClose={onClose} />;
   return (
     <SheetSubPage title="Idea">
       {!idea ? (
@@ -451,16 +434,14 @@ const BLOCK_ICONS: Record<ListBlock, FeatherName> = {
 };
 
 const PLAN_ICONS: Record<ListDatePlanField, FeatherName> = {
-  when: "calendar",
-  place: "map-pin",
   cost: "credit-card",
 };
 
-function PlacesBlock({ content, save, focus }: BlockProps) {
-  const [place, setPlace] = useState("");
+/** The idea's places, each with a pill per maps app to open it there; tapped, one is changed in the place search, which also finds a new one. */
+function PlacesBlock({ content, save, onPlace }: { content: ListItemContent; save: Save; onPlace: (index?: number) => void }) {
   const places = content.places ?? [];
   return (
-    <SheetSection title="Places" footer={places.length > 0 ? "Tap a place to open it in Maps." : undefined}>
+    <SheetSection title="Places">
       <SheetGroup>
         {places.map((entry, index) => (
           <SheetItem
@@ -468,33 +449,17 @@ function PlacesBlock({ content, save, focus }: BlockProps) {
             label={entry.name}
             detail={entry.area}
             icon="map-pin"
-            onPress={() => openExternalLink(listPlaceMapsUrl(entry))}
-            accessibilityLabel={`${entry.name}${entry.area ? `, ${entry.area}` : ""}, open in Maps`}
+            onPress={() => onPlace(index)}
+            accessibilityLabel={`Change place: ${listPlaceLabel(entry)}`}
             trailing={
-              <HeaderIconButton
-                name="x"
-                size={16}
-                onPress={() => save(removeListPlace(content, index))}
-                accessibilityLabel={`Remove ${entry.name}`}
-              />
+              <>
+                <ListPlaceDirections place={entry} />
+                <HeaderIconButton name="x" size={16} onPress={() => save(removeListPlace(content, index))} accessibilityLabel={`Remove ${entry.name}`} />
+              </>
             }
           />
         ))}
-        {places.length < LIST_PLACES_MAX ? (
-          <SheetTextField
-            value={place}
-            onChangeText={setPlace}
-            placeholder="Add a place, like Nara Park, Nara"
-            autoFocus={focus}
-            maxLength={402}
-            returnKeyType="done"
-            onSubmitEditing={() => {
-              save(addListPlace(content, place));
-              setPlace("");
-            }}
-            accessibilityLabel="Add a place"
-          />
-        ) : null}
+        {places.length < LIST_PLACES_MAX ? <SheetItem label="Add a place" icon="plus" tone="accent" onPress={() => onPlace()} /> : null}
       </SheetGroup>
     </SheetSection>
   );
@@ -667,11 +632,12 @@ function LineBlock({
 function NoteBlock({
   block,
   saveText,
+  onPlace,
   ...props
-}: BlockProps & { block: ListBlock; saveText: (field: TextField, value: string) => void }) {
+}: BlockProps & { block: ListBlock; saveText: (field: TextField, value: string) => void; onPlace: (index?: number) => void }) {
   switch (block) {
     case "places":
-      return <PlacesBlock {...props} />;
+      return <PlacesBlock content={props.content} save={props.save} onPlace={onPlace} />;
     case "todos":
       return <TodosBlock {...props} />;
     case "links":
@@ -692,6 +658,7 @@ function NotesTab({
   focus,
   choosing,
   onAdd,
+  onPlace,
   onChoosing,
   measure,
   styles,
@@ -703,6 +670,7 @@ function NotesTab({
   focus: ListBlock | null;
   choosing: boolean;
   onAdd: (block: ListBlock) => void;
+  onPlace: (index?: number) => void;
   onChoosing: (choosing: boolean) => void;
   measure: Measure;
   styles: Styles;
@@ -714,7 +682,7 @@ function NotesTab({
     <>
       {shown.map((block) => (
         <Anchor key={block} name={block} onMeasure={measure}>
-          <NoteBlock block={block} content={content} save={save} saveText={saveText} focus={focus === block} />
+          <NoteBlock block={block} content={content} save={save} saveText={saveText} focus={focus === block} onPlace={onPlace} />
         </Anchor>
       ))}
 
@@ -900,13 +868,16 @@ function Postcard({
   );
 }
 
-/** A date as a ticket: its name over the perforation, then when, where and what it costs, each edited in place. */
+/** A date as a ticket: its name over the perforation, then its day, picked in the event editor, where, picked from Apple Maps, and what it costs, edited in place. */
 function DateTicket({
   content,
   section,
   tint,
   plate,
   saveText,
+  onSchedule,
+  onWhere,
+  wording,
   styles,
   theme,
 }: {
@@ -915,9 +886,14 @@ function DateTicket({
   tint: ResolvedEventColor;
   plate: string;
   saveText: (field: TextField, value: string) => void;
+  onSchedule: () => void;
+  onWhere: () => void;
+  wording: PlanWording;
   styles: Styles;
   theme: ThemeTokens;
 }) {
+  const { timezone, timeFormat } = useNativeListPlan();
+  const planned = content.planned ? listPlanLabel(content.planned, timezone, timeFormat) : null;
   return (
     <View style={styles.ticket}>
       <View style={styles.ticketHead}>
@@ -936,6 +912,34 @@ function DateTicket({
         <View style={[styles.notch, styles.notchRight, { backgroundColor: plate }]} />
       </View>
       <View style={styles.ticketRows}>
+        <Pressable
+          onPress={onSchedule}
+          style={({ pressed }) => [styles.ticketRow, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={planned ? `When, ${planned.day}, ${planned.time}` : `When, ${wording.placeholder.toLowerCase()}`}
+          accessibilityHint={wording.opens}
+        >
+          <Feather name="calendar" size={17} color={tint.fg} />
+          <Text style={styles.ticketRowLabel}>When</Text>
+          <Text style={[styles.ticketValue, !planned && styles.ticketPlaceholder]} numberOfLines={1}>
+            {planned ? `${planned.day} · ${planned.time}` : wording.placeholder}
+          </Text>
+          <Feather name="chevron-right" size={17} color={theme.colors.mutedForeground} />
+        </Pressable>
+        <Pressable
+          onPress={onWhere}
+          style={({ pressed }) => [styles.ticketRow, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={content.place ? `Where, ${listPlaceLabel(content.place)}` : "Where, add a place"}
+          accessibilityHint="Finds the place in Apple Maps"
+        >
+          <Feather name="map-pin" size={17} color={tint.fg} />
+          <Text style={styles.ticketRowLabel}>Where</Text>
+          <Text style={[styles.ticketValue, !content.place && styles.ticketPlaceholder]} numberOfLines={1}>
+            {content.place?.name ?? "Add a place"}
+          </Text>
+          <Feather name="chevron-right" size={17} color={theme.colors.mutedForeground} />
+        </Pressable>
         {LIST_DATE_PLAN_FIELDS.map((row) => (
           <View key={row.field} style={styles.ticketRow}>
             <Feather name={PLAN_ICONS[row.field]} size={17} color={tint.fg} />
@@ -983,7 +987,9 @@ function Stars({ content, save, styles, theme }: { content: ListItemContent; sav
 
 type ActionLook = { icon: FeatherName; label: string; accessibilityLabel?: string; disabled?: boolean };
 
-function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { label: string } | null): ActionLook {
+type PlanWording = ReturnType<typeof listPlanWording>;
+
+function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { label: string } | null, wording: PlanWording): ActionLook {
   switch (action.type) {
     case "watch":
       return watch
@@ -991,8 +997,10 @@ function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { l
         : { icon: "play", label: "Watch", accessibilityLabel: "Where to watch" };
     case "link":
       return { icon: "external-link", label: action.label, accessibilityLabel: `Open ${action.label}` };
-    case "schedule":
-      return { icon: "calendar", label: "Schedule", accessibilityLabel: "Schedule as an event" };
+    case "when":
+      return content.planned
+        ? { icon: "calendar", label: "Change day", accessibilityLabel: wording.change }
+        : { icon: "calendar", label: "Pick a day", accessibilityLabel: wording.pick };
     case "places":
       return { icon: "map-pin", label: "Places" };
     case "maps":
@@ -1089,19 +1097,20 @@ function IdeaSpotlight({
   id,
   content,
   onClose,
-  onSchedule,
 }: {
   id: string;
   content: ListItemContent;
   onClose: () => void;
-  onSchedule: (values: Partial<CreateEventRequest>) => void;
 }) {
+  const openDateEvent = useNativeListEventSheet();
+  const schedule = () => openDateEvent(id, content);
+  const wording = useNativeListPlanWording(id);
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
   const { push } = useSheetPageNavigator();
   const { sections } = useNativeListSections();
-  const save = useSaveIdea(id, content);
+  const save = useNativeSaveListIdea(id, content);
   const section = listSectionOf(sections, content.kind);
   const tint = resolveEventBlockColor(section.color, theme);
   const plate = mixWithSheet(tint.bg, 0.6, theme);
@@ -1118,6 +1127,8 @@ function IdeaSpotlight({
     opacity: interpolate(scrollY.get(), [foldAt.get() - 40, foldAt.get()], [0, 1], Extrapolation.CLAMP),
   }));
 
+  const openPlaceSearch = useOpenListPlaceSearch();
+  const openPlace = (index?: number) => openPlaceSearch({ id, target: "places", index });
   const saveText = (field: TextField, value: string) => {
     const trimmed = value.trim();
     if ((content[field] ?? "") !== trimmed) save({ ...content, [field]: trimmed || undefined });
@@ -1135,7 +1146,18 @@ function IdeaSpotlight({
           style={[styles.plate, { backgroundColor: plate }]}
           onLayout={(event) => foldAt.set(event.nativeEvent.layout.y + event.nativeEvent.layout.height - HEADER_ROOM)}
         >
-          <IdeaPlate content={content} section={section} tint={tint} plate={plate} saveText={saveText} styles={styles} theme={theme} />
+          <IdeaPlate
+            content={content}
+            section={section}
+            tint={tint}
+            plate={plate}
+            saveText={saveText}
+            onSchedule={schedule}
+            onWhere={() => openPlaceSearch({ id, target: "where" })}
+            wording={wording}
+            styles={styles}
+            theme={theme}
+          />
         </View>
         <IdeaHeadline content={content} save={save} styles={styles} theme={theme} />
         <IdeaActions
@@ -1143,7 +1165,7 @@ function IdeaSpotlight({
           content={content}
           save={save}
           jump={jump}
-          onSchedule={onSchedule}
+          onSchedule={schedule}
           onAdd={() => setChoosing(true)}
           styles={styles}
           theme={theme}
@@ -1171,7 +1193,9 @@ function IdeaSpotlight({
                 setAdded([...added, block]);
                 setFocus(block);
                 setChoosing(false);
+                if (block === "places") openPlace();
               }}
+              onPlace={openPlace}
               onChoosing={setChoosing}
               measure={measure}
               styles={styles}
@@ -1205,6 +1229,9 @@ function IdeaPlate({
   tint,
   plate,
   saveText,
+  onSchedule,
+  onWhere,
+  wording,
   styles,
   theme,
 }: {
@@ -1213,11 +1240,27 @@ function IdeaPlate({
   tint: ResolvedEventColor;
   plate: string;
   saveText: (field: TextField, value: string) => void;
+  onSchedule: () => void;
+  onWhere: () => void;
+  wording: PlanWording;
   styles: Styles;
   theme: ThemeTokens;
 }) {
   if (content.kind === "date") {
-    return <DateTicket content={content} section={section} tint={tint} plate={plate} saveText={saveText} styles={styles} theme={theme} />;
+    return (
+      <DateTicket
+        content={content}
+        section={section}
+        tint={tint}
+        plate={plate}
+        saveText={saveText}
+        onSchedule={onSchedule}
+        onWhere={onWhere}
+        wording={wording}
+        styles={styles}
+        theme={theme}
+      />
+    );
   }
   if (content.image) return <Picture uri={content.image} kind={content.kind} styles={styles} />;
   return <Postcard content={content} section={section} tint={tint} styles={styles} />;
@@ -1268,12 +1311,14 @@ function IdeaActions({
   content: ListItemContent;
   save: Save;
   jump: JumpTo;
-  onSchedule: (values: Partial<CreateEventRequest>) => void;
+  onSchedule: () => void;
   onAdd: () => void;
   styles: Styles;
   theme: ThemeTokens;
 }) {
   const { push } = useSheetPageNavigator();
+  const openMaps = useOpenListMaps();
+  const wording = useNativeListPlanWording(id);
   const { preferences } = useNativeListsPreferences();
   const services = useNativeListWhereToWatch(id, listWhereToWatchRequest(content, preferences));
   const watch = listWatchTarget(content, services.data, listOwnSite(content, preferences));
@@ -1286,11 +1331,13 @@ function IdeaActions({
         else jump("tabs", "watch");
         return;
       case "link":
-      case "maps":
         openExternalLink(action.url);
         return;
-      case "schedule":
-        onSchedule(listEventSeed(content));
+      case "maps":
+        openMaps(action.place);
+        return;
+      case "when":
+        onSchedule();
         return;
       case "places":
         jump("places", "notes");
@@ -1326,8 +1373,8 @@ function IdeaActions({
         styles={styles}
         theme={theme}
       />
-      <RoundButton {...actionLook(main, content, watch)} accent onPress={() => run(main)} styles={styles} theme={theme} />
-      <RoundButton {...actionLook(next, content, watch)} onPress={() => run(next)} styles={styles} theme={theme} />
+      <RoundButton {...actionLook(main, content, watch, wording)} accent onPress={() => run(main)} styles={styles} theme={theme} />
+      <RoundButton {...actionLook(next, content, watch, wording)} onPress={() => run(next)} styles={styles} theme={theme} />
     </View>
   );
 }
@@ -1640,6 +1687,15 @@ function createStyles(theme: ThemeTokens) {
       paddingVertical: 0,
       fontSize: 16,
       color: theme.colors.foreground,
+    },
+    ticketValue: {
+      flex: 1,
+      minWidth: 0,
+      fontSize: 16,
+      color: theme.colors.foreground,
+    },
+    ticketPlaceholder: {
+      color: theme.colors.mutedForeground,
     },
     progressText: {
       fontSize: 13,

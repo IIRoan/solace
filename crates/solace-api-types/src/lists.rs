@@ -287,6 +287,67 @@ pub struct ListLinkPreview {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListPlaceSearchRequest {
+    pub query: String,
+}
+
+/// A place Apple Maps suggests for what is typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPlaceResult {
+    pub name: String,
+    /// Its address on one line, such as "Nara Park, Nara, Japan".
+    #[schema(required = true)]
+    pub address: Option<String>,
+    /// The town or city it is in, such as "Nara".
+    #[schema(required = true)]
+    pub locality: Option<String>,
+    /// Apple's kind of place, such as "Museum" or "Movie theater".
+    #[schema(required = true)]
+    pub category: Option<String>,
+    /// Kilometres from the search's `near` city, to a tenth.
+    #[schema(required = true)]
+    pub distance_km: Option<f64>,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Places matching a typed search; neither the query nor the places are stored or logged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPlaceSearchResults {
+    pub results: Vec<ListPlaceResult>,
+    /// The principal city of the account's time zone, which places were ranked near and are measured from, such as "Amsterdam".
+    #[schema(required = true)]
+    pub near: Option<String>,
+}
+
+/// The map style matching the app's appearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ListMapColorScheme {
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListPlaceMapRequest {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub color_scheme: ListMapColorScheme,
+}
+
+/// Apple's map around a place; neither the place nor the map is stored or logged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPlaceMap {
+    /// A 5:3 WebP `data:` URL with the place at its centre, so devices never contact Apple.
+    pub image: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListWhereToWatchRequest {
     /// Picks the title among the search results when known; otherwise the year does.
     #[serde(default, skip_serializing_if = "Option::is_none")]

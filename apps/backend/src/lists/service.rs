@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use axum::http::StatusCode;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
     QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -9,6 +10,7 @@ use sea_orm::{
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
     CreateListItemRequest, ListItem, ListItemList, ListItemSyncRequest, ListLinkPreview,
+    ListMapColorScheme, ListPlaceMap, ListPlaceMapRequest, ListPlaceSearchResults,
     ListSearchResults, ListSearchSource, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
     UpdateListItemRequest,
 };
@@ -254,6 +256,57 @@ pub async fn search(
     let results =
         title_search::search(&state.safe_fetch, state.igdb.as_deref(), query, source).await;
     Ok(ListSearchResults { results })
+}
+
+pub async fn places(
+    state: &AppState,
+    user: &RouteUser,
+    query: &str,
+) -> Result<ListPlaceSearchResults, AppError> {
+    require_access(state, user).await?;
+    // Every pause in typing makes two Apple calls, and Apple allows the whole team 25,000 a day.
+    rate_limit::enforce("list-places", &user.id, Limit::per_minute(60))?;
+    let found = match state.apple_maps.as_deref() {
+        Some(maps) => {
+            // The server's own address would rank places near the data centre, so the account's zone stands in for where the user is.
+            let settings = crate::events::queries::settings(&state.db, &user.id).await?;
+            let zone = instant::resolve_timezone(settings.as_ref().map(|s| s.timezone.as_str()));
+            let near = super::places::zone_city(&zone);
+            maps.search(&state.safe_fetch, query, near.as_ref())
+                .await
+                .map(|results| ListPlaceSearchResults {
+                    results,
+                    near: near.map(|city| city.name),
+                })
+        }
+        None => None,
+    };
+    found.ok_or_else(|| AppError::Upstream {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        message: "Place search is not available right now.".into(),
+    })
+}
+
+pub async fn place_map(
+    state: &AppState,
+    user: &RouteUser,
+    request: ListPlaceMapRequest,
+) -> Result<ListPlaceMap, AppError> {
+    require_access(state, user).await?;
+    // Clients ask only once the highlighted place settles, and Apple counts every map against the team's daily allowance.
+    rate_limit::enforce("list-place-map", &user.id, Limit::per_minute(60))?;
+    let at = (request.latitude, request.longitude);
+    let dark = request.color_scheme == ListMapColorScheme::Dark;
+    let image = match state.apple_maps.as_deref() {
+        Some(maps) => maps.map(&state.safe_fetch, at, dark).await,
+        None => None,
+    };
+    image
+        .map(|image| ListPlaceMap { image })
+        .ok_or_else(|| AppError::Upstream {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: "The map is not available right now.".into(),
+        })
 }
 
 pub async fn where_to_watch(

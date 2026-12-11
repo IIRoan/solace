@@ -697,7 +697,7 @@ async fn picture(fetch: &SafeFetch, url: &str, width: u32, height: u32) -> Optio
 }
 
 /// Decodes the image with size limits and re-encodes it within `width`×`height` as WebP, which also drops its metadata; a picture too detailed for `budget` is made smaller.
-fn shrink(source: &[u8], width: u32, height: u32, budget: usize) -> Option<String> {
+pub(super) fn shrink(source: &[u8], width: u32, height: u32, budget: usize) -> Option<String> {
     let mut reader = ImageReader::new(Cursor::new(source))
         .with_guessed_format()
         .ok()?;

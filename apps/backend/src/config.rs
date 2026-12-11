@@ -1,5 +1,6 @@
 //! Typed configuration from the environment, parsed once at boot.
 
+use p256::pkcs8::DecodePrivateKey;
 use thiserror::Error;
 
 use crate::integrations::stalwart::mailer::MailerConfig;
@@ -92,12 +93,22 @@ pub struct Config {
     pub avatar_bucket: Option<AvatarBucketConfig>,
     /// Twitch app credentials for IGDB; Lists finds games only on Steam without them.
     pub igdb: Option<IgdbConfig>,
+    /// A Maps ID key from the Apple Developer account; Lists places are typed by hand without it.
+    pub apple_maps: Option<AppleMapsConfig>,
 }
 
 #[derive(Debug, Clone)]
 pub struct IgdbConfig {
     pub client_id: String,
     pub client_secret: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppleMapsConfig {
+    pub team_id: String,
+    pub key_id: String,
+    /// The `.p8` key as PKCS#8 PEM, checked when the config is read.
+    pub private_key: String,
 }
 
 /// `env.avatarBucket`: an S3-compatible bucket holding only re-encoded avatar variants.
@@ -184,6 +195,7 @@ impl Config {
             mail_bridge_hmac_key: trimmed(&var, "MAIL_BRIDGE_HMAC_KEY"),
             avatar_bucket: avatar_bucket(&var),
             igdb: igdb(&var),
+            apple_maps: apple_maps(&var)?,
             backend_url,
         })
     }
@@ -236,6 +248,28 @@ fn igdb(var: &impl Fn(&str) -> Option<String>) -> Option<IgdbConfig> {
         client_id: trimmed(var, "IGDB_CLIENT_ID")?,
         client_secret: trimmed(var, "IGDB_CLIENT_SECRET")?,
     })
+}
+
+/// Off until all three are set; a key that does not read stops the API from starting.
+fn apple_maps(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<AppleMapsConfig>, ConfigError> {
+    let (Some(team_id), Some(key_id), Some(raw)) = (
+        trimmed(var, "APPLE_MAPS_TEAM_ID"),
+        trimmed(var, "APPLE_MAPS_KEY_ID"),
+        trimmed(var, "APPLE_MAPS_PRIVATE_KEY"),
+    ) else {
+        return Ok(None);
+    };
+    // Secret stores often keep the key on one line, with its line breaks written as `\n`.
+    let private_key = raw.replace("\\n", "\n");
+    p256::ecdsa::SigningKey::from_pkcs8_pem(&private_key)
+        .map_err(|_| ConfigError::Invalid("APPLE_MAPS_PRIVATE_KEY"))?;
+    Ok(Some(AppleMapsConfig {
+        team_id,
+        key_id,
+        private_key,
+    }))
 }
 
 /// `Name <address>` → `address`.
@@ -422,6 +456,33 @@ mod tests {
         assert!(matches!(
             config(&[DB, ("MAIL_MAINTENANCE_ENABLED", "typo")]),
             Err(ConfigError::Invalid("MAIL_MAINTENANCE_ENABLED"))
+        ));
+    }
+
+    #[test]
+    fn apple_maps_needs_all_three_values_and_a_key_that_reads() {
+        use p256::pkcs8::{EncodePrivateKey, LineEnding};
+        let pem = p256::ecdsa::SigningKey::from_slice(&[7; 32])
+            .unwrap()
+            .to_pkcs8_pem(LineEnding::LF)
+            .unwrap();
+        let one_line = pem.trim().replace('\n', "\\n");
+        let team = ("APPLE_MAPS_TEAM_ID", "TEAM123456");
+        let key_id = ("APPLE_MAPS_KEY_ID", "KEY1234567");
+        assert!(config(&[DB, team, key_id]).unwrap().apple_maps.is_none());
+        let maps = config(&[
+            DB,
+            team,
+            key_id,
+            ("APPLE_MAPS_PRIVATE_KEY", one_line.as_str()),
+        ])
+        .unwrap()
+        .apple_maps
+        .unwrap();
+        assert_eq!(maps.private_key, pem.trim());
+        assert!(matches!(
+            config(&[DB, team, key_id, ("APPLE_MAPS_PRIVATE_KEY", "not a key")]),
+            Err(ConfigError::Invalid("APPLE_MAPS_PRIVATE_KEY"))
         ));
     }
 }

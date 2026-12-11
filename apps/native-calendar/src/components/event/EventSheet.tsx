@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Text, View } from "react-native";
 import type {
+  CalendarEvent,
   CreateEventRequest,
   RecurrenceEditScope,
 } from "@workspace/calendar-core";
@@ -45,12 +46,18 @@ export type EventSheetMode =
       duplicate?: EventSheetDuplicate;
       /** Fields the new event starts with, like a list idea's title and place; time and reminders keep their defaults. */
       values?: Partial<CreateEventRequest>;
+      /** Hears of the event once it is saved, like a list date keeping its day. */
+      onSaved?: (event: CalendarEvent) => void;
+      /** The id the new event takes, like a list date's keyed one. */
+      eventId?: string;
     }
   | { type: "view"; eventId: string }
   | {
       type: "edit";
       eventId: string;
       scope?: RecurrenceEditScope;
+      onSaved?: (event: CalendarEvent) => void;
+      onDeleted?: () => void;
     };
 
 export type EventSheetDuplicate = {
@@ -78,6 +85,15 @@ function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
     mode,
     viewMode: mode?.type === "view" ? "view" : "edit",
     editScope: mode?.type === "edit" ? mode.scope : undefined,
+  };
+}
+
+/** What the sheet's opener asked of the event: hearing once it is saved or deleted, and a new one's id; a viewed event reports nothing. */
+function modeListeners(mode: EventSheetMode | null) {
+  return {
+    onSaved: mode?.type === "view" ? undefined : mode?.onSaved,
+    onDeleted: mode?.type === "edit" ? mode.onDeleted : undefined,
+    newEventId: mode?.type === "create" ? mode.eventId : undefined,
   };
 }
 
@@ -168,11 +184,14 @@ export function EventSheet({
     editScope,
     onDismiss: dismissSheet,
     onServerErrors: setServerErrors,
+    onSaved: modeListeners(mode).onSaved,
+    newEventId: modeListeners(mode).newEventId,
   });
 
   const deleteMutation = useDeleteEventMutation({
     event,
     onDismiss: dismissSheet,
+    onDeleted: modeListeners(mode).onDeleted,
   });
 
   const rsvpMutation = useRespondToInvitationMutation({

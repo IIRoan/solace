@@ -1,4 +1,4 @@
-//! `/api/lists`: the caller's sealed ideas, the list they share, title search, previews of pasted links and where a title streams.
+//! `/api/lists`: the caller's sealed ideas, the list they share, title and place search, previews of pasted links and where a title streams.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -7,7 +7,8 @@ use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
     CreateListItemRequest, CreateListShareInviteRequest, CreateListShareRequest,
     JoinListShareRequest, ListItem, ListItemList, ListItemSyncRequest, ListLinkPreview,
-    ListLinkPreviewRequest, ListSearchRequest, ListSearchResults, ListShare, ListShareInvite,
+    ListLinkPreviewRequest, ListPlaceMap, ListPlaceMapRequest, ListPlaceSearchRequest,
+    ListPlaceSearchResults, ListSearchRequest, ListSearchResults, ListShare, ListShareInvite,
     ListShareInviteCreated, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
     UpdateListItemRequest, UpdateListShareSettingsRequest,
 };
@@ -103,6 +104,18 @@ request_schema!(ListSearchRequest => zod::object([
 ])
 .strict());
 
+request_schema!(ListPlaceSearchRequest => zod::object([
+    ("query", zod::string().trim().min(2).max(100)),
+])
+.strict());
+
+request_schema!(ListPlaceMapRequest => zod::object([
+    ("latitude", zod::number().gte(-90.0).lte(90.0)),
+    ("longitude", zod::number().gte(-180.0).lte(180.0)),
+    ("colorScheme", zod::enumeration(&["light", "dark"])),
+])
+.strict());
+
 request_schema!(ListWhereToWatchRequest => zod::object([
     ("imdbId", zod::string().regex(&IMDB_ID).optional()),
     ("title", zod::string().min(1).max(300)),
@@ -125,6 +138,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(accept_invite))
         .routes(routes!(preview))
         .routes(routes!(search))
+        .routes(routes!(places))
+        .routes(routes!(place_map))
         .routes(routes!(where_to_watch))
 }
 
@@ -277,6 +292,28 @@ pub async fn search(
     Ok(Json(
         service::search(&state, &user, &body.query, body.source).await?,
     ))
+}
+
+/// Places Apple Maps suggests for a typed place, for an idea's places and a date's where; nothing is stored or logged.
+#[utoipa::path(post, path = "/api/lists/places", operation_id = "searchListPlaces", tag = "Lists", request_body = ListPlaceSearchRequest, responses((status = 200, body = ListPlaceSearchResults)))]
+#[tracing::instrument(skip_all)]
+pub async fn places(
+    State(state): State<AppState>,
+    user: RouteUser,
+    ValidJson(body): ValidJson<ListPlaceSearchRequest>,
+) -> Result<Json<ListPlaceSearchResults>, AppError> {
+    Ok(Json(service::places(&state, &user, &body.query).await?))
+}
+
+/// Apple's map around a place the search found, shown beside the results; nothing is stored or logged.
+#[utoipa::path(post, path = "/api/lists/places/map", operation_id = "getListPlaceMap", tag = "Lists", request_body = ListPlaceMapRequest, responses((status = 200, body = ListPlaceMap)))]
+#[tracing::instrument(skip_all)]
+pub async fn place_map(
+    State(state): State<AppState>,
+    user: RouteUser,
+    ValidJson(body): ValidJson<ListPlaceMapRequest>,
+) -> Result<Json<ListPlaceMap>, AppError> {
+    Ok(Json(service::place_map(&state, &user, body).await?))
 }
 
 /// Which of Netflix, Prime Video and Crunchyroll stream a title in the caller's country (JustWatch); nothing is stored or logged.

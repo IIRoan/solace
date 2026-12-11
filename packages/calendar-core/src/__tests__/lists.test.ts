@@ -5,11 +5,18 @@ import {
   addListPlace,
   addListTodo,
   listOfferedBlocks,
+  listPlaceDistanceLabel,
+  listPlaceFromResult,
   listPlaceFromText,
+  listPlaceMapCentre,
+  listPlaceMapQueryKey,
   listPlaceMapsUrl,
+  listPlaceNameParts,
+  listPlaceResultDetail,
   listShownBlocks,
   listTodosSummary,
   removeListPlace,
+  replaceListPlace,
   toggleListTodo,
   listCountsEpisodes,
   listDetailTabs,
@@ -37,6 +44,7 @@ import {
   toggleListIngredient,
   withListLink,
   withListProgressTotal,
+  withListWhere,
   listOrderAt,
   withListMove,
   withListStage,
@@ -394,7 +402,7 @@ describe("an idea's notes", () => {
     expect(listPlaceFromText(" , Kyoto")).toBeNull();
   });
 
-  it("adds places once each and up to the limit, and searches Maps for one only by its name", () => {
+  it("adds places once each and up to the limit, typed or picked from Apple Maps", () => {
     const once = addListPlace(content(), "Nara Park, Nara");
     expect(once.places).toEqual([{ name: "Nara Park", area: "Nara" }]);
     expect(addListPlace(once, "nara park, NARA")).toBe(once);
@@ -402,8 +410,66 @@ describe("an idea's notes", () => {
     const full = content({ places: Array.from({ length: LIST_PLACES_MAX }, (_, at) => ({ name: `Place ${at}` })) });
     expect(addListPlace(full, "One more")).toBe(full);
     expect(removeListPlace(once, 0).places).toEqual([]);
-    expect(listPlaceMapsUrl({ name: "Nara Park", area: "Nara" })).toBe("https://maps.apple.com/?q=Nara%20Park%2C%20Nara");
-    expect(parseListItemContent(once)?.places).toEqual(once.places);
+    const found = { name: " Todai-ji ", address: "Zoshicho, Nara, Japan", locality: "Nara", category: "Landmark", distanceKm: 2.1, latitude: 34.689, longitude: 135.84 };
+    const picked = listPlaceFromResult(found);
+    expect(picked).toEqual({ name: "Todai-ji", area: "Zoshicho, Nara, Japan", coordinate: { latitude: 34.689, longitude: 135.84 } });
+    expect(listPlaceFromResult({ ...found, name: "Nara", address: null })).not.toHaveProperty("area");
+    const twice = addListPlace(once, picked);
+    expect(twice.places).toEqual([{ name: "Nara Park", area: "Nara" }, picked]);
+    expect(parseListItemContent(twice)?.places).toEqual(twice.places);
+    expect(parseListItemContent({ ...once, places: [{ name: "Nowhere", coordinate: { latitude: 91, longitude: 0 } }] })).toBeNull();
+  });
+
+  it("changes a place in its own spot, and merges it into one already listed", () => {
+    const two = content({ places: [{ name: "Nara Park", area: "Nara" }, { name: "Todai-ji" }] });
+    const kasuga = { name: "Kasuga Taisha", area: "Nara", coordinate: { latitude: 34.681, longitude: 135.848 } };
+    expect(replaceListPlace(two, 0, kasuga).places).toEqual([kasuga, { name: "Todai-ji" }]);
+    expect(replaceListPlace(two, 0, { name: "todai-ji" }).places).toEqual([{ name: "Todai-ji" }]);
+    expect(replaceListPlace(two, 1, { name: "Todai-ji", area: "Nara" }).places).toEqual([{ name: "Nara Park", area: "Nara" }, { name: "Todai-ji", area: "Nara" }]);
+  });
+
+  it("says where a found place is and how far, and marks the start of each word that was typed", () => {
+    expect([0.04, 0.84, 4.2, 4, 45.4, 7912.6].map(listPlaceDistanceLabel)).toEqual(["100 m", "800 m", "4.2 km", "4 km", "45 km", "7,913 km"]);
+    const found = { name: "Example Museum", address: "1 Example Lane, Example City", locality: "Example City", category: "Museum", distanceKm: 45.2, latitude: 52, longitude: 4.5 };
+    expect(listPlaceResultDetail(found)).toBe("Example City · 45 km");
+    expect(listPlaceResultDetail({ ...found, locality: null, distanceKm: null })).toBe("1 Example Lane, Example City");
+    expect(listPlaceResultDetail({ ...found, locality: null, address: null, distanceKm: null })).toBe("");
+    expect(listPlaceNameParts("Example Videogame Museum", "example game mus")).toEqual([
+      { text: "Example", match: true },
+      { text: " Videogame ", match: false },
+      { text: "Mus", match: true },
+      { text: "eum", match: false },
+    ]);
+    expect(listPlaceNameParts("Café Example", "caf")).toEqual([
+      { text: "Caf", match: true },
+      { text: "é Example", match: false },
+    ]);
+    expect(listPlaceNameParts("Example Park", "")).toEqual([{ text: "Example Park", match: false }]);
+    // The map is cached per centre and appearance, to the five decimals the API asks Apple for.
+    expect(listPlaceMapQueryKey(listPlaceMapCentre({ latitude: 52.060100004, longitude: 4.4943 }), "dark")).toEqual([
+      "lists",
+      "place-map",
+      "52.06010,4.49430",
+      "dark",
+    ]);
+  });
+
+  it("opens a place in Apple Maps where Apple found it, and in Google Maps by its name and address", () => {
+    const typed = { name: "Nara Park", area: "Nara" };
+    const found = { name: "Todai-ji", area: "Zoshicho, Nara", coordinate: { latitude: 34.689, longitude: 135.84 } };
+    expect(listPlaceMapsUrl(typed, "apple")).toBe("https://maps.apple.com/?q=Nara%20Park%2C%20Nara");
+    expect(listPlaceMapsUrl(found, "apple")).toBe("https://maps.apple.com/?q=Todai-ji&ll=34.689,135.84");
+    expect(listPlaceMapsUrl(typed, "google")).toBe("https://www.google.com/maps/search/?api=1&query=Nara%20Park%2C%20Nara");
+    expect(listPlaceMapsUrl(found, "google")).toBe("https://www.google.com/maps/search/?api=1&query=Todai-ji%2C%20Zoshicho%2C%20Nara");
+  });
+
+  it("reads a date's place saved as text before places were picked, and saves where it is", () => {
+    const old = parseListItemContent({ ...content({ kind: "date" }), place: "Vondelpark" });
+    expect(old?.place).toEqual({ name: "Vondelpark" });
+    if (!old) throw new Error("unreadable");
+    const found = { name: "Vondelpark", area: "Amsterdam", coordinate: { latitude: 52.358, longitude: 4.868 } };
+    expect(parseListItemContent(withListWhere(old, found))?.place).toEqual(found);
+    expect(withListWhere(old, null)).not.toHaveProperty("place");
   });
 
   it("keeps a to-do list and says how much of it is done", () => {
@@ -428,10 +494,11 @@ describe("an idea's notes", () => {
     expect(listShownBlocks(film, [])).toEqual(["links"]);
   });
 
-  it("leaves a date's day and cost to its plan", () => {
-    const date = content({ kind: "date", cost: "about €20", when: "Saturday" });
+  it("leaves a date's day and cost to its plan, keeping a when written before days were picked until it is cleared", () => {
+    const date = content({ kind: "date", cost: "about €20" });
     expect(listDetailTabs(date)).toEqual(["notes"]);
     expect(listShownBlocks(date, ["budget", "when"])).toEqual([]);
+    expect(listShownBlocks({ ...date, when: "Saturday" }, [])).toEqual(["when"]);
     expect(listOfferedBlocks(date, [])).toEqual(["places", "todos", "links"]);
   });
 });
@@ -467,11 +534,11 @@ describe("an open idea's round buttons", () => {
     ]);
   });
 
-  it("schedules a date and opens its place in Maps once it has one", () => {
-    expect(types(content({ kind: "date" }))).toEqual(["schedule", "note"]);
-    expect(listIdeaActions(content({ kind: "date", place: "Studio Klei" }))[1]).toEqual({
+  it("plans a date's day and opens its place in Maps once it has one", () => {
+    expect(types(content({ kind: "date" }))).toEqual(["when", "note"]);
+    expect(listIdeaActions(content({ kind: "date", place: { name: "Studio Klei" } }))[1]).toEqual({
       type: "maps",
-      url: "https://maps.apple.com/?q=Studio%20Klei",
+      place: { name: "Studio Klei" },
     });
   });
 
@@ -482,7 +549,7 @@ describe("an open idea's round buttons", () => {
   });
 
   it("schedules a date as an event with its place, within an event's title limit", () => {
-    expect(listEventSeed(content({ kind: "date", title: "Pottery class", place: "Studio Klei, Utrecht" }))).toEqual({
+    expect(listEventSeed(content({ kind: "date", title: "Pottery class", place: { name: "Studio Klei", area: "Utrecht" } }))).toEqual({
       title: "Pottery class",
       location: "Studio Klei, Utrecht",
     });
@@ -506,7 +573,7 @@ describe("an idea in progress", () => {
     expect(listDoingSummary(show, "Watch")).toBe("6 of 28 episodes");
     expect(listDoingSummary(content({ kind: "watch", progress: { current: 1 } }), "Watch")).toBe("1 episode");
     expect(listDoingSummary(content({ kind: "play", source: { url: "https://store.steampowered.com/app/1/" } }), "Play")).toBe("Play · Steam");
-    expect(listDoingSummary(content({ kind: "date", place: "Westerpark" }), "Dates")).toBe("Dates · Westerpark");
+    expect(listDoingSummary(content({ kind: "date", place: { name: "Westerpark" } }), "Dates")).toBe("Dates · Westerpark");
     expect(listDoingSummary(content({ kind: "cook", source: { url: "https://cookbook.example/shakshuka" } }), "Cook")).toBe("Cook · cookbook.example");
     expect(listDoingSummary(content({ kind: "cook" }), "Kitchen")).toBe("Kitchen");
   });

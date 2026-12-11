@@ -5444,6 +5444,7 @@ dependencies = [
  "icu_collator",
  "image",
  "jiff",
+ "p256 0.14.0",
  "pbkdf2",
  "percent-encoding",
  "pgp",

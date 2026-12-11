@@ -12,6 +12,7 @@ use crate::integrations::stalwart::gate::StalwartGate;
 use crate::integrations::stalwart::mailer::MailerConfig;
 use crate::integrations::storage::AvatarStorage;
 use crate::lists::igdb::Igdb;
+use crate::lists::places::AppleMaps;
 use crate::mail::realtime::Realtime;
 use crate::mail::service::MailCache;
 use crate::mail::sync::SyncCache;
@@ -33,6 +34,8 @@ pub struct AppState {
     pub avatar_storage: Option<Arc<AvatarStorage>>,
     /// IGDB with its cached app token; `None` without Twitch credentials.
     pub igdb: Option<Arc<Igdb>>,
+    /// Apple Maps with its cached access token; `None` without a Maps ID key.
+    pub apple_maps: Option<Arc<AppleMaps>>,
     /// Mail tokens per user, bridge passwords already set, and Stalwart's limits.
     pub mail_cache: Arc<MailCache>,
     /// SSE subscribers and the Stalwart EventSource listeners they keep open.
@@ -53,6 +56,11 @@ impl AppState {
                 .and_then(|bucket| AvatarStorage::new(bucket, http.clone()))
                 .map(Arc::new),
             igdb: config.igdb.as_ref().map(|igdb| Arc::new(Igdb::new(igdb))),
+            apple_maps: config
+                .apple_maps
+                .as_ref()
+                .and_then(AppleMaps::new)
+                .map(Arc::new),
             safe_fetch: SafeFetch::new()?,
             origins: Arc::new(OriginPolicy::new(&config)),
             cookies: Arc::new(CookieSettings::new(&config)),

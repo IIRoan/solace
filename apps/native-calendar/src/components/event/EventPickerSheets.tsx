@@ -9,7 +9,7 @@ import {
   useWindowDimensions,
   type TextStyle,
 } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -181,51 +181,57 @@ export function PickerSheet({
       onRequestClose={requestClose}
       statusBarTranslucent
     >
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior="padding"
-        enabled={avoidKeyboard}
-      >
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              backgroundColor: theme.colors.overlay + "6B",
-            },
-            overlayStyle,
-          ]}
-        />
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={requestClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close picker"
-        />
-        <Animated.View
-          style={[
-            styles.sheet,
-            {
-              maxHeight: height * maxHeightRatio,
-              paddingBottom: Math.max(16, bottomInset + 8),
-            },
-            sheetStyle,
-          ]}
+      {/* A Modal sits outside the app's gesture root, so swipes inside it need their own. */}
+      <GestureHandlerRootView style={styles.root}>
+        <KeyboardAvoidingView
+          style={styles.overlay}
+          behavior="padding"
+          enabled={avoidKeyboard}
         >
-          <GestureDetector gesture={panGesture}>
-            <View style={styles.handleArea}>
-              <View style={styles.handle} />
-            </View>
-          </GestureDetector>
-          <Text style={styles.title}>{title}</Text>
-          {children}
-        </Animated.View>
-      </KeyboardAvoidingView>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: theme.colors.overlay + "6B",
+              },
+              overlayStyle,
+            ]}
+          />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={requestClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close picker"
+          />
+          <Animated.View
+            style={[
+              styles.sheet,
+              {
+                maxHeight: height * maxHeightRatio,
+                paddingBottom: Math.max(16, bottomInset + 8),
+              },
+              sheetStyle,
+            ]}
+          >
+            <GestureDetector gesture={panGesture}>
+              <View style={styles.handleArea}>
+                <View style={styles.handle} />
+              </View>
+            </GestureDetector>
+            <Text style={styles.title}>{title}</Text>
+            {children}
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 function createModalStyles(theme: ThemeTokens) {
   return StyleSheet.create({
+    root: {
+      flex: 1,
+    },
     overlay: {
       flex: 1,
       justifyContent: "flex-end",

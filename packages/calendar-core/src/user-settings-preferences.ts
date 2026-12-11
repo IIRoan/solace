@@ -1,5 +1,6 @@
 import { z } from "./zod";
 import { REMINDER_MINUTE_OPTIONS } from "./event-editor-options";
+import { listDateEventsSchema } from "./lists-plan";
 import { listSectionsSchema } from "./lists-sections";
 import { listInviteLinkSchema } from "./lists-share";
 import { listsPreferencesSchema } from "./lists-watch";
@@ -33,6 +34,7 @@ export const SEALED_USER_SETTINGS_FIELDS = [
   "listSections",
   "listInvite",
   "listPicturesVersion",
+  "listDateEvents",
 ] as const satisfies ReadonlyArray<keyof UserSettings>;
 
 export type UserSettingsPreferences = Pick<
@@ -80,6 +82,7 @@ const preferenceSchemas = {
   listSections: listSectionsSchema,
   listInvite: listInviteLinkSchema,
   listPicturesVersion: z.number().int().min(1),
+  listDateEvents: listDateEventsSchema,
 } satisfies Record<keyof UserSettingsPreferences, z.ZodTypeAny>;
 
 function isSealedField(key: string): key is keyof UserSettingsPreferences {

@@ -746,11 +746,12 @@ export class CalendarApiService {
     return counts;
   }
 
+  /** `id` is proposed by the caller only where it must be known ahead, like a list date's keyed event. */
   async createEvent(
     event: CreateEventRequest,
+    id = newClientEntityId(),
   ): Promise<WithOperationWarnings<CalendarEvent>> {
     try {
-      const id = newClientEntityId();
       const { encryptedContent, ...payload } =
         await this.e2ee.attachEventEncryptionShadow(event, id);
       if (!encryptedContent) throw new Error("Event title is required");
@@ -1381,9 +1382,18 @@ export class CalendarApiService {
   }
 
   /** Keyed by the account, so a retried copy lands on the same id and the other member's copy on another. */
-  private async listCopyId(ideaId: string): Promise<string> {
-    const [token] = await this.e2ee.createBlindIndexTokens(`listcopy${ideaId}`);
-    if (!token) throw new Error("Unlock your account to keep the shared ideas");
+  private listCopyId(ideaId: string): Promise<string> {
+    return this.listKeyedId(`listcopy${ideaId}`, "Unlock your account to keep the shared ideas");
+  }
+
+  /** The id this account's own event for a planned date takes, keyed by the account, so each member's lands on its own and every device of one account on the same. */
+  listDateEventId(planId: string): Promise<string> {
+    return this.listKeyedId(`listdate${planId}`, "Unlock your account to plan dates");
+  }
+
+  private async listKeyedId(value: string, locked: string): Promise<string> {
+    const [token] = await this.e2ee.createBlindIndexTokens(value);
+    if (!token) throw new Error(locked);
     return Array.from(base64UrlToBytes(token).subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
@@ -1516,6 +1526,29 @@ export class CalendarApiService {
       return answer.results;
     } catch (error) {
       throw this.transformError(error, "Search is not available right now");
+    }
+  }
+
+  /** Places Apple Maps suggests for a typed place, measured from the account's time zone city; the API neither stores nor logs the query. */
+  async searchListPlaces(query: string): Promise<Schema<"ListPlaceSearchResults">> {
+    try {
+      return await this.client.post<Schema<"ListPlaceSearchResults">>(
+        "/api/lists/places",
+        { query } satisfies Schema<"ListPlaceSearchRequest">,
+        { retries: 0 },
+      );
+    } catch (error) {
+      throw this.transformError(error, "Place search is not available right now");
+    }
+  }
+
+  /** Apple's map around a found place as a WebP `data:` URL, fetched by the API so the device never contacts Apple. */
+  async getListPlaceMap(request: Schema<"ListPlaceMapRequest">): Promise<string> {
+    try {
+      const answer = await this.client.post<Schema<"ListPlaceMap">>("/api/lists/places/map", request, { retries: 0 });
+      return answer.image;
+    } catch (error) {
+      throw this.transformError(error, "The map is not available right now");
     }
   }
 

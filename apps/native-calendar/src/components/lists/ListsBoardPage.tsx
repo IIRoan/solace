@@ -47,6 +47,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useNativeAddListIdea,
   useNativeListIdeas,
+  useNativeListDateEvents,
   useNativeListPicturesRefresh,
   useNativeListSearch,
   useNativeListSections,
@@ -385,6 +386,7 @@ export function ListsBoardPage({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const lists = useNativeListIdeas();
   useNativeListPicturesRefresh();
+  useNativeListDateEvents();
   const { ideas } = lists;
   const add = useNativeAddListIdea(lists);
   const [stage, setStage] = useState<ListStage>("idea");

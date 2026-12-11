@@ -20,12 +20,16 @@ export function useEventSheetSubmit({
   editScope,
   onDismiss,
   onServerErrors,
+  onSaved,
+  newEventId,
 }: {
   isCreate: boolean;
   event?: CalendarEvent;
   editScope?: RecurrenceEditScope;
   onDismiss: () => void;
   onServerErrors: (errors: string[]) => void;
+  onSaved?: (event: CalendarEvent) => void;
+  newEventId?: string;
 }) {
   const { user } = useAuth();
   const { recordUsage } = useRecentContacts();
@@ -39,6 +43,8 @@ export function useEventSheetSubmit({
     recordUsage,
     onDismiss,
     onServerErrors,
+    onSaved,
+    newEventId,
   });
 
   const updateMutation = useUpdateEventMutation({
@@ -49,6 +55,7 @@ export function useEventSheetSubmit({
     recordUsage,
     onDismiss,
     onServerErrors,
+    onSaved,
   });
 
   const submitEvent = useCallback(

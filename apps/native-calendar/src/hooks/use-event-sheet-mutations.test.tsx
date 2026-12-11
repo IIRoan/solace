@@ -8,6 +8,7 @@ import type { ToastOptions } from "@workspace/native-core/providers/ToastProvide
 import { useDeleteEventMutation } from "./use-event-sheet-mutations";
 
 const mockToast = jest.fn<void, [string, string?, ToastOptions?]>();
+const mockDeleted = jest.fn<void, []>();
 const mockApi = {
   deleteEvent: jest.fn<Promise<{ success: boolean; message: string; trashId?: string }>, [string]>(),
   restoreTrashedEvent: jest.fn<Promise<CalendarEvent>, [string]>(),
@@ -37,7 +38,7 @@ let root: Root;
 let remove: ReturnType<typeof useDeleteEventMutation>;
 
 function Probe({ onReady }: { onReady: (value: typeof remove) => void }) {
-  const value = useDeleteEventMutation({ event, onDismiss: () => {} });
+  const value = useDeleteEventMutation({ event, onDismiss: () => {}, onDeleted: mockDeleted });
   useEffect(() => onReady(value));
   return null;
 }
@@ -80,5 +81,15 @@ describe("useDeleteEventMutation", () => {
     await act(async () => remove.mutateAsync({}));
 
     expect(mockToast).toHaveBeenLastCalledWith("Event deleted");
+  });
+
+  it("tells whoever opened the event, like a list date, once it is deleted, and not when the delete fails", async () => {
+    mockApi.deleteEvent.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => remove.mutateAsync({}).catch(() => undefined));
+    expect(mockDeleted).not.toHaveBeenCalled();
+
+    mockApi.deleteEvent.mockResolvedValue({ success: true, message: "" });
+    await act(async () => remove.mutateAsync({}));
+    expect(mockDeleted).toHaveBeenCalledTimes(1);
   });
 });

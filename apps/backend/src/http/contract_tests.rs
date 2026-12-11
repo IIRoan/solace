@@ -335,6 +335,8 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<lists::ListLinkPreviewRequest>(),
         check::<lists::ListWhereToWatchRequest>(),
         check::<lists::ListSearchRequest>(),
+        check::<lists::ListPlaceSearchRequest>(),
+        check::<lists::ListPlaceMapRequest>(),
         check::<mail::MailBootstrapRequest>(),
         check::<mail::MailKeyRotationRequest>(),
         check::<mail::PutMailTrustRequest>(),

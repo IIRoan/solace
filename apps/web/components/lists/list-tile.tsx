@@ -90,7 +90,7 @@ function DateTile({ content }: { content: ListItemContent }) {
         <ListPicture src={content.image} className="mb-2.5 aspect-[4/3] w-full rounded-xl" />
       ) : null}
       <TileTitle content={content} />
-      {content.place ? <TileMeta>{content.place}</TileMeta> : null}
+      {content.place ? <TileMeta>{content.place.name}</TileMeta> : null}
       {content.cost ? <TileMeta>{content.cost}</TileMeta> : null}
     </>
   );
