@@ -239,6 +239,8 @@ async fn rule_strings_are_parsed_leniently() {
         r#"{"frequency":"daily","interval":0}"#,
         r#"{"frequency":"daily"}"#,
         r#"{"frequency":"daily","interval":"1"}"#,
+        r#"{"frequency":"daily","interval":1000}"#,
+        r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#,
     ] {
         let result = validate(&mut user, RecurrenceRuleInput::Json(text.into())).await;
         assert_eq!(result.errors, ["Invalid recurrence rule format"], "{text}");
@@ -1302,6 +1304,68 @@ async fn edits_refuse_rules_that_event_saves_refuse() {
         .await,
         0,
         "no scope writes a row"
+    );
+}
+
+#[tokio::test]
+async fn listing_stays_prompt_over_rules_written_straight_to_the_database() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    for (rule, starts) in [
+        (
+            r#"{"frequency":"weekly","interval":1e300,"byWeekDay":[9]}"#,
+            vec![],
+        ),
+        (
+            r#"{"frequency":"daily","interval":7,"byWeekDay":[2]}"#,
+            vec![SERIES_START],
+        ),
+    ] {
+        sqlx::query("UPDATE calendar_event SET recurrence = $2 WHERE id = $1")
+            .bind(&series.id.0)
+            .bind(rule)
+            .execute(&app.db)
+            .await
+            .expect("stored rule");
+        let started = Instant::now();
+        let list = list_events(
+            &mut owner,
+            "2099-01-01T00:00:00.000Z",
+            "2099-12-31T00:00:00.000Z",
+        )
+        .await;
+        assert!(started.elapsed() < Duration::from_secs(5), "{rule}");
+        let listed: Vec<&str> = list.events.iter().map(|e| e.start.0.as_str()).collect();
+        assert_eq!(listed, starts, "an unusable rule lists nothing: {rule}");
+    }
+}
+
+#[tokio::test]
+async fn biweekly_series_skip_their_off_weeks() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(&calendar, SERIES_START, SERIES_END);
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":2,"byWeekDay":[1,3]}"#.into());
+    create_event(&mut owner, &request).await;
+    let list = list_events(
+        &mut owner,
+        "2099-03-01T00:00:00.000Z",
+        "2099-04-01T00:00:00.000Z",
+    )
+    .await;
+    let starts: Vec<&str> = list.events.iter().map(|e| e.start.0.as_str()).collect();
+    assert_eq!(
+        starts,
+        [
+            "2099-03-02T09:00:00.000Z",
+            "2099-03-04T09:00:00.000Z",
+            "2099-03-16T09:00:00.000Z",
+            "2099-03-18T09:00:00.000Z",
+            "2099-03-30T09:00:00.000Z"
+        ]
     );
 }
 

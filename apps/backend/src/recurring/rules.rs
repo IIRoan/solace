@@ -70,22 +70,19 @@ pub fn describe(parsed: &Parsed) -> Option<String> {
         Frequency::Monthly => ("Monthly", "months"),
         Frequency::Yearly => ("Yearly", "years"),
     };
-    let mut description = if rule.interval == 1.0 {
+    let mut description = if rule.interval == 1 {
         unit.0.to_owned()
     } else {
-        format!("Every {} {}", js_number_string(rule.interval), unit.1)
+        format!("Every {} {}", rule.interval, unit.1)
     };
-    if let Some(days) = rule
-        .by_week_day
-        .as_ref()
-        .filter(|days| rule.frequency == Frequency::Weekly && !days.is_empty())
-    {
-        let names: Vec<&str> = days
+    if rule.frequency == Frequency::Weekly && !rule.by_week_day.is_empty() {
+        let names: Vec<&str> = rule
+            .by_week_day
             .iter()
             .map(|day| {
-                WEEKDAYS
-                    .get(*day as usize)
-                    .filter(|_| day.fract() == 0.0 && *day >= 0.0)
+                usize::try_from(*day)
+                    .ok()
+                    .and_then(|day| WEEKDAYS.get(day))
                     .copied()
                     .unwrap_or_default()
             })
@@ -156,18 +153,19 @@ mod tests {
         );
         assert_eq!(
             validate_rule(
-                &text(r#"{"frequency":"daily","interval":1000,"count":2,"until":"2099-01-01"}"#)
-                    .rule
+                &text(r#"{"frequency":"daily","interval":1,"count":2,"until":"2099-01-01"}"#).rule
             ),
-            [
-                "Interval must be between 1 and 999",
-                "Cannot specify both count and until date"
-            ]
+            ["Cannot specify both count and until date"]
         );
-        assert_eq!(
-            validate_rule(&text(r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#).rule),
-            ["byWeekDay must be an array of numbers 0-6 (Sunday-Saturday)"]
-        );
+        for unreadable in [
+            r#"{"frequency":"daily","interval":1000}"#,
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#,
+        ] {
+            assert!(
+                parse_input(&RecurrenceRuleInput::Json(unreadable.into())).is_none(),
+                "{unreadable}"
+            );
+        }
         assert!(
             validate_rule(&text(r#"{"frequency":"daily","interval":1,"byWeekDay":[1,2]}"#).rule)
                 .is_empty()
