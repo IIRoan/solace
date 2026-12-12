@@ -444,14 +444,14 @@ it("a cancelled native replacement reaches neither encryption nor plaintext uplo
   encrypt.mockRestore();
   upload.mockRestore();
 });
-it("never sends a recipient whose key this device saved anything readable, even beside an outside address", async () => {
+it("never treats a recipient whose key this device saved as outside Solace", async () => {
   const pinned = fixtures.keyFor("sender").email;
   await resolveTrustedMailRecipient(runtime, pinned, current());
   const encrypt = jest.spyOn(mailCrypto, "encryptForRecipients");
   const upload = jest.spyOn(client, "uploadBlob");
   await expect(
     resolveOutgoingMessageBody({
-      runtime,
+      runtime: { ...runtime, config: { ...runtime.config, defaultDomain: "solace.test" } },
       recipients: ["outside@example.test", pinned.toUpperCase()],
       plaintext: "SYNTHETIC",
     }),
