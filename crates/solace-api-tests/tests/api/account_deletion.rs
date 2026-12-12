@@ -1117,11 +1117,18 @@ async fn provisioning_and_deletion_logs_do_not_keep_account_mappings() {
     for value in [
         mailbox.user.id.as_str(),
         mailbox.user.email.as_str(),
-        mailbox.account_id(),
         "stalwart_account_id",
         "recipient_ref",
         "user_id",
     ] {
         assert!(!text.contains(value), "{value}: {text}");
     }
+    // Stalwart ids can be one letter, so match them only as whole words.
+    let account_id = mailbox.account_id();
+    assert!(
+        !text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == account_id),
+        "account id: {text}"
+    );
 }
