@@ -31,6 +31,7 @@ export * from "./mail-list-view-filter";
 export * from "./mail-thread-summary";
 export * from "./mail-conversations";
 export * from "./mail-message-bodies";
+export * from "./mail-preview";
 export * from "./mail-jmap-validation";
 export * from "./mail-jmap-session";
 export type * from "./mail-jmap-types";
