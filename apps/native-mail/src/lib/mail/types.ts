@@ -12,7 +12,6 @@ export type {
   MailAddress,
   MailAttachment as JmapAttachment,
   MailAttachmentContent,
-  MailBootstrapRequest,
   MailDemoConfig,
   MailOAuthConfig,
   MailSignup as MailSignupResponse,

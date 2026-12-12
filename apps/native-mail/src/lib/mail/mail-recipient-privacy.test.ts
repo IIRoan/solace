@@ -42,10 +42,9 @@ jest.mock("@workspace/native-core/lib/constants", () => ({
   API_BASE_URL: "https://api.example.test",
 }));
 
-jest.mock("./mail-api", () => ({
-  mailFetch: async () => ({
-    ok: true,
-    json: async () => ({
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: {
+    getAccountVaultBackup: async () => ({
       email: "sender@solace.test",
       vaultVersion: 3,
       encryptedVaultB64: "synthetic-unlock-fixture",
@@ -58,8 +57,8 @@ jest.mock("./mail-api", () => ({
       },
       wrappedSecret: "synthetic-wrapped-secret",
     }),
-  }),
-  upsertAccountVaultBackup: jest.fn(),
+    upsertAccountVaultBackup: jest.fn(),
+  },
 }));
 
 jest.mock("./vault-secret", () => ({
@@ -229,7 +228,7 @@ it.each([
       internalDomain: "solace.test",
       content: { text: TEXT },
       sealer: createSealer([]),
-      getRecipientPublicKey: async (email) => {
+        getRecipientPublicKey: async (email) => {
         const key = keys.find(
           (entry) => entry.email === email.trim().toLowerCase(),
         );

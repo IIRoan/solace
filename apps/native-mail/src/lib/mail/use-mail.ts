@@ -10,7 +10,7 @@ import { cancelMailMessageReads } from "@workspace/calendar-client/mail-query-co
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { getMailAccountStatus, getMailConfig } from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import { bootstrapMailboxForAccount } from "./account-bootstrap";
 import {
   buildMailRuntime,
@@ -68,13 +68,13 @@ export function useMailAccount() {
   const queryClient = useQueryClient();
   return useQuery({
     queryKey: QUERY_KEYS.mailAccount(),
-    queryFn: getMailAccountStatus,
+    queryFn: () => mailApiService.getAccountStatus(),
     enabled: isAuthenticated,
     staleTime: 60_000,
     retry: 1,
     placeholderData: () =>
       queryClient.getQueryData<
-        Awaited<ReturnType<typeof getMailAccountStatus>>
+        Awaited<ReturnType<typeof mailApiService.getAccountStatus>>
       >(QUERY_KEYS.mailAccount()),
   });
 }
@@ -83,7 +83,7 @@ export function useMailConfig() {
   const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.mailConfig(),
-    queryFn: getMailConfig,
+    queryFn: () => mailApiService.getConfig(),
     enabled: isAuthenticated,
     staleTime: 5 * 60_000,
     retry: 1,

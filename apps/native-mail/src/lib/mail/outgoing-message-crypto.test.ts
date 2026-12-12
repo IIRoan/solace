@@ -1,5 +1,5 @@
+import { mailApiService } from "@workspace/native-core/lib/api";
 import { encryptForRecipients, ensureVaultLoaded, signDetached } from "./mail-crypto";
-import { getRecipientKey } from "./mail-api";
 import { resolveOutgoingMessageBody } from "./outgoing-message-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import { StalwartJmapClient } from "./jmap-client";
@@ -16,13 +16,18 @@ jest.mock("./mail-trust", () => ({
   resolveTrustedMailRecipient: async (_runtime: unknown, email: string) =>
     (
       await jest
-        .requireMock<typeof import("./mail-api")>("./mail-api")
-        .getRecipientKey(email)
+        .requireMock<typeof import("@workspace/native-core/lib/api")>(
+          "@workspace/native-core/lib/api",
+        )
+        .mailApiService.getRecipientKey(email)
     ).publicKeyArmored,
 }));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: jest.fn(),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: { getRecipientKey: jest.fn() },
 }));
+jest.mock("./mail-api", () => ({}));
+
+const getRecipientKey = jest.mocked(mailApiService.getRecipientKey);
 
 const ARMORED = "-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----";
 const uploadBlob = jest.fn();
@@ -60,8 +65,12 @@ describe("resolveOutgoingMessageBody", () => {
     (ensureVaultLoaded as jest.Mock).mockResolvedValue({
       vault: { publicKeyArmored: "sender-public-key" },
     });
-    (getRecipientKey as jest.Mock).mockResolvedValue({
+    getRecipientKey.mockResolvedValue({
+      email: "bob@solace.onl",
       publicKeyArmored: "recipient-public-key",
+      fingerprint: "SYNTHETIC",
+      source: "internal",
+      trust: "verified",
     });
     (encryptForRecipients as jest.Mock).mockResolvedValue({ armoredMessage: ARMORED });
     uploadBlob.mockResolvedValue({

@@ -39,9 +39,9 @@ jest.mock("expo-file-system/legacy", () => ({
 
 jest.mock("./mail-api", () => ({
   createServerMailTokenManager: jest.fn(),
-  getMailConfig: jest.fn(),
   mailFetch: jest.fn(),
 }));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 function snapshot(userId = "u1"): MailOfflineSnapshot {
   return {

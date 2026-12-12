@@ -136,6 +136,7 @@ const backupV1 = {
   kdf: "argon2id",
   kdfParams,
   wrappedSecret: "wrapped:old-secret",
+  wrapAlgorithm: "e2ee-account-key-v1",
 };
 const backupV3 = {
   ...backupV1,
@@ -197,6 +198,7 @@ beforeEach(() => {
     email: "owner@solace.test",
     displayName: "Owner",
     provisioned: true,
+    mailboxApproved: true,
     fingerprint: "OLD-FINGERPRINT",
   });
   vaultBackup.mockResolvedValue(backupV1);

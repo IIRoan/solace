@@ -14,6 +14,7 @@ import type { JmapEmailMessage } from "./types";
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
 jest.mock("./mail-api", () => ({}));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("./account-bootstrap", () => ({}));
 jest.mock("./mail-runtime", () => ({}));
 jest.mock("../search/local-mail-search", () => ({}));

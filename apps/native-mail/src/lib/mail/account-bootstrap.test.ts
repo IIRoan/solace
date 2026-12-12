@@ -13,11 +13,13 @@ jest.mock("@workspace/logger", () => ({
 const mockGetMailConfig = jest.fn();
 const mockGetMailAccountStatus = jest.fn();
 const mockBootstrapAccountMailbox = jest.fn();
-jest.mock("./mail-api", () => ({
-  getMailConfig: () => mockGetMailConfig(),
-  getMailAccountStatus: () => mockGetMailAccountStatus(),
-  bootstrapAccountMailbox: (...args: unknown[]) =>
-    mockBootstrapAccountMailbox(...args),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: {
+    getConfig: () => mockGetMailConfig(),
+    getAccountStatus: () => mockGetMailAccountStatus(),
+    bootstrapAccountMailbox: (...args: unknown[]) =>
+      mockBootstrapAccountMailbox(...args),
+  },
 }));
 
 const mockWrapVaultSecret = jest.fn(

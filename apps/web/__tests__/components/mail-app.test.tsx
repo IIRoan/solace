@@ -885,6 +885,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: true,
+      mailboxApproved: true,
     });
     mockApi.getRecipientKey.mockResolvedValue({
       email: "bob@solace.onl",
@@ -1305,6 +1306,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
 
     await renderApp();
@@ -1367,6 +1369,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
     mockApi.bootstrapAccountMailbox
       .mockRejectedValueOnce({
@@ -1398,6 +1401,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
 
     await renderApp();

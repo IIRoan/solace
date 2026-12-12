@@ -79,7 +79,25 @@ jest.mock("@workspace/native-core/lib/api", () => ({
     get: async () => ({ encryptedTrust: mockServerCiphertext }),
     put: (...args: Parameters<typeof mockWrite>) => mockWrite(...args),
   },
+  mailApiService: {
+    getRecipientKey: () => mockDirectory(),
+    getAccountVaultBackup: async () => ({
+      email: "fixture@solace.test",
+      vaultVersion: mockVault?.vaultVersion ?? 1,
+      encryptedVaultB64: "SYNTHETIC-vault-boundary",
+      kdf: "argon2id",
+      kdfParams: {
+        saltB64: "synthetic-salt",
+        memoryKiB: 8192,
+        iterations: 1,
+        parallelism: 1,
+      },
+      wrappedSecret: "SYNTHETIC-wrapped-secret",
+    }),
+    upsertAccountVaultBackup: jest.fn(),
+  },
 }));
+jest.mock("./mail-api", () => ({}));
 jest.mock("@workspace/logger", () => ({
   createLogger: () => ({
     debug: jest.fn(),
@@ -103,26 +121,6 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: async () => {
     mockAnchor = null;
   },
-}));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: () => mockDirectory(),
-  mailFetch: async () => ({
-    ok: true,
-    json: async () => ({
-      email: "fixture@solace.test",
-      vaultVersion: mockVault?.vaultVersion ?? 1,
-      encryptedVaultB64: "SYNTHETIC-vault-boundary",
-      kdf: "argon2id",
-      kdfParams: {
-        saltB64: "synthetic-salt",
-        memoryKiB: 8192,
-        iterations: 1,
-        parallelism: 1,
-      },
-      wrappedSecret: "SYNTHETIC-wrapped-secret",
-    }),
-  }),
-  upsertAccountVaultBackup: jest.fn(),
 }));
 jest.mock("./vault-secret", () => ({
   unwrapVaultSecret: async () => "SYNTHETIC-secret",

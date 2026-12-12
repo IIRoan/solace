@@ -164,6 +164,7 @@ import type {
   MailVaultBackupRecord,
   UserKeyVault,
 } from "@/lib/mail/types";
+import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
   resolveAttachmentBlob,
   buildTextAttachmentPreview,
@@ -442,9 +443,7 @@ export function useMailApp() {
     if (mailboxStatusError) {
       log.error("Failed to load mailbox status", mailboxStatusError);
       toast.error(
-        mailboxStatusError instanceof Error
-          ? mailboxStatusError.message
-          : "Could not load mailbox status.",
+        getErrorMessage(mailboxStatusError, "Could not load mailbox status."),
       );
     }
   }, [mailboxStatusError]);
@@ -3329,7 +3328,7 @@ export function useMailApp() {
 
       if (accountId) {
         const result = await mailDemoApiService.syncAccount(accountId);
-        handleRealtimeSync(result);
+        handleRealtimeSync(parseMailSyncResponse(result));
       }
     };
     setIsRefreshing(true);

@@ -6,7 +6,7 @@ import {
   type OutgoingMessageBody,
   type OutgoingMimeAttachment,
 } from "@workspace/calendar-core";
-import { getRecipientKey } from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   encryptForRecipients,
   ensureVaultLoaded,
@@ -75,7 +75,7 @@ export async function resolveOutgoingMessageBody(input: {
     sentCopyContent: input.sentCopyContent,
     sealer,
     getRecipientPublicKey: async (email) => {
-      if (!MAIL_KEY_CONTINUITY_ENABLED) return (await getRecipientKey(email)).publicKeyArmored;
+      if (!MAIL_KEY_CONTINUITY_ENABLED) return (await mailApiService.getRecipientKey(email)).publicKeyArmored;
       const { resolveTrustedMailRecipient } = await import("./mail-trust");
       return resolveTrustedMailRecipient(input.runtime, email, sealer.isCurrent);
     },

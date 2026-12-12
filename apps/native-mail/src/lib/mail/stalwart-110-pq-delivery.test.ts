@@ -52,10 +52,9 @@ jest.mock("@workspace/logger", () => ({
 jest.mock("@workspace/native-core/lib/constants", () => ({
   API_BASE_URL: "https://api.example.test",
 }));
-jest.mock("./mail-api", () => ({
-  mailFetch: async () => ({
-    ok: true,
-    json: async () => ({
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: {
+    getAccountVaultBackup: async () => ({
       email: "fixture@solace.test",
       vaultVersion: 2,
       encryptedVaultB64: "SYNTHETIC-vault-boundary",
@@ -68,9 +67,10 @@ jest.mock("./mail-api", () => ({
       },
       wrappedSecret: "SYNTHETIC-wrapped-secret",
     }),
-  }),
-  upsertAccountVaultBackup: jest.fn(),
+    upsertAccountVaultBackup: jest.fn(),
+  },
 }));
+jest.mock("./mail-api", () => ({}));
 jest.mock("./vault-secret", () => ({
   unwrapVaultSecret: async () => "SYNTHETIC-secret",
 }));

@@ -55,6 +55,7 @@ export type {
 export { NoopE2eeProvider } from "@workspace/e2ee";
 export type { E2eeProvider } from "@workspace/e2ee";
 
+export { MailApiService } from "./mail-api-service";
 export {
   MailTrustApiService,
   MailTrustClient,

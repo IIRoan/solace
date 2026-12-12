@@ -4,6 +4,7 @@ import {
   encryptionProtocolHeaders,
   type ApiError,
 } from "@workspace/calendar-core";
+import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
 
 const log = createLogger("http-client");
@@ -184,10 +185,11 @@ export class HttpClient {
         details: parsed?.details ?? [],
       };
 
-      this.logHttpError(response, {
-        url: response.url,
-        ...apiError,
-      });
+      // Paths can carry an email (mail key lookups) and messages user input, so the shared policy drops both.
+      this.logHttpError(
+        response,
+        sanitizeContext({ url: response.url, ...apiError }),
+      );
       return apiError;
     } catch (parseError) {
       log.error("Failed to parse error response:", parseError);

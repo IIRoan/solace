@@ -4,7 +4,7 @@ import {
   decryptPgpMimeMessage,
   ensureVaultLoaded,
 } from "./mail-crypto";
-import { getRecipientKey } from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   clearSenderKeyCache,
   decryptEncryptedMessage,
@@ -34,9 +34,10 @@ jest.mock("./mail-trust", () => ({
     senderKeyTrustState: { kind: "pinned" },
   }),
 }));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: jest.fn(),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: { getRecipientKey: jest.fn() },
 }));
+const getRecipientKey = jest.mocked(mailApiService.getRecipientKey);
 
 jest.mock("./message-security", () => ({
   classifyMessageEncryption: jest.fn(),
