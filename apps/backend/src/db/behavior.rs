@@ -61,6 +61,7 @@ macro_rules! behavior {
 
 behavior! {
     account: id, created_at, updated_at;
+    account_deletion: created_at;
     calendar: id, created_at, updated_at;
     calendar_event: id, created_at, updated_at;
     calendar_subscription: id, created_at, updated_at;
@@ -103,6 +104,7 @@ impl ActiveModelBehavior for entities::user_mail_trust::ActiveModel {}
 impl ActiveModelBehavior for entities::user_recovery_kit::ActiveModel {}
 
 impl ActiveModelBehavior for entities::list_access::ActiveModel {}
+impl ActiveModelBehavior for entities::notification_push_delivery::ActiveModel {}
 
 #[cfg(test)]
 mod tests {

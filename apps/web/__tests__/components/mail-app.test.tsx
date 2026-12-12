@@ -11,6 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "../../lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
@@ -240,7 +241,6 @@ jest.mock("../../lib/e2ee-password-cache", () => ({
 }));
 
 jest.mock("../../lib/mail/vault-secret", () => ({
-  VAULT_WRAP_ALGORITHM: "e2ee-account-key-v1",
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: async (secret: string) => `wrapped:${secret}`,
   unwrapVaultSecret: async (wrapped: string) =>
@@ -395,6 +395,7 @@ jest.mock("../../lib/mail/mail-trust", () => {
     lookupPinnedMailSender: published,
     inspectPinnedMailSender: async (email: string) => ({ senderPublicKeyArmored: await published(email), senderKeyTrustState: { kind: "pinned" } }),
     reviewMailSenderKey: async () => undefined,
+    hasSavedMailKey: async () => false,
   };
 });
 jest.mock("../../lib/mail/worker-client", () => ({
@@ -886,6 +887,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: true,
+      mailboxApproved: true,
     });
     mockApi.getRecipientKey.mockResolvedValue({
       email: "bob@solace.onl",
@@ -1306,6 +1308,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
 
     await renderApp();
@@ -1368,6 +1371,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
     mockApi.bootstrapAccountMailbox
       .mockRejectedValueOnce({
@@ -1399,6 +1403,7 @@ describe("MailApp", () => {
       email: "alice@solace.onl",
       displayName: "Alice Example",
       provisioned: false,
+      mailboxApproved: true,
     });
 
     await renderApp();
@@ -1411,6 +1416,22 @@ describe("MailApp", () => {
     expect(payload).not.toHaveProperty("password");
     expect(payload.wrappedSecret).toBe("wrapped:sealed-secret");
     expect(container.textContent).not.toContain("One-time mailbox migration");
+  });
+
+  it("keeps Mail closed and says why when the server names a mail domain Solace doesn't use", async () => {
+    mockApi.getConfig.mockRejectedValue(new UntrustedMailDomainError());
+
+    await renderApp();
+
+    await waitForExpectation(() => {
+      expect(mockToastError).toHaveBeenCalledWith(
+        new UntrustedMailDomainError().message,
+        expect.anything(),
+      );
+    });
+    expect(mockApi.getAccountVaultBackup).not.toHaveBeenCalled();
+    expect(mockJmapClient.discoverSession).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("Encrypted hello");
   });
 
   it("signs in with JMAP credentials, unlocks the vault, and renders inbox messages", async () => {

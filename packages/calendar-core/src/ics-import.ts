@@ -1,4 +1,5 @@
 import ICAL from "ical.js";
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import {
   type IcsEventZone,
   resolveIcsEventZone,
@@ -6,6 +7,7 @@ import {
 import {
   eventParticipantInputSchema,
   type EventParticipantInput,
+  MAX_EVENT_PARTICIPANTS,
   recurrenceRuleObjectSchema,
   timezoneSchema,
 } from "./route-schemas";
@@ -91,11 +93,17 @@ function recurrence(
     byMonthDay: rule.parts.BYMONTHDAY,
     byMonth: rule.parts.BYMONTH,
   });
-  return JSON.stringify(parsed);
+  const json = JSON.stringify(parsed);
+  // The API refuses the whole import over a rule it would not store, so only this event is skipped.
+  const stored = RecurrenceEngine.parseRecurrenceRule(json);
+  if (!stored || RecurrenceEngine.validateRecurrenceRule(stored).length > 0)
+    throw new Error("Unsupported recurrence");
+  return json;
 }
 
+/** The organizer comes first, so an all-hands meeting keeps it among the participants the API takes. */
 function participants(component: IcsComponent): EventParticipantInput[] {
-  return ["organizer", "attendee"].flatMap((role) =>
+  const all = ["organizer", "attendee"].flatMap((role) =>
     component.getAllProperties(role).map((property) => {
       const value = property.getFirstValue();
       const name = property.getParameter("cn");
@@ -122,6 +130,7 @@ function participants(component: IcsComponent): EventParticipantInput[] {
       }) as EventParticipantInput;
     }),
   );
+  return all.slice(0, MAX_EVENT_PARTICIPANTS);
 }
 
 function parseEvent(

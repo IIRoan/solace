@@ -1,5 +1,6 @@
+import { mailApiService } from "@workspace/native-core/lib/api";
 import { encryptForRecipients, ensureVaultLoaded, signDetached } from "./mail-crypto";
-import { getRecipientKey } from "./mail-api";
+import { hasSavedMailKey } from "./mail-trust";
 import { resolveOutgoingMessageBody } from "./outgoing-message-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import { StalwartJmapClient } from "./jmap-client";
@@ -16,13 +17,19 @@ jest.mock("./mail-trust", () => ({
   resolveTrustedMailRecipient: async (_runtime: unknown, email: string) =>
     (
       await jest
-        .requireMock<typeof import("./mail-api")>("./mail-api")
-        .getRecipientKey(email)
+        .requireMock<typeof import("@workspace/native-core/lib/api")>(
+          "@workspace/native-core/lib/api",
+        )
+        .mailApiService.getRecipientKey(email)
     ).publicKeyArmored,
+  hasSavedMailKey: jest.fn(),
 }));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: jest.fn(),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: { getRecipientKey: jest.fn() },
 }));
+jest.mock("./mail-api", () => ({}));
+
+const getRecipientKey = jest.mocked(mailApiService.getRecipientKey);
 
 const ARMORED = "-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----";
 const uploadBlob = jest.fn();
@@ -60,9 +67,14 @@ describe("resolveOutgoingMessageBody", () => {
     (ensureVaultLoaded as jest.Mock).mockResolvedValue({
       vault: { publicKeyArmored: "sender-public-key" },
     });
-    (getRecipientKey as jest.Mock).mockResolvedValue({
+    getRecipientKey.mockResolvedValue({
+      email: "bob@solace.onl",
       publicKeyArmored: "recipient-public-key",
+      fingerprint: "SYNTHETIC",
+      source: "internal",
+      trust: "verified",
     });
+    jest.mocked(hasSavedMailKey).mockResolvedValue(false);
     (encryptForRecipients as jest.Mock).mockResolvedValue({ armoredMessage: ARMORED });
     uploadBlob.mockResolvedValue({
       blobId: "sealed-blob",
@@ -99,6 +111,36 @@ describe("resolveOutgoingMessageBody", () => {
       "text/plain",
     );
     expect(getRecipientKey).not.toHaveBeenCalled();
+  });
+
+  it("refuses unencrypted mail when an outside recipient's key is saved on this device", async () => {
+    jest.mocked(hasSavedMailKey).mockResolvedValue(true);
+    await expect(
+      resolveOutgoingMessageBody({
+        runtime: createRuntime(),
+        recipients: ["pinned@elsewhere.example", "friend@example.com"],
+        plaintext: "Hello",
+      }),
+    ).rejects.toThrow("Someone on this message has a saved encryption key");
+    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), [
+      "pinned@elsewhere.example",
+      "friend@example.com",
+    ]);
+    expect(encryptForRecipients).not.toHaveBeenCalled();
+    expect(uploadBlob).not.toHaveBeenCalled();
+  });
+
+  it("still sends mixed mail when only a Solace recipient's key is saved", async () => {
+    jest
+      .mocked(hasSavedMailKey)
+      .mockImplementation(async (_runtime, recipients) => recipients.includes("bob@solace.onl"));
+    const result = await resolveOutgoingMessageBody({
+      runtime: createRuntime(),
+      recipients: ["bob@solace.onl", "friend@example.com"],
+      plaintext: "Hello",
+    });
+    expect(result.kind).toBe("plaintext");
+    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), ["friend@example.com"]);
   });
 
   it("carries sealed internal attachment MIME through raw import", async () => {

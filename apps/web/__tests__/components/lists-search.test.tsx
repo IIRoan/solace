@@ -9,6 +9,7 @@ jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
 const mockAddTitle = jest.fn();
 const mockAddResult = jest.fn();
+const mockListSearch = jest.fn();
 let mockResults: ListSearchResult[] = [];
 let mockSearching = false;
 const mockSites = () => [
@@ -17,7 +18,10 @@ const mockSites = () => [
 ];
 
 jest.mock("@/hooks/use-lists", () => ({
-  useListSearch: () => ({ results: mockResults, sites: mockSites(), searching: mockSearching, message: null }),
+  useListSearch: (...args: unknown[]) => {
+    mockListSearch(...args);
+    return { results: mockResults, sites: mockSites(), searching: mockSearching, message: null };
+  },
   useAddListIdea: () => ({ adding: null, addResult: mockAddResult, addLink: jest.fn(), addTitle: mockAddTitle }),
 }));
 jest.mock("../../components/lists/list-tile", () => ({ ListPicture: () => null }));
@@ -68,6 +72,7 @@ describe("ListsSearch", () => {
     mockSearching = false;
     mockAddTitle.mockClear();
     mockAddResult.mockClear();
+    mockListSearch.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -84,6 +89,32 @@ describe("ListsSearch", () => {
     expect(button("Add “Japan” to Vacation")).toBeDefined();
     press({ key: "Enter" });
     expect(mockAddTitle).toHaveBeenCalledWith("Japan", vacation.id);
+  });
+
+  it("searches only after the explicit action and keeps subsequent edits private", () => {
+    type("Private plan");
+    expect(mockListSearch).toHaveBeenLastCalledWith("Private plan", vacation.id, false);
+    act(() => button("Search IMDb, MyAnimeList, Steam and IGDB")?.click());
+    expect(mockListSearch).toHaveBeenLastCalledWith("Private plan", vacation.id, true);
+    type("Another private plan");
+    expect(mockListSearch).toHaveBeenLastCalledWith("Another private plan", vacation.id, false);
+    press({ key: "Enter" });
+    expect(mockAddTitle).toHaveBeenCalledWith("Another private plan", vacation.id);
+    expect(mockListSearch).toHaveBeenLastCalledWith("", vacation.id, false);
+  });
+
+  it("wraps the highlighted result in both directions", () => {
+    const second = { ...film, title: "Second Story", url: "https://www.imdb.com/title/tt0000002/" };
+    mockResults = [film, second];
+    type("Story");
+    press({ key: "ArrowDown" });
+    press({ key: "ArrowDown" });
+    press({ key: "Enter" });
+    expect(mockAddResult).toHaveBeenLastCalledWith(film);
+    type("Story");
+    press({ key: "ArrowUp" });
+    press({ key: "Enter" });
+    expect(mockAddResult).toHaveBeenLastCalledWith(second);
   });
 
   it("keeps Enter for results, Shift+Enter and the bar for the text, and lets the chip pick the section", () => {
@@ -106,6 +137,7 @@ describe("ListsSearch", () => {
   it("shows which sites have answered and waits for a first result before Enter adds anything", () => {
     mockSearching = true;
     type("Japan");
+    act(() => button("Search IMDb, MyAnimeList, Steam and IGDB")?.click());
     const chips = Array.from(document.querySelectorAll('[aria-label="Sites searched"] li'), (chip) => chip.textContent);
     expect(chips).toEqual(["IMDb, answered", "Steam, searching"]);
     press({ key: "Enter" });

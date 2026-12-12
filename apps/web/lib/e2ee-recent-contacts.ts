@@ -1,38 +1,16 @@
 import {
-  createEmptyRecentContactsPayload,
+  readRecentContacts,
+  writeRecentContacts,
+} from "@workspace/calendar-client";
+import {
   recordRecentContactUsage,
-  sanitizeRecentContactsPayload,
   type RecentContactContext,
   type RecentContactUsageInput,
   type RecentContactsPayload,
 } from "@workspace/calendar-core";
-import { waitForPendingE2eeBootstrap } from "./e2ee-bootstrap";
-import {
-  decryptJsonPayload,
-  encryptJsonPayload,
-  parseEncryptedJsonPayload,
-} from "./e2ee-crypto";
-import { getActiveE2eeSession } from "./e2ee-session";
+import { e2eeModule } from "./e2ee-crypto";
+import { getEncryptionSession } from "./e2ee-payloads";
 import { calendarApiService } from "./calendar-api-service";
-
-const ENCRYPTION_KEY_VERSION = 1;
-const RECENT_CONTACTS_AAD = `recent-contacts:v${ENCRYPTION_KEY_VERSION}`;
-
-async function getEncryptionSession() {
-  let session = getActiveE2eeSession();
-
-  if (session) {
-    return session;
-  }
-
-  const pendingBootstrap = waitForPendingE2eeBootstrap();
-  if (pendingBootstrap) {
-    await pendingBootstrap.catch(() => undefined);
-    session = getActiveE2eeSession();
-  }
-
-  return session;
-}
 
 export async function loadRecentContacts(): Promise<RecentContactsPayload | null> {
   const session = await getEncryptionSession();
@@ -40,26 +18,7 @@ export async function loadRecentContacts(): Promise<RecentContactsPayload | null
     return null;
   }
 
-  const record = await calendarApiService.getRecentContacts();
-  if (!record) {
-    return createEmptyRecentContactsPayload();
-  }
-
-  const encryptedPayload = parseEncryptedJsonPayload(record.encryptedContent);
-  if (!encryptedPayload) {
-    return createEmptyRecentContactsPayload();
-  }
-
-  try {
-    const decrypted = await decryptJsonPayload<RecentContactsPayload>(
-      session.accountKey,
-      encryptedPayload,
-      RECENT_CONTACTS_AAD,
-    );
-    return sanitizeRecentContactsPayload(decrypted);
-  } catch {
-    return createEmptyRecentContactsPayload();
-  }
+  return readRecentContacts(calendarApiService, session.accountKey, e2eeModule);
 }
 
 export async function saveRecentContacts(
@@ -70,17 +29,12 @@ export async function saveRecentContacts(
     return false;
   }
 
-  const encrypted = await encryptJsonPayload(
+  await writeRecentContacts(
+    calendarApiService,
     session.accountKey,
-    sanitizeRecentContactsPayload(payload),
-    RECENT_CONTACTS_AAD,
+    e2eeModule,
+    payload,
   );
-
-  await calendarApiService.putRecentContacts({
-    encryptedContent: JSON.stringify(encrypted),
-    encryptionKeyVersion: ENCRYPTION_KEY_VERSION,
-  });
-
   return true;
 }
 

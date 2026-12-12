@@ -37,6 +37,8 @@ request_schema!(RegisterDeviceRequest => zod::object([
 ]).strict());
 
 request_schema!(PasswordEnvelopeRequest => zod::object([
+    ("expectedKdfSalt", zod::string().min(1).optional()),
+    ("expectedWrappedAccountKey", zod::string().min(1).optional()),
     ("createOnly", zod::boolean().optional()),
     ("enrollmentAuthKey", zod::string().min(1).max(64).optional()),
     ("kdfAlgorithm", zod::string().max(64).optional()),

@@ -9,7 +9,7 @@ import { ensureVaultLoaded, holdVaultUnlock } from "./mail/mail-crypto";
 import { bootstrapMailboxForAccount } from "./mail/account-bootstrap";
 import { hydrateMailOfflineSnapshot } from "./mail/mail-offline-snapshot";
 import { setMailSyncState } from "./mail/mail-sync";
-import { getMailAccountStatus, getMailConfig } from "./mail/mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import { restoreWithTimeout } from "@workspace/native-core/lib/session-restore";
 
 const mockLoadSnapshot = jest.fn<
@@ -20,10 +20,11 @@ const mockLoadSnapshot = jest.fn<
 jest.mock("./mail/account-bootstrap", () => ({
   bootstrapMailboxForAccount: jest.fn(),
 }));
-jest.mock("./mail/mail-api", () => ({
-  getMailAccountStatus: jest.fn(),
-  getMailConfig: jest.fn(),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: { getAccountStatus: jest.fn(), getConfig: jest.fn() },
 }));
+const getMailConfig = jest.mocked(mailApiService.getConfig);
+const getMailAccountStatus = jest.mocked(mailApiService.getAccountStatus);
 jest.mock("./mail/mail-password-cache", () => ({
   clearCachedPrivateKey: jest.fn(),
   clearDerivedVaultKey: jest.fn(),

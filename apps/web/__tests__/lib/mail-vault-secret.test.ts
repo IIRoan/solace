@@ -57,7 +57,7 @@ describe("mail vault secret", () => {
     expect(wrapped).toBeTruthy();
     expect(wrapped).not.toContain(secret);
 
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBe(secret);
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBe(secret);
   });
 
   it("cannot be unwrapped by a different account key", async () => {
@@ -68,7 +68,7 @@ describe("mail vault secret", () => {
     // A different signed-in account — i.e. anyone but the owner.
     await activateSession();
 
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBeNull();
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBeNull();
   });
 
   it("refuses to wrap or unwrap without an E2EE session", async () => {
@@ -78,7 +78,7 @@ describe("mail vault secret", () => {
     clearActiveE2eeSession();
 
     await expect(wrapVaultSecret("secret")).resolves.toBeNull();
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBeNull();
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBeNull();
   });
 
   it("waits for an in-flight E2EE bootstrap before unwrapping", async () => {
@@ -91,6 +91,6 @@ describe("mail vault secret", () => {
       Promise.resolve().then(() => setActiveE2eeSession(session)),
     );
 
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBe(secret);
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBe(secret);
   });
 });

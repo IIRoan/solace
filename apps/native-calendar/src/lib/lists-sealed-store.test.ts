@@ -1,4 +1,4 @@
-import { clearSealedLists, sealedListStore } from "./lists-sealed-store";
+import { clearSealedLists, openSealedLists, sealedListStore } from "./lists-sealed-store";
 
 jest.mock("@workspace/logger", () => ({ createLogger: () => ({ warn: jest.fn() }) }));
 jest.mock("expo-file-system", () => {
@@ -69,9 +69,11 @@ const row = (id: string) => ({
 
 describe("kept Lists ideas", () => {
   it("keeps changed ideas, forgets removed ones and other accounts' copies, and clears at sign-out", async () => {
+    openSealedLists("other_user");
     const other = sealedListStore("other_user");
-    const store = sealedListStore("user_1");
     await other?.keep(["a1"], [row("a1")]);
+    openSealedLists("user_1");
+    const store = sealedListStore("user_1");
     await store?.keep(["a1", "b2"], [row("a1"), row("b2")]);
     await store?.keep(["b2"], []);
 
@@ -82,5 +84,21 @@ describe("kept Lists ideas", () => {
     await clearSealedLists();
     expect(await store?.read()).toEqual([]);
     expect(files.size).toBe(0);
+  });
+
+  it("refuses a late response after sign-out and after another account starts", async () => {
+    openSealedLists("user_1");
+    const old = sealedListStore("user_1");
+    await clearSealedLists();
+    await old?.keep(["a1"], [row("a1")]);
+    expect(files.size).toBe(0);
+    expect(sealedListStore("user_1")).toBeUndefined();
+    openSealedLists("other_user");
+    const next = sealedListStore("other_user");
+    await next?.keep(["b2"], [row("b2")]);
+    await old?.keep(["a1"], [row("a1")]);
+    expect(await next?.read()).toEqual([row("b2")]);
+    expect([...files.keys()]).toEqual(["file:///cache/lists/other_user/b2.json"]);
+    await clearSealedLists();
   });
 });

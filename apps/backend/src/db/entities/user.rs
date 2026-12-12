@@ -27,6 +27,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::account::Entity")]
     Account,
+    #[sea_orm(has_one = "super::account_deletion::Entity")]
+    AccountDeletion,
     #[sea_orm(has_many = "super::calendar::Entity")]
     Calendar,
     #[sea_orm(has_many = "super::calendar_event::Entity")]
@@ -53,6 +55,8 @@ pub enum Relation {
     MailDirectoryEntry,
     #[sea_orm(has_many = "super::notification_job::Entity")]
     NotificationJob,
+    #[sea_orm(has_many = "super::notification_log::Entity")]
+    NotificationLog,
     #[sea_orm(has_many = "super::passkey::Entity")]
     Passkey,
     #[sea_orm(has_many = "super::push_device::Entity")]
@@ -78,6 +82,12 @@ pub enum Relation {
 impl Related<super::account::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Account.def()
+    }
+}
+
+impl Related<super::account_deletion::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountDeletion.def()
     }
 }
 
@@ -156,6 +166,12 @@ impl Related<super::mail_directory_entry::Entity> for Entity {
 impl Related<super::notification_job::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::NotificationJob.def()
+    }
+}
+
+impl Related<super::notification_log::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::NotificationLog.def()
     }
 }
 

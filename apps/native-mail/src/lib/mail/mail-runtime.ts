@@ -8,16 +8,13 @@ import {
   StalwartJmapClient,
   getPrimaryMailAccountId,
 } from "./jmap-client";
-import {
-  createServerMailTokenManager,
-  getMailConfig,
-  mailFetch,
-} from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
+import { createServerMailTokenManager, mailFetch } from "./mail-api";
 import { sortMailboxes } from "./mail-helpers";
-import type { JmapIdentity, JmapMailbox } from "./types";
+import type { JmapIdentity, JmapMailbox, MailDemoConfig } from "./types";
 
 export type MailRuntime = {
-  config: Awaited<ReturnType<typeof getMailConfig>>;
+  config: MailDemoConfig;
   client: StalwartJmapClient;
   session: import("./types").JmapSession;
   accountId: string;
@@ -100,7 +97,7 @@ export function restoreMailRuntime(persisted: PersistedMailRuntime): MailRuntime
 
 /** Builds an authenticated JMAP runtime for the signed-in user once mailbox provisioning completed. */
 export async function buildMailRuntime(): Promise<MailRuntime> {
-  const config = await getMailConfig();
+  const config = await mailApiService.getConfig();
   const client = createMailClient(config);
 
   const session = await client.discoverSession();

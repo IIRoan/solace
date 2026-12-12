@@ -18,6 +18,7 @@ import {
   type InvitationImportEncryptionPayload,
   encryptedIcsImportEventSchema,
   type EncryptedIcsImportEvent,
+  MAX_EVENT_CONTENT_LENGTH,
   USER_SETTINGS_PREFERENCES_AAD,
   pickUserSettingsPreferences,
   readUserSettingsPreferences,
@@ -74,7 +75,6 @@ import type {
   UpdateSettingsRequest,
   PutRecentContactsRequest,
   PutMailSettingsRequest,
-  RecurrencePreview,
   RecurrenceRule,
   EditRecurringEventRequest,
   CalendarDeleteResponse,
@@ -501,7 +501,8 @@ export class CalendarApiService {
       eventId,
     );
 
-    if (!shadow.encryptedContent) {
+    // Content longer than the API takes is staged readable, as server-side ingestion stages it.
+    if (!shadow.encryptedContent || shadow.encryptedContent.length > MAX_EVENT_CONTENT_LENGTH) {
       return undefined;
     }
 
@@ -560,7 +561,7 @@ export class CalendarApiService {
       event.id,
     );
 
-    if (!shadow.encryptedContent) {
+    if (!shadow.encryptedContent || shadow.encryptedContent.length > MAX_EVENT_CONTENT_LENGTH) {
       return null;
     }
 
@@ -1336,11 +1337,11 @@ export class CalendarApiService {
     }
   }
 
-  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null, expectedUpdatedAt: Date): Promise<ListIdea> {
     try {
       const item = await this.client.put<Schema<"ListItem">>(
         `/api/lists/items/${encodeURIComponent(id)}`,
-        (await this.sealListIdea(id, content, share)) satisfies Schema<"UpdateListItemRequest">,
+        { ...(await this.sealListIdea(id, content, share)), expectedUpdatedAt: expectedUpdatedAt.toISOString() } satisfies Schema<"UpdateListItemRequest">,
       );
       return this.listIdeaFrom(item, content);
     } catch (error) {
@@ -1354,7 +1355,7 @@ export class CalendarApiService {
       board.ideas.map((idea) => {
         const content = idea.content;
         if (idea.shareId !== null || !content) return idea;
-        return this.updateListIdea(idea.id, content, share).catch(() => idea);
+        return this.updateListIdea(idea.id, content, share, idea.updatedAt).catch(() => idea);
       }),
     );
     return { ...board, ideas };
@@ -1362,14 +1363,19 @@ export class CalendarApiService {
 
   /** Copies every idea of an ended shared list into the account's own before leaving it, so neither account loses one. */
   private async leaveEndedListShare(board: ListBoard): Promise<ListBoard> {
+    if (board.ideas.some((idea) => idea.shareId !== null && idea.content === null)) {
+      throw new Error("Open every idea on this device before leaving the shared list.");
+    }
     const own = board.ideas.filter((idea) => idea.shareId === null);
-    const ownIds = new Set(own.map((idea) => idea.id));
+    const ownById = new Map(own.map((idea) => [idea.id, idea]));
     const copies = await Promise.all(
       board.ideas.map(async (idea) => {
         const content = idea.content;
         if (idea.shareId === null || !content) return null;
         const id = await this.listCopyId(idea.id);
-        return ownIds.has(id) ? null : this.createListIdea(id, content, null);
+        const existing = ownById.get(id);
+        if (existing && !existing.content) throw new Error("Open the saved copy before leaving the shared list.");
+        return existing ? null : this.createListIdea(id, content, null);
       }),
     );
     const shared = board.share?.sections;
@@ -1694,22 +1700,6 @@ export class CalendarApiService {
     }
   }
 
-  async previewRecurrence(
-    eventStart: string,
-    eventEnd: string,
-    recurrenceRule: string | RecurrenceRule,
-    previewDays?: number,
-  ): Promise<RecurrencePreview> {
-    try {
-      return await this.client.post<Schema<"RecurrencePreview">>(
-        "/api/recurring/preview",
-        { eventStart, eventEnd, recurrenceRule, previewDays },
-      );
-    } catch (error) {
-      throw this.transformError(error, "Failed to generate recurrence preview");
-    }
-  }
-
   async getRecurrencePatterns(): Promise<
     Schema<"RecurrencePatterns">["patterns"]
   > {
@@ -1785,11 +1775,16 @@ export class CalendarApiService {
       const parsed = parseIcsImport(request.icsContent, timezone);
       if (!parsed.events.length) throw new Error("No supported events found in calendar file");
       const encryptedEvents: EncryptedIcsImportEvent[] = [];
+      const errors = [...parsed.errors];
       for (const event of parsed.events) {
         checkCurrent();
         const { sourceUid, occurrenceDate, excludedDates, ...content } = event;
         const id = newClientEntityId();
         const payload = await this.e2ee.attachEventEncryptionShadow({ ...content, calendarId: request.calendarId }, id);
+        if ((payload.encryptedContent?.length ?? 0) > MAX_EVENT_CONTENT_LENGTH) {
+          errors.push("An event is too long to import and was skipped.");
+          continue;
+        }
         const externalId = await this.icsImportId(JSON.stringify([sourceUid, occurrenceDate ?? null]));
         // Zod checked it; apps/web's non-strict build infers its keys as optional.
         encryptedEvents.push(encryptedIcsImportEventSchema.parse({
@@ -1804,7 +1799,6 @@ export class CalendarApiService {
       }
       encryptedEvents.sort((left, right) => Number(Boolean(left.seriesExternalId)) - Number(Boolean(right.seriesExternalId)));
       let eventsCreated = 0;
-      const errors = [...parsed.errors];
       for (let offset = 0; offset < encryptedEvents.length; offset += 100) {
         checkCurrent();
         const result = await this.client.post<Schema<"ImportIcsResponse">>("/api/subscriptions/import-ics", {
@@ -1932,7 +1926,7 @@ export class CalendarApiService {
   ): Promise<Pick<Schema<"CreateSubscriptionRequest">, "encryptedName" | "encryptionKeyVersion">> {
     const { encryptedName, encryptionKeyVersion } =
       await this.e2ee.attachCalendarEncryptionShadow({ name });
-    if (!encryptedName) throw new Error("Calendar name is required");
+    if (!encryptedName || encryptionKeyVersion === undefined) throw new Error("Calendar name is required");
     return { encryptedName, encryptionKeyVersion };
   }
 

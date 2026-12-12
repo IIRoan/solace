@@ -3,6 +3,7 @@ import { webcrypto } from "node:crypto";
 import {
   CLIENT_ENTITY_ID_PATTERN,
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
+  MAX_EVENT_CONTENT_LENGTH,
   type CalendarEvent,
   type CreateEventRequest,
   type UpdateEventRequest,
@@ -215,6 +216,26 @@ describe("event content binding", () => {
     await expect(
       openEncryptedEvent(e2ee, keys, stored({ id: entry?.eventId ?? "", encryptedContent: entry?.encryptedContent, encryptionKeyVersion: 2 }), true),
     ).resolves.toMatchObject({ title: "Planning" });
+  });
+
+  it("leaves an invitation readable when its sealed content is longer than the API takes", async () => {
+    const description = "x".repeat(MAX_EVENT_CONTENT_LENGTH);
+    const ics = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:uid-long",
+      "DTSTART:20990302T090000Z", "DTEND:20990302T100000Z", "SUMMARY:Planning", `DESCRIPTION:${description}`,
+      "ORGANIZER:mailto:organizer@example.com", "ATTENDEE:mailto:me@example.com",
+      "END:VEVENT", "END:VCALENDAR", "",
+    ].join("\r\n");
+    const { get, post, service } = setup();
+    get.mockResolvedValue({ event: null } as never);
+    post.mockResolvedValue({ errors: [] } as never);
+
+    await service.importInvitationIcs(ics);
+    expect(post.mock.calls[0]?.[1]).not.toHaveProperty("encryption");
+
+    const staged = stored({ id: "staged", title: "Planning", description, externalId: "uid-long", encryptionState: "plaintext" });
+    await expect(service.sealEventEncryption(staged)).resolves.toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("learns from the sealed preference that another device bound every event", async () => {

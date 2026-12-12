@@ -17,8 +17,8 @@ use solace_api_types::subscriptions::{EncryptedIcsEvent, EncryptedIcsImportReque
 use sqlx::PgPool;
 
 use crate::helpers::{
-    TestApp, TestUser, expect_invalid, expect_unauthorized, expect_unknown_field, hex, json_body,
-    ok,
+    TestApp, TestUser, count, expect_invalid, expect_unauthorized, expect_unknown_field, hex,
+    json_body, ok,
 };
 use crate::mail_support::{bootstrap, bootstrap_request};
 use crate::passkeys::sha256_base64url;
@@ -763,12 +763,13 @@ async fn a_failed_mailbox_deletion_keeps_the_account() {
         rows_mentioning(&app.db, &needles)
             .await
             .into_keys()
+            .filter(|(table, _)| table != "account_deletion")
             .collect::<Vec<_>>(),
         before.into_keys().collect::<Vec<_>>(),
         "nothing is deleted when the mailbox cannot be"
     );
     assert!(stalwart_account_exists(&app, &stalwart_account).await);
-    ok(user.get("/api/settings").await.expect_status(200));
+    ok(user.get("/api/settings").await.expect_status(409));
 
     let deleted: DeleteAccountResponse = ok(user.delete("/api/account").await.dto());
     assert!(deleted.success, "a retry succeeds");
@@ -982,4 +983,152 @@ async fn auth_status_reports_the_session_and_is_never_cached() {
         );
     }
     ok(user.get("/api/settings").await.expect_status(200));
+}
+
+#[tokio::test]
+async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mailbox() {
+    let app = TestApp::spawn_with_config(|config| {
+        config.avatar_bucket = None;
+        config.database_pool_size = 1;
+    })
+    .await;
+    let mut mailbox = crate::mail_support::mailbox(&app).await;
+    sqlx::query("UPDATE \"user\" SET avatar_id = $2 WHERE id = $1")
+        .bind(&mailbox.user.id)
+        .bind(hex(16))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    ok(mailbox.user.delete("/api/account").await.expect_status(503));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM account_deletion WHERE user_id = $1",
+            &mailbox.user.id
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM mail_directory_entry WHERE user_id = $1",
+            &mailbox.user.id
+        )
+        .await,
+        1
+    );
+    ok(mailbox.user.get("/api/settings").await.expect_status(409));
+    sqlx::query("UPDATE \"user\" SET avatar_id = NULL WHERE id = $1")
+        .bind(&mailbox.user.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let retried = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        mailbox.user.delete("/api/account"),
+    )
+    .await
+    .expect("cleanup uses its transaction without borrowing another connection");
+    ok(retried.expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM account_deletion WHERE user_id = $1",
+            &mailbox.user.id
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM mail_directory_entry WHERE user_id = $1",
+            &mailbox.user.id
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn deleted_accounts_cannot_reacquire_notification_logs() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let job_id = hex(16);
+    sqlx::query("INSERT INTO notification_job (id,user_id,kind,channel,payload,updated_at) VALUES ($1,$2,'new_mail','push','{\"kind\":\"new_mail\"}',NOW())")
+        .bind(&job_id).bind(&user.id).execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO notification_push_delivery (job_id,token_hash) VALUES ($1,'synthetic-token-hash')")
+        .bind(&job_id).execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at) VALUES ($1, 'event', $2, 'push', 5, NOW())").bind(hex(16)).bind(&user.id).execute(&app.db).await.unwrap();
+    ok(user.delete("/api/account").await.expect_status(200));
+    let late = sqlx::query("INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at) VALUES ($1, 'event', $2, 'push', 5, NOW())").bind(hex(16)).bind(&user.id).execute(&app.db).await;
+    assert!(late.is_err());
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM notification_push_delivery WHERE job_id = $1",
+            &job_id
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM notification_log WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        0
+    );
+}
+
+#[derive(Clone, Default)]
+struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn provisioning_and_deletion_logs_do_not_keep_account_mappings() {
+    let captured = CapturedLog::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_env_filter("solace_server::mail::service=info")
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    let app = TestApp::spawn().await;
+    let mut mailbox = crate::mail_support::mailbox(&app).await;
+    ok(mailbox.user.delete("/api/account").await.expect_status(200));
+    let bytes = captured.0.lock().unwrap().clone();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains("Deleted linked mailbox"));
+    for value in [
+        mailbox.user.id.as_str(),
+        mailbox.user.email.as_str(),
+        "stalwart_account_id",
+        "recipient_ref",
+        "user_id",
+    ] {
+        assert!(!text.contains(value), "{value}: {text}");
+    }
+    // Stalwart ids can be one letter, so match them only as whole words.
+    let account_id = mailbox.account_id();
+    assert!(
+        !text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == account_id),
+        "account id: {text}"
+    );
 }

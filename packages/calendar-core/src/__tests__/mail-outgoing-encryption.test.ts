@@ -2,24 +2,47 @@ import { describe, expect, it } from "@jest/globals";
 
 import {
   isStalwartEncryptOnAppendEnabled,
-  resolveEncryptionInternalDomain,
+  pinSolaceMailDomain,
   shouldEncryptOutgoingMail,
+  UntrustedMailDomainError,
 } from "../mail-addresses";
 
-describe("resolveEncryptionInternalDomain", () => {
-  it("returns the trimmed lowercase configured domain", () => {
-    expect(resolveEncryptionInternalDomain("  Solace.Onl ")).toBe("solace.onl");
+describe("pinSolaceMailDomain", () => {
+  const production = "https://api.solace.onl";
+  const local = "http://localhost:4001";
+
+  it("accepts only solace.onl, trimmed and lowercased, from a solace.onl API", () => {
+    expect(pinSolaceMailDomain("  Solace.Onl ", production)).toBe("solace.onl");
+    expect(pinSolaceMailDomain("solace.onl", "https://solace.onl.")).toBe(
+      "solace.onl",
+    );
   });
 
-  it("returns null for empty or whitespace-only configuration", () => {
-    expect(resolveEncryptionInternalDomain("")).toBeNull();
-    expect(resolveEncryptionInternalDomain("   ")).toBeNull();
-    expect(resolveEncryptionInternalDomain(null)).toBeNull();
-    expect(resolveEncryptionInternalDomain(undefined)).toBeNull();
+  it.each(["evil.example", "", "   ", "solace.test", "mail.solace.onl"])(
+    "refuses %j from a solace.onl API",
+    (domain) => {
+      expect(() => pinSolaceMailDomain(domain, production)).toThrow(
+        UntrustedMailDomainError,
+      );
+    },
+  );
+
+  it("accepts the test domain only from an API outside solace.onl", () => {
+    expect(pinSolaceMailDomain("solace.test", local)).toBe("solace.test");
+    expect(pinSolaceMailDomain("solace.onl", local)).toBe("solace.onl");
+    expect(() => pinSolaceMailDomain("evil.example", local)).toThrow(
+      UntrustedMailDomainError,
+    );
+    expect(() => pinSolaceMailDomain("", local)).toThrow(
+      UntrustedMailDomainError,
+    );
   });
 
-  it("does not infer a domain from mailbox addresses", () => {
-    expect(resolveEncryptionInternalDomain("")).toBeNull();
+  it("treats an API origin it cannot read as production", () => {
+    for (const origin of ["", "not a url", "https://evil.example@solace.onl"])
+      expect(() => pinSolaceMailDomain("solace.test", origin)).toThrow(
+        UntrustedMailDomainError,
+      );
   });
 });
 

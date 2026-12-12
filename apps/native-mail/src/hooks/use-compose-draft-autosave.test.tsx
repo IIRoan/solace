@@ -16,7 +16,7 @@ jest.mock("../lib/mail/mail-crypto", () => ({
     armoredMessage: "-----BEGIN PGP MESSAGE-----\nsealed\n-----END PGP MESSAGE-----",
   })),
 }));
-jest.mock("../lib/mail/mail-api", () => ({ getRecipientKey: jest.fn() }));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 const saveDraft = jest.fn(
   async (_session: unknown, _input: Record<string, unknown>) => "draft-2",

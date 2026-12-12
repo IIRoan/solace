@@ -10,7 +10,6 @@ const mockWrapVaultSecret = jest.fn(
   async (secret: string): Promise<string | null> => `wrapped:${secret}`,
 );
 jest.mock("../../lib/mail/vault-secret", () => ({
-  VAULT_WRAP_ALGORITHM: "e2ee-account-key-v1",
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: (secret: string) => mockWrapVaultSecret(secret),
 }));

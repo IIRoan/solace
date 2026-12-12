@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   CALENDARS_QUERY_KEY,
@@ -130,8 +130,9 @@ type ListSearchSite = (typeof LIST_SEARCH_SITES)[number];
 
 /** One site's titles; its last answer stays shown until it answers the newer query. */
 function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | null, site: ListSearchSite) {
+  const lookup = useOpaqueLookup(query);
   const search = useQuery({
-    queryKey: listSearchQueryKey(query ?? "", site.source),
+    queryKey: listSearchQueryKey(lookup, site.source),
     queryFn: () => (query ? api.searchListTitles(query, site.source) : Promise.resolve([])),
     enabled: query !== null,
     placeholderData: (previous) => previous,
@@ -151,10 +152,11 @@ function useSettled<T>(value: T): T {
   return settled;
 }
 
-/** Titles matching what is typed, each site asked once typing pauses and shown as it answers, the section in view's `kind` first; `sites` says which have, `message` why there are none. */
-export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null) {
-  const typed = listSearchQuery(text);
-  const query = useSettled(typed);
+/** Titles matching a submitted catalog query, each site shown as it answers, the section in view's `kind` first; `sites` says which have, `message` why there are none. */
+export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null, submitted = false) {
+  const typed = submitted ? listSearchQuery(text) : null;
+  const settled = useSettled(typed);
+  const query = typed === settled ? settled : null;
   // One hook per site, not useQueries, so each keeps its placeholder when the query changes.
   const answers = [
     useSiteSearch(api, query, LIST_SEARCH_SITES[0]),
@@ -186,8 +188,9 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
 export function useListPlaceSearch(api: Pick<ListsApi, "searchListPlaces">, text: string) {
   const typed = listPlaceSearchQuery(text);
   const query = useSettled(typed);
+  const lookup = useOpaqueLookup(query);
   const search = useQuery({
-    queryKey: listPlaceSearchQueryKey(query ?? ""),
+    queryKey: listPlaceSearchQueryKey(lookup),
     queryFn: () => (query ? api.searchListPlaces(query) : Promise.resolve({ results: [], near: null })),
     enabled: query !== null,
     placeholderData: (previous) => previous,
@@ -210,8 +213,9 @@ export function useListPlaceMap(
   scheme: ListMapColorScheme,
 ) {
   const centre = useSettled(place ? listPlaceMapCentre(place) : null);
+  const lookup = useOpaqueLookup(centre);
   const map = useQuery({
-    queryKey: listPlaceMapQueryKey(centre ?? "", scheme),
+    queryKey: listPlaceMapQueryKey(lookup, scheme),
     queryFn: () => {
       const [latitude = 0, longitude = 0] = (centre ?? "").split(",").map(Number);
       return api.getListPlaceMap({ latitude, longitude, colorScheme: scheme });
@@ -235,6 +239,11 @@ async function changeCachedIdeas(
   return { previous };
 }
 
+/** Each input gets an opaque lookup id for this mounted session; private input stays in the query closure. */
+function useOpaqueLookup(value: string | null): string {
+  return useMemo(() => ({ value, id: newClientEntityId() }), [value]).id;
+}
+
 /** Upserts, since a refresh that ran while the write was on its way may not have it yet. */
 function storeIdea(queryClient: QueryClient, idea: ListIdea) {
   queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) => {
@@ -256,6 +265,12 @@ function editShare(board: ListBoard | undefined, id: string) {
   const share = listWriteShare(board?.share ?? null);
   if (share?.id !== shareId) throw new Error("This shared list has ended.");
   return share;
+}
+
+function ideaVersion(board: ListBoard | undefined, id: string): Date {
+  const idea = board?.ideas.find((item) => item.id === id);
+  if (!idea) throw new Error("Reload this idea before saving it.");
+  return idea.updatedAt;
 }
 
 function boardQuery(platform: ListsPlatform, queryClient: QueryClient, enabled: boolean) {
@@ -301,7 +316,7 @@ export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   const update = useMutation({
     scope: LIST_WRITES,
     mutationFn: ({ id, content }: ListIdeaChange) =>
-      platform.api.updateListIdea(id, content, editShare(cachedBoard(queryClient), id)),
+      platform.api.updateListIdea(id, content, editShare(cachedBoard(queryClient), id), ideaVersion(cachedBoard(queryClient), id)),
     onMutate: ({ id, content }) =>
       changeCachedIdeas(queryClient, (cached) =>
         cached.map((idea) => (idea.id === id ? { ...idea, content } : idea)),
@@ -453,6 +468,7 @@ export function useListPlan(platform: ListsPlatform, settings: ListPlanSettings)
         id,
         withListPlanned(latest, range ? { ...range, id: plan } : null),
         editShare(cachedBoard(queryClient), id),
+        ideaVersion(board, id),
       );
       storeIdea(queryClient, idea);
       const { failed } = await syncDates(platform, queryClient, settings, range ? undefined : plan);
@@ -486,7 +502,7 @@ export function useListPlanned(platform: ListsPlatform) {
     mutationFn: async ({ id, planned }: ListPlannedChange) => {
       const board = cachedBoard(queryClient);
       const content = board?.ideas.find((idea) => idea.id === id)?.content;
-      return content ? platform.api.updateListIdea(id, withListPlanned(content, planned), editShare(board, id)) : null;
+      return content ? platform.api.updateListIdea(id, withListPlanned(content, planned), editShare(board, id), ideaVersion(board, id)) : null;
     },
     onMutate: ({ id, planned }) =>
       changeCachedIdeas(queryClient, (cached) =>
@@ -514,12 +530,18 @@ export function useListPicturesRefresh(platform: ListsPlatform, enabled: boolean
   const { mutateAsync: swapPicture } = useMutation({
     scope: LIST_WRITES,
     // Read when its turn comes, so edits queued before it are kept.
-    mutationFn: async ({ id, image }: { id: string; image: string }) => {
-      const board = cachedBoard(queryClient);
-      const content = board?.ideas.find((idea) => idea.id === id)?.content;
-      return content && content.image !== image
-        ? api.updateListIdea(id, { ...content, image }, editShare(board, id))
-        : null;
+    mutationFn: async ({ id, image, url }: { id: string; image: string; url: string }) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const board = attempt === 0 ? cachedBoard(queryClient) : await api.listListIdeas();
+        const content = board?.ideas.find((idea) => idea.id === id)?.content;
+        if (!content || content.source?.url !== url || content.image === image) return null;
+        try {
+          return await api.updateListIdea(id, { ...content, image }, editShare(board, id), ideaVersion(board, id));
+        } catch (error) {
+          if (!isApiError(error) || error.statusCode !== 409 || attempt === 2) throw error;
+        }
+      }
+      return null;
     },
     onSuccess: (idea) => {
       if (idea) storeIdea(queryClient, idea);
@@ -548,7 +570,7 @@ export function useListPicturesRefresh(platform: ListsPlatform, enabled: boolean
           },
         );
         if (image && !stopped)
-          await swapPicture({ id, image }).catch(() => {
+          await swapPicture({ id, image, url }).catch(() => {
             complete = false;
           });
       }

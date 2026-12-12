@@ -3,6 +3,8 @@
   "supportPath": "/support",
   "licensesPath": "/licenses",
   "supportEmail": "support@solace.onl",
+  "mailDomain": "solace.onl",
+  "testMailDomain": "solace.test",
   "issuesUrl": "https://github.com/IIRoan/solace/issues",
   "sourceUrl": "https://github.com/IIRoan/solace"
 }

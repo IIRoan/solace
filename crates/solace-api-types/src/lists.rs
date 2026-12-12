@@ -68,6 +68,7 @@ pub struct CreateListItemRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateListItemRequest {
+    pub expected_updated_at: String,
     pub encrypted_content: String,
     pub encryption_key_version: i32,
     /// Where the idea belongs from now on, as for a new idea.

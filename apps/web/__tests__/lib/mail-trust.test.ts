@@ -504,6 +504,23 @@ it("a cancelled replacement never reaches production web encryption or plaintext
   expect(encrypt).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
 });
+it("never treats a recipient whose key this device saved as outside Solace", async () => {
+  const own = mailbox();
+  const pinned = fixtures.keyFor("sender").email;
+  await resolveTrustedMailRecipient(pinned, context());
+  const encrypt = jest.spyOn(mockClient, "encryptForRecipients");
+  const upload = jest.spyOn(own.client, "uploadTextBlob");
+  await expect(
+    resolveOutgoingMessageBody({
+      activeMailbox: own,
+      recipients: ["outside@example.test", pinned.toUpperCase()],
+      plaintext: "SYNTHETIC",
+      internalDomain: "solace.test",
+    }),
+  ).rejects.toThrow("Someone on this message has a saved encryption key");
+  expect(encrypt).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+});
 
 it("a forged current directory signature cannot verify against a retained web pin", async () => {
   const sender = fixtures.keyFor("sender");

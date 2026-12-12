@@ -1,24 +1,32 @@
-//! `RecurrenceEngine` from `calendar-ics/src/recurrence.ts`: the stored JSON rule and its instances, with JavaScript `Date` arithmetic on epoch milliseconds.
+//! `RecurrenceEngine` from `calendar-ics/src/recurrence.ts`: the stored JSON rule and its instances, walked period by period in the rule's wall clock.
+
+use std::collections::HashSet;
 
 use serde_json::Value;
 
 use crate::integrations::ics::{Frequency, truthy};
 
 const MS_PER_DAY: f64 = 86_400_000.0;
+const DAY_MS: i64 = 86_400_000;
+/// Occurrences one call walks, from the first period that can reach the range.
 const MAX_ITERATIONS: usize = 1000;
+/// Periods one call scans: a daily rule with weekdays can miss six periods in a row.
+const MAX_PERIODS: i64 = 7 * (MAX_ITERATIONS as i64 + 1);
 
-/// A parsed rule; numbers stay `f64` because the stored JSON is read the way JavaScript reads it.
+/// A parsed rule; `count` and `until` stay `f64` because the stored JSON is read the way JavaScript reads them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     pub frequency: Frequency,
-    pub interval: f64,
+    /// 1 to 999.
+    pub interval: i64,
     pub count: Option<f64>,
     /// Epoch milliseconds; `NaN` for an unparseable date, as `new Date(rule.until)` gives.
     pub until: Option<f64>,
     pub timezone: Option<String>,
-    pub by_week_day: Option<Vec<f64>>,
-    pub by_month_day: Option<Vec<f64>>,
-    pub by_month: Option<Vec<f64>>,
+    /// Sunday is 0; each list is empty when the rule names none.
+    pub by_week_day: Vec<i64>,
+    pub by_month_day: Vec<i64>,
+    pub by_month: Vec<i64>,
     /// The stored JSON, for `validateRecurrenceRule`'s checks on fields as they were written.
     pub raw: Value,
 }
@@ -49,7 +57,7 @@ pub enum RecurrenceError {
     InvalidDate,
 }
 
-/// `Number(value)` for the values a rule's numeric fields may hold.
+/// `Number(value)` for the values a rule's count may hold.
 fn to_number(value: &Value) -> f64 {
     match value {
         Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
@@ -58,17 +66,6 @@ fn to_number(value: &Value) -> f64 {
         Value::Null => 0.0,
         Value::Array(_) | Value::Object(_) => f64::NAN,
     }
-}
-
-/// Array fields are only used when they are non-empty arrays; members compare strictly as numbers.
-fn number_array(value: Option<&Value>) -> Option<Vec<f64>> {
-    let items = value?.as_array()?;
-    Some(
-        items
-            .iter()
-            .map(|item| item.as_f64().unwrap_or(f64::NAN))
-            .collect(),
-    )
 }
 
 /// `new Date(value)` for an `until` that is a string or a number.
@@ -81,17 +78,32 @@ fn date_value(value: &Value) -> f64 {
     }
 }
 
-/// `parseRecurrenceRule`: `None` for anything that is not a usable rule.
+/// A JSON number that is a whole number inside `[low, high]`.
+fn whole_within(value: &Value, low: f64, high: f64) -> Option<i64> {
+    value
+        .as_f64()
+        .filter(|number| number.fract() == 0.0 && (low..=high).contains(number))
+        .map(|number| number as i64)
+}
+
+/// A list field: empty when absent or falsy, and `None` unless every member is a whole number inside `[low, high]`.
+fn list_within(value: Option<&Value>, low: f64, high: f64) -> Option<Vec<i64>> {
+    match value.filter(|value| truthy(value)) {
+        Some(value) => value
+            .as_array()?
+            .iter()
+            .map(|item| whole_within(item, low, high))
+            .collect(),
+        None => Some(Vec::new()),
+    }
+}
+
+/// `parseRecurrenceRule`: `None` for anything that is not a usable rule, an interval or list member out of range included.
 pub fn parse_rule(json: &str) -> Option<Rule> {
     let rule: Value = serde_json::from_str(json).ok()?;
     let field = |name: &str| rule.as_object().and_then(|object| object.get(name));
-    let frequency = field("frequency")?;
-    let interval = field("interval")?;
-    if !truthy(frequency) || !truthy(interval) {
-        return None;
-    }
-    let frequency = Frequency::parse(frequency.as_str()?)?;
-    let interval = interval.as_f64().filter(|interval| *interval >= 1.0)?;
+    let frequency = Frequency::parse(field("frequency")?.as_str()?)?;
+    let interval = whole_within(field("interval")?, 1.0, 999.0)?;
     let timezone = match field("timezone") {
         Some(value) if truthy(value) => Some(value.as_str()?.to_owned()),
         _ => None,
@@ -102,27 +114,18 @@ pub fn parse_rule(json: &str) -> Option<Rule> {
         count: field("count").filter(|v| truthy(v)).map(to_number),
         until: field("until").filter(|v| truthy(v)).map(date_value),
         timezone,
-        by_week_day: number_array(field("byWeekDay")),
-        by_month_day: number_array(field("byMonthDay")),
-        by_month: number_array(field("byMonth")),
+        by_week_day: list_within(field("byWeekDay"), 0.0, 6.0)?,
+        by_month_day: list_within(field("byMonthDay"), 1.0, 31.0)?,
+        by_month: list_within(field("byMonth"), 1.0, 12.0)?,
         raw: rule.clone(),
     })
 }
 
-/// `validateRecurrenceRule`: the problems with a parsed rule, in TypeScript's order and words.
+/// `validateRecurrenceRule` for what parsing lets through, in TypeScript's order and words.
 pub fn validate_rule(rule: &Rule) -> Vec<String> {
     let field = |name: &str| rule.raw.get(name).filter(|value| truthy(value));
-    let out_of = |name: &str, low: f64, high: f64| {
-        field(name).is_some_and(|value| match value.as_array() {
-            Some(items) => items.iter().map(to_number).any(|n| n < low || n > high),
-            None => true,
-        })
-    };
     let frequency = rule.frequency;
     let mut errors = Vec::new();
-    if rule.interval > 999.0 {
-        errors.push("Interval must be between 1 and 999".to_owned());
-    }
     if field("count")
         .map(to_number)
         .is_some_and(|count| count < 1.0)
@@ -132,28 +135,22 @@ pub fn validate_rule(rule: &Rule) -> Vec<String> {
     if field("count").is_some() && field("until").is_some() {
         errors.push("Cannot specify both count and until date".into());
     }
-    if field("byWeekDay").is_some() {
-        if !matches!(frequency, Frequency::Weekly | Frequency::Daily) {
-            errors.push("byWeekDay can only be used with weekly or daily frequency".into());
-        } else if out_of("byWeekDay", 0.0, 6.0) {
-            errors.push("byWeekDay must be an array of numbers 0-6 (Sunday-Saturday)".into());
-        }
+    if field("byWeekDay").is_some() && !matches!(frequency, Frequency::Weekly | Frequency::Daily) {
+        errors.push("byWeekDay can only be used with weekly or daily frequency".into());
     }
-    if field("byMonthDay").is_some() {
-        if !matches!(frequency, Frequency::Monthly | Frequency::Yearly) {
-            errors.push("byMonthDay can only be used with monthly or yearly frequency".into());
-        } else if out_of("byMonthDay", 1.0, 31.0) {
-            errors.push("byMonthDay must be an array of numbers 1-31".into());
-        }
+    if field("byMonthDay").is_some() && !matches!(frequency, Frequency::Monthly | Frequency::Yearly)
+    {
+        errors.push("byMonthDay can only be used with monthly or yearly frequency".into());
     }
-    if field("byMonth").is_some() {
-        if frequency != Frequency::Yearly {
-            errors.push("byMonth can only be used with yearly frequency".into());
-        } else if out_of("byMonth", 1.0, 12.0) {
-            errors.push("byMonth must be an array of numbers 1-12".into());
-        }
+    if field("byMonth").is_some() && frequency != Frequency::Yearly {
+        errors.push("byMonth can only be used with yearly frequency".into());
     }
     errors
+}
+
+/// A rule the API may store: readable, with nothing `validate_rule` refuses.
+pub fn is_valid(json: &str) -> bool {
+    parse_rule(json).is_some_and(|rule| validate_rule(&rule).is_empty())
 }
 
 fn time_clip(time: f64) -> f64 {
@@ -186,7 +183,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// `MakeDay`: months and days outside their range roll over, as in `Date.UTC` and the setters.
+/// `MakeDay`: months and days outside their range roll over, as in `Date.UTC`.
 fn make_day(year: f64, month: f64, date: f64) -> f64 {
     if !year.is_finite() || !month.is_finite() || !date.is_finite() {
         return f64::NAN;
@@ -233,78 +230,36 @@ fn milliseconds(time: f64) -> f64 {
     time.rem_euclid(1000.0)
 }
 
-fn weekday(time: f64) -> f64 {
-    ((time / MS_PER_DAY).floor() + 4.0).rem_euclid(7.0)
-}
-
 /// `Date.UTC(year, month, day, hour, minute, second, ms)`.
 fn date_utc(fields: Fields, ms: f64) -> f64 {
     let time = fields.hour * 3_600_000.0 + fields.minute * 60_000.0 + fields.second * 1000.0 + ms;
     make_date(make_day(fields.year, fields.month, fields.day), time)
 }
 
-/// `Math.min`: unlike `f64::min`, a `NaN` operand wins.
-fn js_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
+/// Sunday is 0, as `getUTCDay()` counts.
+fn weekday(day: i64) -> i64 {
+    (day + 4).rem_euclid(7)
+}
+
+fn month_length(year: i64, month: i64) -> i64 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        2 => 28 + i64::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// The values in order, each once, or `fallback` when there are none.
+fn sorted_or(values: Vec<i64>, fallback: i64) -> Vec<i64> {
+    let mut values = if values.is_empty() {
+        vec![fallback]
     } else {
-        a.min(b)
-    }
-}
-
-fn add_days(time: f64, days: f64) -> f64 {
-    set_utc_date(time, utc_fields(time).day + days.trunc())
-}
-
-fn set_utc_date(time: f64, date: f64) -> f64 {
-    if time.is_nan() {
-        return f64::NAN;
-    }
-    let fields = utc_fields(time);
-    make_date(
-        make_day(fields.year, fields.month, date),
-        time.rem_euclid(MS_PER_DAY),
-    )
-}
-
-fn set_utc_month(time: f64, month: f64) -> f64 {
-    if time.is_nan() {
-        return f64::NAN;
-    }
-    let fields = utc_fields(time);
-    make_date(
-        make_day(fields.year, month, fields.day),
-        time.rem_euclid(MS_PER_DAY),
-    )
-}
-
-fn days_in_month(year: f64, month: f64) -> f64 {
-    utc_fields(make_date(make_day(year, month + 1.0, 0.0), 0.0)).day
-}
-
-fn add_months(time: f64, months: f64) -> f64 {
-    if time.is_nan() {
-        return f64::NAN;
-    }
-    let fields = utc_fields(time);
-    let target = utc_fields(make_date(
-        make_day(fields.year, fields.month + months.trunc(), 1.0),
-        0.0,
-    ));
-    let day = js_min(fields.day, days_in_month(target.year, target.month));
-    date_utc(
-        Fields {
-            year: target.year,
-            month: target.month,
-            day,
-            ..fields
-        },
-        milliseconds(time),
-    )
-}
-
-fn add_years(time: f64, years: f64) -> f64 {
-    add_months(time, years * 12.0)
+        values
+    };
+    values.sort_unstable();
+    values.dedup();
+    values
 }
 
 fn time_zone(name: &str) -> Result<jiff::tz::TimeZone, RecurrenceError> {
@@ -356,74 +311,124 @@ fn from_rule_context(time: f64, zone: Option<&jiff::tz::TimeZone>) -> Result<f64
     Ok(guess)
 }
 
-fn same_rule_day(
-    left: f64,
-    right: f64,
-    zone: Option<&jiff::tz::TimeZone>,
-) -> Result<bool, RecurrenceError> {
-    let (left, right) = (
-        utc_fields(to_rule_context(left, zone)?),
-        utc_fields(to_rule_context(right, zone)?),
-    );
-    Ok(left.year == right.year && left.month == right.month && left.day == right.day)
+/// A rule's days one period (its interval of days, weeks, months or years) at a time, counted from the first occurrence.
+struct Periods<'a> {
+    rule: &'a Rule,
+    /// The first occurrence's day and time of day in the rule's wall clock.
+    first_day: i64,
+    time: i64,
+    first_monday: i64,
+    /// Months since year 0, its January counted 0.
+    first_month: i64,
+    first_year: i64,
+    /// Weekdays counted from Monday, the week start (`WKST=MO`).
+    week_offsets: Vec<i64>,
+    month_days: Vec<i64>,
+    months: Vec<i64>,
 }
 
-fn next_weekday_match(current: f64, week_days: &[f64], max_days: f64) -> Option<f64> {
-    let mut next = add_days(current, 1.0);
-    let mut checked = 0.0;
-    while checked < max_days {
-        if week_days.contains(&weekday(next)) {
-            return Some(next);
+impl<'a> Periods<'a> {
+    fn new(rule: &'a Rule, context: f64) -> Self {
+        let first_day = (context / MS_PER_DAY).floor() as i64;
+        let (year, month, date) = civil_from_days(first_day);
+        let first_monday = first_day - (weekday(first_day) + 6) % 7;
+        Self {
+            rule,
+            first_day,
+            time: context as i64 - first_day * DAY_MS,
+            first_monday,
+            first_month: year * 12 + month - 1,
+            first_year: year,
+            week_offsets: sorted_or(
+                rule.by_week_day.iter().map(|day| (day + 6) % 7).collect(),
+                first_day - first_monday,
+            ),
+            month_days: sorted_or(rule.by_month_day.clone(), date),
+            months: sorted_or(rule.by_month.clone(), month),
         }
-        next = add_days(next, 1.0);
-        checked += 1.0;
     }
-    None
-}
 
-fn next_occurrence(current: f64, rule: &Rule) -> f64 {
-    let non_empty = |values: &Option<Vec<f64>>| values.as_ref().filter(|v| !v.is_empty()).cloned();
-    match rule.frequency {
-        Frequency::Daily => non_empty(&rule.by_week_day)
-            .and_then(|days| next_weekday_match(current, &days, 14.0))
-            .unwrap_or_else(|| add_days(current, rule.interval)),
-        Frequency::Weekly => non_empty(&rule.by_week_day)
-            .and_then(|days| next_weekday_match(current, &days, rule.interval * 7.0))
-            .unwrap_or_else(|| add_days(current, rule.interval * 7.0)),
-        Frequency::Monthly => match non_empty(&rule.by_month_day) {
-            Some(days) => {
-                let next = add_months(current, rule.interval);
-                let fields = utc_fields(next);
-                let target = days.first().copied().unwrap_or(1.0);
-                set_utc_date(
-                    next,
-                    js_min(target, days_in_month(fields.year, fields.month)),
-                )
-            }
-            None => add_months(current, rule.interval),
-        },
-        Frequency::Yearly => match non_empty(&rule.by_month) {
-            Some(months) => {
-                let next = add_years(current, rule.interval);
-                let next = set_utc_month(next, months.first().copied().unwrap_or(1.0) - 1.0);
-                match non_empty(&rule.by_month_day) {
-                    Some(days) => {
-                        let fields = utc_fields(next);
-                        let target = days.first().copied().unwrap_or(1.0);
-                        set_utc_date(
-                            next,
-                            js_min(target, days_in_month(fields.year, fields.month)),
-                        )
-                    }
-                    None => next,
+    /// The days of period `p`, in order and each once.
+    fn days(&self, p: i64) -> Vec<i64> {
+        let step = p * self.rule.interval;
+        match self.rule.frequency {
+            Frequency::Daily => {
+                let day = self.first_day + step;
+                let days = &self.rule.by_week_day;
+                if days.is_empty() || days.contains(&weekday(day)) {
+                    vec![day]
+                } else {
+                    Vec::new()
                 }
             }
-            None => add_years(current, rule.interval),
-        },
+            Frequency::Weekly => self
+                .week_offsets
+                .iter()
+                .map(|offset| self.first_monday + 7 * step + offset)
+                .collect(),
+            Frequency::Monthly => self.days_of_month(self.first_month + step),
+            Frequency::Yearly => self
+                .months
+                .iter()
+                .flat_map(|month| self.days_of_month((self.first_year + step) * 12 + month - 1))
+                .collect(),
+        }
+    }
+
+    /// The listed days of a month counted from year 0; days past its end fall on its last day.
+    fn days_of_month(&self, month: i64) -> Vec<i64> {
+        let (year, month) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+        let before = days_from_civil(year, month, 1) - 1;
+        let length = month_length(year, month);
+        let mut days: Vec<i64> = self
+            .month_days
+            .iter()
+            .map(|day| before + (*day).min(length))
+            .collect();
+        days.dedup();
+        days
+    }
+
+    /// The first period that can hold `day`: every day of an earlier one comes before it.
+    fn reaching(&self, day: i64) -> i64 {
+        let interval = self.rule.interval;
+        let elapsed = match self.rule.frequency {
+            Frequency::Daily => (day - self.first_day).div_euclid(interval),
+            Frequency::Weekly => (day - self.first_monday).div_euclid(7 * interval),
+            Frequency::Monthly => {
+                let (year, month, _) = civil_from_days(day);
+                (year * 12 + month - 1 - self.first_month).div_euclid(interval)
+            }
+            Frequency::Yearly => (civil_from_days(day).0 - self.first_year).div_euclid(interval),
+        };
+        elapsed.max(0)
+    }
+
+    /// The occurrences before period `p` (at least 1), the first included; period sizes repeat every week of days or 400 years.
+    fn count_before(&self, p: i64) -> i64 {
+        let cycle = match self.rule.frequency {
+            Frequency::Daily => 7,
+            Frequency::Weekly => 1,
+            Frequency::Monthly => 4800,
+            Frequency::Yearly => 400,
+        };
+        let sizes = |periods: i64| {
+            (1..=periods)
+                .map(|period| self.days(period).len() as i64)
+                .sum::<i64>()
+        };
+        let rest_of_first = self
+            .days(0)
+            .into_iter()
+            .filter(|day| *day > self.first_day)
+            .count() as i64;
+        let (whole, rest) = ((p - 1) / cycle, (p - 1) % cycle);
+        let full = if whole > 0 { whole * sizes(cycle) } else { 0 };
+        1 + rest_of_first + full + sizes(rest)
     }
 }
 
-/// `generateInstances`: the occurrences inside `[range_start, range_end]` (at most 1000 steps), minus excepted days.
+/// `generateInstances`: the occurrences inside `[range_start, range_end]` minus excepted days, walking at most 1000 from the first period that can reach the range.
 pub fn generate_instances(
     start_ms: i64,
     recurrence: &str,
@@ -437,44 +442,58 @@ pub fn generate_instances(
     let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
     let zone = zone.as_ref();
     let (range_start, range_end) = (range_start_ms as f64, range_end_ms as f64);
-    let before_until = |instant: f64| rule.until.is_none_or(|until| instant <= until);
-    let excepted = |instant: f64| -> Result<bool, RecurrenceError> {
-        for exception in exceptions {
-            if same_rule_day(exception.date_ms as f64, instant, zone)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
+    let excepted = exceptions
+        .iter()
+        .map(|exception| {
+            Ok((to_rule_context(exception.date_ms as f64, zone)? / MS_PER_DAY).floor() as i64)
+        })
+        .collect::<Result<HashSet<i64>, RecurrenceError>>()?;
+    let periods = Periods::new(&rule, to_rule_context(start_ms as f64, zone)?);
+    let context = |day: i64| (day * DAY_MS + periods.time) as f64;
     let mut instances = Vec::new();
-    let mut current = to_rule_context(start_ms as f64, zone)?;
-    let mut occurrence_count = 1.0;
-    let mut instant = from_rule_context(current, zone)?;
-    if instant >= range_start
-        && instant <= range_end
-        && before_until(instant)
-        && !excepted(instant)?
+    let first = from_rule_context(context(periods.first_day), zone)?;
+    if first >= range_start
+        && first <= range_end
+        && rule.until.is_none_or(|until| first <= until)
+        && !excepted.contains(&periods.first_day)
     {
         instances.push(Instance {
-            date_ms: instant as i64,
+            date_ms: first as i64,
             is_original: true,
         });
     }
-    for _ in 0..MAX_ITERATIONS {
-        if rule.count.is_some_and(|count| occurrence_count >= count) {
-            break;
-        }
-        current = next_occurrence(current, &rule);
-        occurrence_count += 1.0;
-        instant = from_rule_context(current, zone)?;
-        if rule.until.is_some_and(|until| instant > until) || instant > range_end {
-            break;
-        }
-        if instant >= range_start && instant <= range_end && !excepted(instant)? {
-            instances.push(Instance {
-                date_ms: instant as i64,
-                is_original: false,
-            });
+    let start = periods.reaching(range_start_ms.div_euclid(DAY_MS) - 2);
+    let mut generated = if start > 0 && rule.count.is_some() {
+        periods.count_before(start)
+    } else {
+        1
+    };
+    let mut iterations = 0;
+    for period in start..start + MAX_PERIODS {
+        for day in periods.days(period) {
+            if day <= periods.first_day {
+                continue;
+            }
+            if iterations == MAX_ITERATIONS
+                || rule.count.is_some_and(|count| generated as f64 >= count)
+            {
+                return Ok(instances);
+            }
+            iterations += 1;
+            generated += 1;
+            if context(day) > range_end + MS_PER_DAY {
+                return Ok(instances);
+            }
+            let instant = from_rule_context(context(day), zone)?;
+            if rule.until.is_some_and(|until| instant > until) || instant > range_end {
+                return Ok(instances);
+            }
+            if instant >= range_start && !excepted.contains(&day) {
+                instances.push(Instance {
+                    date_ms: instant as i64,
+                    is_original: false,
+                });
+            }
         }
     }
     Ok(instances)
@@ -482,6 +501,8 @@ pub fn generate_instances(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn ms(iso: &str) -> i64 {
@@ -495,149 +516,73 @@ mod tests {
             .to_string()
     }
 
-    fn dates(instances: &[Instance]) -> Vec<String> {
-        instances.iter().map(|i| iso(i.date_ms)).collect()
-    }
-
     #[test]
-    fn the_wall_clock_time_survives_dst_changes() {
-        let rule = r#"{"frequency":"weekly","interval":1,"timezone":"America/New_York"}"#;
-        let instances = generate_instances(
-            ms("2026-03-01T13:00:00Z"),
-            rule,
-            ms("2026-03-01T00:00:00Z"),
-            ms("2026-03-09T00:00:00Z"),
-            &[],
-        )
+    fn expansion_matches_the_cases_both_engines_share() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../../packages/calendar-ics/src/recurrence-cases.json"
+        ))
         .unwrap();
-        assert_eq!(
-            dates(&instances),
-            ["2026-03-01T13:00:00.000Z", "2026-03-08T12:00:00.000Z"]
-        );
-    }
-
-    #[test]
-    fn exceptions_match_the_rule_zones_calendar_day() {
-        let rule = r#"{"frequency":"daily","interval":1,"timezone":"Asia/Tokyo"}"#;
-        let instances = generate_instances(
-            ms("2026-03-01T15:30:00Z"),
-            rule,
-            ms("2026-03-01T00:00:00Z"),
-            ms("2026-03-03T00:00:00Z"),
-            &[Exception {
-                date_ms: ms("2026-03-03T02:00:00Z"),
-                kind: ExceptionType::Modified,
-            }],
-        )
-        .unwrap();
-        assert_eq!(dates(&instances), ["2026-03-01T15:30:00.000Z"]);
-    }
-
-    #[test]
-    fn modified_exceptions_suppress_their_occurrence() {
-        let rule = r#"{"frequency":"weekly","interval":1,"byWeekDay":[2]}"#;
-        for excepted in ["2026-05-05T09:00:00.000Z", "2026-05-12T09:00:00.000Z"] {
+        for case in cases.as_array().unwrap() {
+            let (name, start) = (case["name"].as_str().unwrap(), &case["start"]);
+            let at = |key: &str| ms(case[key].as_str().unwrap());
+            let exceptions: Vec<Exception> = case["exceptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|date| Exception {
+                    date_ms: ms(date.as_str().unwrap()),
+                    kind: ExceptionType::Deleted,
+                })
+                .collect();
+            let began = std::time::Instant::now();
             let instances = generate_instances(
-                ms("2026-05-05T09:00:00Z"),
-                rule,
-                ms("2026-05-01T00:00:00Z"),
-                ms("2026-05-20T00:00:00Z"),
-                &[Exception {
-                    date_ms: ms(excepted),
-                    kind: ExceptionType::Modified,
-                }],
+                at("start"),
+                &case["rule"].to_string(),
+                at("rangeStart"),
+                at("rangeEnd"),
+                &exceptions,
             )
             .unwrap();
+            assert!(began.elapsed().as_millis() < 1000, "{name} is slow");
+            let dates: Vec<String> = instances.iter().map(|i| iso(i.date_ms)).collect();
+            assert_eq!(json!(dates), case["dates"], "{name}");
             assert!(
-                !dates(&instances).contains(&excepted.to_owned()),
-                "{excepted}"
+                instances
+                    .iter()
+                    .all(|i| i.is_original == (json!(iso(i.date_ms)) == *start)),
+                "{name}: only the first occurrence is the original"
             );
-            assert_eq!(instances.len(), 2, "{excepted}");
         }
     }
 
     #[test]
-    fn a_series_split_at_its_first_occurrence_has_no_instances() {
-        let rule = r#"{"frequency":"weekly","interval":1,"until":"2026-05-04T09:00:00.000Z"}"#;
-        let instances = generate_instances(
-            ms("2026-05-05T09:00:00Z"),
-            rule,
-            ms("2026-05-01T00:00:00Z"),
-            ms("2026-06-01T00:00:00Z"),
-            &[],
+    fn rules_parse_the_way_javascript_reads_them_with_bounds() {
+        for refused in [
+            "{}",
+            "null",
+            "not json",
+            r#"{"frequency":"hourly","interval":1}"#,
+            r#"{"frequency":"daily","interval":"1"}"#,
+            r#"{"frequency":"daily","interval":0}"#,
+            r#"{"frequency":"daily","interval":1000}"#,
+            r#"{"frequency":"daily","interval":1.5}"#,
+            r#"{"frequency":"weekly","interval":1e300,"byWeekDay":[9]}"#,
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#,
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":["1"]}"#,
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":3}"#,
+            r#"{"frequency":"monthly","interval":1,"byMonthDay":[0]}"#,
+            r#"{"frequency":"yearly","interval":1,"byMonth":[13]}"#,
+            r#"{"frequency":"daily","interval":1,"timezone":5}"#,
+        ] {
+            assert!(parse_rule(refused).is_none(), "{refused}");
+        }
+        let rule = parse_rule(
+            r#"{"frequency":"daily","interval":2,"count":0,"until":"nope","byWeekDay":null,"byMonth":[]}"#,
         )
         .unwrap();
-        assert!(instances.is_empty());
-    }
-
-    #[test]
-    fn months_clamp_to_their_last_day_like_date() {
-        let rule = r#"{"frequency":"monthly","interval":1}"#;
-        let instances = generate_instances(
-            ms("2026-01-31T10:00:00Z"),
-            rule,
-            ms("2026-01-01T00:00:00Z"),
-            ms("2026-04-30T23:59:59Z"),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            dates(&instances),
-            [
-                "2026-01-31T10:00:00.000Z",
-                "2026-02-28T10:00:00.000Z",
-                "2026-03-28T10:00:00.000Z",
-                "2026-04-28T10:00:00.000Z"
-            ],
-            "each step starts from the clamped date"
-        );
-    }
-
-    #[test]
-    fn yearly_months_roll_over_like_set_utc_month() {
-        let rule = r#"{"frequency":"yearly","interval":1,"byMonth":[2]}"#;
-        let instances = generate_instances(
-            ms("2026-01-31T10:00:00Z"),
-            rule,
-            ms("2026-01-01T00:00:00Z"),
-            ms("2027-12-31T00:00:00Z"),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            dates(&instances),
-            ["2026-01-31T10:00:00.000Z", "2027-03-03T10:00:00.000Z"],
-            "February 31st rolls into March"
-        );
-    }
-
-    #[test]
-    fn rules_parse_the_way_javascript_reads_them() {
-        assert!(parse_rule("{}").is_none());
-        assert!(parse_rule("null").is_none());
-        assert!(parse_rule("not json").is_none());
-        assert!(parse_rule(r#"{"frequency":"hourly","interval":1}"#).is_none());
-        assert!(parse_rule(r#"{"frequency":"daily","interval":"1"}"#).is_none());
-        assert!(parse_rule(r#"{"frequency":"daily","interval":0}"#).is_none());
-        assert!(parse_rule(r#"{"frequency":"daily","interval":1,"timezone":5}"#).is_none());
-        let rule =
-            parse_rule(r#"{"frequency":"daily","interval":2,"count":0,"until":"nope"}"#).unwrap();
-        assert_eq!((rule.interval, rule.count), (2.0, None));
+        assert_eq!((rule.interval, rule.count), (2, None));
         assert!(rule.until.is_some_and(f64::is_nan));
-    }
-
-    #[test]
-    fn a_non_numeric_month_day_invalidates_the_series_like_date() {
-        let rule = r#"{"frequency":"monthly","interval":1,"byMonthDay":["x"]}"#;
-        let instances = generate_instances(
-            ms("2026-01-15T10:00:00Z"),
-            rule,
-            ms("2026-01-01T00:00:00Z"),
-            ms("2026-12-31T00:00:00Z"),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(dates(&instances), ["2026-01-15T10:00:00.000Z"]);
+        assert!(rule.by_week_day.is_empty() && rule.by_month.is_empty());
     }
 
     #[test]
@@ -646,20 +591,19 @@ mod tests {
         assert!(errors(r#"{"frequency":"weekly","interval":2,"byWeekDay":[1,5]}"#).is_empty());
         assert_eq!(
             errors(
-                r#"{"frequency":"monthly","interval":1000,"count":-1,"until":"2026-01-01","byWeekDay":[1]}"#
+                r#"{"frequency":"monthly","interval":1,"count":-1,"until":"2026-01-01","byWeekDay":[1]}"#
             ),
             [
-                "Interval must be between 1 and 999",
                 "Count must be greater than 0",
                 "Cannot specify both count and until date",
                 "byWeekDay can only be used with weekly or daily frequency"
             ]
         );
         assert_eq!(
-            errors(r#"{"frequency":"yearly","interval":1,"byMonth":[13],"byMonthDay":"x"}"#),
+            errors(r#"{"frequency":"weekly","interval":1,"byMonthDay":[1],"byMonth":[2]}"#),
             [
-                "byMonthDay must be an array of numbers 1-31",
-                "byMonth must be an array of numbers 1-12"
+                "byMonthDay can only be used with monthly or yearly frequency",
+                "byMonth can only be used with yearly frequency"
             ]
         );
     }

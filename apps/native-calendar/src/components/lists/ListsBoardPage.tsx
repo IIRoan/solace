@@ -184,7 +184,8 @@ function ListsSearchResults({
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { results, sites, message } = useNativeListSearch(text, kind);
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const { results, sites, message } = useNativeListSearch(text, kind, text === submitted);
   const value = text.trim();
 
   if (isListLink(value)) {
@@ -207,7 +208,12 @@ function ListsSearchResults({
 
   return (
     <>
-      {listSearchQuery(value) !== null ? <SiteChips sites={sites} /> : null}
+      {listSearchQuery(value) !== null && text !== submitted ? (
+        <SheetGroup>
+          <SheetItem icon="search" label="Search IMDb, MyAnimeList, Steam and IGDB" onPress={() => setSubmitted(text)} />
+        </SheetGroup>
+      ) : null}
+      {listSearchQuery(value) !== null && text === submitted ? <SiteChips sites={sites} /> : null}
       {results.length > 0 ? (
         <Arriving>
           <SheetSection>

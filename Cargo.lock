@@ -5392,6 +5392,8 @@ dependencies = [
  "sqlx 0.8.6",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "url",
 ]
 
@@ -5445,7 +5447,6 @@ dependencies = [
  "image",
  "jiff",
  "p256 0.14.0",
- "pbkdf2",
  "percent-encoding",
  "pgp",
  "rand 0.10.3",

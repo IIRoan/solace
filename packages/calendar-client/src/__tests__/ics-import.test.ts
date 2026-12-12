@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { NoopE2eeProvider } from "@workspace/e2ee";
-import type {
-  CreateEventRequest,
-  UpdateEventRequest,
+import {
+  MAX_EVENT_CONTENT_LENGTH,
+  type CreateEventRequest,
+  type UpdateEventRequest,
 } from "@workspace/calendar-core";
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
@@ -94,6 +95,38 @@ describe("encrypted ICS import", () => {
     const service = new CalendarApiService(new HttpClient({ baseURL: "https://api.test", retries: 0 }), new CancellingProvider());
     await expect(service.importICS({ calendarId: "cal", icsContent, timezone: "UTC" }, () => current)).rejects.toBeDefined();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("skips an event whose ciphertext is longer than the API takes and imports the rest", async () => {
+    class LongNotesProvider extends EncryptingProvider {
+      async attachEventEncryptionShadow<T extends CreateEventRequest | UpdateEventRequest>(request: T, eventId: string) {
+        const result = await super.attachEventEncryptionShadow(request, eventId);
+        const tooLong = request.title === "Long notes" ? "x".repeat(MAX_EVENT_CONTENT_LENGTH + 1) : null;
+        return tooLong ? { ...result, encryptedContent: tooLong } : result;
+      }
+    }
+    globalThis.fetch = jest.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ success: true, eventsCreated: 1, eventsTotal: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    ) as typeof fetch;
+    const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
+    const post = jest.spyOn(client, "post");
+    const service = new CalendarApiService(client, new LongNotesProvider());
+    const twoEvents = icsContent.replace(
+      "END:VCALENDAR",
+      "BEGIN:VEVENT\nUID:long@example.com\nDTSTART:20260602T090000Z\nDTEND:20260602T100000Z\nSUMMARY:Long notes\nEND:VEVENT\nEND:VCALENDAR",
+    );
+    const result = await service.importICS({ calendarId: "cal", icsContent: twoEvents, timezone: "UTC" });
+    const payload = post.mock.calls[0]?.[1] as { encryptedEvents: unknown[] };
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(payload.encryptedEvents).toHaveLength(1);
+    expect(result).toMatchObject({
+      eventsCreated: 1,
+      errors: ["An event is too long to import and was skipped."],
+    });
   });
 
   it("fails before uploading when the account key is unavailable", async () => {

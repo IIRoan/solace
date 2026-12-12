@@ -560,6 +560,15 @@ function PrivacySubprocessors() {
         feed providers you choose. Public bug reports you file are posted on
         GitHub; Solace does not send it any account data.
       </p>
+      <p className="mt-3">
+        Lists drafts stay on your device until you add them or choose catalog
+        search. Catalog search sends the text to IMDb, MyAnimeList, Steam and IGDB through
+        Solace. Place search sends your query and the principal city of your
+        time zone to Apple Maps; map previews send the selected coordinates.
+        Where-to-watch lookups send the title and your chosen country to
+        JustWatch. These providers see Solace&apos;s requests; Solace does not
+        store or log those searches.
+      </p>
     </section>
   );
 }

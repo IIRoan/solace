@@ -3277,36 +3277,6 @@
         }
       }
     },
-    "/api/recurring/preview": {
-      "post": {
-        "tags": [
-          "Recurring"
-        ],
-        "summary": "The occurrences of a rule from the start through `previewDays` (90 by default) later.",
-        "operationId": "previewRecurrence",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewRecurrenceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecurrencePreview"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/recurring/validate": {
       "post": {
         "tags": [
@@ -4500,10 +4470,13 @@
       },
       "CreateSubscriptionRequest": {
         "type": "object",
-        "description": "Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries.",
+        "description": "New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.",
         "required": [
           "id",
-          "url"
+          "encryptedName",
+          "encryptionKeyVersion",
+          "url",
+          "encryptedUrl"
         ],
         "properties": {
           "color": {
@@ -4523,9 +4496,6 @@
           "id": {
             "$ref": "#/components/schemas/SubscriptionId",
             "description": "A client-proposed id (32 lowercase hex) that the sealed URL is bound to."
-          },
-          "name": {
-            "type": "string"
           },
           "url": {
             "type": "string",
@@ -8551,6 +8521,12 @@
             "type": "string",
             "description": "The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned."
           },
+          "expectedKdfSalt": {
+            "type": "string"
+          },
+          "expectedWrappedAccountKey": {
+            "type": "string"
+          },
           "kdfAlgorithm": {
             "type": "string"
           },
@@ -8583,46 +8559,6 @@
           },
           "wrappedSearchKey": {
             "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "PreviewInstance": {
-        "type": "object",
-        "required": [
-          "date",
-          "isOriginal"
-        ],
-        "properties": {
-          "date": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "isOriginal": {
-            "type": "boolean"
-          }
-        }
-      },
-      "PreviewRecurrenceRequest": {
-        "type": "object",
-        "required": [
-          "eventStart",
-          "eventEnd",
-          "recurrenceRule"
-        ],
-        "properties": {
-          "eventEnd": {
-            "type": "string"
-          },
-          "eventStart": {
-            "type": "string"
-          },
-          "previewDays": {
-            "type": "integer",
-            "format": "int32",
-            "description": "7 to 365 days from the start; 90 when omitted."
-          },
-          "recurrenceRule": {
-            "$ref": "#/components/schemas/RecurrenceRuleInput"
           }
         },
         "additionalProperties": false
@@ -9023,29 +8959,6 @@
             "propertyNames": {
               "type": "string"
             }
-          }
-        }
-      },
-      "RecurrencePreview": {
-        "type": "object",
-        "required": [
-          "instances",
-          "description",
-          "totalInstances"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "instances": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PreviewInstance"
-            }
-          },
-          "totalInstances": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -10502,6 +10415,7 @@
       "UpdateListItemRequest": {
         "type": "object",
         "required": [
+          "expectedUpdatedAt",
           "encryptedContent",
           "encryptionKeyVersion"
         ],
@@ -10512,6 +10426,9 @@
           "encryptionKeyVersion": {
             "type": "integer",
             "format": "int32"
+          },
+          "expectedUpdatedAt": {
+            "type": "string"
           },
           "shareId": {
             "type": [
@@ -10652,10 +10569,6 @@
           },
           "isActive": {
             "type": "boolean"
-          },
-          "name": {
-            "type": "string",
-            "description": "A readable rename from a shipped binary; refused once the name is sealed."
           },
           "syncIntervalMinutes": {
             "type": "integer",

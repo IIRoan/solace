@@ -1,0 +1,304 @@
+[
+  {
+    "name": "weekly every other Monday",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [1] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-02-07T23:59:59.999Z",
+    "dates": ["2027-01-04T09:00:00.000Z", "2027-01-18T09:00:00.000Z", "2027-02-01T09:00:00.000Z"]
+  },
+  {
+    "name": "weekly every other Monday and Wednesday",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [1, 3] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-02-07T23:59:59.999Z",
+    "dates": [
+      "2027-01-04T09:00:00.000Z",
+      "2027-01-06T09:00:00.000Z",
+      "2027-01-18T09:00:00.000Z",
+      "2027-01-20T09:00:00.000Z",
+      "2027-02-01T09:00:00.000Z",
+      "2027-02-03T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "monthly on the 1st and the 15th",
+    "start": "2027-01-01T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": [1, 15] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-31T23:59:59.999Z",
+    "dates": [
+      "2027-01-01T09:00:00.000Z",
+      "2027-01-15T09:00:00.000Z",
+      "2027-02-01T09:00:00.000Z",
+      "2027-02-15T09:00:00.000Z",
+      "2027-03-01T09:00:00.000Z",
+      "2027-03-15T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "yearly on the 15th of March and September",
+    "start": "2027-03-15T09:00:00.000Z",
+    "rule": { "frequency": "yearly", "interval": 1, "byMonth": [3, 9], "byMonthDay": [15] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2028-12-31T23:59:59.999Z",
+    "dates": [
+      "2027-03-15T09:00:00.000Z",
+      "2027-09-15T09:00:00.000Z",
+      "2028-03-15T09:00:00.000Z",
+      "2028-09-15T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "every other day, only on Monday, Wednesday and Friday",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 2, "byWeekDay": [1, 3, 5] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-01-23T23:59:59.999Z",
+    "dates": [
+      "2027-01-04T09:00:00.000Z",
+      "2027-01-06T09:00:00.000Z",
+      "2027-01-08T09:00:00.000Z",
+      "2027-01-18T09:00:00.000Z",
+      "2027-01-20T09:00:00.000Z",
+      "2027-01-22T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "weeks start on Monday, so Sunday ends the first one",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [0] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-02-08T23:59:59.999Z",
+    "dates": [
+      "2027-01-04T09:00:00.000Z",
+      "2027-01-10T09:00:00.000Z",
+      "2027-01-24T09:00:00.000Z",
+      "2027-02-07T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "weekdays in any order, repeats once",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 1, "byWeekDay": [3, 1, 3] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-01-13T23:59:59.999Z",
+    "dates": [
+      "2027-01-04T09:00:00.000Z",
+      "2027-01-06T09:00:00.000Z",
+      "2027-01-11T09:00:00.000Z",
+      "2027-01-13T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "a count includes the first occurrence",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [1, 3], "count": 4 },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-12-31T23:59:59.999Z",
+    "dates": [
+      "2027-01-04T09:00:00.000Z",
+      "2027-01-06T09:00:00.000Z",
+      "2027-01-18T09:00:00.000Z",
+      "2027-01-20T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "an excepted occurrence still counts",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "count": 3 },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-01-31T00:00:00.000Z",
+    "exceptions": ["2027-01-05T09:00:00.000Z"],
+    "dates": ["2027-01-04T09:00:00.000Z", "2027-01-06T09:00:00.000Z"]
+  },
+  {
+    "name": "until is inclusive, years after the start",
+    "start": "2020-01-01T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "until": "2027-03-02T09:00:00.000Z" },
+    "rangeStart": "2027-03-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-05T23:59:59.999Z",
+    "dates": ["2027-03-01T09:00:00.000Z", "2027-03-02T09:00:00.000Z"]
+  },
+  {
+    "name": "an until before the start leaves nothing",
+    "start": "2026-05-05T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 1, "until": "2026-05-04T09:00:00.000Z" },
+    "rangeStart": "2026-05-01T00:00:00.000Z",
+    "rangeEnd": "2026-06-01T00:00:00.000Z",
+    "dates": []
+  },
+  {
+    "name": "a daily series from years back",
+    "start": "2020-01-01T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1 },
+    "rangeStart": "2027-03-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-03T23:59:59.999Z",
+    "dates": ["2027-03-01T09:00:00.000Z", "2027-03-02T09:00:00.000Z", "2027-03-03T09:00:00.000Z"]
+  },
+  {
+    "name": "a biweekly series from years back keeps its weeks",
+    "start": "2020-01-06T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [1, 3] },
+    "rangeStart": "2027-03-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-21T23:59:59.999Z",
+    "dates": ["2027-03-08T09:00:00.000Z", "2027-03-10T09:00:00.000Z"]
+  },
+  {
+    "name": "a monthly series from years back",
+    "start": "2020-01-01T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": [1, 15] },
+    "rangeStart": "2027-03-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-31T23:59:59.999Z",
+    "dates": ["2027-03-01T09:00:00.000Z", "2027-03-15T09:00:00.000Z"]
+  },
+  {
+    "name": "a yearly series from years back",
+    "start": "2020-03-15T09:00:00.000Z",
+    "rule": { "frequency": "yearly", "interval": 1, "byMonth": [3, 9], "byMonthDay": [15] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-12-31T23:59:59.999Z",
+    "dates": ["2027-03-15T09:00:00.000Z", "2027-09-15T09:00:00.000Z"]
+  },
+  {
+    "name": "a daily count that runs out years in",
+    "start": "2020-01-01T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "count": 2000 },
+    "rangeStart": "2025-06-20T00:00:00.000Z",
+    "rangeEnd": "2025-06-25T23:59:59.999Z",
+    "dates": ["2025-06-20T09:00:00.000Z", "2025-06-21T09:00:00.000Z", "2025-06-22T09:00:00.000Z"]
+  },
+  {
+    "name": "a biweekly count that runs out years in",
+    "start": "2020-01-06T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [1, 3], "count": 300 },
+    "rangeStart": "2025-09-15T00:00:00.000Z",
+    "rangeEnd": "2025-10-10T23:59:59.999Z",
+    "dates": ["2025-09-22T09:00:00.000Z", "2025-09-24T09:00:00.000Z"]
+  },
+  {
+    "name": "a monthly count over clamped month ends",
+    "start": "2020-01-31T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": [31], "count": 100 },
+    "rangeStart": "2028-03-01T00:00:00.000Z",
+    "rangeEnd": "2028-05-31T23:59:59.999Z",
+    "dates": ["2028-03-31T09:00:00.000Z", "2028-04-30T09:00:00.000Z"]
+  },
+  {
+    "name": "a monthly count four centuries in",
+    "start": "1600-01-31T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": [31], "count": 5000 },
+    "rangeStart": "2016-07-01T00:00:00.000Z",
+    "rangeEnd": "2016-10-31T23:59:59.999Z",
+    "dates": ["2016-07-31T09:00:00.000Z", "2016-08-31T09:00:00.000Z"]
+  },
+  {
+    "name": "a yearly count four centuries in",
+    "start": "1600-02-29T09:00:00.000Z",
+    "rule": { "frequency": "yearly", "interval": 1, "byMonth": [2], "byMonthDay": [29], "count": 500 },
+    "rangeStart": "2099-01-01T00:00:00.000Z",
+    "rangeEnd": "2100-12-31T23:59:59.999Z",
+    "dates": ["2099-02-28T09:00:00.000Z"]
+  },
+  {
+    "name": "monthly from the 31st clamps without drifting",
+    "start": "2026-01-31T10:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1 },
+    "rangeStart": "2026-01-01T00:00:00.000Z",
+    "rangeEnd": "2026-04-30T23:59:59.000Z",
+    "dates": [
+      "2026-01-31T10:00:00.000Z",
+      "2026-02-28T10:00:00.000Z",
+      "2026-03-31T10:00:00.000Z",
+      "2026-04-30T10:00:00.000Z"
+    ]
+  },
+  {
+    "name": "month days past the end fall on the last day once",
+    "start": "2027-01-30T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": [31, 30] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-03-31T23:59:59.999Z",
+    "dates": [
+      "2027-01-30T09:00:00.000Z",
+      "2027-01-31T09:00:00.000Z",
+      "2027-02-28T09:00:00.000Z",
+      "2027-03-30T09:00:00.000Z",
+      "2027-03-31T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "yearly in February from January 31 clamps",
+    "start": "2026-01-31T10:00:00.000Z",
+    "rule": { "frequency": "yearly", "interval": 1, "byMonth": [2] },
+    "rangeStart": "2026-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-12-31T00:00:00.000Z",
+    "dates": ["2026-01-31T10:00:00.000Z", "2026-02-28T10:00:00.000Z", "2027-02-28T10:00:00.000Z"]
+  },
+  {
+    "name": "yearly month days without months stay in the first month",
+    "start": "2027-03-15T09:00:00.000Z",
+    "rule": { "frequency": "yearly", "interval": 1, "byMonthDay": [1, 15] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2028-12-31T23:59:59.999Z",
+    "dates": ["2027-03-15T09:00:00.000Z", "2028-03-01T09:00:00.000Z", "2028-03-15T09:00:00.000Z"]
+  },
+  {
+    "name": "the wall clock holds across a DST change",
+    "start": "2026-03-01T13:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 1, "timezone": "America/New_York" },
+    "rangeStart": "2026-03-01T00:00:00.000Z",
+    "rangeEnd": "2026-03-09T00:00:00.000Z",
+    "dates": ["2026-03-01T13:00:00.000Z", "2026-03-08T12:00:00.000Z"]
+  },
+  {
+    "name": "a count across a DST change",
+    "start": "2099-03-23T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 1, "count": 3, "timezone": "Europe/Amsterdam" },
+    "rangeStart": "2099-03-01T00:00:00.000Z",
+    "rangeEnd": "2099-04-30T23:59:59.999Z",
+    "dates": ["2099-03-23T09:00:00.000Z", "2099-03-30T08:00:00.000Z", "2099-04-06T08:00:00.000Z"]
+  },
+  {
+    "name": "exceptions match the rule zone's calendar day",
+    "start": "2026-03-01T15:30:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "timezone": "Asia/Tokyo" },
+    "rangeStart": "2026-03-01T00:00:00.000Z",
+    "rangeEnd": "2026-03-03T00:00:00.000Z",
+    "exceptions": ["2026-03-03T02:00:00.000Z"],
+    "dates": ["2026-03-01T15:30:00.000Z"]
+  },
+  {
+    "name": "a hostile interval is no rule",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 1e300, "byWeekDay": [9] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-12-31T23:59:59.999Z",
+    "dates": []
+  },
+  {
+    "name": "a month day that is not a number is no rule",
+    "start": "2026-01-15T10:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "byMonthDay": ["x"] },
+    "rangeStart": "2026-01-01T00:00:00.000Z",
+    "rangeEnd": "2026-12-31T00:00:00.000Z",
+    "dates": []
+  },
+  {
+    "name": "a weekday a daily interval never reaches leaves only the first occurrence",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 7, "byWeekDay": [2] },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2099-12-31T23:59:59.999Z",
+    "dates": ["2027-01-04T09:00:00.000Z"]
+  },
+  {
+    "name": "a huge count costs nothing",
+    "start": "2027-01-04T09:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "count": 1e300 },
+    "rangeStart": "2099-03-01T00:00:00.000Z",
+    "rangeEnd": "2099-03-02T23:59:59.999Z",
+    "dates": ["2099-03-01T09:00:00.000Z", "2099-03-02T09:00:00.000Z"]
+  }
+]

@@ -1,13 +1,13 @@
 //! Password change, auth keys, verification and profile updates through Better Auth; forgotten passwords go to support.
 
 use serde_json::{Value, json};
-use solace_api_tests::client::ResponseResult;
-use solace_api_tests::seed::fake_token;
+use solace_api_tests::client::{ApiResponse, ResponseResult};
+use solace_api_tests::seed::{fake_envelope, fake_token};
 use solace_api_types::auth::{SessionWithUser, StatusFlag};
 
 use crate::helpers::{
-    TestApp, TestUser, auth_error, auth_key, count, expect_unauthorized, hex, ok,
-    set_cookies_named, signed_cookie_token,
+    TestApp, TestUser, auth_error, auth_key, count, expect_field_error, expect_unauthorized, hex,
+    ok, set_cookies_named, signed_cookie_token, wrong_key,
 };
 
 const UPDATED_SUBJECT: &str = "Your Solace password was updated";
@@ -52,6 +52,11 @@ async fn sign_in_status(app: &TestApp, email: &str, password: &str) -> u16 {
     .as_u16()
 }
 
+/// The auth key of a fresh password for `user`.
+fn new_key(user: &TestUser) -> String {
+    auth_key(&format!("solace-test-{}", hex(8)), &user.email)
+}
+
 fn text_body(message: &Value) -> String {
     let part = message["textBody"][0]["partId"]
         .as_str()
@@ -63,25 +68,18 @@ fn text_body(message: &Value) -> String {
 }
 
 #[tokio::test]
-async fn change_password_needs_the_current_password_and_a_valid_new_one() {
+async fn change_password_needs_the_current_password() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let before = password_hash(&app, &user).await;
+    let changed = new_key(&user);
     let wrong = user
         .post(
             "/api/auth/change-password",
-            json!({"currentPassword": "solace-test-wrong", "newPassword": "solace-test-new-password"}),
+            json!({"email": user.email, "currentPassword": wrong_key(), "newPassword": changed}),
         )
         .await;
     auth_error(&wrong, 400, "INVALID_PASSWORD", "Invalid password");
-    let current = user.password.clone();
-    let short = user
-        .post(
-            "/api/auth/change-password",
-            json!({"currentPassword": current, "newPassword": "short"}),
-        )
-        .await;
-    auth_error(&short, 400, "PASSWORD_TOO_SHORT", "Password too short");
     assert_eq!(password_hash(&app, &user).await, before);
 }
 
@@ -92,11 +90,11 @@ async fn change_password_replaces_the_hash_and_mails_a_confirmation() {
     app.plain_mailbox(user.local_part()).await;
     let before = password_hash(&app, &user).await;
     let current = user.password.clone();
-    let changed = format!("solace-test-{}", hex(8));
+    let changed = new_key(&user);
     let response = user
         .post(
             "/api/auth/change-password",
-            json!({"currentPassword": current, "newPassword": changed}),
+            json!({"email": user.email, "currentPassword": current, "newPassword": changed}),
         )
         .await;
     let body = ok(response.expect_status(200).and_then(|r| r.value()));
@@ -143,6 +141,7 @@ async fn change_password_revokes_other_sessions_without_rotating_the_current_one
         .await
         .expect_status(200));
     let current = user.password.clone();
+    let changed = new_key(&user);
     let old_cookie = user
         .agent
         .cookie(&app.session_cookie())
@@ -154,7 +153,7 @@ async fn change_password_revokes_other_sessions_without_rotating_the_current_one
     let response = user
         .post(
             "/api/auth/change-password",
-            json!({"currentPassword": current, "newPassword": "solace-test-changed-password", "revokeOtherSessions": true}),
+            json!({"email": user.email, "currentPassword": current, "newPassword": changed, "revokeOtherSessions": true}),
         )
         .await;
     let body = ok(response.expect_status(200).and_then(|r| r.value()));
@@ -192,9 +191,123 @@ async fn change_password_revokes_other_sessions_without_rotating_the_current_one
 }
 
 #[tokio::test]
-async fn a_legacy_hash_takes_the_raw_password_once_then_the_auth_key() {
+async fn raw_passwords_are_refused_wherever_a_password_is_taken() {
+    const RAW: &str = "solace-test-raw-password";
     let app = TestApp::spawn().await;
-    let user = app.user().await;
+    let mut user = app.user().await;
+    let before = password_hash(&app, &user).await;
+    let refused = |response: &ApiResponse| {
+        auth_error(
+            response,
+            400,
+            "AUTH_KEY_REQUIRED",
+            "Update Solace to continue",
+        );
+    };
+    let mut agent = app.anonymous();
+    let invited = format!("u{}@{}", hex(6), app.env.mail_domain);
+    ok(agent
+        .post(
+            "/api/account/invite/claim",
+            json!({"token": app.invite_token().await, "chosenEmail": invited}),
+        )
+        .await
+        .expect_status(200));
+    refused(&ok(agent
+        .post(
+            "/api/auth/sign-up/email",
+            json!({"email": invited, "password": RAW, "name": "Raw"}),
+        )
+        .await));
+    for email in [
+        user.email.clone(),
+        format!("nobody{}@{}", hex(4), app.env.mail_domain),
+    ] {
+        refused(&ok(agent
+            .post(
+                "/api/auth/sign-in/email",
+                json!({"email": email, "password": RAW}),
+            )
+            .await));
+    }
+    let changed = new_key(&user);
+    for (current, new) in [
+        (user.password.clone(), RAW.to_owned()),
+        (RAW.to_owned(), changed),
+    ] {
+        refused(
+            &user
+                .post(
+                    "/api/auth/change-password",
+                    json!({"email": user.email, "currentPassword": current, "newPassword": new}),
+                )
+                .await,
+        );
+    }
+    refused(
+        &user
+            .post("/api/auth/verify-password", json!({"password": RAW}))
+            .await,
+    );
+    refused(&ok(agent
+        .post(
+            "/api/auth/recovery/complete",
+            json!({
+                "email": user.email,
+                "recoveryAuthKey": format!("rk2:{}", fake_token()),
+                "newPassword": RAW,
+                "passwordEnvelope": envelope(&fake_token()),
+            }),
+        )
+        .await));
+    expect_field_error(
+        &user
+            .put(
+                "/api/e2ee/recovery-kit",
+                json!({
+                    "currentPassword": RAW,
+                    "recoveryAuthKey": format!("rk2:{}", fake_token()),
+                    "wrappedAccountKey": fake_envelope(),
+                    "wrappedSearchKey": fake_envelope(),
+                }),
+            )
+            .await,
+        "Only a derived auth key is accepted",
+        "currentPassword",
+    );
+    let mut enrollment = envelope(&fake_token());
+    enrollment["enrollmentAuthKey"] = json!(RAW);
+    expect_field_error(
+        &user.put("/api/e2ee/password", enrollment.clone()).await,
+        "Only a derived auth key is accepted",
+        "enrollmentAuthKey",
+    );
+    expect_field_error(
+        &user
+            .put(
+                "/api/e2ee/migrate",
+                json!({"expectedKdfSalt": fake_token(), "expectedWrappedAccountKey": fake_token(), "passwordEnvelope": enrollment}),
+            )
+            .await,
+        "Only a derived auth key is accepted",
+        "enrollmentAuthKey",
+    );
+    assert_eq!(password_hash(&app, &user).await, before);
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM \"user\" WHERE email = $1",
+            &invited
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_hash_stored_before_auth_keys_answers_like_a_wrong_password() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
     let (legacy_password, legacy_hash) = legacy_credential();
     sqlx::query(
         "UPDATE account SET password = $1 WHERE user_id = $2 AND provider_id = 'credential'",
@@ -206,112 +319,49 @@ async fn a_legacy_hash_takes_the_raw_password_once_then_the_auth_key() {
     .expect("legacy hash");
     let key = auth_key(&legacy_password, &user.email);
     let mut agent = app.anonymous();
-    let refused = ok(agent
-        .post(
-            "/api/auth/sign-in/email",
-            json!({"email": user.email, "password": key}),
-        )
-        .await);
-    auth_error(
-        &refused,
-        400,
-        "PASSWORD_UPGRADE_REQUIRED",
-        "Send the password once more to finish upgrading its protection",
-    );
+    for email in [
+        user.email.clone(),
+        format!("nobody{}@{}", hex(4), app.env.mail_domain),
+    ] {
+        let refused = ok(agent
+            .post(
+                "/api/auth/sign-in/email",
+                json!({"email": email, "password": key}),
+            )
+            .await);
+        auth_error(
+            &refused,
+            401,
+            "INVALID_EMAIL_OR_PASSWORD",
+            "Invalid email or password",
+        );
+    }
+    let verify = user
+        .post("/api/auth/verify-password", json!({"password": key}))
+        .await;
+    auth_error(&verify, 400, "INVALID_PASSWORD", "Invalid password");
     assert_eq!(password_hash(&app, &user).await, legacy_hash);
-    assert_eq!(
-        sign_in_status(&app, &user.email, &legacy_password).await,
-        200
-    );
-    assert!(password_hash(&app, &user).await.starts_with("ak1:"));
-    assert_eq!(sign_in_status(&app, &user.email, &key).await, 200);
-    assert_eq!(
-        sign_in_status(&app, &user.email, &legacy_password).await,
-        200,
-        "shipped binaries still send the raw password"
-    );
-    let wrong = auth_key(&format!("solace-test-{}", hex(8)), &user.email);
-    assert_eq!(sign_in_status(&app, &user.email, &wrong).await, 401);
-}
-
-#[tokio::test]
-async fn a_legacy_upgrade_never_undoes_a_password_changed_meanwhile() {
-    const SET_PASSWORD: &str =
-        "UPDATE account SET password = $1 WHERE user_id = $2 AND provider_id = 'credential'";
-    let app = TestApp::spawn().await;
-    let user = app.user().await;
-    let (legacy_password, legacy_hash) = legacy_credential();
-    sqlx::query(SET_PASSWORD)
-        .bind(&legacy_hash)
-        .bind(&user.id)
-        .execute(&app.db)
-        .await
-        .expect("legacy hash");
-    let changed = format!("ak1:changed-{}", hex(8));
-    let (db, user_id, new_hash) = (&app.db, &user.id, &changed);
-    // Holding the credential row parks the sign-in's upgrade until this "password change" commits.
-    let change = async move {
-        let mut lock = db.begin().await.expect("transaction");
-        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&mut *lock)
-            .await
-            .expect("backend pid");
-        sqlx::query(
-            "SELECT 1 FROM account WHERE user_id = $1 AND provider_id = 'credential' FOR UPDATE",
-        )
-        .bind(user_id)
-        .execute(&mut *lock)
-        .await
-        .expect("row lock");
-        let blocked = "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))";
-        for attempt in 0.. {
-            let waiting: i64 = sqlx::query_scalar(blocked)
-                .bind(pid)
-                .fetch_one(db)
-                .await
-                .expect("blocked queries");
-            if waiting > 0 {
-                break;
-            }
-            assert!(attempt < 400, "the sign-in never reached its upgrade");
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        sqlx::query(SET_PASSWORD)
-            .bind(new_hash)
-            .bind(user_id)
-            .execute(&mut *lock)
-            .await
-            .expect("changed hash");
-        lock.commit().await.expect("commit");
-    };
-    let (status, ()) = tokio::join!(sign_in_status(&app, &user.email, &legacy_password), change);
-    assert_eq!(
-        status, 200,
-        "the raw password was valid when it was checked"
-    );
-    assert_eq!(password_hash(&app, &user).await, changed);
 }
 
 #[tokio::test]
 async fn change_password_takes_auth_keys_salted_with_the_account_email() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let current = auth_key(&user.password, &user.email);
-    let changed = format!("solace-test-{}", hex(8));
-    let new = auth_key(&changed, &user.email);
+    let current = user.password.clone();
+    let new = new_key(&user);
     let before = password_hash(&app, &user).await;
-    let elsewhere = user
-        .post(
-            "/api/auth/change-password",
-            json!({"currentPassword": current, "newPassword": new, "email": "someone@else.test"}),
-        )
-        .await;
-    auth_error(
-        &elsewhere,
-        400,
-        "AUTH_KEY_EMAIL_MISMATCH",
-        "Enter the email address of this account",
-    );
+    for elsewhere in [
+        json!({"currentPassword": current, "newPassword": new, "email": "someone@else.test"}),
+        json!({"currentPassword": current, "newPassword": new}),
+    ] {
+        let response = user.post("/api/auth/change-password", elsewhere).await;
+        auth_error(
+            &response,
+            400,
+            "AUTH_KEY_EMAIL_MISMATCH",
+            "Enter the email address of this account",
+        );
+    }
     assert_eq!(password_hash(&app, &user).await, before);
     ok(user
         .post(
@@ -321,11 +371,6 @@ async fn change_password_takes_auth_keys_salted_with_the_account_email() {
         .await
         .expect_status(200));
     assert_eq!(sign_in_status(&app, &user.email, &new).await, 200);
-    assert_eq!(
-        sign_in_status(&app, &user.email, &changed).await,
-        200,
-        "the API derives the same key from a raw password"
-    );
     assert_eq!(sign_in_status(&app, &user.email, &current).await, 401);
 }
 
@@ -350,12 +395,13 @@ async fn change_password_stores_the_envelope_for_the_new_password_with_it() {
         .await
         .expect_status(200));
     let current = user.password.clone();
-    let changed = format!("solace-test-{}", hex(8));
+    let changed = new_key(&user);
     let new_salt = fake_token();
     let response = ok(user
         .post(
             "/api/auth/change-password",
             json!({
+                "email": user.email,
                 "currentPassword": current,
                 "newPassword": changed,
                 "passwordEnvelope": envelope(&format!(" {new_salt} ")),
@@ -382,11 +428,12 @@ async fn change_password_stores_the_envelope_for_the_new_password_with_it() {
     argon["kdfIterations"] = json!(3);
     argon["kdfMemoryKiB"] = json!(65_536);
     argon["kdfParallelism"] = json!(4);
-    let again = format!("solace-test-{}", hex(8));
+    let again = new_key(&user);
     let response = ok(user
         .post(
             "/api/auth/change-password",
             json!({
+                "email": user.email,
                 "currentPassword": changed,
                 "newPassword": again,
                 "passwordEnvelope": argon,
@@ -432,12 +479,13 @@ async fn a_refused_password_change_keeps_the_previous_password_and_envelope() {
         .expect_status(200));
     let before = password_hash(&app, &user).await;
     let current = user.password.clone();
-    let changed = format!("solace-test-{}", hex(8));
+    let changed = new_key(&user);
     let wrong = user
         .post(
             "/api/auth/change-password",
             json!({
-                "currentPassword": format!("solace-test-{}", hex(8)),
+                "email": user.email,
+                "currentPassword": wrong_key(),
                 "newPassword": changed,
                 "passwordEnvelope": envelope(&fake_token()),
             }),
@@ -453,6 +501,7 @@ async fn a_refused_password_change_keeps_the_previous_password_and_envelope() {
             .post(
                 "/api/auth/change-password",
                 json!({
+                    "email": user.email,
                     "currentPassword": current,
                     "newPassword": changed,
                     "passwordEnvelope": broken,
@@ -479,10 +528,11 @@ async fn an_account_with_an_envelope_needs_it_rewrapped_with_the_new_password() 
         .expect_status(200));
     let before = password_hash(&app, &user).await;
     let current = user.password.clone();
+    let changed = new_key(&user);
     let bare = user
         .post(
             "/api/auth/change-password",
-            json!({"currentPassword": current, "newPassword": format!("solace-test-{}", hex(8))}),
+            json!({"email": user.email, "currentPassword": current, "newPassword": changed}),
         )
         .await;
     auth_error(
@@ -512,11 +562,12 @@ async fn a_new_envelope_needs_the_passkey_step_up() {
         .await
         .expect_status(200));
     let before = password_hash(&app, &user).await;
-    let changed = format!("solace-test-{}", hex(8));
+    let changed = new_key(&user);
     let planted = without_passkey
         .post(
             "/api/auth/change-password",
             json!({
+                "email": user.email,
                 "currentPassword": user.password,
                 "newPassword": changed,
                 "passwordEnvelope": envelope(&fake_token()),
@@ -535,7 +586,7 @@ async fn a_new_envelope_needs_the_passkey_step_up() {
     let plain = ok(without_passkey
         .post(
             "/api/auth/change-password",
-            json!({"currentPassword": user.password, "newPassword": changed}),
+            json!({"email": user.email, "currentPassword": user.password, "newPassword": changed}),
         )
         .await
         .expect_status(200)
@@ -561,17 +612,10 @@ async fn verify_password_checks_the_current_password() {
     let wrong = user
         .post(
             "/api/auth/verify-password",
-            json!({"password": "solace-test-wrong"}),
+            json!({"password": wrong_key()}),
         )
         .await;
     auth_error(&wrong, 400, "INVALID_PASSWORD", "Invalid password");
-    let long = user
-        .post(
-            "/api/auth/verify-password",
-            json!({"password": "x".repeat(129)}),
-        )
-        .await;
-    auth_error(&long, 400, "PASSWORD_TOO_LONG", "Password too long");
 }
 
 #[tokio::test]
@@ -614,6 +658,108 @@ async fn set_password_reset_and_delete_user_are_not_exposed() {
         count(
             &app.db,
             "SELECT count(*) FROM \"user\" WHERE id = $1",
+            &user.id
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn stale_automatic_rewrap_cannot_replace_a_changed_password_envelope() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let first = envelope(&fake_token());
+    ok(user
+        .put("/api/e2ee/password", first.clone())
+        .await
+        .expect_status(200));
+    let next = envelope(&fake_token());
+    let changed = auth_key("New synthetic password 12", &user.email);
+    ok(user.post("/api/auth/change-password", json!({"email": user.email, "currentPassword": user.password, "newPassword": changed, "passwordEnvelope": next, "revokeOtherSessions": true})).await.expect_status(200));
+    let mut stale = envelope(&fake_token());
+    stale["expectedKdfSalt"] = first["kdfSalt"].clone();
+    stale["expectedWrappedAccountKey"] = first["wrappedAccountKey"].clone();
+    ok(user
+        .put("/api/e2ee/password", stale)
+        .await
+        .expect_status(409));
+    let stored: String = sqlx::query_scalar(
+        "SELECT wrapped_account_key FROM user_encryption_password WHERE user_id = $1",
+    )
+    .bind(&user.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(stored, next["wrappedAccountKey"].as_str().unwrap());
+}
+
+#[tokio::test]
+async fn password_and_envelope_roll_back_when_session_revocation_fails() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.anonymous();
+    ok(other
+        .post(
+            "/api/auth/sign-in/email",
+            json!({"email": user.email, "password": user.password}),
+        )
+        .await
+        .expect_status(200));
+    let initial = envelope(&fake_token());
+    ok(user
+        .put("/api/e2ee/password", initial.clone())
+        .await
+        .expect_status(200));
+    let before: String = sqlx::query_scalar("SELECT password FROM account WHERE user_id = $1")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let trigger = format!("audit_session_{}", hex(8));
+    sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.user_id = '{}' THEN RAISE EXCEPTION 'synthetic deletion failure'; END IF; RETURN OLD; END $$; CREATE TRIGGER {trigger} BEFORE DELETE ON session FOR EACH ROW EXECUTE FUNCTION {trigger}();", user.id)).execute(&app.db).await.unwrap();
+    let changed = auth_key("Another synthetic password 12", &user.email);
+    let request = json!({"email": user.email, "currentPassword": user.password, "newPassword": changed, "passwordEnvelope": envelope(&fake_token()), "revokeOtherSessions": true});
+    ok(user
+        .post("/api/auth/change-password", request.clone())
+        .await
+        .expect_status(500));
+    let after: String = sqlx::query_scalar("SELECT password FROM account WHERE user_id = $1")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    let salt: String =
+        sqlx::query_scalar("SELECT kdf_salt FROM user_encryption_password WHERE user_id = $1")
+            .bind(&user.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(salt, initial["kdfSalt"].as_str().unwrap());
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM session WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        2
+    );
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {trigger} ON session; DROP FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    ok(user
+        .post("/api/auth/change-password", request)
+        .await
+        .expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM session WHERE user_id = $1",
             &user.id
         )
         .await,

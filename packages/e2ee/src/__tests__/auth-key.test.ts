@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { webcrypto } from "node:crypto";
-// Shared with the API's unit tests, which derive the same key in Rust.
+// Shared with the API test suite, which derives the same key in Rust for the accounts it creates.
 import vectors from "../../../../apps/backend/tests/fixtures/passwords.json";
 import type { CryptoProvider } from "../crypto-provider";
 import { bytesToBase64Url, createE2eeModule } from "../e2ee-module";
@@ -12,7 +12,7 @@ const vector = vectors.authKey;
 const e2eeModule = createE2eeModule(webcrypto as unknown as CryptoProvider);
 
 describe("deriveAuthKey", () => {
-  it("matches the key the API derives from a raw password", async () => {
+  it("matches the key the API test suite derives", async () => {
     await expect(
       e2eeModule.deriveAuthKey(vector.password, vector.email),
     ).resolves.toBe(vector.key);

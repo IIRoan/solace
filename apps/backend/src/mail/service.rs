@@ -344,6 +344,9 @@ pub async fn bootstrap(
     request: MailBootstrapRequest,
 ) -> Result<MailSignup, AppError> {
     let _lock = queries::acquire_provisioning_lock(state, &user.id).await?;
+    if crate::account::service::deletion_pending(&state.db, &user.id).await? {
+        return Err(AppError::Conflict("Account deletion is pending.".into()));
+    }
     bootstrap_locked(state, user, request).await
 }
 
@@ -785,11 +788,8 @@ async fn create(
         .await
     {
         tracing::error!(
-            recipient_ref = telemetry::log_ref(&address.email),
-            user_id,
-            stalwart_account_id = remote.account_id,
             stalwart_account_created = remote.account_created,
-            error = %telemetry::redact_pii(&error.to_string()),
+            error_category = "mail_lifecycle",
             "Mailbox Stalwart provisioning failed"
         );
         delete_orphan(state, &admin, &remote).await?;
@@ -805,12 +805,7 @@ async fn create(
     }
     if let Err(error) = persist_new(state, user_id, address, &provisioning, &remote).await {
         delete_orphan(state, &admin, &remote).await?;
-        tracing::error!(
-            recipient_ref = telemetry::log_ref(&address.email),
-            user_id,
-            stalwart_account_id = remote.account_id,
-            "Failed to persist provisioned mailbox state"
-        );
+        tracing::error!("Failed to persist provisioned mailbox state");
         return Err(persistence_error(error));
     }
     admin
@@ -858,9 +853,6 @@ async fn persist_new(
                 return Err(error.into());
             };
             tracing::warn!(
-                user_id,
-                stalwart_account_id = remote.account_id,
-                directory_entry_id = concurrent.id,
                 "Detected concurrent mail directory entry creation during mailbox provisioning"
             );
             reconcile(
@@ -892,13 +884,7 @@ async fn reconcile<C: sea_orm::ConnectionTrait>(
         .as_deref()
         .is_some_and(|owner| owner != user_id)
     {
-        tracing::warn!(
-            user_id,
-            existing_user_id = existing.user_id,
-            stalwart_account_id = remote.account_id,
-            directory_entry_id = existing.id,
-            "Provisioned Stalwart account is already linked to another Solace account"
-        );
+        tracing::warn!("Provisioned Stalwart account is already linked to another Solace account");
         return Err(Persist::App(linked_elsewhere()));
     }
     // A version 2 vault keeps the only copies of rotated keys; provisioning never replaces it.
@@ -913,20 +899,12 @@ async fn reconcile<C: sea_orm::ConnectionTrait>(
     }
     if existing.email != address.email {
         tracing::warn!(
-            user_id,
-            stalwart_account_id = remote.account_id,
-            directory_entry_id = existing.id,
             reset_mail_sync_state = true,
             "Repairing stale mail directory entry for a provisioned Stalwart account"
         );
         queries::delete_sync_states(db, &existing.id).await?;
     } else {
-        tracing::warn!(
-            user_id,
-            stalwart_account_id = remote.account_id,
-            directory_entry_id = existing.id,
-            "Reusing existing mail directory entry for provisioned Stalwart account"
-        );
+        tracing::warn!("Reusing existing mail directory entry for provisioned Stalwart account");
     }
     let link_user = existing.user_id.is_none().then_some(user_id);
     queries::update_entry(
@@ -966,10 +944,6 @@ async fn repair(
         .await
     {
         tracing::error!(
-            recipient_ref = telemetry::log_ref(&address.email),
-            user_id,
-            directory_entry_id = mailbox.id,
-            stalwart_account_id = remote.account_id,
             stalwart_account_created = remote.account_created,
             error = %telemetry::redact_pii(&error.to_string()),
             "Mailbox Stalwart repair failed"
@@ -993,13 +967,7 @@ async fn repair(
     .await;
     if let Err(error) = persisted {
         delete_orphan(state, &admin, &remote).await?;
-        tracing::error!(
-            recipient_ref = telemetry::log_ref(&address.email),
-            user_id,
-            directory_entry_id = mailbox.id,
-            stalwart_account_id = remote.account_id,
-            "Failed to persist repaired mailbox state"
-        );
+        tracing::error!("Failed to persist repaired mailbox state");
         return Err(persistence_error(error));
     }
     admin
@@ -1025,13 +993,11 @@ async fn delete_orphan(
         return Ok(());
     }
     match admin.delete_account(&remote.account_id).await {
-        Ok(()) => tracing::warn!(
-            stalwart_account_id = remote.account_id,
-            "Deleted orphaned Stalwart account after failed mailbox provisioning"
-        ),
-        Err(error) => tracing::error!(
-            stalwart_account_id = remote.account_id,
-            error = %telemetry::redact_pii(&error.to_string()),
+        Ok(()) => {
+            tracing::warn!("Deleted orphaned Stalwart account after failed mailbox provisioning")
+        }
+        Err(_) => tracing::error!(
+            error_category = "mail_lifecycle",
             "Failed to delete orphaned Stalwart account after failed mailbox provisioning"
         ),
     }
@@ -1273,9 +1239,17 @@ fn vault_record(email: String, vault: mail_vault_backup::Model) -> MailVaultBack
 /// `deleteMailboxForUser`: the linked Stalwart account, then any account still holding the mailbox name, then the entry.
 pub async fn delete_mailbox_for_user(state: &AppState, user_id: &str) -> Result<(), AppError> {
     let _lock = queries::acquire_provisioning_lock(state, user_id).await?;
+    delete_mailbox_for_user_locked(state, &state.db, user_id).await
+}
+
+pub(crate) async fn delete_mailbox_for_user_locked<C: sea_orm::ConnectionTrait>(
+    state: &AppState,
+    db: &C,
+    user_id: &str,
+) -> Result<(), AppError> {
     let admin = Admin::new(state);
-    let Some(mailbox) = queries::entry_by_user(&state.db, user_id).await? else {
-        delete_owned_mailbox_orphans(state, &admin, user_id).await?;
+    let Some(mailbox) = queries::entry_by_user(db, user_id).await? else {
+        delete_owned_mailbox_orphans(db, &admin, user_id).await?;
         return Ok(());
     };
     let purged = async {
@@ -1302,30 +1276,23 @@ pub async fn delete_mailbox_for_user(state: &AppState, user_id: &str) -> Result<
         Ok::<_, AdminError>(())
     }
     .await;
-    if let Err(error) = purged {
+    if purged.is_err() {
         tracing::error!(
-            recipient_ref = telemetry::log_ref(&mailbox.email),
-            stalwart_account_id = mailbox.stalwart_account_id,
-            error = %telemetry::redact_pii(&error.to_string()),
+            error_category = "mail_lifecycle",
             "Failed to delete linked Stalwart account during Solace account deletion"
         );
         return Err(unavailable(
             "Could not delete the linked Stalwart mailbox. Try again in a moment.",
         ));
     }
-    delete_owned_mailbox_orphans(state, &admin, user_id).await?;
-    queries::delete_entry(&state.db, &mailbox.id).await?;
-    tracing::info!(
-        user_id,
-        recipient_ref = telemetry::log_ref(&mailbox.email),
-        stalwart_account_id = mailbox.stalwart_account_id,
-        "Deleted linked mailbox for Solace account"
-    );
+    delete_owned_mailbox_orphans(db, &admin, user_id).await?;
+    queries::delete_entry(db, &mailbox.id).await?;
+    tracing::info!("Deleted linked mailbox for Solace account");
     Ok(())
 }
 
-async fn delete_owned_mailbox_orphans(
-    state: &AppState,
+async fn delete_owned_mailbox_orphans<C: sea_orm::ConnectionTrait>(
+    db: &C,
     admin: &Admin<'_>,
     user_id: &str,
 ) -> Result<(), AppError> {
@@ -1335,9 +1302,7 @@ async fn delete_owned_mailbox_orphans(
         .map_err(upstream)?;
     for account in accounts {
         if let Some(account_id) = account["id"].as_str()
-            && queries::entry_by_account(&state.db, account_id)
-                .await?
-                .is_none()
+            && queries::entry_by_account(db, account_id).await?.is_none()
         {
             admin.delete_account(account_id).await.map_err(upstream)?;
         }

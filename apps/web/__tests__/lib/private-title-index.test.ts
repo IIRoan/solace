@@ -148,6 +148,7 @@ describe("web private body index", () => {
         parallelism: 1,
       },
       wrappedSecret: "sealed",
+      wrapAlgorithm: "e2ee-account-key-v1",
     });
     jest.mocked(getStoredDerivedVaultKey).mockResolvedValue(null);
     jest.mocked(unwrapVaultSecret).mockResolvedValue("secret");

@@ -1,4 +1,5 @@
 import { parseIcsImport } from "../ics-import";
+import { MAX_EVENT_PARTICIPANTS } from "../route-schemas";
 
 const wrap = (event: string) =>
   `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Private\r\n${event}\r\nEND:VCALENDAR`;
@@ -87,6 +88,35 @@ END:VEVENT`),
       count: 2,
       byWeekDay: [2],
     });
+  });
+
+  it("skips events whose rule the API would refuse, so the rest still import", () => {
+    const result = parseIcsImport(
+      wrap(`BEGIN:VEVENT
+UID:monthly-weekday
+DTSTART:20260601T090000Z
+SUMMARY:Weekday in a monthly rule
+RRULE:FREQ=MONTHLY;BYDAY=MO
+END:VEVENT
+BEGIN:VEVENT
+UID:count-and-until
+DTSTART:20260601T090000Z
+SUMMARY:Both ends
+RRULE:FREQ=DAILY;COUNT=3;UNTIL=20260610T090000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:biweekly
+DTSTART:20260601T090000Z
+SUMMARY:Biweekly
+RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO
+END:VEVENT`),
+      "UTC",
+    );
+    expect(result.errors).toEqual([
+      "Event 1 has invalid dates, participants, or an unsupported recurrence rule.",
+      "Event 2 has invalid dates, participants, or an unsupported recurrence rule.",
+    ]);
+    expect(result.events.map((event) => event.sourceUid)).toEqual(["biweekly"]);
   });
 
   it("reads floating times in the calendar's zone, else the user's, never a VTIMEZONE's", () => {
@@ -204,6 +234,31 @@ END:VEVENT`),
     expect(JSON.parse(result.events[0]?.recurrence ?? "{}")).toMatchObject({
       timezone: "UTC",
     });
+  });
+
+  it("keeps the organizer and at most the participants the API takes", () => {
+    const attendees = Array.from(
+      { length: 250 },
+      (_, index) => `ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest-${index}@example.com`,
+    ).join("\r\n");
+    const result = parseIcsImport(
+      wrap(`BEGIN:VEVENT
+UID:all-hands
+DTSTART:20260601T090000Z
+DTEND:20260601T100000Z
+SUMMARY:All hands
+${attendees}
+ORGANIZER:mailto:host@example.com
+END:VEVENT`),
+      "UTC",
+    );
+    const participants = result.events[0]?.participants ?? [];
+    expect(participants).toHaveLength(MAX_EVENT_PARTICIPANTS);
+    expect(participants[0]).toMatchObject({
+      email: "host@example.com",
+      role: "organizer",
+    });
+    expect(participants[1]?.email).toBe("guest-0@example.com");
   });
 
   it("shows a single UTC event in the calendar's zone without moving its instant", () => {

@@ -36,6 +36,7 @@
     "./use-category-delete-pending": "./src/use-category-delete-pending.ts",
     "./use-mail-trust-review": "./src/use-mail-trust-review.ts",
     "./mail-query-coordination": "./src/mail-query-coordination.ts",
+    "./mail-vault-secret": "./src/mail-vault-secret.ts",
     "./mail-vacation-response-query-options": "./src/mail-vacation-response-query-options.ts"
   }
 }

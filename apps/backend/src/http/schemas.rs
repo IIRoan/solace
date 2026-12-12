@@ -25,10 +25,15 @@ pub fn calendar_delete_action_schema() -> Schema {
     zod::enumeration(&["delete_events", "move_events"])
 }
 
+/// A calendar, category or feed name, sealed or not: a 100-character name seals to about 250 characters, and this fits about 2,900.
+pub fn entity_name_schema() -> Schema {
+    zod::string().max(4_096)
+}
+
 /// The encrypted name and its search tokens.
 pub fn encrypted_name_fields() -> [(&'static str, Schema); 3] {
     [
-        ("encryptedName", zod::string().optional()),
+        ("encryptedName", entity_name_schema().optional()),
         ("blindIndexTokens", zod::array(zod::string()).optional()),
         (
             "encryptionKeyVersion",
@@ -63,10 +68,15 @@ pub fn reminder_field_schema() -> Schema {
     ])
 }
 
+/// Sealed event content: the native editor's fields seal to under 9 KiB, and this fits a 12,000-character description in any script, like the other 64 KiB sealed blobs.
+pub fn event_content_schema() -> Schema {
+    zod::string().max(65_536)
+}
+
 /// `eventContentEncryptionFieldsSchema.shape`.
 pub fn event_content_encryption_fields() -> [(&'static str, Schema); 4] {
     [
-        ("encryptedContent", zod::string().optional()),
+        ("encryptedContent", event_content_schema().optional()),
         ("blindIndexTokens", zod::array(zod::string()).optional()),
         (
             "encryptionKeyVersion",
@@ -201,6 +211,13 @@ pub fn event_participant_input_schema() -> Schema {
     .strict()
 }
 
+/// An event's participants: each is a row, a copy in every listed instance and possibly an invitation mail.
+pub fn event_participants_schema() -> Schema {
+    zod::array(event_participant_input_schema())
+        .max(200)
+        .optional()
+}
+
 static CLIENT_ENTITY_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9a-f]{32}$").unwrap_or_else(|error| panic!("client id pattern: {error}"))
 });
@@ -233,16 +250,13 @@ pub fn encrypted_ics_import_event_schema() -> Schema {
         ("allDay", zod::boolean()),
         ("timezone", timezone_schema()),
         ("recurrence", zod::string().optional()),
-        ("encryptedContent", zod::string().min(1)),
+        ("encryptedContent", event_content_schema().min(1)),
         ("blindIndexTokens", zod::array(zod::string()).optional()),
         (
             "encryptionKeyVersion",
             zod::number().int().min(1).max(zod::I32_MAX).optional(),
         ),
-        (
-            "participants",
-            zod::array(event_participant_input_schema()).optional(),
-        ),
+        ("participants", event_participants_schema()),
     ])
     .strict()
     .super_refine(|event, ctx| {

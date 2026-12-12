@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use axum::http::StatusCode;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
+    IntoActiveModel, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
@@ -78,7 +78,14 @@ pub async fn sync(
     body: ListItemSyncRequest,
 ) -> Result<ListItemList, AppError> {
     require_access(state, user).await?;
-    let member = share::membership(&state.db, &user.id).await?;
+    let transaction = state
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let member = share::membership(&transaction, &user.id).await?;
     let known: HashMap<String, String> = body
         .known
         .into_iter()
@@ -92,7 +99,7 @@ pub async fn sync(
         .order_by_asc(list_item::Column::CreatedAt)
         .order_by_asc(list_item::Column::Id)
         .into_tuple()
-        .all(&state.db)
+        .all(&transaction)
         .await?;
     let changed: Vec<&String> = versions
         .iter()
@@ -107,13 +114,14 @@ pub async fn sync(
             .filter(list_item::Column::Id.is_in(changed))
             .order_by_asc(list_item::Column::CreatedAt)
             .order_by_asc(list_item::Column::Id)
-            .all(&state.db)
+            .all(&transaction)
             .await?
     };
     let share = match &member {
-        Some(member) => Some(share::view(&state.db, member).await?),
+        Some(member) => Some(share::view(&transaction, member).await?),
         None => None,
     };
+    transaction.commit().await?;
     Ok(ListItemList {
         ids: versions.into_iter().map(|(id, _)| id.into()).collect(),
         items: items.into_iter().map(dto).collect(),
@@ -202,6 +210,12 @@ pub async fn update(
     require_access(state, user).await?;
     let transaction = state.db.begin().await?;
     let current = editable(&transaction, user, id).await?;
+    if instant::iso(current.updated_at).0 != request.expected_updated_at {
+        return Err(AppError::Conflict(
+            "This idea changed; reload and try again".into(),
+        ));
+    }
+    let expected = current.updated_at;
     // Sync compares versions by `updated_at`, so a second write in the same millisecond must still move it.
     let updated_at = instant::now().max(current.updated_at + time::Duration::milliseconds(1));
     let mut row = current.into_active_model();
@@ -211,7 +225,21 @@ pub async fn update(
     row.share_id = Set(share_id);
     row.encrypted_content = Set(request.encrypted_content);
     row.encryption_key_version = Set(request.encryption_key_version);
-    let item = row.update(&transaction).await?;
+    let result = list_item::Entity::update_many()
+        .set(row)
+        .filter(list_item::Column::Id.eq(id))
+        .filter(list_item::Column::UpdatedAt.eq(expected))
+        .exec(&transaction)
+        .await?;
+    if result.rows_affected != 1 {
+        return Err(AppError::Conflict(
+            "This idea changed; reload and try again".into(),
+        ));
+    }
+    let item = list_item::Entity::find_by_id(id.to_owned())
+        .one(&transaction)
+        .await?
+        .ok_or_else(not_found)?;
     transaction.commit().await?;
     Ok(dto(item))
 }

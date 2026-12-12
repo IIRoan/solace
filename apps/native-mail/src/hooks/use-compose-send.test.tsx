@@ -50,6 +50,7 @@ jest.mock("@workspace/native-core/hooks/use-recent-contacts", () => ({
   useRecentContacts: () => ({ recordUsage: jest.fn() }),
 }));
 jest.mock("../lib/mail/mail-api", () => ({}));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("../lib/mail/account-bootstrap", () => ({}));
 jest.mock("../lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));

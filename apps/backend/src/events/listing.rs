@@ -23,6 +23,29 @@ use crate::telemetry::redact_pii;
 /// The rule an empty recurrence gets when the title says it repeats on weekdays.
 const WEEKDAY_FALLBACK_RULE: &str = r#"{"frequency":"daily","interval":1,"byWeekDay":[1,2,3,4,5]}"#;
 
+/// The widest client range is native's five months of month pages; two years leaves room to spare.
+const MAX_RANGE_DAYS: i64 = 732;
+/// The JSON one range may send: busy calendars send a few MiB, while a daily 64 KiB event over a year would exceed it.
+const RESPONSE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+const OVER_BUDGET: &str = "Too many events in this date range. Request a shorter range.";
+
+/// Counts the JSON a response would carry and refuses it before it outgrows the budget.
+struct Budget(usize);
+
+impl Budget {
+    fn charge(&mut self, event: &Event, copies: usize) -> Result<(), AppError> {
+        if copies == 0 {
+            return Ok(());
+        }
+        let size = serde_json::to_vec(event).map_err(AppError::internal)?.len();
+        self.0 = size
+            .checked_mul(copies)
+            .and_then(|bytes| self.0.checked_sub(bytes))
+            .ok_or_else(|| AppError::validation(OVER_BUDGET))?;
+        Ok(())
+    }
+}
+
 /// `shouldHideDeclinedInvitationEvent`: invitations the caller declined as an attendee stay out of lists.
 pub fn declined_by(user_id: &str, participants: &[EventParticipant]) -> bool {
     participants
@@ -60,6 +83,11 @@ pub async fn list(
     if range_start >= range_end {
         return Err(AppError::validation("End date must be after start date"));
     }
+    if range_end - range_start > time::Duration::days(MAX_RANGE_DAYS) {
+        return Err(AppError::validation(format!(
+            "Date range must not exceed {MAX_RANGE_DAYS} days"
+        )));
+    }
     let db = &state.db;
     let (regular, recurring, modified, categories, calendars) = tokio::try_join!(
         queries::regular_in_range(db, &user.id, range_start, range_end),
@@ -71,15 +99,26 @@ pub async fn list(
     let all: Vec<&calendar_event::Model> =
         regular.iter().chain(&recurring).chain(&modified).collect();
     let relations = Relations::load(db, &all, true).await?;
+    let mut budget = Budget(RESPONSE_BUDGET_BYTES);
     let mut events: Vec<(time::PrimitiveDateTime, Event)> = Vec::new();
     for model in &regular {
-        events.push((model.start, view::with_participants(model, &relations)?));
+        let event = view::with_participants(model, &relations)?;
+        budget.charge(&event, 1)?;
+        events.push((model.start, event));
     }
     for series in &recurring {
-        events.extend(expand(series, &relations, range_start, range_end)?);
+        events.extend(expand(
+            series,
+            &relations,
+            range_start,
+            range_end,
+            &mut budget,
+        )?);
     }
     for model in &modified {
-        events.push((model.start, view::with_participants(model, &relations)?));
+        let event = view::with_participants(model, &relations)?;
+        budget.charge(&event, 1)?;
+        events.push((model.start, event));
     }
     events.retain(|(_, event)| {
         !event
@@ -109,6 +148,7 @@ fn expand(
     relations: &Relations,
     range_start: time::PrimitiveDateTime,
     range_end: time::PrimitiveDateTime,
+    budget: &mut Budget,
 ) -> Result<Vec<(time::PrimitiveDateTime, Event)>, AppError> {
     let mut base = view::with_participants(series, relations)?;
     base.recurrence_exceptions = Some(exceptions_of(relations, &series.id));
@@ -152,6 +192,7 @@ fn expand(
         Err(error) => {
             tracing::error!(event_id = %series.id, error = %redact_pii(&error.to_string()), "Error generating instances for a recurring event");
             let in_range = series.start >= range_start && series.start <= range_end;
+            budget.charge(&base, usize::from(in_range))?;
             return Ok(if in_range {
                 vec![original(&base)]
             } else {
@@ -159,6 +200,8 @@ fn expand(
             });
         }
     };
+    // Every instance is a copy of the series, so the whole expansion is paid for before any is cloned.
+    budget.charge(&base, instances.len())?;
     let mut rows = Vec::new();
     for instance in instances {
         if instance.is_original {

@@ -9,8 +9,8 @@ use solace_api_types::auth::{
 use solace_api_tests::client::ResponseResult;
 
 use crate::helpers::{
-    Mode, TestApp, TestUser, auth_error, count, expect_unauthorized, hex, ok, set_cookies_named,
-    signed_cookie_token,
+    Mode, TestApp, TestUser, auth_error, auth_key, count, expect_unauthorized, hex, ok,
+    set_cookies_named, signed_cookie_token, wrong_key,
 };
 
 const INVITE_REQUIRED: &str =
@@ -69,7 +69,7 @@ async fn sign_up_creates_the_user_credential_session_and_accepts_the_invite() {
     let response = ok(agent
         .post(
             "/api/auth/sign-up/email",
-            json!({"email": email, "password": "solace-test-password", "name": "New Person"}),
+            json!({"email": email, "password": auth_key("solace-test-password", &email), "name": "New Person"}),
         )
         .await
         .expect_status(200));
@@ -115,9 +115,7 @@ async fn sign_up_creates_the_user_credential_session_and_accepts_the_invite() {
     .fetch_one(&app.db)
     .await
     .expect("credential account");
-    let stored = password
-        .strip_prefix("ak1:")
-        .expect("an auth-key hash, even for a raw password");
+    let stored = password.strip_prefix("ak1:").expect("an auth-key hash");
     let (salt, key) = stored.split_once(':').expect("hexSalt:hexKey");
     assert_eq!((salt.len(), key.len()), (32, 128));
     assert!(stored.chars().all(|c| c == ':' || c.is_ascii_hexdigit()));
@@ -154,20 +152,6 @@ async fn sign_up_validates_its_body() {
         .await
         .expect_status(200));
 
-    let short = ok(agent
-        .post(
-            "/api/auth/sign-up/email",
-            json!({"email": email, "password": "short", "name": "P"}),
-        )
-        .await);
-    auth_error(&short, 400, "PASSWORD_TOO_SHORT", "Password too short");
-    let long = ok(agent
-        .post(
-            "/api/auth/sign-up/email",
-            json!({"email": email, "password": "x".repeat(129), "name": "P"}),
-        )
-        .await);
-    auth_error(&long, 400, "PASSWORD_TOO_LONG", "Password too long");
     let no_name = ok(agent
         .post(
             "/api/auth/sign-up/email",
@@ -194,7 +178,7 @@ async fn sign_up_validates_its_body() {
     ok(agent
         .post(
             "/api/auth/sign-up/email",
-            json!({"email": email, "password": "solace-test-password", "name": "P", "extra": 1}),
+            json!({"email": email, "password": auth_key("solace-test-password", &email), "name": "P", "extra": 1}),
         )
         .await
         .expect_status(200));
@@ -232,20 +216,6 @@ async fn sign_in_with_the_password() {
 }
 
 #[tokio::test]
-async fn sign_in_counts_password_length_in_utf16_units() {
-    let app = TestApp::spawn().await;
-    let user = app.user().await;
-    let mut agent = app.anonymous();
-    let emoji = ok(agent
-        .post(
-            "/api/auth/sign-in/email",
-            json!({"email": user.email, "password": "💚".repeat(65)}),
-        )
-        .await);
-    auth_error(&emoji, 400, "PASSWORD_TOO_LONG", "Password too long");
-}
-
-#[tokio::test]
 async fn sign_in_failures_do_not_reveal_which_part_was_wrong() {
     let app = TestApp::spawn().await;
     let user = app.user().await;
@@ -253,7 +223,7 @@ async fn sign_in_failures_do_not_reveal_which_part_was_wrong() {
     let wrong = ok(agent
         .post(
             "/api/auth/sign-in/email",
-            json!({"email": user.email, "password": "solace-test-wrong"}),
+            json!({"email": user.email, "password": wrong_key()}),
         )
         .await);
     auth_error(
@@ -265,7 +235,7 @@ async fn sign_in_failures_do_not_reveal_which_part_was_wrong() {
     let unknown = ok(agent
         .post(
             "/api/auth/sign-in/email",
-            json!({"email": format!("nobody{}@{}", hex(4), app.env.mail_domain), "password": "solace-test-wrong"}),
+            json!({"email": format!("nobody{}@{}", hex(4), app.env.mail_domain), "password": wrong_key()}),
         )
         .await);
     auth_error(

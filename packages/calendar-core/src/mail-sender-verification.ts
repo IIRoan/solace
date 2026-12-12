@@ -3,7 +3,6 @@ import {
   getEmailDomain,
   normalizeEmailAddress,
   parseRecipientString,
-  resolveEncryptionInternalDomain,
 } from "./mail-addresses";
 
 export function resolveMailSenderKeySource(input: {
@@ -23,8 +22,9 @@ export function resolveMailSenderKeySource(input: {
   ) {
     return "self";
   }
-  const domain = resolveEncryptionInternalDomain(input.internalDomain);
-  return domain && getEmailDomain(email) === domain ? "directory" : "none";
+  return input.internalDomain && getEmailDomain(email) === input.internalDomain
+    ? "directory"
+    : "none";
 }
 
 export function collectOwnMailAddresses(

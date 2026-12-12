@@ -98,55 +98,190 @@ function partsToTimestamp(parts: DateParts, milliseconds: number): number {
   );
 }
 
-function addUtcDays(date: Date, days: number): Date {
-  const result = new Date(date);
-  result.setUTCDate(result.getUTCDate() + days);
-  return result;
-}
+const DAY_MS = 86_400_000;
+/** Occurrences one call walks, from the first period that can reach the range. */
+const MAX_ITERATIONS = 1000;
+/** Periods one call scans: a daily rule with weekdays can miss six periods in a row. */
+const MAX_PERIODS = 7 * (MAX_ITERATIONS + 1);
+/** The last wall-clock time a `Date` can still convert, with a day to spare for any zone offset. */
+const LAST_CONTEXT_MS = 8.64e15 - 2 * DAY_MS;
+const PERIOD_CYCLES: Record<RecurrenceFrequency, number> = {
+  daily: 7,
+  weekly: 1,
+  monthly: 4800,
+  yearly: 400,
+};
 
-function getUtcDaysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-}
-
-function addUtcMonths(date: Date, months: number): Date {
-  const targetMonth = new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1),
-  );
-  const day = Math.min(
-    date.getUTCDate(),
-    getUtcDaysInMonth(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth()),
-  );
-  return new Date(
-    Date.UTC(
-      targetMonth.getUTCFullYear(),
-      targetMonth.getUTCMonth(),
-      day,
-      date.getUTCHours(),
-      date.getUTCMinutes(),
-      date.getUTCSeconds(),
-      date.getUTCMilliseconds(),
-    ),
+function isWholeWithin(value: unknown, low: number, high: number): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= low &&
+    value <= high
   );
 }
 
-function addUtcYears(date: Date, years: number): Date {
-  return addUtcMonths(date, years * 12);
+/** A list field is absent when falsy, else every member is a whole number inside the bounds. */
+function isListWithin(value: unknown, low: number, high: number): boolean {
+  return (
+    !value ||
+    (Array.isArray(value) &&
+      value.every((item) => isWholeWithin(item, low, high)))
+  );
+}
+
+/** Sunday is 0, as `getUTCDay()` counts. */
+function weekday(day: number): number {
+  return (((day + 4) % 7) + 7) % 7;
+}
+
+function monthLength(year: number, month: number): number {
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  if (month === 2) return leap ? 29 : 28;
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/** `setUTCFullYear` because `Date.UTC` reads the years 0 to 99 as 1900 to 1999. */
+function dayNumber(year: number, month: number, date: number): number {
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, date);
+  return Math.floor(at.getTime() / DAY_MS);
+}
+
+function civilDate(day: number): { year: number; month: number; date: number } {
+  const at = new Date(day * DAY_MS);
+  return {
+    year: at.getUTCFullYear(),
+    month: at.getUTCMonth() + 1,
+    date: at.getUTCDate(),
+  };
+}
+
+/** The values in order, each once, or `fallback` when there are none. */
+function sortedOr(values: readonly number[], fallback: number): number[] {
+  return [...new Set(values.length > 0 ? values : [fallback])].sort(
+    (left, right) => left - right,
+  );
+}
+
+/** A rule's days one period (its interval of days, weeks, months or years) at a time, counted from the first occurrence. */
+class RulePeriods {
+  /** The first occurrence's day and time of day in the rule's wall clock. */
+  readonly firstDay: number;
+  readonly time: number;
+  private readonly rule: RecurrenceRule;
+  private readonly firstMonday: number;
+  /** Months since year 0, its January counted 0. */
+  private readonly firstMonth: number;
+  private readonly firstYear: number;
+  private readonly weekDays: readonly number[];
+  /** Weekdays counted from Monday, the week start (`WKST=MO`). */
+  private readonly weekOffsets: number[];
+  private readonly monthDays: number[];
+  private readonly months: number[];
+
+  constructor(rule: RecurrenceRule, context: number) {
+    this.rule = rule;
+    this.firstDay = Math.floor(context / DAY_MS);
+    this.time = context - this.firstDay * DAY_MS;
+    const { year, month, date } = civilDate(this.firstDay);
+    this.firstMonday = this.firstDay - ((weekday(this.firstDay) + 6) % 7);
+    this.firstMonth = year * 12 + month - 1;
+    this.firstYear = year;
+    this.weekDays = rule.byWeekDay || [];
+    this.weekOffsets = sortedOr(
+      this.weekDays.map((day) => (day + 6) % 7),
+      this.firstDay - this.firstMonday,
+    );
+    this.monthDays = sortedOr(rule.byMonthDay || [], date);
+    this.months = sortedOr(rule.byMonth || [], month);
+  }
+
+  /** The days of a period, in order and each once. */
+  days(period: number): number[] {
+    const step = period * this.rule.interval;
+    switch (this.rule.frequency) {
+      case "daily": {
+        const day = this.firstDay + step;
+        const listed =
+          this.weekDays.length === 0 || this.weekDays.includes(weekday(day));
+        return listed ? [day] : [];
+      }
+      case "weekly":
+        return this.weekOffsets.map(
+          (offset) => this.firstMonday + 7 * step + offset,
+        );
+      case "monthly":
+        return this.daysOfMonth(this.firstMonth + step);
+      case "yearly":
+        return this.months.flatMap((month) =>
+          this.daysOfMonth((this.firstYear + step) * 12 + month - 1),
+        );
+    }
+  }
+
+  /** The listed days of a month counted from year 0; days past its end fall on its last day. */
+  private daysOfMonth(month: number): number[] {
+    const year = Math.floor(month / 12);
+    const number = month - year * 12 + 1;
+    const before = dayNumber(year, number, 1) - 1;
+    const length = monthLength(year, number);
+    const days: number[] = [];
+    for (const day of this.monthDays) {
+      const at = before + Math.min(day, length);
+      if (days[days.length - 1] !== at) days.push(at);
+    }
+    return days;
+  }
+
+  /** The first period that can hold a day: every day of an earlier one comes before it. */
+  reaching(day: number): number {
+    const { frequency, interval } = this.rule;
+    if (frequency === "daily") {
+      return Math.max(0, Math.floor((day - this.firstDay) / interval));
+    }
+    if (frequency === "weekly") {
+      return Math.max(0, Math.floor((day - this.firstMonday) / (7 * interval)));
+    }
+    const { year, month } = civilDate(day);
+    const elapsed =
+      frequency === "monthly"
+        ? year * 12 + month - 1 - this.firstMonth
+        : year - this.firstYear;
+    return Math.max(0, Math.floor(elapsed / interval));
+  }
+
+  /** The occurrences before a period (at least 1), the first included; period sizes repeat every week of days or 400 years. */
+  countBefore(period: number): number {
+    const cycle = PERIOD_CYCLES[this.rule.frequency];
+    const sizes = (periods: number) => {
+      let total = 0;
+      for (let next = 1; next <= periods; next++) total += this.days(next).length;
+      return total;
+    };
+    const restOfFirst = this.days(0).filter((day) => day > this.firstDay).length;
+    const whole = Math.floor((period - 1) / cycle);
+    const full = whole > 0 ? whole * sizes(cycle) : 0;
+    return 1 + restOfFirst + full + sizes((period - 1) % cycle);
+  }
 }
 
 export class RecurrenceEngine {
+  /** The stored rule, or null when it is not usable: an interval outside 1 to 999 or a list member out of range included. */
   static parseRecurrenceRule(recurrenceJson: string): RecurrenceRule | null {
     try {
       const rule = JSON.parse(recurrenceJson);
-
-      if (!rule.frequency || !rule.interval) {
-        return null;
-      }
 
       if (!["daily", "weekly", "monthly", "yearly"].includes(rule.frequency)) {
         return null;
       }
 
-      if (typeof rule.interval !== "number" || rule.interval < 1) {
+      if (
+        !isWholeWithin(rule.interval, 1, 999) ||
+        !isListWithin(rule.byWeekDay, 0, 6) ||
+        !isListWithin(rule.byMonthDay, 1, 31) ||
+        !isListWithin(rule.byMonth, 1, 12)
+      ) {
         return null;
       }
 
@@ -168,6 +303,7 @@ export class RecurrenceEngine {
     return JSON.stringify(rule);
   }
 
+  /** The occurrences inside the range minus excepted days, walking at most 1000 from the first period that can reach it. */
   static generateInstances(
     baseEvent: {
       id: string;
@@ -185,69 +321,61 @@ export class RecurrenceEngine {
     const rule = this.parseRecurrenceRule(baseEvent.recurrence);
     if (!rule) return [];
 
-    const instances: RecurrenceInstance[] = [];
     const timezone = rule.timezone;
-
-    let currentDate = this.toRuleContextDate(baseEvent.start, timezone);
-    let iterations = 0;
-    let occurrenceCount = 1;
-    const maxIterations = 1000;
-    let currentOccurrenceInstant = this.fromRuleContextDate(
-      currentDate,
-      timezone,
+    const excepted = new Set(
+      exceptions.map(({ exceptionDate }) =>
+        Math.floor(
+          this.toRuleContextDate(exceptionDate, timezone).getTime() / DAY_MS,
+        ),
+      ),
     );
-
-    if (
-      currentOccurrenceInstant >= rangeStart &&
-      currentOccurrenceInstant <= rangeEnd &&
-      (!rule.until || currentOccurrenceInstant <= rule.until)
-    ) {
-      const isException = exceptions.some(
-        (ex) =>
-          this.isSameRuleDay(ex.exceptionDate, currentOccurrenceInstant, timezone),
-      );
-      if (!isException) {
-        instances.push({
-          date: new Date(currentOccurrenceInstant),
-          isOriginal: true,
-          originalEventId: baseEvent.id,
-        });
-      }
-    }
-
-    while (iterations < maxIterations) {
-      if (rule.count && occurrenceCount >= rule.count) break;
-
-      currentDate = this.getNextOccurrence(currentDate, rule);
-      iterations++;
-      occurrenceCount++;
-
-      currentOccurrenceInstant = this.fromRuleContextDate(
-        currentDate,
+    const periods = new RulePeriods(
+      rule,
+      this.toRuleContextDate(baseEvent.start, timezone).getTime(),
+    );
+    const instantOf = (day: number) =>
+      this.fromRuleContextDate(
+        new Date(day * DAY_MS + periods.time),
         timezone,
       );
+    const instances: RecurrenceInstance[] = [];
+    const first = instantOf(periods.firstDay);
+    if (
+      first >= rangeStart &&
+      first <= rangeEnd &&
+      (!rule.until || first <= rule.until) &&
+      !excepted.has(periods.firstDay)
+    ) {
+      instances.push({ date: first, isOriginal: true, originalEventId: baseEvent.id });
+    }
 
-      if (rule.until && currentOccurrenceInstant > rule.until) break;
-      if (currentOccurrenceInstant > rangeEnd) break;
-
-      if (
-        currentOccurrenceInstant >= rangeStart &&
-        currentOccurrenceInstant <= rangeEnd
-      ) {
-        const isException = exceptions.some(
-          (ex) =>
-            this.isSameRuleDay(ex.exceptionDate, currentOccurrenceInstant, timezone),
-        );
-        if (!isException) {
-          instances.push({
-            date: new Date(currentOccurrenceInstant),
-            isOriginal: false,
-            originalEventId: baseEvent.id,
-          });
+    const start = periods.reaching(
+      Math.floor(rangeStart.getTime() / DAY_MS) - 2,
+    );
+    let generated = start > 0 && rule.count ? periods.countBefore(start) : 1;
+    let iterations = 0;
+    const lastContext = Math.min(rangeEnd.getTime() + DAY_MS, LAST_CONTEXT_MS);
+    for (let period = start; period < start + MAX_PERIODS; period++) {
+      for (const day of periods.days(period)) {
+        if (day <= periods.firstDay) continue;
+        if (
+          iterations === MAX_ITERATIONS ||
+          (rule.count && generated >= rule.count)
+        ) {
+          return instances;
+        }
+        iterations++;
+        generated++;
+        if (!(day * DAY_MS + periods.time <= lastContext)) return instances;
+        const instant = instantOf(day);
+        if ((rule.until && instant > rule.until) || instant > rangeEnd) {
+          return instances;
+        }
+        if (instant >= rangeStart && !excepted.has(day)) {
+          instances.push({ date: instant, isOriginal: false, originalEventId: baseEvent.id });
         }
       }
     }
-
     return instances;
   }
 
@@ -283,103 +411,6 @@ export class RecurrenceEngine {
     }
 
     return guess;
-  }
-
-  private static isSameRuleDay(
-    left: Date,
-    right: Date,
-    timezone?: string,
-  ): boolean {
-    const leftDate = this.toRuleContextDate(left, timezone);
-    const rightDate = this.toRuleContextDate(right, timezone);
-    return (
-      leftDate.getUTCFullYear() === rightDate.getUTCFullYear() &&
-      leftDate.getUTCMonth() === rightDate.getUTCMonth() &&
-      leftDate.getUTCDate() === rightDate.getUTCDate()
-    );
-  }
-
-  private static getNextOccurrence(
-    currentDate: Date,
-    rule: RecurrenceRule,
-  ): Date {
-    switch (rule.frequency) {
-      case "daily":
-        if (rule.byWeekDay && rule.byWeekDay.length > 0) {
-          let nextDate = addUtcDays(currentDate, 1);
-          const maxDays = 14;
-          let daysChecked = 0;
-
-          while (daysChecked < maxDays) {
-            if (rule.byWeekDay.includes(nextDate.getUTCDay())) {
-              return nextDate;
-            }
-            nextDate = addUtcDays(nextDate, 1);
-            daysChecked++;
-          }
-
-          return addUtcDays(currentDate, rule.interval);
-        } else {
-          return addUtcDays(currentDate, rule.interval);
-        }
-
-      case "weekly":
-        if (rule.byWeekDay && rule.byWeekDay.length > 0) {
-          let nextDate = addUtcDays(currentDate, 1);
-          const maxDays = rule.interval * 7;
-          let daysChecked = 0;
-
-          while (daysChecked < maxDays) {
-            if (rule.byWeekDay.includes(nextDate.getUTCDay())) {
-              return nextDate;
-            }
-            nextDate = addUtcDays(nextDate, 1);
-            daysChecked++;
-          }
-
-          return addUtcDays(currentDate, rule.interval * 7);
-        } else {
-          return addUtcDays(currentDate, rule.interval * 7);
-        }
-
-      case "monthly":
-        if (rule.byMonthDay && rule.byMonthDay.length > 0) {
-          const nextDate = addUtcMonths(currentDate, rule.interval);
-          const targetDay = rule.byMonthDay[0] ?? 1;
-          nextDate.setUTCDate(
-            Math.min(
-              targetDay,
-              getUtcDaysInMonth(nextDate.getUTCFullYear(), nextDate.getUTCMonth()),
-            ),
-          );
-          return nextDate;
-        } else {
-          return addUtcMonths(currentDate, rule.interval);
-        }
-
-      case "yearly":
-        if (rule.byMonth && rule.byMonth.length > 0) {
-          const nextDate = addUtcYears(currentDate, rule.interval);
-          nextDate.setUTCMonth((rule.byMonth?.[0] ?? 1) - 1);
-          if (rule.byMonthDay && rule.byMonthDay.length > 0) {
-            nextDate.setUTCDate(
-              Math.min(
-                rule.byMonthDay[0] ?? 1,
-                getUtcDaysInMonth(
-                  nextDate.getUTCFullYear(),
-                  nextDate.getUTCMonth(),
-                ),
-              ),
-            );
-          }
-          return nextDate;
-        } else {
-          return addUtcYears(currentDate, rule.interval);
-        }
-
-      default:
-        return currentDate;
-    }
   }
 
   static validateRecurrenceRule(rule: RecurrenceRule): string[] {

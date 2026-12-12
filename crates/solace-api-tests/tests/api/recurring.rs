@@ -1,12 +1,13 @@
-//! `/api/recurring`: rule validation and preview, common patterns, and scoped series edits and deletes.
+//! `/api/recurring`: rule validation, common patterns, and scoped series edits and deletes.
+
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::events::{Event, InvitationContent, ParticipantInput};
 use solace_api_types::recurring::{
-    EditRecurringRequest, PreviewRecurrenceRequest, RecurrencePatterns, RecurrencePreview,
-    RecurrenceRule, RecurrenceRuleInput, RecurrenceValidation, RecurringDeleted, RecurringUpdates,
-    ValidateRecurrenceRequest,
+    EditRecurringRequest, RecurrencePatterns, RecurrenceRule, RecurrenceRuleInput,
+    RecurrenceValidation, RecurringDeleted, RecurringUpdates, ValidateRecurrenceRequest,
 };
 
 use crate::event_fixtures::{
@@ -36,15 +37,6 @@ fn rule(frequency: &str, interval: i32) -> RecurrenceRule {
     }
 }
 
-fn preview_request(rule: RecurrenceRuleInput, days: Option<i32>) -> Value {
-    to_json(&PreviewRecurrenceRequest {
-        event_start: SERIES_START.into(),
-        event_end: SERIES_END.into(),
-        recurrence_rule: rule,
-        preview_days: days,
-    })
-}
-
 async fn validate(user: &mut TestUser, rule: RecurrenceRuleInput) -> RecurrenceValidation {
     ok(user
         .post(
@@ -54,22 +46,6 @@ async fn validate(user: &mut TestUser, rule: RecurrenceRuleInput) -> RecurrenceV
         .await
         .expect_status(200)
         .and_then(|r| r.dto()))
-}
-
-async fn preview(user: &mut TestUser, body: Value) -> RecurrencePreview {
-    ok(user
-        .post("/api/recurring/preview", body)
-        .await
-        .expect_status(200)
-        .and_then(|r| r.dto()))
-}
-
-fn dates(preview: &RecurrencePreview) -> Vec<&str> {
-    preview
-        .instances
-        .iter()
-        .map(|i| i.date.0.as_str())
-        .collect()
 }
 
 async fn weekly_series(user: &mut TestUser, calendar: &str) -> Event {
@@ -134,8 +110,6 @@ async fn anonymous_callers_are_refused() {
         rule: RecurrenceRuleInput::Rule(rule("daily", 1)),
     });
     expect_unauthorized(&ok(anon.post("/api/recurring/validate", validate).await));
-    let preview = preview_request(RecurrenceRuleInput::Rule(rule("daily", 1)), None);
-    expect_unauthorized(&ok(anon.post("/api/recurring/preview", preview).await));
     expect_unauthorized(&ok(anon.get("/api/recurring/patterns").await));
     expect_unauthorized(&ok(anon
         .put(
@@ -265,6 +239,8 @@ async fn rule_strings_are_parsed_leniently() {
         r#"{"frequency":"daily","interval":0}"#,
         r#"{"frequency":"daily"}"#,
         r#"{"frequency":"daily","interval":"1"}"#,
+        r#"{"frequency":"daily","interval":1000}"#,
+        r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#,
     ] {
         let result = validate(&mut user, RecurrenceRuleInput::Json(text.into())).await;
         assert_eq!(result.errors, ["Invalid recurrence rule format"], "{text}");
@@ -389,182 +365,6 @@ async fn rule_objects_are_strictly_validated() {
             .await,
         "userId",
     );
-}
-
-#[tokio::test]
-async fn previews_cover_ninety_days_by_default() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let daily = preview(
-        &mut user,
-        preview_request(RecurrenceRuleInput::Rule(rule("daily", 1)), None),
-    )
-    .await;
-    assert_eq!(daily.total_instances, 91, "start through start + 90 days");
-    assert_eq!(daily.instances.len(), 91);
-    assert_eq!(daily.description, "Daily");
-    assert!(daily.instances[0].is_original);
-    assert!(daily.instances[1..].iter().all(|i| !i.is_original));
-    assert_eq!(
-        (dates(&daily)[0], dates(&daily)[90]),
-        ("2099-03-02T09:00:00.000Z", "2099-05-31T09:00:00.000Z")
-    );
-    let week = preview(
-        &mut user,
-        preview_request(RecurrenceRuleInput::Rule(rule("daily", 1)), Some(7)),
-    )
-    .await;
-    assert_eq!(week.total_instances, 8);
-    let year = preview(
-        &mut user,
-        preview_request(RecurrenceRuleInput::Rule(rule("daily", 1)), Some(365)),
-    )
-    .await;
-    assert_eq!(year.total_instances, 366);
-
-    for (days, message) in [
-        (json!(6), "Number must be greater than or equal to 7"),
-        (json!(366), "Number must be less than or equal to 365"),
-        (json!(7.5), "Expected integer, received float"),
-    ] {
-        let mut body = preview_request(RecurrenceRuleInput::Rule(rule("daily", 1)), None);
-        body["previewDays"] = days;
-        let error = ok(user
-            .post("/api/recurring/preview", body)
-            .await
-            .expect_error(400, "Validation Error", message));
-        assert_eq!(error["details"]["issues"][0]["path"], json!("previewDays"));
-    }
-}
-
-#[tokio::test]
-async fn previews_expand_like_the_hand_written_engine() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let mut biweekly = rule("weekly", 2);
-    biweekly.by_week_day = Some(vec![1, 3]);
-    let result = preview(
-        &mut user,
-        preview_request(RecurrenceRuleInput::Rule(biweekly), Some(30)),
-    )
-    .await;
-    assert_eq!(result.description, "Every 2 weeks on Mon, Wed");
-    assert_eq!(
-        dates(&result),
-        [
-            "2099-03-02T09:00:00.000Z",
-            "2099-03-04T09:00:00.000Z",
-            "2099-03-09T09:00:00.000Z",
-            "2099-03-11T09:00:00.000Z",
-            "2099-03-16T09:00:00.000Z",
-            "2099-03-18T09:00:00.000Z",
-            "2099-03-23T09:00:00.000Z",
-            "2099-03-25T09:00:00.000Z",
-            "2099-03-30T09:00:00.000Z",
-            "2099-04-01T09:00:00.000Z",
-        ],
-        "with weekdays the interval is ignored"
-    );
-
-    let zoned = preview(
-        &mut user,
-        json!({
-            "eventStart": "2099-03-23T09:00:00.000Z",
-            "eventEnd": "2099-03-23T10:00:00.000Z",
-            "recurrenceRule": {"frequency": "weekly", "interval": 1, "count": 3, "timezone": "Europe/Amsterdam"},
-            "previewDays": 30,
-        }),
-    )
-    .await;
-    assert_eq!(
-        dates(&zoned),
-        [
-            "2099-03-23T09:00:00.000Z",
-            "2099-03-30T08:00:00.000Z",
-            "2099-04-06T08:00:00.000Z"
-        ],
-        "10:00 Amsterdam time across the spring change"
-    );
-    assert_eq!(zoned.description, "Weekly, 3 times");
-
-    let until = preview(
-        &mut user,
-        preview_request(
-            RecurrenceRuleInput::Json(
-                r#"{"frequency":"daily","interval":1,"until":"2099-03-04T09:00:00.000Z"}"#.into(),
-            ),
-            None,
-        ),
-    )
-    .await;
-    assert_eq!(
-        dates(&until),
-        [
-            "2099-03-02T09:00:00.000Z",
-            "2099-03-03T09:00:00.000Z",
-            "2099-03-04T09:00:00.000Z"
-        ]
-    );
-    assert_eq!(until.description, "Daily, until 3/4/2099");
-
-    let mut unchecked = rule("daily", 1);
-    unchecked.count = Some(3);
-    unchecked.by_month = Some(vec![1]);
-    let result = preview(
-        &mut user,
-        preview_request(RecurrenceRuleInput::Rule(unchecked), None),
-    )
-    .await;
-    assert_eq!(
-        (result.total_instances, result.description.as_str()),
-        (3, "Daily, 3 times"),
-        "previews skip the semantic checks"
-    );
-
-    let nowhere = preview(
-        &mut user,
-        json!({"eventStart": "nope", "eventEnd": "nope", "recurrenceRule": {"frequency": "daily", "interval": 1}}),
-    )
-    .await;
-    assert_eq!(
-        (nowhere.total_instances, nowhere.description.as_str()),
-        (0, "Daily"),
-        "an unreadable start previews nothing"
-    );
-}
-
-#[tokio::test]
-async fn unreadable_preview_rules_fail_with_one_message() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let mut until = rule("daily", 1);
-    until.until = Some("2099-03-04T09:00:00.000Z".into());
-    for input in [
-        RecurrenceRuleInput::Json("not-json".into()),
-        RecurrenceRuleInput::Json("{}".into()),
-        RecurrenceRuleInput::Rule(until),
-    ] {
-        let error = ok(user
-            .post(
-                "/api/recurring/preview",
-                preview_request(input.clone(), None),
-            )
-            .await
-            .expect_error(400, "Validation Error", "Failed to generate preview"));
-        assert_eq!(
-            error["details"],
-            json!({"field": "recurrenceRule"}),
-            "{input:?}"
-        );
-    }
-    let error = ok(user
-        .post(
-            "/api/recurring/preview",
-            json!({"eventStart": SERIES_START, "recurrenceRule": "{}"}),
-        )
-        .await
-        .expect_error(400, "Validation Error", "Required"));
-    assert_eq!(error["details"]["issues"][0]["path"], json!("eventEnd"));
 }
 
 #[tokio::test]
@@ -868,7 +668,7 @@ async fn this_and_future_splits_the_series() {
     .await;
     assert_eq!(
         stored_rule(&app, &series.id.0).await.as_deref(),
-        Some(r#"{"frequency":"weekly","interval":1,"count":5,"until":"2099-03-15T09:00:00.000Z"}"#),
+        Some(r#"{"frequency":"weekly","interval":1,"until":"2099-03-15T09:00:00.000Z"}"#),
         "the old half ends a day before the split"
     );
     assert_eq!(future.parent_event_id.as_ref(), Some(&series.id));
@@ -1452,6 +1252,124 @@ async fn edit_requests_are_validated() {
 }
 
 #[tokio::test]
+async fn edits_refuse_rules_that_event_saves_refuse() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let path = format!("/api/recurring/event/{}", series.id);
+    let before = row_snapshot(&app.db, "calendar_event", &series.id.0).await;
+    for rule in [
+        r#"{"frequency":"weekly","interval":1e300,"byWeekDay":[9]}"#,
+        r#"{"frequency":"weekly","interval":1e300}"#,
+        r#"{"frequency":"weekly","interval":1,"byWeekDay":[9]}"#,
+        r#"{"frequency":"monthly","interval":1,"byWeekDay":[1]}"#,
+        r#"{"frequency":"daily","interval":1,"count":2,"until":"2099-04-01"}"#,
+    ] {
+        for scope in ["all", "this_only", "this_and_future"] {
+            let request = edit_request(
+                scope,
+                Some("2099-03-16T09:00:00.000Z"),
+                RecurringUpdates {
+                    recurrence: Some(rule.into()),
+                    ..RecurringUpdates::default()
+                },
+            );
+            let started = Instant::now();
+            let response = owner.put(&path, to_json(&request)).await;
+            assert!(started.elapsed() < Duration::from_secs(5), "{scope} {rule}");
+            let error = ok(response.expect_error(
+                400,
+                "Validation Error",
+                "Invalid recurrence rule format",
+            ));
+            assert_eq!(
+                error["details"],
+                json!({"field": "recurrence"}),
+                "{scope} {rule}"
+            );
+        }
+    }
+    assert_eq!(
+        row_snapshot(&app.db, "calendar_event", &series.id.0).await,
+        before
+    );
+    assert!(exceptions(&app, &series.id.0).await.is_empty());
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE parent_event_id = $1",
+            &series.id.0
+        )
+        .await,
+        0,
+        "no scope writes a row"
+    );
+}
+
+#[tokio::test]
+async fn listing_stays_prompt_over_rules_written_straight_to_the_database() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    for (rule, starts) in [
+        (
+            r#"{"frequency":"weekly","interval":1e300,"byWeekDay":[9]}"#,
+            vec![],
+        ),
+        (
+            r#"{"frequency":"daily","interval":7,"byWeekDay":[2]}"#,
+            vec![SERIES_START],
+        ),
+    ] {
+        sqlx::query("UPDATE calendar_event SET recurrence = $2 WHERE id = $1")
+            .bind(&series.id.0)
+            .bind(rule)
+            .execute(&app.db)
+            .await
+            .expect("stored rule");
+        let started = Instant::now();
+        let list = list_events(
+            &mut owner,
+            "2099-01-01T00:00:00.000Z",
+            "2099-12-31T00:00:00.000Z",
+        )
+        .await;
+        assert!(started.elapsed() < Duration::from_secs(5), "{rule}");
+        let listed: Vec<&str> = list.events.iter().map(|e| e.start.0.as_str()).collect();
+        assert_eq!(listed, starts, "an unusable rule lists nothing: {rule}");
+    }
+}
+
+#[tokio::test]
+async fn biweekly_series_skip_their_off_weeks() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(&calendar, SERIES_START, SERIES_END);
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":2,"byWeekDay":[1,3]}"#.into());
+    create_event(&mut owner, &request).await;
+    let list = list_events(
+        &mut owner,
+        "2099-03-01T00:00:00.000Z",
+        "2099-04-01T00:00:00.000Z",
+    )
+    .await;
+    let starts: Vec<&str> = list.events.iter().map(|e| e.start.0.as_str()).collect();
+    assert_eq!(
+        starts,
+        [
+            "2099-03-02T09:00:00.000Z",
+            "2099-03-04T09:00:00.000Z",
+            "2099-03-16T09:00:00.000Z",
+            "2099-03-18T09:00:00.000Z",
+            "2099-03-30T09:00:00.000Z"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn scoped_edits_invite_new_attendees_with_transient_content() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
@@ -1705,7 +1623,7 @@ async fn deleting_this_and_future_ends_the_series() {
     );
     assert_eq!(
         stored_rule(&app, &series.id.0).await.as_deref(),
-        Some(r#"{"frequency":"weekly","interval":1,"count":5,"until":"2099-03-22T09:00:00.000Z"}"#)
+        Some(r#"{"frequency":"weekly","interval":1,"until":"2099-03-22T09:00:00.000Z"}"#)
     );
     let list = list_events(
         &mut owner,

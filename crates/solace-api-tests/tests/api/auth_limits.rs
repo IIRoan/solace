@@ -5,7 +5,7 @@ use serde_json::json;
 use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_types::auth::SessionWithUser;
 
-use crate::helpers::{Mode, TestApp, ok};
+use crate::helpers::{Mode, TestApp, ok, wrong_key};
 
 const TOO_MANY: &str = "Too many requests. Please try again later.";
 
@@ -39,7 +39,7 @@ async fn wrong_sign_in(agent: &mut Agent, email: &str) -> u16 {
     ok(agent
         .post(
             "/api/auth/sign-in/email",
-            json!({"email": email, "password": "solace-test-wrong"}),
+            json!({"email": email, "password": wrong_key()}),
         )
         .await)
     .status
