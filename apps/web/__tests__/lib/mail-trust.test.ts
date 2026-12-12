@@ -504,7 +504,7 @@ it("a cancelled replacement never reaches production web encryption or plaintext
   expect(encrypt).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
 });
-it("never sends a recipient whose key this device saved anything readable, even beside an outside address", async () => {
+it("never treats a recipient whose key this device saved as outside Solace", async () => {
   const own = mailbox();
   const pinned = fixtures.keyFor("sender").email;
   await resolveTrustedMailRecipient(pinned, context());
@@ -515,7 +515,7 @@ it("never sends a recipient whose key this device saved anything readable, even 
       activeMailbox: own,
       recipients: ["outside@example.test", pinned.toUpperCase()],
       plaintext: "SYNTHETIC",
-      internalDomain: "mime-probe-6e3bc9.solace.test",
+      internalDomain: "solace.test",
     }),
   ).rejects.toThrow("Someone on this message has a saved encryption key");
   expect(encrypt).not.toHaveBeenCalled();

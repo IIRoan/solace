@@ -284,10 +284,13 @@ export async function sealOutgoingMessageBody(input: {
   assertCurrent(isCurrent);
   const base = { contentFingerprint, isCurrent };
   if (!shouldEncryptOutgoingMail(recipients, internalDomain)) {
-    // A correspondent whose key this device saved never gets readable mail, whatever the server or the recipient list says.
-    if (await input.hasSavedRecipientKey(recipients))
+    const outside = recipients.filter(
+      (recipient) => getEmailDomain(normalizeEmailAddress(recipient)) !== internalDomain,
+    );
+    // A correspondent whose key this device saved is never treated as outside Solace, even on another domain.
+    if (await input.hasSavedRecipientKey(outside))
       throw new Error(
-        "Someone on this message has a saved encryption key, so it can't be sent unencrypted. Write to people outside Solace in a separate message.",
+        "Someone on this message has a saved encryption key, so it can't be sent unencrypted.",
       );
     assertCurrent(isCurrent);
     const signedMimeMessage = input.sign ? await signOutgoingMailContent(content, input.sealer) : null;

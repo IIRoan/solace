@@ -212,7 +212,7 @@ export class MailTrustClient {
     const pin = state.pins.find((candidate) => candidate.email === email);
     return pin ? { pin, key: await this.inspectSavedPin(pin) } : undefined;
   }
-  /** Whether this device saved a key for any of these addresses; such a correspondent never gets unencrypted mail. */
+  /** Whether this device saved a key for any of these addresses; such a correspondent is never treated as outside Solace. */
   async hasSavedKey(emails: readonly string[]): Promise<boolean> {
     const addresses = new Set(
       emails.map((email) =>

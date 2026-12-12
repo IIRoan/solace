@@ -201,6 +201,26 @@ describe("sealOutgoingMessageBody", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it("still sends mixed mail when only a Solace recipient has a saved key", async () => {
+    const { sealer } = createSealer();
+    const saved = jest.fn(async (recipients: string[]) =>
+      recipients.includes("bob@solace.onl"),
+    );
+
+    const body = await sealOutgoingMessageBody({
+      recipients: ["bob@solace.onl", "friend@example.com"],
+      senderEmail: "alice@solace.onl",
+      internalDomain: "solace.onl",
+      content: { text: "Hello" },
+      sealer,
+      getRecipientPublicKey,
+      hasSavedRecipientKey: saved,
+    });
+
+    expect(body).toMatchObject({ kind: "plaintext", encrypted: false });
+    expect(saved).toHaveBeenCalledWith(["friend@example.com"]);
+  });
+
   it("refuses to decide encryption without a mail domain", async () => {
     const { encrypt, sealer } = createSealer();
 

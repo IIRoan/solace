@@ -113,21 +113,34 @@ describe("resolveOutgoingMessageBody", () => {
     expect(getRecipientKey).not.toHaveBeenCalled();
   });
 
-  it("refuses unencrypted mail when a recipient's key is saved on this device", async () => {
+  it("refuses unencrypted mail when an outside recipient's key is saved on this device", async () => {
     jest.mocked(hasSavedMailKey).mockResolvedValue(true);
     await expect(
       resolveOutgoingMessageBody({
         runtime: createRuntime(),
-        recipients: ["bob@solace.onl", "friend@example.com"],
+        recipients: ["pinned@elsewhere.example", "friend@example.com"],
         plaintext: "Hello",
       }),
     ).rejects.toThrow("Someone on this message has a saved encryption key");
     expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), [
-      "bob@solace.onl",
+      "pinned@elsewhere.example",
       "friend@example.com",
     ]);
     expect(encryptForRecipients).not.toHaveBeenCalled();
     expect(uploadBlob).not.toHaveBeenCalled();
+  });
+
+  it("still sends mixed mail when only a Solace recipient's key is saved", async () => {
+    jest
+      .mocked(hasSavedMailKey)
+      .mockImplementation(async (_runtime, recipients) => recipients.includes("bob@solace.onl"));
+    const result = await resolveOutgoingMessageBody({
+      runtime: createRuntime(),
+      recipients: ["bob@solace.onl", "friend@example.com"],
+      plaintext: "Hello",
+    });
+    expect(result.kind).toBe("plaintext");
+    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), ["friend@example.com"]);
   });
 
   it("carries sealed internal attachment MIME through raw import", async () => {
