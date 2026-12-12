@@ -16,7 +16,7 @@ use crate::error::AppError;
 use crate::http::extract::{ValidJson, ValidQuery};
 use crate::http::schemas::{
     calendar_color_schema, client_entity_id_schema, event_content_encryption_fields,
-    event_invitation_content_schema, event_participant_input_schema, recurrence_rule_schema,
+    event_invitation_content_schema, event_participants_schema, recurrence_rule_schema,
     recurrence_scope_schema, refine_invitation_content_body, timezone_schema,
 };
 use crate::http::zod;
@@ -39,7 +39,7 @@ request_schema!(EditRecurringRequest => zod::object([
         ("calendarId", zod::string().optional()),
         ("categoryId", zod::string().optional()),
         ("timezone", timezone_schema().optional()),
-        ("participants", zod::array(event_participant_input_schema()).optional()),
+        ("participants", event_participants_schema()),
         ("invitationContent", event_invitation_content_schema().optional()),
     ])
     .extend(event_content_encryption_fields())

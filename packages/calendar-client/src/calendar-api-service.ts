@@ -18,6 +18,7 @@ import {
   type InvitationImportEncryptionPayload,
   encryptedIcsImportEventSchema,
   type EncryptedIcsImportEvent,
+  MAX_EVENT_CONTENT_LENGTH,
   USER_SETTINGS_PREFERENCES_AAD,
   pickUserSettingsPreferences,
   readUserSettingsPreferences,
@@ -500,7 +501,8 @@ export class CalendarApiService {
       eventId,
     );
 
-    if (!shadow.encryptedContent) {
+    // Content longer than the API takes is staged readable, as server-side ingestion stages it.
+    if (!shadow.encryptedContent || shadow.encryptedContent.length > MAX_EVENT_CONTENT_LENGTH) {
       return undefined;
     }
 
@@ -559,7 +561,7 @@ export class CalendarApiService {
       event.id,
     );
 
-    if (!shadow.encryptedContent) {
+    if (!shadow.encryptedContent || shadow.encryptedContent.length > MAX_EVENT_CONTENT_LENGTH) {
       return null;
     }
 
@@ -1768,11 +1770,16 @@ export class CalendarApiService {
       const parsed = parseIcsImport(request.icsContent, timezone);
       if (!parsed.events.length) throw new Error("No supported events found in calendar file");
       const encryptedEvents: EncryptedIcsImportEvent[] = [];
+      const errors = [...parsed.errors];
       for (const event of parsed.events) {
         checkCurrent();
         const { sourceUid, occurrenceDate, excludedDates, ...content } = event;
         const id = newClientEntityId();
         const payload = await this.e2ee.attachEventEncryptionShadow({ ...content, calendarId: request.calendarId }, id);
+        if ((payload.encryptedContent?.length ?? 0) > MAX_EVENT_CONTENT_LENGTH) {
+          errors.push("An event is too long to import and was skipped.");
+          continue;
+        }
         const externalId = await this.icsImportId(JSON.stringify([sourceUid, occurrenceDate ?? null]));
         // Zod checked it; apps/web's non-strict build infers its keys as optional.
         encryptedEvents.push(encryptedIcsImportEventSchema.parse({
@@ -1787,7 +1794,6 @@ export class CalendarApiService {
       }
       encryptedEvents.sort((left, right) => Number(Boolean(left.seriesExternalId)) - Number(Boolean(right.seriesExternalId)));
       let eventsCreated = 0;
-      const errors = [...parsed.errors];
       for (let offset = 0; offset < encryptedEvents.length; offset += 100) {
         checkCurrent();
         const result = await this.client.post<Schema<"ImportIcsResponse">>("/api/subscriptions/import-ics", {

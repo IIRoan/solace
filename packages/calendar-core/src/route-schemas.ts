@@ -90,6 +90,10 @@ export const eventParticipantInputSchema = z
 /** The contract half keeps required keys where apps/web's non-strict build would make every inferred key optional. */
 export type EventParticipantInput = z.infer<typeof eventParticipantInputSchema> & Schema<"ParticipantInput">;
 
+/** The API's caps on one event's sealed content and participants. */
+export const MAX_EVENT_CONTENT_LENGTH = 65_536;
+export const MAX_EVENT_PARTICIPANTS = 200;
+
 export const encryptedIcsImportEventSchema = z.object({
   id: z.string().regex(CLIENT_ENTITY_ID_PATTERN),
   externalId: z.string().min(1).max(128),
@@ -99,9 +103,9 @@ export const encryptedIcsImportEventSchema = z.object({
   start: z.iso.datetime(), end: z.iso.datetime(),
   allDay: z.boolean(), timezone: timezoneSchema,
   recurrence: z.string().optional(),
-  encryptedContent: z.string().min(1),
+  encryptedContent: z.string().min(1).max(MAX_EVENT_CONTENT_LENGTH),
   encryptionKeyVersion: z.number().int().min(1).optional(),
-  participants: z.array(eventParticipantInputSchema).optional(),
+  participants: z.array(eventParticipantInputSchema).max(MAX_EVENT_PARTICIPANTS).optional(),
 }).strict().superRefine((event, ctx) => {
   if (Boolean(event.seriesExternalId) !== Boolean(event.occurrenceDate)) ctx.addIssue({ code: "custom", message: "An override requires a series and occurrence date" });
   if (new Date(event.end) <= new Date(event.start)) ctx.addIssue({ code: "custom", message: "End must follow start" });

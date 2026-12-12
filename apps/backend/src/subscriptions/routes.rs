@@ -16,6 +16,7 @@ use crate::error::AppError;
 use crate::http::extract::{ValidJson, ValidQuery};
 use crate::http::schemas::{
     calendar_color_schema, client_entity_id_schema, encrypted_ics_import_body_schema,
+    entity_name_schema,
 };
 use crate::http::zod;
 use crate::request_schema;
@@ -23,8 +24,8 @@ use crate::state::AppState;
 
 request_schema!(CreateSubscriptionRequest => zod::object([
     ("id", client_entity_id_schema()),
-    ("name", zod::string().optional()),
-    ("encryptedName", zod::string().optional()),
+    ("name", entity_name_schema().optional()),
+    ("encryptedName", entity_name_schema().optional()),
     ("encryptionKeyVersion", key_version_schema()),
     ("url", zod::string().url()),
     ("encryptedUrl", sealed_url_schema()),
@@ -33,8 +34,8 @@ request_schema!(CreateSubscriptionRequest => zod::object([
 .strict());
 
 request_schema!(UpdateSubscriptionRequest => zod::object([
-    ("name", zod::string().optional()),
-    ("encryptedName", zod::string().optional()),
+    ("name", entity_name_schema().optional()),
+    ("encryptedName", entity_name_schema().optional()),
     ("encryptionKeyVersion", key_version_schema()),
     ("expectedNameRevision", zod::string().optional()),
     ("color", calendar_color_schema().optional()),

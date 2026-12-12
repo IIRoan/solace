@@ -14,7 +14,7 @@ use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::http::extract::{ValidJson, ValidQuery};
 use crate::http::schemas::{
-    calendar_color_schema, calendar_delete_action_schema, encrypted_name_fields,
+    calendar_color_schema, calendar_delete_action_schema, encrypted_name_fields, entity_name_schema,
 };
 use crate::http::zod;
 use crate::request_schema;
@@ -25,7 +25,7 @@ request_schema!(CreateCalendarRequest => zod::object([
     ("isDefault", zod::boolean().optional()),
 ])
 .extend(encrypted_name_fields())
-.extend([("encryptedName", zod::string())])
+.extend([("encryptedName", entity_name_schema())])
 .strict());
 
 request_schema!(SeedDefaultCalendarsRequest => zod::object([(

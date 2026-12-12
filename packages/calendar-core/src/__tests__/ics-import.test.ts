@@ -1,4 +1,5 @@
 import { parseIcsImport } from "../ics-import";
+import { MAX_EVENT_PARTICIPANTS } from "../route-schemas";
 
 const wrap = (event: string) =>
   `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Private\r\n${event}\r\nEND:VCALENDAR`;
@@ -233,6 +234,31 @@ END:VEVENT`),
     expect(JSON.parse(result.events[0]?.recurrence ?? "{}")).toMatchObject({
       timezone: "UTC",
     });
+  });
+
+  it("keeps the organizer and at most the participants the API takes", () => {
+    const attendees = Array.from(
+      { length: 250 },
+      (_, index) => `ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest-${index}@example.com`,
+    ).join("\r\n");
+    const result = parseIcsImport(
+      wrap(`BEGIN:VEVENT
+UID:all-hands
+DTSTART:20260601T090000Z
+DTEND:20260601T100000Z
+SUMMARY:All hands
+${attendees}
+ORGANIZER:mailto:host@example.com
+END:VEVENT`),
+      "UTC",
+    );
+    const participants = result.events[0]?.participants ?? [];
+    expect(participants).toHaveLength(MAX_EVENT_PARTICIPANTS);
+    expect(participants[0]).toMatchObject({
+      email: "host@example.com",
+      role: "organizer",
+    });
+    expect(participants[1]?.email).toBe("guest-0@example.com");
   });
 
   it("shows a single UTC event in the calendar's zone without moving its instant", () => {
