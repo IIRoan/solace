@@ -1,10 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const rustShared = new Set([
-  "crates/solace-api-tests/Cargo.toml", ".dockerignore", "Cargo.toml", "Cargo.lock", "xtask/Cargo.toml",
-  "packages/calendar-ics/src/windows-zones.json",
-]);
 export const stalwartFiles = new Set([
   ".dockerignore", "Dockerfile", "scripts/install-stalwart.sh", "scripts/healthcheck.sh",
 ]);
@@ -12,16 +8,7 @@ export const stalwartFiles = new Set([
 export function affected(paths: Iterable<string>) {
   const result = new Set<string>();
   for (const path of paths) {
-    if (rustShared.has(path) || path.startsWith("crates/solace-api-types/")) {
-      result.add("api").add("notifications");
-    } else if (path === "apps/backend/src/main.rs" || path === "apps/backend/Dockerfile") {
-      result.add("api");
-    } else if (path.startsWith("apps/backend/src/") || ["apps/backend/Cargo.toml", "apps/backend/build.rs"].includes(path)) {
-      result.add("api").add("notifications");
-    } else if (path.startsWith("apps/notifications/")) {
-      const relative = path.slice("apps/notifications/".length);
-      if (["Dockerfile", "Cargo.toml", "build.rs"].includes(relative) || relative.startsWith("src/")) result.add("notifications");
-    } else if (path.startsWith("apps/stalwart/")) {
+    if (path.startsWith("apps/stalwart/")) {
       if (stalwartFiles.has(path.slice("apps/stalwart/".length))) result.add("stalwart");
     }
   }
