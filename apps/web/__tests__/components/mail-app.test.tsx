@@ -240,7 +240,6 @@ jest.mock("../../lib/e2ee-password-cache", () => ({
 }));
 
 jest.mock("../../lib/mail/vault-secret", () => ({
-  VAULT_WRAP_ALGORITHM: "e2ee-account-key-v1",
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: async (secret: string) => `wrapped:${secret}`,
   unwrapVaultSecret: async (wrapped: string) =>

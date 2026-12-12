@@ -44,7 +44,7 @@ describe.each(mailVaultFixtures.fixtures)("committed $id vault", (fixture) => {
   it("unwraps the account secret, opens the vault and decrypts its signed message", async () => {
     const accountKey = await crypto.subtle.importKey("raw", new Uint8Array(Buffer.from(mailVaultFixtures.accountKeyB64, "base64")), "AES-GCM", false, ["decrypt"]);
     setActiveE2eeSession({ userId: fixture.expectedVault.userId, deviceId: "synthetic-device", accountKey, blindIndexKey: accountKey, activatedAt: new Date() });
-    const secret = await unwrapVaultSecret(fixture.wrappedSecret);
+    const secret = await unwrapVaultSecret(fixture.wrappedSecret, 1);
     if (!secret) throw new Error("Fixture account secret did not open");
     const vault = await unlockEncryptedMailVault(fixture.encryptedVaultB64, secret, fixture.kdfParams);
     const privateKey = await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: vault.encryptedPrivateKeyArmored }), passphrase: secret });

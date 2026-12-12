@@ -52,7 +52,7 @@ describe("mail vault secret", () => {
     expect(wrapped).toBeTruthy();
     expect(wrapped).not.toContain(secret);
 
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBe(secret);
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBe(secret);
   });
 
   it("cannot be unwrapped by a different account key", async () => {
@@ -62,7 +62,7 @@ describe("mail vault secret", () => {
     // A different signed-in account — i.e. anyone but the owner.
     await activateSession();
 
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBeNull();
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBeNull();
   });
 
   it("opens a version 2 vault secret only under the current version 2 account key", async () => {
@@ -83,7 +83,7 @@ describe("mail vault secret", () => {
     if (!retired || !current) throw new Error("No vault secret was sealed.");
     const relabeled = JSON.stringify({ ...JSON.parse(retired), version: 2 });
 
-    await expect(unwrapVaultSecret(retired)).resolves.toBe("retired-secret");
+    await expect(unwrapVaultSecret(retired, 1)).resolves.toBe("retired-secret");
     await expect(unwrapVaultSecret(retired, 2)).resolves.toBeNull();
     await expect(unwrapVaultSecret(relabeled, 2)).resolves.toBeNull();
     await expect(unwrapVaultSecret(current, 2)).resolves.toBe("current-secret");
@@ -99,6 +99,6 @@ describe("mail vault secret", () => {
     setActiveE2eeSession(null);
 
     await expect(wrapVaultSecret("secret")).resolves.toBeNull();
-    await expect(unwrapVaultSecret(wrapped!)).resolves.toBeNull();
+    await expect(unwrapVaultSecret(wrapped!, 1)).resolves.toBeNull();
   });
 });
