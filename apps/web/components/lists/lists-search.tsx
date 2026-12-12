@@ -301,56 +301,18 @@ function OwnIdeaBar({
   );
 }
 
-/** Lists' private add field, with an explicit catalog search and a bar that adds the text as an idea of the user's own. */
-export function ListsSearch({
-  lists,
-  kind,
-  sections,
-}: {
-  lists: ReturnType<typeof useListIdeas>;
-  kind: string | null;
-  sections: readonly ListSection[];
+function useSearchNavigation({ view, showing, picking, pick, addOwn, setOpen, setPicking }: {
+  view: SearchChoices;
+  showing: boolean;
+  picking: boolean;
+  pick: (index: number) => void;
+  addOwn: () => void;
+  setOpen: (open: boolean) => void;
+  setPicking: (picking: boolean) => void;
 }) {
-  const [text, setText] = useState("");
-  const [submitted, setSubmitted] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState({ key: "", index: 0 });
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const listboxId = useId();
-  const add = useAddListIdea(lists);
-  const view = useSearchChoices(text, kind, text === submitted);
   const { value, key, choices } = view;
   const active = highlight.key === key ? highlight.index : 0;
-  const showing = open && value.length > 0 && lists.enabled;
-  const optionId = (index: number) => `${listboxId}-${index}`;
-  // The bar starts on the section in view until the user picks another.
-  const target = listSectionOf(sections, chosen ?? kind ?? "date");
-  useArrivingRows(listRef, view.rows);
-
-  const done = () => {
-    setSubmitted(null);
-    setText("");
-    setOpen(false);
-    setChosen(null);
-    setPicking(false);
-  };
-
-  const pick = (index: number) => {
-    const choice = choices[index];
-    if (!choice) return;
-    done();
-    if (choice.type === "result") add.addResult(choice.result);
-    else add.addLink(choice.url, kind ?? "date");
-  };
-
-  const addOwn = () => {
-    done();
-    add.addTitle(value, target.id);
-  };
-
   const move = (step: number) => {
     setOpen(true);
     if (choices.length > 0) setHighlight({ key, index: (active + step + choices.length) % choices.length });
@@ -378,6 +340,59 @@ export function ListsSearch({
       else setOpen(false);
     }
   };
+
+  return { active, onKeyDown };
+}
+
+/** Lists' private add field, with an explicit catalog search and a bar that adds the text as an idea of the user's own. */
+export function ListsSearch({
+  lists,
+  kind,
+  sections,
+}: {
+  lists: ReturnType<typeof useListIdeas>;
+  kind: string | null;
+  sections: readonly ListSection[];
+}) {
+  const [text, setText] = useState("");
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
+  const add = useAddListIdea(lists);
+  const view = useSearchChoices(text, kind, text === submitted);
+  const { value, choices } = view;
+  const showing = open && value.length > 0 && lists.enabled;
+  const optionId = (index: number) => `${listboxId}-${index}`;
+  // The bar starts on the section in view until the user picks another.
+  const target = listSectionOf(sections, chosen ?? kind ?? "date");
+  useArrivingRows(listRef, view.rows);
+
+  const done = () => {
+    setSubmitted(null);
+    setText("");
+    setOpen(false);
+    setChosen(null);
+    setPicking(false);
+  };
+
+  const pick = (index: number) => {
+    const choice = choices[index];
+    if (!choice) return;
+    done();
+    if (choice.type === "result") add.addResult(choice.result);
+    else add.addLink(choice.url, kind ?? "date");
+  };
+
+  const addOwn = () => {
+    done();
+    add.addTitle(value, target.id);
+  };
+
+  const { active, onKeyDown } = useSearchNavigation({ view, showing, picking, pick, addOwn, setOpen, setPicking });
 
   return (
     <div>

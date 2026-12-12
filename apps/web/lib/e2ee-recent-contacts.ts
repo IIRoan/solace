@@ -8,26 +8,9 @@ import {
   type RecentContactUsageInput,
   type RecentContactsPayload,
 } from "@workspace/calendar-core";
-import { waitForPendingE2eeBootstrap } from "./e2ee-bootstrap";
 import { e2eeModule } from "./e2ee-crypto";
-import { getActiveE2eeSession } from "./e2ee-session";
+import { getEncryptionSession } from "./e2ee-payloads";
 import { calendarApiService } from "./calendar-api-service";
-
-async function getEncryptionSession() {
-  let session = getActiveE2eeSession();
-
-  if (session) {
-    return session;
-  }
-
-  const pendingBootstrap = waitForPendingE2eeBootstrap();
-  if (pendingBootstrap) {
-    await pendingBootstrap.catch(() => undefined);
-    session = getActiveE2eeSession();
-  }
-
-  return session;
-}
 
 export async function loadRecentContacts(): Promise<RecentContactsPayload | null> {
   const session = await getEncryptionSession();
