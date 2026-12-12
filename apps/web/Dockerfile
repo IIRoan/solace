@@ -8,8 +8,7 @@ COPY . .
 RUN bun install --frozen-lockfile
 ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
 ENV NEXT_PUBLIC_API_URL=https://api.solace.onl \
-    NEXT_PUBLIC_APP_URL=https://solace.onl \
-    NEXT_PUBLIC_MOBILE_AUTH_CALLBACK_URL=app.solace.onl://api/auth
+    NEXT_PUBLIC_APP_URL=https://solace.onl
 ENV SOLACE_APPLE_TEAM_ID=HXJACWP87H STALWART_ADMIN_URL=https://mail.solace.onl/admin/
 RUN cd apps/web && bun run build
 
