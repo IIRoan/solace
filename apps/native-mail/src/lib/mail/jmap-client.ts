@@ -1,4 +1,8 @@
-import { JmapMailClient, type JmapEnvelope } from "@workspace/calendar-client/jmap-mail-client";
+import {
+  JmapMailClient,
+  type JmapEnvelope,
+  type JmapFetcher,
+} from "@workspace/calendar-client/jmap-mail-client";
 import type {
   JmapEmailMessage,
   JmapEmailPlacement,
@@ -6,22 +10,12 @@ import type {
 } from "./types";
 import { disableAppendEncryption } from "./mail-api";
 import {
-  buildBearerAuthHeader,
-  getSubmissionAccountId,
   normalizeJmapSession,
   type JmapMethodCallLike as JmapMethodCall,
-  sendJmapMessage,
-  getMailSendAttemptStore,
   assertMailSendCurrent,
-  withMailSendCommand,
   JmapHttpStatusError,
-  type ScopedOutgoingJmapMessage,
   type JmapAttachmentInput,
-  type SentJmapMessage,
-  chunkArray,
   resolveMailboxMessagesPageSize,
-  chunkJmapMethodCalls,
-  jmapMethodCallsHaveDependencies,
   extractTextQueryFromJmapFilter,
   buildEmailRestoreMailboxesMethodCall,
   type MailMailboxRestore,
@@ -32,7 +26,6 @@ import {
   SENDER_LOGO_JMAP_PROPERTIES,
   type MailboxNameCipher,
 } from "@workspace/calendar-core";
-import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
 import { trimTrailingSlashes } from "@workspace/runtime";
 import { getMailboxNameCipher } from "./mailbox-name-cipher";
@@ -40,8 +33,6 @@ import { getMailboxNameCipher } from "./mailbox-name-cipher";
 export { buildBearerAuthHeader, getPrimaryMailAccountId, normalizeJmapSession } from "@workspace/calendar-core";
 
 const log = createLogger("native-mail-jmap");
-
-type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 function isJmapSession(value: unknown): value is JmapSession {
   if (typeof value !== "object" || value === null) return false;
@@ -61,18 +52,11 @@ function isJmapEnvelope(value: unknown): value is JmapEnvelope {
   return methodResponses === undefined || Array.isArray(methodResponses);
 }
 
-/** JMAP error bodies carry `{ message }`; anything else is ignored. */
-function errorMessageFromBody(value: unknown): string | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { message } = value as { message?: unknown };
-  return typeof message === "string" ? message : null;
-}
-
 type JmapClientBearerAuthInput = {
   baseUrl: string;
   accessToken?: string;
   getAccessToken?: (() => Promise<string> | string) | undefined;
-  fetcher?: Fetcher;
+  fetcher?: JmapFetcher;
   getMailboxNameCipher?: () => Promise<MailboxNameCipher | null>;
 };
 
@@ -139,30 +123,21 @@ const EMAIL_GET_VIEW_PROPERTIES: Record<EmailGetView, readonly string[]> = {
 };
 
 export class StalwartJmapClient extends JmapMailClient {
-  private readonly baseUrl: string;
-  private readonly accessTokenProvider?: () => Promise<string> | string;
-  private readonly fetcher: Fetcher;
-
   constructor({
     baseUrl,
     fetcher = defaultFetcher,
     getMailboxNameCipher: mailboxNameCipher = getMailboxNameCipher,
     ...auth
   }: JmapClientBearerAuthInput) {
-    super(mailboxNameCipher, log);
-    this.baseUrl = trimTrailingSlashes(baseUrl);
-
-    const accessTokenProvider =
-      auth.getAccessToken ||
-      (auth.accessToken ? () => auth.accessToken as string : undefined);
-
-    if (!accessTokenProvider) {
-      throw new Error("A mail access token is required for JMAP clients.");
-    }
-
-    this.accessTokenProvider = accessTokenProvider;
-
-    this.fetcher = fetcher;
+    super(
+      {
+        ...auth,
+        baseUrl: trimTrailingSlashes(baseUrl),
+        fetcher,
+        getMailboxNameCipher: mailboxNameCipher,
+      },
+      log,
+    );
   }
 
   protected getDefaultMailboxPageSize(): number {
@@ -175,46 +150,10 @@ export class StalwartJmapClient extends JmapMailClient {
     return disableAppendEncryption();
   }
 
-  private async getAuthorizationHeader(): Promise<string> {
-    const accessToken = await this.accessTokenProvider?.();
-
-    if (!accessToken) {
-      throw new Error("No mail access token is available.");
-    }
-
-    return buildBearerAuthHeader(accessToken);
-  }
-
   async discoverSession(): Promise<JmapSession> {
-    const authorization = await this.getAuthorizationHeader();
-    const response = await this.fetcher(`${this.baseUrl}/.well-known/jmap`, {
-      method: "GET",
-      headers: {
-        Authorization: authorization,
-      },
-      redirect: "follow",
-    });
-
-    if (!response.ok) {
-      let detail = "";
-      try {
-        const detailMessage = errorMessageFromBody(await response.json());
-        if (detailMessage) detail = ` — ${detailMessage}`;
-      } catch {
-        /* ignore parse failure */
-      }
-      if (response.status === 401)
-        throw new Error(
-          "Mail sign-in expired or was rejected by the mail server.",
-        );
-      if (response.status === 503)
-        throw new Error(`Mail server is unreachable${detail}.`);
-      throw new Error(
-        `Could not connect to the mail server (${response.status})${detail}.`,
-      );
-    }
-
-    const sessionPayload: unknown = await response.json();
+    const sessionPayload = await this.readSessionResource(
+      await this.requestSessionResource(),
+    );
     if (!isJmapSession(sessionPayload)) {
       throw new Error("Mail server returned an invalid JMAP session.");
     }
@@ -229,14 +168,7 @@ export class StalwartJmapClient extends JmapMailClient {
     isCurrent?: () => boolean,
   ): Promise<JmapAttachmentInput> {
     assertMailSendCurrent({ isCurrent });
-    const accountId = this.requirePrimaryAccountId(session);
-    if (!session.uploadUrl) {
-      throw new Error("No upload URL in JMAP session.");
-    }
-    const url = session.uploadUrl.replace(
-      "{accountId}",
-      encodeURIComponent(accountId),
-    );
+    const url = this.blobUploadUrl(session);
     const authorization = await this.getAuthorizationHeader();
     assertMailSendCurrent({ isCurrent });
     const response = await this.fetcher(url, {
@@ -340,85 +272,28 @@ export class StalwartJmapClient extends JmapMailClient {
     ids: string[],
     options: { view?: EmailGetView } = {},
   ): Promise<JmapEmailMessage[]> {
-    if (ids.length === 0) {
-      return [];
-    }
-
     const view = options.view ?? "detail";
-    const accountId = this.requirePrimaryAccountId(session);
-    const chunkSize = this.getEmailGetChunkSize();
-    const results = await Promise.all(
-      chunkArray(ids, chunkSize).map(async (chunk) => {
-        const envelope = await this.call(
-          session,
-          ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-          [
-            [
-              "Email/get",
-              {
-                accountId,
-                ids: chunk,
-                properties: [...EMAIL_GET_VIEW_PROPERTIES[view]],
-                ...(view === "detail"
-                  ? {
-                      fetchTextBodyValues: true,
-                      fetchHTMLBodyValues: true,
-                      fetchAllBodyValues: true,
-                    }
-                  : {}),
-              },
-              "c1",
-            ],
-          ],
-        );
-        return this.getMethodResult<{ list?: JmapEmailMessage[] }>(
-          envelope,
-          "Email/get",
-        );
-      }),
-    );
-
-    return results.flatMap((result) => result.list ?? []);
+    const { list } = await this.getEmails<JmapEmailMessage>(session, ids, {
+      properties: [...EMAIL_GET_VIEW_PROPERTIES[view]],
+      ...(view === "detail"
+        ? {
+            fetchTextBodyValues: true,
+            fetchHTMLBodyValues: true,
+            fetchAllBodyValues: true,
+          }
+        : {}),
+    });
+    return list;
   }
 
   /** Only the fields other devices change when they move, delete, read or flag mail. */
-  async getEmailPlacements(
+  getEmailPlacements(
     session: JmapSession,
     ids: string[],
   ): Promise<{ list: JmapEmailPlacement[]; notFound: string[] }> {
-    if (ids.length === 0) {
-      return { list: [], notFound: [] };
-    }
-
-    const accountId = this.requirePrimaryAccountId(session);
-    const results = await Promise.all(
-      chunkArray(ids, this.getEmailGetChunkSize()).map(async (chunk) => {
-        const envelope = await this.call(
-          session,
-          ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-          [
-            [
-              "Email/get",
-              {
-                accountId,
-                ids: chunk,
-                properties: ["id", "mailboxIds", "keywords"],
-              },
-              "c1",
-            ],
-          ],
-        );
-        return this.getMethodResult<{
-          list?: JmapEmailPlacement[];
-          notFound?: string[];
-        }>(envelope, "Email/get");
-      }),
-    );
-
-    return {
-      list: results.flatMap((result) => result.list ?? []),
-      notFound: results.flatMap((result) => result.notFound ?? []),
-    };
+    return this.getEmails<JmapEmailPlacement>(session, ids, {
+      properties: ["id", "mailboxIds", "keywords"],
+    });
   }
 
   async getThreadMessages(
@@ -483,36 +358,17 @@ export class StalwartJmapClient extends JmapMailClient {
     return result.state;
   }
 
-  async sendMessage(
+  protected uploadMessageWire(
     session: JmapSession,
-    input: ScopedOutgoingJmapMessage,
-  ): Promise<SentJmapMessage> {
-    assertMailSendCurrent(input);
-    const attempt = getMailSendAttemptStore(this.requirePrimaryAccountId(session)).get(input.sendScope, input.fromEmail);
-    return withMailSendCommand(attempt, async () => {
-      const guardedInput = { ...input, isCurrent: () => !attempt.cancelled && (input.isCurrent?.() ?? true) };
-      await this.syncMailServerPolicy(session);
-      assertMailSendCurrent(guardedInput);
-
-      const mailAccountId = this.requirePrimaryAccountId(session);
-      return sendJmapMessage(guardedInput, {
-        attempt,
-        mailAccountId,
-        submissionAccountId: getSubmissionAccountId(session, mailAccountId),
-        policy: this.mailServerPolicy,
-        request: (using, calls) => this.call(session, using, calls, guardedInput.isCurrent),
-        uploadMessage: (wire) =>
-          this.uploadBlob(
-            session,
-            new TextEncoder().encode(wire),
-            "message/rfc822",
-            guardedInput.isCurrent,
-          ),
-        onCleanupError: (error) => {
-          log.warn("Sent mail cleanup failed", sanitizeContext({ error }));
-        },
-      });
-    });
+    wire: string,
+    isCurrent: () => boolean,
+  ): Promise<JmapAttachmentInput> {
+    return this.uploadBlob(
+      session,
+      new TextEncoder().encode(wire),
+      "message/rfc822",
+      isCurrent,
+    );
   }
 
   deleteMessage(session: JmapSession, messageId: string): Promise<void> {
@@ -556,29 +412,13 @@ export class StalwartJmapClient extends JmapMailClient {
     name: string,
     type: string,
   ): Promise<{ url: string; authHeader: string }> {
-    const accountId = this.requirePrimaryAccountId(session);
-    if (!session.downloadUrl) {
-      throw new Error("No download URL in JMAP session.");
-    }
-    const url = session.downloadUrl
-      .replace("{accountId}", encodeURIComponent(accountId))
-      .replace("{blobId}", encodeURIComponent(blobId))
-      .replace("{name}", encodeURIComponent(name))
-      .replace("{type}", encodeURIComponent(type));
+    const url = this.blobDownloadUrl(session, blobId, name, type);
     const authHeader = await this.getAuthorizationHeader();
     return { url, authHeader };
   }
 
   async getBlobAsText(session: JmapSession, blobId: string): Promise<string> {
-    const accountId = this.requirePrimaryAccountId(session);
-    if (!session.downloadUrl) {
-      throw new Error("No download URL in JMAP session.");
-    }
-    const url = session.downloadUrl
-      .replace("{accountId}", encodeURIComponent(accountId))
-      .replace("{blobId}", encodeURIComponent(blobId))
-      .replace("{name}", "encrypted.asc")
-      .replace("{type}", encodeURIComponent("application/octet-stream"));
+    const url = this.blobDownloadUrl(session, blobId, "encrypted.asc", "application/octet-stream");
     const authorization = await this.getAuthorizationHeader();
     const response = await this.fetcher(url, {
       headers: { Authorization: authorization },
@@ -589,53 +429,13 @@ export class StalwartJmapClient extends JmapMailClient {
     return response.text();
   }
 
-  protected async call(
+  protected async executeCall(
     session: JmapSession,
     capabilities: string[],
     methodCalls: JmapMethodCall[],
     isCurrent?: () => boolean,
   ): Promise<JmapEnvelope> {
-    const maxMethodCalls = this.getMaxMethodCalls();
-    if (
-      methodCalls.length <= maxMethodCalls ||
-      jmapMethodCallsHaveDependencies(methodCalls)
-    ) {
-      return this.executeCall(session, capabilities, methodCalls, isCurrent);
-    }
-
-    // Chunks only run when no call references another's result, so the requests are independent.
-    const envelopes = await Promise.all(
-      chunkJmapMethodCalls(methodCalls, maxMethodCalls).map((chunk) =>
-        this.executeCall(session, capabilities, chunk, isCurrent),
-      ),
-    );
-    return {
-      methodResponses: envelopes.flatMap(
-        (envelope) => envelope.methodResponses ?? [],
-      ),
-    };
-  }
-
-  private async executeCall(
-    session: JmapSession,
-    capabilities: string[],
-    methodCalls: JmapMethodCall[],
-    isCurrent?: () => boolean,
-  ): Promise<JmapEnvelope> {
-    assertMailSendCurrent({ isCurrent });
-    const authorization = await this.getAuthorizationHeader();
-    assertMailSendCurrent({ isCurrent });
-    const response = await this.fetcher(session.apiUrl, {
-      method: "POST",
-      headers: {
-        Authorization: authorization,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        using: capabilities,
-        methodCalls,
-      }),
-    });
+    const response = await this.postJmapRequest(session, capabilities, methodCalls, isCurrent);
 
     assertMailSendCurrent({ isCurrent });
     if (!response.ok) {
