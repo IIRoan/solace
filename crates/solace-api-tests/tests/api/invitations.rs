@@ -1706,6 +1706,38 @@ async fn invitation_imports_are_validated() {
 }
 
 #[tokio::test]
+async fn a_deeply_nested_invitation_fails_to_parse_and_the_server_keeps_serving() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let deep = format!(
+        "BEGIN:VCALENDAR\r\n{}{}END:VCALENDAR\r\n",
+        "BEGIN:X\r\n".repeat(50_000),
+        "END:X\r\n".repeat(50_000)
+    );
+    assert_eq!(
+        import(&mut attendee, &import_request(deep, None)).await,
+        summary(
+            0,
+            0,
+            &[
+                "Decrypted mail invitation: Failed to parse ICS file: components nest more than 64 deep",
+                "Decrypted mail invitation: no valid ICS events found."
+            ]
+        )
+    );
+    let ics = request_ics(
+        &format!("deep-{}@example.com", hex(8)),
+        "REQUEST",
+        &guest(),
+        &attendee.email,
+    );
+    assert_eq!(
+        import(&mut attendee, &import_request(ics, None)).await,
+        summary(1, 0, &[])
+    );
+}
+
+#[tokio::test]
 async fn imports_with_ciphertext_store_no_plaintext() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
