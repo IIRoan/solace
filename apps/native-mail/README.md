@@ -92,15 +92,18 @@ For local native development, `bun run dev` forces the app through the tunnel
 URL you set in `CLOUDFLARED_PUBLIC_URL` (required) by:
 
 - setting `APP_VARIANT=development` and starting the Expo **dev client**
-- exporting `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_URL`, and `PASSKEY_ORIGIN`
-  to the Cloudflare URL for the Expo process
-- auto-starting `cloudflared tunnel run solace` using `~/.cloudflared/config.yml`
-  by default
-
-Required, plus optional overrides:
+- exporting `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_URL`, and (unless you set it)
+  `PASSKEY_ORIGIN` to the Cloudflare URL for the Expo process
 
 ```env
 CLOUDFLARED_PUBLIC_URL=https://tunnel.example.com
+```
+
+It does not start the tunnel. Run `bun run cloudflared` from the repository root,
+which runs `cloudflared tunnel run solace` with `~/.cloudflared/config.yml`;
+override those in the root `.env` or your shell:
+
+```env
 CLOUDFLARED_TUNNEL_NAME=solace
 # CLOUDFLARED_CONFIG=/absolute/path/to/config.yml
 # CLOUDFLARED_TUNNEL_TOKEN=your-cloudflare-tunnel-token
@@ -143,18 +146,6 @@ production and dev schemes of both apps (`solace`, `solace-dev`, `solace-mail`, 
 (`DEFAULT_MOBILE_AUTH_CALLBACK_URLS` in `apps/backend/src/http/origins.rs`).
 
 Production backend values should also use HTTPS for `BACKEND_URL` and `FRONTEND_URL`.
-
-For GitHub OAuth, the GitHub app's **Authorization callback URL** must match:
-
-```env
-${BACKEND_URL}/api/auth/callback/github
-```
-
-For local LAN development with your current IP, that means:
-
-```env
-http://192.168.88.246:4001/api/auth/callback/github
-```
 
 ## Native passkeys
 

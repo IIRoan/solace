@@ -13,6 +13,8 @@ use sqlx::{Connection, Executor, PgConnection};
 const DATABASE: &str = "solace_test_dev";
 const API_PORT: u16 = 4001;
 const WORKER_PORT: u16 = 4002;
+/// The web dev server (`bun run dev:web`); the API suite's frontend URL uses another port.
+const WEB_URL: &str = "http://localhost:4000";
 /// Local values that differ, such as a tunnel's URLs; gitignored.
 const OVERRIDES: &str = "apps/backend/.env";
 const DEMO_HANDLE: &str = "demo";
@@ -81,6 +83,8 @@ async fn serve(env: &TestEnv, package: &str, port: u16) -> anyhow::Result<()> {
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
     vars.push(("PORT".into(), port.to_string()));
+    vars.push(("FRONTEND_URL".into(), WEB_URL.into()));
+    vars.push(("PASSKEY_ORIGIN".into(), WEB_URL.into()));
     let overrides = crate::repo_root().join(OVERRIDES);
     if overrides.is_file() {
         for entry in
@@ -135,7 +139,7 @@ async fn demo() -> anyhow::Result<()> {
         )
         .await?;
         let api = format!("http://localhost:{API_PORT}");
-        let mut agent = Agent::new(&api, "http://localhost:4000", ClientKind::Browser)?;
+        let mut agent = Agent::new(&api, WEB_URL, ClientKind::Browser)?;
         agent
             .post(
                 "/api/account/invite/claim",
