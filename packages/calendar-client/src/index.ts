@@ -42,6 +42,7 @@ export type {
   MailInvitationResponse,
   MailInvitationResponseInput,
 } from "./mail-invitation-response";
+export { readRecentContacts, writeRecentContacts } from "./recent-contacts";
 export { createSolaceProfileLookupBatcher } from "./solace-profile-lookup";
 
 export { InviteApiService } from "./invite-api-service";
