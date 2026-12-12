@@ -34,7 +34,10 @@ export {
   finishEncryptionMigration,
   upgradeStoredEncryption,
 } from "./encryption-upgrade";
-export { respondToMailInvitation } from "./mail-invitation-response";
+export {
+  loadMailInvitationEvent,
+  respondToMailInvitation,
+} from "./mail-invitation-response";
 export type {
   MailInvitationResponse,
   MailInvitationResponseInput,
