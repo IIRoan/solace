@@ -168,6 +168,8 @@ mod tests {
     }
 
     async fn insert_log(db: &PgPool, id: &str, age_days: i64) {
+        sqlx::query("INSERT INTO \"user\" (id, name, email, updated_at) VALUES ('u', 'Retention test', 'retention@solace.test', NOW()) ON CONFLICT DO NOTHING")
+            .execute(db).await.unwrap();
         sqlx::query(
             "INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at) VALUES ($1, 'e', 'u', 'push', 5, NOW(), 'sent', timezone('UTC', NOW()) - make_interval(days => $2::int))",
         )

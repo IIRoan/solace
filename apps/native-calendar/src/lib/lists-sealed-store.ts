@@ -7,6 +7,13 @@ const IDEA_FILE = /^([0-9a-f]{1,64})\.json$/;
 const ACCOUNT_FOLDER = /^[A-Za-z0-9_-]{1,64}$/;
 
 const log = createLogger("native:lists-store");
+let generation = 0;
+let account: string | null = null;
+
+export function openSealedLists(userId: string): void {
+  generation++;
+  account = userId;
+}
 
 function listsRoot(): Directory {
   return new Directory(Paths.cache, LISTS_DIRECTORY);
@@ -22,7 +29,8 @@ function ideaFiles(directory: Directory): { file: File; id: string }[] {
 
 /** The board's ideas exactly as the server sealed them, one file each in this account's cache folder; undefined for an id unfit for a folder name. */
 export function sealedListStore(userId: string): SealedListStore | undefined {
-  if (!ACCOUNT_FOLDER.test(userId)) return undefined;
+  if (!ACCOUNT_FOLDER.test(userId) || account !== userId) return undefined;
+  const opened = generation;
   const directory = new Directory(listsRoot(), userId);
   return {
     async read() {
@@ -34,6 +42,7 @@ export function sealedListStore(userId: string): SealedListStore | undefined {
       );
     },
     async keep(ids, changed) {
+      if (opened !== generation || account !== userId) return;
       // Another account's copy is left only when its sign-out never ran here.
       for (const entry of listsRoot().exists ? listsRoot().list() : []) {
         if (entry instanceof Directory && entry.name !== userId) entry.delete();
@@ -47,6 +56,7 @@ export function sealedListStore(userId: string): SealedListStore | undefined {
           return [file.write(JSON.stringify(item))];
         }),
       );
+      if (opened !== generation || account !== userId) return;
       const live = new Set(ids);
       for (const { file, id } of ideaFiles(directory)) if (!live.has(id)) file.delete();
     },
@@ -55,6 +65,8 @@ export function sealedListStore(userId: string): SealedListStore | undefined {
 
 /** Deletes every account's kept ideas; logs instead of throwing so sign-out never stalls on it. */
 export async function clearSealedLists(): Promise<void> {
+  generation++;
+  account = null;
   try {
     const root = listsRoot();
     if (root.exists) root.delete();

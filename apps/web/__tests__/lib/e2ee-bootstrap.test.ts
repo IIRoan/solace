@@ -797,6 +797,14 @@ describe("e2ee bootstrap guards", () => {
     );
     expect(mockClearPendingAuthPassword).toHaveBeenCalled();
   });
+
+  it("keeps local envelope continuity when an automatic rewrap conflicts", async () => {
+    mockGetActiveE2eeSession.mockReturnValue({ userId: "user-1", deviceId: "device-user-1", accountKey: {} as CryptoKey, blindIndexKey: {} as CryptoKey, activatedAt: new Date() });
+    mockUpsertPasswordEnvelope.mockRejectedValue({ statusCode: 409, message: "Envelope changed" });
+    await expect(storePasswordEnvelopeForActiveSession("user-1", "synthetic-password", { createOnly: false, expected: passwordEnvelope })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockUpsertPasswordEnvelope).toHaveBeenCalledWith(expect.objectContaining({ expectedKdfSalt: passwordEnvelope.kdfSalt, expectedWrappedAccountKey: passwordEnvelope.wrappedAccountKey }), expect.anything());
+    expect(mockRememberStoredDeviceEnvelopeSalt).not.toHaveBeenCalled();
+  });
 });
 
 describe("unlockWithSignInPassword", () => {

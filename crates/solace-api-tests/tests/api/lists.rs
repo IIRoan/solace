@@ -191,7 +191,7 @@ async fn accounts_without_the_grant_see_it_disabled_and_are_refused() {
         user.post("/api/lists/items", sealed(&hex(16))).await,
         user.put(
             &format!("/api/lists/items/{}", hex(16)),
-            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1}),
+            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "expectedUpdatedAt": "2026-12-01T00:00:00.000Z"}),
         )
         .await,
         user.delete(&format!("/api/lists/items/{}", hex(16))).await,
@@ -306,7 +306,7 @@ async fn owners_list_update_and_delete_only_their_own_ideas() {
     assert_eq!(items(&mut other).await, std::slice::from_ref(&foreign));
 
     let replacement = fake_envelope();
-    let body = json!({"encryptedContent": replacement, "encryptionKeyVersion": 2});
+    let body = json!({"encryptedContent": replacement, "encryptionKeyVersion": 2, "expectedUpdatedAt": first.updated_at.0});
     ok(other
         .put(&format!("/api/lists/items/{}", first.id), body.clone())
         .await
@@ -372,9 +372,10 @@ async fn sync_sends_only_ideas_the_device_lacks_at_their_current_version() {
     );
     assert!(unchanged.items.is_empty());
 
-    let body = json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2});
+    let mut body = json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2});
     let mut edited = second.clone();
     for _ in 0..2 {
+        body["expectedUpdatedAt"] = json!(edited.updated_at.0);
         let next: ListItem = ok(user
             .put(&format!("/api/lists/items/{}", second.id), body.clone())
             .await
@@ -811,7 +812,7 @@ async fn two_accounts_share_one_list_and_keep_their_own_ideas_private() {
     let moved: ListItem = ok(partner
         .put(
             &format!("/api/lists/items/{}", theirs.id),
-            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id}),
+            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id, "expectedUpdatedAt": theirs.updated_at.0}),
         )
         .await
         .expect_status(200)
@@ -840,7 +841,7 @@ async fn two_accounts_share_one_list_and_keep_their_own_ideas_private() {
     let edited: ListItem = ok(partner
         .put(
             &format!("/api/lists/items/{}", together.id),
-            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id}),
+            json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id, "expectedUpdatedAt": together.updated_at.0}),
         )
         .await
         .expect_status(200)
@@ -860,7 +861,7 @@ async fn two_accounts_share_one_list_and_keep_their_own_ideas_private() {
         outsider
             .put(
                 &format!("/api/lists/items/{}", edited.id),
-                json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1}),
+                json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "expectedUpdatedAt": "2026-12-01T00:00:00.000Z"}),
             )
             .await,
         outsider
@@ -904,7 +905,7 @@ async fn an_ended_list_takes_no_writes_and_goes_when_its_last_member_leaves() {
             .is_some_and(|share| share.ended)
     );
 
-    let rewrite = json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id});
+    let rewrite = json!({"encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "shareId": share_id, "expectedUpdatedAt": idea.updated_at.0});
     for response in [
         partner
             .post("/api/lists/items", sealed_in(&hex(16), &share_id))
@@ -1168,4 +1169,87 @@ async fn a_deleted_member_leaves_the_list_and_its_ideas_with_the_other() {
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn list_updates_compare_the_opened_version() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    grant(&app.db, &user).await;
+    let share = start_sharing(&mut user).await;
+    let opened = create_shared(&mut user, &share.id).await;
+    let path = format!("/api/lists/items/{}", opened.id);
+    let request = json!({"shareId": share.id, "encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "expectedUpdatedAt": opened.updated_at.0});
+    let saved: ListItem = ok(user.put(&path, request.clone()).await.dto());
+    ok(user.put(&path, request).await.expect_status(409));
+    let board: ListItemList = ok(user
+        .post("/api/lists/sync", json!({"known": []}))
+        .await
+        .dto());
+    assert_eq!(board.items, [saved]);
+}
+
+#[tokio::test]
+async fn an_ended_sync_contains_the_complete_final_board() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    grant(&app.db, &user).await;
+    let share = start_sharing(&mut user).await;
+    let first = create_shared(&mut user, &share.id).await;
+    let mut reader = user.agent.clone();
+    let (observed, final_item) = tokio::join!(
+        reader.post("/api/lists/sync", json!({"known": []})),
+        async {
+            let last = create_shared(&mut user, &share.id).await;
+            ok(user
+                .post("/api/lists/share/end", json!({}))
+                .await
+                .expect_status(200));
+            last
+        }
+    );
+    let observed: ListItemList = ok(observed.and_then(|r| r.dto()));
+    if observed.share.unwrap().ended {
+        assert_eq!(observed.ids, [first.id.clone(), final_item.id.clone()]);
+    }
+    let frozen: ListItemList = ok(user
+        .post("/api/lists/sync", json!({"known": []}))
+        .await
+        .dto());
+    assert!(frozen.share.unwrap().ended);
+    assert_eq!(frozen.items, [first, final_item]);
+}
+
+#[tokio::test]
+async fn invite_replacement_and_acceptance_finish_without_deadlock() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let mut joiner = app.user().await;
+    grant(&app.db, &owner).await;
+    grant(&app.db, &joiner).await;
+    start_sharing(&mut owner).await;
+    let invite: ListShareInviteCreated = ok(owner
+        .post(
+            "/api/lists/share/invites",
+            json!({"id": hex(16), "sealedKey": fake_envelope()}),
+        )
+        .await
+        .dto());
+    let (replace, accept) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let accept_path = format!("/api/lists/invites/{}/accept", invite.id);
+        tokio::join!(
+            owner.post(
+                "/api/lists/share/invites",
+                json!({"id": hex(16), "sealedKey": fake_envelope()})
+            ),
+            joiner.post(
+                &accept_path,
+                json!({"encryptedKey": fake_envelope(), "encryptionKeyVersion": 1})
+            )
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(replace.status.as_u16(), 200 | 409));
+    assert!(matches!(accept.status.as_u16(), 200 | 404));
 }

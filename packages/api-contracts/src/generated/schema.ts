@@ -1858,17 +1858,16 @@ export interface components {
             /** @description The id the client proposes, which the sealed key is bound to. */
             id: string;
         };
-        /** @description Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries. */
+        /** @description New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch. */
         CreateSubscriptionRequest: {
             color?: string;
             /** @description The name sealed as a calendar name; stored on the mirrored calendar. */
-            encryptedName?: string;
-            encryptedUrl?: string;
+            encryptedName: string;
+            encryptedUrl: string;
             /** Format: int32 */
-            encryptionKeyVersion?: number;
+            encryptionKeyVersion: number;
             /** @description A client-proposed id (32 lowercase hex) that the sealed URL is bound to. */
             id: components["schemas"]["SubscriptionId"];
-            name?: string;
             /** @description Probed and synced once, then stored only as `encryptedUrl` when that is sent. */
             url: string;
         };
@@ -2957,6 +2956,8 @@ export interface components {
             createOnly?: boolean;
             /** @description The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned. */
             enrollmentAuthKey?: string;
+            expectedKdfSalt?: string;
+            expectedWrappedAccountKey?: string;
             kdfAlgorithm?: string;
             /** Format: int32 */
             kdfIterations?: number;
@@ -3515,6 +3516,7 @@ export interface components {
             encryptedContent: string;
             /** Format: int32 */
             encryptionKeyVersion: number;
+            expectedUpdatedAt: string;
             /** @description Where the idea belongs from now on, as for a new idea. */
             shareId?: string | null;
         };
@@ -3571,8 +3573,6 @@ export interface components {
             /** @description Background sealing may replace only the names read with this revision. */
             expectedNameRevision?: string;
             isActive?: boolean;
-            /** @description A readable rename from a shipped binary; refused once the name is sealed. */
-            name?: string;
             /** Format: int32 */
             syncIntervalMinutes?: number;
         };

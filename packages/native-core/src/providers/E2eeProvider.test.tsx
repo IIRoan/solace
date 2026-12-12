@@ -1322,6 +1322,7 @@ describe("E2eeProvider", () => {
     function mockApi(
       passwordEnvelope: E2eePasswordRecord,
       devices: E2eeBootstrapResponse["devices"],
+      conflict = false,
     ) {
       mockE2eeModule.createPasswordEnvelope.mockResolvedValue({
         kdfAlgorithm: "Argon2id",
@@ -1344,6 +1345,7 @@ describe("E2eeProvider", () => {
           url.endsWith("/api/e2ee/password") &&
           typeof init?.body === "string"
         ) {
+          if (conflict) return jsonResponse({ error: "Conflict", message: "Envelope changed", statusCode: 409 }, 409);
           passwordEnvelope = { ...passwordEnvelope, ...JSON.parse(init.body) };
           return jsonResponse({});
         }
@@ -1392,6 +1394,8 @@ describe("E2eeProvider", () => {
             kdfAlgorithm: "Argon2id",
             kdfMemoryKiB: 65536,
             kdfParallelism: 4,
+            expectedKdfSalt: "salt",
+            expectedWrappedAccountKey: createPasswordRecord().wrappedAccountKey,
           }),
         ]);
         expect(mockSetItemAsync).toHaveBeenLastCalledWith(
@@ -1400,6 +1404,15 @@ describe("E2eeProvider", () => {
         );
       },
     );
+
+    it("keeps its existing envelope continuity after a stale rewrap conflicts", async () => {
+      peekPendingAuthPassword.mockReturnValue("secret-password");
+      storeUnlockableDevice("salt");
+      mockApi(createPasswordRecord(), [storedDeviceRecord], true);
+      const writes = await bootstrapAndReadPasswordWrites();
+      expect(writes).toEqual([expect.objectContaining({ expectedKdfSalt: "salt", expectedWrappedAccountKey: createPasswordRecord().wrappedAccountKey })]);
+      expect(mockSetItemAsync).not.toHaveBeenCalledWith("E2EE_ENVELOPE_SALT", "new-salt");
+    });
 
     it("does not rewrap when the device key is not the envelope's", async () => {
       peekPendingAuthPassword.mockReturnValue("secret-password");

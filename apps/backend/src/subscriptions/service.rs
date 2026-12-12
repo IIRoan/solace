@@ -30,7 +30,6 @@ use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_conte
 use crate::events::participants;
 use crate::events::queries as events_queries;
 use crate::events::service::assert_recurrence;
-use crate::http::zod::{js_length, js_trim};
 use crate::instant;
 use crate::integrations::ics::Participant;
 use crate::integrations::ics::parse::{self, ParsedEvent, StoredEvent, StoredParticipant};
@@ -50,7 +49,6 @@ const HOLIDAY_SYNC_INTERVAL_MINUTES: i32 = 10080;
 const SYNC_INTERVAL_MINUTES: i32 = 15;
 const NOT_FOUND: &str = "Subscription not found";
 const CALENDAR_NOT_FOUND: &str = "Calendar not found or not owned by user";
-const BOTH_NAMES: &str = "Send the calendar name either encrypted or readable, not both";
 
 /// A feed's name as client ciphertext, stored on its mirrored calendar.
 fn sealed_name(
@@ -237,16 +235,10 @@ pub async fn create(
     request: CreateSubscriptionRequest,
 ) -> Result<CalendarSubscription, AppError> {
     let sealed = sealed_name(
-        request.encrypted_name.as_deref(),
-        request.encryption_key_version,
+        Some(&request.encrypted_name),
+        Some(request.encryption_key_version),
     )?;
-    let name = request.name.as_deref().map(js_trim).unwrap_or_default();
-    if sealed.is_some() && !name.is_empty() {
-        return Err(AppError::field(BOTH_NAMES, "name"));
-    }
-    if sealed.is_none() && name.is_empty() {
-        return Err(AppError::field("Calendar name is required", "name"));
-    }
+    let name = "";
     if queries::by_url(&state.db, &user.id, &request.url)
         .await?
         .is_some()
@@ -276,22 +268,25 @@ pub async fn create(
         }
         .into()
     });
+    let transaction = state.db.begin().await?;
     let calendar =
-        queries::insert_feed_calendar(&state.db, &user.id, name, sealed, &color, holiday).await?;
+        queries::insert_feed_calendar(&transaction, &user.id, name, sealed, &color, holiday)
+            .await?;
     let interval = if holiday {
         HOLIDAY_SYNC_INTERVAL_MINUTES
     } else {
         SYNC_INTERVAL_MINUTES
     };
     let feed = queries::insert_feed(
-        &state.db,
+        &transaction,
         &request.id.0,
         &calendar,
         &request.url,
-        request.encrypted_url.as_deref(),
+        Some(&request.encrypted_url),
         interval,
     )
     .await?;
+    transaction.commit().await?;
     // The first sync reads the URL from the request, since a sealed row no longer holds it.
     let (background, initial, url) = (state.clone(), feed.clone(), request.url);
     tokio::spawn(async move {
@@ -336,9 +331,9 @@ async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<(), AppErro
     let content = text(&response.body);
     drop(response);
     let timezone = queries::user_timezone(&state.db, user_id).await?;
-    let warnings = parse::parse(&content, &timezone).errors.len();
-    if warnings > 0 {
-        tracing::warn!(warning_count = warnings, "ICS parsing warnings");
+    let parsed = parse::parse(&content, &timezone);
+    if !parsed.complete || !parsed.errors.is_empty() {
+        return Err(AppError::field("The calendar feed is invalid", "url"));
     }
     Ok(())
 }
@@ -366,29 +361,7 @@ pub async fn update(
         request.encrypted_name.as_deref(),
         request.encryption_key_version,
     )?;
-    let name = request.name.as_deref().map(js_trim);
-    if let Some(name) = name {
-        if sealed.is_some() {
-            return Err(AppError::field(BOTH_NAMES, "name"));
-        }
-        if calendar.encryption_state == "encrypted" {
-            return Err(AppError::field(
-                "This calendar's name is encrypted. Update the app to rename it.",
-                "name",
-            ));
-        }
-        if name.is_empty() {
-            return Err(AppError::field("Calendar name is required", "name"));
-        }
-        if js_length(name) > 100 {
-            return Err(AppError::field(
-                "Calendar name cannot exceed 100 characters",
-                "name",
-            ));
-        }
-    }
     let changes = FeedChanges {
-        name,
         sealed,
         color: request.color.as_deref(),
         is_active: request.is_active,
@@ -521,6 +494,9 @@ async fn mirror(
     let timezone = queries::user_timezone(&state.db, &feed.user_id).await?;
     let parsed = parse::parse(&content, &timezone);
     drop(content);
+    if !parsed.complete || !parsed.errors.is_empty() {
+        return Err(AppError::field("The calendar feed is invalid", "url"));
+    }
     let counts = reconcile(&state.db, feed, &parsed.events).await?;
     queries::record_sync(&state.db, &feed.id, None, Some(validators)).await?;
     let outcome = SyncOutcome {
@@ -1056,11 +1032,11 @@ pub(crate) mod tests {
         let fixture = fixture().await;
         let request = CreateSubscriptionRequest {
             id: "0123456789abcdef0123456789abcdef".to_owned().into(),
-            name: Some("Work".into()),
-            encrypted_name: None,
-            encryption_key_version: None,
+
+            encrypted_name: "sealed-name".into(),
+            encryption_key_version: 1,
             url: format!("{}/private-redirect", fixture.origin),
-            encrypted_url: None,
+            encrypted_url: "sealed-url".into(),
             color: None,
         };
         let refused = create(&fixture.state, &fixture.user, request)
@@ -1083,11 +1059,11 @@ pub(crate) mod tests {
         let fixture = fixture().await;
         let request = CreateSubscriptionRequest {
             id: "0123456789abcdef0123456789abcdef".to_owned().into(),
-            name: None,
-            encrypted_name: Some("sealed-name".into()),
-            encryption_key_version: Some(2),
+
+            encrypted_name: "sealed-name".into(),
+            encryption_key_version: 2,
             url: format!("{}/feed.ics", fixture.origin),
-            encrypted_url: None,
+            encrypted_url: "sealed-url".into(),
             color: None,
         };
         let created = create(&fixture.state, &fixture.user, request)
@@ -1218,11 +1194,11 @@ pub(crate) mod tests {
         let fixture = fixture().await;
         let request = CreateSubscriptionRequest {
             id: "0123456789abcdef0123456789abcdef".to_owned().into(),
-            name: None,
-            encrypted_name: Some("sealed-name".into()),
-            encryption_key_version: Some(1),
+
+            encrypted_name: "sealed-name".into(),
+            encryption_key_version: 1,
             url: format!("{}/feed.ics?private=token", fixture.origin),
-            encrypted_url: Some("sealed-url".into()),
+            encrypted_url: "sealed-url".into(),
             color: None,
         };
         let created = create(&fixture.state, &fixture.user, request)

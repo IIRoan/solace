@@ -488,6 +488,7 @@ export async function putPasswordEnvelope({
   isCurrent = () => true,
   createOnly = true,
   enrollmentEmail,
+  expected,
 }: {
   e2ee: E2eeModule;
   session: E2eeSession;
@@ -497,6 +498,7 @@ export async function putPasswordEnvelope({
   createOnly?: boolean;
   /** The address the sign-in password belongs to, so a first envelope proves it is wrapped with that password. */
   enrollmentEmail?: string;
+  expected?: { kdfSalt: string; wrappedAccountKey: string };
 }): Promise<{
   accountKey: CryptoKey;
   blindIndexKey: CryptoKey;
@@ -511,6 +513,7 @@ export async function putPasswordEnvelope({
         password,
       )),
       createOnly,
+      ...(expected ? { expectedKdfSalt: expected.kdfSalt, expectedWrappedAccountKey: expected.wrappedAccountKey } : {}),
       ...(createOnly && enrollmentEmail
         ? {
             enrollmentAuthKey: await e2ee.deriveAuthKey(

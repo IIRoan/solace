@@ -18,6 +18,7 @@ mod m20261204_120000_retained_content_metadata;
 mod m20261206_120000_lists;
 mod m20261207_130227_list_shares;
 mod m20261207_134208_list_share_settings;
+mod m20261212_150000_audit_lifecycle;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -50,6 +51,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_120000_lists::Migration),
             Box::new(m20261207_130227_list_shares::Migration),
             Box::new(m20261207_134208_list_share_settings::Migration),
+            Box::new(m20261212_150000_audit_lifecycle::Migration),
         ]
     }
 }

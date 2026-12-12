@@ -4470,10 +4470,13 @@
       },
       "CreateSubscriptionRequest": {
         "type": "object",
-        "description": "Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries.",
+        "description": "New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.",
         "required": [
           "id",
-          "url"
+          "encryptedName",
+          "encryptionKeyVersion",
+          "url",
+          "encryptedUrl"
         ],
         "properties": {
           "color": {
@@ -4493,9 +4496,6 @@
           "id": {
             "$ref": "#/components/schemas/SubscriptionId",
             "description": "A client-proposed id (32 lowercase hex) that the sealed URL is bound to."
-          },
-          "name": {
-            "type": "string"
           },
           "url": {
             "type": "string",
@@ -8521,6 +8521,12 @@
             "type": "string",
             "description": "The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned."
           },
+          "expectedKdfSalt": {
+            "type": "string"
+          },
+          "expectedWrappedAccountKey": {
+            "type": "string"
+          },
           "kdfAlgorithm": {
             "type": "string"
           },
@@ -10409,6 +10415,7 @@
       "UpdateListItemRequest": {
         "type": "object",
         "required": [
+          "expectedUpdatedAt",
           "encryptedContent",
           "encryptionKeyVersion"
         ],
@@ -10419,6 +10426,9 @@
           "encryptionKeyVersion": {
             "type": "integer",
             "format": "int32"
+          },
+          "expectedUpdatedAt": {
+            "type": "string"
           },
           "shareId": {
             "type": [
@@ -10559,10 +10569,6 @@
           },
           "isActive": {
             "type": "boolean"
-          },
-          "name": {
-            "type": "string",
-            "description": "A readable rename from a shipped binary; refused once the name is sealed."
           },
           "syncIntervalMinutes": {
             "type": "integer",

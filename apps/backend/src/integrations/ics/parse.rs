@@ -31,6 +31,7 @@ static BLANK_RUNS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\n{3,}"));
 /// `IcsParseResult`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseResult {
+    pub complete: bool,
     pub events: Vec<ParsedEvent>,
     pub errors: Vec<String>,
     pub method: &'static str,
@@ -64,6 +65,7 @@ pub struct ParsedEvent {
 /// `parseICSFile` in `lib/ics-parser.ts`: the package parser, with Google's invite boilerplate removed from descriptions.
 pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
     let mut result = ParseResult {
+        complete: false,
         events: Vec::new(),
         errors: Vec::new(),
         method: super::calendar_method(content),
@@ -80,6 +82,10 @@ pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
             return result;
         }
     };
+    result.complete = root
+        .values()
+        .filter_map(Val::as_obj)
+        .any(|entry| entry.kind() == Some("VCALENDAR"));
     for calendar in root.values().filter_map(Val::as_obj) {
         if calendar.kind() != Some("VCALENDAR") {
             continue;
@@ -123,7 +129,7 @@ pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
                         }
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => result.complete = false,
                 Err(message) => {
                     let uid = candidate
                         .get("uid")

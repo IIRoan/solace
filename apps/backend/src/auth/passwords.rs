@@ -146,7 +146,11 @@ pub async fn change_password(
             .await
             .map_err(|_| ApiError::internal())?;
         let envelope_stored = envelope.is_some();
-        match store::change_password(&state.db, credential, new_hash, envelope).await? {
+        let current_token =
+            (body.revoke_other_sessions == Some(true)).then_some(active.session.token.as_str());
+        match store::change_password(&state.db, credential, new_hash, envelope, current_token)
+            .await?
+        {
             store::PasswordChange::Changed => {}
             store::PasswordChange::InvalidCredential => return Err(codes::invalid_password()),
             store::PasswordChange::EnvelopeRequired => {
@@ -168,8 +172,6 @@ pub async fn change_password(
         let mut token = None;
         if body.revoke_other_sessions == Some(true) {
             // Native fallback auth and the notification extension keep this session's cookie.
-            store::delete_other_user_sessions(&state.db, &active.user.id, &active.session.token)
-                .await?;
             token = Some(active.session.token.clone());
         }
         notify_password_updated(&state, &active.user).await;

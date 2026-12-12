@@ -59,6 +59,7 @@ pub async fn change_password(
     credential: account::Model,
     hash: String,
     envelope: Option<PasswordKeys>,
+    current_token: Option<&str>,
 ) -> Result<PasswordChange, sea_orm::DbErr> {
     let user_id = credential.user_id.clone();
     let transaction = db.begin().await?;
@@ -85,6 +86,9 @@ pub async fn change_password(
     set_password(&transaction, credential, hash).await?;
     if let Some(keys) = envelope {
         e2ee::service::store_password_keys(&transaction, &user_id, keys).await?;
+    }
+    if let Some(token) = current_token {
+        delete_other_user_sessions(&transaction, &user_id, token).await?;
     }
     transaction.commit().await?;
     Ok(PasswordChange::Changed)

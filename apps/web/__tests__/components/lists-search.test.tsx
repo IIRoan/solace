@@ -106,6 +106,7 @@ describe("ListsSearch", () => {
   it("shows which sites have answered and waits for a first result before Enter adds anything", () => {
     mockSearching = true;
     type("Japan");
+    act(() => button("Search IMDb, MyAnimeList, Steam and IGDB")?.click());
     const chips = Array.from(document.querySelectorAll('[aria-label="Sites searched"] li'), (chip) => chip.textContent);
     expect(chips).toEqual(["IMDb, answered", "Steam, searching"]);
     press({ key: "Enter" });

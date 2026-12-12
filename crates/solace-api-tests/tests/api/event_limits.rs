@@ -151,18 +151,16 @@ async fn sealed_names_are_capped() {
             "encryptedName",
         );
     }
-    for field in ["encryptedName", "name"] {
-        expect_invalid(
+    expect_invalid(
             &owner
                 .post(
                     "/api/subscriptions",
-                    json!({"id": hex(16), field: over, "url": "https://example.com/feed.ics", "encryptedUrl": fake_envelope()}),
+                    json!({"id": hex(16), "encryptedName": over, "encryptionKeyVersion": 1, "url": "https://example.com/feed.ics", "encryptedUrl": fake_envelope()}),
                 )
                 .await,
             message,
-            field,
+            "encryptedName",
         );
-    }
 }
 
 #[tokio::test]

@@ -345,12 +345,23 @@ pub async fn store_password_envelope(
             .map_err(AppError::internal)?,
         _ => false,
     };
+    let expected = (
+        request.expected_kdf_salt.clone(),
+        request.expected_wrapped_account_key.clone(),
+    );
     let keys = password_keys(request)?;
     let transaction = state.db.begin().await?;
     super::migration::lock_account(&transaction, &user.id).await?;
     if let Some(current) = queries::password_envelope(&transaction, &user.id).await? {
         if create_only || was_initial || supplied_proof {
             return Ok(password_record(current));
+        }
+        if expected.0.as_deref() != Some(current.kdf_salt.as_str())
+            || expected.1.as_deref() != Some(current.wrapped_account_key.as_str())
+        {
+            return Err(AppError::Conflict(
+                "The encryption envelope changed; sign in again.".into(),
+            ));
         }
         if keys.key_version != current.key_version {
             return Err(AppError::Conflict(
@@ -581,6 +592,8 @@ mod tests {
         parallelism: Option<i32>,
     ) -> PasswordEnvelopeRequest {
         PasswordEnvelopeRequest {
+            expected_kdf_salt: None,
+            expected_wrapped_account_key: None,
             create_only: None,
             enrollment_auth_key: None,
             kdf_algorithm: algorithm.map(Into::into),

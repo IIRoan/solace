@@ -93,7 +93,7 @@ describe("list ideas", () => {
     const { post, put, service } = setup();
 
     const created = await service.createListIdea(ID, content, null);
-    await service.updateListIdea(ID, { ...content, stage: "next" }, null);
+    await service.updateListIdea(ID, { ...content, stage: "next" }, null, at);
 
     expect(post).toHaveBeenCalledWith("/api/lists/items", {
       id: ID,
@@ -189,6 +189,22 @@ describe("list ideas", () => {
 });
 
 describe("shared lists", () => {
+  it("keeps a frozen board with an unreadable idea until every original and replacement opens", async () => {
+    const { client, post, serve, service } = setup();
+    const shared = { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] };
+    const readable = item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`);
+    const recovered = item(OTHER_ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${OTHER_ID}):${JSON.stringify(content)}`);
+    const leave = jest.spyOn(client, "delete").mockResolvedValue({ success: true } as never);
+    serve([readable, { ...recovered, encryptedContent: "unreadable" }], shared);
+    const blocked = await service.listListIdeas();
+    expect(blocked.share?.ended).toBe(true);
+    expect(leave).not.toHaveBeenCalled();
+    expect(post.mock.calls.filter(([path]) => path === "/api/lists/items")).toHaveLength(0);
+    serve([readable, recovered], shared);
+    expect((await service.listListIdeas()).leftShare).toBe(true);
+    expect(post.mock.calls.filter(([path]) => path === "/api/lists/items")).toHaveLength(2);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
   it("seals a shared idea with the list key, never the account key", async () => {
     const { post, service } = setup();
 
@@ -221,6 +237,7 @@ describe("shared lists", () => {
       [SHARE_ID, content],
     ]);
     expect(put).toHaveBeenCalledWith(`/api/lists/items/${OTHER_ID}`, {
+      expectedUpdatedAt: at.toISOString(),
       encryptedContent: `shared(${hex(LIST_KEY)})(list-item:v1:${OTHER_ID}):${JSON.stringify(content)}`,
       encryptionKeyVersion: 1,
       shareId: SHARE_ID,
@@ -270,6 +287,18 @@ describe("shared lists", () => {
     expect(leave).not.toHaveBeenCalled();
     expect(board.share?.ended).toBe(true);
     expect(board.ideas.map((idea) => idea.shareId)).toEqual([SHARE_ID]);
+  });
+
+  it("keeps the original when an earlier replacement is unreadable", async () => {
+    const { client, serve, service } = setup();
+    const copyId = Buffer.from(`account:listcopy${ID}`).subarray(0, 16).toString("hex");
+    serve([
+      item(ID, SHARE_ID, `shared(${hex(LIST_KEY)})(list-item:v1:${ID}):${JSON.stringify(content)}`),
+      item(copyId, null, "unreadable"),
+    ], { id: SHARE_ID, encryptedKey: sealedKey, encryptionKeyVersion: 1, ended: true, members: [member(true)] });
+    const leave = jest.spyOn(client, "delete");
+    expect((await service.listListIdeas()).share?.ended).toBe(true);
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it("carries the list key in an invite only the link's secret opens", async () => {

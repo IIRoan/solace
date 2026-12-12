@@ -24,17 +24,15 @@ use crate::state::AppState;
 
 request_schema!(CreateSubscriptionRequest => zod::object([
     ("id", client_entity_id_schema()),
-    ("name", entity_name_schema().optional()),
-    ("encryptedName", entity_name_schema().optional()),
-    ("encryptionKeyVersion", key_version_schema()),
+    ("encryptedName", entity_name_schema()),
+    ("encryptionKeyVersion", zod::number().int().gte(1.0).max(zod::I32_MAX)),
     ("url", zod::string().url()),
-    ("encryptedUrl", sealed_url_schema()),
+    ("encryptedUrl", zod::string().min(1).max(4096)),
     ("color", calendar_color_schema().optional()),
 ])
 .strict());
 
 request_schema!(UpdateSubscriptionRequest => zod::object([
-    ("name", entity_name_schema().optional()),
     ("encryptedName", entity_name_schema().optional()),
     ("encryptionKeyVersion", key_version_schema()),
     ("expectedNameRevision", zod::string().optional()),

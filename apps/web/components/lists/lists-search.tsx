@@ -13,6 +13,7 @@ import {
   type ListSection,
 } from "@workspace/calendar-core";
 import { getEventColorStyles } from "@workspace/ui/components/calendar";
+import { Button } from "@workspace/ui/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import { Skeleton } from "@workspace/ui/components/ui/skeleton";
 import { MOTION_EASING, moveFrom, slideFadeIn } from "@workspace/ui/lib/motion";
@@ -95,12 +96,12 @@ function SkeletonRows({ count }: { count: number }) {
 }
 
 /** What the typed text offers: one list of matching titles across every site, the section in view's first, or the link. */
-function useSearchChoices(text: string, kind: string | null) {
-  const { results: ordered, sites, searching, message } = useListSearch(text, kind);
+function useSearchChoices(text: string, kind: string | null, submitted: boolean) {
+  const { results: ordered, sites, searching, message } = useListSearch(text, kind, submitted);
   const value = text.trim();
   const link = isListLink(value) ? value : null;
   const choices: Choice[] = link ? [{ type: "link", url: link }] : ordered.map((result) => ({ type: "result", result }));
-  const searched = !link && listSearchQuery(value) !== null;
+  const searched = submitted && !link && listSearchQuery(value) !== null;
   const rows = [...ordered.map((result) => result.url), String(searching)];
   return { value, link, ordered, sites, searched, searching, message, choices, key: `${value}\n${ordered.length}`, rows: rows.join("\n") };
 }
@@ -300,7 +301,7 @@ function OwnIdeaBar({
   );
 }
 
-/** Lists' add field: typing searches films, series, anime and games, a link is read, and the pinned bar adds the text as an idea of the user's own. */
+/** Lists' private add field, with an explicit catalog search and a bar that adds the text as an idea of the user's own. */
 export function ListsSearch({
   lists,
   kind,
@@ -311,6 +312,7 @@ export function ListsSearch({
   sections: readonly ListSection[];
 }) {
   const [text, setText] = useState("");
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState({ key: "", index: 0 });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -319,7 +321,7 @@ export function ListsSearch({
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const add = useAddListIdea(lists);
-  const view = useSearchChoices(text, kind);
+  const view = useSearchChoices(text, kind, text === submitted);
   const { value, key, choices } = view;
   const active = highlight.key === key ? highlight.index : 0;
   const showing = open && value.length > 0 && lists.enabled;
@@ -329,6 +331,7 @@ export function ListsSearch({
   useArrivingRows(listRef, view.rows);
 
   const done = () => {
+    setSubmitted(null);
     setText("");
     setOpen(false);
     setChosen(null);
@@ -386,20 +389,21 @@ export function ListsSearch({
               value={text}
               onChange={(event) => {
                 setText(event.target.value);
+                setSubmitted(null);
                 setOpen(true);
               }}
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
               onKeyDown={onKeyDown}
               role="combobox"
-              aria-label="Search or paste a link to add an idea"
+              aria-label="Write an idea or paste a link"
               aria-keyshortcuts="Shift+Enter"
               aria-autocomplete="list"
               aria-expanded={showing}
               aria-controls={showing ? listboxId : undefined}
               aria-activedescendant={showing && choices[active] ? optionId(active) : undefined}
               autoComplete="off"
-              placeholder="Search or paste a link"
+              placeholder="Write an idea or paste a link"
               maxLength={2048}
               disabled={!lists.enabled}
               className="h-full min-w-0 flex-1 border-0 bg-transparent text-[14.5px] text-foreground placeholder:text-muted-foreground max-md:text-base"
@@ -417,6 +421,11 @@ export function ListsSearch({
             if (event.target instanceof Node && anchorRef.current?.contains(event.target)) event.preventDefault();
           }}
         >
+          {!view.link && listSearchQuery(value) && text !== submitted ? (
+            <Button type="button" variant="ghost" className="h-auto min-h-11 w-full justify-start whitespace-normal rounded-lg px-3 text-left text-sm" onClick={() => setSubmitted(text)}>
+              Search IMDb, MyAnimeList, Steam and IGDB
+            </Button>
+          ) : null}
           {view.searched ? <SiteChips sites={view.sites} /> : null}
           <div
             ref={listRef}

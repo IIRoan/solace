@@ -3,6 +3,7 @@
 use regex_lite::Regex;
 use serde_json::{Value, json};
 use solace_api_tests::client::ApiResponse;
+use solace_api_tests::seed::fake_envelope;
 
 use crate::helpers::{Mode, TestApp, TestUser, hex, ok};
 
@@ -293,7 +294,7 @@ async fn ics_subscriptions_to_private_addresses_are_refused() {
         let response = user
             .post(
                 "/api/subscriptions",
-                json!({"id": hex(16), "name": "e2e ssrf probe", "url": url, "color": "#3b82f6"}),
+                json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": url, "color": "#3b82f6"}),
             )
             .await;
         expect_rejected(&response, Some("not allowed"));

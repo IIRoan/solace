@@ -44,6 +44,8 @@ fn keyless_device(device_id: &str) -> RegisterDeviceRequest {
 
 fn envelope() -> PasswordEnvelopeRequest {
     PasswordEnvelopeRequest {
+        expected_kdf_salt: None,
+        expected_wrapped_account_key: None,
         create_only: None,
         enrollment_auth_key: None,
         kdf_algorithm: None,
@@ -626,6 +628,8 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
     );
 
     let rotated_body = PasswordEnvelopeRequest {
+        expected_kdf_salt: Some(first.kdf_salt.clone()),
+        expected_wrapped_account_key: Some(first.wrapped_account_key.clone()),
         kdf_algorithm: Some(" PBKDF2-SHA-256 ".into()),
         kdf_iterations: Some(600_000),
         wrap_algorithm: Some("AES-GCM-256".into()),
@@ -679,6 +683,8 @@ async fn competing_first_devices_open_the_same_committed_password_envelope() {
     let mut first = user.agent.clone();
     let mut second = user.agent.clone();
     let a = PasswordEnvelopeRequest {
+        expected_kdf_salt: None,
+        expected_wrapped_account_key: None,
         create_only: Some(true),
         enrollment_auth_key: Some(user.password.clone()),
         key_version: Some(2),
@@ -715,6 +721,8 @@ async fn competing_first_devices_open_the_same_committed_password_envelope() {
             || one.wrapped_account_key == b.wrapped_account_key
     );
     let rewrapped = PasswordEnvelopeRequest {
+        expected_kdf_salt: Some(one.kdf_salt.clone()),
+        expected_wrapped_account_key: Some(one.wrapped_account_key.clone()),
         create_only: None,
         enrollment_auth_key: None,
         key_version: Some(2),
@@ -942,6 +950,8 @@ async fn an_argon2id_envelope_keeps_its_parameters_and_a_pbkdf2_rotation_clears_
         .put(
             "/api/e2ee/password",
             json_body(&PasswordEnvelopeRequest {
+                expected_kdf_salt: Some(argon.kdf_salt.clone()),
+                expected_wrapped_account_key: Some(argon.wrapped_account_key.clone()),
                 kdf_iterations: Some(600_000),
                 ..envelope()
             }),

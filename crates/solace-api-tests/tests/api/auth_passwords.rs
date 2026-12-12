@@ -664,3 +664,105 @@ async fn set_password_reset_and_delete_user_are_not_exposed() {
         1
     );
 }
+
+#[tokio::test]
+async fn stale_automatic_rewrap_cannot_replace_a_changed_password_envelope() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let first = envelope(&fake_token());
+    ok(user
+        .put("/api/e2ee/password", first.clone())
+        .await
+        .expect_status(200));
+    let next = envelope(&fake_token());
+    let changed = auth_key("New synthetic password 12", &user.email);
+    ok(user.post("/api/auth/change-password", json!({"email": user.email, "currentPassword": user.password, "newPassword": changed, "passwordEnvelope": next, "revokeOtherSessions": true})).await.expect_status(200));
+    let mut stale = envelope(&fake_token());
+    stale["expectedKdfSalt"] = first["kdfSalt"].clone();
+    stale["expectedWrappedAccountKey"] = first["wrappedAccountKey"].clone();
+    ok(user
+        .put("/api/e2ee/password", stale)
+        .await
+        .expect_status(409));
+    let stored: String = sqlx::query_scalar(
+        "SELECT wrapped_account_key FROM user_encryption_password WHERE user_id = $1",
+    )
+    .bind(&user.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(stored, next["wrappedAccountKey"].as_str().unwrap());
+}
+
+#[tokio::test]
+async fn password_and_envelope_roll_back_when_session_revocation_fails() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.anonymous();
+    ok(other
+        .post(
+            "/api/auth/sign-in/email",
+            json!({"email": user.email, "password": user.password}),
+        )
+        .await
+        .expect_status(200));
+    let initial = envelope(&fake_token());
+    ok(user
+        .put("/api/e2ee/password", initial.clone())
+        .await
+        .expect_status(200));
+    let before: String = sqlx::query_scalar("SELECT password FROM account WHERE user_id = $1")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let trigger = format!("audit_session_{}", hex(8));
+    sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.user_id = '{}' THEN RAISE EXCEPTION 'synthetic deletion failure'; END IF; RETURN OLD; END $$; CREATE TRIGGER {trigger} BEFORE DELETE ON session FOR EACH ROW EXECUTE FUNCTION {trigger}();", user.id)).execute(&app.db).await.unwrap();
+    let changed = auth_key("Another synthetic password 12", &user.email);
+    let request = json!({"email": user.email, "currentPassword": user.password, "newPassword": changed, "passwordEnvelope": envelope(&fake_token()), "revokeOtherSessions": true});
+    ok(user
+        .post("/api/auth/change-password", request.clone())
+        .await
+        .expect_status(500));
+    let after: String = sqlx::query_scalar("SELECT password FROM account WHERE user_id = $1")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    let salt: String =
+        sqlx::query_scalar("SELECT kdf_salt FROM user_encryption_password WHERE user_id = $1")
+            .bind(&user.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(salt, initial["kdfSalt"].as_str().unwrap());
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM session WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        2
+    );
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {trigger} ON session; DROP FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    ok(user
+        .post("/api/auth/change-password", request)
+        .await
+        .expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM session WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        1
+    );
+}

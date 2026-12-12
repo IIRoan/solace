@@ -168,7 +168,6 @@ pub async fn insert_feed<C: ConnectionTrait>(
 
 /// What `PUT /api/subscriptions/:id` changes; `None` leaves a column alone.
 pub struct FeedChanges<'a> {
-    pub name: Option<&'a str>,
     pub sealed: Option<EncryptedName>,
     pub color: Option<&'a str>,
     pub is_active: Option<bool>,
@@ -183,11 +182,7 @@ pub async fn update_feed<C: ConnectionTrait>(
     calendar: calendar::Model,
     changes: FeedChanges<'_>,
 ) -> Result<(calendar_subscription::Model, calendar::Model), sea_orm::DbErr> {
-    let name = if changes.sealed.is_some() {
-        Some("")
-    } else {
-        changes.name
-    };
+    let name = changes.sealed.as_ref().map(|_| "");
     let calendar = if name.is_some() || changes.color.is_some() {
         let mut row: calendar::ActiveModel = calendar.into();
         if let Some(name) = name {
@@ -460,7 +455,7 @@ pub async fn insert_event<C: ConnectionTrait>(
     .await
 }
 
-/// Applies a changed feed event; a feed without a description or location leaves the stored one, as Prisma skipped `undefined`.
+/// Applies the feed's current snapshot, including removed description and location.
 pub async fn update_feed_event<C: ConnectionTrait>(
     db: &C,
     event: calendar_event::Model,
@@ -468,15 +463,11 @@ pub async fn update_feed_event<C: ConnectionTrait>(
 ) -> Result<(), sea_orm::DbErr> {
     let mut row: calendar_event::ActiveModel = event.into();
     row.title = Set(parsed.title.clone());
-    if let Some(description) = &parsed.description {
-        row.description = Set(Some(description.clone()));
-    }
+    row.description = Set(parsed.description.clone());
     row.start = Set(parsed.start);
     row.end = Set(parsed.end);
     row.all_day = Set(parsed.all_day);
-    if let Some(location) = &parsed.location {
-        row.location = Set(Some(location.clone()));
-    }
+    row.location = Set(parsed.location.clone());
     row.recurrence = Set(parsed
         .recurrence
         .as_ref()

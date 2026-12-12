@@ -1,4 +1,4 @@
-//! `/api/subscriptions`: SSRF refusals, feed CRUD, manual sync and ICS imports; feeds are inserted directly because no local feed is fetchable.
+//! `/api/subscriptions`: SSRF refusals, feed CRUD, snapshot reconciliation and ICS imports against isolated local fixtures.
 
 use serde_json::{Value, json};
 use solace_api_tests::seed::{fake_envelope, fake_token};
@@ -144,11 +144,10 @@ async fn create(user: &mut TestUser, url: &str) -> solace_api_tests::client::Api
         "/api/subscriptions",
         json_body(&CreateSubscriptionRequest {
             id: hex(16).into(),
-            name: None,
-            encrypted_name: Some(fake_envelope()),
-            encryption_key_version: Some(1),
+            encrypted_name: fake_envelope(),
+            encryption_key_version: 1,
             url: url.into(),
-            encrypted_url: None,
+            encrypted_url: fake_envelope(),
             color: None,
         }),
     )
@@ -324,106 +323,56 @@ async fn create_rejects_unsupported_schemes_and_credentials() {
 async fn create_validates_the_body() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let url = "https://example.com/feed.ics";
-    let cases = [
+    for (field, invalid, message) in [
+        ("id", json!("feed-1"), "Invalid"),
+        ("url", json!("not a url"), "Invalid url"),
+        ("url", json!("http://[fe80::1%25eth0]/"), "Invalid url"),
         (
-            json!({"id": "feed-1", "name": "X", "url": url}),
-            "Invalid",
-            "id",
-        ),
-        (
-            json!({"id": hex(16), "name": "X", "url": "not a url"}),
-            "Invalid url",
-            "url",
-        ),
-        (
-            json!({"id": hex(16), "name": "X", "url": "http://[fe80::1%25eth0]/"}),
-            "Invalid url",
-            "url",
-        ),
-        (
-            json!({"id": hex(16), "name": 7, "url": url}),
-            "Expected string, received number",
-            "name",
-        ),
-        (
-            json!({"id": hex(16), "name": "X", "url": url, "color": "navy"}),
-            COLOR_MESSAGE,
-            "color",
-        ),
-        (
-            json!({"id": hex(16), "name": "X", "url": url, "color": "#12345"}),
-            COLOR_MESSAGE,
-            "color",
-        ),
-        (
-            json!({"id": hex(16), "encryptedName": 7, "url": url}),
-            "Expected string, received number",
             "encryptedName",
+            json!(7),
+            "Expected string, received number",
         ),
+        ("color", json!("navy"), COLOR_MESSAGE),
+        ("color", json!("#12345"), COLOR_MESSAGE),
         (
-            json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 0, "url": url}),
-            "Number must be greater than or equal to 1",
             "encryptionKeyVersion",
+            json!(0),
+            "Number must be greater than or equal to 1",
         ),
-    ];
-    for (body, message, path) in cases {
-        expect_invalid(
-            &user.post("/api/subscriptions", body.clone()).await,
-            message,
-            path,
-        );
+    ] {
+        let mut body = json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": "https://example.com/feed.ics"});
+        body[field] = invalid;
+        expect_invalid(&user.post("/api/subscriptions", body).await, message, field);
     }
-
     let missing = ok(user
         .post("/api/subscriptions", json!({}))
         .await
         .expect_error(400, "Validation Error", "Required"));
     assert_eq!(
         missing["details"]["issues"],
-        json!([{"path": "id", "message": "Required"}, {"path": "url", "message": "Required"}])
+        json!([
+            {"path":"id","message":"Required"}, {"path":"encryptedName","message":"Required"},
+            {"path":"encryptionKeyVersion","message":"Required"}, {"path":"url","message":"Required"}, {"path":"encryptedUrl","message":"Required"}
+        ])
     );
-    expect_unknown_field(
-        &user
-            .post(
-                "/api/subscriptions",
-                json!({"id": hex(16), "name": "X", "url": url, "userId": user.id}),
-            )
-            .await,
-        "userId",
-    );
+    let body = json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": "https://example.com/feed.ics", "userId": user.id});
+    expect_unknown_field(&user.post("/api/subscriptions", body).await, "userId");
     assert_eq!(own_subscription_count(&app, &user).await, 0);
 }
 
 #[tokio::test]
-async fn create_requires_exactly_one_non_blank_name_before_fetching() {
+async fn create_refuses_readable_or_blank_names_before_fetching() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let url = "http://127.0.0.1/feed.ics";
-    for (body, message, field) in [
-        (
-            json!({"id": hex(16), "name": "   ", "url": url}),
-            "Calendar name is required",
-            "name",
-        ),
-        (
-            json!({"id": hex(16), "url": url}),
-            "Calendar name is required",
-            "name",
-        ),
-        (
-            json!({"id": hex(16), "encryptedName": "   ", "url": url}),
-            "Encrypted calendar name cannot be empty",
-            "encryptedName",
-        ),
-        (
-            json!({"id": hex(16), "name": "Therapy practice", "encryptedName": fake_envelope(), "url": url}),
-            "Send the calendar name either encrypted or readable, not both",
-            "name",
-        ),
-    ] {
-        expect_field_error(&user.post("/api/subscriptions", body).await, message, field);
-    }
+    let mut body = json!({"id": hex(16), "encryptedName": "   ", "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": "http://127.0.0.1/feed.ics"});
+    expect_field_error(
+        &user.post("/api/subscriptions", body.clone()).await,
+        "Encrypted calendar name cannot be empty",
+        "encryptedName",
+    );
+    body["encryptedName"] = json!(fake_envelope());
+    body["name"] = json!("Synthetic private name");
+    expect_unknown_field(&user.post("/api/subscriptions", body).await, "name");
     assert_eq!(own_subscription_count(&app, &user).await, 0);
 }
 
@@ -472,14 +421,13 @@ async fn sealing_a_feed_name_blanks_both_readable_copies_and_then_refuses_readab
         .put(&path, json!({"encryptedName": fake_envelope()}))
         .await;
     assert_eq!(foreign.status.as_u16(), 404);
-    expect_field_error(
+    expect_unknown_field(
         &user
             .put(
                 &path,
-                json!({"name": "Clinic", "encryptedName": fake_envelope()}),
+                json!({"name":"Clinic", "encryptedName":fake_envelope()}),
             )
             .await,
-        "Send the calendar name either encrypted or readable, not both",
         "name",
     );
     assert_eq!(name_columns(&app, &feed).await.0, "Feed");
@@ -515,11 +463,7 @@ async fn sealing_a_feed_name_blanks_both_readable_copies_and_then_refuses_readab
     );
     assert!(readable_feed_names(&mut user).await.is_empty());
 
-    expect_field_error(
-        &user.put(&path, json!({"name": "Clinic"})).await,
-        "This calendar's name is encrypted. Update the app to rename it.",
-        "name",
-    );
+    expect_unknown_field(&user.put(&path, json!({"name":"Clinic"})).await, "name");
     let recolored: CalendarSubscription = ok(user
         .put(&path, json!({"color": "teal"}))
         .await
@@ -550,7 +494,7 @@ async fn sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_
         "the revision is bound to the feed"
     );
     let renamed: CalendarSubscription = ok(user
-        .put(&path, json!({"name": "Clinic"}))
+        .put(&path, json!({"encryptedName": fake_envelope()}))
         .await
         .expect_status(200)
         .and_then(|response| response.dto()));
@@ -559,7 +503,10 @@ async fn sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_
         .put(&path, json!({"encryptedName": fake_envelope(), "expectedNameRevision": original.name_revision, "isActive": false}))
         .await
         .expect_error(409, "Conflict", "The calendar name changed on another device. Try again."));
-    assert_eq!(name_columns(&app, &feed).await.0, "Clinic");
+    assert_eq!(
+        name_columns(&app, &feed).await.2,
+        renamed.calendar.encrypted_name
+    );
     let is_active: bool =
         sqlx::query_scalar("SELECT is_active FROM calendar_subscription WHERE id = $1")
             .bind(&feed.subscription_id)
@@ -595,59 +542,25 @@ async fn sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_
 }
 
 #[tokio::test]
-async fn a_readable_rename_waiting_for_a_seal_cannot_restore_plaintext() {
+async fn readable_renames_are_rejected_for_historical_and_sealed_feeds() {
     let app = TestApp::spawn().await;
-    let user = app.user().await;
+    let mut user = app.user().await;
     let feed = insert_feed(&app, &user, "https://example.com/feed.ics", 0).await;
-    let mut transaction = app.db.begin().await.expect("lock transaction");
-    sqlx::query("SELECT id FROM calendar WHERE id = $1 FOR UPDATE")
-        .bind(&feed.calendar_id)
-        .execute(&mut *transaction)
-        .await
-        .expect("hold calendar lock");
-    let mut legacy = user.agent.clone();
     let path = format!("/api/subscriptions/{}", feed.subscription_id);
-    let rename = tokio::spawn(async move { legacy.put(&path, json!({"name": "Clinic"})).await });
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')",
-            )
-            .fetch_one(&app.db)
-            .await
-            .expect("observe blocked rename");
-            if waiting {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("rename reaches the calendar lock");
-    let ciphertext = fake_envelope();
-    sqlx::query("UPDATE calendar SET name = '', encrypted_name = $1, encryption_state = 'encrypted' WHERE id = $2")
-        .bind(&ciphertext)
-        .bind(&feed.calendar_id)
-        .execute(&mut *transaction)
-        .await
-        .expect("seal while the rename waits");
-    sqlx::query("UPDATE calendar_subscription SET name = '' WHERE id = $1")
-        .bind(&feed.subscription_id)
-        .execute(&mut *transaction)
-        .await
-        .expect("blank the feed name");
-    transaction.commit().await.expect("commit the seal");
-
-    expect_field_error(
-        &rename.await.expect("rename task").expect("rename response"),
-        "This calendar's name is encrypted. Update the app to rename it.",
+    expect_unknown_field(
+        &user.put(&path, json!({"name":"Synthetic name"})).await,
         "name",
     );
-    let columns = name_columns(&app, &feed).await;
-    assert_eq!(
-        (columns.0, columns.1, columns.2),
-        (String::new(), String::new(), Some(ciphertext))
+    let ciphertext = fake_envelope();
+    ok(user
+        .put(&path, json!({"encryptedName": ciphertext}))
+        .await
+        .expect_status(200));
+    expect_unknown_field(
+        &user.put(&path, json!({"name":"Synthetic name"})).await,
+        "name",
     );
+    assert_eq!(name_columns(&app, &feed).await.2, Some(ciphertext));
 }
 
 #[tokio::test]
@@ -775,7 +688,7 @@ async fn update_changes_the_feed_and_its_mirrored_calendar() {
         .put(
             &format!("/api/subscriptions/{}", feed.subscription_id),
             json_body(&UpdateSubscriptionRequest {
-                name: Some("  Team holidays  ".into()),
+                encrypted_name: Some(fake_envelope()),
                 color: Some("teal".into()),
                 is_active: Some(false),
                 sync_interval_minutes: Some(60),
@@ -786,7 +699,7 @@ async fn update_changes_the_feed_and_its_mirrored_calendar() {
         .expect_status(200)
         .and_then(|r| r.dto()));
 
-    assert_eq!(updated.name, "Team holidays");
+    assert_eq!(updated.name, "");
     assert_eq!(
         (updated.is_active, updated.sync_interval_minutes),
         (false, 60)
@@ -796,21 +709,16 @@ async fn update_changes_the_feed_and_its_mirrored_calendar() {
             updated.calendar.name.as_str(),
             updated.calendar.color.as_str()
         ),
-        ("Team holidays", "teal")
+        ("", "teal")
     );
     assert_eq!(updated.count, None, "only the list carries _count");
     assert_eq!(
         subscription_state(&app, &feed.subscription_id).await,
-        ("Team holidays".into(), false, 60, "pending".into(), None)
+        ("".into(), false, 60, "pending".into(), None)
     );
     assert_eq!(
         calendar_state(&app, &feed.calendar_id).await,
-        (
-            "Team holidays".into(),
-            "teal".into(),
-            "subscribed".into(),
-            true
-        )
+        ("".into(), "teal".into(), "subscribed".into(), true)
     );
 
     let paused_only: CalendarSubscription = ok(user
@@ -827,7 +735,7 @@ async fn update_changes_the_feed_and_its_mirrored_calendar() {
             paused_only.name.as_str(),
             paused_only.calendar.color.as_str()
         ),
-        ("Team holidays", "teal"),
+        ("", "teal"),
         "omitted fields stay"
     );
 }
@@ -848,7 +756,7 @@ async fn update_accepts_every_named_color_and_hex_colors() {
         assert_eq!(calendar_state(&app, &feed.calendar_id).await.1, color);
     }
     let renamed: CalendarSubscription = ok(user
-        .put(&path, json!({"name": "Updated"}))
+        .put(&path, json!({"encryptedName": fake_envelope()}))
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
@@ -898,13 +806,12 @@ async fn update_validates_names_intervals_and_fields() {
     let path = format!("/api/subscriptions/{}", feed.subscription_id);
 
     expect_field_error(
-        &user.put(&path, json!({"name": "   "})).await,
-        "Calendar name is required",
-        "name",
+        &user.put(&path, json!({"encryptedName":"   "})).await,
+        "Encrypted calendar name cannot be empty",
+        "encryptedName",
     );
-    expect_field_error(
-        &user.put(&path, json!({"name": "a".repeat(101)})).await,
-        "Calendar name cannot exceed 100 characters",
+    expect_unknown_field(
+        &user.put(&path, json!({"name":"a".repeat(101)})).await,
         "name",
     );
     for (body, message, field) in [
@@ -929,16 +836,19 @@ async fn update_validates_names_intervals_and_fields() {
             "isActive",
         ),
         (
-            json!({"name": null}),
+            json!({"encryptedName": null}),
             "Expected string, received null",
-            "name",
+            "encryptedName",
         ),
     ] {
         expect_invalid(&user.put(&path, body).await, message, field);
     }
     expect_unknown_field(
         &user
-            .put(&path, json!({"name": "X", "userId": user.id}))
+            .put(
+                &path,
+                json!({"encryptedName": fake_envelope(), "userId": user.id}),
+            )
             .await,
         "userId",
     );
@@ -956,13 +866,16 @@ async fn update_validates_names_intervals_and_fields() {
     let longest: CalendarSubscription = ok(user
         .put(
             &path,
-            json!({"name": "b".repeat(100), "syncIntervalMinutes": 1440}),
+            json!({"encryptedName": "b".repeat(100), "syncIntervalMinutes": 1440}),
         )
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
     assert_eq!(
-        (longest.name.len(), longest.sync_interval_minutes),
+        (
+            longest.calendar.encrypted_name.unwrap().len(),
+            longest.sync_interval_minutes
+        ),
         (100, 1440)
     );
 }
@@ -1532,6 +1445,7 @@ async fn a_sealed_create_with_a_private_url_is_refused_and_stores_nothing() {
             json!({
                 "id": hex(16),
                 "encryptedName": fake_envelope(),
+                "encryptionKeyVersion": 1,
                 "url": "http://169.254.169.254/latest/meta-data",
                 "encryptedUrl": fake_envelope(),
             }),
@@ -1542,7 +1456,7 @@ async fn a_sealed_create_with_a_private_url_is_refused_and_stores_nothing() {
         &user
             .post(
                 "/api/subscriptions",
-                json!({"id": hex(16), "encryptedName": fake_envelope(), "url": "https://example.com/feed.ics", "encryptedUrl": "x".repeat(4097)}),
+                json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "url": "https://example.com/feed.ics", "encryptedUrl": "x".repeat(4097)}),
             )
             .await,
         "String must contain at most 4096 character(s)",
@@ -2391,4 +2305,226 @@ async fn imports_are_validated() {
         .await,
         0
     );
+}
+
+struct FeedServer {
+    url: String,
+    answer: std::sync::Arc<std::sync::Mutex<(u16, String, String)>>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for FeedServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl FeedServer {
+    async fn start() -> Self {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://feeds.solace.test:{}/feed.ics",
+            listener.local_addr().unwrap().port()
+        );
+        let answer = std::sync::Arc::new(std::sync::Mutex::new((200, feed(true), "good".into())));
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (served, seen) = (answer.clone(), requests.clone());
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut bytes = vec![0; 8192];
+                let size = stream.read(&mut bytes).await.unwrap();
+                seen.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&bytes[..size]).into_owned());
+                let (status, body, etag) = served.lock().unwrap().clone();
+                let response = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: text/calendar\r\nETag: \"{etag}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        Self {
+            url,
+            answer,
+            requests,
+            task,
+        }
+    }
+}
+
+fn feed(details: bool) -> String {
+    let extra = if details {
+        "DESCRIPTION:Synthetic description\r\nLOCATION:Example meeting room\r\n"
+    } else {
+        ""
+    };
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Solace Test//EN\r\nBEGIN:VEVENT\r\nUID:stable@example.com\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nSUMMARY:Synthetic feed event\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+async fn subscribe(user: &mut TestUser, server: &FeedServer) -> (String, Value) {
+    let id = hex(16);
+    let request = json!({"id": id, "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": server.url});
+    ok(user
+        .post("/api/subscriptions", request.clone())
+        .await
+        .expect_status(200));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM calendar_subscription WHERE id = $1 AND last_sync_status = 'success'",
+            )
+            .bind(&id)
+            .fetch_one(&user.db)
+            .await
+            .unwrap();
+            if count == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    (id, request)
+}
+
+#[tokio::test]
+async fn subscription_creation_requires_sealed_fields_and_rolls_back_replays() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    for field in ["encryptedName", "encryptedUrl", "encryptionKeyVersion"] {
+        let mut request = json!({"id": hex(16), "encryptedName": fake_envelope(), "encryptionKeyVersion": 1, "encryptedUrl": fake_envelope(), "url": server.url});
+        request.as_object_mut().unwrap().remove(field);
+        ok(user
+            .post("/api/subscriptions", request)
+            .await
+            .expect_status(400));
+    }
+    assert!(server.requests.lock().unwrap().is_empty());
+    let (_, request) = subscribe(&mut user, &server).await;
+    ok(user
+        .post("/api/subscriptions", request)
+        .await
+        .expect_status(409));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_subscription WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar WHERE user_id = $1 AND is_sync_only",
+            &user.id
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calendars_clear_it() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let (id, _) = subscribe(&mut user, &server).await;
+    let path = format!("/api/subscriptions/{id}/sync");
+    for broken in [
+        "not a calendar",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:broken@example.com\r\nDTSTART:invalid\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    ] {
+        *server.answer.lock().unwrap() = (200, broken.into(), "broken".into());
+        ok(user
+            .post(&path, json!({"url": server.url}))
+            .await
+            .expect_status(400));
+        assert_eq!(
+            count(
+                &app.db,
+                "SELECT count(*) FROM calendar_event WHERE user_id = $1",
+                &user.id
+            )
+            .await,
+            1
+        );
+        let etag: Option<String> =
+            sqlx::query_scalar("SELECT etag FROM calendar_subscription WHERE id = $1")
+                .bind(&id)
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(etag.as_deref(), Some("\"good\""));
+    }
+    *server.answer.lock().unwrap() = (304, String::new(), "good".into());
+    ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        1
+    );
+    *server.answer.lock().unwrap() = (
+        200,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n".into(),
+        "empty".into(),
+    );
+    ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn feed_details_removed_by_the_provider_are_cleared_once() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let (id, _) = subscribe(&mut user, &server).await;
+    *server.answer.lock().unwrap() = (200, feed(false), "removed".into());
+    let path = format!("/api/subscriptions/{id}/sync");
+    let changed = ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(changed["eventsUpdated"], 1);
+    let details: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT description, location FROM calendar_event WHERE subscription_id = $1",
+    )
+    .bind(&id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(details, (None, None));
+    let unchanged = ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(unchanged["eventsUpdated"], 0);
 }

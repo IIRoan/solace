@@ -1337,11 +1337,11 @@ export class CalendarApiService {
     }
   }
 
-  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null, expectedUpdatedAt: Date): Promise<ListIdea> {
     try {
       const item = await this.client.put<Schema<"ListItem">>(
         `/api/lists/items/${encodeURIComponent(id)}`,
-        (await this.sealListIdea(id, content, share)) satisfies Schema<"UpdateListItemRequest">,
+        { ...(await this.sealListIdea(id, content, share)), expectedUpdatedAt: expectedUpdatedAt.toISOString() } satisfies Schema<"UpdateListItemRequest">,
       );
       return this.listIdeaFrom(item, content);
     } catch (error) {
@@ -1355,7 +1355,7 @@ export class CalendarApiService {
       board.ideas.map((idea) => {
         const content = idea.content;
         if (idea.shareId !== null || !content) return idea;
-        return this.updateListIdea(idea.id, content, share).catch(() => idea);
+        return this.updateListIdea(idea.id, content, share, idea.updatedAt).catch(() => idea);
       }),
     );
     return { ...board, ideas };
@@ -1363,14 +1363,19 @@ export class CalendarApiService {
 
   /** Copies every idea of an ended shared list into the account's own before leaving it, so neither account loses one. */
   private async leaveEndedListShare(board: ListBoard): Promise<ListBoard> {
+    if (board.ideas.some((idea) => idea.shareId !== null && idea.content === null)) {
+      throw new Error("Open every idea on this device before leaving the shared list.");
+    }
     const own = board.ideas.filter((idea) => idea.shareId === null);
-    const ownIds = new Set(own.map((idea) => idea.id));
+    const ownById = new Map(own.map((idea) => [idea.id, idea]));
     const copies = await Promise.all(
       board.ideas.map(async (idea) => {
         const content = idea.content;
         if (idea.shareId === null || !content) return null;
         const id = await this.listCopyId(idea.id);
-        return ownIds.has(id) ? null : this.createListIdea(id, content, null);
+        const existing = ownById.get(id);
+        if (existing && !existing.content) throw new Error("Open the saved copy before leaving the shared list.");
+        return existing ? null : this.createListIdea(id, content, null);
       }),
     );
     const shared = board.share?.sections;
@@ -1921,7 +1926,7 @@ export class CalendarApiService {
   ): Promise<Pick<Schema<"CreateSubscriptionRequest">, "encryptedName" | "encryptionKeyVersion">> {
     const { encryptedName, encryptionKeyVersion } =
       await this.e2ee.attachCalendarEncryptionShadow({ name });
-    if (!encryptedName) throw new Error("Calendar name is required");
+    if (!encryptedName || encryptionKeyVersion === undefined) throw new Error("Calendar name is required");
     return { encryptedName, encryptionKeyVersion };
   }
 

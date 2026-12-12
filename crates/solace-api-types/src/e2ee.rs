@@ -308,6 +308,12 @@ pub struct RegisterDeviceRequest {
 pub struct PasswordEnvelopeRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
+    pub expected_kdf_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expected_wrapped_account_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub create_only: Option<bool>,
     /// The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]

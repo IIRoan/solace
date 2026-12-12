@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use axum::http::HeaderMap;
 use regex_lite::Regex;
-use sea_orm::TransactionTrait;
+use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
 use solace_api_types::account::{
     AuthStatus, DeleteAccountResponse, EmailAvailability, EmailAvailabilityCode,
 };
@@ -93,12 +93,21 @@ pub async fn status(
     })
 }
 
-/// `deleteAccount`: the Stalwart mailbox first, so a failure there keeps the whole account for a retry.
+/// Records deletion before external cleanup; a failed step stays pending and can be retried idempotently.
 pub async fn delete(state: &AppState, user: &RouteUser) -> Result<DeleteAccountResponse, AppError> {
     let existing = store::find_user(&state.db, &user.id)
         .await?
         .ok_or_else(|| AppError::NotFound("User account not found".into()))?;
+    let _provisioning = crate::mail::queries::acquire_provisioning_lock(state, &user.id).await?;
     let mailbox = queries::mailbox(&state.db, &user.id).await?;
+    state
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            state.db.get_database_backend(),
+            "INSERT INTO account_deletion (user_id) VALUES ($1) ON CONFLICT DO NOTHING",
+            [user.id.clone().into()],
+        ))
+        .await?;
     // Read before the mailbox and its directory entry are removed.
     let mut emails: Vec<String> = [Some(&existing.email), mailbox.as_ref().map(|m| &m.email)]
         .into_iter()
@@ -107,9 +116,9 @@ pub async fn delete(state: &AppState, user: &RouteUser) -> Result<DeleteAccountR
         .filter(|email| !email.is_empty())
         .collect();
     emails.dedup();
-    mail::service::delete_mailbox_for_user(state, &user.id).await?;
     let transaction = state.db.begin().await?;
     avatars::delete_current(state, &transaction, &user.id).await?;
+    mail::service::delete_mailbox_for_user_locked(state, &transaction, &user.id).await?;
     queries::delete_user(&transaction, &user.id, &emails).await?;
     transaction.commit().await?;
     tracing::warn!("Deleted user account");
@@ -118,6 +127,51 @@ pub async fn delete(state: &AppState, user: &RouteUser) -> Result<DeleteAccountR
         message: "Account deleted successfully".into(),
         deleted_user_id: user.id.clone().into(),
     })
+}
+
+pub async fn deletion_pending<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<bool, sea_orm::DbErr> {
+    Ok(db
+        .query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT user_id FROM account_deletion WHERE user_id = $1",
+            [user_id.into()],
+        ))
+        .await?
+        .is_some())
+}
+
+pub fn start_deletions(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            if retry_deletions(&state).await.is_err() {
+                tracing::warn!("Pending account deletion pass failed");
+            }
+        }
+    })
+}
+
+pub async fn retry_deletions(state: &AppState) -> Result<(), AppError> {
+    let rows = state.db.query_all_raw(Statement::from_string(state.db.get_database_backend(),
+        "SELECT u.id, u.email, u.name FROM account_deletion d JOIN \"user\" u ON u.id = d.user_id ORDER BY d.created_at LIMIT 20")).await?;
+    for row in rows {
+        let user = RouteUser {
+            id: row.try_get("", "id")?,
+            email: row.try_get("", "email")?,
+            name: row.try_get("", "name")?,
+        };
+        if !matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(30), delete(state, &user)).await,
+            Ok(Ok(_))
+        ) {
+            tracing::warn!("Account deletion remains pending");
+        }
+    }
+    Ok(())
 }
 
 struct Desired {

@@ -81,6 +81,7 @@ async fn in_process(
     env: &TestEnv,
     mode: Mode,
     configure: impl FnOnce(&mut Config),
+    local_feed: bool,
 ) -> (String, String, ScratchDatabase) {
     let name = format!("solace_test_run_{}", hex(8));
     let mut admin = sqlx::PgConnection::connect(&env.database_url)
@@ -91,7 +92,7 @@ async fn in_process(
         .await
         .expect("clone the template database (run `cargo xtask test-env template`)");
     let database_url = env.database_url_for(&name).expect("scratch database url");
-    let base_url = serve_rust(env, mode, &database_url, configure).await;
+    let base_url = serve_rust(env, mode, &database_url, configure, local_feed).await;
     let scratch = ScratchDatabase {
         admin_url: env.database_url.clone(),
         name,
@@ -105,6 +106,7 @@ async fn serve_rust(
     mode: Mode,
     database_url: &str,
     configure: impl FnOnce(&mut Config),
+    local_feed: bool,
 ) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -128,10 +130,14 @@ async fn serve_rust(
     })
     .expect("server config");
     configure(&mut config);
-    let pool = solace_server::db::connect(database_url, solace_server::db::DEFAULT_POOL_SIZE)
+    let pool = solace_server::db::connect(database_url, config.database_pool_size)
         .await
         .expect("server pool");
-    let state = solace_server::state::AppState::new(config, pool).expect("server state");
+    let mut state = solace_server::state::AppState::new(config, pool).expect("server state");
+    if local_feed {
+        state.safe_fetch = solace_server::integrations::safe_fetch::SafeFetch::local_test_server()
+            .expect("local feed fixture");
+    }
     tokio::spawn(solace_server::serve(
         listener,
         state,
@@ -151,11 +157,17 @@ pub struct TestUser {
 }
 
 impl TestApp {
+    pub async fn spawn_with_feed() -> Self {
+        let env = TestEnv::from_env().expect("test environment");
+        let mode = mode();
+        let (base_url, database_url, scratch) = in_process(&env, mode, |_| {}, true).await;
+        Self::connect(env, mode, base_url, &database_url, Some(scratch)).await
+    }
     /// Configuration cases need an isolated in-process server even when the suite targets `API_BASE_URL`.
     pub async fn spawn_with_config(configure: impl FnOnce(&mut Config)) -> Self {
         let env = TestEnv::from_env().expect("test environment");
         let mode = mode();
-        let (base_url, database_url, scratch) = in_process(&env, mode, configure).await;
+        let (base_url, database_url, scratch) = in_process(&env, mode, configure, false).await;
         Self::connect(env, mode, base_url, &database_url, Some(scratch)).await
     }
 
@@ -169,7 +181,7 @@ impl TestApp {
                 (base_url, env.database_url.clone(), None)
             }
             Err(_) => {
-                let (base_url, database_url, scratch) = in_process(&env, mode, |_| {}).await;
+                let (base_url, database_url, scratch) = in_process(&env, mode, |_| {}, false).await;
                 (base_url, database_url, Some(scratch))
             }
         };

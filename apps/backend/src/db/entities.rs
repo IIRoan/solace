@@ -3,6 +3,7 @@
 pub mod prelude;
 
 pub mod account;
+pub mod account_deletion;
 pub mod calendar;
 pub mod calendar_event;
 pub mod calendar_subscription;
@@ -23,6 +24,7 @@ pub mod mail_policy_monitor;
 pub mod mail_vault_backup;
 pub mod notification_job;
 pub mod notification_log;
+pub mod notification_push_delivery;
 pub mod passkey;
 pub mod push_device;
 pub mod rate_limit;
