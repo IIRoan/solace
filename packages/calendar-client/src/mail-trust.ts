@@ -1,8 +1,10 @@
 import {
   MAIL_TRUST_MAX_CIPHERTEXT_LENGTH,
   MailTrustBlockedError,
+  normalizeEmailAddress,
   normalizeMailTrustAddress,
   observeMailTrustKey,
+  parseRecipientString,
   parseMailTrustState,
   type MailTrustInspectedKey,
   type MailTrustObservedKey,
@@ -209,6 +211,16 @@ export class MailTrustClient {
     const { state } = await this.open();
     const pin = state.pins.find((candidate) => candidate.email === email);
     return pin ? { pin, key: await this.inspectSavedPin(pin) } : undefined;
+  }
+  /** Whether this device saved a key for any of these addresses; such a correspondent never gets unencrypted mail. */
+  async hasSavedKey(emails: readonly string[]): Promise<boolean> {
+    const addresses = new Set(
+      emails.map((email) =>
+        normalizeEmailAddress(parseRecipientString(email).email),
+      ),
+    );
+    const { state } = await this.open();
+    return state.pins.some((pin) => addresses.has(pin.email));
   }
   async lookupVerificationKey(emailInput: string): Promise<string | undefined> {
     const saved = await this.verificationPin(

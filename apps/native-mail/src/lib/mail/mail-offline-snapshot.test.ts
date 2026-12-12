@@ -399,6 +399,7 @@ describe("snapshot guards", () => {
     });
     expect(isMailOfflineSnapshot(valid)).toBe(true);
     expect(isMailOfflineSnapshot({ ...valid, version: 1 })).toBe(false);
+    expect(isMailOfflineSnapshot({ ...valid, version: 2 })).toBe(false);
     expect(isMailOfflineSnapshot({ ...valid, lists: [{}] })).toBe(false);
     expect(
       isMailOfflineSnapshot({ ...valid, decrypted: [{ messageId: "a" }] }),

@@ -79,5 +79,9 @@ export async function resolveOutgoingMessageBody(input: {
       const { resolveTrustedMailRecipient } = await import("./mail-trust");
       return resolveTrustedMailRecipient(input.runtime, email, sealer.isCurrent);
     },
+    hasSavedRecipientKey: async (recipients) => {
+      const { hasSavedMailKey } = await import("./mail-trust");
+      return hasSavedMailKey(input.runtime, recipients);
+    },
   });
 }

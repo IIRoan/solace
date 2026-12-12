@@ -1,7 +1,8 @@
 import type { Schema } from "@workspace/api-contracts";
-import type {
-  MailBootstrapRequest,
-  MailDemoConfig,
+import {
+  pinSolaceMailDomain,
+  type MailBootstrapRequest,
+  type MailDemoConfig,
 } from "@workspace/calendar-core";
 import { z } from "@workspace/calendar-core/zod";
 import type { HttpClient, RequestOptions } from "./http-client";
@@ -133,11 +134,19 @@ function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
 export class MailApiService {
   constructor(private readonly client: HttpClient) {}
 
+  /** The mail config, whose domain must be the one this build pins for its API. */
   async getConfig(): Promise<MailDemoConfig> {
-    return parse(
+    const config = parse(
       mailConfigSchema,
       await this.client.get<unknown>("/api/mail/config"),
     );
+    return {
+      ...config,
+      defaultDomain: pinSolaceMailDomain(
+        config.defaultDomain,
+        this.client.baseURL,
+      ),
+    };
   }
 
   async getAccountStatus() {

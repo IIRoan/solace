@@ -1,4 +1,5 @@
 import { afterEach, expect, it, jest } from "@jest/globals";
+import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import { HttpClient } from "../http-client";
 import { MailApiService } from "../mail-api-service";
 
@@ -30,11 +31,32 @@ const config = (defaultDomain: string) => ({
   },
 });
 
-it("returns the config with unset limits read as undefined", async () => {
-  respond(config("solace.onl"));
-  const read = await service("https://api.solace.onl").getConfig();
-  expect(read.defaultDomain).toBe("solace.onl");
-  expect(read.serverLimits?.maxMailboxes).toBeUndefined();
+it("returns the config with the domain this build pins for its API", async () => {
+  respond(config(" Solace.ONL "));
+  const pinned = await service("https://api.solace.onl").getConfig();
+  expect(pinned.defaultDomain).toBe("solace.onl");
+  expect(pinned.serverLimits?.maxMailboxes).toBeUndefined();
+});
+
+it.each(["evil.example", "", "solace.test"])(
+  "refuses %j from the production API, so Mail never starts on it",
+  async (domain) => {
+    respond(config(domain));
+    await expect(service("https://api.solace.onl").getConfig()).rejects.toThrow(
+      UntrustedMailDomainError,
+    );
+  },
+);
+
+it("accepts the test domain from a local API but still refuses an unknown one", async () => {
+  respond(config("solace.test"));
+  await expect(service("http://localhost:4001").getConfig()).resolves.toMatchObject({
+    defaultDomain: "solace.test",
+  });
+  respond(config("evil.example"));
+  await expect(service("http://localhost:4001").getConfig()).rejects.toThrow(
+    UntrustedMailDomainError,
+  );
 });
 
 it("refuses an answer that does not match the contract", async () => {

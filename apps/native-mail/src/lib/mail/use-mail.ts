@@ -22,7 +22,6 @@ import {
   getSimpleLoginForward,
   MAIL_UNSUBSCRIBED_KEYWORD,
   completeMailSendAttempt,
-  resolveEncryptionInternalDomain,
   resolveMailboxMessagesPageSize,
   resolveMessageReplyFrom,
   shouldEncryptOutgoingMail,
@@ -971,10 +970,12 @@ export function useSendMessage(runtime: MailRuntime | undefined) {
         ...(input.cc ?? []),
         ...(input.bcc ?? []),
       ];
-      const internalDomain = resolveEncryptionInternalDomain(
-        refreshedRuntime.config.defaultDomain,
-      );
-      if (!shouldEncryptOutgoingMail(allRecipients, internalDomain)) {
+      if (
+        !shouldEncryptOutgoingMail(
+          allRecipients,
+          refreshedRuntime.config.defaultDomain,
+        )
+      ) {
         await refreshedRuntime.client.ensureEncryptOnAppendDisabled(
           refreshedRuntime.session,
         );

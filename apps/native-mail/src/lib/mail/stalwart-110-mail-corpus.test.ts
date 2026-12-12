@@ -71,6 +71,7 @@ jest.mock("./mail-trust", () => ({
         )
         .mailApiService.getRecipientKey(email)
     ).publicKeyArmored,
+  hasSavedMailKey: async () => false,
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({
   mailApiService: {

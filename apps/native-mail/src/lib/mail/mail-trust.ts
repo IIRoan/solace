@@ -156,6 +156,14 @@ export async function resolveTrustedMailRecipient(
   });
 }
 
+/** Whether this device saved a key for any of these recipients, which then never get unencrypted mail. */
+export async function hasSavedMailKey(
+  runtime: MailRuntime,
+  emails: string[],
+): Promise<boolean> {
+  return (await clientFor(runtime)).hasSavedKey(emails);
+}
+
 export async function lookupPinnedMailSender(
   runtime: MailRuntime,
   email: string,

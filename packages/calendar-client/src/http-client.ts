@@ -93,7 +93,7 @@ function asNonEmptyString(value: unknown): string | undefined {
 }
 
 export class HttpClient {
-  private baseURL: string;
+  readonly baseURL: string;
   private timeout: number;
   private retries: number;
   private retryDelay: number;

@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
+import { UntrustedMailDomainError } from "../mail-addresses";
 import type { ScopedOutgoingJmapMessage } from "../mail-jmap-email-set";
 import {
   sealMailForSelf,
@@ -28,6 +29,7 @@ function createSealer() {
 }
 
 const getRecipientPublicKey = jest.fn(async (email: string) => `key:${email}`);
+const hasSavedRecipientKey = jest.fn(async (_recipients: string[]) => false);
 const attachment = {
   filename: "notes.txt",
   contentType: "text/plain",
@@ -127,6 +129,7 @@ describe("sealOutgoingMessageBody", () => {
       },
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
     });
 
     expect(body).toMatchObject({
@@ -155,6 +158,7 @@ describe("sealOutgoingMessageBody", () => {
       content: { text: "Secret" },
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
     });
 
     expect(body).toMatchObject({
@@ -172,6 +176,48 @@ describe("sealOutgoingMessageBody", () => {
     expect(getRecipientPublicKey).not.toHaveBeenCalledWith("alice@solace.onl");
   });
 
+  it("refuses unencrypted mail to a recipient whose key this device saved, before anything is sealed", async () => {
+    const { encrypt, upload, sealer } = createSealer();
+    const saved = jest.fn(async (_recipients: string[]) => true);
+
+    await expect(
+      sealOutgoingMessageBody({
+        recipients: ["pinned@elsewhere.example", "friend@example.com"],
+        senderEmail: "alice@solace.onl",
+        internalDomain: "solace.onl",
+        content: { text: "Hello" },
+        sealer,
+        getRecipientPublicKey,
+        hasSavedRecipientKey: saved,
+      }),
+    ).rejects.toThrow(
+      "Someone on this message has a saved encryption key, so it can't be sent unencrypted.",
+    );
+    expect(saved).toHaveBeenCalledWith([
+      "pinned@elsewhere.example",
+      "friend@example.com",
+    ]);
+    expect(encrypt).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses to decide encryption without a mail domain", async () => {
+    const { encrypt, sealer } = createSealer();
+
+    await expect(
+      sealOutgoingMessageBody({
+        recipients: ["bob@solace.onl"],
+        senderEmail: "alice@solace.onl",
+        internalDomain: " ",
+        content: { text: "Hello" },
+        sealer,
+        getRecipientPublicKey,
+        hasSavedRecipientKey,
+      }),
+    ).rejects.toThrow(UntrustedMailDomainError);
+    expect(encrypt).not.toHaveBeenCalled();
+  });
+
   it("carries sealed attachment MIME through raw import so delivery recognizes encryption", async () => {
     const { encrypt, upload, sealer } = createSealer();
 
@@ -182,6 +228,7 @@ describe("sealOutgoingMessageBody", () => {
       content: { text: "See attached", attachments: [attachment] },
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
     });
 
     expect(body).toMatchObject({
@@ -237,6 +284,7 @@ describe("outgoing snapshot boundaries", () => {
         current = false;
         return "peer-key";
       },
+      hasSavedRecipientKey,
     };
     await expect(sealOutgoingMessageBody(input)).rejects.toThrow(
       "mailbox changed",

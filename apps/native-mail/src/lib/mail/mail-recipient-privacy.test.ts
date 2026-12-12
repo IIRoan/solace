@@ -228,7 +228,8 @@ it.each([
       internalDomain: "solace.test",
       content: { text: TEXT },
       sealer: createSealer([]),
-        getRecipientPublicKey: async (email) => {
+      hasSavedRecipientKey: async () => false,
+      getRecipientPublicKey: async (email) => {
         const key = keys.find(
           (entry) => entry.email === email.trim().toLowerCase(),
         );
@@ -261,6 +262,7 @@ it("preserves rich text and attachments through the actual engine", async () => 
       ],
     },
     sealer: createSealer(uploads),
+    hasSavedRecipientKey: async () => false,
     getRecipientPublicKey: async () => getKey(3).publicKey.armor(),
   });
   expect(result.pgpMimeMessage).toContain("-----BEGIN PGP MESSAGE-----");
@@ -290,6 +292,7 @@ it("keeps self-only drafts and external Sent copies anonymous and readable", asy
     internalDomain: "solace.test",
     content: { text: TEXT },
     sealer,
+    hasSavedRecipientKey: async () => false,
     getRecipientPublicKey: async () => {
       throw new Error("External send must not fetch an internal key");
     },

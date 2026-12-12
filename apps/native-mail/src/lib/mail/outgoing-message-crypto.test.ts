@@ -1,5 +1,6 @@
 import { mailApiService } from "@workspace/native-core/lib/api";
 import { encryptForRecipients, ensureVaultLoaded, signDetached } from "./mail-crypto";
+import { hasSavedMailKey } from "./mail-trust";
 import { resolveOutgoingMessageBody } from "./outgoing-message-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import { StalwartJmapClient } from "./jmap-client";
@@ -21,6 +22,7 @@ jest.mock("./mail-trust", () => ({
         )
         .mailApiService.getRecipientKey(email)
     ).publicKeyArmored,
+  hasSavedMailKey: jest.fn(),
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({
   mailApiService: { getRecipientKey: jest.fn() },
@@ -72,6 +74,7 @@ describe("resolveOutgoingMessageBody", () => {
       source: "internal",
       trust: "verified",
     });
+    jest.mocked(hasSavedMailKey).mockResolvedValue(false);
     (encryptForRecipients as jest.Mock).mockResolvedValue({ armoredMessage: ARMORED });
     uploadBlob.mockResolvedValue({
       blobId: "sealed-blob",
@@ -108,6 +111,23 @@ describe("resolveOutgoingMessageBody", () => {
       "text/plain",
     );
     expect(getRecipientKey).not.toHaveBeenCalled();
+  });
+
+  it("refuses unencrypted mail when a recipient's key is saved on this device", async () => {
+    jest.mocked(hasSavedMailKey).mockResolvedValue(true);
+    await expect(
+      resolveOutgoingMessageBody({
+        runtime: createRuntime(),
+        recipients: ["bob@solace.onl", "friend@example.com"],
+        plaintext: "Hello",
+      }),
+    ).rejects.toThrow("Someone on this message has a saved encryption key");
+    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), [
+      "bob@solace.onl",
+      "friend@example.com",
+    ]);
+    expect(encryptForRecipients).not.toHaveBeenCalled();
+    expect(uploadBlob).not.toHaveBeenCalled();
   });
 
   it("carries sealed internal attachment MIME through raw import", async () => {
