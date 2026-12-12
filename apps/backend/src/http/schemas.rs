@@ -212,9 +212,11 @@ pub fn event_participant_input_schema() -> Schema {
 }
 
 /// An event's participants: each is a row, a copy in every listed instance and possibly an invitation mail.
+pub const MAX_EVENT_PARTICIPANTS: usize = 200;
+
 pub fn event_participants_schema() -> Schema {
     zod::array(event_participant_input_schema())
-        .max(200)
+        .max(MAX_EVENT_PARTICIPANTS)
         .optional()
 }
 

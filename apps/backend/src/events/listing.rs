@@ -2,19 +2,20 @@
 
 use std::collections::HashMap;
 
-use sea_orm::ConnectionTrait;
+use sea_orm::{AccessMode, ConnectionTrait, IsolationLevel, TransactionTrait};
 use solace_api_types::events::{
     Event, EventList, EventParticipant, EventSearchCorpus, EventSearchCorpusQuery,
     EventSearchQuery, EventSearchResults, RecurrenceException, SearchEvent, SearchLabel,
 };
 
-use super::queries;
+use super::queries::{self, LIST_BUDGET_BYTES, LIST_OVER_BUDGET};
 use super::recurrence::{self, Exception, ExceptionType};
 use super::view::{self, Relations};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
 use crate::db::entities::calendar_event;
 use crate::error::AppError;
+use crate::http::rate_limit::{self, Limit};
 use crate::http::zod::js_trim;
 use crate::instant;
 use crate::state::AppState;
@@ -25,9 +26,6 @@ const WEEKDAY_FALLBACK_RULE: &str = r#"{"frequency":"daily","interval":1,"byWeek
 
 /// The widest client range is native's five months of month pages; two years leaves room to spare.
 const MAX_RANGE_DAYS: i64 = 732;
-/// The JSON one range may send: busy calendars send a few MiB, while a daily 64 KiB event over a year would exceed it.
-const RESPONSE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
-const OVER_BUDGET: &str = "Too many events in this date range. Request a shorter range.";
 
 /// Counts the JSON a response would carry and refuses it before it outgrows the budget.
 struct Budget(usize);
@@ -41,7 +39,7 @@ impl Budget {
         self.0 = size
             .checked_mul(copies)
             .and_then(|bytes| self.0.checked_sub(bytes))
-            .ok_or_else(|| AppError::validation(OVER_BUDGET))?;
+            .ok_or_else(|| AppError::validation(LIST_OVER_BUDGET))?;
         Ok(())
     }
 }
@@ -67,6 +65,7 @@ pub async fn list(
     start: &str,
     end: &str,
 ) -> Result<EventList, AppError> {
+    rate_limit::enforce("event-list", &user.id, Limit::per_minute(120))?;
     if start.is_empty() || end.is_empty() {
         return Err(AppError::validation(
             "Start and end date parameters are required",
@@ -88,38 +87,39 @@ pub async fn list(
             "Date range must not exceed {MAX_RANGE_DAYS} days"
         )));
     }
-    let db = &state.db;
-    let (regular, recurring, modified, categories, calendars) = tokio::try_join!(
-        queries::regular_in_range(db, &user.id, range_start, range_end),
-        queries::recurring(db, &user.id),
-        queries::modified_in_range(db, &user.id, range_start, range_end),
+    let transaction = state
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let db = &transaction;
+    let models = queries::listed_in_range(db, &user.id, range_start, range_end).await?;
+    let (categories, calendars) = tokio::try_join!(
         crate::categories::queries::active(db, &user.id),
         crate::calendars::queries::owned_by(db, &user.id),
     )?;
-    let all: Vec<&calendar_event::Model> =
-        regular.iter().chain(&recurring).chain(&modified).collect();
+    let all: Vec<_> = models.iter().collect();
     let relations = Relations::load(db, &all, true).await?;
-    let mut budget = Budget(RESPONSE_BUDGET_BYTES);
+    let mut budget = Budget(LIST_BUDGET_BYTES);
     let mut events: Vec<(time::PrimitiveDateTime, Event)> = Vec::new();
-    for model in &regular {
-        let event = view::with_participants(model, &relations)?;
-        budget.charge(&event, 1)?;
-        events.push((model.start, event));
+    for model in &models {
+        if model.recurrence.is_some() {
+            events.extend(expand(
+                model,
+                &relations,
+                range_start,
+                range_end,
+                &mut budget,
+            )?);
+        } else {
+            let event = view::with_participants(model, &relations)?;
+            budget.charge(&event, 1)?;
+            events.push((model.start, event));
+        }
     }
-    for series in &recurring {
-        events.extend(expand(
-            series,
-            &relations,
-            range_start,
-            range_end,
-            &mut budget,
-        )?);
-    }
-    for model in &modified {
-        let event = view::with_participants(model, &relations)?;
-        budget.charge(&event, 1)?;
-        events.push((model.start, event));
-    }
+    transaction.commit().await?;
     events.retain(|(_, event)| {
         !event
             .participants

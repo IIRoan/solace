@@ -492,10 +492,15 @@ async fn mirror(
     let content = text(&response.body);
     drop(response);
     let timezone = queries::user_timezone(&state.db, &feed.user_id).await?;
-    let parsed = parse::parse(&content, &timezone);
+    let mut parsed = parse::parse(&content, &timezone);
     drop(content);
     if !parsed.complete || !parsed.errors.is_empty() {
         return Err(AppError::field("The calendar feed is invalid", "url"));
+    }
+    for event in &mut parsed.events {
+        if let Some(people) = &mut event.participants {
+            people.truncate(crate::http::schemas::MAX_EVENT_PARTICIPANTS);
+        }
     }
     let counts = reconcile(&state.db, feed, &parsed.events).await?;
     queries::record_sync(&state.db, &feed.id, None, Some(validators)).await?;

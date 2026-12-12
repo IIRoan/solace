@@ -1,3 +1,4 @@
+import { MAX_EVENT_DESCRIPTION_LENGTH, MAX_EVENT_LOCATION_LENGTH } from "@workspace/calendar-core";
 import { useRef } from "react";
 import { TextInput, View, type TextInputInstance } from "react-native";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -38,7 +39,7 @@ export function EventFormNotesFields({
             onChangeText={onChangeLocation}
             placeholder="Location"
             placeholderTextColor={theme.colors.mutedForeground}
-            maxLength={255}
+            maxLength={MAX_EVENT_LOCATION_LENGTH}
             returnKeyType="done"
             blurOnSubmit
             onFocus={() => onFieldFocus(locationInputRef.current)}
@@ -57,7 +58,7 @@ export function EventFormNotesFields({
             onChangeText={onChangeDescription}
             placeholder="Description"
             placeholderTextColor={theme.colors.mutedForeground}
-            maxLength={1000}
+            maxLength={MAX_EVENT_DESCRIPTION_LENGTH}
             multiline
             textAlignVertical="top"
             onFocus={() => onFieldFocus(descriptionInputRef.current)}

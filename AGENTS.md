@@ -104,6 +104,8 @@ Historical names and app/mail settings/recent contacts use `GET/PUT /api/e2ee/re
 - Logging: `tracing` with opaque ids only; messages through `telemetry::redact_pii`.
 - Before committing changes that affect Rust code, dependencies, build tooling, API contracts, database migrations, or backend/worker runtime behavior, run `cargo xtask check` (fmt, clippy, tests, the whole suite on Rust in both modes, codegen diffs, Jest destinations, memory budgets). For documentation, frontend, or infrastructure/configuration-only changes with no such impact, run checks relevant to the changed files; do not compile Rust or run the full Rust suite solely because you are committing.
 
+Event editors share the 1,000-character description and 255-character location limits from `calendar-core` validation; loaded text is never truncated. Event listings are rate-limited per account and measure source rows, relations and metadata in one read-only repeatable-read snapshot before loading content (16 MiB and 10,000 rows), then charge the expanded response separately. Server-fetched feeds retain their organizer and at most 200 participants on every sync.
+
 ## 4. Data layer: TanStack Query (MUST)
 
 - Server state lives in TanStack Query; UI state in local state or React Context. **No other state library** (enforced).

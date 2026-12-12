@@ -2528,3 +2528,34 @@ async fn feed_details_removed_by_the_provider_are_cleared_once() {
         .and_then(|r| r.value()));
     assert_eq!(unchanged["eventsUpdated"], 0);
 }
+
+#[tokio::test]
+async fn oversized_feeds_keep_the_organizer_and_cap_participants_on_every_sync() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let attendees: String = (0..250)
+        .map(|n| format!("ATTENDEE;CN=Guest {n}:mailto:guest-{n}@example.com\r\n"))
+        .collect();
+    let content = feed(false).replace(
+        "END:VEVENT",
+        &format!("ORGANIZER;CN=Host:mailto:host@example.com\r\n{attendees}END:VEVENT"),
+    );
+    *server.answer.lock().unwrap() = (200, content.clone(), "large".into());
+    let (id, _) = subscribe(&mut user, &server).await;
+    let counts = || {
+        sqlx::query_as::<_, (i64, i64)>("SELECT count(*), count(*) FILTER (WHERE p.role = 'organizer' AND p.email = 'host@example.com') FROM event_participant p JOIN calendar_event e ON e.id = p.event_id WHERE e.subscription_id = $1").bind(&id).fetch_one(&app.db)
+    };
+    assert_eq!(counts().await.unwrap(), (200, 1));
+    *server.answer.lock().unwrap() = (200, content, "again".into());
+    let result = ok(user
+        .post(
+            &format!("/api/subscriptions/{id}/sync"),
+            json!({"url": server.url}),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(result["eventsUpdated"], 0);
+    assert_eq!(counts().await.unwrap(), (200, 1));
+}

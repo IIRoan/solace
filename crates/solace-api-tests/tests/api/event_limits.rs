@@ -256,3 +256,94 @@ async fn a_listing_over_the_response_budget_is_refused() {
     .await;
     assert_eq!(month.events.len(), 29);
 }
+
+#[tokio::test]
+async fn listings_refuse_oversized_source_rows_even_when_no_instance_would_be_returned() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut series = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    series.recurrence = Some(r#"{"frequency":"daily","interval":1,"count":1}"#.into());
+    let id = create_event(&mut owner, &series).await.id.0;
+    sqlx::query(
+        "UPDATE calendar_event SET encrypted_content = repeat('x', 17 * 1024 * 1024) WHERE id = $1",
+    )
+    .bind(&id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    expect_plain_error(
+        &owner
+            .get("/api/events?start=2100-03-01T00:00:00.000Z&end=2100-03-31T00:00:00.000Z")
+            .await,
+        "Too many events in this date range. Request a shorter range.",
+    );
+    sqlx::query("UPDATE calendar_event SET encrypted_content = 'sealed' WHERE id = $1")
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let category = hex(16);
+    sqlx::query("INSERT INTO event_category (id, name, color, is_active, user_id, updated_at, encrypted_name) VALUES ($1, '', 'teal', false, $2, now(), repeat('x', 17 * 1024 * 1024))")
+        .bind(&category).bind(&owner.id).execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE calendar_event SET category_id = $1 WHERE id = $2")
+        .bind(&category)
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    expect_plain_error(
+        &owner
+            .get("/api/events?start=2100-03-01T00:00:00.000Z&end=2100-03-31T00:00:00.000Z")
+            .await,
+        "Too many events in this date range. Request a shorter range.",
+    );
+    let mut unrelated = app.user().await;
+    list_events(&mut unrelated, FUTURE_START, FUTURE_END).await;
+}
+
+#[tokio::test]
+async fn listings_bound_tiny_rows_and_related_content_before_loading_them() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    sqlx::query("INSERT INTO calendar_event (id, user_id, calendar_id, start, \"end\", encrypted_content, encryption_key_version, title, updated_at) SELECT md5($1 || n::text), $1, $2, timestamp '2099-03-02 09:00:00', timestamp '2099-03-02 10:00:00', 'sealed', 2, '', now() FROM generate_series(1, 10001) n")
+        .bind(&owner.id).bind(&calendar).execute(&app.db).await.unwrap();
+    let path = "/api/events?start=2099-03-01T00:00:00.000Z&end=2099-03-31T00:00:00.000Z";
+    expect_plain_error(
+        &owner.get(path).await,
+        "Too many events in this date range. Request a shorter range.",
+    );
+    sqlx::query("DELETE FROM calendar_event WHERE user_id = $1")
+        .bind(&owner.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let id = create_event(
+        &mut owner,
+        &encrypted_event(&calendar, FUTURE_START, FUTURE_END),
+    )
+    .await
+    .id
+    .0;
+    sqlx::query("UPDATE event_participant SET display_name = repeat('x', 17 * 1024 * 1024) WHERE event_id = $1")
+        .bind(&id).execute(&app.db).await.unwrap();
+    expect_plain_error(
+        &owner.get(path).await,
+        "Too many events in this date range. Request a shorter range.",
+    );
+}
+
+#[tokio::test]
+async fn listings_are_rate_limited_per_account() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let path = format!("/api/events?start={FUTURE_START}&end={FUTURE_END}");
+    for _ in 0..120 {
+        ok(owner.get(&path).await.expect_status(200));
+    }
+    let limited = ok(owner.get(&path).await.expect_status(429));
+    assert!(limited.headers.get("retry-after").is_some());
+    let mut unrelated = app.user().await;
+    ok(unrelated.get(&path).await.expect_status(200));
+}
