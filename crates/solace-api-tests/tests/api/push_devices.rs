@@ -462,6 +462,9 @@ async fn the_test_push_queues_an_opaque_reminder_job() {
     .await
     .expect("outbox row");
     let payload: Value = serde_json::from_str(&job.4).expect("payload json");
+    let parsed = solace_server::notifications::payload::parse(&job.4)
+        .expect("the worker accepts the API's payload");
+    assert_eq!(serde_json::to_value(parsed).unwrap(), payload);
     assert_eq!(
         payload,
         json!({"kind": "event_reminder", "eventId": "test-notification", "minutesBefore": 15}),

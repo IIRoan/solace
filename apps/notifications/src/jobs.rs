@@ -61,7 +61,7 @@ pub fn retry_delay(attempts: i32) -> Duration {
     delay
 }
 
-/// Leases due jobs for two minutes and counts the attempt; another worker skips locked rows.
+/// Leases work immediately before dispatch and counts its start; another worker skips locked rows.
 const CLAIM_PENDING: &str = r#"
     WITH picked AS (
         SELECT id
@@ -151,7 +151,7 @@ pub async fn mark_failed(
             last_error = $3,
             claimed_at = NULL,
             updated_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND status = 'pending'
         "#,
     )
     .bind(id)
@@ -180,7 +180,8 @@ pub async fn insert_log(db: &PgPool, job: &Job, status: &str) -> Result<(), sqlx
         r#"
         INSERT INTO notification_log (
             id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, NOW(), $6, NOW())
+        ) SELECT $1, $2, $3, $4, $5, NOW(), $6, NOW()
+          FROM notification_job WHERE id = $7 AND user_id = $3
         "#,
     )
     .bind(id)
@@ -189,9 +190,45 @@ pub async fn insert_log(db: &PgPool, job: &Job, status: &str) -> Result<(), sqlx
     .bind(&job.channel)
     .bind(i32::try_from(job.minutes_before()).unwrap_or_default())
     .bind(status)
+    .bind(&job.id)
     .execute(db)
     .await?;
     Ok(())
+}
+
+pub async fn delivered_devices(db: &PgPool, job_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT token_hash FROM notification_push_delivery WHERE job_id = $1")
+        .bind(job_id)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn record_push_delivery(
+    db: &PgPool,
+    job_id: &str,
+    token_hash: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO notification_push_delivery (job_id, token_hash) SELECT id, $2 FROM notification_job WHERE id = $1 ON CONFLICT DO NOTHING")
+        .bind(job_id).bind(token_hash).execute(db).await?;
+    Ok(())
+}
+
+pub async fn reminder_current(db: &PgPool, job: &Job) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+        SELECT 1 FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
+        WHERE en.id = $1 AND en.event_id = $2 AND ce.user_id = $3 AND en.is_enabled
+          AND FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
+          AND en.minutes_before = $5
+    )"#,
+    )
+    .bind(&job.payload.schedule_id)
+    .bind(job.event_id())
+    .bind(&job.user_id)
+    .bind(job.payload.due_at)
+    .bind(job.minutes_before())
+    .fetch_one(db)
+    .await
 }
 
 #[derive(Debug, Clone)]

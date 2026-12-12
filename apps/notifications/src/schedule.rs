@@ -113,6 +113,7 @@ pub async fn claim_due(db: &PgPool, now: PrimitiveDateTime) -> Result<usize, sql
                 &due.user_id,
                 &due.event_id,
                 Reminder {
+                    schedule_id: due.id.clone(),
                     minutes_before: due.minutes_before,
                     due_at: Some(due.due_at),
                 },
@@ -144,24 +145,23 @@ pub fn channels_for(due: &Due) -> Vec<&'static str> {
 
 /// Which reminder of the event a job sends, and when it was due.
 struct Reminder {
+    schedule_id: String,
     minutes_before: i32,
     due_at: Option<i64>,
 }
 
 /// Opaque refs only; the encrypted title is read at push time.
 fn reminder_payload(event_id: &str, reminder: &Reminder, email_fallback: bool) -> String {
-    let mut payload = json!({
-        "kind": "event_reminder",
-        "eventId": event_id,
-        "minutesBefore": reminder.minutes_before,
-    });
-    if let Some(due_at) = reminder.due_at {
-        payload["dueAt"] = json!(due_at);
-    }
-    if email_fallback {
-        payload["emailFallback"] = json!(true);
-    }
-    payload.to_string()
+    json!(crate::payload::Payload {
+        kind: "event_reminder".into(),
+        event_id: event_id.into(),
+        schedule_id: reminder.schedule_id.clone(),
+        minutes_before: Some(i64::from(reminder.minutes_before)),
+        due_at: reminder.due_at,
+        email_fallback,
+        ..Default::default()
+    })
+    .to_string()
 }
 
 async fn insert_job<'e>(
@@ -188,11 +188,13 @@ pub async fn queue_email_fallback<'e>(
     db: impl Executor<'e, Database = Postgres>,
     user_id: &str,
     event_id: &str,
-    minutes_before: i64,
+    payload: &crate::payload::Payload,
 ) -> Result<(), sqlx::Error> {
     let reminder = Reminder {
-        minutes_before: i32::try_from(minutes_before).unwrap_or_default(),
-        due_at: None,
+        schedule_id: payload.schedule_id.clone(),
+        minutes_before: i32::try_from(payload.minutes_before.unwrap_or_default())
+            .unwrap_or_default(),
+        due_at: payload.due_at,
     };
     insert_job(db, user_id, event_id, reminder, "email", false).await
 }
@@ -232,6 +234,7 @@ mod tests {
     #[test]
     fn payloads_carry_opaque_refs_and_flag_the_deferring_push() {
         let reminder = |due_at| Reminder {
+            schedule_id: "n1".into(),
             minutes_before: 15,
             due_at,
         };
@@ -239,7 +242,7 @@ mod tests {
             serde_json::from_str(&reminder_payload("e1", &reminder(None), false)).unwrap();
         assert_eq!(
             payload,
-            json!({"kind": "event_reminder", "eventId": "e1", "minutesBefore": 15})
+            json!({"kind": "event_reminder", "eventId": "e1", "scheduleId": "n1", "minutesBefore": 15})
         );
         let flagged: serde_json::Value =
             serde_json::from_str(&reminder_payload("e1", &reminder(None), true)).unwrap();
@@ -254,6 +257,11 @@ mod tests {
             dated["dueAt"],
             json!(1_700_000_000),
             "the push shows the start from when it was due, not when it went out"
+        );
+        assert_eq!(
+            solace_server::notifications::job_payload::sanitize(dated.as_object().unwrap())
+                .unwrap(),
+            dated
         );
         assert_eq!(
             crate::payload::parse(&dated.to_string()).and_then(|p| p.due_at),
