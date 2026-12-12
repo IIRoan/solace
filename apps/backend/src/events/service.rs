@@ -188,10 +188,8 @@ fn assert_no_reserved_participants(
 }
 
 /// Any rule problem answers the same message, as the TypeScript catch-all did.
-fn assert_recurrence(rule: &str) -> Result<(), AppError> {
-    let valid = recurrence::parse_rule(rule)
-        .is_some_and(|rule| recurrence::validate_rule(&rule).is_empty());
-    if !valid {
+pub fn assert_recurrence(rule: &str) -> Result<(), AppError> {
+    if !recurrence::is_valid(rule) {
         tracing::error!("Recurrence validation error");
         return Err(AppError::field(
             "Invalid recurrence rule format",

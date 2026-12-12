@@ -1,4 +1,5 @@
 import ICAL from "ical.js";
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import {
   type IcsEventZone,
   resolveIcsEventZone,
@@ -91,7 +92,12 @@ function recurrence(
     byMonthDay: rule.parts.BYMONTHDAY,
     byMonth: rule.parts.BYMONTH,
   });
-  return JSON.stringify(parsed);
+  const json = JSON.stringify(parsed);
+  // The API refuses the whole import over a rule it would not store, so only this event is skipped.
+  const stored = RecurrenceEngine.parseRecurrenceRule(json);
+  if (!stored || RecurrenceEngine.validateRecurrenceRule(stored).length > 0)
+    throw new Error("Unsupported recurrence");
+  return json;
 }
 
 function participants(component: IcsComponent): EventParticipantInput[] {

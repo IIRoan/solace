@@ -74,7 +74,6 @@ import type {
   UpdateSettingsRequest,
   PutRecentContactsRequest,
   PutMailSettingsRequest,
-  RecurrencePreview,
   RecurrenceRule,
   EditRecurringEventRequest,
   CalendarDeleteResponse,
@@ -1691,22 +1690,6 @@ export class CalendarApiService {
       );
     } catch (error) {
       throw this.transformError(error, "Failed to validate recurrence rule");
-    }
-  }
-
-  async previewRecurrence(
-    eventStart: string,
-    eventEnd: string,
-    recurrenceRule: string | RecurrenceRule,
-    previewDays?: number,
-  ): Promise<RecurrencePreview> {
-    try {
-      return await this.client.post<Schema<"RecurrencePreview">>(
-        "/api/recurring/preview",
-        { eventStart, eventEnd, recurrenceRule, previewDays },
-      );
-    } catch (error) {
-      throw this.transformError(error, "Failed to generate recurrence preview");
     }
   }
 

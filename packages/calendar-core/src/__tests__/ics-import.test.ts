@@ -89,6 +89,35 @@ END:VEVENT`),
     });
   });
 
+  it("skips events whose rule the API would refuse, so the rest still import", () => {
+    const result = parseIcsImport(
+      wrap(`BEGIN:VEVENT
+UID:monthly-weekday
+DTSTART:20260601T090000Z
+SUMMARY:Weekday in a monthly rule
+RRULE:FREQ=MONTHLY;BYDAY=MO
+END:VEVENT
+BEGIN:VEVENT
+UID:count-and-until
+DTSTART:20260601T090000Z
+SUMMARY:Both ends
+RRULE:FREQ=DAILY;COUNT=3;UNTIL=20260610T090000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:biweekly
+DTSTART:20260601T090000Z
+SUMMARY:Biweekly
+RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO
+END:VEVENT`),
+      "UTC",
+    );
+    expect(result.errors).toEqual([
+      "Event 1 has invalid dates, participants, or an unsupported recurrence rule.",
+      "Event 2 has invalid dates, participants, or an unsupported recurrence rule.",
+    ]);
+    expect(result.events.map((event) => event.sourceUid)).toEqual(["biweekly"]);
+  });
+
   it("reads floating times in the calendar's zone, else the user's, never a VTIMEZONE's", () => {
     const vtimezone = `BEGIN:VTIMEZONE
 TZID:Asia/Tokyo

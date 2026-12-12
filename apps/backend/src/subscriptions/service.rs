@@ -29,6 +29,7 @@ use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
 use crate::events::participants;
 use crate::events::queries as events_queries;
+use crate::events::service::assert_recurrence;
 use crate::http::zod::{js_length, js_trim};
 use crate::instant;
 use crate::integrations::ics::Participant;
@@ -757,6 +758,9 @@ pub async fn import_ics(
 ) -> Result<ImportIcsResponse, AppError> {
     for entry in &request.encrypted_events {
         require_bound_content(Some(&entry.encrypted_content), entry.encryption_key_version)?;
+        if let Some(rule) = entry.recurrence.as_deref().filter(|rule| !rule.is_empty()) {
+            assert_recurrence(rule)?;
+        }
     }
     let calendar_id = request.calendar_id.0.as_str();
     let mut entries: Vec<_> = request.encrypted_events.iter().collect();

@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use solace_api_types::events::{Event, ParticipantInput};
 use solace_api_types::recurring::{
-    DeleteRecurringQuery, EditRecurringRequest, PreviewInstance, PreviewRecurrenceRequest,
-    RecurrencePattern, RecurrencePatterns, RecurrencePreview, RecurrenceRule, RecurrenceRuleInput,
-    RecurrenceValidation, RecurringDeleted, RecurringUpdates,
+    DeleteRecurringQuery, EditRecurringRequest, RecurrencePattern, RecurrencePatterns,
+    RecurrenceRule, RecurrenceRuleInput, RecurrenceValidation, RecurringDeleted, RecurringUpdates,
 };
 use time::PrimitiveDateTime;
 
@@ -20,10 +19,10 @@ use crate::error::AppError;
 use crate::events::encryption::{
     BOUND_EVENT_CONTENT_VERSION, require_bound_content, resolve_invitation_content,
 };
-use crate::events::recurrence::{generate_instances, validate_rule};
+use crate::events::recurrence::validate_rule;
 use crate::events::service::{
-    assert_editable, invitation_event, is_attendee_invitation, is_writable, refuse_plaintext,
-    refuse_synced,
+    assert_editable, assert_recurrence, invitation_event, is_attendee_invitation, is_writable,
+    refuse_plaintext, refuse_synced,
 };
 use crate::events::view::{Relations, event_dto};
 use crate::events::{participants, queries as events, trash};
@@ -32,8 +31,6 @@ use crate::instant;
 use crate::invitations::request;
 use crate::state::AppState;
 
-const MS_PER_DAY: i64 = 86_400_000;
-const DEFAULT_PREVIEW_DAYS: i32 = 90;
 const NOT_FOUND: &str = "Recurring event not found or access denied";
 
 /// `validate`: the parsed rule (echoed as JSON, unknown keys of rule text included), its errors and description.
@@ -62,45 +59,6 @@ pub fn validate(input: &RecurrenceRuleInput) -> RecurrenceValidation {
         description,
         rule: Some(parsed.json),
     }
-}
-
-fn preview_error() -> AppError {
-    AppError::field("Failed to generate preview", "recurrenceRule")
-}
-
-/// `preview`: the occurrences from the start through `previewDays` later, without the semantic checks.
-pub fn preview(request: &PreviewRecurrenceRequest) -> Result<RecurrencePreview, AppError> {
-    let parsed = rules::parse_input(&request.recurrence_rule).ok_or_else(preview_error)?;
-    let days = i64::from(request.preview_days.unwrap_or(DEFAULT_PREVIEW_DAYS));
-    let instances = match instant::parse_js_date(&request.event_start) {
-        Some(start) => generate_instances(
-            start,
-            &parsed.json.to_string(),
-            start,
-            start + days * MS_PER_DAY,
-            &[],
-        )
-        .map_err(|_| preview_error())?,
-        // An Invalid Date start matches no occurrence, but a zoned rule cannot read it at all.
-        None if parsed.rule.timezone.is_some() => return Err(preview_error()),
-        None => Vec::new(),
-    };
-    let description = rules::describe(&parsed).ok_or_else(preview_error)?;
-    let instances = instances
-        .into_iter()
-        .map(|instance| {
-            instant::from_unix_millis(instance.date_ms).map(|date| PreviewInstance {
-                date: instant::iso(date),
-                is_original: instance.is_original,
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(preview_error)?;
-    Ok(RecurrencePreview {
-        total_instances: instances.len() as i64,
-        instances,
-        description,
-    })
 }
 
 /// `getCommonPatterns`.
@@ -368,6 +326,13 @@ pub async fn edit(
     assert_editable(&user.id, &existing.row, &existing.participants)?;
     let updates = &request.updates;
     require_bound_content(new_ciphertext(updates), updates.encryption_key_version)?;
+    if let Some(rule) = updates
+        .recurrence
+        .as_deref()
+        .filter(|rule| !rule.is_empty())
+    {
+        assert_recurrence(rule)?;
+    }
     let calendar = assert_targets_owned(state, &user.id, &existing.row, updates).await?;
     refuse_plaintext(
         &calendar,
@@ -584,44 +549,6 @@ mod tests {
             validated(&RecurrenceRuleInput::Rule(rule)),
             json!({"valid": false, "errors": ["Failed to parse recurrence rule"], "description": null})
         );
-    }
-
-    #[test]
-    fn previews_expand_from_the_start_and_fail_with_one_message() {
-        let request = |start: &str, rule: &str, days: Option<i32>| PreviewRecurrenceRequest {
-            event_start: start.into(),
-            event_end: start.into(),
-            recurrence_rule: rule_text(rule),
-            preview_days: days,
-        };
-        let daily = r#"{"frequency":"daily","interval":1}"#;
-        let preview_of = |start: &str, rule: &str, days| preview(&request(start, rule, days));
-        assert_eq!(
-            preview_of("2099-03-02T09:00:00.000Z", daily, None)
-                .unwrap()
-                .total_instances,
-            91
-        );
-        assert_eq!(
-            preview_of("2099-03-02T09:00:00.000Z", daily, Some(7))
-                .unwrap()
-                .total_instances,
-            8
-        );
-        let nowhere = preview_of("nope", daily, None).unwrap();
-        assert_eq!(
-            (nowhere.total_instances, nowhere.description.as_str()),
-            (0, "Daily")
-        );
-        let zoned = r#"{"frequency":"daily","interval":1,"timezone":"Europe/Amsterdam"}"#;
-        for (start, rule) in [("nope", zoned), ("2099-03-02T09:00:00.000Z", "{}")] {
-            let error = preview_of(start, rule, None).unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                "Failed to generate preview",
-                "{start} {rule}"
-            );
-        }
     }
 
     #[test]

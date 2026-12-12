@@ -3277,36 +3277,6 @@
         }
       }
     },
-    "/api/recurring/preview": {
-      "post": {
-        "tags": [
-          "Recurring"
-        ],
-        "summary": "The occurrences of a rule from the start through `previewDays` (90 by default) later.",
-        "operationId": "previewRecurrence",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewRecurrenceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecurrencePreview"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/recurring/validate": {
       "post": {
         "tags": [
@@ -8587,46 +8557,6 @@
         },
         "additionalProperties": false
       },
-      "PreviewInstance": {
-        "type": "object",
-        "required": [
-          "date",
-          "isOriginal"
-        ],
-        "properties": {
-          "date": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "isOriginal": {
-            "type": "boolean"
-          }
-        }
-      },
-      "PreviewRecurrenceRequest": {
-        "type": "object",
-        "required": [
-          "eventStart",
-          "eventEnd",
-          "recurrenceRule"
-        ],
-        "properties": {
-          "eventEnd": {
-            "type": "string"
-          },
-          "eventStart": {
-            "type": "string"
-          },
-          "previewDays": {
-            "type": "integer",
-            "format": "int32",
-            "description": "7 to 365 days from the start; 90 when omitted."
-          },
-          "recurrenceRule": {
-            "$ref": "#/components/schemas/RecurrenceRuleInput"
-          }
-        },
-        "additionalProperties": false
-      },
       "ProfileLookupRequest": {
         "type": "object",
         "required": [
@@ -9023,29 +8953,6 @@
             "propertyNames": {
               "type": "string"
             }
-          }
-        }
-      },
-      "RecurrencePreview": {
-        "type": "object",
-        "required": [
-          "instances",
-          "description",
-          "totalInstances"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "instances": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PreviewInstance"
-            }
-          },
-          "totalInstances": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },

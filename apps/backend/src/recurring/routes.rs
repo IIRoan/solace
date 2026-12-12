@@ -1,11 +1,11 @@
-//! `/api/recurring`: rule validation and preview, common patterns, and scoped series edits and deletes.
+//! `/api/recurring`: rule validation, common patterns, and scoped series edits and deletes.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use solace_api_types::events::Event;
 use solace_api_types::recurring::{
-    DeleteRecurringQuery, EditRecurringRequest, PreviewRecurrenceRequest, RecurrencePatterns,
-    RecurrencePreview, RecurrenceValidation, RecurringDeleted, ValidateRecurrenceRequest,
+    DeleteRecurringQuery, EditRecurringRequest, RecurrencePatterns, RecurrenceValidation,
+    RecurringDeleted, ValidateRecurrenceRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -24,14 +24,6 @@ use crate::request_schema;
 use crate::state::AppState;
 
 request_schema!(ValidateRecurrenceRequest => zod::object([("rule", recurrence_rule_schema())]).strict());
-
-request_schema!(PreviewRecurrenceRequest => zod::object([
-    ("eventStart", zod::string()),
-    ("eventEnd", zod::string()),
-    ("recurrenceRule", recurrence_rule_schema()),
-    ("previewDays", zod::number().int().gte(7.0).lte(365.0).optional()),
-])
-.strict());
 
 request_schema!(EditRecurringRequest => zod::object([
     ("editScope", recurrence_scope_schema()),
@@ -65,7 +57,6 @@ request_schema!(DeleteRecurringQuery => zod::object([
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(validate))
-        .routes(routes!(preview))
         .routes(routes!(edit, delete))
         .routes(routes!(patterns))
 }
@@ -78,16 +69,6 @@ pub async fn validate(
     ValidJson(body): ValidJson<ValidateRecurrenceRequest>,
 ) -> Result<Json<RecurrenceValidation>, AppError> {
     Ok(Json(service::validate(&body.rule)))
-}
-
-/// The occurrences of a rule from the start through `previewDays` (90 by default) later.
-#[utoipa::path(post, path = "/api/recurring/preview", operation_id = "previewRecurrence", tag = "Recurring", request_body = PreviewRecurrenceRequest, responses((status = 200, body = RecurrencePreview)))]
-#[tracing::instrument(skip_all)]
-pub async fn preview(
-    _: RouteUser,
-    ValidJson(body): ValidJson<PreviewRecurrenceRequest>,
-) -> Result<Json<RecurrencePreview>, AppError> {
-    Ok(Json(service::preview(&body)?))
 }
 
 /// Edits one occurrence (detached), this and future occurrences (a split), or the whole series.

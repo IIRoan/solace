@@ -348,7 +348,6 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<e2ee::RetainedContentQuery>(),
         check::<e2ee::RetainedContentEnvelope>(),
         check::<e2ee::MigrateAccountKeysRequest>(),
-        check::<recurring::PreviewRecurrenceRequest>(),
         check::<profiles::ProfileLookupRequest>(),
         check::<riftbound::ResolveRiftboundStoreRequest>(),
         check::<riftbound::RiftboundEventsRequest>(),

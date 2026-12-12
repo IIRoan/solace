@@ -477,7 +477,10 @@ pub async fn update_feed_event<C: ConnectionTrait>(
     if let Some(location) = &parsed.location {
         row.location = Set(Some(location.clone()));
     }
-    row.recurrence = Set(parsed.recurrence.as_ref().map(RecurrenceRule::to_json));
+    row.recurrence = Set(parsed
+        .recurrence
+        .as_ref()
+        .and_then(RecurrenceRule::stored_json));
     row.timezone = Set(resolve_timezone(parsed.timezone.as_deref()));
     row.synced_at = Set(Some(instant::now()));
     row.update(db).await.map(|_| ())

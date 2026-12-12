@@ -156,6 +156,11 @@ pub fn validate_rule(rule: &Rule) -> Vec<String> {
     errors
 }
 
+/// A rule the API may store: readable, with nothing `validate_rule` refuses.
+pub fn is_valid(json: &str) -> bool {
+    parse_rule(json).is_some_and(|rule| validate_rule(&rule).is_empty())
+}
+
 fn time_clip(time: f64) -> f64 {
     if !time.is_finite() || time.abs() > 8.64e15 {
         return f64::NAN;

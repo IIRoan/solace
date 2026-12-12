@@ -1471,23 +1471,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recurring/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** The occurrences of a rule from the start through `previewDays` (90 by default) later. */
-        post: operations["previewRecurrence"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/recurring/validate": {
         parameters: {
             query?: never;
@@ -2994,20 +2977,6 @@ export interface components {
             wrappedAccountKey: string;
             wrappedSearchKey: string;
         };
-        PreviewInstance: {
-            date: components["schemas"]["Timestamp"];
-            isOriginal: boolean;
-        };
-        PreviewRecurrenceRequest: {
-            eventEnd: string;
-            eventStart: string;
-            /**
-             * Format: int32
-             * @description 7 to 365 days from the start; 90 when omitted.
-             */
-            previewDays?: number;
-            recurrenceRule: components["schemas"]["RecurrenceRuleInput"];
-        };
         ProfileLookupRequest: {
             emails: string[];
         };
@@ -3125,12 +3094,6 @@ export interface components {
             patterns: {
                 [key: string]: components["schemas"]["RecurrencePattern"];
             };
-        };
-        RecurrencePreview: {
-            description: string;
-            instances: components["schemas"]["PreviewInstance"][];
-            /** Format: int64 */
-            totalInstances: number;
         };
         /** @description The JSON object stored (as text) in `calendar_event.recurrence`. */
         RecurrenceRule: {
@@ -6208,29 +6171,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecurrencePatterns"];
-                };
-            };
-        };
-    };
-    previewRecurrence: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewRecurrenceRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecurrencePreview"];
                 };
             };
         };

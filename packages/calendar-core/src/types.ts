@@ -444,15 +444,6 @@ export type RecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
 
 export type RecurrenceRule = SharedRecurrenceRule;
 
-export interface RecurrencePreview {
-  instances: Array<{
-    date: string;
-    isOriginal: boolean;
-  }>;
-  description: string;
-  totalInstances: number;
-}
-
 export type RecurrenceEditScope = "this_only" | "this_and_future" | "all";
 export type RecurrenceDeleteScope = "this_only" | "this_and_future" | "all";
 

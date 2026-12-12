@@ -1700,6 +1700,62 @@ async fn an_unreadable_rule_fails_only_its_event() {
 }
 
 #[tokio::test]
+async fn staged_rules_keep_only_what_event_saves_accept() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let summary = stage(
+        &mut user,
+        &[
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "UID:a-thanksgiving@example.com",
+            "DTSTART:20991126T170000Z",
+            "SUMMARY:Thanksgiving",
+            "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=4TH",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:b-both-ends@example.com",
+            "DTSTART:20990302T090000Z",
+            "SUMMARY:Both ends",
+            "RRULE:FREQ=DAILY;COUNT=3;UNTIL=20990310T090000Z",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:c-sparse@example.com",
+            "DTSTART:20990302T090000Z",
+            "SUMMARY:Sparse",
+            "RRULE:FREQ=DAILY;INTERVAL=1000",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ],
+    )
+    .await;
+    assert_eq!(summary.events_created, 3, "{:?}", summary.errors);
+    let rules: Vec<Option<Value>> = staged_rows(&app, &user)
+        .await
+        .into_iter()
+        .map(|row| {
+            row.5
+                .map(|rule| serde_json::from_str(&rule).expect("rule json"))
+        })
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            Some(
+                json!({"frequency": "yearly", "interval": 1, "byMonth": [11], "timezone": "Etc/UTC"})
+            ),
+            Some(
+                json!({"frequency": "daily", "interval": 1, "until": "2099-03-10T09:00:00.000Z", "timezone": "Etc/UTC"})
+            ),
+            None,
+        ],
+        "weekdays a yearly rule ignores and a COUNT beside UNTIL are dropped; a rule events refuse leaves one event"
+    );
+}
+
+#[tokio::test]
 async fn floating_times_are_read_in_the_users_zone() {
     let app = TestApp::spawn().await;
     let mut user = amsterdam_user(&app).await;
