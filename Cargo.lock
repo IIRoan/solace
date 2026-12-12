@@ -5445,7 +5445,6 @@ dependencies = [
  "image",
  "jiff",
  "p256 0.14.0",
- "pbkdf2",
  "percent-encoding",
  "pgp",
  "rand 0.10.3",

@@ -680,7 +680,7 @@ async fn competing_first_devices_open_the_same_committed_password_envelope() {
     let mut second = user.agent.clone();
     let a = PasswordEnvelopeRequest {
         create_only: Some(true),
-        enrollment_auth_key: Some(crate::helpers::auth_key(&user.password, &user.email)),
+        enrollment_auth_key: Some(user.password.clone()),
         key_version: Some(2),
         ..envelope()
     };
@@ -1225,7 +1225,7 @@ async fn account_key_migration_is_owned_compare_and_replace_and_cannot_be_downgr
         .expect_status(200));
     let next = PasswordEnvelopeRequest {
         key_version: Some(2),
-        enrollment_auth_key: Some(crate::helpers::auth_key(&owner.password, &owner.email)),
+        enrollment_auth_key: Some(owner.password.clone()),
         ..envelope()
     };
     let body = json!({
@@ -1352,8 +1352,9 @@ async fn account_key_migration_is_owned_compare_and_replace_and_cannot_be_downgr
             Method::POST,
             "/api/auth/change-password",
             Some(json!({
+                "email":owner.email,
                 "currentPassword":owner.password,
-                "newPassword":solace_api_tests::seed::fake_token(),
+                "newPassword":crate::helpers::auth_key(&solace_api_tests::seed::fake_token(), &owner.email),
                 "passwordEnvelope":old,
             })),
             &headers,
@@ -1446,8 +1447,9 @@ async fn encryption_writes_refuse_unsupported_and_mismatched_generations() {
         .post(
             "/api/auth/change-password",
             json!({
+                "email": owner.email,
                 "currentPassword": owner.password,
-                "newPassword": solace_api_tests::seed::fake_token(),
+                "newPassword": crate::helpers::auth_key(&solace_api_tests::seed::fake_token(), &owner.email),
                 "passwordEnvelope": next,
             }),
         )

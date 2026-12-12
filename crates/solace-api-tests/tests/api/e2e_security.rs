@@ -129,7 +129,7 @@ async fn sign_in_is_rate_limited() {
         let response = ok(agent
             .post(
                 "/api/auth/sign-in/email",
-                json!({"email": email, "password": "not-the-password"}),
+                json!({"email": email, "password": crate::helpers::wrong_key()}),
             )
             .await);
         statuses.push(response.status.as_u16());

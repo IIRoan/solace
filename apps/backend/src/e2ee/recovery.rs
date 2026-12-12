@@ -11,7 +11,7 @@ use solace_api_types::e2ee::{RecoveryKitRequest, RecoveryKitStatus};
 
 use super::service::{self, PasswordKeys};
 use crate::auth::guard::RouteUser;
-use crate::auth::password::{self, Verdict};
+use crate::auth::password;
 use crate::auth::store;
 use crate::db::entities::{passkey, user, user_recovery_kit};
 use crate::email;
@@ -126,6 +126,12 @@ pub async fn store(
             "recoveryAuthKey",
         ));
     }
+    if !password::is_auth_key(&request.current_password) {
+        return Err(AppError::field(
+            "Only a derived auth key is accepted",
+            "currentPassword",
+        ));
+    }
     let wrapped = service::wrapped_keys(
         &request.wrapped_account_key,
         &request.wrapped_search_key,
@@ -134,23 +140,14 @@ pub async fn store(
     let stored = store::credential_account(&state.db, &user.id)
         .await?
         .and_then(|account| account.password);
-    let verdict = match stored.as_deref() {
-        Some(stored) => password::verify(stored, &request.current_password, &user.email)
+    let matched = match stored.as_deref() {
+        Some(stored) => password::verify(stored, &request.current_password)
             .await
             .map_err(AppError::internal)?,
-        None => Verdict::Mismatch,
+        None => false,
     };
-    match verdict {
-        Verdict::Match { .. } => {}
-        Verdict::Mismatch => {
-            return Err(AppError::field("Incorrect password", "currentPassword"));
-        }
-        Verdict::UpgradeRequired => {
-            return Err(AppError::field(
-                "Sign out and sign in again, then create your recovery kit",
-                "currentPassword",
-            ));
-        }
+    if !matched {
+        return Err(AppError::field("Incorrect password", "currentPassword"));
     }
     let verifier = password::hash_secret(&request.recovery_auth_key)
         .await

@@ -11,10 +11,10 @@ use solace_api_types::auth::{AuthUser, StatusFlag};
 use solace_api_types::e2ee::PasswordEnvelopeRequest;
 
 use super::api::{ApiError, codes, json, validate};
-use super::email_password::{check_auth_key_email, check_new_password};
+use super::email_password::{check_auth_key_email, require_auth_key};
 use super::guard;
 use super::hooks::{self, Reply};
-use super::password::{self, Verdict};
+use super::password;
 use super::pipeline::AuthBody;
 use super::session;
 use super::sessions::{require_session, require_step_up};
@@ -57,12 +57,18 @@ struct PasswordBody {
 
 static VERIFY: LazyLock<Schema> = LazyLock::new(|| zod::object([("password", zod::string())]));
 
-/// The current password must match; a legacy hash can only be checked once the client resends it raw.
-fn require_match(verdict: Verdict) -> Result<(), ApiError> {
-    match verdict {
-        Verdict::Match { .. } => Ok(()),
-        Verdict::Mismatch => Err(codes::invalid_password()),
-        Verdict::UpgradeRequired => Err(codes::password_upgrade_required()),
+/// The current password's key must match the stored hash.
+async fn require_match(stored: Option<&str>, key: &str) -> Result<(), ApiError> {
+    let matched = match stored {
+        Some(stored) => password::verify(stored, key)
+            .await
+            .map_err(|_| ApiError::internal())?,
+        None => false,
+    };
+    if matched {
+        Ok(())
+    } else {
+        Err(codes::invalid_password())
     }
 }
 
@@ -106,15 +112,9 @@ pub async fn change_password(
             // Without the rewrapped envelope the new password could no longer open the keys on a new device.
             return Err(codes::password_envelope_required());
         }
-        check_new_password(&body.new_password)?;
-        check_auth_key_email(
-            &body.new_password,
-            body.email.as_deref(),
-            &active.user.email,
-        )?;
-        if crate::http::zod::js_length(&body.current_password) > password::MAX_LENGTH {
-            return Err(codes::password_too_long());
-        }
+        require_auth_key(&body.new_password)?;
+        check_auth_key_email(body.email.as_deref(), &active.user.email)?;
+        require_auth_key(&body.current_password)?;
         // The envelope is wrapped with the new password; storing them together keeps every sign-in able to open it.
         let envelope = body
             .password_envelope
@@ -141,12 +141,8 @@ pub async fn change_password(
             return Err(codes::credential_account_not_found());
         };
         // A wrong current password must not cost one of the two hashing slots every sign-in shares.
-        require_match(
-            password::verify(&stored, &body.current_password, &active.user.email)
-                .await
-                .map_err(|_| ApiError::internal())?,
-        )?;
-        let new_hash = password::hash(&body.new_password, &active.user.email)
+        require_match(Some(stored.as_str()), &body.current_password).await?;
+        let new_hash = password::hash(&body.new_password)
             .await
             .map_err(|_| ApiError::internal())?;
         let envelope_stored = envelope.is_some();
@@ -196,19 +192,12 @@ pub async fn verify_password(
     let outcome = async {
         let body: PasswordBody = validate(&VERIFY, body.as_ref(), "body")?;
         let active = require_session(&state, &headers, &mut cookies).await?;
-        // `validatePassword`: refused before any hashing, as on sign-in.
-        if crate::http::zod::js_length(&body.password) > super::password::MAX_LENGTH {
-            return Err(codes::password_too_long());
-        }
+        // Refused before any hashing, as on sign-in.
+        require_auth_key(&body.password)?;
         let stored = store::credential_account(&state.db, &active.user.id)
             .await?
             .and_then(|a| a.password);
-        require_match(match stored {
-            Some(stored) => password::verify(&stored, &body.password, &active.user.email)
-                .await
-                .map_err(|_| ApiError::internal())?,
-            None => Verdict::Mismatch,
-        })?;
+        require_match(stored.as_deref(), &body.password).await?;
         Ok(json(&StatusFlag { status: true }))
     }
     .await;

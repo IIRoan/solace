@@ -21,21 +21,10 @@ function post(path: string, body: Record<string, unknown>) {
   });
 }
 
-function upgradeRequired() {
-  return new Response(
-    JSON.stringify({ code: "PASSWORD_UPGRADE_REQUIRED", message: "upgrade" }),
-    { status: 400 },
-  );
-}
-
-const BEFORE_CUTOFF = Date.UTC(2026, 10, 1);
-const AFTER_CUTOFF = Date.UTC(2026, 11, 1);
-
 beforeEach(() => {
   sent = [];
   replies = [];
   fetchImpl.mockClear();
-  jest.spyOn(Date, "now").mockReturnValue(BEFORE_CUTOFF);
 });
 
 describe("createAuthKeyFetch", () => {
@@ -74,38 +63,26 @@ describe("createAuthKeyFetch", () => {
     ]);
   });
 
-  it("sends the raw password once when the API still holds a legacy hash", async () => {
-    replies = [upgradeRequired(), new Response("{}", { status: 200 })];
+  it("never resends the password raw, whatever the API answers", async () => {
+    replies = [
+      new Response(
+        JSON.stringify({
+          code: "PASSWORD_UPGRADE_REQUIRED",
+          message: "Send the password once more",
+        }),
+        { status: 400 },
+      ),
+    ];
 
     const response = await post("/sign-in/email", {
       email: "a@solace.test",
       password: "secret-pw",
     });
 
-    expect(response.status).toBe(200);
-    expect(sent.map((body) => body.password)).toEqual([
-      "key(secret-pw|a@solace.test)",
-      "secret-pw",
-    ]);
-  });
-
-  it("stops sending raw passwords after the upgrade window closes", async () => {
-    jest.spyOn(Date, "now").mockReturnValue(AFTER_CUTOFF);
-    replies = [upgradeRequired()];
-
-    const response = await post("/sign-in/email", {
-      email: "a@solace.test",
-      password: "secret-pw",
-    });
-
-    expect(sent.map((body) => body.password)).toEqual([
-      "key(secret-pw|a@solace.test)",
-    ]);
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({
-      code: "PASSWORD_UPGRADE_CLOSED",
-      message: expect.stringContaining("support@solace.onl"),
-    });
+    expect(sent).toEqual([
+      { email: "a@solace.test", password: "key(secret-pw|a@solace.test)" },
+    ]);
   });
 
   it("refuses a short new password without sending anything", async () => {
@@ -123,9 +100,7 @@ describe("createAuthKeyFetch", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("never resends a new password raw", async () => {
-    replies = [upgradeRequired(), new Response("{}", { status: 200 })];
-
+  it("changes a password with the keys of both", async () => {
     await post("/change-password", {
       email: "a@solace.test",
       currentPassword: "old-password",
@@ -136,11 +111,6 @@ describe("createAuthKeyFetch", () => {
       {
         email: "a@solace.test",
         currentPassword: "key(old-password|a@solace.test)",
-        newPassword: "key(new-password|a@solace.test)",
-      },
-      {
-        email: "a@solace.test",
-        currentPassword: "old-password",
         newPassword: "key(new-password|a@solace.test)",
       },
     ]);

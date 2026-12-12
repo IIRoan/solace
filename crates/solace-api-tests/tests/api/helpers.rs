@@ -10,8 +10,8 @@ use solace_api_tests::env::{
     TEMPLATE_DATABASE, TestEnv,
 };
 use solace_api_tests::guard;
-pub use solace_api_tests::seed::hex;
 use solace_api_tests::seed::insert_invite;
+pub use solace_api_tests::seed::{auth_key, hex};
 use solace_api_tests::stalwart::{REGISTRY, admin_jmap};
 use solace_api_types::auth::AuthError;
 use solace_server::config::Config;
@@ -145,6 +145,7 @@ pub struct TestUser {
     pub agent: Agent,
     pub id: String,
     pub email: String,
+    /// The auth key the account signs in with, derived from a password as clients derive it.
     pub password: String,
     pub name: String,
 }
@@ -349,7 +350,7 @@ impl TestApp {
     pub async fn user(&self) -> TestUser {
         let handle = format!("u{}", hex(6));
         let email = format!("{handle}@{}", self.env.mail_domain);
-        let password = format!("solace-test-{}", hex(8));
+        let password = auth_key(&format!("solace-test-{}", hex(8)), &email);
         let name = format!("Test {handle}");
         let mut agent = self.anonymous();
         let token = self.invite_token().await;
@@ -364,7 +365,7 @@ impl TestApp {
         let signed_up = agent
             .post(
                 "/api/auth/sign-up/email",
-                json!({"email": email, "password": auth_key(&password, &email), "name": name}),
+                json!({"email": email, "password": password, "name": name}),
             )
             .await
             .and_then(|r| r.expect_status(200))
@@ -519,13 +520,7 @@ pub fn header<'a>(response: &'a ApiResponse, name: &str) -> Option<&'a str> {
     response.headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// The key current clients send instead of the password, as `deriveAuthKey` in `@workspace/e2ee` derives it.
-pub fn auth_key(password: &str, email: &str) -> String {
-    let salt = format!("solace-auth-key-v1:{}", email.trim().to_lowercase());
-    let key = pbkdf2::pbkdf2_hmac_array::<sha2::Sha256, 32>(
-        password.as_bytes(),
-        salt.as_bytes(),
-        600_000,
-    );
-    format!("solace-ak1:{}", URL_SAFE_NO_PAD.encode(key))
+/// A well-formed auth key that no test account signs in with.
+pub fn wrong_key() -> String {
+    format!("solace-ak1:{}", "A".repeat(43))
 }

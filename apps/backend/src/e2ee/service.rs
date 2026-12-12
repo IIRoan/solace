@@ -316,12 +316,11 @@ pub async fn store_password_envelope(
     user: &RouteUser,
     request: PasswordEnvelopeRequest,
 ) -> Result<PasswordEnvelope, AppError> {
-    if request.enrollment_auth_key.as_deref().is_some_and(|proof| {
-        !matches!(
-            crate::auth::password::Presented::of(proof),
-            crate::auth::password::Presented::AuthKey(_)
-        )
-    }) {
+    if request
+        .enrollment_auth_key
+        .as_deref()
+        .is_some_and(|proof| !crate::auth::password::is_auth_key(proof))
+    {
         return Err(AppError::field(
             "Only a derived auth key is accepted",
             "enrollmentAuthKey",
@@ -341,19 +340,9 @@ pub async fn store_password_envelope(
         request.enrollment_auth_key.as_deref(),
         credential.as_deref(),
     ) {
-        (Some(proof), Some(stored))
-            if matches!(
-                crate::auth::password::Presented::of(proof),
-                crate::auth::password::Presented::AuthKey(_)
-            ) =>
-        {
-            matches!(
-                crate::auth::password::verify(stored, proof, &user.email)
-                    .await
-                    .map_err(AppError::internal)?,
-                crate::auth::password::Verdict::Match { .. }
-            )
-        }
+        (Some(proof), Some(stored)) => crate::auth::password::verify(stored, proof)
+            .await
+            .map_err(AppError::internal)?,
         _ => false,
     };
     let keys = password_keys(request)?;

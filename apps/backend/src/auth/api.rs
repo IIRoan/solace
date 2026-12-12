@@ -88,25 +88,11 @@ pub mod codes {
             "Invalid password",
         )
     }
-    pub fn password_too_short() -> ApiError {
+    pub fn auth_key_required() -> ApiError {
         ApiError::new(
             StatusCode::BAD_REQUEST,
-            "PASSWORD_TOO_SHORT",
-            "Password too short",
-        )
-    }
-    pub fn password_too_long() -> ApiError {
-        ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "PASSWORD_TOO_LONG",
-            "Password too long",
-        )
-    }
-    pub fn password_upgrade_required() -> ApiError {
-        ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "PASSWORD_UPGRADE_REQUIRED",
-            "Send the password once more to finish upgrading its protection",
+            "AUTH_KEY_REQUIRED",
+            "Update Solace to continue",
         )
     }
     pub fn password_envelope_required() -> ApiError {

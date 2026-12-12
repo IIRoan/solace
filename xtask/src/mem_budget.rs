@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 use serde_json::json;
 use solace_api_tests::env::{BackendTarget, TEMPLATE_DATABASE, TestEnv};
-use solace_api_tests::seed::insert_invite;
+use solace_api_tests::seed::{auth_key, insert_invite};
 use sqlx::{Connection, Executor, PgConnection};
 
 const IDLE_BUDGET_MIB: f64 = 30.0;
@@ -419,7 +419,7 @@ async fn sign_up_users(
         )
         .await?;
         let email = format!("mem{}x{index}@{}", std::process::id(), env.mail_domain);
-        let password = format!("solace-test-mem-{index:04}");
+        let password = auth_key(&format!("solace-test-mem-{index:04}"), &email);
         let forwarded = format!("2001:db8:6:{index:x}::1");
         let claim = client
             .post(format!("{base}/api/account/invite/claim"))
