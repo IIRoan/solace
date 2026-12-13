@@ -260,12 +260,14 @@ function HtmlEmailDocument({
     webView.current?.injectJavaScript(`
       (function() {
         var frame = document.querySelector('iframe');
+        var html = ${JSON.stringify(html)};
+        if (frame.srcdoc === html) return;
         if (typeof window.__solaceReaderCleanup === 'function') window.__solaceReaderCleanup();
         frame.onload = function() {
           if (frame.contentDocument.documentElement.getAttribute('data-solace-page') !== ${JSON.stringify(pageId)}) return;
           ${FIT_AND_REPORT_SCRIPT}
         };
-        frame.srcdoc = ${JSON.stringify(html)};
+        frame.srcdoc = html;
       })();
     `);
   }, [bootCount, document, pageId]);
@@ -341,6 +343,10 @@ function HtmlEmailDocument({
         source={source}
         // The empty iframe need not finish loading before it receives the mail.
         injectedJavaScript={`window.ReactNativeWebView.postMessage(${JSON.stringify(`${rendererId}:boot:ready`)});true;`}
+        // Native load also starts a shell whose injected boot notification was missed.
+        onLoad={() => {
+          if (isCurrent()) setBootCount((count) => count || 1);
+        }}
         onMessage={onMessage}
         onError={pending}
         onContentProcessDidTerminate={pending}
