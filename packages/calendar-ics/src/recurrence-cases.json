@@ -294,6 +294,22 @@
     "dates": ["2027-01-04T09:00:00.000Z"]
   },
   {
+    "name": "a monthly count after two complete calendar cycles",
+    "start": "1200-01-01T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "count": 10000 },
+    "rangeStart": "2033-03-01T00:00:00.000Z",
+    "rangeEnd": "2033-06-01T00:00:00.000Z",
+    "dates": ["2033-03-01T09:00:00.000Z", "2033-04-01T09:00:00.000Z"]
+  },
+  {
+    "name": "a fractional count still ends on the next whole occurrence",
+    "start": "1600-01-01T09:00:00.000Z",
+    "rule": { "frequency": "monthly", "interval": 1, "count": 5124.5 },
+    "rangeStart": "2027-01-01T00:00:00.000Z",
+    "rangeEnd": "2027-02-01T00:00:00.000Z",
+    "dates": ["2027-01-01T09:00:00.000Z"]
+  },
+  {
     "name": "a huge count costs nothing",
     "start": "2027-01-04T09:00:00.000Z",
     "rule": { "frequency": "daily", "interval": 1, "count": 1e300 },

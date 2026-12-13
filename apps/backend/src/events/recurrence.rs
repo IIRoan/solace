@@ -404,27 +404,43 @@ impl<'a> Periods<'a> {
         elapsed.max(0)
     }
 
-    /// The occurrences before period `p` (at least 1), the first included; period sizes repeat every week of days or 400 years.
+    /// Count only until COUNT is met, scanning at most one week of days or 400 years of periods.
     fn count_before(&self, p: i64) -> i64 {
+        let limit = self
+            .rule
+            .count
+            .map_or(i64::MAX, |count| count.ceil() as i64);
+        if limit <= 1 {
+            return 1;
+        }
         let cycle = match self.rule.frequency {
             Frequency::Daily => 7,
             Frequency::Weekly => 1,
             Frequency::Monthly => 4800,
             Frequency::Yearly => 400,
         };
-        let sizes = |periods: i64| {
-            (1..=periods)
-                .map(|period| self.days(period).len() as i64)
-                .sum::<i64>()
-        };
-        let rest_of_first = self
+        let first = 1 + self
             .days(0)
             .into_iter()
             .filter(|day| *day > self.first_day)
             .count() as i64;
+        if first >= limit {
+            return first;
+        }
         let (whole, rest) = ((p - 1) / cycle, (p - 1) % cycle);
-        let full = if whole > 0 { whole * sizes(cycle) } else { 0 };
-        1 + rest_of_first + full + sizes(rest)
+        let mut total = first;
+        let mut remainder = 0;
+        for next in 1..=(p - 1).min(cycle) {
+            let size = self.days(next).len() as i64;
+            total += size;
+            if total >= limit {
+                return total;
+            }
+            if next <= rest {
+                remainder += size;
+            }
+        }
+        limit.min(first + whole * (total - first) + remainder)
     }
 }
 
@@ -468,6 +484,9 @@ pub fn generate_instances(
     } else {
         1
     };
+    if rule.count.is_some_and(|count| generated as f64 >= count) {
+        return Ok(instances);
+    }
     let mut iterations = 0;
     for period in start..start + MAX_PERIODS {
         for day in periods.days(period) {
@@ -552,6 +571,60 @@ mod tests {
                     .all(|i| i.is_original == (json!(iso(i.date_ms)) == *start)),
                 "{name}: only the first occurrence is the original"
             );
+        }
+    }
+
+    #[test]
+    fn pre_counting_stops_at_exhaustion() {
+        for frequency in ["daily", "weekly", "monthly", "yearly"] {
+            for count in [1, 2, 31, 32, 1000] {
+                let rule = parse_rule(
+                    &json!({
+                        "frequency": frequency, "interval": 1, "count": count,
+                        "byMonthDay": (1..=31).collect::<Vec<_>>(), "byMonth": [1]
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                let periods = Periods::new(&rule, ms("1600-01-01T09:00:00Z") as f64);
+                let generated = periods.count_before(10000);
+                assert!(
+                    generated >= count && generated <= count + 30,
+                    "{frequency}: {count}: {generated}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pre_counting_keeps_exact_counts_across_cycles() {
+        for frequency in ["daily", "weekly", "monthly", "yearly"] {
+            for interval in [1, 2, 7, 999] {
+                let rule = parse_rule(
+                    &json!({
+                        "frequency": frequency, "interval": interval, "count": 1e300,
+                        "byMonthDay": [28, 29, 30, 31], "byMonth": [2, 9], "byWeekDay": [0, 3]
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                let periods = Periods::new(&rule, ms("1600-02-29T09:00:00Z") as f64);
+                let mut expected = 1;
+                for period in 0..10000 {
+                    if [1, 2, 7, 400, 4800, 4801, 9600, 9999].contains(&period) {
+                        assert_eq!(
+                            periods.count_before(period),
+                            expected,
+                            "{frequency}: {interval}: {period}"
+                        );
+                    }
+                    expected += periods
+                        .days(period)
+                        .iter()
+                        .filter(|day| **day > periods.first_day)
+                        .count() as i64;
+                }
+            }
         }
     }
 

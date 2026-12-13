@@ -1343,6 +1343,47 @@ async fn listing_stays_prompt_over_rules_written_straight_to_the_database() {
 }
 
 #[tokio::test]
+async fn listing_old_counted_series_keeps_only_unexhausted_occurrences() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    for frequency in ["monthly", "yearly"] {
+        for count in [1, 32, 1000] {
+            let mut request = encrypted_event(
+                &calendar,
+                "1600-01-01T09:00:00.000Z",
+                "1600-01-01T10:00:00.000Z",
+            );
+            let mut rule = json!({
+                "frequency": frequency, "interval": 1, "count": count,
+                "byMonthDay": (1..=31).collect::<Vec<_>>()
+            });
+            if frequency == "yearly" {
+                rule["byMonth"] = json!([1]);
+            }
+            request.recurrence = Some(rule.to_string());
+            create_event(&mut owner, &request).await;
+        }
+    }
+    let mut request = encrypted_event(
+        &calendar,
+        "1600-01-01T09:00:00.000Z",
+        "1600-01-01T10:00:00.000Z",
+    );
+    request.recurrence = Some(r#"{"frequency":"monthly","interval":1,"count":5125}"#.into());
+    let active = create_event(&mut owner, &request).await;
+    let list = list_events(
+        &mut owner,
+        "2027-01-01T00:00:00.000Z",
+        "2027-02-01T00:00:00.000Z",
+    )
+    .await;
+    assert_eq!(list.events.len(), 1);
+    assert_eq!(list.events[0].start.0, "2027-01-01T09:00:00.000Z");
+    assert!(list.events[0].id.0.starts_with(&active.id.0));
+}
+
+#[tokio::test]
 async fn biweekly_series_skip_their_off_weeks() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

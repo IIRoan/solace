@@ -251,18 +251,24 @@ class RulePeriods {
     return Math.max(0, Math.floor(elapsed / interval));
   }
 
-  /** The occurrences before a period (at least 1), the first included; period sizes repeat every week of days or 400 years. */
+  /** Count only until COUNT is met, scanning at most one week of days or 400 years of periods. */
   countBefore(period: number): number {
+    const limit = Math.ceil(this.rule.count || Infinity);
+    if (limit <= 1) return 1;
     const cycle = PERIOD_CYCLES[this.rule.frequency];
-    const sizes = (periods: number) => {
-      let total = 0;
-      for (let next = 1; next <= periods; next++) total += this.days(next).length;
-      return total;
-    };
-    const restOfFirst = this.days(0).filter((day) => day > this.firstDay).length;
+    const first = 1 + this.days(0).filter((day) => day > this.firstDay).length;
+    if (first >= limit) return first;
     const whole = Math.floor((period - 1) / cycle);
-    const full = whole > 0 ? whole * sizes(cycle) : 0;
-    return 1 + restOfFirst + full + sizes((period - 1) % cycle);
+    const rest = (period - 1) % cycle;
+    let total = first;
+    let remainder = 0;
+    for (let next = 1; next <= Math.min(period - 1, cycle); next++) {
+      const size = this.days(next).length;
+      total += size;
+      if (total >= limit) return total;
+      if (next <= rest) remainder += size;
+    }
+    return Math.min(limit, first + whole * (total - first) + remainder);
   }
 }
 
@@ -353,6 +359,7 @@ export class RecurrenceEngine {
       Math.floor(rangeStart.getTime() / DAY_MS) - 2,
     );
     let generated = start > 0 && rule.count ? periods.countBefore(start) : 1;
+    if (rule.count && generated >= rule.count) return instances;
     let iterations = 0;
     const lastContext = Math.min(rangeEnd.getTime() + DAY_MS, LAST_CONTEXT_MS);
     for (let period = start; period < start + MAX_PERIODS; period++) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
 import recurrenceCases from "./recurrence-cases.json";
 import { RecurrenceEngine } from "./recurrence";
 
@@ -31,6 +31,39 @@ describe("RecurrenceEngine", () => {
     expect(Date.now() - began).toBeLessThan(1000);
     expect(instances.map(({ date }) => date.toISOString())).toEqual(dates);
     expect(instances.filter(({ date, isOriginal }) => isOriginal !== (date.toISOString() === start))).toEqual([]);
+  });
+
+  it.each(["monthly", "yearly"])("stops pre-counting an exhausted %s rule", (frequency) => {
+    for (const count of [1, 2, 31, 32, 1000]) {
+      const calendarDays = jest.spyOn(Date.prototype, "setUTCFullYear");
+      try {
+        expect(expand(
+          JSON.stringify({ frequency, interval: 1, count, byMonthDay: Array.from({ length: 31 }, (_, i) => i + 1), byMonth: [1] }),
+          "1600-01-01T09:00:00.000Z",
+          "2027-01-01T00:00:00.000Z",
+          "2027-02-01T00:00:00.000Z",
+        )).toEqual([]);
+        expect(calendarDays.mock.calls.length).toBeLessThanOrEqual(Math.ceil(count / 28) + 1);
+      } finally {
+        calendarDays.mockRestore();
+      }
+    }
+  });
+
+  it("pre-counts at most one calendar cycle for an unexhausted rule", () => {
+    const calendarDays = jest.spyOn(Date.prototype, "setUTCFullYear");
+    try {
+      const instances = expand(
+        JSON.stringify({ frequency: "monthly", interval: 1, count: 10000, byMonthDay: [1] }),
+        "1600-01-01T09:00:00.000Z",
+        "2399-12-01T00:00:00.000Z",
+        "2399-12-02T00:00:00.000Z",
+      );
+      expect(instances.map(({ date }) => date.toISOString())).toEqual(["2399-12-01T09:00:00.000Z"]);
+      expect(calendarDays.mock.calls.length).toBeLessThanOrEqual(4805);
+    } finally {
+      calendarDays.mockRestore();
+    }
   });
 
   it("refuses a hostile rule at once", () => {
