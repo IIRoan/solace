@@ -2601,8 +2601,23 @@ async fn oversized_feeds_keep_the_organizer_and_cap_participants_on_every_sync()
         "END:VEVENT",
         &format!("ORGANIZER;CN=Host:mailto:host@example.com\r\n{attendees}END:VEVENT"),
     );
-    *server.answer.lock().unwrap() = (200, content.clone(), "large".into());
+    *server.answer.lock().unwrap() = (
+        200,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n".into(),
+        "empty".into(),
+    );
     let (id, _) = subscribe(&mut user, &server).await;
+    // Await the large import through HTTP instead of racing its 200 participant writes against background setup.
+    *server.answer.lock().unwrap() = (200, content.clone(), "large".into());
+    let imported = ok(user
+        .post(
+            &format!("/api/subscriptions/{id}/sync"),
+            json!({"url": server.url}),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(imported["eventsAdded"], 1);
     let counts = || {
         sqlx::query_as::<_, (i64, i64)>("SELECT count(*), count(*) FILTER (WHERE p.role = 'organizer' AND p.email = 'host@example.com') FROM event_participant p JOIN calendar_event e ON e.id = p.event_id WHERE e.subscription_id = $1").bind(&id).fetch_one(&app.db)
     };
