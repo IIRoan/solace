@@ -21,6 +21,7 @@ async function createEvent(page: Page, title: string) {
   await expect(editor).toBeHidden();
   await waitForWorkspace(page);
   await expect(eventButton(page, title)).toBeVisible();
+  await settleToasts(page);
 }
 
 /** Deletes through the event details and its confirmation, and returns the toast that offers Undo. */
