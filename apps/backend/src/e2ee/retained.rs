@@ -5,51 +5,28 @@ use solace_api_types::SuccessMessage;
 use solace_api_types::e2ee::{
     ResealRetainedContentRequest, RetainedContent, RetainedContentCount, RetainedContentCursor,
     RetainedContentInventory, RetainedContentKind, RetainedContentQuery,
+    RetainedContentReplacement,
 };
 
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::state::AppState;
 
-const KINDS: [RetainedContentKind; 5] = [
+mod targets;
+
+const KINDS: [RetainedContentKind; 11] = [
     RetainedContentKind::CalendarName,
     RetainedContentKind::CategoryName,
     RetainedContentKind::AppSettings,
     RetainedContentKind::MailSettings,
     RetainedContentKind::RecentContacts,
+    RetainedContentKind::SubscriptionUrl,
+    RetainedContentKind::TrashEvent,
+    RetainedContentKind::ReminderTitle,
+    RetainedContentKind::ReminderLead,
+    RetainedContentKind::TrashReminderTitle,
+    RetainedContentKind::TrashReminderLead,
 ];
-
-fn target(kind: RetainedContentKind) -> (&'static str, &'static str, &'static str, &'static str) {
-    match kind {
-        RetainedContentKind::CalendarName => (
-            "calendarName",
-            "calendar",
-            "encrypted_name",
-            "encryption_key_version",
-        ),
-        RetainedContentKind::CategoryName => (
-            "categoryName",
-            "event_category",
-            "encrypted_name",
-            "encryption_key_version",
-        ),
-        RetainedContentKind::AppSettings => {
-            ("appSettings", "user_settings", "encrypted_preferences", "1")
-        }
-        RetainedContentKind::MailSettings => (
-            "mailSettings",
-            "user_mail_settings",
-            "encrypted_content",
-            "encryption_key_version",
-        ),
-        RetainedContentKind::RecentContacts => (
-            "recentContacts",
-            "user_recent_contacts",
-            "encrypted_content",
-            "encryption_key_version",
-        ),
-    }
-}
 
 /// Invalid JSON remains unclassified instead of turning a malformed blob into an empty backlog.
 fn generation(column: &str) -> String {
@@ -99,16 +76,38 @@ pub async fn inventory(
     let mut bytes = 0;
     let mut more = false;
     for (index, kind) in KINDS.into_iter().enumerate() {
-        let (label, table, column, version) = target(kind);
-        let generation = generation(column);
-        counts.push(count(&db, &user.id, label, &format!("SELECT {generation} AS generation FROM {table} WHERE user_id = $1 AND {column} IS NOT NULL")).await?);
+        let (label, source) = targets::source(kind);
+        let generation = if targets::notification(kind) {
+            "NULL::jsonb".into()
+        } else if kind == RetainedContentKind::TrashEvent {
+            format!(
+                "CASE WHEN version IN (1, 2) AND id IS NOT NULL AND event_id IS NOT NULL THEN {} ELSE NULL::jsonb END",
+                generation("content")
+            )
+        } else {
+            generation("content")
+        };
+        counts.push(
+            count(
+                &db,
+                &user.id,
+                label,
+                &format!("SELECT {generation} AS generation FROM ({source}) records"),
+            )
+            .await?,
+        );
         if account_key_version < 2 || more || after_kind_index.is_some_and(|after| index < after) {
             continue;
         }
         let after_id = (query.after_kind == Some(kind))
             .then_some(query.after_id.as_deref())
             .flatten();
-        let rows = db.query_all_raw(Statement::from_sql_and_values(db.get_database_backend(), format!("SELECT id, {column} AS content, {version} AS version FROM {table} WHERE user_id = $1 AND {generation} = '1'::jsonb AND ($2::text IS NULL OR id > $2) ORDER BY id LIMIT 33"), [user.id.as_str().into(), after_id.into()])).await?;
+        let candidate = if targets::notification(kind) {
+            "octet_length(content) <= 65536 AND event_id IS NOT NULL".into()
+        } else {
+            format!("{generation} = '1'::jsonb")
+        };
+        let rows = db.query_all_raw(Statement::from_sql_and_values(db.get_database_backend(), format!("SELECT id, content, version, event_id FROM ({source}) records WHERE id IS NOT NULL AND {candidate} AND ($2::text IS NULL OR id > $2) ORDER BY id LIMIT 33"), [user.id.as_str().into(), after_id.into()])).await?;
         for row in rows {
             let encrypted_content: String = row.try_get("", "content")?;
             if batch.len() == 32 || bytes + encrypted_content.len() > 524_288 {
@@ -121,16 +120,15 @@ pub async fn inventory(
                 id: row.try_get("", "id")?,
                 encrypted_content,
                 encryption_key_version: row.try_get("", "version")?,
+                event_id: row.try_get("", "event_id")?,
             });
         }
     }
     for (kind, source) in [
         ("liveEvents", format!("SELECT {} AS generation FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted'", generation("encrypted_content"))),
-        ("trashEvents", format!("SELECT {} AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(t.rows -> 'events') e WHERE t.user_id = $1 AND e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted'", generation("(e ->> 'encrypted_content')"))),
-        ("subscriptionUrls", format!("SELECT {} AS generation FROM calendar_subscription WHERE user_id = $1 AND encrypted_url IS NOT NULL", generation("encrypted_url"))),
         ("pendingReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1 AND NOT n.is_sent AND n.is_enabled AND n.notification_time > (now() AT TIME ZONE 'UTC')".into()),
         ("storedReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1".into()),
-        ("trashedReminders", "SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(t.rows -> 'reminders') n WHERE t.user_id = $1".into()),
+        ("trashedReminders", format!("SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) n WHERE t.user_id = $1", targets::trash_array("reminders"))),
     ] {
         counts.push(count(&db, &user.id, kind, &source).await?);
     }
@@ -165,6 +163,22 @@ pub async fn inventory(
 
 const MAX_ENVELOPE_BYTES: usize = 65_536;
 
+fn valid_notification(wire: &str) -> bool {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut parts = wire.split('.');
+    let (Some("v1"), Some(iv), Some(ciphertext), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    URL_SAFE_NO_PAD
+        .decode(iv)
+        .is_ok_and(|bytes| bytes.len() == 12)
+        && URL_SAFE_NO_PAD
+            .decode(ciphertext)
+            .is_ok_and(|bytes| bytes.len() >= 16)
+}
+
 pub async fn reseal(
     state: &AppState,
     user: &RouteUser,
@@ -175,8 +189,21 @@ pub async fn reseal(
             "Migrate the account key before resealing content.".into(),
         ));
     }
-    let encrypted_content = serde_json::to_string(&request.encrypted_content)
-        .map_err(|_| AppError::internal("Ciphertext envelope unavailable"))?;
+    let encrypted_content = match (
+        &request.encrypted_content,
+        targets::notification(request.kind),
+    ) {
+        (RetainedContentReplacement::Envelope(envelope), false) => serde_json::to_string(envelope)
+            .map_err(|_| AppError::internal("Ciphertext envelope unavailable"))?,
+        (RetainedContentReplacement::Notification(wire), true) if valid_notification(wire) => {
+            wire.clone()
+        }
+        _ => {
+            return Err(AppError::validation(
+                "Ciphertext format does not match the retained kind.",
+            ));
+        }
+    };
     if encrypted_content.len() > MAX_ENVELOPE_BYTES
         || request.expected_encrypted_content.len() > MAX_ENVELOPE_BYTES
     {
@@ -184,9 +211,7 @@ pub async fn reseal(
             "Ciphertext envelope exceeds its byte limit.",
         ));
     }
-    let (_, table, column, version) = target(request.kind);
-    // Table and column names come only from the closed enum; every caller value is a bound parameter.
-    let changed = state.db.execute_raw(Statement::from_sql_and_values(state.db.get_database_backend(), format!("UPDATE {table} SET {column} = $1 WHERE id = $2 AND user_id = $3 AND {column} = $4 AND {version} = $5 AND {} = '1'::jsonb", generation(column)), [encrypted_content.into(), request.id.into(), user.id.as_str().into(), request.expected_encrypted_content.into(), request.encryption_key_version.into()])).await?.rows_affected();
+    let changed = targets::replace(state, user, &request, &encrypted_content).await?;
     if changed == 0 {
         return Err(AppError::Conflict(
             "Content changed or is no longer available.".into(),

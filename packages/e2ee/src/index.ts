@@ -53,6 +53,10 @@ export {
   encryptNotificationLead,
   decryptNotificationLead,
 } from "./notification-title";
+export {
+  resealNotificationValue,
+  type NotificationValueKind,
+} from "./notification-reseal";
 
 export {
   decryptEntityName,

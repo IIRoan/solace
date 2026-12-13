@@ -25,6 +25,7 @@ export * from "./mail-vacation-response";
 export * from "./mail-scheduled-send";
 export * from "./mail-hidden-mailboxes";
 export * from "./mail-mailbox-names";
+export * from "./mail-mailbox-name-migration";
 export * from "./mail-label-colors";
 export * from "./mail-message-labels";
 export * from "./mail-list-view-filter";

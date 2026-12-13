@@ -2,7 +2,7 @@ GitHub issues and PRs follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and root A
 
 Subscribed calendar names are sealed in the shared client. Background sealing sends the subscription's opaque `nameRevision` as `expectedNameRevision`; the API compares it under row locks so a newer rename wins, and database triggers discard search tokens from older API instances during deployment.
 
-Historical name/settings resealing uses the shared `GET/PUT /api/e2ee/retained-content` ciphertext/version CAS; preserve the full JSON and original AAD, and keep `WebE2eeProvider.captureSessionGuard` bound to one unlock instance through HTTP `isCurrent`. Activation does not prove historical completion or permit key retirement.
+Historical names/settings, feed URLs and saved trash events/reminders use shared `GET/PUT /api/e2ee/retained-content` ciphertext/version CAS; preserve full JSON or notification bytes and original-ID AAD, serialize trash writes with restore/purge, and keep `WebE2eeProvider.captureSessionGuard` bound to one unlock through HTTP `isCurrent`. Compact reminders authenticate their root on-device. Custom folder resealing uses the shared JMAP client with `ifInState`, never placeholders or plaintext. Activation and traversal do not prove historical completion or permit key retirement.
 
 Auth uses rolling 14-day app and passkey sessions; Better Auth checks hourly and on focus/reconnect, with renewal cookies forwarded by the API.
 

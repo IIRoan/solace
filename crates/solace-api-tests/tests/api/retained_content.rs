@@ -8,6 +8,8 @@ use solace_api_types::e2ee::{RetainedContentInventory, RetainedContentKind};
 use crate::calendars::create_calendar;
 use crate::helpers::{TestApp, TestUser, expect_unauthorized, hex, ok};
 
+mod extended;
+
 const PATH: &str = "/api/e2ee/retained-content";
 const HEADERS: [(&str, &str); 2] = [
     ("x-solace-encryption-version", "2"),
@@ -86,6 +88,7 @@ async fn all_five_kinds_reseal_without_changing_identity_aad_format_or_metadata(
             RetainedContentKind::AppSettings => ("user_settings", "encrypted_preferences"),
             RetainedContentKind::MailSettings => ("user_mail_settings", "encrypted_content"),
             RetainedContentKind::RecentContacts => ("user_recent_contacts", "encrypted_content"),
+            _ => panic!("this fixture creates only the original five kinds"),
         };
         let query = format!("SELECT to_jsonb(t) - '{column}' FROM {table} t WHERE id = $1");
         let metadata: Value = sqlx::query_scalar(&query)

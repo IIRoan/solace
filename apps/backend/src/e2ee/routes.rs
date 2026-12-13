@@ -72,16 +72,16 @@ request_schema!(RetainedContentEnvelope => zod::object([
 ]).strict());
 
 request_schema!(RetainedContentQuery => zod::object([
-    ("afterKind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts"]).optional()),
+    ("afterKind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts", "subscriptionUrl", "trashEvent", "reminderTitle", "reminderLead", "trashReminderTitle", "trashReminderLead"]).optional()),
     ("afterId", zod::string().min(1).max(128).optional()),
 ]).strict());
 
 request_schema!(ResealRetainedContentRequest => zod::object([
-    ("kind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts"])),
+    ("kind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts", "subscriptionUrl", "trashEvent", "reminderTitle", "reminderLead", "trashReminderTitle", "trashReminderLead"])),
     ("id", zod::string().min(1).max(128)),
     ("expectedEncryptedContent", zod::string().min(1).max(65_536)),
     ("encryptionKeyVersion", zod::number().int().min(1).max(1000)),
-    ("encryptedContent", RetainedContentEnvelope::schema().clone()),
+    ("encryptedContent", zod::union(vec![RetainedContentEnvelope::schema().clone(), zod::string().min(1).max(65_536)])),
 ]).strict());
 
 pub fn routes() -> OpenApiRouter<AppState> {
