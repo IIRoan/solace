@@ -105,7 +105,11 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: Delete Maestro renamed folder
     direction: DOWN
-- tapOn: Delete Maestro renamed folder
+- waitForAnimationToEnd
+- tapOn:
+    text: Delete Maestro renamed folder
+    enabled: true
+    retryTapIfNoChange: false
 - assertVisible: "Delete mailbox\\?"
 - tapOn: Delete
 - extendedWaitUntil:
