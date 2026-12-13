@@ -31,6 +31,12 @@ fn sample(component: &str) -> Option<Value> {
         "EncryptedIcsImportRequest" => Some(json!({"calendarId": "c", "encryptedEvents": [event]})),
         "EncryptedIcsEvent" => Some(event),
         "ParticipantInput" => Some(json!({"email": "a@example.com"})),
+        "RetainedContentEnvelope" => Some(json!({
+            "version": 2,
+            "algorithm": "AES-GCM",
+            "iv": "a",
+            "ciphertext": "b",
+        })),
         _ => None,
     }
 }

@@ -3174,7 +3174,7 @@ export interface components {
             token: string;
         };
         ResealRetainedContentRequest: {
-            encryptedContent: components["schemas"]["RetainedContentEnvelope"];
+            encryptedContent: components["schemas"]["RetainedContentReplacement"];
             /** Format: int32 */
             encryptionKeyVersion: number;
             expectedEncryptedContent: string;
@@ -3197,6 +3197,8 @@ export interface components {
              * @description The stored AAD format, which resealing preserves independently of the payload key generation.
              */
             encryptionKeyVersion: number;
+            /** @description Original event identity for authenticated event/reminder AAD; never a new row identity. */
+            eventId?: string;
             id: string;
             kind: components["schemas"]["RetainedContentKind"];
         };
@@ -3237,7 +3239,9 @@ export interface components {
          * @description Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
          * @enum {string}
          */
-        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts";
+        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts" | "subscriptionUrl" | "trashEvent" | "reminderTitle" | "reminderLead" | "trashReminderTitle" | "trashReminderLead";
+        /** @description Reminder wires have no public key generation; only an unlocked client can authenticate their root. */
+        RetainedContentReplacement: components["schemas"]["RetainedContentEnvelope"] | string;
         RiftboundEventsRequest: {
             includeRegistrations: boolean;
             storeIds: string[];

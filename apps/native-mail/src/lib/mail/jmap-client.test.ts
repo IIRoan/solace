@@ -1,3 +1,4 @@
+import { mailboxNameMigrationContract } from "../../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
 import {
   clearMailSendAttempts,
   discardMailSendAttempt,
@@ -29,6 +30,8 @@ beforeEach(() => {
   clearMailSendAttempts();
   mockDisableAppendEncryption.mockClear();
 });
+
+mailboxNameMigrationContract((options) => new StalwartJmapClient(options));
 
 describe("buildBearerAuthHeader", () => {
   it("prefixes and trims the access token", () => {
@@ -209,7 +212,7 @@ const testMailboxNameCipher = createMailboxNameCipher(
     encryptJsonPayload: async (_key: string, payload: unknown) => ({
       version: 1,
       algorithm: "AES-GCM" as const,
-      iv: "iv",
+      iv: "AAAAAAAAAAAAAAAA",
       ciphertext: Buffer.from(JSON.stringify(payload)).toString("base64url"),
     }),
     decryptJsonPayload: async <T>(
@@ -350,6 +353,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
               [
                 "Mailbox/get",
                 {
+                  state: "folders-before",
                   list: [
                     { id: "in", name: "Inbox", role: "inbox" },
                     { id: "w", name: sealedWork, role: null },
@@ -361,7 +365,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
             ],
           })
         : jsonOk({
-            methodResponses: [["Mailbox/set", { updated: { r: null } }, "c1"]],
+            methodResponses: [["Mailbox/set", { updated: { r: null }, newState: "folders-after" }, "c1"]],
           }),
     );
 
@@ -375,6 +379,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     const migration = parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0];
     expect(migration[0]).toBe("Mailbox/set");
+    expect(migration[1].ifInState).toBe("folders-before");
     expect(Object.keys(migration[1].update)).toEqual(["r"]);
     expect(String(fetcher.mock.calls[1][1]?.body)).not.toContain("Receipts");
     await expect(

@@ -207,6 +207,19 @@ export class StalwartJmapClient extends JmapMailClient {
     this.onUnauthorized = onUnauthorized;
   }
 
+  protected callMailboxNameMigration(
+    session: JmapSession,
+    methodCalls: JmapMethodCall[],
+    isCurrent: () => boolean,
+  ) {
+    return this.call(
+      session,
+      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+      methodCalls,
+      isCurrent,
+    );
+  }
+
   protected getDefaultMailboxPageSize(): number {
     return this.mailServerPolicy
       ? resolveMailboxMessagesPageSize(this.mailServerPolicy, 25)
@@ -405,6 +418,7 @@ export class StalwartJmapClient extends JmapMailClient {
     mailboxes: JmapMailbox[];
     identities: JmapIdentity[];
   }> {
+    const cipher = await this.getMailboxNameCipher().catch(() => null);
     const accountId = this.requirePrimaryAccountId(session);
     const envelope = await this.call(
       session,
@@ -469,6 +483,8 @@ export class StalwartJmapClient extends JmapMailClient {
       session,
       this.getMethodResult<{ list?: JmapMailbox[] }>(envelope, "Mailbox/get")
         .list ?? [],
+      this.getMethodResult<{ state?: string }>(envelope, "Mailbox/get").state,
+      cipher,
     );
     const identities =
       this.getMethodResult<{ list?: JmapIdentity[] }>(envelope, "Identity/get")

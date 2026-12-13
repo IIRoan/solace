@@ -1,6 +1,13 @@
 import { webcrypto } from "node:crypto";
 import { stubArgon2id } from "../../../e2ee/src/__tests__/envelope-fixtures";
-import { createE2eeModule, getAccountKeyVersion } from "@workspace/e2ee";
+import {
+  createE2eeModule,
+  getAccountKeyVersion,
+  deriveNotificationKeyBytes,
+  importNotificationKey,
+  encryptNotificationLead,
+  decryptNotificationLead,
+} from "@workspace/e2ee";
 import { createNativeCryptoProvider } from "./native-crypto-provider";
 import {
   registerDeviceForSession,
@@ -269,6 +276,92 @@ it("binds background writes to one native unlock instance", async () => {
   session = null;
   expect(next()).toBe(false);
 });
+
+async function notificationFixture() {
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: webcrypto,
+  });
+  const crypto = createNativeCryptoProvider();
+  const e2ee = createE2eeModule(crypto);
+  const retired = await e2ee.generateAccountKey();
+  const accountKey = await e2ee.migrateAccountKey(retired);
+  const oldKey = await importNotificationKey(
+    crypto,
+    await deriveNotificationKeyBytes(crypto, retired),
+  );
+  const currentKey = await importNotificationKey(
+    crypto,
+    await deriveNotificationKeyBytes(crypto, accountKey),
+  );
+  const original = {
+    userId: "synthetic-user",
+    deviceId: "synthetic-device",
+    apiBaseUrl: "https://api.solace.test",
+    accountKey,
+    blindIndexKey: await e2ee.generateBlindIndexKey(),
+  };
+  let session: typeof original | null = original;
+  const { createNativeE2eeProvider } = await import("./native-e2ee-provider");
+  const provider = createNativeE2eeProvider({
+    getSession: () => session,
+    getPendingBootstrap: () => null,
+    getModule: async () => e2ee,
+  });
+  return {
+    crypto,
+    oldKey,
+    currentKey,
+    provider,
+    value: await encryptNotificationLead(crypto, oldKey, "event", 17),
+    changeSession: (signOut: boolean) => {
+      session = signOut ? null : { ...original };
+    },
+  };
+}
+
+it("reseals notification wires through the native adapter with real current-root crypto", async () => {
+  const { crypto, oldKey, currentKey, provider, value } =
+    await notificationFixture();
+  const sealed = await provider.resealNotificationValue("event", "lead", value);
+  expect(sealed).not.toBe(value);
+  if (!sealed) throw new Error("Missing resealed notification");
+  await expect(
+    decryptNotificationLead(crypto, currentKey, "event", sealed),
+  ).resolves.toBe(17);
+  await expect(
+    decryptNotificationLead(crypto, oldKey, "event", sealed),
+  ).rejects.toThrow();
+  await expect(
+    provider.resealNotificationValue("event", "lead", sealed),
+  ).resolves.toBe(sealed);
+  await expect(
+    provider.resealNotificationValue("another-event", "lead", value),
+  ).resolves.toBeNull();
+});
+
+it.each([false, true])(
+  "drops native notification crypto after session replacement: signOut=%s",
+  async (signOut) => {
+    const { provider, value, changeSession } = await notificationFixture();
+    const encrypt = webcrypto.subtle.encrypt.bind(webcrypto.subtle);
+    const spy = jest
+      .spyOn(webcrypto.subtle, "encrypt")
+      .mockImplementationOnce(async (...args) => {
+        const sealed = await encrypt(...args);
+        changeSession(signOut);
+        return sealed;
+      });
+    try {
+      await expect(
+        provider.resealNotificationValue("event", "lead", value),
+      ).resolves.toBeNull();
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
 
 async function progressFixture() {
   jest.clearAllMocks();

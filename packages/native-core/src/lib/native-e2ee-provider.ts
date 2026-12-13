@@ -11,6 +11,7 @@ import {
   hydrateEncryptedName,
   openEncryptedEvent,
   parseEncryptedJsonPayload,
+  resealNotificationValue,
   unwrapSignInPasswordEnvelope,
   withoutPlaintextEventContent,
   withoutPlaintextName,
@@ -817,24 +818,63 @@ export function createNativeE2eeProvider({
 
     async createSharedKey(): Promise<Uint8Array> {
       const e2ee = await getModule();
-      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
+      if (!e2ee)
+        throw new Error("Encrypted data is not unlocked on this device.");
       return e2ee.generateSharedKey();
     },
 
-    async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
+    async encryptJsonWithKey(
+      key: Uint8Array,
+      value: unknown,
+      aad: string,
+    ): Promise<string> {
       const e2ee = await getModule();
-      if (!e2ee) throw new Error("Encrypted data is not unlocked on this device.");
-      return JSON.stringify(await e2ee.encryptJsonPayload(await e2ee.importSharedKey(key), value, aad));
+      if (!e2ee)
+        throw new Error("Encrypted data is not unlocked on this device.");
+      return JSON.stringify(
+        await e2ee.encryptJsonPayload(
+          await e2ee.importSharedKey(key),
+          value,
+          aad,
+        ),
+      );
     },
 
-    async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+    async decryptJsonWithKey(
+      key: Uint8Array,
+      encrypted: string,
+      aad: string,
+    ): Promise<unknown> {
       const e2ee = await getModule();
       const payload = parseEncryptedJsonPayload(encrypted);
       if (!e2ee || !payload) return null;
       return e2ee
         .importSharedKey(key)
-        .then((shared) => e2ee.decryptJsonPayload<unknown>(shared, payload, aad))
+        .then((shared) =>
+          e2ee.decryptJsonPayload<unknown>(shared, payload, aad),
+        )
         .catch(() => null);
+    },
+
+    async resealNotificationValue(
+      eventId: string,
+      kind: "title" | "lead",
+      encrypted: string,
+    ): Promise<string | null> {
+      const session = await waitForSession();
+      const generation = deviceStorageGeneration;
+      if (!session) return null;
+      const sealed = await resealNotificationValue(
+        createNativeCryptoProvider(),
+        session.accountKey,
+        eventId,
+        kind,
+        encrypted,
+      );
+      return getSession() === session &&
+        progressSessionCurrent(session, generation)
+        ? sealed
+        : null;
     },
 
     async encryptNotificationLead(

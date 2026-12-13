@@ -167,11 +167,18 @@ mod tests {
         );
     }
 
+    async fn insert_log_user(db: &PgPool) {
+        sqlx::query("INSERT INTO \"user\" (id, name, email, updated_at) VALUES ('retention-user', 'Retention fixture', 'retention-fixture@solace.test', NOW())")
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
     async fn insert_log(db: &PgPool, id: &str, age_days: i64) {
         sqlx::query("INSERT INTO \"user\" (id, name, email, updated_at) VALUES ('u', 'Retention test', 'retention@solace.test', NOW()) ON CONFLICT DO NOTHING")
             .execute(db).await.unwrap();
         sqlx::query(
-            "INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at) VALUES ($1, 'e', 'u', 'push', 5, NOW(), 'sent', timezone('UTC', NOW()) - make_interval(days => $2::int))",
+            "INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at) VALUES ($1, 'e', 'retention-user', 'push', 5, NOW(), 'sent', timezone('UTC', NOW()) - make_interval(days => $2::int))",
         )
         .bind(id)
         .bind(i32::try_from(age_days).unwrap())
@@ -189,6 +196,7 @@ mod tests {
     async fn batches_run_until_a_short_batch_and_stop_at_the_bound() {
         let scratch = ScratchDatabase::create().await;
         let db = PgPool::connect(&scratch.url).await.unwrap();
+        insert_log_user(&db).await;
         for index in 0..5 {
             insert_log(&db, &format!("old{index}"), 40).await;
         }
@@ -244,6 +252,7 @@ mod tests {
     async fn a_failing_rule_does_not_stop_the_others() {
         let scratch = ScratchDatabase::create().await;
         let db = PgPool::connect(&scratch.url).await.unwrap();
+        insert_log_user(&db).await;
         insert_log(&db, "old", 40).await;
         let mut broken = rules();
         broken.retain(|rule| rule.name == "notification_log");

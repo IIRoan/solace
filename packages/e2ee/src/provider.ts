@@ -84,10 +84,25 @@ export interface E2eeProvider {
   createSharedKey(): Promise<Uint8Array>;
 
   /** Seals a JSON value with a key from `createSharedKey`. */
-  encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string>;
+  encryptJsonWithKey(
+    key: Uint8Array,
+    value: unknown,
+    aad: string,
+  ): Promise<string>;
 
   /** Opens a value `encryptJsonWithKey` sealed; null when it does not open. */
-  decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown>;
+  decryptJsonWithKey(
+    key: Uint8Array,
+    encrypted: string,
+    aad: string,
+  ): Promise<unknown>;
+
+  /** Returns authenticated current ciphertext unchanged, reseals a retired-key value, or null if unavailable. */
+  resealNotificationValue(
+    eventId: string,
+    kind: "title" | "lead",
+    encrypted: string,
+  ): Promise<string | null>;
 
   /** A reminder's lead sealed for the iPhone extension; undefined without a session, so a stored one is kept. */
   encryptNotificationLead(
@@ -186,11 +201,27 @@ export class NoopE2eeProvider implements E2eeProvider {
     throw new Error("Encrypted data is not unlocked on this device.");
   }
 
-  async encryptJsonWithKey(_key: Uint8Array, _value: unknown, _aad: string): Promise<string> {
+  async encryptJsonWithKey(
+    _key: Uint8Array,
+    _value: unknown,
+    _aad: string,
+  ): Promise<string> {
     throw new Error("Encrypted data is not unlocked on this device.");
   }
 
-  async decryptJsonWithKey(_key: Uint8Array, _encrypted: string, _aad: string): Promise<unknown> {
+  async decryptJsonWithKey(
+    _key: Uint8Array,
+    _encrypted: string,
+    _aad: string,
+  ): Promise<unknown> {
+    return null;
+  }
+
+  async resealNotificationValue(
+    _eventId: string,
+    _kind: "title" | "lead",
+    _encrypted: string,
+  ): Promise<string | null> {
     return null;
   }
 

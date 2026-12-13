@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 import { describe, expect, it, jest } from "@jest/globals";
 import {
   createMailboxNameCipher,
@@ -8,23 +9,55 @@ import type { JmapSession } from "../../lib/mail/types";
 
 const session: JmapSession = {
   apiUrl: "http://localhost:4001/api/mail/jmap/",
-  accounts: { acc1: { name: "alice@solace.onl" } },
+  accounts: { acc1: { name: "Primary" } },
   primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1" },
 };
 
-/** Reversible stand-in for AES-GCM, so the tests can assert no plaintext name leaves the browser. */
+const accountKey = webcrypto.subtle.importKey(
+  "raw",
+  new Uint8Array(32).fill(7),
+  "AES-GCM",
+  false,
+  ["encrypt", "decrypt"],
+);
 const cipher = createMailboxNameCipher(
   {
-    encryptJsonPayload: async (_key: string, payload: unknown) => ({
-      version: 1,
-      algorithm: "AES-GCM" as const,
-      iv: "iv",
-      ciphertext: Buffer.from(JSON.stringify(payload)).toString("base64url"),
-    }),
-    decryptJsonPayload: async <T,>(_key: string, payload: { ciphertext: string }) =>
-      JSON.parse(Buffer.from(payload.ciphertext, "base64url").toString()) as T,
+    async encryptJsonPayload(
+      key: typeof accountKey,
+      payload: unknown,
+      aad?: string,
+    ) {
+      const iv = webcrypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await webcrypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: Buffer.from(aad ?? "") },
+        await key,
+        Buffer.from(JSON.stringify(payload)),
+      );
+      return {
+        version: 1,
+        algorithm: "AES-GCM" as const,
+        iv: Buffer.from(iv).toString("base64url"),
+        ciphertext: Buffer.from(ciphertext).toString("base64url"),
+      };
+    },
+    async decryptJsonPayload<T>(
+      key: typeof accountKey,
+      payload: { iv: string; ciphertext: string },
+      aad?: string,
+    ): Promise<T> {
+      const plaintext = await webcrypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: Buffer.from(payload.iv, "base64url"),
+          additionalData: Buffer.from(aad ?? ""),
+        },
+        await key,
+        Buffer.from(payload.ciphertext, "base64url"),
+      );
+      return JSON.parse(Buffer.from(plaintext).toString()) as T;
+    },
   },
-  "account-key",
+  accountKey,
 );
 
 type Call = { method: string; args: Record<string, any>; body: string };
@@ -56,7 +89,8 @@ function createClient(
     baseUrl: "http://localhost:4001/api/mail/jmap",
     accessToken: "mail-access-token",
     fetcher,
-    getMailboxNameCipher: async () => (options.withCipher === false ? null : cipher),
+    getMailboxNameCipher: async () =>
+      options.withCipher === false ? null : cipher,
   });
   return { client, calls, fetcher };
 }
@@ -64,7 +98,9 @@ function createClient(
 describe("encrypted folder names", () => {
   it("never sends a plaintext custom folder name when creating or renaming", async () => {
     const { client, calls } = createClient((method) =>
-      method === "Mailbox/set" ? { created: { new: { id: "mbx-9", role: null } } } : {},
+      method === "Mailbox/set"
+        ? { created: { new: { id: "mbx-9", role: null } } }
+        : {},
     );
 
     const created = await client.createMailbox(session, "Tax returns");
@@ -78,7 +114,9 @@ describe("encrypted folder names", () => {
       expect(call.body).not.toContain("Tax returns");
       expect(call.body).not.toContain("Old taxes");
     }
-    await expect(cipher.open(rename?.args.update["mbx-9"].name)).resolves.toBe("Old taxes");
+    await expect(cipher.open(rename?.args.update["mbx-9"].name)).resolves.toBe(
+      "Old taxes",
+    );
   });
 
   it("keeps a role folder created with its role readable to the server", async () => {
@@ -88,7 +126,10 @@ describe("encrypted folder names", () => {
 
     await client.createMailbox(session, "Archive", "archive");
 
-    expect(calls[0]?.args.create.new).toEqual({ name: "Archive", role: "archive" });
+    expect(calls[0]?.args.create.new).toEqual({
+      name: "Archive",
+      role: "archive",
+    });
   });
 
   it("refuses to name a folder without an unlocked session", async () => {
@@ -102,15 +143,24 @@ describe("encrypted folder names", () => {
 
   it("opens sealed names at bootstrap and seals the custom folders still in plaintext", async () => {
     const sealedWork = await cipher.seal("Work");
+    let migrationDispatched = () => {};
+    const migrationReady = new Promise<void>((resolve) => {
+      migrationDispatched = resolve;
+    });
     const { client, calls } = createClient((method) => {
       if (method === "Mailbox/get") {
         return {
+          state: "mailboxes-before",
           list: [
             { id: "in", name: "Inbox", role: "inbox" },
             { id: "w", name: sealedWork, role: null },
             { id: "r", name: "Receipts", role: null },
           ],
         };
+      }
+      if (method === "Mailbox/set") {
+        migrationDispatched();
+        return { updated: { r: null }, newState: "mailboxes-after" };
       }
       if (method === "x:AccountSettings/get") return { list: [{}] };
       return { list: [] };
@@ -123,9 +173,13 @@ describe("encrypted folder names", () => {
       "Work",
       "Receipts",
     ]);
+    await migrationReady;
     const migration = calls.find((call) => call.method === "Mailbox/set");
+    expect(migration?.args.ifInState).toBe("mailboxes-before");
     expect(Object.keys(migration?.args.update ?? {})).toEqual(["r"]);
     expect(migration?.body).not.toContain("Receipts");
-    await expect(cipher.open(migration?.args.update.r.name)).resolves.toBe("Receipts");
+    await expect(cipher.open(migration?.args.update.r.name)).resolves.toBe(
+      "Receipts",
+    );
   });
 });

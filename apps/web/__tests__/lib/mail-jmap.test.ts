@@ -1,3 +1,4 @@
+import { mailboxNameMigrationContract } from "../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
 import { clearMailSendAttempts, discardMailSendAttempt } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
@@ -24,6 +25,8 @@ beforeEach(() => {
   clearMailSendAttempts();
   mockDisableAppendEncryption.mockClear();
 });
+
+mailboxNameMigrationContract((options) => new StalwartJmapClient(options));
 
 describe("mail JMAP helpers", () => {
   it("builds a bearer auth header from an access token", () => {

@@ -34,6 +34,8 @@ export interface HttpClientConfig {
 
 export interface RequestOptions extends RequestInit {
   isCurrent?: () => boolean;
+  /** Opt in for side-effect-free POST endpoints (e.g. validation/preview) that are safe to retry on transient network/5xx errors. */
+  idempotent?: boolean;
   timeout?: number;
   retries?: number;
 }
@@ -209,13 +211,14 @@ export class HttpClient {
       timeout = this.timeout,
       retries = this.retries,
       isCurrent,
+      idempotent: idempotentOption,
       ...fetchOptions
     } = options;
 
     const fullUrl = url.startsWith("http") ? url : `${this.baseURL}${url}`;
-    const idempotent = IDEMPOTENT_METHODS.has(
-      (fetchOptions.method ?? "GET").toUpperCase(),
-    );
+    const idempotent =
+      idempotentOption ??
+      IDEMPOTENT_METHODS.has((fetchOptions.method ?? "GET").toUpperCase());
 
     // Resolve platform-specific headers once per request
     const extraHeaders = this.getHeaders ? await this.getHeaders() : {};

@@ -48,6 +48,12 @@ pub enum RetainedContentKind {
     AppSettings,
     MailSettings,
     RecentContacts,
+    SubscriptionUrl,
+    TrashEvent,
+    ReminderTitle,
+    ReminderLead,
+    TrashReminderTitle,
+    TrashReminderLead,
 }
 
 /// Counts describe public envelope metadata, not proof that the ciphertext opens.
@@ -68,6 +74,10 @@ pub struct RetainedContent {
     pub encrypted_content: String,
     /// The stored AAD format, which resealing preserves independently of the payload key generation.
     pub encryption_key_version: i32,
+    /// Original event identity for authenticated event/reminder AAD; never a new row identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub event_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -125,7 +135,15 @@ pub struct ResealRetainedContentRequest {
     pub id: String,
     pub expected_encrypted_content: String,
     pub encryption_key_version: i32,
-    pub encrypted_content: RetainedContentEnvelope,
+    pub encrypted_content: RetainedContentReplacement,
+}
+
+/// Reminder wires have no public key generation; only an unlocked client can authenticate their root.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum RetainedContentReplacement {
+    Envelope(RetainedContentEnvelope),
+    Notification(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
