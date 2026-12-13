@@ -3,6 +3,9 @@ import {
   USER_SETTINGS_PREFERENCES_AAD,
   MAIL_SYNCED_SETTINGS_AAD,
   encryptedNameAad,
+  eventContentAad,
+  subscriptionUrlAad,
+  UNBOUND_SUBSCRIPTION_URL_AAD,
 } from "@workspace/calendar-core";
 import { z } from "@workspace/calendar-core/zod";
 import { parseEncryptedJsonPayload, type E2eeProvider } from "@workspace/e2ee";
@@ -21,6 +24,12 @@ const cursorSchema = z
       "appSettings",
       "mailSettings",
       "recentContacts",
+      "subscriptionUrl",
+      "trashEvent",
+      "reminderTitle",
+      "reminderLead",
+      "trashReminderTitle",
+      "trashReminderLead",
     ]),
     id: z.string().min(1).max(128),
   })
@@ -29,7 +38,7 @@ const progressSchema = z
   .object({ version: z.literal(1), cursor: cursorSchema.nullable() })
   .strict();
 
-function aad(record: Schema<"RetainedContent">): string {
+function aad(record: Schema<"RetainedContent">): string | null {
   switch (record.kind) {
     case "calendarName":
       return encryptedNameAad("calendar", record.encryptionKeyVersion);
@@ -41,7 +50,23 @@ function aad(record: Schema<"RetainedContent">): string {
       return MAIL_SYNCED_SETTINGS_AAD;
     case "recentContacts":
       return "recent-contacts:v1";
+    case "subscriptionUrl":
+      return subscriptionUrlAad(record.id);
+    case "trashEvent":
+      return record.eventId
+        ? eventContentAad(record.encryptionKeyVersion, record.eventId)
+        : null;
+    default:
+      return null;
   }
+}
+
+function reminderKind(
+  kind: Schema<"RetainedContent">["kind"],
+): "title" | "lead" | null {
+  if (kind === "reminderTitle" || kind === "trashReminderTitle") return "title";
+  if (kind === "reminderLead" || kind === "trashReminderLead") return "lead";
+  return null;
 }
 
 /** A bounded keyset pass checkpoints attempted rows; a later pass retries unreadable ciphertext. */
@@ -135,10 +160,54 @@ export async function resealRetainedContent(
   }
 
   async function reseal(record: Schema<"RetainedContent">): Promise<void> {
+    const notification = reminderKind(record.kind);
+    if (notification) {
+      if (!record.eventId) return;
+      const encryptedContent = await provider.resealNotificationValue(
+        record.eventId,
+        notification,
+        record.encryptedContent,
+      );
+      if (
+        !encryptedContent ||
+        encryptedContent === record.encryptedContent ||
+        !isCurrent()
+      )
+        return;
+      await client.put<Schema<"SuccessMessage">>(
+        "/api/e2ee/retained-content",
+        {
+          kind: record.kind,
+          id: record.id,
+          encryptionKeyVersion: record.encryptionKeyVersion,
+          expectedEncryptedContent: record.encryptedContent,
+          encryptedContent,
+        } satisfies Schema<"ResealRetainedContentRequest">,
+        { isCurrent },
+      );
+      return;
+    }
     if (parseEncryptedJsonPayload(record.encryptedContent)?.version !== 1)
       return;
-    const context = aad(record);
-    const opened = await provider.decryptJson(record.encryptedContent, context);
+    let context = aad(record);
+    if (!context) return;
+    let opened = await provider.decryptJson(record.encryptedContent, context);
+    if (!isCurrent()) return;
+    if (
+      opened === null &&
+      record.kind === "subscriptionUrl" &&
+      !(await provider.refusesUnboundContent())
+    ) {
+      if (!isCurrent()) return;
+      context = UNBOUND_SUBSCRIPTION_URL_AAD;
+      opened = await provider.decryptJson(record.encryptedContent, context);
+    }
+    if (
+      record.kind === "trashEvent" &&
+      record.encryptionKeyVersion < 2 &&
+      (await provider.refusesUnboundContent())
+    )
+      return;
     if (opened === null || opened === undefined || !isCurrent()) return;
     // Preserve the entire JSON value, including fields this client does not know.
     const sealed = await provider.encryptJson(opened, context);

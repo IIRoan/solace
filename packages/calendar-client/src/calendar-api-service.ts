@@ -1,10 +1,19 @@
 import type { Schema } from "@workspace/api-contracts";
 import { resealRetainedContent } from "./retained-content";
-import { readKeptListItems, sealedListItem, type SealedListStore } from "./sealed-list-store";
-import { HttpClient, type ApiResponse, type RequestOptions } from "./http-client";
+import {
+  readKeptListItems,
+  sealedListItem,
+  type SealedListStore,
+} from "./sealed-list-store";
+import {
+  HttpClient,
+  type ApiResponse,
+  type RequestOptions,
+} from "./http-client";
 import {
   NoopE2eeProvider,
   hydrateEncryptedNameWithoutSession,
+  parseEncryptedJsonPayload,
   type E2eeProvider,
 } from "@workspace/e2ee";
 import {
@@ -100,8 +109,17 @@ import type {
   ProfileAvatarResponse,
 } from "@workspace/calendar-core";
 
-import { buildRiftboundIcs, parseRiftboundEventUrl } from "@workspace/calendar-core/riftbound";
-import { riftboundPreferencesSchema, riftboundStoreSchema, selectRiftboundEvents, type RiftboundPreferences, type RiftboundPublicEvent } from "@workspace/calendar-core/riftbound-settings";
+import {
+  buildRiftboundIcs,
+  parseRiftboundEventUrl,
+} from "@workspace/calendar-core/riftbound";
+import {
+  riftboundPreferencesSchema,
+  riftboundStoreSchema,
+  selectRiftboundEvents,
+  type RiftboundPreferences,
+  type RiftboundPublicEvent,
+} from "@workspace/calendar-core/riftbound-settings";
 
 const ENCRYPTED_EVENT_PLACEHOLDER_TITLE = "Encrypted event";
 const SETTINGS_WRITE_RETRIES = 2;
@@ -155,15 +173,29 @@ function openedFeedUrl(opened: unknown): string | null {
     : null;
 }
 
+type UnboundSubscriptionUrl = {
+  id: string;
+  url: string;
+  encryptedUrl: string;
+  isCurrent: () => boolean;
+};
+
 // `as` casts from API types only narrow free-text fields (kind, encryptionState, role, status) to calendar-core's literal unions.
 export class CalendarApiService {
   private client: HttpClient;
   private e2ee: E2eeProvider;
   private providerGeneration = 0;
-  private riftboundImport: Promise<{ eventsCreated: number; failedEvents: number; events: RiftboundPublicEvent[] }> | null = null;
+  private riftboundImport: Promise<{
+    eventsCreated: number;
+    failedEvents: number;
+    events: RiftboundPublicEvent[];
+  }> | null = null;
   private defaultCalendarsSeed: Promise<boolean> | null = null;
   private settingsWrites: Promise<unknown> = Promise.resolve();
-  private retainedContentRun: { isCurrent: () => boolean; promise: Promise<void> } | null = null;
+  private retainedContentRun: {
+    isCurrent: () => boolean;
+    promise: Promise<void>;
+  } | null = null;
 
   constructor(client: HttpClient, e2eeProvider?: E2eeProvider) {
     this.client = client;
@@ -189,8 +221,12 @@ export class CalendarApiService {
       return false;
     }
 
-    const existing = await this.client.get<Schema<"CalendarList">>("/api/calendars");
-    if (partitionCalendarsByKind(existing.calendars as Calendar[]).ownedCalendars.length > 0) {
+    const existing =
+      await this.client.get<Schema<"CalendarList">>("/api/calendars");
+    if (
+      partitionCalendarsByKind(existing.calendars as Calendar[]).ownedCalendars
+        .length > 0
+    ) {
       return false;
     }
 
@@ -247,7 +283,9 @@ export class CalendarApiService {
   }
 
   private hydrateCalendars(calendars: Calendar[]): Promise<Calendar[]> {
-    return Promise.all(calendars.map((calendar) => this.hydrateCalendar(calendar)));
+    return Promise.all(
+      calendars.map((calendar) => this.hydrateCalendar(calendar)),
+    );
   }
 
   private hydrateCategories(
@@ -390,10 +428,7 @@ export class CalendarApiService {
             : event.end != null
               ? new Date(event.end)
               : new Date(NaN);
-        if (
-          Number.isNaN(start.getTime()) ||
-          Number.isNaN(end.getTime())
-        ) {
+        if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
           throw {
             error: "Incomplete Data",
             message:
@@ -607,11 +642,17 @@ export class CalendarApiService {
     const generation = this.providerGeneration;
     const provider = this.e2ee;
     const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () => generation === this.providerGeneration && sessionCurrent();
+    const isCurrent = () =>
+      generation === this.providerGeneration && sessionCurrent();
     if (!isCurrent()) return;
-    if (this.retainedContentRun?.isCurrent()) return this.retainedContentRun.promise;
+    if (this.retainedContentRun?.isCurrent())
+      return this.retainedContentRun.promise;
     const entry = { isCurrent, promise: Promise.resolve() };
-    entry.promise = resealRetainedContent(this.client, provider, isCurrent).finally(() => {
+    entry.promise = resealRetainedContent(
+      this.client,
+      provider,
+      isCurrent,
+    ).finally(() => {
       if (this.retainedContentRun === entry) this.retainedContentRun = null;
     });
     this.retainedContentRun = entry;
@@ -619,8 +660,12 @@ export class CalendarApiService {
   }
 
   /** The stored content opened, or null when it does not open on this device. */
-  private async openStoredEvent(stored: CalendarEvent): Promise<CalendarEvent | null> {
-    const opened = await this.e2ee.hydrateEncryptedEvent(stored).catch(() => null);
+  private async openStoredEvent(
+    stored: CalendarEvent,
+  ): Promise<CalendarEvent | null> {
+    const opened = await this.e2ee
+      .hydrateEncryptedEvent(stored)
+      .catch(() => null);
     return opened && !opened.contentUnavailable ? opened : null;
   }
 
@@ -636,7 +681,9 @@ export class CalendarApiService {
   async resealEventAttributes(id: string): Promise<boolean> {
     if (!(await this.e2ee.hasActiveSession())) return false;
     const path = `/api/events/${encodeURIComponent(id)}`;
-    const stored = (await this.client.get<Schema<"Event">>(path)) as CalendarEvent;
+    const stored = (await this.client.get<Schema<"Event">>(
+      path,
+    )) as CalendarEvent;
     if (typeof stored.encryptedContent !== "string") return false;
     // An event this device cannot open is left as it is, so its title is never overwritten.
     const opened = await this.openStoredEvent(stored);
@@ -690,7 +737,8 @@ export class CalendarApiService {
   ) {
     const searchParams = new URLSearchParams();
     if (params.limit != null) searchParams.set("limit", String(params.limit));
-    if (params.offset != null) searchParams.set("offset", String(params.offset));
+    if (params.offset != null)
+      searchParams.set("offset", String(params.offset));
     if (params.updatedAfter) {
       searchParams.set("updatedAfter", params.updatedAfter);
     }
@@ -723,10 +771,7 @@ export class CalendarApiService {
         ),
       };
     } catch (error) {
-      throw this.transformError(
-        error,
-        "Failed to load event search corpus",
-      );
+      throw this.transformError(error, "Failed to load event search corpus");
     }
   }
 
@@ -737,7 +782,10 @@ export class CalendarApiService {
     const counts: Record<string, number> = {};
     let offset = 0;
     do {
-      const page = await this.getEventSearchCorpus({ limit: 200, offset }, signal);
+      const page = await this.getEventSearchCorpus(
+        { limit: 200, offset },
+        signal,
+      );
       for (const { categoryId } of page.events) {
         if (categoryId) counts[categoryId] = (counts[categoryId] ?? 0) + 1;
       }
@@ -755,10 +803,11 @@ export class CalendarApiService {
       const { encryptedContent, ...payload } =
         await this.e2ee.attachEventEncryptionShadow(event, id);
       if (!encryptedContent) throw new Error("Event title is required");
-      const response = await this.client.post<Schema<"Event">>(
-        "/api/events",
-        { ...payload, id, encryptedContent } satisfies Schema<"CreateEventRequest">,
-      );
+      const response = await this.client.post<Schema<"Event">>("/api/events", {
+        ...payload,
+        id,
+        encryptedContent,
+      } satisfies Schema<"CreateEventRequest">);
       return await this.hydrateEncryptedEvent(response as CalendarEvent);
     } catch (error) {
       throw this.transformError(error, "Failed to create event");
@@ -802,10 +851,11 @@ export class CalendarApiService {
   /** Deleted events of the last 30 days, newest first, with titles opened on this device. */
   async listTrashedEvents(): Promise<TrashedCalendarEvent[]> {
     try {
-      const { events } = await this.client.get<Schema<"TrashedEventList">>(
-        "/api/events/trash",
+      const { events } =
+        await this.client.get<Schema<"TrashedEventList">>("/api/events/trash");
+      return await Promise.all(
+        events.map((entry) => this.hydrateTrashedEvent(entry)),
       );
-      return await Promise.all(events.map((entry) => this.hydrateTrashedEvent(entry)));
     } catch (error) {
       throw this.transformError(error, "Failed to load deleted events");
     }
@@ -820,7 +870,8 @@ export class CalendarApiService {
     const { title } = await this.hydrateEncryptedEventContent({
       ...entry,
       id: entry.eventId,
-      encryptionState: entry.encryptionState as CalendarEvent["encryptionState"],
+      encryptionState:
+        entry.encryptionState as CalendarEvent["encryptionState"],
       start,
       end,
       userId: "",
@@ -868,7 +919,9 @@ export class CalendarApiService {
 
   async emptyEventTrash(): Promise<Schema<"SuccessMessage">> {
     try {
-      return await this.client.delete<Schema<"SuccessMessage">>("/api/events/trash");
+      return await this.client.delete<Schema<"SuccessMessage">>(
+        "/api/events/trash",
+      );
     } catch (error) {
       throw this.transformError(error, "Failed to empty the trash");
     }
@@ -1001,7 +1054,10 @@ export class CalendarApiService {
       for (const event of page.events as CalendarEvent[]) {
         if (event.encryptionState !== "encrypted") continue;
         // Without the column the category read back is the sealed one, and an event that does not open is left as it is.
-        const opened = await this.openStoredEvent({ ...event, categoryId: null });
+        const opened = await this.openStoredEvent({
+          ...event,
+          categoryId: null,
+        });
         if (opened?.categoryId === id) assigned.push(opened);
       }
       offset = page.nextOffset ?? -1;
@@ -1047,7 +1103,9 @@ export class CalendarApiService {
     const generation = this.providerGeneration;
     const current = () => isCurrent() && generation === this.providerGeneration;
     // One write at a time on this device, so two quick changes never merge onto the same preferences.
-    const write = this.settingsWrites.then(() => this.writeUserSettings(settings, 0, current));
+    const write = this.settingsWrites.then(() =>
+      this.writeUserSettings(settings, 0, current),
+    );
     this.settingsWrites = write.catch(() => undefined);
     return write;
   }
@@ -1062,11 +1120,18 @@ export class CalendarApiService {
       const { readable, preferences } = splitUserSettingsUpdate(settings);
       if (!preferences) {
         return await this.openUserSettings(
-          await this.client.put<Schema<"UserSettings">>("/api/settings", readable),
+          await this.client.put<Schema<"UserSettings">>(
+            "/api/settings",
+            readable,
+          ),
         );
       }
-      const current = await this.client.get<Schema<"UserSettings">>("/api/settings");
-      const encryptedPreferences = await this.sealUserSettings(current, preferences);
+      const current =
+        await this.client.get<Schema<"UserSettings">>("/api/settings");
+      const encryptedPreferences = await this.sealUserSettings(
+        current,
+        preferences,
+      );
       if (!isCurrent()) throw new Error("Settings update was cancelled.");
       return await this.openUserSettings(
         await this.client.put<Schema<"UserSettings">>("/api/settings", {
@@ -1086,7 +1151,9 @@ export class CalendarApiService {
 
   /** Seals preferences a server still holds in plaintext; true when it moved them. */
   async ensureSealedUserSettings(): Promise<boolean> {
-    const run = this.settingsWrites.then(() => this.sealPlaintextUserSettings());
+    const run = this.settingsWrites.then(() =>
+      this.sealPlaintextUserSettings(),
+    );
     this.settingsWrites = run.catch(() => undefined);
     return run;
   }
@@ -1095,7 +1162,8 @@ export class CalendarApiService {
     if (!(await this.e2ee.hasActiveSession())) {
       return false;
     }
-    const settings = await this.client.get<Schema<"UserSettings">>("/api/settings");
+    const settings =
+      await this.client.get<Schema<"UserSettings">>("/api/settings");
     if (settings.encryptedPreferences) {
       return false;
     }
@@ -1122,7 +1190,10 @@ export class CalendarApiService {
     ...settings
   }: ApiResponse<"UserSettings">): Promise<UserSettings> {
     const opened = encryptedPreferences
-      ? await this.e2ee.decryptJson(encryptedPreferences, USER_SETTINGS_PREFERENCES_AAD)
+      ? await this.e2ee.decryptJson(
+          encryptedPreferences,
+          USER_SETTINGS_PREFERENCES_AAD,
+        )
       : null;
     const preferences = readUserSettingsPreferences(opened);
     // Another device finished binding every event, so this one refuses unbound content too.
@@ -1160,7 +1231,9 @@ export class CalendarApiService {
 
   async resetUserSettings(): Promise<Schema<"SuccessMessage">> {
     try {
-      return await this.client.delete<Schema<"SuccessMessage">>("/api/settings");
+      return await this.client.delete<Schema<"SuccessMessage">>(
+        "/api/settings",
+      );
     } catch (error) {
       throw this.transformError(error, "Failed to reset user settings");
     }
@@ -1170,7 +1243,8 @@ export class CalendarApiService {
 
   async getListsAccess(): Promise<boolean> {
     try {
-      const { enabled } = await this.client.get<Schema<"ListsAccess">>("/api/lists/access");
+      const { enabled } =
+        await this.client.get<Schema<"ListsAccess">>("/api/lists/access");
       return enabled;
     } catch (error) {
       throw this.transformError(error, "Failed to check access to Lists");
@@ -1178,13 +1252,21 @@ export class CalendarApiService {
   }
 
   /** Every idea this account sees, opened on this device; ideas `cached`, or on a cold start `store`, holds at their current version are not downloaded again. */
-  async listListIdeas(cached?: ListBoard, store?: SealedListStore): Promise<ListBoard> {
+  async listListIdeas(
+    cached?: ListBoard,
+    store?: SealedListStore,
+  ): Promise<ListBoard> {
     try {
       const board = await this.loadListBoard(cached, store);
       const share = board.share;
-      if (share?.ended && share.key) return await this.leaveEndedListShare(board).catch(() => board);
+      if (share?.ended && share.key)
+        return await this.leaveEndedListShare(board).catch(() => board);
       const target = listWriteShare(share);
-      if (!target || !board.ideas.some((idea) => idea.shareId === null && idea.content)) return board;
+      if (
+        !target ||
+        !board.ideas.some((idea) => idea.shareId === null && idea.content)
+      )
+        return board;
       const carried = await this.carryOwnListSections(board).catch(() => board);
       return await this.moveIdeasIntoShare(carried, target);
     } catch (error) {
@@ -1192,30 +1274,60 @@ export class CalendarApiService {
     }
   }
 
-  private async loadListBoard(cached: ListBoard | undefined, store: SealedListStore | undefined): Promise<ListBoard> {
-    const held = new Map((cached?.ideas ?? []).flatMap((idea) => (idea.content ? [[idea.id, idea] as const] : [])));
+  private async loadListBoard(
+    cached: ListBoard | undefined,
+    store: SealedListStore | undefined,
+  ): Promise<ListBoard> {
+    const held = new Map(
+      (cached?.ideas ?? []).flatMap((idea) =>
+        idea.content ? [[idea.id, idea] as const] : [],
+      ),
+    );
     // A cold start opens the sealed ideas this device kept instead of downloading them again.
-    const kept = store && !cached ? await readKeptListItems(store) : new Map<string, ApiResponse<"ListItem">>();
+    const kept =
+      store && !cached
+        ? await readKeptListItems(store)
+        : new Map<string, ApiResponse<"ListItem">>();
     const { ids, items, share } = await this.syncListItems([
-      ...[...held.values()].map((idea) => ({ id: idea.id, updatedAt: idea.updatedAt.toISOString() })),
-      ...[...kept.values()].map((item) => ({ id: item.id, updatedAt: item.updatedAt.toISOString() })),
+      ...[...held.values()].map((idea) => ({
+        id: idea.id,
+        updatedAt: idea.updatedAt.toISOString(),
+      })),
+      ...[...kept.values()].map((item) => ({
+        id: item.id,
+        updatedAt: item.updatedAt.toISOString(),
+      })),
     ]);
     // Saving runs beside opening; a failed save only means those ideas are downloaded next launch.
     store?.keep(ids, items.map(sealedListItem)).catch(() => undefined);
     const sent = new Set(items.map((item) => item.id));
-    const sealed = [...items, ...ids.flatMap((id) => (sent.has(id) ? [] : (kept.get(id) ?? [])))];
+    const sealed = [
+      ...items,
+      ...ids.flatMap((id) => (sent.has(id) ? [] : (kept.get(id) ?? []))),
+    ];
     const view = share ? await this.openListShare(share) : null;
-    const opened = await Promise.all(sealed.map((item) => this.openListIdea(item, view)));
+    const opened = await Promise.all(
+      sealed.map((item) => this.openListIdea(item, view)),
+    );
     const fresh = new Map(opened.map((idea) => [idea.id, idea]));
-    return { ideas: ids.flatMap((id) => fresh.get(id) ?? held.get(id) ?? []), share: view };
+    return {
+      ideas: ids.flatMap((id) => fresh.get(id) ?? held.get(id) ?? []),
+      share: view,
+    };
   }
 
   private syncListItems(known: Schema<"ListItemVersion">[]) {
-    return this.client.post<Schema<"ListItemList">>("/api/lists/sync", { known } satisfies Schema<"ListItemSyncRequest">);
+    return this.client.post<Schema<"ListItemList">>("/api/lists/sync", {
+      known,
+    } satisfies Schema<"ListItemSyncRequest">);
   }
 
-  private async openListShare(share: ApiResponse<"ListShare">): Promise<ListShareView> {
-    const inviteLink = share.openInviteId ? this.openListInviteLink(share.openInviteId) : null;
+  private async openListShare(
+    share: ApiResponse<"ListShare">,
+  ): Promise<ListShareView> {
+    const inviteLink = share.openInviteId
+      ? this.openListInviteLink(share.openInviteId)
+      : null;
     const opened = await this.e2ee
       .decryptJson(share.encryptedKey, listShareKeyAad(share.id))
       .catch(() => null);
@@ -1223,7 +1335,11 @@ export class CalendarApiService {
     const encryptedSettings = share.encryptedSettings ?? null;
     const settings =
       key && encryptedSettings
-        ? await this.e2ee.decryptJsonWithKey(key, encryptedSettings, listShareSettingsAad(share.id))
+        ? await this.e2ee.decryptJsonWithKey(
+            key,
+            encryptedSettings,
+            listShareSettingsAad(share.id),
+          )
         : null;
     return {
       id: share.id,
@@ -1243,7 +1359,10 @@ export class CalendarApiService {
   }
 
   /** Saves the shared list's sections made by `change`; when the partner saved first, `change` is made again over theirs. */
-  async saveListSections(share: ListShareView, change: (sections: ListSection[]) => ListSection[]): Promise<ListShareView> {
+  async saveListSections(
+    share: ListShareView,
+    change: (sections: ListSection[]) => ListSection[],
+  ): Promise<ListShareView> {
     try {
       return await this.writeListSections(share, change, 0);
     } catch (error) {
@@ -1270,12 +1389,23 @@ export class CalendarApiService {
       if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
       const { share: fresh } = await this.syncListItems([]);
       if (fresh?.id !== target.id) throw error;
-      return this.writeListSections(await this.openListShare(fresh), change, attempt + 1);
+      return this.writeListSections(
+        await this.openListShare(fresh),
+        change,
+        attempt + 1,
+      );
     }
   }
 
-  private sealListSections(share: ListShareKey, sections: readonly ListSection[]): Promise<string> {
-    return this.e2ee.encryptJsonWithKey(share.key, listShareSettingsPayload(sections), listShareSettingsAad(share.id));
+  private sealListSections(
+    share: ListShareKey,
+    sections: readonly ListSection[],
+  ): Promise<string> {
+    return this.e2ee.encryptJsonWithKey(
+      share.key,
+      listShareSettingsPayload(sections),
+      listShareSettingsAad(share.id),
+    );
   }
 
   /** The account's own sections join the shared list's before its ideas do, so none of them lands in Dates. */
@@ -1284,20 +1414,37 @@ export class CalendarApiService {
     const own = (await this.getUserSettings()).listSections;
     if (!share || !own) return board;
     const shared = resolveListSections(share.sections);
-    if (share.sections && mergeListSections(shared, own).length === shared.length) return board;
+    if (
+      share.sections &&
+      mergeListSections(shared, own).length === shared.length
+    )
+      return board;
     const saved = await this.saveListSections(share, (current) =>
-      share.sections ? mergeListSections(current, own) : mergeListSections(own, current),
+      share.sections
+        ? mergeListSections(current, own)
+        : mergeListSections(own, current),
     );
     return { ...board, share: saved };
   }
 
-  private async openListIdea(item: ApiResponse<"ListItem">, share: ListShareView | null): Promise<ListIdea> {
+  private async openListIdea(
+    item: ApiResponse<"ListItem">,
+    share: ListShareView | null,
+  ): Promise<ListIdea> {
     const shareId = item.shareId ?? null;
     const key = shareId !== null && share?.id === shareId ? share.key : null;
     const aad = listItemAad(item.id);
     let opened: unknown = null;
-    if (shareId === null) opened = await this.e2ee.decryptJson(item.encryptedContent, aad).catch(() => null);
-    else if (key) opened = await this.e2ee.decryptJsonWithKey(key, item.encryptedContent, aad);
+    if (shareId === null)
+      opened = await this.e2ee
+        .decryptJson(item.encryptedContent, aad)
+        .catch(() => null);
+    else if (key)
+      opened = await this.e2ee.decryptJsonWithKey(
+        key,
+        item.encryptedContent,
+        aad,
+      );
     return {
       id: item.id,
       shareId,
@@ -1308,7 +1455,11 @@ export class CalendarApiService {
   }
 
   /** A shared idea is sealed with the shared list's key, any other with the account key; both bind it to `id`. */
-  private async sealListIdea(id: string, content: ListItemContent, share: ListShareKey | null) {
+  private async sealListIdea(
+    id: string,
+    content: ListItemContent,
+    share: ListShareKey | null,
+  ) {
     const aad = listItemAad(id);
     return {
       encryptedContent: share
@@ -1319,28 +1470,52 @@ export class CalendarApiService {
     };
   }
 
-  private listIdeaFrom(item: ApiResponse<"ListItem">, content: ListItemContent): ListIdea {
-    return { id: item.id, shareId: item.shareId ?? null, createdAt: item.createdAt, updatedAt: item.updatedAt, content };
+  private listIdeaFrom(
+    item: ApiResponse<"ListItem">,
+    content: ListItemContent,
+  ): ListIdea {
+    return {
+      id: item.id,
+      shareId: item.shareId ?? null,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      content,
+    };
   }
 
   /** `id` comes from `newClientEntityId`, so the cache can hold the idea before the server answers; `share` is where it goes. */
-  async createListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+  async createListIdea(
+    id: string,
+    content: ListItemContent,
+    share: ListShareKey | null,
+  ): Promise<ListIdea> {
     try {
-      const item = await this.client.post<Schema<"ListItem">>("/api/lists/items", {
-        id,
-        ...(await this.sealListIdea(id, content, share)),
-      } satisfies Schema<"CreateListItemRequest">);
+      const item = await this.client.post<Schema<"ListItem">>(
+        "/api/lists/items",
+        {
+          id,
+          ...(await this.sealListIdea(id, content, share)),
+        } satisfies Schema<"CreateListItemRequest">,
+      );
       return this.listIdeaFrom(item, content);
     } catch (error) {
       throw this.transformError(error, "Failed to save the idea");
     }
   }
 
-  async updateListIdea(id: string, content: ListItemContent, share: ListShareKey | null): Promise<ListIdea> {
+  async updateListIdea(
+    id: string,
+    content: ListItemContent,
+    share: ListShareKey | null,
+  ): Promise<ListIdea> {
     try {
       const item = await this.client.put<Schema<"ListItem">>(
         `/api/lists/items/${encodeURIComponent(id)}`,
-        (await this.sealListIdea(id, content, share)) satisfies Schema<"UpdateListItemRequest">,
+        (await this.sealListIdea(
+          id,
+          content,
+          share,
+        )) satisfies Schema<"UpdateListItemRequest">,
       );
       return this.listIdeaFrom(item, content);
     } catch (error) {
@@ -1349,7 +1524,10 @@ export class CalendarApiService {
   }
 
   /** The account's own ideas join the shared list; one that fails stays put until the next load. */
-  private async moveIdeasIntoShare(board: ListBoard, share: ListShareKey): Promise<ListBoard> {
+  private async moveIdeasIntoShare(
+    board: ListBoard,
+    share: ListShareKey,
+  ): Promise<ListBoard> {
     const ideas = await Promise.all(
       board.ideas.map((idea) => {
         const content = idea.content;
@@ -1375,26 +1553,43 @@ export class CalendarApiService {
     const shared = board.share?.sections;
     if (shared) {
       const ownSections = (await this.getUserSettings()).listSections;
-      await this.updateUserSettings({ listSections: mergeListSections(shared, resolveListSections(ownSections)) });
+      await this.updateUserSettings({
+        listSections: mergeListSections(
+          shared,
+          resolveListSections(ownSections),
+        ),
+      });
     }
     await this.client.delete<Schema<"SuccessMessage">>("/api/lists/share");
-    return { ideas: [...own, ...copies.filter((copy) => copy !== null)], share: null, leftShare: true };
+    return {
+      ideas: [...own, ...copies.filter((copy) => copy !== null)],
+      share: null,
+      leftShare: true,
+    };
   }
 
   /** Keyed by the account, so a retried copy lands on the same id and the other member's copy on another. */
   private listCopyId(ideaId: string): Promise<string> {
-    return this.listKeyedId(`listcopy${ideaId}`, "Unlock your account to keep the shared ideas");
+    return this.listKeyedId(
+      `listcopy${ideaId}`,
+      "Unlock your account to keep the shared ideas",
+    );
   }
 
   /** The id this account's own event for a planned date takes, keyed by the account, so each member's lands on its own and every device of one account on the same. */
   listDateEventId(planId: string): Promise<string> {
-    return this.listKeyedId(`listdate${planId}`, "Unlock your account to plan dates");
+    return this.listKeyedId(
+      `listdate${planId}`,
+      "Unlock your account to plan dates",
+    );
   }
 
   private async listKeyedId(value: string, locked: string): Promise<string> {
     const [token] = await this.e2ee.createBlindIndexTokens(value);
     if (!token) throw new Error(locked);
-    return Array.from(base64UrlToBytes(token).subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return Array.from(base64UrlToBytes(token).subarray(0, 16), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
   }
 
   /** Starts a shared list for this account's ideas and sections; its new key is sealed with the account key. */
@@ -1405,9 +1600,19 @@ export class CalendarApiService {
       const sections = (await this.getUserSettings()).listSections;
       await this.client.post<Schema<"ListShare">>("/api/lists/share", {
         id,
-        encryptedKey: await this.e2ee.encryptJson(listKeyPayload(key), listShareKeyAad(id)),
+        encryptedKey: await this.e2ee.encryptJson(
+          listKeyPayload(key),
+          listShareKeyAad(id),
+        ),
         encryptionKeyVersion: LIST_ITEM_ENCRYPTION_KEY_VERSION,
-        ...(sections ? { encryptedSettings: await this.sealListSections({ id, key }, sections) } : {}),
+        ...(sections
+          ? {
+              encryptedSettings: await this.sealListSections(
+                { id, key },
+                sections,
+              ),
+            }
+          : {}),
       } satisfies Schema<"CreateListShareRequest">);
       return { id, key };
     } catch (error) {
@@ -1416,17 +1621,29 @@ export class CalendarApiService {
   }
 
   /** An invite link carrying the list key sealed with a secret that exists only in the link's fragment. */
-  async createListShareInvite(share: ListShareKey, origin: string): Promise<string> {
+  async createListShareInvite(
+    share: ListShareKey,
+    origin: string,
+  ): Promise<string> {
     try {
       const id = newClientEntityId();
       const secret = await this.e2ee.createSharedKey();
-      await this.client.post<Schema<"ListShareInviteCreated">>("/api/lists/share/invites", {
-        id,
-        sealedKey: await this.e2ee.encryptJsonWithKey(secret, listKeyPayload(share.key), listShareInviteAad(share.id, id)),
-      } satisfies Schema<"CreateListShareInviteRequest">);
+      await this.client.post<Schema<"ListShareInviteCreated">>(
+        "/api/lists/share/invites",
+        {
+          id,
+          sealedKey: await this.e2ee.encryptJsonWithKey(
+            secret,
+            listKeyPayload(share.key),
+            listShareInviteAad(share.id, id),
+          ),
+        } satisfies Schema<"CreateListShareInviteRequest">,
+      );
       const link = listInviteLink(origin, id, secret);
       // The secret exists only in the link, so this account keeps it sealed to show it again later.
-      await this.updateUserSettings({ listInvite: link }).catch(() => undefined);
+      await this.updateUserSettings({ listInvite: link }).catch(
+        () => undefined,
+      );
       return link;
     } catch (error) {
       throw this.transformError(error, "The invite could not be made");
@@ -1467,7 +1684,10 @@ export class CalendarApiService {
       await this.client.post<Schema<"ListShare">>(
         `/api/lists/invites/${encodeURIComponent(invite.id)}/accept`,
         {
-          encryptedKey: await this.e2ee.encryptJson(listKeyPayload(invite.key), listShareKeyAad(invite.shareId)),
+          encryptedKey: await this.e2ee.encryptJson(
+            listKeyPayload(invite.key),
+            listShareKeyAad(invite.shareId),
+          ),
           encryptionKeyVersion: LIST_ITEM_ENCRYPTION_KEY_VERSION,
         } satisfies Schema<"JoinListShareRequest">,
       );
@@ -1479,7 +1699,10 @@ export class CalendarApiService {
   /** Ends sharing for both accounts; each keeps a copy of every idea when its Lists next load. */
   async endListShare(): Promise<void> {
     try {
-      await this.client.post<Schema<"SuccessMessage">>("/api/lists/share/end", {});
+      await this.client.post<Schema<"SuccessMessage">>(
+        "/api/lists/share/end",
+        {},
+      );
     } catch (error) {
       throw this.transformError(error, "Sharing could not be stopped");
     }
@@ -1498,9 +1721,12 @@ export class CalendarApiService {
   /** The API reads the link and its picture; the link is not stored there. */
   async previewListLink(url: string): Promise<ListLinkPreview> {
     try {
-      return await this.client.post<Schema<"ListLinkPreview">>("/api/lists/link-preview", {
-        url,
-      } satisfies Schema<"ListLinkPreviewRequest">);
+      return await this.client.post<Schema<"ListLinkPreview">>(
+        "/api/lists/link-preview",
+        {
+          url,
+        } satisfies Schema<"ListLinkPreviewRequest">,
+      );
     } catch (error) {
       throw this.transformError(error, "That link could not be read");
     }
@@ -1517,12 +1743,18 @@ export class CalendarApiService {
   }
 
   /** One site's films, series, anime or games matching a typed title; the API neither stores nor logs the query. */
-  async searchListTitles(query: string, source: Schema<"ListSearchSource">): Promise<Schema<"ListSearchResult">[]> {
+  async searchListTitles(
+    query: string,
+    source: Schema<"ListSearchSource">,
+  ): Promise<Schema<"ListSearchResult">[]> {
     try {
-      const answer = await this.client.post<Schema<"ListSearchResults">>("/api/lists/search", {
-        query,
-        source,
-      } satisfies Schema<"ListSearchRequest">);
+      const answer = await this.client.post<Schema<"ListSearchResults">>(
+        "/api/lists/search",
+        {
+          query,
+          source,
+        } satisfies Schema<"ListSearchRequest">,
+      );
       return answer.results;
     } catch (error) {
       throw this.transformError(error, "Search is not available right now");
@@ -1530,7 +1762,9 @@ export class CalendarApiService {
   }
 
   /** Places Apple Maps suggests for a typed place, measured from the account's time zone city; the API neither stores nor logs the query. */
-  async searchListPlaces(query: string): Promise<Schema<"ListPlaceSearchResults">> {
+  async searchListPlaces(
+    query: string,
+  ): Promise<Schema<"ListPlaceSearchResults">> {
     try {
       return await this.client.post<Schema<"ListPlaceSearchResults">>(
         "/api/lists/places",
@@ -1538,14 +1772,23 @@ export class CalendarApiService {
         { retries: 0 },
       );
     } catch (error) {
-      throw this.transformError(error, "Place search is not available right now");
+      throw this.transformError(
+        error,
+        "Place search is not available right now",
+      );
     }
   }
 
   /** Apple's map around a found place as a WebP `data:` URL, fetched by the API so the device never contacts Apple. */
-  async getListPlaceMap(request: Schema<"ListPlaceMapRequest">): Promise<string> {
+  async getListPlaceMap(
+    request: Schema<"ListPlaceMapRequest">,
+  ): Promise<string> {
     try {
-      const answer = await this.client.post<Schema<"ListPlaceMap">>("/api/lists/places/map", request, { retries: 0 });
+      const answer = await this.client.post<Schema<"ListPlaceMap">>(
+        "/api/lists/places/map",
+        request,
+        { retries: 0 },
+      );
       return answer.image;
     } catch (error) {
       throw this.transformError(error, "The map is not available right now");
@@ -1553,9 +1796,14 @@ export class CalendarApiService {
   }
 
   /** Which of Netflix, Prime Video and Crunchyroll carry a title in a country; the API neither stores nor logs the request. */
-  async listWhereToWatch(request: Schema<"ListWhereToWatchRequest">): Promise<Schema<"ListStreamingService">[]> {
+  async listWhereToWatch(
+    request: Schema<"ListWhereToWatchRequest">,
+  ): Promise<Schema<"ListStreamingService">[]> {
     try {
-      const answer = await this.client.post<Schema<"ListWhereToWatch">>("/api/lists/where-to-watch", request);
+      const answer = await this.client.post<Schema<"ListWhereToWatch">>(
+        "/api/lists/where-to-watch",
+        request,
+      );
       return answer.services;
     } catch (error) {
       throw this.transformError(error, "Where it streams could not be checked");
@@ -1656,12 +1904,24 @@ export class CalendarApiService {
     }
   }
 
-  async migrateAccountKeys(request: Schema<"MigrateAccountKeysRequest">, options?: RequestOptions): Promise<ApiResponse<"PasswordEnvelope">> {
-    return this.client.put<Schema<"PasswordEnvelope">>("/api/e2ee/migrate", request, options);
+  async migrateAccountKeys(
+    request: Schema<"MigrateAccountKeysRequest">,
+    options?: RequestOptions,
+  ): Promise<ApiResponse<"PasswordEnvelope">> {
+    return this.client.put<Schema<"PasswordEnvelope">>(
+      "/api/e2ee/migrate",
+      request,
+      options,
+    );
   }
 
-  async getEncryptionMigrationStatus(options?: RequestOptions): Promise<Schema<"EncryptionMigrationStatus">> {
-    return this.client.get<Schema<"EncryptionMigrationStatus">>("/api/e2ee/migration", options);
+  async getEncryptionMigrationStatus(
+    options?: RequestOptions,
+  ): Promise<Schema<"EncryptionMigrationStatus">> {
+    return this.client.get<Schema<"EncryptionMigrationStatus">>(
+      "/api/e2ee/migration",
+      options,
+    );
   }
 
   /** Removes this device's E2EE row once sign-out has deleted its private key. */
@@ -1688,6 +1948,7 @@ export class CalendarApiService {
       return await this.client.post<Schema<"RecurrenceValidation">>(
         "/api/recurring/validate",
         { rule },
+        { idempotent: true },
       );
     } catch (error) {
       throw this.transformError(error, "Failed to validate recurrence rule");
@@ -1704,6 +1965,7 @@ export class CalendarApiService {
       return await this.client.post<Schema<"RecurrencePreview">>(
         "/api/recurring/preview",
         { eventStart, eventEnd, recurrenceRule, previewDays },
+        { idempotent: true },
       );
     } catch (error) {
       throw this.transformError(error, "Failed to generate recurrence preview");
@@ -1773,49 +2035,88 @@ export class CalendarApiService {
 
   // ─── ICS Import ──────────────────────────────────────────────────────────────
 
-  async importICS(request: ImportICSRequest, isCurrent: () => boolean = () => true, skipExisting = false): Promise<ImportICSResponse> {
+  async importICS(
+    request: ImportICSRequest,
+    isCurrent: () => boolean = () => true,
+    skipExisting = false,
+  ): Promise<ImportICSResponse> {
     const generation = this.providerGeneration;
-    const checkCurrent = () => { if (!isCurrent() || generation !== this.providerGeneration) throw new Error("Calendar import was cancelled."); };
+    const checkCurrent = () => {
+      if (!isCurrent() || generation !== this.providerGeneration)
+        throw new Error("Calendar import was cancelled.");
+    };
     try {
       checkCurrent();
-      if (!(await this.e2ee.hasActiveSession())) throw new Error("Unlock your account before importing a calendar");
-      if (request.icsContent.length > 15 * 1024 * 1024) throw new Error("Calendar file is too large");
-      const { parseIcsImport } = await import("@workspace/calendar-core/ics-import");
-      const timezone = request.timezone ?? (await this.getUserSettings()).timezone;
+      if (!(await this.e2ee.hasActiveSession()))
+        throw new Error("Unlock your account before importing a calendar");
+      if (request.icsContent.length > 15 * 1024 * 1024)
+        throw new Error("Calendar file is too large");
+      const { parseIcsImport } =
+        await import("@workspace/calendar-core/ics-import");
+      const timezone =
+        request.timezone ?? (await this.getUserSettings()).timezone;
       const parsed = parseIcsImport(request.icsContent, timezone);
-      if (!parsed.events.length) throw new Error("No supported events found in calendar file");
+      if (!parsed.events.length)
+        throw new Error("No supported events found in calendar file");
       const encryptedEvents: EncryptedIcsImportEvent[] = [];
       for (const event of parsed.events) {
         checkCurrent();
         const { sourceUid, occurrenceDate, excludedDates, ...content } = event;
         const id = newClientEntityId();
-        const payload = await this.e2ee.attachEventEncryptionShadow({ ...content, calendarId: request.calendarId }, id);
-        const externalId = await this.icsImportId(JSON.stringify([sourceUid, occurrenceDate ?? null]));
+        const payload = await this.e2ee.attachEventEncryptionShadow(
+          { ...content, calendarId: request.calendarId },
+          id,
+        );
+        const externalId = await this.icsImportId(
+          JSON.stringify([sourceUid, occurrenceDate ?? null]),
+        );
         // Zod checked it; apps/web's non-strict build infers its keys as optional.
-        encryptedEvents.push(encryptedIcsImportEventSchema.parse({
-          id, externalId,
-          seriesExternalId: occurrenceDate ? await this.icsImportId(JSON.stringify([sourceUid, null])) : undefined,
-          occurrenceDate, excludedDates,
-          start: content.start, end: content.end, allDay: Boolean(content.allDay), timezone: content.timezone,
-          recurrence: content.recurrence, participants: content.participants,
-          encryptedContent: payload.encryptedContent,
-          encryptionKeyVersion: payload.encryptionKeyVersion,
-        }) as EncryptedIcsImportEvent);
+        encryptedEvents.push(
+          encryptedIcsImportEventSchema.parse({
+            id,
+            externalId,
+            seriesExternalId: occurrenceDate
+              ? await this.icsImportId(JSON.stringify([sourceUid, null]))
+              : undefined,
+            occurrenceDate,
+            excludedDates,
+            start: content.start,
+            end: content.end,
+            allDay: Boolean(content.allDay),
+            timezone: content.timezone,
+            recurrence: content.recurrence,
+            participants: content.participants,
+            encryptedContent: payload.encryptedContent,
+            encryptionKeyVersion: payload.encryptionKeyVersion,
+          }) as EncryptedIcsImportEvent,
+        );
       }
-      encryptedEvents.sort((left, right) => Number(Boolean(left.seriesExternalId)) - Number(Boolean(right.seriesExternalId)));
+      encryptedEvents.sort(
+        (left, right) =>
+          Number(Boolean(left.seriesExternalId)) -
+          Number(Boolean(right.seriesExternalId)),
+      );
       let eventsCreated = 0;
       const errors = [...parsed.errors];
       for (let offset = 0; offset < encryptedEvents.length; offset += 100) {
         checkCurrent();
-        const result = await this.client.post<Schema<"ImportIcsResponse">>("/api/subscriptions/import-ics", {
-          calendarId: request.calendarId, encryptedEvents: encryptedEvents.slice(offset, offset + 100),
-          ...(skipExisting ? { skipExisting: true } : {}),
-        } satisfies Schema<"EncryptedIcsImportRequest">);
+        const result = await this.client.post<Schema<"ImportIcsResponse">>(
+          "/api/subscriptions/import-ics",
+          {
+            calendarId: request.calendarId,
+            encryptedEvents: encryptedEvents.slice(offset, offset + 100),
+            ...(skipExisting ? { skipExisting: true } : {}),
+          } satisfies Schema<"EncryptedIcsImportRequest">,
+        );
         eventsCreated += result.eventsCreated;
         errors.push(...(result.errors ?? []));
       }
-      return { success: true, eventsCreated, eventsTotal: parsed.eventsTotal,
-        calendarName: parsed.calendarName, fileName: request.fileName,
+      return {
+        success: true,
+        eventsCreated,
+        eventsTotal: parsed.eventsTotal,
+        calendarName: parsed.calendarName,
+        fileName: request.fileName,
         ...(errors.length ? { errors } : {}),
       };
     } catch (error) {
@@ -1823,50 +2124,119 @@ export class CalendarApiService {
     }
   }
 
-  async resolveRiftboundStore(eventUrl: string): Promise<Schema<"RiftboundStore">> {
+  async resolveRiftboundStore(
+    eventUrl: string,
+  ): Promise<Schema<"RiftboundStore">> {
     const eventId = parseRiftboundEventUrl(eventUrl);
-    const result = await this.client.post<Schema<"RiftboundStore">>("/api/riftbound/stores/resolve", { eventId } satisfies Schema<"ResolveRiftboundStoreRequest">, { timeout: 45_000 });
+    const result = await this.client.post<Schema<"RiftboundStore">>(
+      "/api/riftbound/stores/resolve",
+      { eventId } satisfies Schema<"ResolveRiftboundStoreRequest">,
+      { timeout: 45_000 },
+    );
     return riftboundStoreSchema.parse(result) as Schema<"RiftboundStore">;
   }
 
-  async syncRiftboundEvents(preferences: RiftboundPreferences, identityHash: string, isCurrent: () => boolean = () => true): Promise<{ eventsCreated: number; failedEvents: number; events: RiftboundPublicEvent[] }> {
+  async syncRiftboundEvents(
+    preferences: RiftboundPreferences,
+    identityHash: string,
+    isCurrent: () => boolean = () => true,
+  ): Promise<{
+    eventsCreated: number;
+    failedEvents: number;
+    events: RiftboundPublicEvent[];
+  }> {
     const generation = this.providerGeneration;
     const current = () => isCurrent() && generation === this.providerGeneration;
     const previous = this.riftboundImport;
     const run = async () => {
       if (previous) await previous.catch(() => {});
       const config = riftboundPreferencesSchema.parse(preferences);
-      if (!config.enabled) return { eventsCreated: 0, failedEvents: 0, events: [] };
-      if (!current() || !(await this.e2ee.hasActiveSession())) throw new Error("Unlock your account before syncing Riftbound.");
-      const data = await this.client.post<Schema<"RiftboundPublicEvent">[]>("/api/riftbound/events", { storeIds: config.stores.map((store) => store.id), includeRegistrations: config.registeredOnly } satisfies Schema<"RiftboundEventsRequest">, { timeout: 65_000 });
+      if (!config.enabled)
+        return { eventsCreated: 0, failedEvents: 0, events: [] };
+      if (!current() || !(await this.e2ee.hasActiveSession()))
+        throw new Error("Unlock your account before syncing Riftbound.");
+      const data = await this.client.post<Schema<"RiftboundPublicEvent">[]>(
+        "/api/riftbound/events",
+        {
+          storeIds: config.stores.map((store) => store.id),
+          includeRegistrations: config.registeredOnly,
+        } satisfies Schema<"RiftboundEventsRequest">,
+        { timeout: 65_000 },
+      );
       if (!current()) throw new Error("Riftbound sync was cancelled.");
-      const events = selectRiftboundEvents(data.map(({ start, ...event }) => {
-        const at = new Date(start);
-        return { ...event, start: Number.isNaN(at.getTime()) ? "" : at.toISOString() };
-      }), config, identityHash);
+      const events = selectRiftboundEvents(
+        data.map(({ start, ...event }) => {
+          const at = new Date(start);
+          return {
+            ...event,
+            start: Number.isNaN(at.getTime()) ? "" : at.toISOString(),
+          };
+        }),
+        config,
+        identityHash,
+      );
       const settings = await this.getUserSettings();
       const recorded = new Set(settings.riftboundImportedIds ?? []);
       const fresh = events.filter((event) => !recorded.has(event.id));
       const imported = fresh.length
-        ? await this.importICS({ calendarId: config.calendarId, timezone: settings.timezone, icsContent: buildRiftboundIcs(fresh.map(({ id, title, start, location }) => ({ id, title, start, location })), config.durationMinutes) }, current, true)
+        ? await this.importICS(
+            {
+              calendarId: config.calendarId,
+              timezone: settings.timezone,
+              icsContent: buildRiftboundIcs(
+                fresh.map(({ id, title, start, location }) => ({
+                  id,
+                  title,
+                  start,
+                  location,
+                })),
+                config.durationMinutes,
+              ),
+            },
+            current,
+            true,
+          )
         : null;
       const failedEvents = imported?.errors?.length ?? 0;
       // Oldest IDs drop first past 200; after a partial failure or lost write the server's duplicate check still applies.
       if (fresh.length && !failedEvents) {
-        await this.updateUserSettings({ riftboundImportedIds: [...recorded, ...fresh.map((event) => event.id)].slice(-200) }, current).catch(() => undefined);
+        await this.updateUserSettings(
+          {
+            riftboundImportedIds: [
+              ...recorded,
+              ...fresh.map((event) => event.id),
+            ].slice(-200),
+          },
+          current,
+        ).catch(() => undefined);
       }
-      return { eventsCreated: imported?.eventsCreated ?? 0, failedEvents, events };
+      return {
+        eventsCreated: imported?.eventsCreated ?? 0,
+        failedEvents,
+        events,
+      };
     };
     const promise = run();
     this.riftboundImport = promise;
-    try { return await promise; } finally { if (this.riftboundImport === promise) this.riftboundImport = null; }
+    try {
+      return await promise;
+    } finally {
+      if (this.riftboundImport === promise) this.riftboundImport = null;
+    }
   }
 
   private async icsImportId(value: string): Promise<string> {
     // Fixed-width hex preserves the entire UID as one keyed token without exposing it to the server.
-    const encoded = Array.from(value, (character) => character.codePointAt(0)?.toString(16).padStart(6, "0") ?? "").join("");
-    const [token] = await this.e2ee.createBlindIndexTokens(`icsimport${encoded}`);
-    if (!token) throw new Error("Unlock your account before importing a calendar");
+    const encoded = Array.from(
+      value,
+      (character) =>
+        character.codePointAt(0)?.toString(16).padStart(6, "0") ?? "",
+    ).join("");
+    const [token] = await this.e2ee.createBlindIndexTokens(
+      `icsimport${encoded}`,
+    );
+    if (!token)
+      throw new Error("Unlock your account before importing a calendar");
     return token;
   }
 
@@ -1896,7 +2266,9 @@ export class CalendarApiService {
     const { encryptedUrl } = subscription;
     if (!encryptedUrl) return null;
     const open = async (aad: string) =>
-      openedFeedUrl(await this.e2ee.decryptJson(encryptedUrl, aad).catch(() => null));
+      openedFeedUrl(
+        await this.e2ee.decryptJson(encryptedUrl, aad).catch(() => null),
+      );
     const bound = await open(subscriptionUrlAad(subscription.id));
     if (bound) return { url: bound, bound: true };
     if (await this.e2ee.refusesUnboundContent()) return null;
@@ -1905,31 +2277,111 @@ export class CalendarApiService {
   }
 
   /** Throws instead of sending a feed URL readable when no session is active. */
-  private sealSubscriptionUrl(url: string, subscriptionId: string): Promise<string> {
+  private sealSubscriptionUrl(
+    url: string,
+    subscriptionId: string,
+  ): Promise<string> {
     return this.e2ee.encryptJson({ url }, subscriptionUrlAad(subscriptionId));
   }
 
   /** Feeds whose URL was sealed before it was bound to the feed, with the URL opened here; none once this device refuses unbound content. */
-  async getUnboundSubscriptionUrls(): Promise<Array<{ id: string; url: string }>> {
-    if (await this.e2ee.refusesUnboundContent()) return [];
-    const subscriptions = await this.client.get<Schema<"CalendarSubscription">[]>(
-      "/api/subscriptions",
+  async getUnboundSubscriptionUrls(): Promise<UnboundSubscriptionUrl[]> {
+    const provider = this.e2ee;
+    const generation = this.providerGeneration;
+    const sessionCurrent = await provider.captureSessionGuard();
+    const isCurrent = () =>
+      generation === this.providerGeneration && sessionCurrent();
+    if (!isCurrent()) throw new Error("Account session changed.");
+    const refusesUnbound = await provider.refusesUnboundContent();
+    if (!isCurrent()) throw new Error("Account session changed.");
+    if (refusesUnbound) return [];
+    const subscriptions = await this.client.get<
+      Schema<"CalendarSubscription">[]
+    >("/api/subscriptions", { isCurrent });
+    const inspected = await Promise.all(
+      subscriptions.map(
+        async ({
+          id,
+          encryptedUrl,
+        }): Promise<UnboundSubscriptionUrl | null> => {
+          if (!isCurrent()) throw new Error("Account session changed.");
+          if (!encryptedUrl) return null;
+          const bound = await provider
+            .decryptJson(encryptedUrl, subscriptionUrlAad(id))
+            .catch(() => null);
+          if (!isCurrent()) throw new Error("Account session changed.");
+          if (openedFeedUrl(bound) !== null) return null;
+          const opened = await provider
+            .decryptJson(encryptedUrl, UNBOUND_SUBSCRIPTION_URL_AAD)
+            .catch(() => null);
+          if (!isCurrent()) throw new Error("Account session changed.");
+          const url = openedFeedUrl(opened);
+          if (url === null) {
+            throw new Error("A sealed feed URL could not be authenticated.");
+          }
+          return { id, url, encryptedUrl, isCurrent };
+        },
+      ),
     );
-    const opened = await Promise.all(
-      subscriptions.map(async (subscription) => ({
-        id: subscription.id,
-        sealed: await this.openSealedUrl(subscription),
-      })),
+    if (!isCurrent()) throw new Error("Account session changed.");
+    return inspected.filter(
+      (record): record is UnboundSubscriptionUrl => record !== null,
     );
-    return opened.flatMap(({ id, sealed }) =>
-      sealed && !sealed.bound ? [{ id, url: sealed.url }] : [],
+  }
+
+  /** Binding changes only AAD over the exact ciphertext read, never a newer foreground URL edit. */
+  async bindSubscriptionUrl(record: UnboundSubscriptionUrl): Promise<void> {
+    const provider = this.e2ee;
+    const generation = this.providerGeneration;
+    const sessionCurrent = await provider.captureSessionGuard();
+    const isCurrent = () =>
+      record.isCurrent() &&
+      generation === this.providerGeneration &&
+      sessionCurrent();
+    if (!isCurrent()) throw new Error("Account session changed.");
+    const opened = await provider.decryptJson(
+      record.encryptedUrl,
+      UNBOUND_SUBSCRIPTION_URL_AAD,
     );
+    if (!isCurrent()) throw new Error("Account session changed.");
+    if (openedFeedUrl(opened) === null)
+      throw new Error("A sealed feed URL could not be authenticated.");
+    const sealed = await provider.encryptJson(
+      opened,
+      subscriptionUrlAad(record.id),
+    );
+    if (!isCurrent()) throw new Error("Account session changed.");
+    const envelope = parseEncryptedJsonPayload(sealed);
+    if (envelope?.version !== 2)
+      throw new Error("A current account key is required to bind feed URLs.");
+    await this.client.put<Schema<"SuccessMessage">>(
+      "/api/e2ee/retained-content",
+      {
+        kind: "subscriptionUrl",
+        id: record.id,
+        encryptionKeyVersion: 1,
+        expectedEncryptedContent: record.encryptedUrl,
+        encryptedContent: {
+          version: envelope.version,
+          algorithm: envelope.algorithm,
+          iv: envelope.iv,
+          ciphertext: envelope.ciphertext,
+        },
+      } satisfies Schema<"ResealRetainedContentRequest">,
+      { isCurrent },
+    );
+    if (!isCurrent()) throw new Error("Account session changed.");
   }
 
   /** Seals a feed name as a calendar name; throws instead of sending it readable when no session is active. */
   private async sealSubscriptionName(
     name: string,
-  ): Promise<Pick<Schema<"CreateSubscriptionRequest">, "encryptedName" | "encryptionKeyVersion">> {
+  ): Promise<
+    Pick<
+      Schema<"CreateSubscriptionRequest">,
+      "encryptedName" | "encryptionKeyVersion"
+    >
+  > {
     const { encryptedName, encryptionKeyVersion } =
       await this.e2ee.attachCalendarEncryptionShadow({ name });
     if (!encryptedName) throw new Error("Calendar name is required");
@@ -1938,11 +2390,13 @@ export class CalendarApiService {
 
   async getSubscriptions(): Promise<CalendarSubscription[]> {
     try {
-      const subscriptions = (await this.client.get<Schema<"CalendarSubscription">[]>(
-        "/api/subscriptions",
-      )) as CalendarSubscription[];
+      const subscriptions = (await this.client.get<
+        Schema<"CalendarSubscription">[]
+      >("/api/subscriptions")) as CalendarSubscription[];
       return await Promise.all(
-        subscriptions.map((subscription) => this.hydrateSubscription(subscription)),
+        subscriptions.map((subscription) =>
+          this.hydrateSubscription(subscription),
+        ),
       );
     } catch (error) {
       throw this.transformError(error, "Failed to load subscriptions");
@@ -1961,12 +2415,20 @@ export class CalendarApiService {
         encryptedUrl: await this.sealSubscriptionUrl(request.url, id),
       };
       const url = request.url.trim();
-      if ((await this.getSubscriptions()).some((subscription) => subscription.url.trim() === url)) {
+      if (
+        (await this.getSubscriptions()).some(
+          (subscription) => subscription.url.trim() === url,
+        )
+      ) {
         throw new Error("You are already subscribed to this calendar URL");
       }
       const created = (await this.client.post<Schema<"CalendarSubscription">>(
         "/api/subscriptions",
-        { ...rest, id, ...sealed } satisfies Schema<"CreateSubscriptionRequest">,
+        {
+          ...rest,
+          id,
+          ...sealed,
+        } satisfies Schema<"CreateSubscriptionRequest">,
       )) as Omit<CalendarSubscription, "_count">;
       return await this.hydrateSubscription(created);
     } catch (error) {
@@ -1985,7 +2447,9 @@ export class CalendarApiService {
         {
           ...rest,
           ...(name === undefined ? {} : await this.sealSubscriptionName(name)),
-          ...(url === undefined ? {} : { encryptedUrl: await this.sealSubscriptionUrl(url, id) }),
+          ...(url === undefined
+            ? {}
+            : { encryptedUrl: await this.sealSubscriptionUrl(url, id) }),
         } satisfies Schema<"UpdateSubscriptionRequest">,
       )) as Omit<CalendarSubscription, "_count">;
       return await this.hydrateSubscription(updated);
@@ -2006,11 +2470,16 @@ export class CalendarApiService {
   }
 
   /** A sealed feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
-  async syncSubscription(id: string, url?: string): Promise<SyncSubscriptionResponse> {
+  async syncSubscription(
+    id: string,
+    url?: string,
+  ): Promise<SyncSubscriptionResponse> {
     try {
       return (await this.client.post<Schema<"SubscriptionSyncResult">>(
         `/api/subscriptions/${encodeURIComponent(id)}/sync`,
-        (url === undefined ? {} : { url }) satisfies Schema<"SyncSubscriptionRequest">,
+        (url === undefined
+          ? {}
+          : { url }) satisfies Schema<"SyncSubscriptionRequest">,
       )) as SyncSubscriptionResponse;
     } catch (error) {
       throw this.transformError(error, "Failed to sync subscription");
@@ -2021,7 +2490,8 @@ export class CalendarApiService {
   async syncDueSubscriptions(
     now: number = Date.now(),
   ): Promise<{ attempted: number; changed: number }> {
-    if (!(await this.e2ee.hasActiveSession())) return { attempted: 0, changed: 0 };
+    if (!(await this.e2ee.hasActiveSession()))
+      return { attempted: 0, changed: 0 };
     const due = (await this.getSubscriptions()).filter((subscription) =>
       isFeedSyncDue(subscription, now),
     );
@@ -2033,7 +2503,9 @@ export class CalendarApiService {
         feedSyncUrl(subscription),
       ).catch(() => undefined);
       changed +=
-        (result?.eventsAdded ?? 0) + (result?.eventsUpdated ?? 0) + (result?.eventsDeleted ?? 0);
+        (result?.eventsAdded ?? 0) +
+        (result?.eventsUpdated ?? 0) +
+        (result?.eventsDeleted ?? 0);
     }
     return { attempted: due.length, changed };
   }
@@ -2192,7 +2664,9 @@ export class CalendarApiService {
         {
           ...options,
           body: JSON.stringify(
-            (token ? { token } : {}) satisfies Schema<"UnregisterPushDeviceRequest">,
+            (token
+              ? { token }
+              : {}) satisfies Schema<"UnregisterPushDeviceRequest">,
           ),
           ...(headers ? { headers } : {}),
         },

@@ -3,6 +3,7 @@ import {
   encryptNotificationLead,
   encryptNotificationTitle,
   importNotificationKey,
+  resealNotificationValue,
   type CryptoProvider,
 } from "@workspace/e2ee";
 import { waitForPendingE2eeBootstrap } from "./e2ee-bootstrap";
@@ -58,6 +59,23 @@ export async function encryptReminderTitle(
     eventId,
     title,
   );
+}
+
+export async function resealReminderValue(
+  eventId: string,
+  kind: "title" | "lead",
+  encrypted: string,
+): Promise<string | null> {
+  const session = await getEncryptionSession();
+  if (!session) return null;
+  const sealed = await resealNotificationValue(
+    webCrypto(),
+    session.accountKey,
+    eventId,
+    kind,
+    encrypted,
+  );
+  return getActiveE2eeSession() === session ? sealed : null;
 }
 
 /** The reminder's lead sealed for the iPhone extension, or `undefined` (cannot encrypt) to keep a stored one. */

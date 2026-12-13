@@ -595,6 +595,66 @@ async fn sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_
 }
 
 #[tokio::test]
+async fn sealing_url_with_a_stale_name_revision_preserves_newer_url() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let feed = insert_feed(&app, &user, "https://example.com/old.ics", 0).await;
+    let path = format!("/api/subscriptions/{}", feed.subscription_id);
+    let subscriptions: Vec<CalendarSubscription> = ok(user.get("/api/subscriptions").await.dto());
+    let original = subscriptions
+        .iter()
+        .find(|entry| entry.id.0 == feed.subscription_id)
+        .expect("feed");
+    let newer_url = fake_envelope();
+    let updated: CalendarSubscription = ok(user
+        .put(&path, json!({"encryptedUrl": newer_url}))
+        .await
+        .expect_status(200)
+        .and_then(|response| response.dto()));
+    assert_ne!(
+        original.name_revision, updated.name_revision,
+        "changing the feed URL invalidates an earlier revision"
+    );
+
+    ok(user
+        .put(
+            &path,
+            json!({"encryptedUrl": fake_envelope(), "expectedNameRevision": original.name_revision}),
+        )
+        .await
+        .expect_error(
+            409,
+            "Conflict",
+            "The calendar name changed on another device. Try again.",
+        ));
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT encrypted_url FROM calendar_subscription WHERE id = $1")
+            .bind(&feed.subscription_id)
+            .fetch_one(&app.db)
+            .await
+            .expect("newer url preserved");
+    assert_eq!(stored.as_deref(), Some(newer_url.as_str()));
+
+    let latest_url = fake_envelope();
+    let sealed: CalendarSubscription = ok(user
+        .put(
+            &path,
+            json!({"encryptedUrl": latest_url, "expectedNameRevision": updated.name_revision}),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|response| response.dto()));
+    assert_ne!(updated.name_revision, sealed.name_revision);
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT encrypted_url FROM calendar_subscription WHERE id = $1")
+            .bind(&feed.subscription_id)
+            .fetch_one(&app.db)
+            .await
+            .expect("matching revision updates url");
+    assert_eq!(stored.as_deref(), Some(latest_url.as_str()));
+}
+
+#[tokio::test]
 async fn a_readable_rename_waiting_for_a_seal_cannot_restore_plaintext() {
     let app = TestApp::spawn().await;
     let user = app.user().await;

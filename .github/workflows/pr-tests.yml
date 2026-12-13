@@ -84,6 +84,9 @@ jobs:
       - name: Test native E2E coverage selection and harness
         run: bun test scripts/e2e/
 
+      - name: Test privacy-safe transport verification
+        run: bun test scripts/crypto-transport.test.ts
+
       - name: Run lint checks
         run: bun run lint
 

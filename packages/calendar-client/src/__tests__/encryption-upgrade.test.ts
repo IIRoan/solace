@@ -237,8 +237,19 @@ describe("upgradeStoredEncryption", () => {
         subscriptionsWithReadableUrls: [],
         ...report,
       })),
-      getUnboundSubscriptionUrls: jest.fn(
-        async () => report.unboundSubscriptionUrls ?? [],
+      getUnboundSubscriptionUrls: jest.fn(async () =>
+        (report.unboundSubscriptionUrls ?? []).map((record) => ({
+          ...record,
+          encryptedUrl: `original:${record.id}`,
+          isCurrent: () => true,
+        })),
+      ),
+      bindSubscriptionUrl: jest.fn(
+        async (
+          _record: Awaited<
+            ReturnType<CalendarApiService["getUnboundSubscriptionUrls"]>
+          >[number],
+        ) => undefined,
       ),
       ensureSealedUserSettings: jest.fn(async () => true),
       getEventSearchCorpus: jest.fn(async () => ({
@@ -333,17 +344,16 @@ describe("upgradeStoredEncryption", () => {
         { id: "s3", url: "https://example.com/s3.ics" },
       ],
     });
-    api.updateSubscription.mockImplementation(async (id) => {
-      if (id === "s3") throw new Error("offline");
-      return {} as never;
+    api.bindSubscriptionUrl.mockImplementation(async ({ id }) => {
+      if (id === "s3") throw new Error("Conflict");
     });
 
     await upgradeStoredEncryption(api);
 
-    expect(api.updateSubscription.mock.calls).toEqual([
-      ["s2", { url: "https://example.com/s2.ics" }],
-      ["s3", { url: "https://example.com/s3.ics" }],
-    ]);
+    expect(
+      api.bindSubscriptionUrl.mock.calls.map(([record]) => record.id),
+    ).toEqual(["s2", "s3"]);
+    expect(api.updateSubscription).not.toHaveBeenCalled();
     expect(api.markEventContentBound).not.toHaveBeenCalled();
   });
 
@@ -374,8 +384,36 @@ describe("upgradeStoredEncryption", () => {
     await upgradeStoredEncryption(api);
 
     expect(api.updateSubscription.mock.calls).toEqual([
-      ["s1", { url: "https://example.com/private.ics" }],
+      [
+        "s1",
+        {
+          url: "https://example.com/private.ics",
+          expectedNameRevision: "original-revision",
+        },
+      ],
     ]);
+  });
+
+  it("skips readable URLs without a revision and preserves a concurrently edited URL on conflict", async () => {
+    const api = fakeApi({ subscriptionsWithReadableUrls: ["s1"] });
+    api.getSubscriptions.mockResolvedValueOnce([
+      { id: "s1", url: "https://example.com/old.ics" },
+    ] as never);
+    await upgradeStoredEncryption(api);
+    expect(api.updateSubscription).not.toHaveBeenCalled();
+    let storedUrl = "https://example.com/new.ics";
+    api.updateSubscription.mockImplementation(async (_id, request) => {
+      if (request.expectedNameRevision !== "new-revision")
+        throw new Error("Conflict");
+      storedUrl = request.url ?? storedUrl;
+      return {} as never;
+    });
+    await upgradeStoredEncryption(api);
+    expect(api.updateSubscription).toHaveBeenCalledWith("s1", {
+      url: "https://example.com/private.ics",
+      expectedNameRevision: "original-revision",
+    });
+    expect(storedUrl).toBe("https://example.com/new.ics");
   });
 
   it("keeps a newer rename when the subscription changes after the sweep reads it", async () => {
@@ -478,7 +516,11 @@ describe("finishEncryptionMigration", () => {
   it("does not retry an account key only a password unlock can move", async () => {
     const upgrade = jest.fn(async () => undefined);
     await expect(
-      finishEncryptionMigration(statusApi(status(1, false)), upgrade, () => true),
+      finishEncryptionMigration(
+        statusApi(status(1, false)),
+        upgrade,
+        () => true,
+      ),
     ).resolves.toBe(false);
     expect(upgrade).not.toHaveBeenCalled();
   });
@@ -489,7 +531,11 @@ describe("finishEncryptionMigration", () => {
       const upgrade = jest.fn(async () => {
         throw new Error("mail server unavailable");
       });
-      const finished = finishEncryptionMigration(statusApi(), upgrade, () => true);
+      const finished = finishEncryptionMigration(
+        statusApi(),
+        upgrade,
+        () => true,
+      );
       await jest.runAllTimersAsync();
       await expect(finished).resolves.toBe(false);
       expect(upgrade).toHaveBeenCalledTimes(3);

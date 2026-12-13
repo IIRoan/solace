@@ -26,6 +26,7 @@ import {
 import {
   encryptReminderLead,
   encryptReminderTitle,
+  resealReminderValue,
 } from "./e2ee-notification-title";
 import {
   getStoredE2eeDevice,
@@ -208,17 +209,35 @@ export class WebE2eeProvider implements E2eeProvider {
     return generateSharedKey();
   }
 
-  async encryptJsonWithKey(key: Uint8Array, value: unknown, aad: string): Promise<string> {
-    return JSON.stringify(await encryptJsonPayload(await importSharedKey(key), value, aad));
+  async encryptJsonWithKey(
+    key: Uint8Array,
+    value: unknown,
+    aad: string,
+  ): Promise<string> {
+    return JSON.stringify(
+      await encryptJsonPayload(await importSharedKey(key), value, aad),
+    );
   }
 
-  async decryptJsonWithKey(key: Uint8Array, encrypted: string, aad: string): Promise<unknown> {
+  async decryptJsonWithKey(
+    key: Uint8Array,
+    encrypted: string,
+    aad: string,
+  ): Promise<unknown> {
     const payload = parseEncryptedJsonPayload(encrypted);
     if (!payload) return null;
     return importSharedKey(key)
       .then((shared) => decryptJsonPayload<unknown>(shared, payload, aad))
       .catch(() => null);
   }
+  async resealNotificationValue(
+    eventId: string,
+    kind: "title" | "lead",
+    encrypted: string,
+  ): Promise<string | null> {
+    return resealReminderValue(eventId, kind, encrypted);
+  }
+
   async encryptNotificationLead(
     eventId: string,
     minutesBefore: number,

@@ -5,6 +5,11 @@ import {
   createE2eeModule,
   NoopE2eeProvider,
   parseEncryptedJsonPayload,
+  resealNotificationValue,
+  deriveNotificationKeyBytes,
+  importNotificationKey,
+  encryptNotificationLead,
+  decryptNotificationLead,
   type CryptoProvider,
 } from "@workspace/e2ee";
 import { CalendarApiService } from "../calendar-api-service";
@@ -19,6 +24,15 @@ const kinds = [
   "mailSettings",
   "recentContacts",
 ] as const;
+const traversalKinds: Schema<"RetainedContent">["kind"][] = [
+  ...kinds,
+  "subscriptionUrl",
+  "trashEvent",
+  "reminderTitle",
+  "reminderLead",
+  "trashReminderTitle",
+  "trashReminderLead",
+];
 const contexts = [
   "calendar-name:v1",
   "category-name:v1",
@@ -62,6 +76,20 @@ async function setup() {
         await crypto.encryptJsonPayload(currentKey, value, aad),
       );
     }
+    async resealNotificationValue(
+      eventId: string,
+      kind: "title" | "lead",
+      encrypted: string,
+    ) {
+      // Node WebCrypto implements the native/browser crypto boundary.
+      return resealNotificationValue(
+        webcrypto as unknown as CryptoProvider,
+        currentKey,
+        eventId,
+        kind,
+        encrypted,
+      );
+    }
   }
   const provider = new Provider();
   const client = new HttpClient({ baseURL: "http://api.test", retries: 0 });
@@ -88,18 +116,22 @@ async function setup() {
     const afterId = query.get("afterId") ?? "";
     const candidates = batch
       .filter(
-        (row) => parseEncryptedJsonPayload(row.encryptedContent)?.version === 1,
+        (row) =>
+          parseEncryptedJsonPayload(row.encryptedContent)?.version === 1 ||
+          row.encryptedContent.startsWith("v1."),
       )
       .sort(
         (a, b) =>
-          kinds.indexOf(a.kind) - kinds.indexOf(b.kind) ||
+          traversalKinds.indexOf(a.kind) - traversalKinds.indexOf(b.kind) ||
           a.id.localeCompare(b.id),
       )
       .filter(
         (row) =>
           !afterKind ||
-          kinds.indexOf(row.kind) >
-            kinds.indexOf(afterKind as (typeof kinds)[number]) ||
+          traversalKinds.indexOf(row.kind) >
+            traversalKinds.indexOf(
+              afterKind as Schema<"RetainedContent">["kind"],
+            ) ||
           (row.kind === afterKind && row.id > afterId),
       );
     const selected: Schema<"RetainedContent">[] = [];
@@ -132,7 +164,10 @@ async function setup() {
       const row = batch.find((row) => row.id === request.id);
       if (!row || row.encryptedContent !== request.expectedEncryptedContent)
         throw new Error("conflict");
-      row.encryptedContent = JSON.stringify(request.encryptedContent);
+      row.encryptedContent =
+        typeof request.encryptedContent === "string"
+          ? request.encryptedContent
+          : JSON.stringify(request.encryptedContent);
       return { success: true } as never;
     });
   return {
@@ -614,4 +649,169 @@ it("stops at the pass byte budget and resumes before any unattempted large row",
   expect(
     state.batch.slice(0, 40).every((row) => row.encryptedContent === state.bad),
   ).toBe(true);
+});
+
+it("reseals feeds and trashed event JSON using original row AAD and preserving all fields", async () => {
+  const state = await setup();
+  state.batch.splice(0);
+  for (const [kind, id, eventId, version, context] of [
+    ["subscriptionUrl", "feed", undefined, 1, "subscription-url:v2:feed"],
+    ["subscriptionUrl", "unbound-feed", undefined, 1, "subscription-url:v1"],
+    ["trashEvent", "trash:event", "event", 2, "event-content:v2:event"],
+  ] as const) {
+    state.batch.push({
+      kind,
+      id,
+      eventId,
+      encryptionKeyVersion: version,
+      encryptedContent: JSON.stringify(
+        await crypto.encryptJsonPayload(
+          state.oldKey,
+          { url: "https://example.com/feed.ics", future: { retained: true } },
+          context,
+        ),
+      ),
+    });
+  }
+  await state.service.resealRetainedContent();
+  expect(state.put).toHaveBeenCalledTimes(3);
+  for (const row of state.batch) {
+    const context =
+      row.id === "feed"
+        ? "subscription-url:v2:feed"
+        : row.id === "unbound-feed"
+          ? "subscription-url:v1"
+          : "event-content:v2:event";
+    const payload = parseEncryptedJsonPayload(row.encryptedContent);
+    if (!payload) throw new Error("Missing payload");
+    expect(payload.version).toBe(2);
+    await expect(
+      crypto.decryptJsonPayload(state.currentKey, payload, context),
+    ).resolves.toEqual({
+      url: "https://example.com/feed.ics",
+      future: { retained: true },
+    });
+    await expect(
+      crypto.decryptJsonPayload(state.oldKey, payload, context),
+    ).rejects.toThrow();
+  }
+});
+
+it("leaves unbound feeds alone after binding and refuses missing original trash IDs", async () => {
+  const state = await setup();
+  state.batch.splice(
+    0,
+    state.batch.length,
+    {
+      kind: "subscriptionUrl",
+      id: "feed",
+      encryptionKeyVersion: 1,
+      encryptedContent: JSON.stringify(
+        await crypto.encryptJsonPayload(
+          state.oldKey,
+          { url: "https://example.com/feed.ics" },
+          "subscription-url:v1",
+        ),
+      ),
+    },
+    {
+      kind: "trashEvent",
+      id: "trash:event",
+      encryptionKeyVersion: 2,
+      encryptedContent: JSON.stringify(
+        await crypto.encryptJsonPayload(
+          state.oldKey,
+          { title: "Invented" },
+          "event-content:v2:event",
+        ),
+      ),
+    },
+  );
+  jest.spyOn(state.provider, "refusesUnboundContent").mockResolvedValue(true);
+  await state.service.resealRetainedContent();
+  expect(state.put).not.toHaveBeenCalled();
+});
+
+it("authenticates and reseals live and trashed reminders without rewriting current wires", async () => {
+  const state = await setup();
+  state.batch.splice(0);
+  // Node's Crypto signatures are narrower than the shared platform interface.
+  const providerCrypto = webcrypto as unknown as CryptoProvider;
+  const oldNotificationKey = await importNotificationKey(
+    providerCrypto,
+    await deriveNotificationKeyBytes(providerCrypto, state.oldKey),
+  );
+  const newNotificationKey = await importNotificationKey(
+    providerCrypto,
+    await deriveNotificationKeyBytes(providerCrypto, state.currentKey),
+  );
+  for (const kind of ["reminderLead", "trashReminderLead"] as const) {
+    state.batch.push({
+      kind,
+      id: kind,
+      eventId: "event",
+      encryptionKeyVersion: 1,
+      encryptedContent: await encryptNotificationLead(
+        providerCrypto,
+        oldNotificationKey,
+        "event",
+        17,
+      ),
+    });
+  }
+  state.batch.push({
+    kind: "reminderLead",
+    id: "current",
+    eventId: "event",
+    encryptionKeyVersion: 1,
+    encryptedContent: await encryptNotificationLead(
+      providerCrypto,
+      newNotificationKey,
+      "event",
+      0,
+    ),
+  });
+  const original = state.batch[2]?.encryptedContent;
+  await state.service.resealRetainedContent();
+  expect(state.put).toHaveBeenCalledTimes(2);
+  for (const row of state.batch.slice(0, 2)) {
+    await expect(
+      decryptNotificationLead(
+        providerCrypto,
+        newNotificationKey,
+        "event",
+        row.encryptedContent,
+      ),
+    ).resolves.toBe(17);
+    await expect(
+      decryptNotificationLead(
+        providerCrypto,
+        oldNotificationKey,
+        "event",
+        row.encryptedContent,
+      ),
+    ).rejects.toThrow();
+  }
+  expect(state.batch[2]?.encryptedContent).toBe(original);
+  await state.service.resealRetainedContent();
+  expect(state.put).toHaveBeenCalledTimes(2);
+});
+
+it("cancels a reminder write after the unlock changes during crypto", async () => {
+  const state = await setup();
+  state.batch.splice(0, state.batch.length, {
+    kind: "reminderTitle",
+    id: "schedule",
+    eventId: "event",
+    encryptionKeyVersion: 1,
+    encryptedContent: "v1.fixture.ciphertext",
+  });
+  jest
+    .spyOn(state.provider, "resealNotificationValue")
+    .mockImplementation(async () => {
+      state.cancel();
+      return "v1.new.ciphertext";
+    });
+  await state.service.resealRetainedContent();
+  expect(state.put).not.toHaveBeenCalled();
 });

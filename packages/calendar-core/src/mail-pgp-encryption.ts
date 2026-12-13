@@ -14,7 +14,7 @@ type MailPgpEncryptionProvider<PublicKey, PrivateKey, Message> = {
     encryptionKeys: PublicKey[];
     config: { preferredSymmetricAlgorithm: number };
   }) => Promise<{
-    data: Uint8Array<ArrayBuffer>;
+    data: Uint8Array;
     algorithm: string;
     aeadAlgorithm?: string;
   }>;
@@ -82,7 +82,7 @@ export async function encryptMailForRecipients<
         "These recipients cannot use AES-256 post-quantum protection.",
       );
     sessionKey = {
-      data: selected.data,
+      data: new Uint8Array(selected.data),
       algorithm: "aes256",
     };
     if (aead === "ocb" || aead === "gcm" || aead === "eax")

@@ -15,6 +15,7 @@ type UpgradeApi = Pick<
   | "sealPendingReminders"
   | "getSubscriptions"
   | "getUnboundSubscriptionUrls"
+  | "bindSubscriptionUrl"
   | "updateSubscription"
 >;
 
@@ -71,8 +72,9 @@ async function sealSubscriptionUrls(
     const url = subscription?.encryptedUrl
       ? undefined
       : subscription?.url.trim();
-    if (!url) return false;
-    await api.updateSubscription(id, { url });
+    const expectedNameRevision = subscription?.nameRevision;
+    if (!url || !expectedNameRevision) return false;
+    await api.updateSubscription(id, { url, expectedNameRevision });
     return true;
   });
 }
@@ -81,8 +83,8 @@ async function sealSubscriptionUrls(
 async function bindSubscriptionUrls(api: UpgradeApi): Promise<boolean> {
   const unbound = await api.getUnboundSubscriptionUrls();
   let left = unbound.length;
-  await inBatches(unbound, async ({ id, url }) => {
-    await api.updateSubscription(id, { url });
+  await inBatches(unbound, async (record) => {
+    await api.bindSubscriptionUrl(record);
     left -= 1;
     return true;
   });

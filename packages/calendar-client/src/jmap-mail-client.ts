@@ -10,6 +10,7 @@ import {
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
   cancelHeldJmapSubmission,
+  createMailboxNameMigration,
   DEFAULT_JMAP_MAX_METHOD_CALLS,
   drainMailboxInBatches,
   encryptsOnAppend,
@@ -22,7 +23,6 @@ import {
   resolveMailboxSearchPageSize,
   resolveMailServerPolicy,
   saveJmapDraft,
-  sealPlaintextMailboxNames,
   sortMailMessagesBySearchRelevance,
   STALWART_EMAIL_POLICY_PROPERTIES,
   STALWART_JMAP_POLICY_PROPERTIES,
@@ -69,7 +69,7 @@ export abstract class JmapMailClient {
     null;
 
   protected constructor(
-    private readonly getMailboxNameCipher: () => Promise<MailboxNameCipher | null>,
+    protected readonly getMailboxNameCipher: () => Promise<MailboxNameCipher | null>,
     private readonly log: WorkspaceLogger,
   ) {}
 
@@ -77,6 +77,17 @@ export abstract class JmapMailClient {
     session: JmapSession,
     capabilities: string[],
     methodCalls: JmapMethodCallLike[],
+  ): Promise<JmapEnvelope>;
+
+  private readonly mailboxNameMigrations = new WeakMap<
+    MailboxNameCipher,
+    ReturnType<typeof createMailboxNameMigration>
+  >();
+
+  protected abstract callMailboxNameMigration(
+    session: JmapSession,
+    methodCalls: JmapMethodCallLike[],
+    isCurrent: () => boolean,
   ): Promise<JmapEnvelope>;
 
   protected abstract getDefaultMailboxPageSize(): number;
@@ -245,37 +256,53 @@ export abstract class JmapMailClient {
 
   async getMailboxes(session: JmapSession): Promise<JmapMailbox[]> {
     const accountId = this.requirePrimaryAccountId(session);
+    const cipher = await this.getMailboxNameCipher().catch(() => null);
     const properties = ["id", "name", "role", "parentId", "sortOrder"];
     const envelope = await this.call(session, MAIL_CAPABILITIES, [
       ["Mailbox/get", { accountId, properties }, "c1"],
     ]);
-    const result = this.getMethodResult<{ list?: JmapMailbox[] }>(
+    const result = this.getMethodResult<{ list?: JmapMailbox[]; state?: string }>(
       envelope,
       "Mailbox/get",
     );
-    return this.readMailboxes(session, result.list ?? []);
+    return this.readMailboxes(session, result.list ?? [], result.state, cipher);
   }
 
   protected async readMailboxes(
     session: JmapSession,
     mailboxes: JmapMailbox[],
+    state?: string,
+    cipher: MailboxNameCipher | null = null,
   ): Promise<JmapMailbox[]> {
-    const cipher = await this.getMailboxNameCipher();
-    if (cipher) {
-      const update = await sealPlaintextMailboxNames(mailboxes, cipher);
-      if (Object.keys(update).length) {
-        const accountId = this.requirePrimaryAccountId(session);
-        await this.setMailboxes(session, { accountId, update }).catch(
-          (error: unknown) => {
-            this.log.warn(
-              "Could not encrypt folder names",
-              sanitizeContext({ error }),
-            );
-          },
-        );
+    if (cipher?.isCurrent && !cipher.isCurrent()) return [];
+    if (cipher && state) {
+      let migrate = this.mailboxNameMigrations.get(cipher);
+      if (!migrate) {
+        migrate = createMailboxNameMigration(cipher);
+        this.mailboxNameMigrations.set(cipher, migrate);
       }
+      const accountId = this.requirePrimaryAccountId(session);
+      const isCurrent = () => cipher.isCurrent?.() ?? true;
+      migrate(mailboxes, state, async (ifInState, update) => {
+        if (!isCurrent()) return null;
+        const envelope = await this.callMailboxNameMigration(
+          session,
+          [["Mailbox/set", { accountId, ifInState, update }, "mn1"]],
+          isCurrent,
+        );
+        if (!isCurrent()) return null;
+        assertSuccessfulJmapResponses(envelope, "Mailbox/set");
+        return this.getMethodResult<{ newState?: string }>(
+          envelope,
+          "Mailbox/set",
+        ).newState ?? null;
+      }).catch(() => {
+        if (isCurrent()) this.log.warn("Could not encrypt folder names");
+      });
     }
-    return openMailboxNames(mailboxes, cipher);
+    const opened = await openMailboxNames(mailboxes, cipher).catch(() => null);
+    if (cipher?.isCurrent && !cipher.isCurrent()) return [];
+    return opened ?? openMailboxNames(mailboxes, null);
   }
 
   private async sealMailboxName(name: string): Promise<string> {

@@ -165,6 +165,19 @@ export class StalwartJmapClient extends JmapMailClient {
     this.fetcher = fetcher;
   }
 
+  protected callMailboxNameMigration(
+    session: JmapSession,
+    methodCalls: JmapMethodCall[],
+    isCurrent: () => boolean,
+  ) {
+    return this.call(
+      session,
+      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+      methodCalls,
+      isCurrent,
+    );
+  }
+
   protected getDefaultMailboxPageSize(): number {
     return this.mailServerPolicy
       ? resolveMailboxMessagesPageSize(this.mailServerPolicy, 30)

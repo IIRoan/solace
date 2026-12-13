@@ -9303,7 +9303,7 @@
         ],
         "properties": {
           "encryptedContent": {
-            "$ref": "#/components/schemas/RetainedContentEnvelope"
+            "$ref": "#/components/schemas/RetainedContentReplacement"
           },
           "encryptionKeyVersion": {
             "type": "integer",
@@ -9380,6 +9380,10 @@
             "type": "integer",
             "format": "int32",
             "description": "The stored AAD format, which resealing preserves independently of the payload key generation."
+          },
+          "eventId": {
+            "type": "string",
+            "description": "Original event identity for authenticated event/reminder AAD; never a new row identity."
           },
           "id": {
             "type": "string"
@@ -9520,8 +9524,25 @@
           "categoryName",
           "appSettings",
           "mailSettings",
-          "recentContacts"
+          "recentContacts",
+          "subscriptionUrl",
+          "trashEvent",
+          "reminderTitle",
+          "reminderLead",
+          "trashReminderTitle",
+          "trashReminderLead"
         ]
+      },
+      "RetainedContentReplacement": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RetainedContentEnvelope"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Reminder wires have no public key generation; only an unlocked client can authenticate their root."
       },
       "RiftboundEventsRequest": {
         "type": "object",

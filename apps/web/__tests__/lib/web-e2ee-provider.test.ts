@@ -1,4 +1,13 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { webcrypto } from "node:crypto";
+import {
+  createE2eeModule,
+  deriveNotificationKeyBytes,
+  importNotificationKey,
+  encryptNotificationLead,
+  decryptNotificationLead,
+  type CryptoProvider,
+} from "@workspace/e2ee";
 
 jest.mock("../../lib/e2ee-payloads", () => ({
   getEncryptionSession: jest.fn(),
@@ -17,6 +26,9 @@ jest.mock("../../lib/e2ee-crypto", () => ({
 jest.mock("../../lib/e2ee-notification-title", () => ({
   encryptReminderLead: jest.fn(),
   encryptReminderTitle: jest.fn(),
+  resealReminderValue: jest.requireActual<
+    typeof import("../../lib/e2ee-notification-title")
+  >("../../lib/e2ee-notification-title").resealReminderValue,
 }));
 
 jest.mock("../../lib/e2ee-storage", () => ({
@@ -43,6 +55,100 @@ const mockDecrypt = decryptJsonPayload as jest.MockedFunction<
 const mockStoredDevice = getStoredE2eeDevice as jest.MockedFunction<
   typeof getStoredE2eeDevice
 >;
+
+async function notificationFixture() {
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: webcrypto,
+  });
+  // Node's WebCrypto signatures are narrower than the shared platform interface.
+  const crypto = webcrypto as unknown as CryptoProvider;
+  const e2ee = createE2eeModule(crypto);
+  const retired = await e2ee.generateAccountKey();
+  const accountKey = await e2ee.migrateAccountKey(retired);
+  const oldKey = await importNotificationKey(
+    crypto,
+    await deriveNotificationKeyBytes(crypto, retired),
+  );
+  const currentKey = await importNotificationKey(
+    crypto,
+    await deriveNotificationKeyBytes(crypto, accountKey),
+  );
+  const session = {
+    userId: "synthetic-user",
+    deviceId: "synthetic-device",
+    accountKey,
+    blindIndexKey: await e2ee.generateBlindIndexKey(),
+    activatedAt: new Date(),
+  };
+  return {
+    crypto,
+    oldKey,
+    currentKey,
+    session,
+    value: await encryptNotificationLead(crypto, oldKey, "event", 17),
+  };
+}
+
+it("reseals notification wires through the web adapter with real current-root crypto", async () => {
+  const { setActiveE2eeSession, clearActiveE2eeSession } =
+    await import("../../lib/e2ee-session");
+  const { crypto, oldKey, currentKey, session, value } =
+    await notificationFixture();
+  setActiveE2eeSession(session);
+  try {
+    const provider = new WebE2eeProvider();
+    const sealed = await provider.resealNotificationValue(
+      "event",
+      "lead",
+      value,
+    );
+    expect(sealed).not.toBe(value);
+    if (!sealed) throw new Error("Missing resealed notification");
+    await expect(
+      decryptNotificationLead(crypto, currentKey, "event", sealed),
+    ).resolves.toBe(17);
+    await expect(
+      decryptNotificationLead(crypto, oldKey, "event", sealed),
+    ).rejects.toThrow();
+    await expect(
+      provider.resealNotificationValue("event", "lead", sealed),
+    ).resolves.toBe(sealed);
+    await expect(
+      provider.resealNotificationValue("another-event", "lead", value),
+    ).resolves.toBeNull();
+  } finally {
+    clearActiveE2eeSession();
+  }
+});
+
+it.each(["sign-out", "same-account re-unlock"])(
+  "drops web notification crypto finishing after %s",
+  async (change) => {
+    const { setActiveE2eeSession, clearActiveE2eeSession } =
+      await import("../../lib/e2ee-session");
+    const { session, value } = await notificationFixture();
+    setActiveE2eeSession(session);
+    const encrypt = webcrypto.subtle.encrypt.bind(webcrypto.subtle);
+    const spy = jest
+      .spyOn(webcrypto.subtle, "encrypt")
+      .mockImplementationOnce(async (...args) => {
+        const sealed = await encrypt(...args);
+        if (change === "sign-out") clearActiveE2eeSession();
+        else setActiveE2eeSession({ ...session });
+        return sealed;
+      });
+    try {
+      await expect(
+        new WebE2eeProvider().resealNotificationValue("event", "lead", value),
+      ).resolves.toBeNull();
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      clearActiveE2eeSession();
+    }
+  },
+);
 
 const envelope = JSON.stringify({
   version: 1,

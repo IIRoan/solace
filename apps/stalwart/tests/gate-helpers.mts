@@ -20,8 +20,15 @@ export async function listen(server: net.Server, port = 0, host = "127.0.0.1"): 
 
 export async function freePort(): Promise<number> {
   const server = net.createServer();
-  const port = await listen(server);
+  let port: number;
+  try {
+    port = await listen(server, 0, "::");
+  } catch {
+    port = await listen(server, 0, "127.0.0.1");
+  }
+  const closed = once(server, "close");
   server.close();
+  await closed;
   return port;
 }
 

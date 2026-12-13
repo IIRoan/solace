@@ -167,12 +167,14 @@ fn calendar_dto(model: calendar::Model) -> SubscribedCalendar {
     }
 }
 
-/// Binding the revision to the subscription prevents equal readable names from sharing a token.
+/// Opaque compare-and-replace token over a feed's name and URL state; bound to the feed ID.
 fn name_revision(feed: &calendar_subscription::Model, calendar: &calendar::Model) -> String {
     let mut hash = Sha256::new();
     for value in [
         feed.id.as_str(),
         feed.name.as_str(),
+        feed.url.as_str(),
+        feed.encrypted_url.as_deref().unwrap_or_default(),
         calendar.name.as_str(),
         calendar.encrypted_name.as_deref().unwrap_or_default(),
         calendar.encryption_state.as_str(),
