@@ -1948,6 +1948,7 @@ export class CalendarApiService {
       return await this.client.post<Schema<"RecurrenceValidation">>(
         "/api/recurring/validate",
         { rule },
+        { idempotent: true },
       );
     } catch (error) {
       throw this.transformError(error, "Failed to validate recurrence rule");
@@ -1964,6 +1965,7 @@ export class CalendarApiService {
       return await this.client.post<Schema<"RecurrencePreview">>(
         "/api/recurring/preview",
         { eventStart, eventEnd, recurrenceRule, previewDays },
+        { idempotent: true },
       );
     } catch (error) {
       throw this.transformError(error, "Failed to generate recurrence preview");
