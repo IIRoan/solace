@@ -368,6 +368,45 @@ describe("HtmlEmailView", () => {
     expect(mockWebViewMounts).toBe(1);
   });
 
+  it("restores the current message when a restarted native shell misses its boot notification", () => {
+    mockAutoBoot = false;
+    act(() => root.render(
+      <HtmlEmailView
+        {...LIGHT_READER_PROPS}
+        html={EMAIL_HTML}
+        onLinkPress={onLinkPress}
+      />,
+    ));
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    act(() => mockWebViewProps?.onLoad?.());
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    act(() => mockWebViewProps?.onContentProcessDidTerminate());
+    mockLoadShell(mockWebViewProps.source.html);
+    expect(mockMailDocument?.body.textContent).not.toContain("Hello");
+    act(() => mockWebViewProps?.onLoad?.());
+    expect(mockMailDocument?.body.textContent).toContain("Hello");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+  });
+
+  it("restores the requested message when an initial blank frame load replaces it", () => {
+    act(() => root.render(
+      <HtmlEmailView
+        {...LIGHT_READER_PROPS}
+        html={EMAIL_HTML}
+        onLinkPress={onLinkPress}
+      />,
+    ));
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    mockMailDocument = new window.DOMParser().parseFromString("", "text/html");
+    act(() => mockWebViewProps?.onLoad?.());
+    expect(mockMailDocument?.body.textContent).toContain("Hello");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+  });
+
   it("ignores a frame load whose document does not match the current message", () => {
     mockAutoFrameLoad = false;
     const render = (id: string) =>

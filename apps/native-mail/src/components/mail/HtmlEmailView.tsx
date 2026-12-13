@@ -261,7 +261,8 @@ function HtmlEmailDocument({
       (function() {
         var frame = document.querySelector('iframe');
         var html = ${JSON.stringify(html)};
-        if (frame.srcdoc === html) return;
+        var root = frame.contentDocument && frame.contentDocument.documentElement;
+        if (frame.srcdoc === html && root && root.getAttribute('data-solace-page') === ${JSON.stringify(pageId)}) return;
         if (typeof window.__solaceReaderCleanup === 'function') window.__solaceReaderCleanup();
         frame.onload = function() {
           if (frame.contentDocument.documentElement.getAttribute('data-solace-page') !== ${JSON.stringify(pageId)}) return;
@@ -281,6 +282,7 @@ function HtmlEmailDocument({
   }, [pageId]);
   const isCurrent = () => currentPage.current === pageId;
   const isLoaded = loadedPage === pageId;
+  const pendingTestId = bootCount === 0 ? "mail-html-body-booting" : "mail-html-body-loading";
   const pending = () => {
     if (isCurrent()) setLoadedPage(null);
   };
@@ -324,7 +326,7 @@ function HtmlEmailDocument({
 
   return (
     <View
-      testID={isLoaded ? "mail-html-body-ready" : "mail-html-body-loading"}
+      testID={isLoaded ? "mail-html-body-ready" : pendingTestId}
       style={[{ height }, style]}
     >
       <WebView
@@ -345,7 +347,7 @@ function HtmlEmailDocument({
         injectedJavaScript={`window.ReactNativeWebView.postMessage(${JSON.stringify(`${rendererId}:boot:ready`)});true;`}
         // Native load also starts a shell whose injected boot notification was missed.
         onLoad={() => {
-          if (isCurrent()) setBootCount((count) => count || 1);
+          if (isCurrent()) setBootCount((count) => count + 1);
         }}
         onMessage={onMessage}
         onError={pending}
