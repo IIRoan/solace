@@ -16,8 +16,6 @@ appId: ${APP_ID}
     file: open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
-- extendedWaitUntil:
-    visible: ".*Maestro body survives encrypted draft storage.*"
-    timeout: 60000
+- runFlow: roundtrip-body.yaml
 - assertVisible: "Reply( to .*)?"
 - takeScreenshot: ${SCREENSHOT_DIR}/encrypted-message-decrypted-in-reader

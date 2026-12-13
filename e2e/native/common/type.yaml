@@ -8,14 +8,7 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "(q|Q|Speed up your typing.*)"
           timeout: 60000
-      - runFlow:
-          when:
-            visible: "Speed up your typing.*"
-          commands:
-            - tapOn: Continue
-            - extendedWaitUntil:
-                notVisible: "Speed up your typing.*"
-                timeout: 60000
+      - runFlow: dismiss-keyboard-tutorial.yaml
       - extendedWaitUntil:
           visible: "(q|Q)"
           timeout: 60000
