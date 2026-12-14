@@ -101,13 +101,12 @@ export function MailReaderPage({
         readState={content.readState}
       />
 
-      {content.readState === "decrypted" && content.decryptResult?.reviewSigner &&
-      content.decryptResult.senderKeyTrustState?.kind === "not_applicable" ? (
+      {content.readState === "decrypted" && content.decryptResult?.reviewSigner ? (
         <MailSignerPrompt
           key={messageId}
           signature={content.decryptResult.signatureVerificationState}
           review={content.decryptResult.reviewSigner}
-          recheck={content.refetchDecrypt}
+          recheck={content.recheckSigner}
         />
       ) : null}
 

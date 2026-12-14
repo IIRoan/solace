@@ -1,6 +1,6 @@
 //! Ciphertext-only correspondent history; owner-row locking also serializes the first write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::{Json, extract::State};
 use sea_orm::{
@@ -20,6 +20,9 @@ use crate::{
     request_schema,
     state::AppState,
 };
+
+// The request limit alone cannot bound immutable records retained across many saves.
+const MAX_RECORD_BYTES_PER_ACCOUNT: usize = 16 * 1024 * 1024;
 
 request_schema!(PutMailTrustRequest => zod::object([
     ("encryptedTrust", zod::string().min(1).max(1_400_000)),
@@ -92,29 +95,35 @@ mod service {
         let transaction = state.db.begin().await?;
         queries::lock_owner(&transaction, &owner.id).await?;
         let current = queries::find(&transaction, &owner.id).await?;
-        if current != request.expected_encrypted_trust {
+        if current != request.expected_encrypted_trust
+            || current.as_ref() == Some(&request.encrypted_trust)
+        {
             return Err(AppError::Conflict(
                 "Your saved encryption-key history changed on another device. Review it again."
                     .into(),
             ));
         }
+        let existing = queries::record_sizes(&transaction, &owner.id).await?;
         let mut ids = HashSet::new();
-        if request
-            .records
-            .iter()
-            .any(|entry| !ids.insert(&entry.record_id))
-        {
-            return Err(AppError::validation("Duplicate mail key record."));
+        let mut bytes = 0;
+        for entry in &request.records {
+            if !ids.insert(&entry.record_id) {
+                return Err(AppError::validation("Duplicate mail key record."));
+            }
+            // Each id is immutable. Replacing a key always allocates a fresh id bound into its ciphertext.
+            bytes += match (existing.get(&entry.record_id), &entry.encrypted_record) {
+                (Some(size), None) => *size as usize,
+                (None, Some(record)) => record.len(),
+                _ => {
+                    return Err(AppError::Conflict(
+                        "Mail key records changed. Refresh and try again.".into(),
+                    ));
+                }
+            };
         }
-        let existing = queries::record_ids(&transaction, &owner.id).await?;
-        // Each id is immutable. Replacing a key always allocates a fresh id bound into its ciphertext.
-        if current.as_ref() == Some(&request.encrypted_trust)
-            || request.records.iter().any(|entry| {
-                existing.contains(&entry.record_id) == entry.encrypted_record.is_some()
-            })
-        {
-            return Err(AppError::Conflict(
-                "Mail key records changed. Refresh and try again.".into(),
+        if bytes > MAX_RECORD_BYTES_PER_ACCOUNT {
+            return Err(AppError::validation(
+                "Saved mail keys exceed the storage limit.",
             ));
         }
         queries::write(&transaction, &owner.id, request.encrypted_trust.clone()).await?;
@@ -165,19 +174,19 @@ mod queries {
             .ok_or_else(|| AppError::NotFound("Mail key record not found.".into()))?;
         Ok(row.try_get("", "encrypted_record")?)
     }
-    pub async fn record_ids<C: ConnectionTrait>(
+    pub async fn record_sizes<C: ConnectionTrait>(
         db: &C,
         owner_id: &str,
-    ) -> Result<HashSet<String>, AppError> {
+    ) -> Result<HashMap<String, i32>, AppError> {
         let rows = db
             .query_all_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT record_id FROM user_mail_trust_record WHERE user_id=$1",
+                "SELECT record_id, octet_length(encrypted_record) AS bytes FROM user_mail_trust_record WHERE user_id=$1",
                 [owner_id.into()],
             ))
             .await?;
         rows.iter()
-            .map(|row| row.try_get("", "record_id").map_err(Into::into))
+            .map(|row| Ok((row.try_get("", "record_id")?, row.try_get("", "bytes")?)))
             .collect()
     }
     pub async fn sync_records<C: ConnectionTrait>(

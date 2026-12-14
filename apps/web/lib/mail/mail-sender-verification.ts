@@ -28,6 +28,7 @@ export async function resolveMailSenderVerification(input: {
   senderEmail: string | null | undefined;
   internalDomain: string | null | undefined;
   context: MailVaultVerificationContext;
+  unsigned?: boolean;
 }): Promise<MailSenderVerification> {
   assertMailVerificationContext(input.context);
   const source = resolveMailSenderKeySource({
@@ -35,6 +36,14 @@ export async function resolveMailSenderVerification(input: {
     ownAddresses: input.context.ownAddresses,
     internalDomain: input.internalDomain,
   });
+  if (input.unsigned) {
+    if (source !== "external" || !input.senderEmail) return {};
+    const trust = await import("./mail-trust");
+    assertMailVerificationContext(input.context);
+    const saved = await trust.hasExternalMailSigner(input.senderEmail, input.context);
+    assertMailVerificationContext(input.context);
+    return saved ? { senderKeyTrustState: { kind: "pinned" } } : {};
+  }
   if (source === "self") return { senderPublicKeyArmored: input.context.publicKeyArmored, senderKeyTrustState: { kind: "self" } };
   if (source === "none" || !input.senderEmail) return { senderKeyTrustState: { kind: "not_applicable" } };
   if (source === "external" || MAIL_KEY_CONTINUITY_ENABLED) {

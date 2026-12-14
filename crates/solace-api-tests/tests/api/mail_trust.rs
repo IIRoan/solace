@@ -115,6 +115,38 @@ async fn mail_trust_requires_nullable_expectation_and_bounded_strict_inputs() {
 }
 
 #[tokio::test]
+async fn mail_trust_counts_retained_records_but_releases_replaced_bytes() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    ok(owner
+        .put(
+            PATH,
+            json!({"encryptedTrust":"first","expectedEncryptedTrust":null,"records":[]}),
+        )
+        .await
+        .expect_status(200));
+    sqlx::query(
+        "INSERT INTO user_mail_trust_record (user_id,record_id,encrypted_record)
+         SELECT $1, lpad(i::text,32,'0'), repeat('x',1048576) FROM generate_series(1,16) i",
+    )
+    .bind(&owner.id)
+    .execute(&app.db)
+    .await
+    .expect("seed 16 MiB of synthetic records");
+    let mut records: Vec<_> = (1..=16)
+        .map(|id| json!({"recordId":format!("{id:032}")}))
+        .collect();
+    records.push(json!({"recordId":"a".repeat(32),"encryptedRecord":"one more"}));
+    let update = |entries: &[serde_json::Value]| json!({"encryptedTrust":"next","expectedEncryptedTrust":"first","records":entries});
+    ok(owner.put(PATH, update(&records)).await.expect_status(400));
+    // The failed save kept the original directory. Replacing an old record frees its space.
+    ok(owner
+        .put(PATH, update(&records[1..]))
+        .await
+        .expect_status(200));
+}
+
+#[tokio::test]
 async fn mail_trust_first_write_race_and_stale_updates_have_one_winner() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

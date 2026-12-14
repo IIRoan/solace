@@ -732,6 +732,24 @@ it("offers the attachment on old stored mail when migrating key history fails, t
   })).toMatchObject({ confirmed: true, caption: "PGP verified" });
 });
 
+it("checks a signature inside encryption against the attached public key before offering it", async () => {
+  const { externalSignedMail } = await import("../../../../packages/calendar-core/test-fixtures/external-signed-mail");
+  const { email, fingerprint, privateKey, older } = await externalSignedMail();
+  const other = await externalSignedMail();
+  const encrypt = async (signingKeys: openpgp.PrivateKey) => openpgp.encrypt({
+    message: await openpgp.createMessage({ text: older }), signingKeys,
+    encryptionKeys: await openpgp.readKey({ armoredKey: context().publicKeyArmored }),
+  });
+  const result = await mockClient.decryptMessage({ armoredMessage: await encrypt(privateKey), senderEmail: email });
+  expect(result.signatureVerificationState).toBe("attached_key");
+  expect(result.attachedSenderKey?.fingerprint).toBe(fingerprint);
+  expect(result.hasVerifiedSignature).toBe(false);
+  const mismatch = await mockClient.decryptMessage({ armoredMessage: await encrypt(other.privateKey), senderEmail: email });
+  expect(mismatch.attachedSenderKey).toBeUndefined();
+  expect(mismatch.hasVerifiedSignature).toBe(false);
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
 it("reviews a signed outside message in the worker and verifies subsequent mail without another attachment", async () => {
   const { externalSignedMail } = await import("../../../../packages/calendar-core/test-fixtures/external-signed-mail");
   const { email, fingerprint, initial, later } = await externalSignedMail();

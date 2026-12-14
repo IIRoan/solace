@@ -13,7 +13,7 @@ import {
   SIGNED_MAIL_KEY_FILENAME,
   type MailSealer,
 } from "../mail-outgoing-crypto";
-import { MAIL_PGP_KEY_GENERATION_PROFILE } from "../mail-pgp-key-inspection";
+import { inspectMailPublicKey, MAIL_PGP_KEY_GENERATION_PROFILE } from "../mail-pgp-key-inspection";
 import {
   resolveSignedMailContent,
   signMailDetached,
@@ -398,6 +398,13 @@ describe("outside sender key review", () => {
     [`Content-Type: ${type}`, 'Content-Disposition: attachment; filename="publickey - sender - 0123.asc"', "Content-Transfer-Encoding: base64", "", Buffer.from(armor).toString("base64")].join("\r\n");
   const mixed = (...parts: string[]) =>
     ['Content-Type: multipart/mixed; boundary="mixed"', "", "--mixed", "Content-Type: text/html", "", "<p>Message</p>", ...parts.flatMap((p) => ["--mixed", p]), "--mixed--"].join("\r\n");
+  it("reports a nested signature as unverified because the signed part excludes the footer", async () => {
+    const raw = mixed(entity, "Content-Type: text/plain\r\n\r\nMailing list footer");
+    const result = await read(raw, "alice@solace.test", alice.publicKeyArmored);
+    expect(result.signatureVerificationState).toBe("unverified");
+    expect(result.attachedSenderKey).toBeUndefined();
+  });
+
   const read = (plaintext: string, senderEmail = "mallory@example.com", senderPublicKeyArmored?: string) =>
     resolveSignedMailContent({ plaintext, senderEmail, senderPublicKeyArmored, signatureVerificationState: "not_signed" }, openpgp);
 
@@ -414,6 +421,24 @@ describe("outside sender key review", () => {
     const filename = Buffer.from("publickey - sender - 0123.asc").toString("base64");
     const file = part(mallory.publicKeyArmored).replace("publickey - sender - 0123.asc", "=?UTF-8?B?" + filename + "?=");
     expect((await read(mixed(file))).attachedSenderKey?.fingerprint).toBe(mallory.privateKey.getFingerprint().toUpperCase());
+  });
+
+  it("recognizes an unnamed armored attachment with whitespace in its disposition header", async () => {
+    const file = part(mallory.publicKeyArmored).replace(
+      'Content-Disposition: attachment; filename="publickey - sender - 0123.asc"',
+      "Content-Disposition : attachment",
+    );
+    expect((await read(mixed(file))).attachedSenderKey?.publicKeyArmored).toBe(mallory.publicKeyArmored);
+  });
+
+  it("never substitutes an attachment when a saved key is present but unreadable", async () => {
+    const signed = await signOutgoingMailContent(content, sealerFor(mallory).sealer);
+    for (const saved of ["", "invalid"]) {
+      const result = await read(signed, "mallory@example.com", saved);
+      expect(result.hasVerifiedSignature).toBe(false);
+      expect(result.attachedSenderKey).toBeUndefined();
+      expect((await read(mixed(part(mallory.publicKeyArmored)), "mallory@example.com", saved)).attachedSenderKey).toBeUndefined();
+    }
   });
 
   it("checks an older message's public key even if the stored attachment lost its type and extension", async () => {
@@ -449,6 +474,36 @@ describe("outside sender key review", () => {
     const conflict = await read(raw, "mallory@example.com", alice.publicKeyArmored);
     expect(conflict.signatureVerificationState).toBe("failed");
     expect(conflict.attachedSenderKey).toBeUndefined();
+    expect(conflict.replacementSenderKey?.publicKeyArmored).toBe(mallory.publicKeyArmored);
+    expect(tampered.replacementSenderKey).toBeUndefined();
+    const conflictingLayers = await resolveSignedMailContent({
+      plaintext: raw, senderEmail: "mallory@example.com", senderPublicKeyArmored: alice.publicKeyArmored,
+      signatureVerificationState: "verified",
+    }, openpgp);
+    expect(conflictingLayers.signatureVerificationState).toBe("failed");
+    expect(conflictingLayers.hasVerifiedSignature).toBe(false);
+    expect(conflictingLayers.replacementSenderKey).toBeUndefined();
+  });
+
+  it("can check an old signature after the saved signer expires without accepting an expired attachment", async () => {
+    const email = "former@example.com";
+    const { privateKey, publicKey } = await openpgp.generateKey({
+      ...MAIL_PGP_KEY_GENERATION_PROFILE, userIDs: [{ email }], format: "object",
+      date: new Date("2020-01-01"), keyExpirationTime: 3600,
+    });
+    const data = new TextEncoder().encode("An old message");
+    const armoredSignature = await openpgp.sign({
+      message: await openpgp.createMessage({ binary: data }), signingKeys: privateKey, detached: true,
+      date: new Date("2020-01-01T00:15:00Z"),
+    });
+    const input = { armoredKey: publicKey.armor(), certifiedAddress: email, forEncryption: false };
+    await expect(inspectMailPublicKey(input, openpgp)).rejects.toThrow();
+    const saved = await inspectMailPublicKey({ ...input, savedSigner: true }, openpgp);
+    await expect(inspectMailPublicKey({ ...input, savedSigner: true, certifiedAddress: "other@example.com" }, openpgp)).rejects.toThrow();
+    expect(await verifyMailMimeSignature({
+      senderEmail: email, senderPublicKeyArmored: saved.publicKeyArmored,
+      signed: { signedText: "An old message", content: "An old message", armoredSignature },
+    }, openpgp)).toBe("verified");
   });
 
   it("rejects private, invalid, mismatched, expired, revoked and ambiguous certificates", async () => {

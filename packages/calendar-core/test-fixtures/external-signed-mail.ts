@@ -69,5 +69,5 @@ export async function externalSignedMail() {
     "--stored--",
     "",
   ].join("\r\n");
-  return { email, fingerprint, older, initial: await sign(true), later: await sign(false) };
+  return { email, fingerprint, privateKey, older, initial: await sign(true), later: await sign(false) };
 }

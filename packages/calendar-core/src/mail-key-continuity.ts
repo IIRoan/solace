@@ -143,6 +143,10 @@ export class MailTrustBlockedError extends Error {
 export function mailTrustProblemMessage(problem: MailTrustProblem): string {
   switch (problem.kind) {
     case "trust_signer":
+      if (problem.oldFingerprint)
+        return problem.oldFingerprint === problem.newFingerprint
+          ? "The attached certificate updates the saved key. Confirm the fingerprint with the sender before updating it."
+          : "This message does not match the saved key. Confirm the new fingerprint with the sender through another trusted channel before replacing it.";
       return "Check this fingerprint with the sender by phone or through another trusted channel before saving.";
     case "changed":
       return "This recipient's saved encryption key changed. Compare the fingerprints before approving the replacement.";
@@ -301,6 +305,7 @@ export function mailTrustReviewFingerprint(fingerprint: string): string {
 export function mailTrustReviewContent(problem: MailTrustProblem, confirmReset: boolean) {
   const { kind, email, oldFingerprint, newFingerprint } = problem;
   const signer = kind === "trust_signer";
+  const action = !oldFingerprint ? "Save" : oldFingerprint === newFingerprint ? "Update" : "Replace";
   const facts: { label: string; value: string; fingerprint: boolean }[] = [];
   if (email)
     facts.push({ label: signer ? "Sender" : "Email address", value: email, fingerprint: false });
@@ -309,11 +314,11 @@ export function mailTrustReviewContent(problem: MailTrustProblem, confirmReset: 
   if (newFingerprint)
     facts.push({ label: signer ? "Key fingerprint" : "Offered fingerprint", value: newFingerprint, fingerprint: true });
   return {
-    title: confirmReset ? "Reset saved key history?" : signer ? "Save public key?" : "Check encryption keys",
+    title: confirmReset ? "Reset saved key history?" : signer ? `${action} public key?` : "Check encryption keys",
     description: confirmReset ? MAIL_TRUST_RESET_WARNING : mailTrustProblemMessage(problem),
     facts,
     notice: signer ? MAIL_SIGNER_TRUST_NOTICE : MAIL_TRUST_IDENTITY_NOTICE,
-    approve: signer && email && newFingerprint ? "Save key"
+    approve: signer && email && newFingerprint ? `${action} key`
       : kind === "changed" && oldFingerprint && newFingerprint ? "Approve replacement" : null,
     retry: kind !== "update_required" && !signer,
     reset: problem.resetAllowed === true && problem.expectedEncryptedTrust !== undefined &&
@@ -336,6 +341,7 @@ export type MailSenderKeyTrustState =
   | { kind: "key_changed"; oldFingerprint: string; newFingerprint: string };
 export type MailSenderVerification = {
   reviewAttachedKey?: (key: MailTrustObservedKey) => Promise<boolean>;
+  reviewReplacement?: (key: MailTrustObservedKey) => Promise<boolean>;
   senderPublicKeyArmored?: string;
   senderKeyTrustState?: MailSenderKeyTrustState;
 };

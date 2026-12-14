@@ -124,6 +124,7 @@ export async function inspectMailPublicKey<
     armoredKey: string;
     knownArmoredKey?: string;
     forEncryption: boolean;
+    savedSigner?: boolean;
     /** The pinned address a replacement must be certified for by the known key. */
     certifiedAddress?: string;
   },
@@ -153,11 +154,14 @@ export async function inspectMailPublicKey<
         input.certifiedAddress,
       ).catch(() => false);
   }
-  await key.verifyPrimaryKey();
+  // For a previously approved certificate, OpenPGP verifies the key at signature time.
+  // Never apply that exception to a new certificate, an update, or an encryption key.
   const address = input.certifiedAddress;
-  if (address && !input.knownArmoredKey) {
+  const historical = input.savedSigner && address && !input.knownArmoredKey && !input.forEncryption;
+  if (!historical) await key.verifyPrimaryKey();
+  if (address && (!input.knownArmoredKey || !input.forEncryption)) {
     await assertMailKeyAddress(key, address);
-    if (!input.forEncryption) await key.getSigningKey();
+    if (!input.forEncryption && !historical) await key.getSigningKey();
   }
   if (input.forEncryption) await key.getEncryptionKey();
   if (key.getFingerprint().toUpperCase() !== fingerprint)

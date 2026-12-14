@@ -79,7 +79,7 @@ async function setup() {
     async (
       armored: string,
       known?: string,
-      _purpose?: "send" | "verify",
+      _purpose?: "send" | "verify" | "saved_signer",
       certifiedAddress?: string,
     ) => {
       const fingerprint = new Map([
@@ -963,6 +963,63 @@ it("splits old history and saves an approved signer in one write, even on retry"
   expect(await s.decrypt(s.row, "mail-trust:v1:user-a")).toMatchObject({ version: 3, revision: 4 });
   expect(await s.create().lookupVerificationKey("alice@solace.test")).toBe("PUBLIC-B");
   expect((await s.create().verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-A");
+});
+
+it("refreshes a stale reference once when a second device replaces a record", async () => {
+  const s = await setup();
+  const email = "alice@solace.test";
+  await s.client.ensureRecipient(email, "PUBLIC-A");
+  const stale = s.row;
+  await s.create().ensureRecipient(email, "PUBLIC-A-SUBKEY");
+  s.reads.mockClear().mockResolvedValueOnce({ encryptedTrust: stale });
+  expect(await s.create().lookupVerificationKey(email)).toBe("PUBLIC-A-SUBKEY");
+  expect(s.reads.mock.calls).toEqual([[false], [true]]);
+});
+
+it("retries a missing outside signer once without falling back to an attached key", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  await s.client.reviewExternalSigner(email, { publicKeyArmored: "PUBLIC-A", fingerprint: A }, async () => "approve");
+  s.records.clear();
+  s.reads.mockClear();
+  await expect(s.create().verifyExternalSender(email, async () => "approve")).rejects.toThrow(MailTrustBlockedError);
+  expect(s.reads.mock.calls).toEqual([[false], [true]]);
+});
+
+it("checks an unsigned sender from the index without downloading their certificate", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  await s.client.reviewExternalSigner(email, { publicKeyArmored: "PUBLIC-A", fingerprint: A }, async () => "approve");
+  const second = s.create();
+  expect(await second.hasExternalSigner(email)).toBe(true);
+  expect(await second.hasExternalSigner("other@example.test")).toBe(false);
+  expect(s.readRecord).not.toHaveBeenCalled();
+});
+
+it("requires fresh approval to update or replace an outside key and rejects a concurrent change", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const first = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  const updated = { publicKeyArmored: "PUBLIC-A-SUBKEY", fingerprint: A };
+  const next = { publicKeyArmored: "PUBLIC-B", fingerprint: B };
+  const approve = jest.fn(async (_problem: MailTrustProblem) => "approve" as const);
+  await s.client.reviewExternalSigner(email, first, approve);
+  const cancel = await s.client.verifyExternalSender(email, async () => "cancel");
+  expect(await cancel.reviewReplacement?.(next)).toBe(false);
+  expect(s.writes).toHaveBeenCalledTimes(1);
+  const stale = await s.client.verifyExternalSender(email, approve);
+  const second = await s.create().verifyExternalSender(email, approve);
+  expect(await second.reviewReplacement?.(updated)).toBe(true);
+  expect(s.inspect).toHaveBeenCalledWith("PUBLIC-A-SUBKEY", "PUBLIC-A", "verify", email);
+  await expect(stale.reviewReplacement?.(next)).rejects.toMatchObject({ problem: { kind: "review_changed" } });
+  const current = await s.client.verifyExternalSender(email, approve);
+  expect(current.senderPublicKeyArmored).toBe("PUBLIC-A-SUBKEY");
+  expect(await current.reviewReplacement?.(next)).toBe(true);
+  expect(approve).toHaveBeenLastCalledWith({
+    kind: "trust_signer", email, oldFingerprint: A, newFingerprint: B,
+  });
+  expect((await s.create().verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-B");
+  expect(s.records.size).toBe(1);
 });
 
 it("checks a previous signer without writing or offering to replace it", async () => {

@@ -394,6 +394,7 @@ jest.mock("../../lib/mail/mail-trust", () => {
     configureMailTrustQueryClient: () => () => undefined,
     resolveTrustedMailRecipient: published,
     lookupPinnedMailSender: published,
+    hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
       ? { senderPublicKeyArmored: "approved", senderKeyTrustState: { kind: "pinned" } }
       : { reviewAttachedKey: mockReviewSigner, senderKeyTrustState: { kind: "not_applicable" } },
@@ -534,6 +535,7 @@ jest.mock("../../components/mail/message-reader", () => ({
     message,
     readState,
     signatureVerificationState,
+    senderKeyTrustState,
     plaintext,
     onReviewSigner,
     conversationMessages = [],
@@ -546,7 +548,7 @@ jest.mock("../../components/mail/message-reader", () => ({
   }: any) =>
     message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
-        <output data-signature={signatureVerificationState}>{plaintext}</output>
+        <output data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
@@ -1211,10 +1213,32 @@ describe("MailApp", () => {
     );
   });
 
+  it.each([true, false])("distinguishes an oversized signed message from a known sender's unsigned mail (signed=%s)", async (signed) => {
+    const message = {
+      id: "plain-mail", subject: "Known sender", from: [{ email: "known@example.test" }],
+      receivedAt: "2026-11-13T10:00:00Z", blobId: "original", size: 10 * 1024 * 1024,
+      bodyValues: { t: { value: "Mailbox preview" } }, textBody: [{ partId: "t" }],
+      attachments: signed ? [{ type: "application/pgp-signature" }] : [],
+    };
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [message], total: 1 });
+    mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+    mockJmapClient.getThreadMessages.mockResolvedValue([message]);
+    await renderApp();
+    const button = () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === message.subject);
+    await waitForExpectation(() => expect(button()).toBeDefined());
+    await act(async () => button()?.click());
+    await waitForExpectation(() => expect(container.querySelector('[data-mail-read-state="decrypted"]')).not.toBeNull());
+    const output = container.querySelector("output[data-signature]");
+    expect(output?.getAttribute("data-signature")).toBe(signed ? "unverified" : "not_signed");
+    expect(output?.getAttribute("data-trust")).toBe(signed ? null : "pinned");
+    expect(mockJmapClient.getBlobAsText).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("checks original signed mail and rechecks after approval (blob unavailable=%s)", async (offline) => {
     const message = {
       id: "signed-message",
       blobId: "original",
+      size: 1024,
       subject: "Signed outside message",
       from: [{ email: "sender@example.test" }],
       receivedAt: "2026-11-13T10:00:00Z",
@@ -3109,6 +3133,35 @@ describe("MailApp", () => {
         expect(listRow("mail-1")).not.toBeNull(),
       );
     }
+
+    it("checks a signed message delivered with its body by realtime sync without refetching it", async () => {
+      await openInbox([row("mail-1")]);
+      const signed = {
+        ...row("mail-2", { $seen: true }),
+        from: [{ email: "sender@example.test", name: "Sender" }],
+        blobId: "synced-blob", size: 1024,
+        bodyStructure: {
+          type: "multipart/signed",
+          subParts: [{ type: "text/plain" }, { type: "application/pgp-signature" }],
+        },
+        textBody: [{ partId: "t" }],
+        bodyValues: { t: { value: "Preview" } },
+      };
+      mockJmapClient.getBlobAsText.mockResolvedValue("Signed source from sync");
+      mockWorkerClient.decryptMessage.mockResolvedValue({
+        plaintext: "Signed text", signatureVerificationState: "verified", hasVerifiedSignature: true,
+      });
+      await deliverSync([signed]);
+      await waitForExpectation(() => expect(listRow(signed.id)).not.toBeNull());
+      const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === signed.subject);
+      await act(async () => button?.click());
+      await waitForExpectation(() => expect(mockWorkerClient.decryptMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ rawMime: "Signed source from sync", senderEmail: "sender@example.test" }),
+      ));
+      expect(mockJmapClient.getMessagesByIds.mock.calls.filter(
+        ([, ids, options]) => ids.includes(signed.id) && options?.includeBodies !== false,
+      )).toHaveLength(0);
+    });
 
     it("keeps a star through a sync snapshot read before the write, in flight or already answered", async () => {
       await openInbox([row("mail-1")]);

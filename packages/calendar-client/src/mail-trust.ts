@@ -121,7 +121,7 @@ export type MailTrustClientOptions = {
   inspectKey: (
     armored: string,
     knownArmored?: string,
-    purpose?: "send" | "verify",
+    purpose?: "send" | "verify" | "saved_signer",
     certifiedAddress?: string,
   ) => Promise<MailTrustInspectedKey>;
   now?: () => string;
@@ -138,6 +138,18 @@ type PendingTrust = {
 
 function emptyTrustIndex(revision: number): MailTrustIndex {
   return { version: 3, revision, pins: [], externalSigners: [] };
+}
+
+class MissingTrustRecord extends MailTrustBlockedError {}
+
+// Another device can retire an immutable record before this device's cached index expires.
+async function retryMissingRecord<T>(read: (fresh: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await read(false);
+  } catch (error) {
+    if (!(error instanceof MissingTrustRecord)) throw error;
+    return read(true);
+  }
 }
 
 function isTrustConflict(error: unknown): boolean {
@@ -238,8 +250,10 @@ export class MailTrustClient {
       value = await this.checked(() =>
         this.options.decryptJson(ciphertext, this.recordAad(kind, ref.recordId)),
       );
-    } catch {
+    } catch (error) {
       this.assertCurrent();
+      if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404)
+        throw new MissingTrustRecord({ kind: "unavailable", email: ref.email });
       throw new MailTrustBlockedError({ kind: "unavailable", email: ref.email });
     }
     const parsed = kind === "pin" ? mailTrustPinSchema.safeParse(value) : mailTrustSignerSchema.safeParse(value);
@@ -299,11 +313,13 @@ export class MailTrustClient {
     }
   }
   private async verificationPin(email: string) {
-    const { state } = await this.open();
-    const ref = state.pins.find((candidate) => candidate.email === email);
-    if (!ref) return undefined;
-    const pin = await this.readRecord(ref, "pin");
-    return { pin, key: await this.inspectSavedPin(pin) };
+    return retryMissingRecord(async (fresh) => {
+      const { state } = await this.open(fresh);
+      const ref = state.pins.find((candidate) => candidate.email === email);
+      if (!ref) return undefined;
+      const pin = await this.readRecord(ref, "pin");
+      return { pin, key: await this.inspectSavedPin(pin) };
+    });
   }
   /** Whether this device saved a key for any of these addresses; such a correspondent is never treated as outside Solace. */
   async hasSavedKey(emails: readonly string[]): Promise<boolean> {
@@ -321,6 +337,12 @@ export class MailTrustClient {
     );
     return saved && savedHistory(saved.pin, saved.key);
   }
+  /** Unsigned mail needs only the index, never a public key or a directory lookup. */
+  async hasExternalSigner(emailInput: string): Promise<boolean> {
+    const email = normalizeMailTrustAddress(emailInput);
+    const { state } = await this.open();
+    return this.localAnchorAvailable && Boolean(state.externalSigners?.some((key) => key.email === email));
+  }
   /** Outside senders have no directory lookup. Opening mail never saves an attached key. */
   async verifyExternalSender(
     emailInput: string,
@@ -330,30 +352,40 @@ export class MailTrustClient {
     const offer = review
       ? { reviewAttachedKey: (key: MailTrustObservedKey) => this.reviewExternalSigner(email, key, review) }
       : {};
-    let state: MailTrustIndex | MailTrustState;
-    try {
-      ({ state } = await this.open());
-    } catch (error) {
-      this.assertCurrent();
-      // Review can survive a lookup outage because approval checks fresh history before writing.
-      if (!(error instanceof MailTrustBlockedError) || error.problem.kind !== "unavailable" ||
-          error.problem.expectedEncryptedTrust !== undefined) throw error;
-      return { senderKeyTrustState: { kind: "unavailable", reason: "history" }, ...offer };
-    }
-    const saved = state.externalSigners?.find((key) => key.email === email);
-    if (!saved) return {
-      senderKeyTrustState: { kind: "not_applicable" },
-      ...(!state.pins.some((pin) => pin.email === email) ? offer : {}),
-    };
-    const signer = await this.readRecord(saved, "signer");
-    const key = await this.checkExternalSigner(email, signer);
-    return {
-      senderPublicKeyArmored: key.publicKeyArmored,
-      senderKeyTrustState: this.localAnchorAvailable ? { kind: "pinned" } : { kind: "unavailable", reason: "local" },
-    };
+    return retryMissingRecord<MailSenderVerification>(async (fresh) => {
+      let state: MailTrustIndex | MailTrustState;
+      try {
+        ({ state } = await this.open(fresh));
+      } catch (error) {
+        this.assertCurrent();
+        // Review can survive a lookup outage because approval checks fresh history before writing.
+        if (!(error instanceof MailTrustBlockedError) || error.problem.kind !== "unavailable" ||
+            error.problem.expectedEncryptedTrust !== undefined) throw error;
+        return { senderKeyTrustState: { kind: "unavailable", reason: "history" }, ...offer };
+      }
+      const saved = state.externalSigners?.find((key) => key.email === email);
+      if (!saved) return {
+        senderKeyTrustState: { kind: "not_applicable" },
+        ...(!state.pins.some((pin) => pin.email === email) ? offer : {}),
+      };
+      const signer = await this.readRecord(saved, "signer");
+      const key = await this.checkExternalSigner(email, signer, "saved_signer");
+      const previous = { fingerprint: saved.fingerprint, revision: state.revision };
+      return {
+        senderPublicKeyArmored: key.publicKeyArmored,
+        ...(review ? { reviewReplacement: (next: MailTrustObservedKey) =>
+          this.reviewExternalSigner(email, next, review, previous) } : {}),
+        senderKeyTrustState: this.localAnchorAvailable ? { kind: "pinned" } : { kind: "unavailable", reason: "local" },
+      };
+    });
   }
-  private async checkExternalSigner(email: string, offered: MailTrustObservedKey) {
-    const key = await this.checked(() => this.options.inspectKey(offered.publicKeyArmored, undefined, "verify", email));
+  private async checkExternalSigner(
+    email: string,
+    offered: MailTrustObservedKey,
+    purpose: "verify" | "saved_signer" = "verify",
+    known?: string,
+  ) {
+    const key = await this.checked(() => this.options.inspectKey(offered.publicKeyArmored, known, purpose, email));
     if (key.fingerprint !== offered.fingerprint)
       throw new MailTrustBlockedError({ kind: "review_changed", email });
     return { email, fingerprint: key.fingerprint, publicKeyArmored: key.publicKeyArmored };
@@ -362,21 +394,28 @@ export class MailTrustClient {
     emailInput: string,
     offered: MailTrustObservedKey,
     review: (problem: MailTrustProblem) => Promise<MailTrustReviewAction>,
+    previous?: { fingerprint: string; revision: number },
   ): Promise<boolean> {
     const email = normalizeMailTrustAddress(emailInput);
     const { fingerprint, publicKeyArmored } = offered;
-    const action = await this.checked(() => review({ kind: "trust_signer", email, newFingerprint: fingerprint }));
+    const action = await this.checked(() => review({
+      kind: "trust_signer", email, newFingerprint: fingerprint, oldFingerprint: previous?.fingerprint,
+    }));
     if (action !== "approve") return false;
     return this.enqueue(async () => {
       const { state, encryptedTrust } = await this.open(true);
       const signers = state.externalSigners ?? [];
-      if (state.pins.some((pin) => pin.email === email) || signers.some((key) => key.email === email))
+      const saved = signers.find((key) => key.email === email);
+      if (state.pins.some((pin) => pin.email === email) || saved?.fingerprint !== previous?.fingerprint ||
+          (previous && state.revision !== previous.revision))
         throw new MailTrustBlockedError({ kind: "review_changed", email });
-      if (signers.length >= MAIL_TRUST_MAX_RECORDS)
+      if (!saved && signers.length >= MAIL_TRUST_MAX_RECORDS)
         throw new MailTrustBlockedError({ kind: "capacity", email });
-      const signer = await this.checkExternalSigner(email, { fingerprint, publicKeyArmored });
+      const known = saved?.fingerprint === fingerprint ? (await this.readRecord(saved, "signer")).publicKeyArmored : undefined;
+      const signer = await this.checkExternalSigner(email, { fingerprint, publicKeyArmored }, "verify", known);
+      const externalSigners = [...signers.filter((item) => item.email !== email), signer];
       try {
-        await this.save({ ...state, externalSigners: [...signers, signer] }, encryptedTrust);
+        await this.save({ ...state, externalSigners }, encryptedTrust);
       } catch (error: unknown) {
         this.assertCurrent();
         if (isTrustConflict(error))

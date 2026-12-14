@@ -622,11 +622,53 @@ it("reviews the public key in older stored mail without claiming the message was
   expect(mockTrust.records.size).toBe(1);
 });
 
+it("requires a fingerprint review to replace an outside key, then verifies later mail with the replacement", async () => {
+  const { externalSignedMail } = await import("../../../../../packages/calendar-core/test-fixtures/external-signed-mail");
+  const first = await externalSignedMail();
+  const next = await externalSignedMail();
+  const read = async (raw: string) => {
+    mockCiphertext = raw;
+    return decryptEncryptedMessage(runtime, {
+      id: "rotation", blobId: "raw", size: raw.length, from: [{ email: first.email }],
+      attachments: [{ type: "application/pgp-signature" }],
+    });
+  };
+  const approve = jest.fn<Parameters<typeof mailTrustReviewBridge.subscribe>[0]>().mockResolvedValue("approve");
+  const stop = mailTrustReviewBridge.subscribe(approve);
+  try {
+    expect(await (await read(first.initial)).reviewSigner?.()).toBe(true);
+    const changed = await read(next.initial);
+    expect(changed.signatureVerificationState).toBe("failed");
+    expect(changed.hasVerifiedSignature).toBe(false);
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(await changed.reviewSigner?.()).toBe(true);
+    expect(approve).toHaveBeenLastCalledWith({
+      kind: "trust_signer", email: first.email, oldFingerprint: first.fingerprint, newFingerprint: next.fingerprint,
+    });
+    expect((await read(next.later)).signatureVerificationState).toBe("verified");
+    expect((await read(first.later)).signatureVerificationState).toBe("failed");
+    expect(mockTrust.records.size).toBe(1);
+  } finally {
+    stop();
+  }
+});
+
+it("does not offer an attachment from raw mail with no readable body", async () => {
+  const { externalSignedMail } = await import("../../../../../packages/calendar-core/test-fixtures/external-signed-mail");
+  const { email, older } = await externalSignedMail();
+  mockCiphertext = older.replace("Content-Type: text/plain", "Content-Type: application/octet-stream");
+  await expect(decryptEncryptedMessage(runtime, {
+    id: "unreadable", blobId: "original", size: mockCiphertext.length, from: [{ email }],
+    attachments: [{ name: "publickey.asc", type: "application/pgp-keys" }],
+  })).rejects.toThrow("Cannot verify MIME content.");
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
 it("native reader checks the raw signed MIME, saves only on approval and rechecks without the key", async () => {
   const { externalSignedMail } = await import("../../../../../packages/calendar-core/test-fixtures/external-signed-mail");
   const { email, fingerprint, initial, later } = await externalSignedMail();
   const message = {
-    id: "synthetic", blobId: "raw", from: [{ email }],
+    id: "synthetic", blobId: "raw", size: initial.length, from: [{ email }],
     bodyStructure: { type: "multipart/signed", subParts: [{ type: "multipart/mixed" }, { type: "application/pgp-signature" }] },
     bodyValues: { t: { value: "Not part of the signature" } },
   };
@@ -636,6 +678,8 @@ it("native reader checks the raw signed MIME, saves only on approval and recheck
   expect(first.signatureVerificationState).toBe("attached_key");
   expect(first.senderKeyTrustState?.kind).toBe("not_applicable");
   expect(first.html).toContain("<p>Hi</p>");
+  expect(first.rawMimeFallback).toBeUndefined();
+  expect(first.plaintext).not.toContain("Content-Type:");
   expect(mockWrite).not.toHaveBeenCalled();
   const decide = jest.fn<Parameters<typeof mailTrustReviewBridge.subscribe>[0]>().mockResolvedValue("cancel");
   const stop = mailTrustReviewBridge.subscribe(decide);

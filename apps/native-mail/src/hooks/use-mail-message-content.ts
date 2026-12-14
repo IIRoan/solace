@@ -1,11 +1,13 @@
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
+  mailSignerAddress,
   mailSignatureBlobId,
   hasMailMimeSignature,
+  resolveMailAttachmentEncryption,
   resolveMailMessageContext,
   resolveMailReadState,
 } from "@workspace/calendar-core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useMailMessage, useMailRuntime } from "../lib/mail/use-mail";
@@ -17,10 +19,11 @@ import {
 import { useConversationThread } from "../lib/mail/use-conversation-thread";
 import { useConversationDecryptedPreviews } from "../lib/mail/use-conversation-decrypted-previews";
 import type { MailDecryptResult } from "../lib/mail/mail-crypto";
-import { decryptEncryptedMessage } from "../lib/mail/mail-sender-key";
+import { decryptEncryptedMessage, hasSavedExternalSigner } from "../lib/mail/mail-sender-key";
 import type { JmapAttachment, KeyedAttachment } from "../lib/mail/types";
 
 export function useMailMessageContent(messageId: string) {
+  const queryClient = useQueryClient();
   const runtimeQuery = useMailRuntime(true);
   const runtime = runtimeQuery.data;
 
@@ -37,7 +40,16 @@ export function useMailMessageContent(messageId: string) {
   const bodies = message ? extractMessageBodies(message) : null;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
   const checkSignature = Boolean(message && encryption !== "inline_pgp" && mailSignatureBlobId(message));
-  const isEncrypted = encryption !== "plain" && !checkSignature;
+  const signed = Boolean(message && hasMailMimeSignature(message));
+  const isEncrypted = encryption !== "plain" && !checkSignature && !(signed && encryption === "unknown_encrypted");
+  const unsignedSender = !isEncrypted && !checkSignature && !signed ? mailSignerAddress(message?.from) : undefined;
+  const { data: savedSigner } = useQuery({
+    queryKey: QUERY_KEYS.mailUnsignedSigner(messageId),
+    enabled: Boolean(runtime && unsignedSender),
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => runtime && unsignedSender ? hasSavedExternalSigner(runtime, unsignedSender) : false,
+  });
 
   const {
     data: cachedDecryptResult,
@@ -63,11 +75,12 @@ export function useMailMessageContent(messageId: string) {
     cachedDecryptResult && !cachedDecryptResult.offlinePreviewOnly,
   );
   const unverified: MailDecryptResult | undefined =
-    checkSignature && decryptQueryError && message && hasMailMimeSignature(message)
+    !isEncrypted && (!checkSignature || decryptQueryError) && (signed || (unsignedSender && savedSigner))
       ? {
           plaintext: bodies?.text ?? "",
           html: bodies?.html,
-          signatureVerificationState: "unverified",
+          signatureVerificationState: signed ? "unverified" : "not_signed",
+          senderKeyTrustState: signed ? undefined : { kind: "pinned" },
           hasVerifiedSignature: false,
         }
       : undefined;
@@ -77,6 +90,7 @@ export function useMailMessageContent(messageId: string) {
     (isDecryptFetching || decryptQueryError)
       ? {
           ...cachedDecryptResult,
+          reviewSigner: undefined,
           senderKeyTrustState: { kind: "unavailable", reason: "history" },
         }
       : cachedDecryptResult ?? unverified;
@@ -135,7 +149,7 @@ export function useMailMessageContent(messageId: string) {
     conversationMessages,
     threadMessages,
     conversationPreviews,
-    encryption,
+    encryption: resolveMailAttachmentEncryption(encryption, decryptResult?.attachments),
     decryptResult,
     isDecryptSuccess,
     isDecrypting,
@@ -149,6 +163,10 @@ export function useMailMessageContent(messageId: string) {
       ? resolveMailMessageContext(message, runtime?.mailboxes ?? [])
       : "received",
     refetchDecrypt,
+    recheckSigner: async () => {
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailDecryptedAll(), refetchType: "none" });
+      return refetchDecrypt({ throwOnError: true });
+    },
     htmlContent,
     plainContent,
     rawHtmlSource,

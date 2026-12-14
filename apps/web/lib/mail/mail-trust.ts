@@ -107,6 +107,7 @@ function clientFor(context: MailVaultVerificationContext): MailTrustClient {
         armoredKey,
         knownArmoredKey,
         forEncryption: purpose === "send",
+        ...(purpose === "saved_signer" ? { savedSigner: true } : {}),
         certifiedAddress,
       }),
   });
@@ -161,6 +162,10 @@ export async function hasSavedMailKey(
   context: MailVaultVerificationContext,
 ): Promise<boolean> {
   return clientFor(context).hasSavedKey(emails);
+}
+
+export function hasExternalMailSigner(email: string, context: MailVaultVerificationContext) {
+  return clientFor(context).hasExternalSigner(email);
 }
 
 export async function inspectExternalMailSender(email: string, context: MailVaultVerificationContext) {

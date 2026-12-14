@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { MAX_MAIL_MIME_BYTES } from "../mail-mime-limits";
-import { classifyMessageEncryption, hasMailMimeSignature, mailSignatureBlobId, messageHasVisibleAttachments } from "../mail-message-bodies";
+import { resolveMailAttachmentEncryption, MAX_MAIL_SIGNATURE_BYTES, classifyMessageEncryption, hasMailMimeSignature, mailSignatureBlobId, messageHasVisibleAttachments } from "../mail-message-bodies";
 
 const ENCRYPTED = 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"';
 
@@ -31,8 +30,21 @@ describe("messageHasVisibleAttachments", () => {
   });
 });
 
+it("distinguishes a decoded .asc public key from an encrypted attachment with the same extension", () => {
+  const part = (kind: string) => ({
+    name: "sender.ASC", type: "application/octet-stream",
+    content: new TextEncoder().encode("-----BEGIN PGP " + kind + "-----\n"),
+  });
+  const key = part("PUBLIC KEY BLOCK");
+  const encrypted = part("MESSAGE");
+  expect(resolveMailAttachmentEncryption("unknown_encrypted", [key])).toBe("plain");
+  expect(resolveMailAttachmentEncryption("unknown_encrypted", [key, encrypted])).toBe("unknown_encrypted");
+  expect(resolveMailAttachmentEncryption("unknown_encrypted", [encrypted])).toBe("unknown_encrypted");
+  expect(resolveMailAttachmentEncryption("pgp_mime", [key])).toBe("pgp_mime");
+});
+
 it("uses the complete original blob for signed MIME and key attachments only within the read budget", () => {
-  const message = { id: "m", blobId: "original" };
+  const message = { id: "m", blobId: "original", size: MAX_MAIL_SIGNATURE_BYTES };
   const signed = {
     ...message,
     bodyStructure: {
@@ -42,7 +54,9 @@ it("uses the complete original blob for signed MIME and key attachments only wit
   };
   expect(hasMailMimeSignature(signed)).toBe(true);
   expect(mailSignatureBlobId(signed)).toBe("original");
-  expect(mailSignatureBlobId({ ...signed, size: MAX_MAIL_MIME_BYTES + 1 })).toBeNull();
+  for (const size of [undefined, 0, -1, 0.1, NaN, MAX_MAIL_SIGNATURE_BYTES + 1]) {
+    expect(mailSignatureBlobId({ ...signed, size })).toBeNull();
+  }
   expect(mailSignatureBlobId(message)).toBeNull();
   const key = { ...message, attachments: [{ name: "publickey - sender - 0123.asc", type: "application/pgp-keys" }] };
   expect(classifyMessageEncryption(key)).toBe("plain");

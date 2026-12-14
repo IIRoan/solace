@@ -198,6 +198,7 @@ export class MailCryptoWorkerClient {
     knownArmoredKey?: string;
     forEncryption: boolean;
     certifiedAddress?: string;
+    savedSigner?: boolean;
   }): Promise<MailTrustInspectedKey> {
     const generation = this.vaultGeneration;
     const result = await this.call<MailTrustInspectedKey>(

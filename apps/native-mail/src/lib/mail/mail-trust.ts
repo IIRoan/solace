@@ -101,6 +101,7 @@ async function clientFor(runtime: MailRuntime): Promise<MailTrustClient> {
           armoredKey,
           knownArmoredKey,
           forEncryption: purpose === "send",
+          ...(purpose === "saved_signer" ? { savedSigner: true } : {}),
           certifiedAddress,
         },
         openpgp,
@@ -162,6 +163,10 @@ export async function lookupPinnedMailSender(
       async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored,
     )
   ).senderPublicKeyArmored;
+}
+
+export async function hasExternalMailSigner(email: string, runtime: MailRuntime) {
+  return (await clientFor(runtime)).hasExternalSigner(email);
 }
 
 export async function inspectExternalMailSender(email: string, runtime: MailRuntime) {

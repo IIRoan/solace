@@ -258,6 +258,7 @@ export type MailSignatureVerificationState = PgpSignatureVerificationState;
 
 export type MailDecryptResult = {
   attachedSenderKey?: MailTrustObservedKey;
+  replacementSenderKey?: MailTrustObservedKey;
   /** The decoded text part, shortened to the read limit; null when the message has none or could not be parsed. */
   plaintext: string | null;
   html?: string | null;

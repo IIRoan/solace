@@ -37,6 +37,8 @@ export const QUERY_KEYS = {
   mailMessage: (messageId: string) => ["mail", "message", messageId] as const,
   mailCalendarAttachments: (messageId: string) =>
     ["mail", "calendar-attachments", messageId] as const,
+  mailDecryptedAll: () => ["mail", "decrypted"] as const,
+  mailUnsignedSigner: (messageId: string) => ["mail", "decrypted", "unsigned", messageId] as const,
   mailDecrypted: (messageId: string) =>
     ["mail", "decrypted", "v2", messageId] as const,
   mailLabels: () => ["mail", "labels"] as const,

@@ -937,15 +937,27 @@ export function useMailApp() {
       if (!rawBlob && encState !== "inline_pgp" && encState !== "pgp_mime") {
         queueMicrotask(() => {
           if (isCancelled()) return;
+          const signed = hasMailMimeSignature(selectedMessage);
           setSelectedMessagePlaintext(null);
-          setSelectedMessageRead(null);
+          setSelectedMessageRead(signed ? { messageId: selectedMessage.id, state: "decrypted" } : null);
           setSelectedMessageDecryptedHtml(null);
           setSelectedMessageDecryptedAttachments(null);
-          setSelectedMessageSignatureVerificationState("not_signed");
-        setSelectedMessageSenderKeyTrustState(undefined);
+          setSelectedMessageSignatureVerificationState(signed ? "unverified" : "not_signed");
+          setSelectedMessageSenderKeyTrustState(undefined);
           setSelectedMessageDecryptError(null);
           setSelectedMessageIsDecrypting(false);
         });
+        const senderEmail = mailSignerAddress(selectedMessage.from);
+        if (senderEmail && encState === "plain" && !hasMailMimeSignature(selectedMessage)) {
+          void (async () => {
+            const verification = await resolveMailSenderVerification({
+              senderEmail, internalDomain: config?.defaultDomain, context: captureMailVerificationContext(), unsigned: true,
+            });
+            if (isCancelled() || verification.senderKeyTrustState?.kind !== "pinned") return;
+            setSelectedMessageSenderKeyTrustState(verification.senderKeyTrustState);
+            setSelectedMessageRead({ messageId: selectedMessage.id, state: "decrypted" });
+          })().catch(() => { /* An unavailable index cannot establish a saved signer. */ });
+        }
         return;
       }
       queueMicrotask(() => {
@@ -1005,7 +1017,11 @@ export function useMailApp() {
         });
         if (isCancelled()) return;
         assertMailVerificationContext(verificationContext);
-        const signer = resolveMailSignerReview(verification, decrypted.rawMimeFallback ? undefined : decrypted.attachedSenderKey);
+        const signer = resolveMailSignerReview(
+          verification,
+          decrypted.rawMimeFallback ? undefined : decrypted.attachedSenderKey,
+          decrypted.rawMimeFallback ? undefined : decrypted.replacementSenderKey,
+        );
         setSelectedMessageSenderKeyTrustState(signer.senderKeyTrustState);
         // The worker already stopped at the read limit, so its truncation result supplies the notice here.
         const shown = limitMailDisplayContent({

@@ -50,9 +50,11 @@ const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
     "keywords",
     "messageId",
 ];
-// A synced body can open without another Email/get, so it needs the validation results and relay marker too.
-const FULL_PROPERTIES: [&str; 17] = [
+// A synced body can open without another Email/get. Include the original blob reference and server checks.
+const FULL_PROPERTIES: [&str; 19] = [
     "id",
+    "blobId",
+    "size",
     "threadId",
     "mailboxIds",
     "from",
@@ -1112,6 +1114,9 @@ pub(super) mod tests {
                 json!({"oldState": "email-state-1", "newState": "email-state-2", "hasMoreChanges": false, "created": ["in-1"], "updated": [], "destroyed": []}),
             ),
             "Email/get" if arguments["fetchAllBodyValues"] == json!(true) => {
+                let properties = arguments["properties"].as_array().unwrap();
+                assert!(properties.contains(&json!("blobId")));
+                assert!(properties.contains(&json!("size")));
                 *counted.lock().unwrap() += 1;
                 ("error".into(), json!({"type": "invalidArguments"}))
             }

@@ -1,5 +1,6 @@
 import { normalizeEmailAddress, parseRecipientString } from "./mail-addresses";
 import {
+  hasNestedMailSignature,
   readMailMimeKeyPart,
   readMailMimeSignedParts,
   type MailMimeSignedParts,
@@ -10,6 +11,7 @@ import {
   currentMailVerificationKeyIds,
   isVerifiedMailSignature,
   resolveLayerSignatureVerificationState,
+  type decryptPgpMessageLayers,
   type PgpSignatureVerification,
   type PgpSignatureVerificationState,
 } from "./mail-pgp-layers";
@@ -139,20 +141,26 @@ async function inspectMimeSigner<Key extends SignatureKey, Message, Signature ex
   content: string,
   provider: MailPgpVerificationProvider<Key, Message, Signature>,
 ): Promise<{ state: PgpSignatureVerificationState; attachedSenderKey?: MailTrustObservedKey }> {
-  const known = input.ownKeys?.length ? [...input.ownKeys] : input.senderPublicKeyArmored;
-  if (known) {
-    if (!signed) return { state: "not_signed" };
-    const keys = Array.isArray(known) ? known : await readSenderPublicKeys(known, provider.readKey).catch(() => null);
-    return { state: await verifyDetached(signed, keys, provider) };
+  let known: Key[] | null = null;
+  let attached: Key | null = null;
+  if (input.ownKeys?.length) {
+    known = [...input.ownKeys];
+  } else if (input.senderPublicKeyArmored !== undefined) {
+    if (signed) {
+      try {
+        known = await readSenderPublicKeys(input.senderPublicKeyArmored, provider.readKey);
+      } catch {
+        return { state: "unverified" };
+      }
+    }
+  } else if (input.senderEmail) {
+    attached = await readAttachedSenderKey(content, input.senderEmail, provider).catch(() => null);
   }
-  const key = input.senderEmail
-    ? await readAttachedSenderKey(content, input.senderEmail, provider).catch(() => null)
-    : null;
-  const state = signed ? await verifyDetached(signed, key, provider) : "not_signed";
-  if (!key || (signed && state !== "verified")) return { state };
+  const state = signed ? await verifyDetached(signed, known ?? attached, provider) : "not_signed";
+  if (!attached || (signed && state !== "verified")) return { state };
   return {
     state: signed ? "attached_key" : "not_signed",
-    attachedSenderKey: { fingerprint: key.getFingerprint().toUpperCase(), publicKeyArmored: key.armor() },
+    attachedSenderKey: { fingerprint: attached.getFingerprint().toUpperCase(), publicKeyArmored: attached.armor() },
   };
 }
 
@@ -169,6 +177,7 @@ export async function resolveSignedMailContent<Key extends SignatureKey, Message
   input: SenderKeys<Key> & {
     plaintext: string;
     signatureVerificationState: PgpSignatureVerificationState;
+    recheckEncrypted?: (key: Key) => ReturnType<typeof decryptPgpMessageLayers>;
   },
   provider: MailPgpVerificationProvider<Key, Message, Signature>,
 ): Promise<{
@@ -176,19 +185,40 @@ export async function resolveSignedMailContent<Key extends SignatureKey, Message
   signatureVerificationState: PgpSignatureVerificationState;
   hasVerifiedSignature: boolean;
   attachedSenderKey?: MailTrustObservedKey;
+  replacementSenderKey?: MailTrustObservedKey;
 }> {
   let plaintext = input.plaintext;
   try {
     const signed = readMailMimeSignedParts(plaintext);
     if (signed) plaintext = signed.content;
+    else if (input.signatureVerificationState === "not_signed" && hasNestedMailSignature(plaintext))
+      return { plaintext, signatureVerificationState: "unverified", hasVerifiedSignature: false };
     const signer = await inspectMimeSigner(input, signed, plaintext, provider);
-    const signatureVerificationState = mergeSignatureVerificationState(input.signatureVerificationState, signer.state);
+    const outer = input.signatureVerificationState;
+    const state = mergeSignatureVerificationState(outer, signer.state);
+    const result = { plaintext, signatureVerificationState: state, hasVerifiedSignature: isVerifiedMailSignature(state) };
+    // A replacement may be reviewed only when it verifies the message. Keep the saved-key failure visible.
+    const replacing = Boolean(input.senderPublicKeyArmored && !input.ownKeys?.length && state === "failed");
+    const candidate = replacing
+      ? await inspectMimeSigner({ senderEmail: input.senderEmail }, signed, plaintext, provider)
+      : signer;
+    const key = candidate.attachedSenderKey;
+    if (!key) return result;
+    if (outer !== "not_signed") {
+      // The key was inside the encrypted payload. Recheck the original packets, including every signed layer.
+      if (outer !== "unverified" && outer !== "failed") return result;
+      if (!input.recheckEncrypted || (outer === "failed" && !replacing))
+        return { plaintext, signatureVerificationState: outer, hasVerifiedSignature: false };
+      const checked = await input.recheckEncrypted(await provider.readKey({ armoredKey: key.publicKeyArmored }));
+      if (checked.plaintext !== input.plaintext || checked.signatureVerificationState !== "verified" ||
+          checked.signatureVerificationLayers.some((layer) => layer !== "not_signed" && layer !== "verified"))
+        return { plaintext, signatureVerificationState: "failed", hasVerifiedSignature: false };
+    }
+    if (replacing) return { ...result, replacementSenderKey: key };
     return {
-      plaintext,
-      signatureVerificationState,
-      hasVerifiedSignature: isVerifiedMailSignature(signatureVerificationState),
-      ...(input.signatureVerificationState === "not_signed" && signer.attachedSenderKey
-        ? { attachedSenderKey: signer.attachedSenderKey } : {}),
+      ...result,
+      signatureVerificationState: outer === "not_signed" ? state : "attached_key",
+      attachedSenderKey: key,
     };
   } catch {
     return { plaintext, signatureVerificationState: "failed", hasVerifiedSignature: false };

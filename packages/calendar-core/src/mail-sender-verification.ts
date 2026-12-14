@@ -53,7 +53,14 @@ export function collectOwnMailAddresses(
 }
 
 /** Offer a validated attachment even when the initial lookup timed out. It has no trust until saved. */
-export function resolveMailSignerReview(verification: MailSenderVerification, key?: MailTrustObservedKey) {
+export function resolveMailSignerReview(
+  verification: MailSenderVerification,
+  key?: MailTrustObservedKey,
+  replacement?: MailTrustObservedKey,
+) {
+  const replace = verification.reviewReplacement;
+  if (replacement && replace)
+    return { senderKeyTrustState: verification.senderKeyTrustState, reviewSigner: () => replace(replacement) };
   const review = verification.reviewAttachedKey;
   if (!review || !key) return { senderKeyTrustState: verification.senderKeyTrustState };
   return {

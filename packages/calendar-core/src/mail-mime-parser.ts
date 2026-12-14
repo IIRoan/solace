@@ -607,9 +607,16 @@ export function readMailMimeSignedParts(raw: string): MailMimeSignedParts | null
   return { signedText: content.replace(/\r?\n/g, "\r\n"), armoredSignature, content };
 }
 
+/** A signature below an unsigned wrapper cannot vouch for the entire message. */
+export function hasNestedMailSignature(raw: string): boolean {
+  return /application\/pgp-signature/i.test(raw) &&
+    readMailMimeLeaves(raw).some((leaf) => readLeafHeaders(leaf.headers).type === "application/pgp-signature");
+}
+
 /** Older stored messages may have a generic attachment type or a filename without its extension. */
 export function readMailMimeKeyPart(raw: string): string | Uint8Array<ArrayBuffer> | null {
-  if (!/(?:application\/pgp-keys|\b(?:file)?name\s*\*?\d*\*?\s*=|content-disposition:\s*attachment)/i.test(raw)) return null;
+  // Only rule out obvious misses here. readLeafHeaders handles encoded and continued names.
+  if (!/application\/pgp-keys|\b(?:file)?name\s*[=*]|content-disposition\s*:\s*attachment/i.test(raw)) return null;
   let candidate: string | Uint8Array<ArrayBuffer> | null = null;
   for (const leaf of readMailMimeLeaves(raw)) {
     const headers = readLeafHeaders(leaf.headers);

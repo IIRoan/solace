@@ -300,6 +300,8 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
             .find(|r| r["id"] == json!(email_id))
             .expect("created email record");
         assert_eq!(record["subject"], json!("Sync me"));
+        assert!(record["blobId"].as_str().is_some_and(|id| !id.is_empty()));
+        assert!(record["size"].as_u64().is_some_and(|size| size > 0));
         assert_eq!(
             record["header:Authentication-Results:asText:all"],
             json!([validation])

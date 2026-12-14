@@ -186,6 +186,8 @@ export function getMailSignatureNotice(input: MailSignatureNoticeInput) {
 }
 
 export function mailSignerPrompt(signature: PgpSignatureVerificationState | undefined) {
+  if (signature === "failed")
+    return "This signature matches the attached key, but it does not match your saved key. Review the change with the sender.";
   return signature === "attached_key"
     ? "The signature matches the attached public key. Save this key for future messages?"
     : "This message is unsigned. Save the attached public key to check future signatures?";

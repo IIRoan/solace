@@ -50,6 +50,14 @@ function lookupDirectoryKey(email: string): Promise<string | undefined> {
   return lookup;
 }
 
+export async function hasSavedExternalSigner(runtime: MailRuntime, email: string): Promise<boolean> {
+  const scope = captureSessionDataScope();
+  const trust = await import("./mail-trust");
+  if (!isSessionDataScopeCurrent(scope)) return false;
+  const saved = await trust.hasExternalMailSigner(email, runtime);
+  return isSessionDataScopeCurrent(scope) && saved;
+}
+
 /** Best-effort sender key so decrypt can verify signatures, not only unwrap. */
 export async function resolveSenderVerification(
   runtime: MailRuntime,
@@ -136,10 +144,15 @@ export async function decryptEncryptedMessage(
   const encryption = classifyMessageEncryption(message);
   const finish = (result: MailDecryptResult): MailDecryptResult => {
     assertCurrent();
-    const { attachedSenderKey, ...body } = result;
+    const { attachedSenderKey, replacementSenderKey, ...body } = result;
+    const unreadable = result.rawMimeFallback && !result.html;
     return {
       ...body,
-      ...resolveMailSignerReview(verification, attachedSenderKey),
+      ...resolveMailSignerReview(
+        verification,
+        unreadable ? undefined : attachedSenderKey,
+        unreadable ? undefined : replacementSenderKey,
+      ),
     };
   };
 

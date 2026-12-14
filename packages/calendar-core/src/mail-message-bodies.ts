@@ -1,6 +1,7 @@
 import {
   containsArmoredPgpMessage,
   hasMailKeyFileHint,
+  PGP_PUBLIC_KEY_BEGIN,
   isCompleteArmoredPgpMessage,
 } from "./mail-pgp-layers";
 import type {
@@ -10,7 +11,6 @@ import type {
   JmapEmailMessage,
 } from "./mail-jmap-types";
 import type { MessageEncryptionState } from "./mail-types";
-import { MAX_MAIL_MIME_BYTES } from "./mail-mime-limits";
 import { stripHtmlTags } from "./html-text";
 
 function getBodyValue(
@@ -172,6 +172,21 @@ function isKeyOrSignature(attachment: { name?: string | null; type?: string | nu
     /^(?:public[ -]?key.*|signature)\.asc$/i.test(attachment.name ?? "");
 }
 
+/** A generic .asc may be encrypted data or a public key. Only the decoded attachment distinguishes them. */
+export function resolveMailAttachmentEncryption(
+  state: MessageEncryptionState,
+  decoded?: readonly { name?: string | null; type?: string | null; content?: unknown }[] | null,
+): MessageEncryptionState {
+  if (state !== "unknown_encrypted" || !decoded) return state;
+  const ambiguous = decoded.filter((part) => isPgpAttachment(part) && !isKeyOrSignature(part));
+  if (ambiguous.length !== 1) return state;
+  const part = ambiguous[0];
+  if (!part?.name?.toLowerCase().endsWith(".asc") || part.type?.toLowerCase() === "application/pgp-encrypted" ||
+      !(part.content instanceof Uint8Array)) return state;
+  const prefix = new TextDecoder().decode(part.content.subarray(0, 64)).trimStart();
+  return prefix.startsWith(PGP_PUBLIC_KEY_BEGIN) ? "plain" : state;
+}
+
 export function hasMailMimeSignature(message: JmapEmailMessage): boolean {
   const part = message.bodyStructure;
   return (part?.type?.toLowerCase() === "multipart/signed" &&
@@ -179,9 +194,13 @@ export function hasMailMimeSignature(message: JmapEmailMessage): boolean {
     Boolean(message.attachments?.some((attachment) => attachment.type?.toLowerCase() === "application/pgp-signature"));
 }
 
+// Automatic checks load the complete original into memory in addition to the displayed JMAP body.
+export const MAX_MAIL_SIGNATURE_BYTES = 8 * 1024 * 1024;
+
 /** A detached signature covers the original MIME bytes, never a reconstruction from JMAP body values. */
 export function mailSignatureBlobId(message: JmapEmailMessage): string | null {
-  if (!message.blobId || (message.size ?? 0) > MAX_MAIL_MIME_BYTES) return null;
+  const { size } = message;
+  if (!message.blobId || !size || !Number.isSafeInteger(size) || size < 1 || size > MAX_MAIL_SIGNATURE_BYTES) return null;
   const type = message.bodyStructure?.type?.toLowerCase();
   if (type === "multipart/encrypted") return null;
   const candidate = message.attachments?.some((part) =>
