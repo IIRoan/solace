@@ -16,21 +16,39 @@ appId: ${APP_ID}
       TEXT: Maestro folder
       VERIFY_TEXT: "true"
 - assertVisible: Maestro folder
-- pressKey: Enter
-- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # Use the button while the keyboard is open so creation doesn't depend on a Return event.
+      - tapOn:
+          text: Create mailbox
+          enabled: true
+          retryTapIfNoChange: false
 - runFlow:
     when:
       platform: Android
-      visible:
-        id: com.google.android.inputmethod.latin:id/keyboard_holder
     commands:
-      - hideKeyboard
+      - pressKey: Enter
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            visible:
+              id: com.google.android.inputmethod.latin:id/keyboard_holder
+          commands:
+            - hideKeyboard
 - waitForAnimationToEnd
 - scrollUntilVisible:
-    element: Rename Maestro folder
+    element:
+      text: Rename Maestro folder
+      enabled: true
     direction: DOWN
     timeout: 30000
-- tapOn: Rename Maestro folder
+- waitForAnimationToEnd
+- tapOn:
+    text: Rename Maestro folder
+    enabled: true
+    retryTapIfNoChange: false
 - scrollUntilVisible:
     element: Save name
     direction: DOWN
@@ -56,6 +74,7 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: Hide Maestro renamed folder
 - tapOn: Show Maestro renamed folder
+- assertVisible: Hide Maestro renamed folder
 - takeScreenshot: ${SCREENSHOT_DIR}/encrypted-custom-mailbox
 - runFlow: ../common/back-to-settings.yaml
 - runFlow:

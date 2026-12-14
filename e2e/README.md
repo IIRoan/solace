@@ -47,6 +47,8 @@ The iOS home-screen wait dismisses the system Save Password and notification-per
 
 Android input waits for the software keyboard to appear; category fields tap the section label to verify blur, then refocus before entering the name. Hiding the Android keyboard alone leaves the field focused. Replies wait for recipient layout changes and tap the visible upper editor area, because its accessibility frame can extend behind the keyboard. Before Send, the new reply text must appear below Subject and must not appear in the recipient input. Mailbox renaming scrolls the inline editor into view after the keyboard opens.
 
+Mailbox creation taps the enabled Create mailbox button once on iOS and uses Enter on Android. Both wait for the new row’s Rename action to be enabled before opening the inline editor. The attachment picker runs independently, but message moves require a successful mailbox and label journey.
+
 Native push delivery/NSE execution on a real device, associated-domain passkeys, biometric prompts, App Store distribution and external providers are outside simulator coverage. Attachment selection is currently tested through opening/canceling the system picker; attachment delivery is covered by the existing API/component tests rather than this native journey. These boundaries should stay explicit as new journeys are added.
 
 ## Evidence and diagnosis
