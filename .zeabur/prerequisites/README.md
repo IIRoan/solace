@@ -65,3 +65,5 @@ kubectl -n solace-mail scale deployment solace-release-controller --replicas=0
 API and notifications use Keel independently; disable their auto-deployment before restoring an earlier image. For Stalwart, restore the failing replica's pin first and verify it before changing its peer.
 
 Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Correct the pending source revision before scaling the release-controller Deployment back to one replica, so it cannot immediately redeploy the failed image.
+
+See [Solace status](solace-status/) for the Gatus status page and monitoring intervals.

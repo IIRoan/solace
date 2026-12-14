@@ -1,0 +1,258 @@
+diff --git a/base/entrypoint.sh b/new/entrypoint.sh
+index b80bc90..1cca80b 100755
+--- a/base/entrypoint.sh
++++ b/new/entrypoint.sh
+@@ -1,4 +1,4 @@
+ #!/bin/sh
+-# Railway entrypoint: Gatus on :8081; public PORT serves status.html and /hooks/stalwart, and proxies the rest to Gatus.
++# Solace status: Gatus on :8081; public PORT serves status.html and /hooks/stalwart, and proxies the rest to Gatus.
+ set -eu
+ umask 077
+@@ -16,9 +16,9 @@ PUBLIC_PORT="${PORT}"
+ write_base_config() {
+ 	if [ -n "${GATUS_CONFIG_YAML:-}" ]; then
+-		printf '%s\n' "$GATUS_CONFIG_YAML" > /data/config.yaml
++		printf '%s\n' "$GATUS_CONFIG_YAML" > /run/gatus/config.yaml
+ 		return 0
+ 	fi
+ 
+-	cp /etc/gatus/config.default.yaml /data/config.yaml
++	cp /etc/gatus/config.default.yaml /run/gatus/config.yaml
+ }
+ 
+@@ -28,5 +28,5 @@ inject_basic_auth() {
+ 	fi
+ 
+-	if grep -q '^security:' /data/config.yaml; then
++	if grep -q '^security:' /run/gatus/config.yaml; then
+ 		return 0
+ 	fi
+@@ -40,7 +40,7 @@ inject_basic_auth() {
+ 		echo "    password-bcrypt-base64: \"$BCRYPT_B64\""
+ 		echo ""
+-		cat /data/config.yaml
+-	} > /data/config.yaml.tmp
+-	mv /data/config.yaml.tmp /data/config.yaml
++		cat /run/gatus/config.yaml
++	} > /run/gatus/config.yaml.tmp
++	mv /run/gatus/config.yaml.tmp /run/gatus/config.yaml
+ }
+ 
+@@ -56,5 +56,5 @@ import os
+ import pathlib
+ 
+-config_path = pathlib.Path("/data/config.yaml")
++config_path = pathlib.Path("/run/gatus/config.yaml")
+ marker = "__PROMETHEUS_BASIC_AUTH__"
+ config = config_path.read_text()
+@@ -76,18 +76,18 @@ append_vps_ssh_endpoints() {
+ 	fi
+ 	: "${VPS_MONITOR_SSH_KNOWN_HOSTS:?VPS SSH monitoring requires pinned host keys}"
+-	printf '%s\n' "$VPS_MONITOR_SSH_KNOWN_HOSTS" > /data/vps_monitor_known_hosts
+-	export GATUS_SSH_KNOWN_HOSTS=/data/vps_monitor_known_hosts
++	printf '%s\n' "$VPS_MONITOR_SSH_KNOWN_HOSTS" > /run/gatus/vps_monitor_known_hosts
++	export GATUS_SSH_KNOWN_HOSTS=/run/gatus/vps_monitor_known_hosts
+ 
+ 	if [ -n "${VPS_MONITOR_SSH_PRIVATE_KEY_B64:-}" ]; then
+-		printf '%s' "$VPS_MONITOR_SSH_PRIVATE_KEY_B64" | base64 -d > /data/vps_monitor_key
++		printf '%s' "$VPS_MONITOR_SSH_PRIVATE_KEY_B64" | base64 -d > /run/gatus/vps_monitor_key
+ 	else
+-		printf '%s\n' "$VPS_MONITOR_SSH_PRIVATE_KEY" > /data/vps_monitor_key
++		printf '%s\n' "$VPS_MONITOR_SSH_PRIVATE_KEY" > /run/gatus/vps_monitor_key
+ 	fi
+-	chmod 600 /data/vps_monitor_key
+-	python3 /usr/local/lib/solace/configure-vps-monitor.py /data/config.yaml /data/vps_monitor_key
++	chmod 600 /run/gatus/vps_monitor_key
++	python3 /usr/local/lib/solace/configure-vps-monitor.py /run/gatus/config.yaml /run/gatus/vps_monitor_key
+ }
+ 
+ write_base_config
+-chmod 600 /data/config.yaml
++chmod 600 /run/gatus/config.yaml
+ inject_basic_auth
+ inject_prometheus_auth
+@@ -103,10 +103,40 @@ fi
+ append_vps_ssh_endpoints
+ 
+-export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/data/config.yaml}"
++python3 - <<'PYTHON'
++from pathlib import Path
++import sqlite3
++import yaml
++
++path = Path("/run/gatus/config.yaml")
++config = yaml.safe_load(path.read_text())
++intervals = {
++    "website": "30s",
++    "api-health": "30s",
++    "api-mail-jmap-private": "30s",
++    "jmap-session": "30s",
++    "vps-health": "30s",
++    "vps-secondary-health": "30s",
++    "mta-sts": "5m",
++}
++config["alerting"]["discord"]["default-alert"]["failure-threshold"] = 2
++for endpoint in config["endpoints"]:
++    if endpoint["name"] in intervals:
++        endpoint["interval"] = intervals[endpoint["name"]]
++    if endpoint["name"] == "website" and endpoint["group"] == "Application" and endpoint["url"] == "https://solace.onl/":
++        endpoint.setdefault("headers", {})["Connection"] = "close"
++path.write_text(yaml.safe_dump(config, sort_keys=False))
++
++# The existing history volume has the schema from the pinned Gatus image.
++db = sqlite3.connect("file:/data/gatus.db?mode=rw", uri=True)
++db.executescript(Path("/config/confirmation.sql").read_text())
++db.close()
++PYTHON
++
++export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/run/gatus/config.yaml}"
+ export GATUS_INTERNAL_PORT
+ 
+ PORT="$GATUS_INTERNAL_PORT" /usr/local/bin/gatus &
+ GATUS_PID=$!
+-PORT="$PUBLIC_PORT" python3 /usr/local/lib/solace/stalwart-discord-bridge.py &
++PORT="$PUBLIC_PORT" python3 /config/stalwart-discord-bridge.py &
+ BRIDGE_PID=$!
+ 
+diff --git a/base/stalwart-discord-bridge.py b/new/stalwart-discord-bridge.py
+index 46dad0a..8b91a21 100644
+--- a/base/stalwart-discord-bridge.py
++++ b/new/stalwart-discord-bridge.py
+@@ -193,4 +193,15 @@ def timeline(key: str, start: int, end: int, step: int = HOUR, zone: tzinfo | No
+ 
+ 
++def _confirmed_starts(key: str) -> list[int]:
++    with closing(sqlite3.connect(f"file:{GATUS_DB}?mode=ro", uri=True)) as db:
++        rows = db.execute(
++            "SELECT event_timestamp FROM solace_confirmed_events c "
++            "JOIN endpoint_events e ON e.endpoint_event_id = c.event_id "
++            "JOIN endpoints USING (endpoint_id) WHERE endpoint_key = ? AND event_type = 'UNHEALTHY'",
++            (key,),
++        )
++        return [at for (stamp,) in rows if (at := _check_time_ms(stamp)) is not None]
++
++
+ def _proxy(handler: BaseHTTPRequestHandler) -> None:
+     length = int(handler.headers.get("Content-Length") or 0)
+@@ -220,12 +231,19 @@ def _proxy(handler: BaseHTTPRequestHandler) -> None:
+             path = urllib.parse.unquote(handler.path.split("?", 1)[0]).lower().rstrip("/")
+             public_statuses = path == STATUS_API_PATH + "statuses"
++            rewritten = False
+             if public_statuses and resp.status == 200 and handler.command == "GET":
++                rewritten = True
+                 statuses = json.loads(payload)
+                 hidden_keys = INTERNAL_STATUS_KEYS | {RETIRED_JMAP_KEY}
+                 payload = json.dumps([row for row in statuses if row["key"] not in hidden_keys],
+                                      separators=(",", ":")).encode()
++            elif resp.status == 200 and handler.command == "GET" and re.fullmatch(r"/api/v1/endpoints/[^/]+/statuses", path):
++                status = json.loads(payload)
++                status["confirmedStarts"] = _confirmed_starts(status["key"])
++                payload = json.dumps(status, separators=(",", ":")).encode()
++                rewritten = True
+             handler.send_response(resp.status)
+             for key, value in resp.headers.items():
+-                if key.lower() in _SKIP_RESPONSE_HEADERS or (public_statuses and key.lower() == "etag"):
++                if key.lower() in _SKIP_RESPONSE_HEADERS or (rewritten and key.lower() == "etag"):
+                     continue
+                 handler.send_header(key, value)
+diff --git a/base/status.html b/new/status.html
+index 44efe26..f9d5945 100644
+--- a/base/status.html
++++ b/new/status.html
+@@ -217,5 +217,5 @@ footer a:hover { color: var(--fg); }
+       <h2 id="incidents-title" class="label">Incidents in the last 30 days</h2>
+       <ul id="incidents" class="incident-list"></ul>
+-      <p class="meta">Interruptions shorter than 3 minutes are not listed.</p>
++      <p class="meta">Two consecutive failed checks confirm an incident. Resolved incidents of at least one minute are listed. Every failed check counts toward uptime.</p>
+     </section>
+   </div>
+@@ -290,8 +290,8 @@ footer a:hover { color: var(--fg); }
+   const HISTORY_MS = 15 * 60e3;
+   const INCIDENT_DAYS = 30;
+-  const MIN_INCIDENT_MS = 3 * 60e3;
++  const MIN_INCIDENT_MS = 60e3;
+   const MAX_INCIDENTS = 10;
+   const THEME_KEY = "solace-status-theme";
+-  const STATE_TEXT = { up: "Operational", down: "Down", unknown: "No data" };
++  const STATE_TEXT = { up: "Operational", down: "Down", checking: "Checking", unknown: "No data" };
+   const DATES = { month: "short", day: "numeric" };
+   // Range: [label, tick format, length in ms, bucket size in seconds]; wide ranges use coarser buckets so the line stays readable.
+@@ -357,5 +357,7 @@ footer a:hover { color: var(--fg); }
+     const results = e.results || [];
+     const last = results[results.length - 1];
+-    return last ? (last.success ? "up" : "down") : "unknown";
++    if (!last) return "unknown";
++    if (last.success) return "up";
++    return results.at(-2)?.success === false ? "down" : "checking";
+   };
+   const percent = (uptime) => (uptime >= 1 ? "100%" : `${(Math.floor(uptime * 10000) / 100).toFixed(2)}%`);
+@@ -406,16 +408,18 @@ footer a:hover { color: var(--fg); }
+ 
+   async function loadOverview(slow) {
+-    const list = await getJSON("/api/v1/endpoints/statuses?page=1&pageSize=1");
++    const list = await getJSON("/api/v1/endpoints/statuses?page=1&pageSize=2");
+     endpoints = list.sort((a, b) => rank(a.key) - rank(b.key));
+-    if (!slow) return;
+     const entries = await Promise.all(endpoints.map(async (e) => {
++      const previous = history[e.key] || {};
++      if (!slow && stateOf(e) === previous.state) return [e.key, previous];
+       const [days, statuses] = await Promise.allSettled([
+-        getJSON(daysUrl(e.key)),
++        slow ? getJSON(daysUrl(e.key)) : previous.days,
+         getJSON(api(e.key, "statuses?page=1&pageSize=1")),
+       ]);
+-      const previous = history[e.key] || {};
+       return [e.key, {
++        state: statuses.status === "fulfilled" ? stateOf(e) : null,
+         days: days.status === "fulfilled" ? days.value : previous.days,
+         events: statuses.status === "fulfilled" ? statuses.value.events || [] : previous.events,
++        confirmedStarts: statuses.status === "fulfilled" ? statuses.value.confirmedStarts : previous.confirmedStarts,
+       }];
+     }));
+@@ -560,12 +564,12 @@ footer a:hover { color: var(--fg); }
+   });
+ 
+-  function incidentsOf(e, events) {
++  function incidentsOf(e, { events, confirmedStarts = [] } = e) {
+     const found = [];
+     let start = null;
+     for (const event of events || []) {
+       const at = Date.parse(event.timestamp);
+-      if (event.type === "UNHEALTHY" && start === null) start = at;
++      if (event.type === "UNHEALTHY" && start === null && confirmedStarts.includes(at)) start = at;
+       if (event.type === "HEALTHY" && start !== null) {
+-        found.push({ e, start, end: at });
++        if (at - start >= MIN_INCIDENT_MS) found.push({ e, start, end: at });
+         start = null;
+       }
+@@ -606,4 +610,7 @@ footer a:hover { color: var(--fg); }
+       title = down.length === endpoints.length ? "All services are down" : down.length === 1 ? "One service is down" : `${down.length} services are down`;
+       meta = `Affected: ${down.map((e) => describe(e.key, e.name)[0]).join(", ")} · ${meta}`;
++    } else if (endpoints.some((e) => stateOf(e) === "checking")) {
++      state = "unknown";
++      title = "Checking a possible interruption";
+     }
+     if (failed && updatedAt) meta += " · Refresh failed, retrying";
+@@ -648,6 +655,6 @@ footer a:hover { color: var(--fg); }
+     const since = Date.now() - INCIDENT_DAYS * 864e5;
+     const all = endpoints
+-      .flatMap((e) => incidentsOf(e, (history[e.key] || {}).events))
+-      .filter((i) => i.end === null || (i.end >= since && i.end - i.start >= MIN_INCIDENT_MS))
++      .flatMap((e) => incidentsOf(e, history[e.key] || {}))
++      .filter((i) => i.end === null || i.end >= since)
+       .sort((a, b) => b.start - a.start);
+     const items = all.slice(0, MAX_INCIDENTS).map((i) => incidentRow(i, true));
+@@ -739,5 +746,5 @@ footer a:hover { color: var(--fg); }
+     $("d-level-meta").hidden = !summary.meta;
+     const events = detail.events || [];
+-    const rows = incidentsOf(detail, events)
++    const rows = incidentsOf(detail)
+       .filter((i) => i.start < p.to && (i.end === null ? Date.now() : i.end) > p.from)
+       .map(outageRow);
+@@ -940,5 +947,5 @@ footer a:hover { color: var(--fg); }
+     const degraded = points.length - healthy.length;
+     // Outages from the recorded status changes are shaded across the chart so downtime reads at a glance.
+-    const outages = incidentsOf(detail, detail.events)
++    const outages = incidentsOf(detail)
+       .map((i) => [Math.max(model.from, i.start), Math.min(model.to, i.end === null ? Date.now() : i.end)])
+       .filter(([start, end]) => end > start);

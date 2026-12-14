@@ -17,3 +17,4 @@ apps/stalwart/**/*.sh -linguist-detectable
 apps/native-*/fingerprint.config.js -linguist-detectable
 # Patch context preserves tabs and otherwise empty lines.
 apps/stalwart/*.patch -whitespace
+.zeabur/prerequisites/solace-status/runtime.patch -whitespace

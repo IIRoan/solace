@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: solace-status-runtime
+    namespace: solace-mail
+    files:
+      - entrypoint.sh
+      - status.html
+      - stalwart-discord-bridge.py
+      - confirmation.sql
+    options:
+      immutable: true
