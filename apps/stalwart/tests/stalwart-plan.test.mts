@@ -33,6 +33,11 @@ describe("MailExchangerPlanTests", () => {
   type Settings = { mailExchangers: Record<string, { hostname: string }> };
   type Domain = { name: string; certificateManagement: { subjectAlternativeNames: Record<string, boolean> } };
 
+  it("the ACME provider uses a bare email address for certificate notices", () => {
+    const providers = planEntry<Record<string, { contact: Record<string, boolean> }>>("AcmeProvider").value;
+    assert.deepEqual(Object.values(providers).map(({ contact }) => contact), [{ "postmaster@solace.onl": true }]);
+  });
+
   it("both MX hosts are published and named in the certificate", () => {
     const hosts = Object.values(planEntry<Settings>("SystemSettings").value.mailExchangers).map(({ hostname }) => hostname);
     assert.deepEqual(hosts, ["mx.solace.onl", "mx2.solace.onl"]);
