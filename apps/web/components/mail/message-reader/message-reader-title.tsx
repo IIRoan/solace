@@ -3,13 +3,11 @@
 import { CalendarDays, Paperclip } from "lucide-react";
 import {
   resolveLabelDisplayColor,
-  resolveMailMessageContext,
   type MailThreadParticipant,
 } from "@workspace/calendar-core";
 import { cn } from "@workspace/ui/lib/utils";
 import { RecipientPopover } from "../recipient-popover";
 import { READER_COLUMN_CLASS } from "./constants";
-import { MailSecurityBadge } from "./mail-security-badge";
 import { MessageReaderHeaderAttachments } from "./message-reader-header-attachments";
 import type {
   MessageReaderController,
@@ -26,7 +24,7 @@ export function MessageReaderTitle({
   controller: MessageReaderController;
   view: MessageReaderViewModel;
 }) {
-  const { detailsBeside, messageLabels, displayAttachmentItems, props } = controller;
+  const { detailsBeside, messageLabels, displayAttachmentItems } = controller;
   const {
     orderedConversationMessages,
     threadSubject,
@@ -63,15 +61,6 @@ export function MessageReaderTitle({
             {label.name}
           </span>
         ))}
-        <MailSecurityBadge
-          messageState={view.messageState}
-          accountEncryptedAtRest={props.accountEncryptedAtRest}
-          signatureVerificationState={props.signatureVerificationState}
-          senderKeyTrustState={props.senderKeyTrustState}
-          senderEmail={props.message?.from?.[0]?.email}
-          readState={props.readState ?? "pending"}
-          messageContext={resolveMailMessageContext(view.message, props.mailboxes)}
-        />
         {fileCount > 0 ? (
           <span className={cn(META_ITEM_CLASS, "tabular-nums")}>
             <Paperclip aria-hidden className={META_ICON_CLASS} />

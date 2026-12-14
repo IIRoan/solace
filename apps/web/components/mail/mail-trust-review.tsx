@@ -4,10 +4,8 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
-  MAIL_TRUST_IDENTITY_NOTICE,
-  MAIL_TRUST_RESET_WARNING,
-  mailTrustProblemMessage,
-  mailTrustReviewActions,
+  mailTrustReviewContent,
+  mailTrustReviewFingerprint,
   type MailTrustProblem,
   type MailTrustReviewAction,
 } from "@workspace/calendar-core";
@@ -15,12 +13,8 @@ import { useMailTrustReview } from "@workspace/calendar-client/use-mail-trust-re
 import { Button } from "@workspace/ui/components/ui/button";
 import { Checkbox } from "@workspace/ui/components/ui/checkbox";
 import {
+  ConfirmationDialogContent,
   Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import {
   configureMailTrustQueryClient,
@@ -51,6 +45,7 @@ type ReviewProps = {
 export function MailTrustReviewDialog({ problem, settle }: ReviewProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetAcknowledged, setResetAcknowledged] = useState(false);
+  const review = mailTrustReviewContent(problem, confirmReset);
   return (
     <Dialog
       open
@@ -58,111 +53,91 @@ export function MailTrustReviewDialog({ problem, settle }: ReviewProps) {
         if (!open) settle("cancel");
       }}
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
-            {confirmReset
-              ? "Reset saved key history?"
-              : "Check encryption keys"}
-          </DialogTitle>
-          <DialogDescription>
-            {confirmReset
-              ? MAIL_TRUST_RESET_WARNING
-              : mailTrustProblemMessage(problem)}
-          </DialogDescription>
-        </DialogHeader>
+      <ConfirmationDialogContent
+        title={review.title}
+        description={review.description}
+        details={
+          confirmReset ? (
+            <label className="flex min-h-11 cursor-pointer items-start gap-2">
+              <Checkbox
+                checked={resetAcknowledged}
+                onCheckedChange={(value) =>
+                  setResetAcknowledged(value === true)
+                }
+                aria-label="I understand all saved correspondent keys will be forgotten"
+              />
+              I understand all saved correspondent keys will be forgotten.
+            </label>
+          ) : (
+            <>
+              {review.facts.length > 0 ? (
+                <dl className="space-y-3 [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:font-medium [&_dt]:text-muted-foreground">
+                  {review.facts.map(({ label, value, fingerprint }) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd dir="ltr">
+                        {fingerprint ? (
+                          <Fingerprint value={value} />
+                        ) : (
+                          <span className="font-medium select-text">{value}</span>
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              <p className="text-pretty text-muted-foreground">{review.notice}</p>
+              <MailTrustPinRemoval problem={problem} settle={settle} />
+            </>
+          )
+        }
+      >
+        <Button variant="outline" onClick={() => settle("cancel")}>
+          Cancel
+        </Button>
         {confirmReset ? (
-          <label className="flex items-start gap-2 text-sm">
-            <Checkbox
-              checked={resetAcknowledged}
-              onCheckedChange={(value) => setResetAcknowledged(value === true)}
-              aria-label="I understand all saved correspondent keys will be forgotten"
-            />
-            I understand all saved correspondent keys will be forgotten.
-          </label>
+          <Button
+            variant="destructive"
+            disabled={!resetAcknowledged}
+            onClick={() => settle("reset")}
+          >
+            Reset saved key history
+          </Button>
         ) : (
           <>
-            <MailTrustFacts problem={problem} />
-            <MailTrustPinRemoval problem={problem} settle={settle} />
+            {review.reset ? (
+              <Button variant="outline" onClick={() => setConfirmReset(true)}>
+                Reset key history…
+              </Button>
+            ) : null}
+            {review.retry ? (
+              <Button variant="outline" onClick={() => settle("retry")}>
+                Retry
+              </Button>
+            ) : null}
+            {review.approve ? (
+              <Button onClick={() => settle("approve")}>{review.approve}</Button>
+            ) : null}
           </>
         )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => settle("cancel")}>
-            Cancel
-          </Button>
-          {confirmReset ? (
-            <Button
-              variant="destructive"
-              disabled={!resetAcknowledged}
-              onClick={() => settle("reset")}
-            >
-              Reset saved key history
-            </Button>
-          ) : (
-            <MailTrustActions
-              problem={problem}
-              settle={settle}
-              requestReset={() => setConfirmReset(true)}
-            />
-          )}
-        </DialogFooter>
-      </DialogContent>
+      </ConfirmationDialogContent>
     </Dialog>
   );
 }
-function MailTrustFacts({ problem }: Pick<ReviewProps, "problem">) {
+function Fingerprint({ value }: { value: string }) {
   return (
-    <>
-      {problem.email ? (
-        <p className="text-sm break-all">{problem.email}</p>
-      ) : null}
-      {problem.oldFingerprint ? (
-        <p className="text-sm">
-          Saved fingerprint
-          <br />
-          <code className="text-xs break-all select-text">
-            {problem.oldFingerprint}
-          </code>
-        </p>
-      ) : null}
-      {problem.newFingerprint ? (
-        <p className="text-sm">
-          Offered fingerprint
-          <br />
-          <code className="text-xs break-all select-text">
-            {problem.newFingerprint}
-          </code>
-        </p>
-      ) : null}
-      <p className="text-xs text-muted-foreground">
-        {MAIL_TRUST_IDENTITY_NOTICE}
-      </p>
-    </>
+    <code
+      dir="ltr"
+      className="block max-w-[39ch] font-mono text-sm leading-6 text-balance select-text"
+    >
+      {mailTrustReviewFingerprint(value)}
+    </code>
   );
 }
-function MailTrustActions({
-  problem,
-  settle,
-  requestReset,
-}: ReviewProps & { requestReset: () => void }) {
-  const actions = mailTrustReviewActions(problem);
-  return (
-    <>
-      {actions.reset ? (
-        <Button variant="outline" onClick={requestReset}>
-          Reset key history…
-        </Button>
-      ) : null}
-      {actions.retry ? (
-        <Button variant="outline" onClick={() => settle("retry")}>
-          Retry
-        </Button>
-      ) : null}
-      {actions.approve ? (
-        <Button onClick={() => settle("approve")}>Approve replacement</Button>
-      ) : null}
-    </>
-  );
+
+// A selection far down the list must not leave the confirmation scrolled past the address.
+function focusRemovalPrompt(prompt: HTMLParagraphElement | null) {
+  prompt?.focus();
 }
 
 function MailTrustPinRemoval({ problem, settle }: ReviewProps) {
@@ -174,13 +149,13 @@ function MailTrustPinRemoval({ problem, settle }: ReviewProps) {
     return null;
   if (selected)
     return (
-      <div className="flex flex-col gap-2 text-sm">
-        <p>
+      <div className="flex flex-col gap-2 [&>button]:h-auto [&>button]:min-h-11 [&>button]:whitespace-normal">
+        <p ref={focusRemovalPrompt} tabIndex={-1}>
           This forgets only the saved key for {selected.email}. Compare that
           person&apos;s fingerprint through another trusted channel before
           sending to them again.
         </p>
-        <code className="break-all text-xs">{selected.fingerprint}</code>
+        <Fingerprint value={selected.fingerprint} />
         <Button
           variant="destructive"
           onClick={() => settle({ kind: "remove", ...selected })}
@@ -198,14 +173,14 @@ function MailTrustPinRemoval({ problem, settle }: ReviewProps) {
         Remove one saved key to make room. Every other saved key will be kept.
       </p>
       <div
-        className="flex max-h-48 flex-col gap-1 overflow-y-auto"
+        className="flex flex-col gap-1"
         aria-label="Saved keys available to remove"
       >
         {problem.removablePins.map((pin) => (
           <Button
             key={pin.email}
             variant="outline"
-            className="justify-start truncate"
+            className="h-auto min-h-11 justify-start text-left whitespace-normal wrap-anywhere"
             onClick={() => setSelected(pin)}
           >
             Select {pin.email}

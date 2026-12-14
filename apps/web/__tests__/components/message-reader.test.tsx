@@ -14,6 +14,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
+import { resolveMailSignerReview } from "@workspace/calendar-core";
 import { classifyMessageEncryption } from "@/lib/mail/message-security";
 import { MessageReaderReplyActions } from "@/components/mail/message-reader/message-reader-reply-actions";
 
@@ -357,6 +358,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockDetailsBeside = false;
   act(() => {
     root.unmount();
   });
@@ -1917,7 +1919,6 @@ describe("MessageReader — details beside", () => {
   });
 
   afterEach(() => {
-    mockDetailsBeside = false;
     composeBridgeRef.current = null;
     takeNewEventSeed();
   });
@@ -1978,6 +1979,113 @@ describe("MessageReader — details beside", () => {
     await waitForText("Your Wednesday");
   };
 
+  it("keeps sender, date, recipients and the selected message's checks in the side sheet", () => {
+    const message = {
+      ...baseMessage,
+      "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass spf=fail dmarc=pass"],
+    };
+    render({
+      message: message as MessageReaderProps["message"],
+      accountEmail: bob.email,
+      readState: "decrypted",
+      signatureVerificationState: "verified",
+      senderKeyTrustState: { kind: "pinned" },
+    });
+    const article = container.querySelector("article")!;
+    expect(container.querySelector("h2")?.textContent).toBe(baseMessage.subject);
+    expect(article.textContent).toContain(defaultProps.plaintext);
+    expect(article.textContent).not.toContain(alice.email);
+    expect(article.querySelector('time, [data-testid="sender-avatar"], [aria-label^="Validation"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="sender-avatar"]')).toHaveLength(1);
+    expect(details().querySelector("time")?.dateTime).toBe(message.receivedAt);
+    expect(details().textContent).toContain("To you");
+    const checks = details().querySelector<HTMLButtonElement>('[aria-label="Validation failed"]');
+    expect(checks?.textContent).toBe("Validation failed");
+    expect(details().textContent).not.toMatch(/SPF|DKIM|DMARC/);
+    act(() => checks?.click());
+    expect(document.body.textContent).toContain("SPF: fail");
+    expect(document.body.textContent).toContain("DKIM: pass");
+    act(() => checks?.click());
+    const signature = details().querySelector<HTMLButtonElement>('[title="PGP-signed message"]');
+    expect(signature?.textContent).toContain("PGP verified");
+    act(() => signature?.click());
+    expect(document.body.textContent).toContain("Signature matches saved key");
+    render({
+      message: conversation[0] as MessageReaderProps["message"],
+      readState: "decrypted",
+      senderKeyTrustState: { kind: "pinned" },
+    });
+    expect(details().querySelector("time")?.dateTime).toBe(conversation[0]?.receivedAt);
+    expect(details().textContent).toContain("Unsigned");
+    expect(container.textContent).not.toContain("PGP verified");
+    expect(details().querySelector('[aria-label^="Validation"]')).toBeNull();
+  });
+
+  it("keeps server validation separate from a verified signature even when no DKIM result is available", () => {
+    const signed = {
+      readState: "decrypted",
+      signatureVerificationState: "verified",
+      senderKeyTrustState: { kind: "pinned" },
+    } as const;
+    render(signed);
+    expect(details().textContent).toContain("PGP verified");
+    const unavailable = details().querySelector<HTMLButtonElement>('[aria-label="Validation unavailable"]');
+    expect(unavailable?.textContent).toBe("Validation unavailable");
+    act(() => unavailable?.click());
+    expect(document.body.textContent).toContain("DKIM: unavailable");
+    act(() => unavailable?.click());
+    render({
+      ...signed,
+      message: {
+        ...baseMessage,
+        "header:Authentication-Results:asText:all": ["mx.solace.test; spf=pass; dkim=pass; dmarc=pass"],
+      } as MessageReaderProps["message"],
+    });
+    expect(details().textContent).toContain("PGP verified");
+    expect(details().textContent).not.toContain("DKIM");
+    const passed = details().querySelector<HTMLButtonElement>('[aria-label="Validation passed"]');
+    expect(passed?.textContent).toBe("Validation passed");
+    act(() => passed?.click());
+    expect(document.body.textContent).toContain("DKIM: pass");
+  });
+
+  it("shows that unsigned mail passed validation and reveals the checks on demand", () => {
+    render({
+      message: {
+        ...baseMessage,
+        "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass; spf=pass; dmarc=pass"],
+      } as MessageReaderProps["message"],
+      readState: "decrypted",
+      signatureVerificationState: "not_signed",
+      senderKeyTrustState: { kind: "pinned" },
+    });
+    expect(details().textContent).toContain("Unsigned");
+    expect(details().textContent).not.toContain("PGP verified");
+    expect(document.body.textContent).not.toMatch(/SPF|DKIM|DMARC/);
+    const validation = details().querySelector<HTMLButtonElement>('[aria-label="Validation passed"]');
+    expect(validation?.textContent).toBe("Validation passed");
+    act(() => validation?.click());
+    for (const check of ["SPF", "DKIM", "DMARC"]) {
+      expect(document.body.textContent).toContain(`${check}: pass`);
+    }
+  });
+
+  it("keeps tracker, image and unsubscribe controls accessible outside the message", () => {
+    render({
+      message: {
+        ...baseMessage,
+        "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=example.com"],
+        "header:List-Unsubscribe:asURLs": ["https://example.com/leave"],
+      } as MessageReaderProps["message"],
+      onUnsubscribe: jest.fn(),
+      decryptedHtml: '<p>Hello</p><img src="https://cdn.example/p.gif" width="1" height="1"><img src="https://cdn.example/banner.png" width="600">',
+    });
+    for (const label of ["Blocked 1 tracker", "Load images", "Unsubscribe"]) {
+      expect(details().textContent).toContain(label);
+      expect(container.querySelector("article")?.textContent).not.toContain(label);
+    }
+  });
+
   it("keeps the mail's own sheet to the open message and lists the conversation beside it", () => {
     const onSelectConversationMessage = jest.fn();
     render({
@@ -2023,6 +2131,7 @@ describe("MessageReader — details beside", () => {
   it("is about the person a mail of the user's own went to", () => {
     render({ accountEmail: "alice@example.com" });
     expect(details().querySelector('section[aria-label="Bob"]')?.textContent).toContain("bob@example.com");
+    expect(details().textContent).toContain("alice@example.com");
   });
 
   it("offers no event with an address that cannot be invited", () => {
@@ -2048,6 +2157,7 @@ describe("MessageReader — details beside", () => {
     expect(text).toContain("Room 42");
     expect(text).toContain("30 min before");
     expect(text).toContain("Alice Smith");
+    expect(details().querySelector('[aria-label="About this mail"]')?.textContent).toContain(alice.email);
     expect(text).not.toContain("Hidden away");
     expect(text).not.toContain("Another day");
     expect(text).toContain("1 file");
@@ -2068,6 +2178,8 @@ describe("MessageReader — details beside", () => {
     mockDetailsBeside = false;
     render();
     expect(container.querySelector("aside")).toBeNull();
+    expect(container.querySelector("article time")?.getAttribute("datetime")).toBe(baseMessage.receivedAt);
+    expect(container.querySelector("article")?.textContent).toContain(alice.email);
   });
 });
 
@@ -2175,4 +2287,72 @@ describe("MessageReader — unsubscribe", () => {
     });
     expect(container.textContent).not.toContain("Unsubscribe");
   });
+});
+
+it("asks to save a validated public key on unsigned encrypted mail after a failed history lookup", async () => {
+  mockDetailsBeside = true;
+  jest.mocked(classifyMessageEncryption).mockReturnValue("pgp_mime");
+  const key = { publicKeyArmored: "SYNTHETIC", fingerprint: "A".repeat(40) };
+  const review = jest.fn<() => Promise<boolean>>().mockResolvedValue(false);
+  const signer = resolveMailSignerReview({
+    senderKeyTrustState: { kind: "unavailable", reason: "history" },
+    reviewAttachedKey: review,
+  }, key);
+  render({
+    readState: "decrypted",
+    signatureVerificationState: "not_signed",
+    accountEncryptedAtRest: true,
+    onReviewSigner: signer.reviewSigner,
+    senderKeyTrustState: signer.senderKeyTrustState,
+  });
+  expect(container.querySelector("aside")?.textContent).toContain("Save the attached public key");
+  expect(container.querySelector("article")?.textContent).not.toContain("Review key");
+  expect(container.textContent).not.toContain("key history unavailable");
+  expect(container.querySelector('[title="PGP-signed message"]')).toBeNull();
+  expect(review).not.toHaveBeenCalled();
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Review key");
+  if (!button) throw new Error("Missing key review");
+  await act(async () => button.click());
+  expect(review.mock.calls).toEqual([[key]]);
+});
+
+it("reports a rejected key write without blaming connectivity or exposing the response", async () => {
+  const review = jest.fn<() => Promise<boolean>>().mockRejectedValue({
+    statusCode: 400, error: "Validation Error", message: "private response",
+  });
+  render({ readState: "decrypted", signatureVerificationState: "not_signed", onReviewSigner: review });
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Review key");
+  if (!button) throw new Error("Missing key review");
+  await act(async () => button.click());
+  expect(mockToast.error).toHaveBeenCalledWith(
+    "The mail server rejected the key update. The key was not saved.",
+    expect.objectContaining({ duration: 8000 }),
+  );
+  expect(button.disabled).toBe(false);
+});
+
+it("distinguishes an attached signing key from a trusted signature beside the sender", async () => {
+  const review = jest.fn<() => Promise<boolean>>().mockResolvedValue(false);
+  render({ readState: "decrypted", signatureVerificationState: "attached_key", onReviewSigner: review });
+  expect(container.querySelector('[title="PGP-signed message · Unconfirmed key"]')).not.toBeNull();
+  expect(review).not.toHaveBeenCalled();
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Review key");
+  if (!button) throw new Error("Missing key review");
+  await act(async () => button.click());
+  expect(review).toHaveBeenCalledTimes(1);
+  render({ readState: "decrypted", signatureVerificationState: "verified", senderKeyTrustState: { kind: "pinned" } });
+  const verified = container.querySelector<HTMLButtonElement>('[title="PGP-signed message"]');
+  expect(verified?.textContent).toBe("PGP verified");
+  expect(container.textContent).not.toContain("PGP-signed message");
+  act(() => verified?.click());
+  expect(document.body.textContent).toContain("Signature matches saved key");
+  expect(container.textContent).not.toContain("Review key");
+  render({ readState: "decrypted", signatureVerificationState: "not_signed", senderKeyTrustState: { kind: "pinned" } });
+  expect(container.querySelector('[title="Saved key · Unsigned message"]')?.textContent).toBe("Unsigned");
+  expect(container.textContent).not.toContain("PGP verified");
+  render({ readState: "decrypted", signatureVerificationState: "failed" });
+  expect(container.querySelector('[title="PGP signature check failed"]')).not.toBeNull();
+  expect(container.querySelector('[title="PGP-signed message"]')).toBeNull();
+  render({ readState: "pending", signatureVerificationState: "verified" });
+  expect(container.querySelector('[title="PGP-signed message"]')).toBeNull();
 });

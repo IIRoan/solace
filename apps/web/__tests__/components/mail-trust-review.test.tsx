@@ -43,8 +43,8 @@ it("shows both fingerprints and requires explicit replacement approval", () => {
     oldFingerprint: "A".repeat(40),
     newFingerprint: "B".repeat(40),
   });
-  expect(document.body.textContent).toContain("A".repeat(40));
-  expect(document.body.textContent).toContain("B".repeat(40));
+  expect(document.body.textContent).toContain("AAAA ".repeat(10).trim());
+  expect(document.body.textContent).toContain("BBBB ".repeat(10).trim());
   expect(document.body.textContent).toContain("separate trusted channel");
   expect(settle).not.toHaveBeenCalled();
   act(() => button("Approve replacement").click());
@@ -99,6 +99,7 @@ it("requires selection and explicit confirmation before removing only one saved 
   act(() => button("Select bob@solace.test").click());
   expect(settle).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain("for bob@solace.test");
+  expect(document.activeElement?.textContent).toContain("for bob@solace.test");
   act(() => button("Remove selected saved key").click());
   expect(settle).toHaveBeenCalledWith({
     kind: "remove",
@@ -125,4 +126,37 @@ it("requires both explicit reset steps for an older valid history after a restor
   act(() => checkbox.click());
   act(() => button("Reset saved key history").click());
   expect(settle).toHaveBeenCalledWith("reset");
+});
+
+it("shows the outside sender and fingerprint before trusting a signing key", () => {
+  render({
+    kind: "trust_signer",
+    email: "sender@example.test",
+    newFingerprint: "1234".repeat(10),
+  });
+  expect(document.body.textContent).toContain("Save public key?");
+  expect(document.body.textContent).toContain("Sender");
+  expect(document.body.textContent).toContain("sender@example.test");
+  expect(document.body.textContent).toContain("Key fingerprint");
+  expect(document.body.textContent).toContain("1234 ".repeat(10).trim());
+  expect(document.body.textContent).toContain("does not encrypt your replies");
+  expect(document.body.textContent).not.toContain("Approve replacement");
+  expect(settle).not.toHaveBeenCalled();
+  act(() => button("Save key").click());
+  expect(settle).toHaveBeenCalledWith("approve");
+});
+
+it("keeps the complete sender and 64-digit fingerprint in the padded body and cancels without approving", () => {
+  const email = `${"a".repeat(64)}@example.test`;
+  const fingerprint = "0123456789ABCDEF".repeat(4);
+  render({ kind: "trust_signer", email, newFingerprint: fingerprint });
+  const body = document.querySelector('[data-slot="dialog-body"]');
+  expect(body?.querySelector("dd")?.textContent).toBe(email);
+  expect(body?.querySelector("code")?.textContent).toBe(
+    "0123 4567 89AB CDEF ".repeat(4).trim(),
+  );
+  expect(body?.textContent).toContain("syncs this key");
+  expect(body?.contains(button("Save key"))).toBe(false);
+  act(() => button("Cancel").click());
+  expect(settle.mock.calls).toEqual([["cancel"]]);
 });

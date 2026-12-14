@@ -80,6 +80,7 @@ const EMAIL_LIST_GET_PROPERTIES = [
 
 const EMAIL_GET_PROPERTIES = [
   "id",
+  "blobId",
   "threadId",
   "messageId",
   "inReplyTo",

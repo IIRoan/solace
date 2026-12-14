@@ -8,12 +8,16 @@ import {
   MailTrustBlockedError,
   type MailSenderVerification,
   resolveMailSenderKeySource,
+  mailSignerAddress,
+  resolveMailSignerReview,
+  mailSignatureBlobId,
   collectOwnMailAddresses,
 } from "@workspace/calendar-core";
 import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   decryptMailMessage,
   decryptPgpMimeMessage,
+  readSignedMessage,
   ensureVaultLoaded,
   type MailDecryptResult,
 } from "./mail-crypto";
@@ -79,24 +83,24 @@ export async function resolveSenderVerification(
     }
   }
 
-  if (source !== "directory")
+  if (source === "none")
     return { senderKeyTrustState: { kind: "not_applicable" } };
 
-  if (MAIL_KEY_CONTINUITY_ENABLED) {
+  if (source === "external" || MAIL_KEY_CONTINUITY_ENABLED) {
     const scope = captureSessionDataScope();
-    const { inspectPinnedMailSender } = await import("./mail-trust");
+    const trust = await import("./mail-trust");
     if (!isSessionDataScopeCurrent(scope))
       throw new Error("Mail encryption session changed.");
-    const result = await inspectPinnedMailSender(runtime, email, async () => {
-      const key = await lookupDirectoryKey(email);
-      if (!key) throw new Error("Sender key is unavailable.");
-      return key;
-    }).catch((error: unknown): MailSenderVerification => {
-      if (error instanceof MailTrustBlockedError)
-        return {
-          senderKeyTrustState: { kind: "unavailable", reason: "history" },
-        };
-      throw error;
+    const inspection = source === "external"
+      ? trust.inspectExternalMailSender(email, runtime)
+      : trust.inspectPinnedMailSender(runtime, email, async () => {
+          const key = await lookupDirectoryKey(email);
+          if (!key) throw new Error("Sender key is unavailable.");
+          return key;
+        });
+    const result = await inspection.catch((error: unknown): MailSenderVerification => {
+      if (source === "directory" && !(error instanceof MailTrustBlockedError)) throw error;
+      return { senderKeyTrustState: { kind: "unavailable", reason: "history" } };
     });
     if (!isSessionDataScopeCurrent(scope))
       throw new Error("Mail encryption session changed.");
@@ -124,14 +128,20 @@ export async function decryptEncryptedMessage(
       throw new Error("Mail encryption session changed.");
   };
   assertCurrent();
-  const verification = await resolveSenderVerification(
-    runtime,
-    message.from?.[0]?.email,
-  );
+  const senderEmail = mailSignerAddress(message.from);
+  const verification = await resolveSenderVerification(runtime, senderEmail);
   assertCurrent();
   const senderPublicKeyArmored = verification.senderPublicKeyArmored;
   const senderIsSelf = verification.senderKeyTrustState?.kind === "self";
   const encryption = classifyMessageEncryption(message);
+  const finish = (result: MailDecryptResult): MailDecryptResult => {
+    assertCurrent();
+    const { attachedSenderKey, ...body } = result;
+    return {
+      ...body,
+      ...resolveMailSignerReview(verification, attachedSenderKey),
+    };
+  };
 
   if (encryption === "inline_pgp") {
     const armoredMessage = await resolveInlinePgpArmoredCiphertext({
@@ -146,11 +156,10 @@ export async function decryptEncryptedMessage(
       armoredMessage,
       senderPublicKeyArmored,
       undefined,
-      message.from?.[0]?.email,
+      senderEmail,
       senderIsSelf,
     );
-    assertCurrent();
-    return { ...result, senderKeyTrustState: verification.senderKeyTrustState };
+    return finish(result);
   }
 
   if (encryption === "pgp_mime") {
@@ -160,11 +169,17 @@ export async function decryptEncryptedMessage(
       message.bodyStructure,
       senderPublicKeyArmored,
       undefined,
-      message.from?.[0]?.email,
+      senderEmail,
       senderIsSelf,
     );
+    return finish(result);
+  }
+
+  const blobId = mailSignatureBlobId(message);
+  if (blobId) {
+    const rawMime = await runtime.client.getBlobAsText(runtime.session, blobId);
     assertCurrent();
-    return { ...result, senderKeyTrustState: verification.senderKeyTrustState };
+    return finish(await readSignedMessage(runtime, rawMime, senderEmail, senderPublicKeyArmored, senderIsSelf));
   }
 
   throw new Error(`Unsupported encryption type: ${encryption}`);

@@ -23,6 +23,10 @@ import {
   completeMailSendAttempt,
   normalizeEmailAddress,
   collectOwnMailAddresses,
+  mailSignerAddress,
+  resolveMailSignerReview,
+  mailSignatureBlobId,
+  hasMailMimeSignature,
   parsedAddressesToEmails,
   capIdentitiesForPicker,
   resolveMailServerPolicy,
@@ -312,9 +316,11 @@ export function useMailApp() {
   const [selectedMessagePlaintext, setSelectedMessagePlaintext] = useState<
     string | null
   >(null);
+  const [signerRevision, setSignerRevision] = useState(0);
   const [selectedMessageRead, setSelectedMessageRead] = useState<{
     messageId: string;
     state: MailReadState;
+    reviewSigner?: () => Promise<boolean>;
   } | null>(null);
   const [
     selectedMessageSignatureVerificationState,
@@ -905,7 +911,7 @@ export function useMailApp() {
       });
   }, [activeMailbox?.selectedMailboxId, queryClient]);
 
-  // Only re-decrypt on message identity or E2EE config changes; keyword updates never change encryption state.
+  // Recheck on message, vault or signer changes. Keyword updates never change encryption state.
   const syncSelectedMessageDecryption = useEffectEvent(
     (isCancelled: () => boolean) => {
       const mailbox = activeMailboxRef.current;
@@ -927,7 +933,8 @@ export function useMailApp() {
         return;
       }
       const encState = classifyMessageEncryption(selectedMessage);
-      if (encState !== "inline_pgp" && encState !== "pgp_mime") {
+      const rawBlob = encState === "inline_pgp" ? null : mailSignatureBlobId(selectedMessage);
+      if (!rawBlob && encState !== "inline_pgp" && encState !== "pgp_mime") {
         queueMicrotask(() => {
           if (isCancelled()) return;
           setSelectedMessagePlaintext(null);
@@ -958,9 +965,11 @@ export function useMailApp() {
         if (verificationContext.fingerprint.toUpperCase() !== mailbox.unlockedVault.publicKeyFingerprint.toUpperCase()) {
           throw new Error("Mail encryption session changed.");
         }
-        let armoredMessage: string;
-        if (encState === "inline_pgp") {
-          armoredMessage = await resolveInlinePgpArmoredCiphertext({
+        let source: string;
+        if (rawBlob) {
+          source = await mailbox.client.getBlobAsText(mailbox.session, rawBlob);
+        } else if (encState === "inline_pgp") {
+          source = await resolveInlinePgpArmoredCiphertext({
             message: selectedMessage,
             fetchBlob: (blobId) =>
               mailbox.client.getBlobAsText(mailbox.session, blobId),
@@ -974,34 +983,37 @@ export function useMailApp() {
               "Message not decrypted: its encrypted part is missing. Ask the sender to send it again.",
             );
           }
-          armoredMessage = await mailbox.client.getBlobAsText(
+          source = await mailbox.client.getBlobAsText(
             mailbox.session,
             blobId,
           );
         }
         if (isCancelled()) return;
+        const senderEmail = mailSignerAddress(selectedMessage.from);
         const verification = await resolveMailSenderVerification({
-          senderEmail: selectedMessage.from?.[0]?.email,
+          senderEmail,
           internalDomain: config?.defaultDomain,
           context: verificationContext,
         });
         assertMailVerificationContext(verificationContext);
         const decrypted = await mailCryptoWorkerClient.decryptMessage({
-          armoredMessage,
-          senderEmail: selectedMessage.from?.[0]?.email ?? undefined,
+          ...(rawBlob ? { rawMime: source } : { armoredMessage: source }),
+          senderEmail,
           senderPublicKeyArmored: verification.senderPublicKeyArmored,
           senderIsSelf: verification.senderKeyTrustState?.kind === "self",
           expectedVaultFingerprint: verificationContext.fingerprint,
         });
         if (isCancelled()) return;
         assertMailVerificationContext(verificationContext);
-        setSelectedMessageSenderKeyTrustState(verification.senderKeyTrustState);
+        const signer = resolveMailSignerReview(verification, decrypted.rawMimeFallback ? undefined : decrypted.attachedSenderKey);
+        setSelectedMessageSenderKeyTrustState(signer.senderKeyTrustState);
         // The worker already stopped at the read limit, so its truncation result supplies the notice here.
         const shown = limitMailDisplayContent({
-          text: decrypted.plaintext ?? decrypted.sourceText,
+          text: decrypted.plaintext ?? (decrypted.html ? null : decrypted.sourceText),
           html: decrypted.html,
           truncated: decrypted.truncated || decrypted.sourceTruncated,
         });
+        if (rawBlob && decrypted.rawMimeFallback) throw new Error("Cannot verify MIME content.");
         if (decrypted.rawMimeFallback) {
           log.warn("Failed to parse decrypted MIME");
           setSelectedMessagePlaintext(shown.text);
@@ -1022,11 +1034,19 @@ export function useMailApp() {
         }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
+        const review = signer.reviewSigner;
         setSelectedMessageRead({
           messageId: selectedMessage.id,
           state: "decrypted",
+          reviewSigner: review ? async () => {
+            if (isCancelled()) return false;
+            assertMailVerificationContext(verificationContext);
+            const saved = await review();
+            if (saved && !isCancelled()) setSignerRevision((revision) => revision + 1);
+            return saved;
+          } : undefined,
         });
-        if (encState === "pgp_mime") {
+        if (encState === "pgp_mime" || rawBlob) {
           setSelectedMessageDecryptedAttachments(
             listedDecryptedAttachments(decrypted.attachments),
           );
@@ -1040,6 +1060,19 @@ export function useMailApp() {
         setSelectedMessageIsDecrypting(false);
       })().catch((error: unknown) => {
         if (isCancelled()) return;
+        if (rawBlob) {
+          const shown = limitMailDisplayContent(extractMessageBodies(selectedMessage));
+          setSelectedMessagePlaintext(shown.text);
+          setSelectedMessageDecryptedHtml(shown.html);
+          setSelectedMessageDecryptedAttachments(null);
+          setSelectedMessageRead({ messageId: selectedMessage.id, state: "decrypted" });
+          setSelectedMessageSignatureVerificationState(
+            hasMailMimeSignature(selectedMessage) ? "unverified" : "not_signed",
+          );
+          setSelectedMessageSenderKeyTrustState(undefined);
+          setSelectedMessageIsDecrypting(false);
+          return;
+        }
         log.warn("Failed to decrypt message", error);
         setSelectedMessagePlaintext(null);
         setSelectedMessageRead({
@@ -1066,7 +1099,7 @@ export function useMailApp() {
     return () => {
       cancelled = true;
     };
-  }, [selectedMessage?.id, selectedMessageBodyLoaded, config]);
+  }, [selectedMessage?.id, selectedMessageBodyLoaded, config, signerRevision]);
 
   const selectedDecryptedPreview =
     selectedMessagePlaintext || selectedMessageDecryptedHtml
@@ -3272,14 +3305,8 @@ export function useMailApp() {
 
   const handleManualRefresh = async () => {
     if (!activeMailbox?.selectedMailboxId || isRefreshing) return;
-    const mailbox = await refreshActiveMailboxPolicy(activeMailbox, {
-      force: true,
-    });
-    const mailboxId = mailbox.selectedMailboxId;
-    if (!mailboxId) {
-      return;
-    }
-    const accountId = getPrimaryMailAccountId(mailbox.session);
+    const mailboxId = activeMailbox.selectedMailboxId;
+    const accountId = getPrimaryMailAccountId(activeMailbox.session);
     const isStillOpen = (
       current: ActiveMailboxState | null,
     ): current is ActiveMailboxState =>
@@ -3287,6 +3314,8 @@ export function useMailApp() {
       current.selectedMailboxId === mailboxId &&
       getPrimaryMailAccountId(current.session) === accountId;
     const refresh = async () => {
+      const mailbox = await refreshActiveMailboxPolicy(activeMailbox, { force: true });
+      if (!isStillOpen(activeMailboxRef.current)) return;
       const previousTotal = totalMessages;
       const pageSize = resolveMailboxMessagesPageSize(
         mailbox.mailServerPolicy,
@@ -3615,7 +3644,8 @@ export function useMailApp() {
     selectedMessageRead.messageId === selectedMessage.id &&
     selectedMessageRead.state !== "pending";
   const selectedDecryptSettled =
-    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime") || selectedReadSettled;
+    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
+      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
   // The reader opens only once the thread's earlier messages, the body and its decryption are in, so it never shows half loaded.
   const isSelectedConversationReady =
     selectedMessage !== null &&
@@ -3665,6 +3695,7 @@ export function useMailApp() {
     attachmentPreview,
     selectedMessageSignatureVerificationState,
     selectedMessageSenderKeyTrustState,
+    reviewSelectedSigner: selectedMessageReadState === "decrypted" ? selectedMessageRead?.reviewSigner : undefined,
     selectedMessageDecryptError,
     selectedMessageIsDecrypting,
     selectedMessageReadState,

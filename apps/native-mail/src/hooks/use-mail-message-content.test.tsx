@@ -7,6 +7,7 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailDecryptResult } from "../lib/mail/mail-crypto";
 import { useMailMessageContent } from "./use-mail-message-content";
 
+let mockSigned = false;
 const mockDecrypt = jest.fn<Promise<MailDecryptResult>, []>();
 jest.mock("../lib/mail/mail-sender-key", () => ({
   decryptEncryptedMessage: () => mockDecrypt(),
@@ -14,14 +15,20 @@ jest.mock("../lib/mail/mail-sender-key", () => ({
 jest.mock("../lib/mail/use-mail", () => ({
   useMailRuntime: () => ({ data: { mailboxes: [] } }),
   useMailMessage: () => ({
-    data: { id: "synthetic-message" },
+    data: mockSigned
+      ? {
+          id: "synthetic-message",
+          blobId: "original",
+          bodyStructure: { type: "multipart/signed", subParts: [{ type: "text/plain" }, { type: "application/pgp-signature" }] },
+        }
+      : { id: "synthetic-message" },
     isLoading: false,
     isError: false,
   }),
 }));
 jest.mock("../lib/mail/message-security", () => ({
-  classifyMessageEncryption: () => "pgp_mime",
-  extractMessageBodies: () => ({ html: null, text: null }),
+  classifyMessageEncryption: () => mockSigned ? "plain" : "pgp_mime",
+  extractMessageBodies: () => ({ html: null, text: mockSigned ? "Unverified preview" : null }),
   resolveDisplayAttachments: () => [],
 }));
 jest.mock("../lib/mail/use-conversation-thread", () => ({
@@ -40,7 +47,7 @@ const cached: MailDecryptResult = {
 function Reader() {
   const content = useMailMessageContent("synthetic-message");
   const notice = getMailSecurityNotice({
-    messageState: "pgp_mime",
+    messageState: content.encryption,
     accountEncryptedAtRest: true,
     readState: content.readState,
     signatureVerificationState:
@@ -67,6 +74,7 @@ beforeEach(() => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
+  mockSigned = false;
   jest.useFakeTimers();
   client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0, gcTime: Infinity } },
@@ -86,8 +94,8 @@ afterEach(async () => {
   container.remove();
   jest.useRealTimers();
 });
-async function open(result = cached) {
-  client.setQueryData(QUERY_KEYS.mailDecrypted("synthetic-message"), result, {
+async function open(result: MailDecryptResult | null = cached) {
+  if (result) client.setQueryData(QUERY_KEYS.mailDecrypted("synthetic-message"), result, {
     updatedAt: 0,
   });
   await act(async () =>
@@ -150,4 +158,15 @@ it("keeps an unexplained sender replacement visible after refreshing a cached bo
   });
   expect(container.textContent).toContain(cached.plaintext);
   expect(container.textContent).toContain("sender key changed");
+});
+
+it("keeps a readable preview explicitly unverified when the original signed message is unavailable", async () => {
+  mockSigned = true;
+  await open(null);
+  expect(container.textContent).toContain("loading");
+  await act(async () => {
+    rejectRead(new Error("Original unavailable"));
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(container.textContent).toBe("Unverified preview|PGP signature not verified");
 });

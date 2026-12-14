@@ -1,5 +1,7 @@
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
+  mailSignatureBlobId,
+  hasMailMimeSignature,
   resolveMailMessageContext,
   resolveMailReadState,
 } from "@workspace/calendar-core";
@@ -34,7 +36,8 @@ export function useMailMessageContent(messageId: string) {
     useConversationThread(runtime, message);
   const bodies = message ? extractMessageBodies(message) : null;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
-  const isEncrypted = encryption !== "plain";
+  const checkSignature = Boolean(message && encryption !== "inline_pgp" && mailSignatureBlobId(message));
+  const isEncrypted = encryption !== "plain" && !checkSignature;
 
   const {
     data: cachedDecryptResult,
@@ -45,7 +48,7 @@ export function useMailMessageContent(messageId: string) {
     refetch: refetchDecrypt,
   } = useQuery<MailDecryptResult>({
     queryKey: QUERY_KEYS.mailDecrypted(messageId),
-    enabled: isEncrypted && Boolean(runtime) && Boolean(message),
+    enabled: (isEncrypted || checkSignature) && Boolean(runtime) && Boolean(message),
     retry: 1,
     staleTime: MAIL_KEY_CONTINUITY_ENABLED ? 60_000 : Infinity,
     gcTime: 5 * 60 * 1000,
@@ -59,6 +62,15 @@ export function useMailMessageContent(messageId: string) {
   const hasCompleteCachedBody = Boolean(
     cachedDecryptResult && !cachedDecryptResult.offlinePreviewOnly,
   );
+  const unverified: MailDecryptResult | undefined =
+    checkSignature && decryptQueryError && message && hasMailMimeSignature(message)
+      ? {
+          plaintext: bodies?.text ?? "",
+          html: bodies?.html,
+          signatureVerificationState: "unverified",
+          hasVerifiedSignature: false,
+        }
+      : undefined;
   const decryptResult: MailDecryptResult | undefined =
     MAIL_KEY_CONTINUITY_ENABLED &&
     cachedDecryptResult &&
@@ -67,7 +79,7 @@ export function useMailMessageContent(messageId: string) {
           ...cachedDecryptResult,
           senderKeyTrustState: { kind: "unavailable", reason: "history" },
         }
-      : cachedDecryptResult;
+      : cachedDecryptResult ?? unverified;
   const isDecryptSuccess = isFreshDecryptSuccess || hasCompleteCachedBody;
 
   const selectedDecryptedPreview = decryptResult
@@ -84,19 +96,19 @@ export function useMailMessageContent(messageId: string) {
   });
 
   const { html: htmlContent, text: plainContent } = limitMailDisplayContent({
-    html: decryptResult?.html ?? (isEncrypted ? null : (bodies?.html ?? null)),
+    html: decryptResult?.html ?? (isEncrypted || decryptResult ? null : (bodies?.html ?? null)),
     text:
       decryptResult?.plaintext ?? (isEncrypted ? null : (bodies?.text ?? null)),
     truncated: decryptResult?.truncated,
   });
   const isDecrypting =
-    isEncrypted &&
+    (isEncrypted || checkSignature) &&
     !hasCompleteCachedBody &&
     (isDecryptLoading || isDecryptFetching);
   const decryptError =
     isEncrypted && !hasCompleteCachedBody ? decryptQueryError : null;
   const rawHtmlSource = limitMailDisplayContent({
-    html: decryptResult?.html ?? bodies?.html ?? null,
+    html: decryptResult ? decryptResult.html : bodies?.html,
   }).html;
 
   const displayAttachments = resolveDisplayAttachments({
@@ -130,7 +142,7 @@ export function useMailMessageContent(messageId: string) {
     decryptError,
     readState: resolveMailReadState({
       error: decryptError,
-      decrypted: isDecryptSuccess,
+      decrypted: isDecryptSuccess || Boolean(unverified),
       isDecrypting,
     }),
     messageContext: message

@@ -36,6 +36,7 @@ export function MailAppDetailPane({
     selectedMessageDecryptedAttachments,
     selectedMessageSignatureVerificationState,
     selectedMessageSenderKeyTrustState,
+    reviewSelectedSigner,
     selectedMessageDecryptError,
     selectedMessageReadState,
     activeMailbox,
@@ -142,6 +143,7 @@ export function MailAppDetailPane({
                   selectedMessageSignatureVerificationState
                 }
                 senderKeyTrustState={selectedMessageSenderKeyTrustState}
+                onReviewSigner={reviewSelectedSigner}
                 decryptError={selectedMessageDecryptError}
                 readState={selectedMessageReadState}
                 accountEncryptedAtRest={activeMailbox.accountEncryptedAtRest}

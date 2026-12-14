@@ -217,8 +217,7 @@ export class MailCryptoWorkerClient {
     return this.verificationContext === context;
   }
 
-  async decryptMessage(input: {
-    armoredMessage: string;
+  async decryptMessage(input: ({ armoredMessage: string } | { rawMime: string }) & {
     /** The From address an attached signing key must name. */
     senderEmail?: string;
     senderPublicKeyArmored?: string;

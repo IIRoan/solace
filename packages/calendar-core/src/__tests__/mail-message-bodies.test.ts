@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
-import { messageHasVisibleAttachments } from "../mail-message-bodies";
+import { MAX_MAIL_MIME_BYTES } from "../mail-mime-limits";
+import { classifyMessageEncryption, hasMailMimeSignature, mailSignatureBlobId, messageHasVisibleAttachments } from "../mail-message-bodies";
 
 const ENCRYPTED = 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"';
 
@@ -28,4 +29,28 @@ describe("messageHasVisibleAttachments", () => {
     ).toBe(true);
     expect(messageHasVisibleAttachments({})).toBe(false);
   });
+});
+
+it("uses the complete original blob for signed MIME and key attachments only within the read budget", () => {
+  const message = { id: "m", blobId: "original" };
+  const signed = {
+    ...message,
+    bodyStructure: {
+      type: "multipart/signed",
+      subParts: [{ type: "text/plain", blobId: "body" }, { type: "application/pgp-signature" }],
+    },
+  };
+  expect(hasMailMimeSignature(signed)).toBe(true);
+  expect(mailSignatureBlobId(signed)).toBe("original");
+  expect(mailSignatureBlobId({ ...signed, size: MAX_MAIL_MIME_BYTES + 1 })).toBeNull();
+  expect(mailSignatureBlobId(message)).toBeNull();
+  const key = { ...message, attachments: [{ name: "publickey - sender - 0123.asc", type: "application/pgp-keys" }] };
+  expect(classifyMessageEncryption(key)).toBe("plain");
+  expect(mailSignatureBlobId(key)).toBe("original");
+  expect(mailSignatureBlobId({ ...key, bodyStructure: { type: "multipart/encrypted" } })).toBeNull();
+  expect(mailSignatureBlobId({ ...message, attachments: [{ name: "sender.ASC" }] })).toBe("original");
+  const archived = { ...message, attachments: [{ name: "publickey - sender - 0123", type: "application/octet-stream" }] };
+  expect(classifyMessageEncryption(archived)).toBe("plain");
+  expect(mailSignatureBlobId(archived)).toBe("original");
+  expect(mailSignatureBlobId({ ...message, attachments: [{ name: "report.pdf" }] })).toBeNull();
 });

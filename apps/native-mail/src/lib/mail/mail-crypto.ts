@@ -47,7 +47,7 @@ import type {
   MailVaultKdfParams,
 } from "./types";
 import { looksLikeMimeMessage, decryptPgpMessageLayers, currentMailVerificationKeyIds, getErrorMessage, isApiError, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
-import type { MailVaultBackup, MailSenderKeyTrustState, PgpSignatureVerificationState } from "@workspace/calendar-core";
+import type { MailVaultBackup, MailTrustObservedKey, MailSenderKeyTrustState, PgpSignatureVerificationState } from "@workspace/calendar-core";
 import {
   encryptMailForRecipients,
   type MailRecipientEncryptionInput,
@@ -70,6 +70,8 @@ const KEY_MATERIAL_KDF: Partial<MailVaultKdfParams> = {
 // ---------------------------------------------------------------------------
 
 export type MailDecryptResult = {
+  attachedSenderKey?: MailTrustObservedKey;
+  reviewSigner?: () => Promise<boolean>;
   plaintext: string;
   rawMimeFallback?: boolean;
   /** The text or HTML is shorter than the message, so it must not be saved back as a draft. */
@@ -430,6 +432,27 @@ export function signDetached(input: { data: string }): Promise<{ armoredSignatur
   );
 }
 
+/** Verify a readable JMAP message over its original MIME entity and display only the part that was checked. */
+export async function readSignedMessage(
+  runtime: MailRuntime,
+  rawMime: string,
+  senderEmail: string | undefined,
+  senderPublicKeyArmored: string | undefined,
+  senderIsSelf: boolean,
+): Promise<MailDecryptResult> {
+  const vault = senderIsSelf ? await ensureVaultLoaded(runtime) : null;
+  const signed = await resolveSignedMailContent<openpgp.Key, openpgp.Message<Uint8Array>, openpgp.Signature>({
+    plaintext: rawMime,
+    signatureVerificationState: "not_signed",
+    senderEmail,
+    senderPublicKeyArmored,
+    ownKeys: vault?.decryptionKeys.map((key) => key.toPublic()),
+  }, openpgp);
+  if (vault && !isMailVaultCurrent(vault)) throw new Error("Mail encryption session changed.");
+  const parsed = parseMailMimeContent(signed.plaintext);
+  return { ...signed, ...decryptedContentFields(signed.plaintext, parsed) };
+}
+
 /** Decrypts an RFC 3156 PGP/MIME message: ciphertext lives in `bodyStructure.subParts[1]`, body is read by the shared MIME parser. */
 export async function decryptPgpMimeMessage(
   runtime: MailRuntime,
@@ -497,6 +520,7 @@ export async function decryptPgpMimeMessage(
 
   return {
     ...decryptedContentFields(pgpResult.plaintext, parsed),
+    ...(parsed && pgpResult.attachedSenderKey ? { attachedSenderKey: pgpResult.attachedSenderKey } : {}),
     signatureVerificationLayers: pgpResult.signatureVerificationLayers,
     signatureVerificationState: pgpResult.signatureVerificationState,
     hasVerifiedSignature: pgpResult.hasVerifiedSignature,

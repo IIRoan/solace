@@ -1,29 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarPlus, Search, SquarePen, Users } from "lucide-react";
+import { CalendarPlus, Mail, Search, SquarePen, Users } from "lucide-react";
 import {
   isCurrentUserMailAddress,
   isReservedSystemEmail,
   resolveLabelDisplayColor,
-  resolveMailMessageContext,
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
 import { setNewEventSeed } from "@/lib/new-event-seed";
+import { AuthResultsBadge } from "../auth-results-badge";
 import { SenderAvatar } from "../mail-avatar";
 import { getMailComposeBridge } from "../mail-compose-bridge";
 import { formatMessageDate } from "../mail-helpers";
+import { RecipientPopover } from "../recipient-popover";
 import type { MessageReaderController, MessageReaderViewModel } from "../use-message-reader-controller";
 import { ConversationMessageMenu } from "./conversation-message-menu";
 import { describeThreadMessage } from "./describe-message";
 import { MAIL_PAGE_BUTTON_CLASS } from "./mail-page";
-import { MailSecurityBadge } from "./mail-security-badge";
+import { MailSignatureBadge } from "./mail-signature-badge";
+import { MessageReaderContentControls } from "./message-reader-body";
 import { DETAILS_ROW_CLASS, DetailsSection } from "./message-reader-details-section";
 import { MessageReaderEventDetails, resolveMailEventKind } from "./message-reader-event-details";
+import { MessageReaderDate, MessageReaderSenderActions } from "./message-reader-header";
 import { MessageReaderHeaderAttachments } from "./message-reader-header-attachments";
+import { MessageReaderRecipients } from "./message-reader-recipients";
 import { MessageReaderSimpleLoginSection } from "./message-reader-simplelogin";
 import { ThreadParticipants } from "./message-reader-title";
 import { ReaderSkeleton, SkeletonBar } from "./reader-loading";
@@ -32,16 +36,21 @@ type DetailsProps = { controller: MessageReaderController; view: MessageReaderVi
 
 /** Everything Solace knows about the open mail, on its own sheet beside it. */
 export function MessageReaderDetails({ controller, view }: DetailsProps) {
+  const event = resolveMailEventKind(controller);
+  const person = event ? null : resolvePerson({ controller, view });
   return (
     <aside
       aria-label="Message details"
       className="w-[clamp(320px,28.5%,372px)] shrink-0 overflow-y-auto overscroll-contain rounded-sheet bg-card p-6 [scrollbar-width:thin]"
     >
-      {resolveMailEventKind(controller) ? (
-        <MessageReaderEventDetails controller={controller} view={view} />
+      {person ? (
+        <PersonDetails controller={controller} person={person} />
       ) : (
-        <PersonDetails controller={controller} view={view} />
+        <MessageReaderEventDetails controller={controller} view={view} />
       )}
+      <DetailsSection title="About this mail">
+        <AboutMail key={view.message.id} controller={controller} view={view} showSender={person?.email !== view.senderEmail} />
+      </DetailsSection>
       {controller.isConversationLoading ? <DetailsPending /> : <LoadedDetails controller={controller} view={view} />}
     </aside>
   );
@@ -73,11 +82,6 @@ function LoadedDetails({ controller, view }: DetailsProps) {
           <ConversationMessages controller={controller} view={view} />
         </DetailsSection>
       ) : null}
-      <div className="has-[[data-about]:empty]:hidden">
-        <DetailsSection title="About this mail">
-          <AboutMail controller={controller} view={view} />
-        </DetailsSection>
-      </div>
     </>
   );
 }
@@ -90,10 +94,13 @@ function resolvePerson({ controller, view }: DetailsProps) {
   return message?.to?.find((recipient) => !isCurrentUserMailAddress(recipient.email, props.accountEmail)) ?? sender;
 }
 
-function PersonDetails(details: DetailsProps) {
-  const { email, name } = resolvePerson(details);
+function PersonDetails({ controller, person }: {
+  controller: MessageReaderController;
+  person: ReturnType<typeof resolvePerson>;
+}) {
+  const { email, name } = person;
   const displayName = name?.trim() || email || "Unknown sender";
-  const onSearchAddress = details.controller.props.onSearchAddress;
+  const onSearchAddress = controller.props.onSearchAddress;
 
   const compose = () => {
     const bridge = getMailComposeBridge();
@@ -106,8 +113,10 @@ function PersonDetails(details: DetailsProps) {
 
   return (
     <section aria-label={displayName}>
-      <SenderAvatar email={email} name={name ?? undefined} message={details.controller.message} className="size-16" />
-      <p className="mt-3 text-[21px] leading-tight font-semibold [overflow-wrap:anywhere]">{displayName}</p>
+      <SenderAvatar email={email} name={name ?? undefined} message={controller.message} className="size-16" />
+      <div className="mt-3 text-[21px] leading-tight font-semibold [overflow-wrap:anywhere]">
+        {email ? <RecipientPopover email={email} name={name} className="max-w-full" /> : displayName}
+      </div>
       {email && displayName !== email ? (
         <p className="mt-1 text-[14.5px] text-muted-foreground [overflow-wrap:anywhere]">{email}</p>
       ) : null}
@@ -220,10 +229,18 @@ function ConversationMessages({ controller, view }: DetailsProps) {
   );
 }
 
-function AboutMail({ controller, view }: DetailsProps) {
-  const { messageLabels, props } = controller;
+function AboutMail({ controller, view, showSender }: DetailsProps & { showSender: boolean }) {
+  const { messageLabels } = controller;
   return (
-    <div data-about className="flex flex-col items-start gap-2 text-[14.5px] text-[var(--text-secondary)]">
+    <div className="flex flex-col items-start gap-2 text-[14.5px] text-[var(--text-secondary)]">
+      {showSender && view.senderEmail && (
+        <div className="flex w-full items-center gap-2">
+          <Mail aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          From <RecipientPopover email={view.senderEmail} className="[overflow-wrap:anywhere]" />
+        </div>
+      )}
+      <MessageReaderRecipients summary={view.recipients} standalone />
+      <MessageReaderDate controller={controller} />
       {messageLabels.map((label) => (
         <span key={label.id} className="inline-flex min-h-6 items-center gap-2.5">
           <span
@@ -234,15 +251,10 @@ function AboutMail({ controller, view }: DetailsProps) {
           {label.name}
         </span>
       ))}
-      <MailSecurityBadge
-        messageState={view.messageState}
-        accountEncryptedAtRest={props.accountEncryptedAtRest}
-        signatureVerificationState={props.signatureVerificationState}
-        senderKeyTrustState={props.senderKeyTrustState}
-        senderEmail={view.message.from?.[0]?.email}
-        readState={props.readState ?? "pending"}
-        messageContext={resolveMailMessageContext(view.message, props.mailboxes)}
-      />
+      <MailSignatureBadge controller={controller} view={view} />
+      <AuthResultsBadge message={view.message} security={controller.props} showLabel />
+      <MessageReaderSenderActions controller={controller} />
+      <MessageReaderContentControls controller={controller} view={view} />
       {view.threadParticipants.length > 2 ? (
         <div className="flex items-start gap-2.5">
           <Users aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />

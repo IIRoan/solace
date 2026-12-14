@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type {
-  createMailTrustReviewBridge,
-  MailTrustProblem,
-  MailTrustReviewAction,
-} from "@workspace/calendar-core";
+import {
+  mailSignerReviewError,
+  type createMailTrustReviewBridge,
+  type MailTrustProblem,
+  type MailTrustReviewAction,
+} from "@workspace/calendar-core/mail-key-continuity";
 
 type PendingReview = {
   id: number;
@@ -51,4 +52,25 @@ export function useMailTrustReview(
     reviewId: pending?.id ?? 0,
     settle,
   };
+}
+
+export function useMailSignerReview(
+  review: () => Promise<boolean>,
+  notify: (message: string, tone: "success" | "error") => void,
+  recheck?: () => Promise<unknown>,
+) {
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setBusy(true);
+    try {
+      if (!(await review())) return;
+      notify("Public key saved", "success");
+      if (recheck) await recheck().catch(() => notify("Reopen the message to check its signature.", "error"));
+    } catch (error) {
+      notify(mailSignerReviewError(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, open };
 }

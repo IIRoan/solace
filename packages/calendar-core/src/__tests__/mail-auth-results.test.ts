@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import {
   formatAuthResultsSummary,
+  getMailAuthNotice,
   getTrustedAuthResultsHeader,
   hasAuthResults,
   normalizeJmapHeaderValues,
@@ -40,6 +41,32 @@ describe("mail auth results", () => {
     expect(results).toEqual({ spf: "fail", dkim: "pass", dmarc: "pass" });
     expect(resolveAuthBadgeTone(results)).toBe("fail");
     expect(hasAuthResults(parseAuthResults(null))).toBe(false);
+  });
+
+  it("never reports a pass over a failed or inconclusive check", () => {
+    const tone = (header: string) => resolveAuthBadgeTone(parseAuthResults(header));
+    expect(tone("spf=pass; dkim=pass; dmarc=fail")).toBe("fail");
+    expect(tone("spf=pass; dkim=pass; dmarc=temperror")).toBe("neutral");
+    expect(tone("dkim=pass")).toBe("neutral");
+    expect(tone("spf=pass; dkim=pass")).toBe("pass");
+  });
+
+  it("keeps a failed or missing DKIM check visible for verified senders", () => {
+    const sender = {
+      readState: "decrypted",
+      signatureVerificationState: "verified",
+      senderKeyTrustState: { kind: "pinned" },
+    } as const;
+    const notice = (header: string) =>
+      getMailAuthNotice({ "header:Authentication-Results:asText:all": [header] }, sender);
+    expect(notice("mx.solace.onl; spf=pass; dkim=fail")).toMatchObject({
+      tone: "fail",
+      summary: ["SPF: pass", "DKIM: fail"],
+    });
+    expect(notice("mx.solace.onl; spf=pass")).toMatchObject({
+      tone: "neutral",
+      summary: ["SPF: pass", "DKIM: unavailable"],
+    });
   });
 
   it("names SimpleLogin as the signer for marked forwards", () => {

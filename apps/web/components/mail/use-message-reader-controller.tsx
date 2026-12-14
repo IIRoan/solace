@@ -24,6 +24,8 @@ import {
   resolveTimezone,
   splitHtmlQuote,
   splitPlaintextQuote,
+  summarizeMailRecipients,
+  type MailRecipientSummary,
   type MailThreadParticipant,
   extractLinkedCalendarEventId,
   extractReminderLeadMinutes,
@@ -102,6 +104,7 @@ export type MessageReaderViewModel = {
   senderEmail: string;
   senderName: string | undefined;
   enrichedSender: ReturnType<typeof enrichSelfMailRecipient>;
+  recipients: MailRecipientSummary;
   otherMailboxes: MessageReaderProps["mailboxes"];
   orderedConversationMessages: NonNullable<
     MessageReaderProps["conversationMessages"]
@@ -466,7 +469,8 @@ export function useMessageReaderController(props: MessageReaderProps) {
     el.style.height = `${el.scrollHeight}px`;
   };
 
-  const _earlyBodies = message ? extractMessageBodies(message) : null;
+  // A verified body must never borrow an unsigned HTML alternative from the mailbox preview.
+  const _earlyBodies = message && props.readState !== "decrypted" ? extractMessageBodies(message) : null;
   const limitedBodies = limitMailDisplayContent({
     html: decryptedHtml ?? (_earlyBodies?.html || ""),
     text: plaintext ?? (_earlyBodies?.text || ""),
@@ -564,6 +568,11 @@ export function useMessageReaderController(props: MessageReaderProps) {
       senderEmail,
       senderName,
       enrichedSender,
+      recipients: summarizeMailRecipients(message, {
+        email: accountEmail,
+        name: accountName,
+        identityEmails: props.identities?.map((identity) => identity.email),
+      }),
       otherMailboxes,
       orderedConversationMessages,
       threadSubject: newestMessage.subject || message.subject || "",

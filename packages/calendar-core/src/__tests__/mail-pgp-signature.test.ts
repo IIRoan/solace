@@ -392,3 +392,82 @@ describe("signOutgoingMail setting", () => {
     expect(normalizeMailComposeSettings({ signOutgoingMail: true }).signOutgoingMail).toBe(true);
   });
 });
+
+describe("outside sender key review", () => {
+  const part = (armor: string, type = "application/octet-stream") =>
+    [`Content-Type: ${type}`, 'Content-Disposition: attachment; filename="publickey - sender - 0123.asc"', "Content-Transfer-Encoding: base64", "", Buffer.from(armor).toString("base64")].join("\r\n");
+  const mixed = (...parts: string[]) =>
+    ['Content-Type: multipart/mixed; boundary="mixed"', "", "--mixed", "Content-Type: text/html", "", "<p>Message</p>", ...parts.flatMap((p) => ["--mixed", p]), "--mixed--"].join("\r\n");
+  const read = (plaintext: string, senderEmail = "mallory@example.com", senderPublicKeyArmored?: string) =>
+    resolveSignedMailContent({ plaintext, senderEmail, senderPublicKeyArmored, signatureVerificationState: "not_signed" }, openpgp);
+
+  it("offers a validated .asc file without claiming the unsigned message was signed", async () => {
+    const raw = mixed(part(mallory.publicKeyArmored));
+    const result = await read(raw, "MALLORY@example.com");
+    expect(result.signatureVerificationState).toBe("not_signed");
+    expect(result.hasVerifiedSignature).toBe(false);
+    expect(result.attachedSenderKey?.fingerprint).toBe(mallory.privateKey.getFingerprint().toUpperCase());
+    expect(parseDecryptedMailContent(result.plaintext).html).toBe("<p>Message</p>");
+  });
+
+  it("recognizes an encoded filename when only the decoded name indicates a key", async () => {
+    const filename = Buffer.from("publickey - sender - 0123.asc").toString("base64");
+    const file = part(mallory.publicKeyArmored).replace("publickey - sender - 0123.asc", "=?UTF-8?B?" + filename + "?=");
+    expect((await read(mixed(file))).attachedSenderKey?.fingerprint).toBe(mallory.privateKey.getFingerprint().toUpperCase());
+  });
+
+  it("checks an older message's public key even if the stored attachment lost its type and extension", async () => {
+    const file = part(mallory.publicKeyArmored).replace("publickey - sender - 0123.asc", "publickey - sender - 0123");
+    const result = await read(mixed(file));
+    expect(result.attachedSenderKey?.fingerprint).toBe(mallory.privateKey.getFingerprint().toUpperCase());
+    expect(result.signatureVerificationState).toBe("not_signed");
+    expect((await read(mixed(file, part(alice.publicKeyArmored)))).attachedSenderKey).toBeUndefined();
+    expect((await read(mixed(file), "different@example.com")).attachedSenderKey).toBeUndefined();
+  });
+
+  it("checks a binary public-key attachment without offering private or multiple keys", async () => {
+    const binary = (bytes: Uint8Array) =>
+      part("", "application/pgp-keys") + Buffer.from(bytes).toString("base64");
+    const pub = mallory.privateKey.toPublic().write();
+    expect((await read(mixed(binary(pub)))).attachedSenderKey?.fingerprint).toBe(mallory.privateKey.getFingerprint().toUpperCase());
+    expect((await read(mixed(binary(mallory.privateKey.write())))).attachedSenderKey).toBeUndefined();
+    expect((await read(mixed(binary(Buffer.concat([pub, alice.privateKey.toPublic().write()]))))).attachedSenderKey).toBeUndefined();
+  });
+
+  it("offers the actual signing key only after successful detached verification", async () => {
+    const raw = await signOutgoingMailContent(content, sealerFor(mallory).sealer);
+    const result = await read(raw);
+    expect(result.signatureVerificationState).toBe("attached_key");
+    expect(result.hasVerifiedSignature).toBe(false);
+    expect(result.attachedSenderKey?.publicKeyArmored).toBe(mallory.publicKeyArmored);
+    const tampered = await read(raw.replace("text/html", "text/plain"));
+    expect(tampered.signatureVerificationState).toBe("failed");
+    expect(tampered.attachedSenderKey).toBeUndefined();
+    const known = await read(raw, "mallory@example.com", mallory.publicKeyArmored);
+    expect(known.signatureVerificationState).toBe("verified");
+    expect(known.attachedSenderKey).toBeUndefined();
+    const conflict = await read(raw, "mallory@example.com", alice.publicKeyArmored);
+    expect(conflict.signatureVerificationState).toBe("failed");
+    expect(conflict.attachedSenderKey).toBeUndefined();
+  });
+
+  it("rejects private, invalid, mismatched, expired, revoked and ambiguous certificates", async () => {
+    const expired = await openpgp.generateKey({
+      ...MAIL_PGP_KEY_GENERATION_PROFILE, userIDs: [{ email: "mallory@example.com" }],
+      date: new Date("2020-01-01"), keyExpirationTime: 60,
+    });
+    for (const raw of [
+      mixed(part(mallory.privateKey.armor())), mixed(part("bad", "application/pgp-keys")),
+      mixed(part(alice.publicKeyArmored)), mixed(part(expired.publicKey)),
+      mixed(part((await mallory.privateKey.revoke()).toPublic().armor())),
+      mixed(part(mallory.publicKeyArmored), part(alice.publicKeyArmored)),
+      mixed(part(mallory.publicKeyArmored + alice.publicKeyArmored)),
+      mixed(part(mallory.publicKeyArmored), part("bad", "application/pgp-signature")),
+    ]) {
+      const result = await read(raw);
+      expect(result.attachedSenderKey).toBeUndefined();
+      expect(result.hasVerifiedSignature).toBe(false);
+      expect(result.plaintext).toBe(raw);
+    }
+  });
+});

@@ -7,7 +7,7 @@ import {
   MAIL_PGP_KEY_GENERATION_PROFILE,
   MAIL_TRUST_MAX_PLAINTEXT_BYTES,
   MAIL_TRUST_MAX_CIPHERTEXT_LENGTH,
-  observeMailTrustKey,
+  observeMailTrustPin,
   type MailTrustState,
 } from "@workspace/calendar-core";
 
@@ -17,7 +17,7 @@ jest.mock("@workspace/logger", () => ({
 }));
 
 it("fits 256 actual production-profile OpenPGP pins including long Unicode identities and encrypted CAS request overhead", async () => {
-  let state: MailTrustState = { version: 1, revision: 0, pins: [] };
+  const state: MailTrustState = { version: 1, revision: 256, pins: [] };
   for (let index = 0; index < 256; index += 1) {
     const email = `synthetic-${index}-${"a".repeat(35)}@${"b".repeat(50)}.solace.test`;
     const generated = await openpgp.generateKey({
@@ -27,15 +27,15 @@ it("fits 256 actual production-profile OpenPGP pins including long Unicode ident
       passphrase: "SYNTHETIC-capacity-probe-only",
     });
     const key = await openpgp.readKey({ armoredKey: generated.publicKey });
-    state = observeMailTrustKey(
-      state,
+    state.pins.push(observeMailTrustPin(
+      undefined,
       email,
       {
         publicKeyArmored: generated.publicKey,
         fingerprint: key.getFingerprint().toUpperCase(),
       },
       "2026-11-10T00:00:00.000Z",
-    );
+    ));
   }
   const plaintext = new TextEncoder().encode(JSON.stringify(state));
   expect(state.pins).toHaveLength(256);

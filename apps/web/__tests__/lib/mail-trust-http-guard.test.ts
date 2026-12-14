@@ -15,7 +15,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   clearActiveE2eeSession();
 });
-it("rejects an old web trust write after clearing and restoring the exact same account/session object", async () => {
+it.each(["write", "read record"])("rejects an old web trust %s after restoring the same account session", async (operation) => {
   const key = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
@@ -55,9 +55,10 @@ it("rejects an old web trust write after clearing and restoring the exact same a
     http,
     () => epochIsCurrent() && getActiveE2eeSession() === session,
   );
-  const pending = api.put({
+  const pending = operation === "read record" ? api.readRecord("a".repeat(32)) : api.put({
     encryptedTrust: "mt1.SYNTHETIC-web-old",
     expectedEncryptedTrust: null,
+    records: [],
   });
   const rejected = expect(pending).rejects.toThrow("session changed");
   await started;

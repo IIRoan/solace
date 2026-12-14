@@ -8,9 +8,9 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   enrichSelfMailRecipient,
-  getSimpleLoginForward,
   summarizeMailRecipients,
   type EmailTrackerSummary,
+  type MailSecurityNoticeInput,
   type TimeFormat,
   senderLogoDomainFor,
 } from "@workspace/calendar-core";
@@ -19,6 +19,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { formatMessageDate } from "../../lib/mail/mail-helpers";
 import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
+import { MailSignatureBadge } from "./MailSignatureBadge";
 import { MailAuthResultsBadge } from "./MailAuthResultsBadge";
 import { MailRecipientsButton } from "./MailRecipientsSheet";
 import { MailTrackerRow } from "./MailTrackerRow";
@@ -30,7 +31,7 @@ import {
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 
-export type MailMessageHeaderProps = {
+export type MailMessageHeaderProps = Partial<Pick<MailSecurityNoticeInput, "readState" | "signatureVerificationState" | "senderKeyTrustState">> & {
   message: JmapEmailMessage;
   accountEmail?: string;
   accountName?: string | null;
@@ -54,6 +55,9 @@ export function MailMessageHeader({
   timeFormat,
   timezone,
   trackers,
+  readState,
+  signatureVerificationState,
+  senderKeyTrustState,
 }: MailMessageHeaderProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
@@ -99,7 +103,10 @@ export function MailMessageHeader({
           ) : (
             <Text style={styles.senderName}>Unknown sender</Text>
           )}
-          <MailAuthResultsBadge message={message} simpleLoginForward={getSimpleLoginForward(message) !== null} />
+          <MailAuthResultsBadge
+            message={message}
+            security={{ readState, signatureVerificationState, senderKeyTrustState }}
+          />
           {compactDate ? (
             <Text style={styles.date} numberOfLines={1} selectable>
               {compactDate}
@@ -113,6 +120,11 @@ export function MailMessageHeader({
             </Text>
           ) : null}
           <MailRecipientsButton summary={recipients} fullDate={fullDate} />
+          <MailSignatureBadge
+            readState={readState ?? "pending"}
+            signatureVerificationState={signatureVerificationState}
+            senderKeyTrustState={senderKeyTrustState}
+          />
           <MailTrackerRow trackers={trackers} />
           <MailUnsubscribeRow
             message={message}

@@ -289,7 +289,7 @@ pub struct StalwartWebhookError {
     pub message: String,
 }
 
-/// The account's opaque encrypted correspondent-key history.
+/// The sealed directory of opaque correspondent record ids.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MailTrust {
@@ -305,6 +305,33 @@ pub struct PutMailTrustRequest {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true, max_length = 1_400_000)]
     pub expected_encrypted_trust: Option<String>,
+    /// Retain the listed records, supplying ciphertext only for newly allocated ids.
+    #[schema(max_items = 512)]
+    pub records: Vec<MailTrustRecordWrite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MailTrustRecordWrite {
+    #[schema(pattern = "^[0-9a-f]{32}$")]
+    pub record_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, min_length = 1, max_length = 1_400_000)]
+    pub encrypted_record: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetMailTrustRecordRequest {
+    #[schema(pattern = "^[0-9a-f]{32}$")]
+    pub record_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailTrustRecord {
+    #[schema(min_length = 1, max_length = 1_400_000)]
+    pub encrypted_record: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

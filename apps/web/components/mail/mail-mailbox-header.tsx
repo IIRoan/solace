@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from "react";
-import { ChevronDown, ListFilter, RotateCcw, Search, X } from "lucide-react";
+import { ChevronDown, ListFilter, RefreshCw, RotateCcw, Search, X } from "lucide-react";
 import { SimpleTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@workspace/ui/components/ui/tooltip";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
@@ -60,25 +60,38 @@ export function MailMailboxHeader({
   onMarkAllRead,
 }: MailMailboxHeaderProps) {
   return (
-    <div className="flex shrink-0 flex-col">
+    <div className="@container flex shrink-0 flex-col">
       <div className="flex h-11 items-center pr-1 pl-3.5 max-md:h-12">
         {search.open ? (
           <MailboxSearchField title={title} search={search} searchInputRef={searchInputRef} advanced={advanced} />
         ) : (
-          <MailboxTitle title={title} unreadCount={unreadCount} renderMailboxMenu={renderMailboxMenu} />
-        )}
-        {search.open ? null : (
-          <SimpleTooltip content="Search">
-            <button
-              type="button"
-              data-test="mailbox-search"
-              aria-label="Search"
-              onClick={() => search.onOpenChange(true)}
-              className={ICON_BUTTON_CLASS}
-            >
-              <Search aria-hidden className="size-[18px]" />
-            </button>
-          </SimpleTooltip>
+          <>
+            <MailboxTitle title={title} unreadCount={unreadCount} renderMailboxMenu={renderMailboxMenu} />
+            <SimpleTooltip content="Refresh">
+              <button
+                type="button"
+                data-test="mailbox-refresh"
+                aria-label="Refresh"
+                aria-busy={refresh.spinning}
+                disabled={refresh.disabled}
+                onClick={refresh.onClick}
+                className={cn(ICON_BUTTON_CLASS, "disabled:cursor-default disabled:opacity-60")}
+              >
+                <RefreshCw aria-hidden className={cn("size-[17px]", refresh.spinning && "motion-safe:animate-spin")} />
+              </button>
+            </SimpleTooltip>
+            <SimpleTooltip content="Search">
+              <button
+                type="button"
+                data-test="mailbox-search"
+                aria-label="Search"
+                onClick={() => search.onOpenChange(true)}
+                className={ICON_BUTTON_CLASS}
+              >
+                <Search aria-hidden className="size-[18px]" />
+              </button>
+            </SimpleTooltip>
+          </>
         )}
         <MailboxFilterMenu
           filter={filter}
@@ -191,7 +204,7 @@ function MailboxSearchField({
   );
 }
 
-function FilterTrigger({ label, busy, ...props }: { label: string | null; busy: boolean } & ComponentProps<"button">) {
+function FilterTrigger({ label, ...props }: { label: string | null } & ComponentProps<"button">) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -202,18 +215,14 @@ function FilterTrigger({ label, busy, ...props }: { label: string | null; busy: 
           {...props}
           className={cn(
             ICON_BUTTON_CLASS,
-            label && "w-auto gap-2 px-2.5 text-[14.5px] font-medium text-accent hover:text-accent max-md:w-auto",
+            label && "w-auto gap-2 px-2.5 text-[14.5px] font-medium text-accent hover:text-accent max-md:w-auto max-md:min-w-11 @max-[350px]:bg-hover",
           )}
         >
-          {busy ? (
-            <RotateCcw aria-hidden className="size-[17px] animate-spin" />
-          ) : (
-            <ListFilter aria-hidden className="size-[18px]" />
-          )}
-          {label}
+          <ListFilter aria-hidden className="size-[18px]" />
+          {label && <span className="@max-[350px]:hidden">{label}</span>}
         </button>
       </TooltipTrigger>
-      <TooltipContent>Filter and actions</TooltipContent>
+      <TooltipContent>{label ? `Showing ${label}` : "Filter and actions"}</TooltipContent>
     </Tooltip>
   );
 }
@@ -230,7 +239,7 @@ function MailboxFilterMenu({
   return (
     <Dropdown
       width={224}
-      trigger={<FilterTrigger label={filter.value === "all" ? null : (active?.label ?? null)} busy={refresh.spinning} />}
+      trigger={<FilterTrigger label={filter.value === "all" ? null : (active?.label ?? null)} />}
     >
       <DropdownSection label="Show">
         {MAIL_LIST_VIEW_FILTERS.map((option) => (

@@ -1230,6 +1230,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/trust/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["getMailTrustRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -2272,6 +2288,9 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        GetMailTrustRecordRequest: {
+            recordId: string;
+        };
         HealthStatus: {
             status: string;
         };
@@ -2789,9 +2808,16 @@ export interface components {
             mailbox: components["schemas"]["MailSyncCollection"];
             thread: components["schemas"]["MailSyncCollection"];
         };
-        /** @description The account's opaque encrypted correspondent-key history. */
+        /** @description The sealed directory of opaque correspondent record ids. */
         MailTrust: {
             encryptedTrust: string | null;
+        };
+        MailTrustRecord: {
+            encryptedRecord: string;
+        };
+        MailTrustRecordWrite: {
+            encryptedRecord?: string;
+            recordId: string;
         };
         /** @description `GET /api/mail/account/vault-backup` and the answer of its `PUT`. */
         MailVaultBackup: {
@@ -3022,6 +3048,8 @@ export interface components {
         PutMailTrustRequest: {
             encryptedTrust: string;
             expectedEncryptedTrust: string | null;
+            /** @description Retain the listed records, supplying ciphertext only for newly allocated ids. */
+            records: components["schemas"]["MailTrustRecordWrite"][];
         };
         PutRecentContactsRequest: {
             encryptedContent: string;
@@ -5706,6 +5734,35 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMailTrustRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetMailTrustRecordRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailTrustRecord"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

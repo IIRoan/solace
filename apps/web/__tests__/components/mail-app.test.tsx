@@ -381,6 +381,7 @@ jest.mock("../../lib/mail/jmap-client", () => ({
   ),
 }));
 
+const mockReviewSigner = jest.fn<() => Promise<boolean>>();
 const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"] };
 // Key continuity is covered by __tests__/lib/mail-trust.test.ts; here every directory key is the saved one.
 jest.mock("../../lib/mail/mail-trust", () => {
@@ -393,6 +394,9 @@ jest.mock("../../lib/mail/mail-trust", () => {
     configureMailTrustQueryClient: () => () => undefined,
     resolveTrustedMailRecipient: published,
     lookupPinnedMailSender: published,
+    inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
+      ? { senderPublicKeyArmored: "approved", senderKeyTrustState: { kind: "pinned" } }
+      : { reviewAttachedKey: mockReviewSigner, senderKeyTrustState: { kind: "not_applicable" } },
     inspectPinnedMailSender: async (email: string) => ({ senderPublicKeyArmored: await published(email), senderKeyTrustState: { kind: "pinned" } }),
     reviewMailSenderKey: async () => undefined,
     hasSavedMailKey: async () => false,
@@ -529,6 +533,9 @@ jest.mock("../../components/mail/message-reader", () => ({
   MessageReader: ({
     message,
     readState,
+    signatureVerificationState,
+    plaintext,
+    onReviewSigner,
     conversationMessages = [],
     onReply,
     onReplyAll,
@@ -539,6 +546,8 @@ jest.mock("../../components/mail/message-reader", () => ({
   }: any) =>
     message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
+        <output data-signature={signatureVerificationState}>{plaintext}</output>
+        {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
         <button type="button" aria-label="Preview image" onClick={() => onPreviewAttachment?.({ name: "synthetic.png", type: "image/png", content: new Uint8Array([1, 2, 3]) })}>
@@ -1200,6 +1209,58 @@ describe("MailApp", () => {
         container.querySelector("[data-mail-read-state]")?.getAttribute("data-mail-read-state"),
       ).toBe(outcome),
     );
+  });
+
+  it.each([false, true])("checks original signed mail and rechecks after approval (blob unavailable=%s)", async (offline) => {
+    const message = {
+      id: "signed-message",
+      blobId: "original",
+      subject: "Signed outside message",
+      from: [{ email: "sender@example.test" }],
+      receivedAt: "2026-11-13T10:00:00Z",
+      bodyValues: { t: { value: "Mailbox preview" } },
+      textBody: [{ partId: "t" }],
+      bodyStructure: {
+        type: "multipart/signed",
+        subParts: [{ type: "text/plain" }, { type: "application/pgp-signature" }],
+      },
+    };
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [message], total: 1 });
+    mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+    mockJmapClient.getThreadMessages.mockResolvedValue([message]);
+    mockReviewSigner.mockReset().mockResolvedValue(true);
+    if (offline) mockJmapClient.getBlobAsText.mockRejectedValue(new Error("Unavailable"));
+    else mockJmapClient.getBlobAsText.mockResolvedValue("Original signed source");
+    mockWorkerClient.decryptMessage.mockImplementation(async ({ senderPublicKeyArmored }) =>
+      senderPublicKeyArmored === "approved"
+        ? { plaintext: "Signed text", signatureVerificationState: "verified", hasVerifiedSignature: true }
+        : {
+            plaintext: "Signed text",
+            signatureVerificationState: "attached_key",
+            hasVerifiedSignature: false,
+            attachedSenderKey: { publicKeyArmored: "approved", fingerprint: "A".repeat(40) },
+          },
+    );
+    await renderApp();
+    const button = (text: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === text);
+    await waitForExpectation(() => expect(button(message.subject)).toBeDefined());
+    await act(async () => button(message.subject)?.click());
+    const output = () => container.querySelector("output[data-signature]");
+    await waitForExpectation(() => expect(output()?.getAttribute("data-signature")).toBe(offline ? "unverified" : "attached_key"));
+    expect(mockReviewSigner).not.toHaveBeenCalled();
+    if (offline) {
+      expect(output()?.textContent).toBe("Mailbox preview");
+      expect(button("Review key")).toBeUndefined();
+      return;
+    }
+    expect(output()?.textContent).toBe("Signed text");
+    expect(mockWorkerClient.decryptMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ rawMime: "Original signed source", senderEmail: "sender@example.test" }),
+    );
+    await act(async () => button("Review key")?.click());
+    await waitForExpectation(() => expect(output()?.getAttribute("data-signature")).toBe("verified"));
+    expect(mockReviewSigner).toHaveBeenCalledTimes(1);
+    expect(button("Review key")).toBeUndefined();
   });
 
   it("releases each replaced, closed and unmounted attachment URL once in Strict Mode", async () => {
@@ -2959,6 +3020,10 @@ describe("MailApp", () => {
       accountId: "b",
       initialized: true,
       changedTypes: ["Email"],
+      calendarImport: {
+        errors: [], eventsCreated: 0, eventsDeleted: 0, eventsUpdated: 0,
+        icsPartsFound: 0, messagesScanned: 0,
+      },
       email: {
         oldState: "email-old",
         newState: "email-new",
@@ -2982,7 +3047,7 @@ describe("MailApp", () => {
       const input = jest.mocked(useMailRealtime).mock.calls.at(-1)?.[0];
       if (!input) throw new Error("The realtime hook was not mounted");
       await act(async () => {
-        await input.onSync(snapshot(records, destroyed) as any);
+        await input.onSync(snapshot(records, destroyed));
       });
     }
 
@@ -3095,12 +3160,36 @@ describe("MailApp", () => {
       expect(isStarred()).toBe(true);
     });
 
+    it("refreshes from the button before Search and disables it until the mailbox sync finishes", async () => {
+      await openInbox([row("mail-1")]);
+      const refreshButton = container.querySelector<HTMLButtonElement>('[data-test="mailbox-refresh"]');
+      if (!refreshButton) throw new Error("Missing mailbox refresh button");
+      const buttons = Array.from(container.querySelectorAll("[data-test^=mailbox-]"));
+      expect(buttons[buttons.indexOf(refreshButton) + 1]?.getAttribute("data-test")).toBe("mailbox-search");
+      const policy = deferred<null>();
+      const sync = deferred<ReturnType<typeof snapshot>>();
+      mockJmapClient.syncMailServerPolicy.mockReturnValueOnce(policy.promise);
+      mockJmapClient.getMailboxMessages.mockResolvedValueOnce({ messages: [row("mail-2"), row("mail-1")], total: 2 });
+      mockApi.syncAccount.mockReturnValueOnce(sync.promise);
+      await press("Refresh");
+      expect(refreshButton.disabled).toBe(true);
+      expect(refreshButton.getAttribute("aria-busy")).toBe("true");
+      const policyLoads = mockJmapClient.syncMailServerPolicy.mock.calls.length;
+      await press("Refresh");
+      expect(mockJmapClient.syncMailServerPolicy).toHaveBeenCalledTimes(policyLoads);
+      await act(async () => policy.resolve(null));
+      await waitForExpectation(() => expect(listRow("mail-2")).not.toBeNull());
+      expect(refreshButton.disabled).toBe(true);
+      await act(async () => sync.resolve(snapshot([])));
+      await waitForExpectation(() => expect(refreshButton.disabled).toBe(false));
+    });
+
     it("merges a held manual refresh into the list as it is now: edits, a delete and the sync that follows", async () => {
       await openInbox([row("mail-1", { $seen: true }), row("mail-2", { $seen: true })]);
       const page = deferred<unknown>();
-      const sync = deferred<unknown>();
+      const sync = deferred<ReturnType<typeof snapshot>>();
       mockJmapClient.getMailboxMessages.mockReturnValueOnce(page.promise);
-      mockApi.syncAccount.mockReturnValueOnce(sync.promise as any);
+      mockApi.syncAccount.mockReturnValueOnce(sync.promise);
 
       const loads = mockJmapClient.getMailboxMessages.mock.calls.length;
       await refresh();

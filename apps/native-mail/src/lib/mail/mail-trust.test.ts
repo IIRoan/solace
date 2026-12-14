@@ -12,6 +12,7 @@ import {
   MAX_MAIL_MIME_HEADER_BYTES,
 } from "@workspace/calendar-core/mail-mime-limits";
 import * as openpgp from "openpgp";
+import { MailTrustStore } from "../../../../../packages/calendar-client/test-fixtures/mail-trust";
 import {
   activateSessionData,
   closeSessionData,
@@ -24,7 +25,7 @@ import {
   setActiveE2eeSession,
 } from "@workspace/native-core/lib/e2ee-session";
 import { queryClient } from "@workspace/native-core/providers/QueryProvider";
-import { resolveMailServerPolicy } from "@workspace/calendar-core";
+import { mailSignerReviewError, resolveMailServerPolicy } from "@workspace/calendar-core";
 import { StalwartJmapClient } from "./jmap-client";
 import * as mailCrypto from "./mail-crypto";
 import { resolveOutgoingMessageBody } from "./outgoing-message-crypto";
@@ -58,25 +59,18 @@ jest.mock("@workspace/calendar-core", () => ({
 }));
 let mockVault: UserKeyVault;
 let mockCachedPrivateKey = "";
-let mockServerCiphertext: string | null = null;
+const mockTrust = new MailTrustStore();
 let mockAnchor: string | null = null;
 let mockCiphertext = "";
 const mockDirectory =
   jest.fn<() => Promise<{ publicKeyArmored: string; fingerprint: string }>>();
-const mockWrite = jest.fn(
-  async (
-    _path: string,
-    body: { encryptedTrust: string; expectedEncryptedTrust: string | null },
-  ) => {
-    if (mockServerCiphertext !== body.expectedEncryptedTrust)
-      throw { statusCode: 409 };
-    mockServerCiphertext = body.encryptedTrust;
-    return { encryptedTrust: mockServerCiphertext };
-  },
-);
+const mockRead = jest.fn(mockTrust.read);
+const mockFetchRecord = jest.fn(mockTrust.fetchRecord);
+const mockWrite = jest.fn(mockTrust.write);
 jest.mock("@workspace/native-core/lib/api", () => ({
   httpClient: {
-    get: async () => ({ encryptedTrust: mockServerCiphertext }),
+    get: () => mockRead(),
+    post: (...args: Parameters<typeof mockFetchRecord>) => mockFetchRecord(...args),
     put: (...args: Parameters<typeof mockWrite>) => mockWrite(...args),
   },
   mailApiService: {
@@ -188,7 +182,9 @@ beforeEach(async () => {
   clearVaultCache();
   clearSenderKeyCache();
   queryClient.clear();
-  mockServerCiphertext = null;
+  mockTrust.records.clear();
+  mockFetchRecord.mockClear();
+  mockTrust.row = null;
   mockAnchor = null;
   mockWrite.mockClear();
   mockDirectory.mockReset();
@@ -238,7 +234,7 @@ it("commits an opaque native pin derived from the actual key rather than the dir
     sender.fingerprint.toLowerCase(),
   );
   expect(mockWrite).toHaveBeenCalledTimes(1);
-  expect(mockServerCiphertext).not.toContain(sender.email);
+  expect(mockTrust.row).not.toContain(sender.email);
   expect(mockAnchor).not.toContain("established");
 });
 it("native reading never establishes trust and verifies from the existing pin despite a substituted directory", async () => {
@@ -277,7 +273,7 @@ it("native reading never establishes trust and verifies from the existing pin de
 it("keeps a native pin on cancellation and commits only explicit reviewed replacement", async () => {
   const sender = fixtures.keyFor("sender");
   await resolveTrustedMailRecipient(runtime, sender.email, current());
-  const saved = mockServerCiphertext;
+  const saved = mockTrust.row;
   mockDirectory.mockResolvedValue({
     publicKeyArmored: fixtures.keyFor("unrelated").publicKeyArmored,
     fingerprint: "forged",
@@ -286,7 +282,7 @@ it("keeps a native pin on cancellation and commits only explicit reviewed replac
   await expect(
     resolveTrustedMailRecipient(runtime, sender.email, current()),
   ).rejects.toMatchObject({ problem: { kind: "changed" } });
-  expect(mockServerCiphertext).toBe(saved);
+  expect(mockTrust.row).toBe(saved);
   unsubscribe();
   unsubscribe = mailTrustReviewBridge.subscribe(async () => "approve");
   const approved = await resolveTrustedMailRecipient(
@@ -384,7 +380,7 @@ it("the production native sealer waits for continuity before real anonymous encr
     .spyOn(mailCrypto, "encryptForRecipients")
     .mockImplementation(async (input) => {
       expect(mockWrite).toHaveBeenCalledTimes(1);
-      expect(mockServerCiphertext?.startsWith("mt1.")).toBe(true);
+      expect(mockTrust.row?.startsWith("mt1.")).toBe(true);
       return original(input);
     });
   const result = await resolveOutgoingMessageBody({
@@ -585,4 +581,88 @@ it("does not inspect another account's sender history after warm-start unlock", 
   await rejected;
   expect(mockDirectory).not.toHaveBeenCalled();
   expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it("reviews the public key in older stored mail without claiming the message was signed", async () => {
+  const { externalSignedMail } = await import("../../../../../packages/calendar-core/test-fixtures/external-signed-mail");
+  const { email, fingerprint, older } = await externalSignedMail();
+  mockCiphertext = await openpgp.encrypt({
+    message: await openpgp.createMessage({ text: older }),
+    encryptionKeys: await openpgp.readKey({ armoredKey: mockVault.publicKeyArmored }),
+  });
+  const message = {
+    id: "older-mail", from: [{ email }], receivedAt: "2024-01-02T00:00:00Z",
+    bodyStructure: {
+      type: "multipart/encrypted",
+      subParts: [{ type: "application/pgp-encrypted" }, { type: "application/octet-stream", blobId: "stored" }],
+    },
+  };
+  const result = await decryptEncryptedMessage(runtime, message);
+  expect(result.attachments?.[0]?.name).toBe("publickey - sender - 0123");
+  expect(result.signatureVerificationState).toBe("not_signed");
+  expect(mockWrite).not.toHaveBeenCalled();
+  const stop = mailTrustReviewBridge.subscribe(async (problem) => {
+    expect(problem).toMatchObject({ kind: "trust_signer", email, newFingerprint: fingerprint });
+    return "approve";
+  });
+  try {
+    mockWrite.mockRejectedValueOnce({ statusCode: 400, message: "private response" });
+    expect(await result.reviewSigner?.().catch(mailSignerReviewError)).toBe(
+      "The mail server rejected the key update. The key was not saved.",
+    );
+    expect(mockTrust.row).toBeNull();
+    expect(mockTrust.records.size).toBe(0);
+    expect(await result.reviewSigner?.()).toBe(true);
+  } finally {
+    stop();
+  }
+  const reopened = await decryptEncryptedMessage(runtime, message);
+  expect(reopened.reviewSigner).toBeUndefined();
+  expect(reopened.signatureVerificationState).toBe("not_signed");
+  expect(mockTrust.records.size).toBe(1);
+});
+
+it("native reader checks the raw signed MIME, saves only on approval and rechecks without the key", async () => {
+  const { externalSignedMail } = await import("../../../../../packages/calendar-core/test-fixtures/external-signed-mail");
+  const { email, fingerprint, initial, later } = await externalSignedMail();
+  const message = {
+    id: "synthetic", blobId: "raw", from: [{ email }],
+    bodyStructure: { type: "multipart/signed", subParts: [{ type: "multipart/mixed" }, { type: "application/pgp-signature" }] },
+    bodyValues: { t: { value: "Not part of the signature" } },
+  };
+  mockCiphertext = initial;
+  mockRead.mockRejectedValueOnce({ statusCode: 503 });
+  const first = await decryptEncryptedMessage(runtime, message);
+  expect(first.signatureVerificationState).toBe("attached_key");
+  expect(first.senderKeyTrustState?.kind).toBe("not_applicable");
+  expect(first.html).toContain("<p>Hi</p>");
+  expect(mockWrite).not.toHaveBeenCalled();
+  const decide = jest.fn<Parameters<typeof mailTrustReviewBridge.subscribe>[0]>().mockResolvedValue("cancel");
+  const stop = mailTrustReviewBridge.subscribe(decide);
+  try {
+    expect(await first.reviewSigner?.()).toBe(false);
+    expect(mockWrite).not.toHaveBeenCalled();
+    expect(decide).toHaveBeenCalledWith({ kind: "trust_signer", email, newFingerprint: fingerprint });
+    decide.mockResolvedValue("approve");
+    expect(await first.reviewSigner?.()).toBe(true);
+  } finally {
+    stop();
+  }
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  expect(mockTrust.row).not.toContain(email);
+  expect(mockTrust.records.size).toBe(1);
+  const [recordId, encrypted] = [...mockTrust.records.entries()][0] ?? [];
+  expect(encrypted).not.toContain(email);
+  expect(encrypted).not.toContain(fingerprint);
+  expect(encrypted).not.toContain("BEGIN PGP PUBLIC KEY BLOCK");
+  mockCiphertext = later;
+  const fresh = await decryptEncryptedMessage(runtime, message);
+  expect(mockFetchRecord).toHaveBeenCalledWith(
+    "/api/mail/trust/record", { recordId }, expect.objectContaining({ retries: 0 }),
+  );
+  expect(fresh.signatureVerificationState).toBe("verified");
+  expect(fresh.reviewSigner).toBeUndefined();
+  mockCiphertext = later.replace("<p>Hi", "<p>Other");
+  expect((await decryptEncryptedMessage(runtime, message)).signatureVerificationState).toBe("failed");
+  expect(mockDirectory).not.toHaveBeenCalled();
 });

@@ -36,13 +36,14 @@ export async function resolveMailSenderVerification(input: {
     internalDomain: input.internalDomain,
   });
   if (source === "self") return { senderPublicKeyArmored: input.context.publicKeyArmored, senderKeyTrustState: { kind: "self" } };
-  if (source !== "directory" || !input.senderEmail) return { senderKeyTrustState: { kind: "not_applicable" } };
-  if (MAIL_KEY_CONTINUITY_ENABLED) {
-    const { inspectPinnedMailSender } = await import("./mail-trust");
+  if (source === "none" || !input.senderEmail) return { senderKeyTrustState: { kind: "not_applicable" } };
+  if (source === "external" || MAIL_KEY_CONTINUITY_ENABLED) {
+    const trust = await import("./mail-trust");
     assertMailVerificationContext(input.context);
-    const result = await inspectPinnedMailSender(input.senderEmail, input.context).catch((error: unknown): MailSenderVerification => {
-      if (error instanceof MailTrustBlockedError) return { senderKeyTrustState: { kind: "unavailable", reason: "history" } };
-      throw error;
+    const inspect = source === "external" ? trust.inspectExternalMailSender : trust.inspectPinnedMailSender;
+    const result = await inspect(input.senderEmail, input.context).catch((error: unknown): MailSenderVerification => {
+      if (source === "directory" && !(error instanceof MailTrustBlockedError)) throw error;
+      return { senderKeyTrustState: { kind: "unavailable", reason: "history" } };
     });
     assertMailVerificationContext(input.context);
     return result;

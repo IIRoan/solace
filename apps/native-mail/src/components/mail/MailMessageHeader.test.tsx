@@ -18,6 +18,7 @@ jest.mock("react-native", () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   View: ({ children, accessibilityLabel }: { children?: ReactNode; accessibilityLabel?: string }) => <div aria-label={accessibilityLabel}>{children}</div>,
 }));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ theme: jest.requireActual<typeof import("@workspace/design-tokens")>("@workspace/design-tokens").nativeMailLightTheme }),
@@ -71,7 +72,7 @@ const message = {
   cc: [{ name: "Bo Jansen", email: "bo@jansen.nl" }],
 } as unknown as JmapEmailMessage; // A partial message is enough for the header.
 
-function render(trackers = { count: 0, hosts: [] as string[] }) {
+function render(trackers = { count: 0, hosts: [] as string[] }, signature?: "verified" | "failed" | "attached_key" | "not_signed") {
   act(() =>
     root.render(
       <MailMessageHeader
@@ -83,6 +84,9 @@ function render(trackers = { count: 0, hosts: [] as string[] }) {
         onUnsubscribe={jest.fn()}
         timeFormat="24h"
         trackers={trackers}
+        readState="decrypted"
+        signatureVerificationState={signature}
+        senderKeyTrustState={signature === "verified" || signature === "not_signed" ? { kind: "pinned" } : undefined}
       />,
     ),
   );
@@ -118,4 +122,18 @@ it("opens a drawer listing To and Cc, you first, with the full date", () => {
   expect(drawer?.textContent).toContain("Bo Jansen <bo@jansen.nl>");
   expect(drawer?.textContent).toContain("Sent to your +shopping address");
   expect(drawer?.textContent).toContain("Wed, Nov 26, 2026 at 17:16");
+});
+
+it("distinguishes confirmed, unconfirmed, failed and absent PGP signatures beside the sender", () => {
+  render(undefined, "verified");
+  expect(container.querySelector('[aria-label="PGP verified"]')?.textContent).toBe("PGP verified");
+  render(undefined, "not_signed");
+  expect(container.querySelector('[aria-label="Unsigned"]')?.textContent).toBe("Unsigned");
+  expect(container.textContent).not.toContain("PGP verified");
+  render(undefined, "attached_key");
+  expect(container.querySelector('[aria-label="PGP-signed message · Unconfirmed key"]')).not.toBeNull();
+  render(undefined, "failed");
+  expect(container.querySelector('[aria-label="PGP signature check failed"]')).not.toBeNull();
+  render();
+  expect(container.querySelector('[aria-label^="PGP"]')).toBeNull();
 });

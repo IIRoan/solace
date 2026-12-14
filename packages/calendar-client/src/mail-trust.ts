@@ -1,11 +1,20 @@
 import {
   MAIL_TRUST_MAX_CIPHERTEXT_LENGTH,
+  MAIL_TRUST_MAX_RECORDS,
   MailTrustBlockedError,
+  mailTrustIndexSchema,
+  mailTrustPinSchema,
+  mailTrustQueryKeys,
+  mailTrustSignerSchema,
+  newClientEntityId,
+  type MailTrustIndex,
+  type MailTrustReference,
   normalizeEmailAddress,
   normalizeMailTrustAddress,
-  observeMailTrustKey,
+  observeMailTrustPin,
   parseRecipientString,
   parseMailTrustState,
+  runTasksWithConcurrencyLimit,
   type MailTrustInspectedKey,
   type MailTrustObservedKey,
   type MailSenderVerification,
@@ -16,6 +25,7 @@ import {
 } from "@workspace/calendar-core";
 import { z } from "@workspace/calendar-core/zod";
 import type { Schema } from "@workspace/api-contracts";
+import type { QueryClient } from "@tanstack/react-query";
 import type { HttpClient } from "./http-client";
 
 const mailTrustResponseSchema = z
@@ -35,6 +45,35 @@ export class MailTrustApiService {
     private readonly client: HttpClient,
     private readonly isCurrent: () => boolean,
   ) {}
+  forAccount(
+    accountId: string,
+    queries: QueryClient,
+  ): Pick<MailTrustClientOptions, "read" | "readRecord" | "write"> {
+    const key = mailTrustQueryKeys.account(accountId);
+    return {
+      read: (fresh) =>
+        queries.fetchQuery({
+          queryKey: key,
+          queryFn: () => this.get(),
+          staleTime: fresh ? 0 : 60_000,
+          retry: false,
+        }),
+      readRecord: (recordId) =>
+        queries.fetchQuery({
+          queryKey: mailTrustQueryKeys.record(accountId, recordId),
+          queryFn: () => this.readRecord(recordId),
+          // A new version gets a new id. Only ciphertext lives in this cache.
+          staleTime: Infinity,
+          retry: false,
+        }),
+      write: async (body) => {
+        const response = await this.put(body);
+        if (!this.isCurrent()) throw new Error("Mail encryption session changed.");
+        queries.setQueryData(key, response);
+        return response;
+      },
+    };
+  }
   private requestOptions() {
     return {
       retries: 0,
@@ -48,6 +87,15 @@ export class MailTrustApiService {
         this.requestOptions(),
       ),
     );
+  }
+  async readRecord(recordId: string): Promise<string> {
+    const body: Schema<"GetMailTrustRecordRequest"> = { recordId };
+    const response = await this.client.post<Schema<"MailTrustRecord">>(
+      "/api/mail/trust/record", body, this.requestOptions(),
+    );
+    return z.object({
+      encryptedRecord: z.string().min(1).max(MAIL_TRUST_MAX_CIPHERTEXT_LENGTH),
+    }).strict().parse(response).encryptedRecord;
   }
   async put(body: PutMailTrustRequest): Promise<MailTrustResponse> {
     return parseMailTrustResponse(
@@ -64,6 +112,7 @@ export type MailTrustClientOptions = {
   accountId: string;
   isCurrent: () => boolean;
   read: (fresh?: boolean) => Promise<MailTrustResponse>;
+  readRecord: (recordId: string) => Promise<string>;
   write: (body: PutMailTrustRequest) => Promise<MailTrustResponse>;
   encryptJson: (value: unknown, aad: string) => Promise<string>;
   decryptJson: (encrypted: string, aad: string) => Promise<unknown>;
@@ -78,7 +127,22 @@ export type MailTrustClientOptions = {
   now?: () => string;
 };
 
-type OpenedTrust = { state: MailTrustState; encryptedTrust: string | null };
+type OpenedTrust = { state: MailTrustIndex | MailTrustState; encryptedTrust: string | null };
+type TrustRecord = MailTrustObservedKey & { email: string };
+type PendingTrust = {
+  version: 1 | 2 | 3;
+  revision: number;
+  pins: (MailTrustReference | MailTrustPin)[];
+  externalSigners?: (MailTrustReference | TrustRecord)[];
+};
+
+function emptyTrustIndex(revision: number): MailTrustIndex {
+  return { version: 3, revision, pins: [], externalSigners: [] };
+}
+
+function isTrustConflict(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "statusCode" in error && error.statusCode === 409);
+}
 
 function openTrustCiphertext(ciphertext: string): string {
   const match = /^mt([0-9]+)\./.exec(ciphertext);
@@ -150,11 +214,38 @@ export class MailTrustClient {
       if (error instanceof MailTrustBlockedError) throw error;
     }
   }
-  private async decryptState(ciphertext: string): Promise<MailTrustState> {
+  private async decryptState(ciphertext: string): Promise<MailTrustState | MailTrustIndex> {
     const value = await this.checked(() =>
       this.options.decryptJson(openTrustCiphertext(ciphertext), this.aad),
     );
+    if (value && typeof value === "object" && "version" in value && value.version === 3) {
+      const index = mailTrustIndexSchema.safeParse(value);
+      if (!index.success) throw new MailTrustBlockedError({ kind: "unavailable" });
+      return index.data;
+    }
     return parseMailTrustState(value);
+  }
+  private recordAad(kind: "pin" | "signer", recordId: string): string {
+    return `mail-trust-record:v1:${this.options.accountId}:${kind}:${recordId}`;
+  }
+  private async readRecord(ref: MailTrustReference | MailTrustPin, kind: "pin"): Promise<MailTrustPin>;
+  private async readRecord(ref: MailTrustReference | TrustRecord, kind: "signer"): Promise<TrustRecord>;
+  private async readRecord(ref: MailTrustReference | TrustRecord, kind: "pin" | "signer") {
+    if (!("recordId" in ref)) return ref;
+    let value: unknown;
+    try {
+      const ciphertext = await this.checked(() => this.options.readRecord(ref.recordId));
+      value = await this.checked(() =>
+        this.options.decryptJson(ciphertext, this.recordAad(kind, ref.recordId)),
+      );
+    } catch {
+      this.assertCurrent();
+      throw new MailTrustBlockedError({ kind: "unavailable", email: ref.email });
+    }
+    const parsed = kind === "pin" ? mailTrustPinSchema.safeParse(value) : mailTrustSignerSchema.safeParse(value);
+    if (!parsed.success || parsed.data.email !== ref.email || parsed.data.fingerprint !== ref.fingerprint)
+      throw new MailTrustBlockedError({ kind: "unavailable", email: ref.email });
+    return parsed.data;
   }
   private async open(fresh = false): Promise<OpenedTrust> {
     // Another tab can advance the anchor during the request, so read it after the response.
@@ -166,7 +257,7 @@ export class MailTrustClient {
       if (encryptedTrust === null) {
         if (highest !== null)
           throw new MailTrustBlockedError({ kind: "missing" });
-        return { state: { version: 1, revision: 0, pins: [] }, encryptedTrust };
+        return { state: emptyTrustIndex(0), encryptedTrust };
       }
       const state = await this.decryptState(encryptedTrust);
       if (highest !== null && state.revision < highest)
@@ -184,7 +275,7 @@ export class MailTrustClient {
       throw new MailTrustBlockedError({
         ...problem,
         expectedEncryptedTrust: encryptedTrust,
-        resetAllowed: problem.kind !== "update_required",
+        resetAllowed: problem.kind !== "update_required" && problem.resetAllowed !== false,
       });
     }
   }
@@ -209,8 +300,10 @@ export class MailTrustClient {
   }
   private async verificationPin(email: string) {
     const { state } = await this.open();
-    const pin = state.pins.find((candidate) => candidate.email === email);
-    return pin ? { pin, key: await this.inspectSavedPin(pin) } : undefined;
+    const ref = state.pins.find((candidate) => candidate.email === email);
+    if (!ref) return undefined;
+    const pin = await this.readRecord(ref, "pin");
+    return { pin, key: await this.inspectSavedPin(pin) };
   }
   /** Whether this device saved a key for any of these addresses; such a correspondent is never treated as outside Solace. */
   async hasSavedKey(emails: readonly string[]): Promise<boolean> {
@@ -227,6 +320,107 @@ export class MailTrustClient {
       normalizeMailTrustAddress(emailInput),
     );
     return saved && savedHistory(saved.pin, saved.key);
+  }
+  /** Outside senders have no directory lookup. Opening mail never saves an attached key. */
+  async verifyExternalSender(
+    emailInput: string,
+    review?: (problem: MailTrustProblem) => Promise<MailTrustReviewAction>,
+  ): Promise<MailSenderVerification> {
+    const email = normalizeMailTrustAddress(emailInput);
+    const offer = review
+      ? { reviewAttachedKey: (key: MailTrustObservedKey) => this.reviewExternalSigner(email, key, review) }
+      : {};
+    let state: MailTrustIndex | MailTrustState;
+    try {
+      ({ state } = await this.open());
+    } catch (error) {
+      this.assertCurrent();
+      // Review can survive a lookup outage because approval checks fresh history before writing.
+      if (!(error instanceof MailTrustBlockedError) || error.problem.kind !== "unavailable" ||
+          error.problem.expectedEncryptedTrust !== undefined) throw error;
+      return { senderKeyTrustState: { kind: "unavailable", reason: "history" }, ...offer };
+    }
+    const saved = state.externalSigners?.find((key) => key.email === email);
+    if (!saved) return {
+      senderKeyTrustState: { kind: "not_applicable" },
+      ...(!state.pins.some((pin) => pin.email === email) ? offer : {}),
+    };
+    const signer = await this.readRecord(saved, "signer");
+    const key = await this.checkExternalSigner(email, signer);
+    return {
+      senderPublicKeyArmored: key.publicKeyArmored,
+      senderKeyTrustState: this.localAnchorAvailable ? { kind: "pinned" } : { kind: "unavailable", reason: "local" },
+    };
+  }
+  private async checkExternalSigner(email: string, offered: MailTrustObservedKey) {
+    const key = await this.checked(() => this.options.inspectKey(offered.publicKeyArmored, undefined, "verify", email));
+    if (key.fingerprint !== offered.fingerprint)
+      throw new MailTrustBlockedError({ kind: "review_changed", email });
+    return { email, fingerprint: key.fingerprint, publicKeyArmored: key.publicKeyArmored };
+  }
+  async reviewExternalSigner(
+    emailInput: string,
+    offered: MailTrustObservedKey,
+    review: (problem: MailTrustProblem) => Promise<MailTrustReviewAction>,
+  ): Promise<boolean> {
+    const email = normalizeMailTrustAddress(emailInput);
+    const { fingerprint, publicKeyArmored } = offered;
+    const action = await this.checked(() => review({ kind: "trust_signer", email, newFingerprint: fingerprint }));
+    if (action !== "approve") return false;
+    return this.enqueue(async () => {
+      const { state, encryptedTrust } = await this.open(true);
+      const signers = state.externalSigners ?? [];
+      if (state.pins.some((pin) => pin.email === email) || signers.some((key) => key.email === email))
+        throw new MailTrustBlockedError({ kind: "review_changed", email });
+      if (signers.length >= MAIL_TRUST_MAX_RECORDS)
+        throw new MailTrustBlockedError({ kind: "capacity", email });
+      const signer = await this.checkExternalSigner(email, { fingerprint, publicKeyArmored });
+      try {
+        await this.save({ ...state, externalSigners: [...signers, signer] }, encryptedTrust);
+      } catch (error: unknown) {
+        this.assertCurrent();
+        if (isTrustConflict(error))
+          throw new MailTrustBlockedError({ kind: "review_changed", email });
+        throw error;
+      }
+      return true;
+    });
+  }
+  // Split older histories in the same conditional write as the user's change, reusing immutable records by id.
+  private async save(state: PendingTrust, expectedEncryptedTrust: string | null): Promise<void> {
+    const records: PutMailTrustRequest["records"] = [];
+    const reference = async (kind: "pin" | "signer", key: TrustRecord | MailTrustReference) => {
+      if ("recordId" in key) {
+        records.push({ recordId: key.recordId });
+        return key;
+      }
+      const recordId = newClientEntityId();
+      const encryptedRecord = await this.checked(() =>
+        this.options.encryptJson(key, this.recordAad(kind, recordId)),
+      );
+      if (!encryptedRecord || encryptedRecord.length > MAIL_TRUST_MAX_CIPHERTEXT_LENGTH)
+        throw new MailTrustBlockedError({ kind: "capacity", email: key.email });
+      records.push({ recordId, encryptedRecord });
+      return { recordId, email: key.email, fingerprint: key.fingerprint };
+    };
+    // Bound the number of OpenPGP keys in memory during the one-time conversion on mobile.
+    const [pins, externalSigners] = await Promise.all([
+      runTasksWithConcurrencyLimit(state.pins.map((pin) => async () => {
+        if (state.version !== 3 && !("recordId" in pin)) await this.inspectSavedPin(pin);
+        return reference("pin", pin);
+      }), 2),
+      runTasksWithConcurrencyLimit((state.externalSigners ?? []).map((signer) =>
+        () => reference("signer", signer)
+      ), 2),
+    ]);
+    const next = mailTrustIndexSchema.parse({ version: 3, revision: state.revision + 1, pins, externalSigners });
+    const encryptedTrust = `mt1.${await this.checked(() => this.options.encryptJson(next, this.aad))}`;
+    if (encryptedTrust.length <= 4 || encryptedTrust.length > MAIL_TRUST_MAX_CIPHERTEXT_LENGTH)
+      throw new MailTrustBlockedError({ kind: "capacity" });
+    const response = await this.checked(() => this.options.write({ encryptedTrust, expectedEncryptedTrust, records }));
+    if (response.encryptedTrust !== encryptedTrust)
+      throw new MailTrustBlockedError({ kind: "unavailable" });
+    await this.rememberRevision(next.revision);
   }
   async verifySender(
     email: string,
@@ -311,9 +505,9 @@ export class MailTrustClient {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const opened = await this.open(true);
         try {
-          const pin = opened.state.pins.find(
-            (candidate) => candidate.email === email,
-          );
+          const { state } = opened;
+          const ref = state.pins.find((candidate) => candidate.email === email);
+          const pin = ref ? await this.readRecord(ref, "pin") : undefined;
           if (pin) await this.inspectSavedPin(pin);
           const key = await this.checked(() =>
             this.options.inspectKey(
@@ -330,51 +524,33 @@ export class MailTrustClient {
             pin && pin.fingerprint !== key.fingerprint && key.certifiedByKnown
               ? pin.fingerprint
               : undefined;
-          const next = observeMailTrustKey(
-            opened.state,
+          const updated = observeMailTrustPin(
+            pin,
             email,
             { fingerprint: key.fingerprint, publicKeyArmored: key.publicKeyArmored },
             this.options.now?.() ?? new Date().toISOString(),
             reviewed?.oldFingerprint ?? certifiedRotation,
           );
-          if (next === opened.state) return key.publicKeyArmored;
-          const encryptedTrust = `mt1.${await this.checked(() => this.options.encryptJson(next, this.aad))}`;
-          if (
-            encryptedTrust.length <= 4 ||
-            encryptedTrust.length > MAIL_TRUST_MAX_CIPHERTEXT_LENGTH
-          )
+          if (updated === pin && state.version === 3) return key.publicKeyArmored;
+          if (!pin && state.pins.length >= MAIL_TRUST_MAX_RECORDS)
             throw new MailTrustBlockedError({ kind: "capacity", email });
-          try {
-            const response = await this.checked(() =>
-              this.options.write({
-                encryptedTrust,
-                expectedEncryptedTrust: opened.encryptedTrust,
-              }),
-            );
-            if (response.encryptedTrust !== encryptedTrust)
-              throw new MailTrustBlockedError({ kind: "unavailable" });
-            await this.rememberRevision(next.revision);
-            return key.publicKeyArmored;
-          } catch (error: unknown) {
-            this.assertCurrent();
-            if (
-              error &&
-              typeof error === "object" &&
-              "statusCode" in error &&
-              error.statusCode === 409
-            )
-              continue;
-            throw error;
-          }
+          if (state.externalSigners?.some((signer) => signer.email === email))
+            throw new MailTrustBlockedError({ kind: "review_changed", email });
+          const pins = ref
+            ? state.pins.map((entry) => entry === ref ? updated : entry)
+            : [...state.pins, updated];
+          await this.save({ ...state, pins }, opened.encryptedTrust);
+          return key.publicKeyArmored;
         } catch (error: unknown) {
           this.assertCurrent();
+          if (isTrustConflict(error)) continue;
           const problem: MailTrustProblem =
             error instanceof MailTrustBlockedError
               ? error.problem
               : { kind: "unavailable" };
           throw new MailTrustBlockedError({
             ...problem,
-            email,
+            email: problem.email ?? email,
             expectedEncryptedTrust: opened.encryptedTrust,
             resetAllowed:
               problem.resetAllowed === true || problem.kind === "capacity",
@@ -412,7 +588,7 @@ export class MailTrustClient {
       const highest = (await this.readHighestRevision()) ?? 0;
       let revision = highest;
       if (current.encryptedTrust !== null) {
-        let readable: MailTrustState | null = null;
+        let readable: MailTrustState | MailTrustIndex | null = null;
         try {
           readable = await this.decryptState(current.encryptedTrust);
         } catch (error: unknown) {
@@ -436,16 +612,17 @@ export class MailTrustClient {
             );
             if (!suspect)
               throw new MailTrustBlockedError({ kind: "review_changed" });
+            const pin = await this.readRecord(suspect, "pin");
             let corrupt = false;
             try {
               const key = await this.checked(() =>
                 this.options.inspectKey(
-                  suspect.publicKeyArmored,
+                  pin.publicKeyArmored,
                   undefined,
                   "verify",
                 ),
               );
-              corrupt = key.fingerprint !== suspect.fingerprint;
+              corrupt = key.fingerprint !== pin.fingerprint;
             } catch {
               this.assertCurrent();
               corrupt = true;
@@ -455,21 +632,7 @@ export class MailTrustClient {
           }
         }
       }
-      const encryptedTrust = `mt1.${await this.checked(() => this.options.encryptJson(parseMailTrustState({ version: 1, revision: revision + 1, pins: [] }), this.aad))}`;
-      if (
-        encryptedTrust.length <= 4 ||
-        encryptedTrust.length > MAIL_TRUST_MAX_CIPHERTEXT_LENGTH
-      )
-        throw new MailTrustBlockedError({ kind: "capacity" });
-      const response = await this.checked(() =>
-        this.options.write({
-          encryptedTrust,
-          expectedEncryptedTrust: current.encryptedTrust,
-        }),
-      );
-      if (response.encryptedTrust !== encryptedTrust)
-        throw new MailTrustBlockedError({ kind: "unavailable" });
-      await this.rememberRevision(revision + 1);
+      await this.save(emptyTrustIndex(revision), current.encryptedTrust);
     });
   }
   removePin(
@@ -491,23 +654,8 @@ export class MailTrustClient {
         pin?.fingerprint !== selected.fingerprint
       )
         throw new MailTrustBlockedError({ kind: "review_changed" });
-      const next = parseMailTrustState({
-        ...opened.state,
-        revision: opened.state.revision + 1,
-        pins: opened.state.pins.filter(
-          (candidate) => candidate.email !== selected.email,
-        ),
-      });
-      const encryptedTrust = `mt1.${await this.checked(() => this.options.encryptJson(next, this.aad))}`;
-      const result = await this.checked(() =>
-        this.options.write({
-          encryptedTrust,
-          expectedEncryptedTrust: opened.encryptedTrust,
-        }),
-      );
-      if (result.encryptedTrust !== encryptedTrust)
-        throw new MailTrustBlockedError({ kind: "unavailable" });
-      await this.rememberRevision(next.revision);
+      const pins = opened.state.pins.filter((candidate) => candidate.email !== selected.email);
+      await this.save({ ...opened.state, pins }, opened.encryptedTrust);
     });
   }
 }

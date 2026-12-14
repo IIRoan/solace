@@ -88,8 +88,7 @@ function readDecryptedContent(plaintext: string, editable: boolean) {
   };
 }
 
-async function handleDecryptMessage(payload: {
-  armoredMessage: string;
+async function handleDecryptMessage(payload: ({ armoredMessage: string } | { rawMime: string }) & {
   senderEmail?: string;
   senderPublicKeyArmored?: string;
   /** Set only when the sender resolved as this account, which alone may verify with its earlier keys. */
@@ -121,7 +120,9 @@ async function handleDecryptMessage(payload: {
     payload.senderIsSelf === true,
   );
 
-  const result = await decryptPgpMessageLayers({
+  const result = "rawMime" in payload
+    ? { plaintext: payload.rawMime, signatureVerificationState: "not_signed" as const }
+    : await decryptPgpMessageLayers({
     armoredMessage: payload.armoredMessage,
     currentVerificationKeyIds: currentMailVerificationKeyIds(verificationKeys),
     extractMimeCiphertext: extractNestedPgpMimeCiphertext,

@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import { reviewCurrentMailSenderKey } from "@/lib/mail/mail-trust-lifecycle";
-import { Info, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Info, KeyRound, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   getMailSecurityNotice,
+  getMailSignatureNotice,
   MAIL_READABLE_METADATA,
   MAIL_KEY_CONTINUITY_ENABLED,
-  isVerifiedMailSignature,
   type MailSenderKeyTrustState,
   type MailSecurityNoticeInput,
 } from "@workspace/calendar-core";
@@ -15,27 +15,19 @@ import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 
-export function MailSecurityBadge(
-  props: MailSecurityNoticeInput & {
-    senderEmail?: string;
-  },
-) {
+export function MailSecurityBadge(props: MailSecurityNoticeInput & { senderEmail?: string }) {
   const meta = getMailSecurityNotice(props);
-  const readingLimit = props.readState === "read_limit";
+  const signer = getMailSignatureNotice(props);
   const warning = meta.tone === "warning";
-  const signature =
-    props.readState === "decrypted"
-      ? props.signatureVerificationState
-      : undefined;
-  const signed = isVerifiedMailSignature(signature) || signature === "attached_key";
-  if (!warning && !readingLimit && !signed) return null;
-  const Icon = readingLimit
-    ? Info
-    : warning
-      ? ShieldAlert
-      : signature === "verified"
-        ? ShieldCheck
-        : Shield;
+  const readingLimit = props.readState === "read_limit";
+  if (!signer && !warning && !readingLimit) return null;
+
+  const caption = warning ? null : signer?.caption;
+  let Icon = Shield;
+  if (warning) Icon = ShieldAlert;
+  else if (readingLimit) Icon = Info;
+  else if (signer?.confirmed) Icon = ShieldCheck;
+  else if (props.signatureVerificationState === "not_signed") Icon = KeyRound;
 
   return (
     <DropdownPanel
@@ -44,13 +36,15 @@ export function MailSecurityBadge(
       trigger={
         <button
           type="button"
+          title={signer?.label ?? meta.label}
           className={cn(
-            "-mx-1.5 inline-flex min-h-6 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:text-foreground pointer-coarse:min-h-11",
+            "-mx-1.5 inline-flex min-h-6 cursor-pointer items-center gap-2 self-start rounded-md px-1.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11",
+            signer?.confirmed && "font-medium text-success hover:text-success",
             warning && "text-destructive hover:text-destructive",
           )}
         >
-          <Icon aria-hidden className={cn("size-4 shrink-0", !warning && "text-muted-foreground")} />
-          {meta.label}
+          <Icon aria-hidden className="size-4 shrink-0" />
+          {caption ?? meta.label}
         </button>
       }
     >
@@ -58,6 +52,9 @@ export function MailSecurityBadge(
         <p className="text-sm font-medium leading-tight text-[var(--text-primary)]">
           {meta.label}
         </p>
+        {caption && signer.description !== meta.description && (
+          <p className="text-xs leading-snug text-[var(--text-secondary)]">{signer.description}</p>
+        )}
         <p className="text-xs leading-snug text-[var(--text-secondary)]">
           {meta.description}
         </p>

@@ -1,10 +1,12 @@
 import {
   getMailSecurityNotice,
+  getMailSignatureNotice,
   MAIL_ENCRYPTION_HINT,
   resolveMailMessageContext,
   resolveMailReadState,
 } from "../encryption-notices";
 import { getMailReadLimitNotice } from "../mail-mime-limits";
+import { MailTrustBlockedError, mailSignerReviewError } from "../mail-key-continuity";
 
 const mail = {
   messageState: "plain" as const,
@@ -14,6 +16,16 @@ const mail = {
 };
 
 describe("mail encryption notices", () => {
+  it("explains save failures without leaking error text or suggesting a history reset", () => {
+    const notice = (kind: "review_changed" | "capacity" | "update_required" | "rollback") =>
+      mailSignerReviewError(new MailTrustBlockedError({ kind, email: "private@example.test" }));
+    expect(notice("review_changed")).toContain("changed while you reviewed");
+    expect(notice("capacity")).toContain("history is full");
+    expect(notice("update_required")).toContain("Update Solace");
+    expect(notice("rollback")).toContain("check your saved keys");
+    expect(mailSignerReviewError(new Error("private response"))).not.toMatch(/private|reset|connection/i);
+  });
+
   it("distinguishes a previous signing key without treating its claimed date as proof", () => {
     for (const senderKeyTrustState of [
       { kind: "pinned" },
@@ -146,6 +158,17 @@ describe("mail encryption notices", () => {
     expect(verified.tone).toBe("encrypted");
     expect(unchecked.label).toBe("PGP encrypted: sender key history unavailable");
     expect(unchecked.tone).toBe("warning");
+  });
+
+  it("does not invent an earlier signature check when an unsigned message lacks key history", () => {
+    const notice = getMailSecurityNotice({
+      ...mail,
+      messageState: "pgp_mime",
+      signatureVerificationState: "not_signed",
+      senderKeyTrustState: { kind: "unavailable", reason: "history" },
+    });
+    expect(notice.description).not.toContain("Earlier signature");
+    expect(notice.description).toContain("unsigned");
   });
 
   it("does not claim that a possible encrypted attachment protects the message body", () => {
@@ -324,4 +347,29 @@ describe("first contact with a sender", () => {
       getMailSecurityNotice({ ...base, senderKeyTrustState: { kind: "missing" } }).tone,
     ).toBe("warning");
   });
+});
+
+it("reports detached signatures independently of encryption and only confirms a trusted match", () => {
+  const confirmed = { ...mail, signatureVerificationState: "verified" as const, senderKeyTrustState: { kind: "pinned" as const } };
+  expect(getMailSecurityNotice(confirmed).label).toBe("PGP-signed message");
+  expect(getMailSignatureNotice(confirmed)?.confirmed).toBe(true);
+  expect(getMailSignatureNotice(confirmed)?.caption).toBe("PGP verified");
+  expect(getMailSignatureNotice(confirmed)?.description).toContain("matches saved key");
+  expect(getMailSignatureNotice({ ...confirmed, readState: "pending" })).toBeNull();
+  expect(getMailSignatureNotice({ ...confirmed, senderKeyTrustState: { kind: "unavailable", reason: "history" } })?.confirmed).toBe(false);
+  expect(getMailSignatureNotice({ ...mail, signatureVerificationState: "attached_key" })?.confirmed).toBe(false);
+  expect(getMailSignatureNotice({ ...mail, signatureVerificationState: "unverified" })?.label).toBe("PGP signature not verified");
+  expect(getMailSignatureNotice(mail)).toBeNull();
+});
+
+it("explains why a saved key cannot confirm an unsigned message", () => {
+  const unsigned = { ...mail, senderKeyTrustState: { kind: "pinned" as const } };
+  expect(getMailSignatureNotice(unsigned)).toMatchObject({
+    caption: "Unsigned",
+    confirmed: false,
+    description: expect.stringContaining("no PGP signature"),
+  });
+  expect(getMailSignatureNotice({ ...unsigned, readState: "pending" })).toBeNull();
+  expect(getMailSignatureNotice({ ...unsigned, signatureVerificationState: "failed" })?.confirmed).toBe(false);
+  expect(getMailSecurityNotice(unsigned)).toEqual(getMailSecurityNotice(mail));
 });

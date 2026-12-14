@@ -32,6 +32,7 @@ jest.mock("@/lib/mail/api-service", () => ({
 }));
 // Key continuity is covered by mail-trust.test.ts; here the directory key is the saved key.
 jest.mock("@/lib/mail/mail-trust", () => ({
+  inspectExternalMailSender: async () => ({ senderKeyTrustState: { kind: "not_applicable" } }),
   inspectPinnedMailSender: async () => ({
     senderPublicKeyArmored: (await mockLookup()).publicKeyArmored,
     senderKeyTrustState: { kind: "pinned" },

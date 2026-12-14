@@ -14,12 +14,8 @@ import {
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
+  ConfirmationDialogContent,
   Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import { cn } from "@workspace/ui/lib/utils";
 import type { MessageReaderController } from "../use-message-reader-controller";
@@ -166,30 +162,24 @@ function SimpleLoginConfirmDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent
-        showClose={false}
-        className="max-w-md overflow-hidden border-border/50 bg-popover p-0 shadow-2xl"
+      <ConfirmationDialogContent
+        title={confirm.title}
+        description={confirm.message}
       >
-        <DialogHeader className="px-5 pt-5 pb-3">
-          <DialogTitle>{confirm.title}</DialogTitle>
-          <DialogDescription>{confirm.message}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="gap-2 border-t border-border/50 px-5 py-4">
-          <Button size="sm" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant={confirm.destructive ? "destructive" : "default"}
-            onClick={() => {
-              onClose();
-              onConfirm(state.mode);
-            }}
-          >
-            {confirm.label}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+        <Button size="sm" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          variant={confirm.destructive ? "destructive" : "default"}
+          onClick={() => {
+            onClose();
+            onConfirm(state.mode);
+          }}
+        >
+          {confirm.label}
+        </Button>
+      </ConfirmationDialogContent>
     </Dialog>
   );
 }
