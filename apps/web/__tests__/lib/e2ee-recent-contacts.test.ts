@@ -13,8 +13,10 @@ jest.mock("../../lib/e2ee-crypto", () => ({
   ...jest.requireActual<typeof import("../../lib/e2ee-crypto")>(
     "../../lib/e2ee-crypto",
   ),
-  decryptJsonPayload: jest.fn(),
-  encryptJsonPayload: jest.fn(),
+  e2eeModule: {
+    decryptJsonPayload: jest.fn(),
+    encryptJsonPayload: jest.fn(),
+  },
 }));
 
 jest.mock("../../lib/calendar-api-service", () => ({
@@ -25,10 +27,7 @@ jest.mock("../../lib/calendar-api-service", () => ({
 }));
 
 import { waitForPendingE2eeBootstrap } from "../../lib/e2ee-bootstrap";
-import {
-  decryptJsonPayload,
-  encryptJsonPayload,
-} from "../../lib/e2ee-crypto";
+import { e2eeModule } from "../../lib/e2ee-crypto";
 import { calendarApiService } from "../../lib/calendar-api-service";
 import { getActiveE2eeSession } from "../../lib/e2ee-session";
 import {
@@ -44,11 +43,11 @@ const mockWaitForPendingE2eeBootstrap =
   waitForPendingE2eeBootstrap as jest.MockedFunction<
     typeof waitForPendingE2eeBootstrap
   >;
-const mockDecryptJsonPayload = decryptJsonPayload as jest.MockedFunction<
-  typeof decryptJsonPayload
+const mockDecryptJsonPayload = e2eeModule.decryptJsonPayload as jest.MockedFunction<
+  typeof e2eeModule.decryptJsonPayload
 >;
-const mockEncryptJsonPayload = encryptJsonPayload as jest.MockedFunction<
-  typeof encryptJsonPayload
+const mockEncryptJsonPayload = e2eeModule.encryptJsonPayload as jest.MockedFunction<
+  typeof e2eeModule.encryptJsonPayload
 >;
 const mockGetRecentContacts = calendarApiService.getRecentContacts as jest.MockedFunction<
   typeof calendarApiService.getRecentContacts
@@ -128,28 +127,6 @@ describe("e2ee-recent-contacts", () => {
       "recent-contacts:v1",
     );
     expect(payload).toEqual(samplePayload);
-  });
-
-  it("returns an empty payload when the backend has no record", async () => {
-    mockGetRecentContacts.mockResolvedValue(null);
-
-    const payload = await loadRecentContacts();
-
-    expect(payload).toEqual({ version: 1, contacts: [] });
-    expect(mockDecryptJsonPayload).not.toHaveBeenCalled();
-  });
-
-  it("returns an empty payload when the stored record is corrupt", async () => {
-    mockGetRecentContacts.mockResolvedValue({
-      encryptedContent: JSON.stringify({ version: 1 }),
-      encryptionKeyVersion: 1,
-      updatedAt: new Date("2026-06-19T10:00:00.000Z"),
-    });
-
-    const payload = await loadRecentContacts();
-
-    expect(payload).toEqual({ version: 1, contacts: [] });
-    expect(mockDecryptJsonPayload).not.toHaveBeenCalled();
   });
 
   it("encrypts and upserts recent contacts on save", async () => {

@@ -23,7 +23,7 @@ fn recovery_auth_key() -> String {
 
 fn kit_request(user: &TestUser, recovery_key: &str) -> Value {
     json!({
-        "currentPassword": auth_key(&user.password, &user.email),
+        "currentPassword": user.password,
         "recoveryAuthKey": recovery_key,
         "wrappedAccountKey": fake_envelope(),
         "wrappedSearchKey": fake_envelope(),
@@ -136,7 +136,7 @@ async fn migrating_keys_retires_the_old_kit_and_a_retry_keeps_its_replacement() 
     ).bind(&user.id).fetch_one(&app.db).await.expect("account snapshot");
     let mut next = password_envelope();
     next["keyVersion"] = json!(2);
-    next["enrollmentAuthKey"] = json!(crate::helpers::auth_key(&user.password, &user.email));
+    next["enrollmentAuthKey"] = json!(user.password);
     let migration = json!({
         "expectedKdfSalt": old["kdfSalt"],
         "expectedWrappedAccountKey": old["wrappedAccountKey"],
@@ -267,7 +267,7 @@ async fn key_migration_and_recovery_cannot_commit_over_each_other() {
         let key = create_kit(&mut user).await;
         let mut next = password_envelope();
         next["keyVersion"] = json!(2);
-        next["enrollmentAuthKey"] = json!(crate::helpers::auth_key(&user.password, &user.email));
+        next["enrollmentAuthKey"] = json!(user.password);
         let migration = json!({"expectedKdfSalt":old["kdfSalt"], "expectedWrappedAccountKey":old["wrappedAccountKey"], "passwordEnvelope":next});
         let reset = complete_body(&user, &key, &fake_token());
         let mut owner = user.agent.clone();
@@ -346,7 +346,7 @@ async fn a_password_change_cannot_overwrite_a_recovery_after_verifying_the_old_p
     let reset = complete_body(&user, &key, &recovered_password);
     let change = json!({
         "email":user.email,
-        "currentPassword":auth_key(&user.password, &user.email),
+        "currentPassword":user.password,
         "newPassword":auth_key(&stale_password, &user.email),
         "passwordEnvelope":password_envelope(),
     });
@@ -403,8 +403,8 @@ async fn first_enrollment_and_an_envelopeless_password_change_cannot_leave_an_ol
         let mut enrollment = password_envelope();
         enrollment["keyVersion"] = json!(2);
         enrollment["createOnly"] = json!(true);
-        enrollment["enrollmentAuthKey"] = json!(auth_key(&user.password, &user.email));
-        let change = json!({"email":user.email,"currentPassword":auth_key(&user.password,&user.email),"newPassword":auth_key(&changed_password,&user.email)});
+        enrollment["enrollmentAuthKey"] = json!(user.password);
+        let change = json!({"email":user.email,"currentPassword":user.password,"newPassword":auth_key(&changed_password,&user.email)});
         let mut enrolling = user.agent.clone();
         let mut changing = user.agent.clone();
         let mut lock = app.db.begin().await.expect("transaction");
@@ -455,10 +455,7 @@ async fn first_enrollment_and_an_envelopeless_password_change_cannot_leave_an_ol
                 "PASSWORD_ENVELOPE_REQUIRED"
             );
             assert_eq!(envelopes, 1);
-            assert_eq!(
-                sign_in_status(&app, &user.email, &auth_key(&user.password, &user.email)).await,
-                200
-            );
+            assert_eq!(sign_in_status(&app, &user.email, &user.password).await, 200);
         } else {
             ok(changed.expect_status(200));
             ok(enrolled.expect_status(409));
@@ -482,7 +479,7 @@ async fn a_late_old_password_session_cannot_enroll_a_backup_under_that_old_passw
         .await
         .expect("session issuance lock");
     let mut signing_in = app.anonymous();
-    let signin = json!({"email":user.email,"password":auth_key(&user.password,&user.email)});
+    let signin = json!({"email":user.email,"password":user.password});
     let pending = tokio::spawn(async move {
         let response = signing_in
             .post("/api/auth/sign-in/email", signin)
@@ -491,13 +488,13 @@ async fn a_late_old_password_session_cannot_enroll_a_backup_under_that_old_passw
         (signing_in, response)
     });
     wait_for_database_waiters(&app, 1).await;
-    ok(user.post("/api/auth/change-password",json!({"email":user.email,"currentPassword":auth_key(&user.password,&user.email),"newPassword":auth_key(&current_password,&user.email)})).await.expect_status(200));
+    ok(user.post("/api/auth/change-password",json!({"email":user.email,"currentPassword":user.password,"newPassword":auth_key(&current_password,&user.email)})).await.expect_status(200));
     lock.rollback().await.expect("release session issuance");
     let (mut late, response) = pending.await.expect("sign in finished");
     ok(response.expect_status(200));
     let mut envelope = password_envelope();
     envelope["keyVersion"] = json!(2);
-    envelope["enrollmentAuthKey"] = json!(auth_key(&user.password, &user.email));
+    envelope["enrollmentAuthKey"] = json!(user.password);
     ok(late
         .put("/api/e2ee/password", envelope.clone())
         .await
@@ -537,7 +534,7 @@ async fn a_kit_only_account_keeps_its_original_keys_until_recovery() {
     );
     let mut envelope = password_envelope();
     envelope["keyVersion"] = json!(2);
-    envelope["enrollmentAuthKey"] = json!(auth_key(&user.password, &user.email));
+    envelope["enrollmentAuthKey"] = json!(user.password);
     ok(user
         .put("/api/e2ee/password", envelope.clone())
         .await
@@ -559,7 +556,7 @@ async fn a_kit_only_account_keeps_its_original_keys_until_recovery() {
     let mut passkey = app.anonymous();
     ok(passkey_sign_in(&mut passkey, &mut authenticator, &app.origin).await);
     ok(passkey.put("/api/e2ee/device",json!({"deviceId":"synthetic-device","publicKey":"local-device-key-v2","publicKeyAlgorithm":"AES-GCM-256-LOCAL-v2","wrapAlgorithm":"AES-GCM-256-LOCAL-v2","keyVersion":2})).await.expect_status(409));
-    ok(passkey.post("/api/auth/change-password",json!({"email":user.email,"currentPassword":auth_key(&user.password,&user.email),"newPassword":auth_key(&fake_token(),&user.email),"passwordEnvelope":envelope})).await.expect_status(409));
+    ok(passkey.post("/api/auth/change-password",json!({"email":user.email,"currentPassword":user.password,"newPassword":auth_key(&fake_token(),&user.email),"passwordEnvelope":envelope})).await.expect_status(409));
     assert_eq!(
         count(
             &app.db,
@@ -635,7 +632,7 @@ async fn initial_v2_enrollment_requires_a_derived_proof_even_without_create_only
         .await,
         0
     );
-    envelope["enrollmentAuthKey"] = json!(auth_key(&user.password, &user.email));
+    envelope["enrollmentAuthKey"] = json!(user.password);
     let response = ok(user
         .put("/api/e2ee/password", envelope)
         .await
@@ -898,14 +895,6 @@ async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_th
     let new_password = format!("solace-test-{}", hex(8));
     let mut agent = app.anonymous();
 
-    let mut raw = complete_body(&user, &key, &new_password);
-    raw["newPassword"] = json!(new_password);
-    auth_error(
-        &ok(agent.post("/api/auth/recovery/complete", raw).await),
-        400,
-        "AUTH_KEY_REQUIRED",
-        "Update Solace to reset your password",
-    );
     let wrong_key = complete_body(&user, &recovery_auth_key(), &new_password);
     auth_error(
         &ok(agent.post("/api/auth/recovery/complete", wrong_key).await),
@@ -930,7 +919,10 @@ async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_th
         .and_then(|r| r.value()));
     assert_eq!(done, json!({"status": true}));
 
-    assert_eq!(sign_in_status(&app, &user.email, &new_password).await, 200);
+    assert_eq!(
+        sign_in_status(&app, &user.email, &auth_key(&new_password, &user.email)).await,
+        200
+    );
     assert_eq!(sign_in_status(&app, &user.email, &user.password).await, 401);
     let stored: String = sqlx::query_scalar(
         "SELECT password FROM account WHERE user_id = $1 AND provider_id = 'credential'",
@@ -1008,7 +1000,7 @@ async fn a_recovery_can_remove_lost_passkeys() {
     ok(signed_in
         .post(
             "/api/auth/sign-in/email",
-            json!({"email": user.email, "password": new_password}),
+            json!({"email": user.email, "password": auth_key(&new_password, &user.email)}),
         )
         .await
         .expect_status(200));

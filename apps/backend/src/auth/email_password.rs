@@ -12,7 +12,7 @@ use solace_api_types::auth::{SignInResponse, SignUpResponse};
 
 use super::api::{ApiError, codes, json, validate};
 use super::hooks::{self, Reply};
-use super::password::{self, Presented, Verdict};
+use super::password;
 use super::pipeline::{AuthBody, form_csrf};
 use super::{session, store};
 use crate::addresses;
@@ -106,7 +106,7 @@ async fn create_account(
     if !addresses::is_zod_email(&body.email) {
         return Err(codes::invalid_email());
     }
-    check_new_password(&body.password)?;
+    require_auth_key(&body.password)?;
     let email = body.email.to_lowercase();
     if store::find_user_by_email(&state.db, &email)
         .await?
@@ -114,7 +114,7 @@ async fn create_account(
     {
         return Err(codes::user_already_exists());
     }
-    let hash = password::hash(&body.password, &email)
+    let hash = password::hash(&body.password)
         .await
         .map_err(|_| ApiError::internal())?;
     let transaction = state.db.begin().await?;
@@ -153,40 +153,25 @@ async fn password_sign_in(
     if !addresses::is_zod_email(&body.email) {
         return Err(codes::invalid_email());
     }
-    if crate::http::zod::js_length(&body.password) > password::MAX_LENGTH {
-        return Err(codes::password_too_long());
-    }
+    require_auth_key(&body.password)?;
     let email = body.email.to_lowercase();
     let user = store::find_user_by_email(&state.db, &email).await?;
-    let account = match &user {
-        Some(user) => store::credential_account(&state.db, &user.id).await?,
+    let stored = match &user {
+        Some(user) => store::credential_account(&state.db, &user.id)
+            .await?
+            .and_then(|account| account.password),
         None => None,
     };
-    let (Some(user), Some((account, stored))) = (
-        user,
-        account.and_then(|a| a.password.clone().map(|p| (a, p))),
-    ) else {
+    let (Some(user), Some(stored)) = (user, stored) else {
         // Hash anyway so an unknown address takes as long as a wrong password.
-        let _ = password::hash(&body.password, &email).await;
+        let _ = password::hash(&body.password).await;
         return Err(codes::invalid_email_or_password());
     };
-    match password::verify(&stored, &body.password, &user.email)
+    if !password::verify(&stored, &body.password)
         .await
         .map_err(|_| ApiError::internal())?
     {
-        Verdict::Match { rehash: None } => {}
-        Verdict::Match {
-            rehash: Some(rehash),
-        } => {
-            // The password is proven either way, and the next raw sign-in retries the upgrade.
-            if let Err(error) =
-                store::upgrade_password(&state.db, &account.id, &stored, rehash).await
-            {
-                tracing::warn!(error = %crate::telemetry::redact_pii(&error.to_string()), "Could not upgrade a legacy password hash");
-            }
-        }
-        Verdict::Mismatch => return Err(codes::invalid_email_or_password()),
-        Verdict::UpgradeRequired => return Err(codes::password_upgrade_required()),
+        return Err(codes::invalid_email_or_password());
     }
     let dont_remember = body.remember_me == Some(false);
     let new_session = store::create_session(&state.db, &user.id, dont_remember).await?;
@@ -206,35 +191,20 @@ async fn password_sign_in(
     Ok(Reply::new(response, cookies))
 }
 
-/// Only raw passwords from shipped binaries reach the length rules; current clients check them before deriving the key.
-pub fn check_new_password(presented: &str) -> Result<(), ApiError> {
-    match Presented::of(presented) {
-        Presented::Raw(raw) => check_length(raw),
-        Presented::AuthKey(_) => Ok(()),
+/// Clients send only the key derived from the password, after checking its length; a raw password is refused before any lookup or hashing.
+pub fn require_auth_key(presented: &str) -> Result<(), ApiError> {
+    if password::is_auth_key(presented) {
+        Ok(())
+    } else {
+        Err(codes::auth_key_required())
     }
 }
 
 /// A derived key is salted with the email it was typed with, so that must be this account's or no sign-in would match it.
-pub fn check_auth_key_email(
-    presented: &str,
-    email: Option<&str>,
-    account_email: &str,
-) -> Result<(), ApiError> {
-    let named = email.is_some_and(|email| email.trim().to_lowercase() == account_email);
-    match Presented::of(presented) {
-        Presented::AuthKey(_) if !named => Err(codes::auth_key_email_mismatch()),
-        _ => Ok(()),
+pub fn check_auth_key_email(email: Option<&str>, account_email: &str) -> Result<(), ApiError> {
+    if email.is_some_and(|email| email.trim().to_lowercase() == account_email) {
+        Ok(())
+    } else {
+        Err(codes::auth_key_email_mismatch())
     }
-}
-
-/// `assertPasswordNotTooShort` / `assertPasswordNotTooLong`, counting characters as JavaScript does.
-fn check_length(password: &str) -> Result<(), ApiError> {
-    let length = crate::http::zod::js_length(password);
-    if length < password::MIN_LENGTH {
-        return Err(codes::password_too_short());
-    }
-    if length > password::MAX_LENGTH {
-        return Err(codes::password_too_long());
-    }
-    Ok(())
 }

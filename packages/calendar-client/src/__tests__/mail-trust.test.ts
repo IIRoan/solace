@@ -195,6 +195,16 @@ it("persists ciphertext before returning the first send key and reads only the p
     pins: [{ email: "alice@solace.test", fingerprint: A }],
   });
 });
+it("reports a saved key for any recipient form of a pinned address without writing", async () => {
+  const s = await setup();
+  expect(await s.client.hasSavedKey(["alice@solace.test"])).toBe(false);
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");
+  expect(
+    await s.client.hasSavedKey(["friend@example.test", "Alice <ALICE@solace.test>"]),
+  ).toBe(true);
+  expect(await s.client.hasSavedKey(["friend@example.test"])).toBe(false);
+  expect(s.writes).toHaveBeenCalledTimes(1);
+});
 it("retains the existing pin on changed-key detection, cancellation and failed approval", async () => {
   const s = await setup();
   await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");

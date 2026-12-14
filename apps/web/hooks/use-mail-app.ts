@@ -15,6 +15,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getErrorMessage,
+  UntrustedMailDomainError,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
@@ -37,7 +38,6 @@ import {
   resolveMailboxMessagesPageSize,
   isAutomatedMailAddress,
   isCurrentUserMailAddress,
-  resolveEncryptionInternalDomain,
   shouldEncryptOutgoingMail,
   resolveMailSendHold,
   resolveTimezone,
@@ -159,11 +159,13 @@ import type {
   JmapSession,
   LabelDef,
   MailAttachment,
+  MailDemoConfig,
   MailSignatureVerificationState,
   MailSyncResponse,
   MailVaultBackupRecord,
   UserKeyVault,
 } from "@/lib/mail/types";
+import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
   resolveAttachmentBlob,
   buildTextAttachmentPreview,
@@ -230,6 +232,12 @@ function conversationOrMessage(
   message: JmapEmailMessage | null,
 ): JmapEmailMessage[] {
   return conversation.length > 0 || !message ? conversation : [message];
+}
+
+/** The pinned domain a send decides encryption with; without the mail config nothing is sent. */
+function sendingMailDomain(config: MailDemoConfig | null): string {
+  if (!config) throw new Error("Your mailbox is not ready to send messages yet.");
+  return config.defaultDomain;
 }
 
 /** Thread caches also hold messages from other folders, so keyword and body changes are applied to every cached thread. */
@@ -434,7 +442,11 @@ export function useMailApp() {
   useEffect(() => {
     if (configError) {
       log.error("Failed to load mail config", configError);
-      toast.error("Could not load the mail configuration.");
+      toast.error(
+        configError instanceof UntrustedMailDomainError
+          ? configError.message
+          : "Could not load the mail configuration.",
+      );
     }
   }, [configError]);
 
@@ -442,9 +454,7 @@ export function useMailApp() {
     if (mailboxStatusError) {
       log.error("Failed to load mailbox status", mailboxStatusError);
       toast.error(
-        mailboxStatusError instanceof Error
-          ? mailboxStatusError.message
-          : "Could not load mailbox status.",
+        getErrorMessage(mailboxStatusError, "Could not load mailbox status."),
       );
     }
   }, [mailboxStatusError]);
@@ -1764,9 +1774,7 @@ export function useMailApp() {
           body: composeBody,
           htmlBody: plainTextMode ? "" : composeHtmlBody,
         });
-      const internalDomain = resolveEncryptionInternalDomain(
-        config?.defaultDomain,
-      );
+      const internalDomain = sendingMailDomain(config);
       const willEncrypt = shouldEncryptOutgoingMail(
         allRecipients,
         internalDomain,
@@ -2369,9 +2377,7 @@ export function useMailApp() {
       if (recipients.length === 0 && sender.trim()) {
         recipients = [normalizeEmailAddress(sender)];
       }
-      const internalDomain = resolveEncryptionInternalDomain(
-        config?.defaultDomain,
-      );
+      const internalDomain = sendingMailDomain(config);
       const quotedBody = date
         ? `\n\n---\nOn ${date}, ${sender} wrote:\n${body}`
         : "";
@@ -3329,7 +3335,7 @@ export function useMailApp() {
 
       if (accountId) {
         const result = await mailDemoApiService.syncAccount(accountId);
-        handleRealtimeSync(result);
+        handleRealtimeSync(parseMailSyncResponse(result));
       }
     };
     setIsRefreshing(true);
@@ -3578,7 +3584,7 @@ export function useMailApp() {
     resolveMailServerPolicy({ configPolicy: config?.serverLimits ?? null });
   const composeScheduling = {
     maxDelayedSendSeconds: composeMailPolicy.maxDelayedSendSeconds,
-    internalDomain: resolveEncryptionInternalDomain(config?.defaultDomain),
+    internalDomain: config?.defaultDomain ?? null,
     timezone: resolveTimezone(settings?.timezone),
     timeFormat,
     weekStartsOn: ((settings?.weekStartDay ?? 1) % 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6,

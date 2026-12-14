@@ -37,6 +37,13 @@ impl FromRequestParts<AppState> for RouteUser {
             })
             .ok_or(AppError::Unauthenticated)?;
         step_up(state, &parts.headers, &active).await?;
+        if !(parts.method == axum::http::Method::DELETE && parts.uri.path() == "/api/account")
+            && crate::account::service::deletion_pending(&state.db, &active.user.id).await?
+        {
+            return Err(AppError::Conflict(
+                "Account deletion is pending. Retry deleting your account.".into(),
+            ));
+        }
         encryption_protocol(
             state,
             &parts.headers,

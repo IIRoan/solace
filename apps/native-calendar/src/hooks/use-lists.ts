@@ -142,8 +142,8 @@ export function useNativeListEventSheet() {
 }
 
 /** Films, series, anime and games matching what is typed in the Lists search field. */
-export function useNativeListSearch(text: string, kind: string | null) {
-  return useListSearch(calendarApiService, text, kind);
+export function useNativeListSearch(text: string, kind: string | null, submitted = false) {
+  return useListSearch(calendarApiService, text, kind, submitted);
 }
 
 /** Saves an idea, refusing content that would not parse back and so leave the idea unopenable. */

@@ -305,6 +305,7 @@ describe("resolveSignedMailContent", () => {
 
 describe("sealOutgoingMessageBody signing", () => {
   const getRecipientPublicKey = async (email: string) => `key:${email}`;
+  const hasSavedRecipientKey = async () => false;
 
   it("sends signed PGP/MIME to outside recipients with a sealed Sent copy of the unsigned content", async () => {
     const { sealer, sign, encrypt } = sealerFor(alice);
@@ -315,6 +316,7 @@ describe("sealOutgoingMessageBody signing", () => {
       content,
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
       sign: true,
     });
     expect(body).toMatchObject({ kind: "signed", encrypted: false, textBody: "", sentCopyCiphertext: { blobId: "sealed", size: 10 } });
@@ -323,6 +325,24 @@ describe("sealOutgoingMessageBody signing", () => {
     expect(encrypt).toHaveBeenCalledTimes(1);
     expect(encrypt.mock.calls[0]?.[0].recipientPublicKeysArmored).toEqual([alice.publicKeyArmored]);
     expect(encrypt.mock.calls[0]?.[0].plaintext).not.toContain("multipart/signed");
+  });
+
+  it("never signs mail in the clear for a recipient whose key this device saved", async () => {
+    const { sealer, sign, encrypt } = sealerFor(alice);
+    await expect(
+      sealOutgoingMessageBody({
+        recipients: ["bob@example.com"],
+        senderEmail: "alice@solace.test",
+        internalDomain: "solace.test",
+        content,
+        sealer,
+        getRecipientPublicKey,
+        hasSavedRecipientKey: async () => true,
+        sign: true,
+      }),
+    ).rejects.toThrow("saved encryption key");
+    expect(sign).not.toHaveBeenCalled();
+    expect(encrypt).not.toHaveBeenCalled();
   });
 
   it("keeps plaintext external mail unsigned when the setting is off", async () => {
@@ -334,6 +354,7 @@ describe("sealOutgoingMessageBody signing", () => {
       content,
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
     });
     expect(body.kind).toBe("plaintext");
     expect(sign).not.toHaveBeenCalled();
@@ -348,6 +369,7 @@ describe("sealOutgoingMessageBody signing", () => {
       content,
       sealer,
       getRecipientPublicKey,
+      hasSavedRecipientKey,
       sign: true,
     });
     expect(body.kind).toBe("inline");

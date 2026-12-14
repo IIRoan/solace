@@ -31,4 +31,4 @@ appId: ${APP_ID}
     file: ../common/open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
-- assertVisible: ".*Maestro body survives encrypted draft storage.*"
+- runFlow: ../common/roundtrip-body.yaml

@@ -38,12 +38,8 @@ appId: ${APP_ID}
       - assertVisible:
           id: calendar-name
           text: Maestro calendar
-- hideKeyboard
-- waitForAnimationToEnd
-- assertVisible:
-    text: Create calendar
-    enabled: true
-- tapOn: Create calendar
+# Submit the verified name without swiping the drawer to dismiss its keyboard before a Create tap.
+- pressKey: Enter
 - extendedWaitUntil:
     notVisible: Create calendar
     timeout: 30000
@@ -63,7 +59,8 @@ appId: ${APP_ID}
     env:
       TEXT: Maestro renamed calendar
 - assertVisible: Maestro renamed calendar
-- hideKeyboard
+# Rename has no submit handler, so Return dismisses the keyboard before the Save button is tapped.
+- pressKey: Enter
 - waitForAnimationToEnd
 - scrollUntilVisible:
     element:

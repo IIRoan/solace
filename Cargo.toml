@@ -40,9 +40,9 @@ uuid = { version = "1", features = ["v4"] }
 hex = "0.4"
 # Picked over mimalloc and glibc by `cargo xtask mem-budget` (plan 001, step 4a).
 tikv-jemallocator = "0.7"
-# Better Auth passwords: scrypt over the NFKC-normalized password.
+# Better Auth password hashes: scrypt over the NFKC-normalized auth key.
 scrypt = { version = "0.12", default-features = false }
-# Derives the auth key from raw passwords that shipped binaries still send; scrypt already depends on it.
+# Derives auth keys for the accounts the API suite and its tooling create; scrypt already depends on it.
 pbkdf2 = "0.13"
 unicode-normalization = "0.1"
 # Prisma `cuid()` ids.

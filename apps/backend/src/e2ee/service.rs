@@ -316,12 +316,11 @@ pub async fn store_password_envelope(
     user: &RouteUser,
     request: PasswordEnvelopeRequest,
 ) -> Result<PasswordEnvelope, AppError> {
-    if request.enrollment_auth_key.as_deref().is_some_and(|proof| {
-        !matches!(
-            crate::auth::password::Presented::of(proof),
-            crate::auth::password::Presented::AuthKey(_)
-        )
-    }) {
+    if request
+        .enrollment_auth_key
+        .as_deref()
+        .is_some_and(|proof| !crate::auth::password::is_auth_key(proof))
+    {
         return Err(AppError::field(
             "Only a derived auth key is accepted",
             "enrollmentAuthKey",
@@ -341,27 +340,28 @@ pub async fn store_password_envelope(
         request.enrollment_auth_key.as_deref(),
         credential.as_deref(),
     ) {
-        (Some(proof), Some(stored))
-            if matches!(
-                crate::auth::password::Presented::of(proof),
-                crate::auth::password::Presented::AuthKey(_)
-            ) =>
-        {
-            matches!(
-                crate::auth::password::verify(stored, proof, &user.email)
-                    .await
-                    .map_err(AppError::internal)?,
-                crate::auth::password::Verdict::Match { .. }
-            )
-        }
+        (Some(proof), Some(stored)) => crate::auth::password::verify(stored, proof)
+            .await
+            .map_err(AppError::internal)?,
         _ => false,
     };
+    let expected = (
+        request.expected_kdf_salt.clone(),
+        request.expected_wrapped_account_key.clone(),
+    );
     let keys = password_keys(request)?;
     let transaction = state.db.begin().await?;
     super::migration::lock_account(&transaction, &user.id).await?;
     if let Some(current) = queries::password_envelope(&transaction, &user.id).await? {
         if create_only || was_initial || supplied_proof {
             return Ok(password_record(current));
+        }
+        if expected.0.as_deref() != Some(current.kdf_salt.as_str())
+            || expected.1.as_deref() != Some(current.wrapped_account_key.as_str())
+        {
+            return Err(AppError::Conflict(
+                "The encryption envelope changed; sign in again.".into(),
+            ));
         }
         if keys.key_version != current.key_version {
             return Err(AppError::Conflict(
@@ -592,6 +592,8 @@ mod tests {
         parallelism: Option<i32>,
     ) -> PasswordEnvelopeRequest {
         PasswordEnvelopeRequest {
+            expected_kdf_salt: None,
+            expected_wrapped_account_key: None,
             create_only: None,
             enrollment_auth_key: None,
             kdf_algorithm: algorithm.map(Into::into),

@@ -40,12 +40,20 @@ async fn run(config: Config) -> anyhow::Result<()> {
         .mail_receipt_polling
         .then(|| realtime::start(state.clone()));
     let mail_maintenance = solace_server::mail::maintenance::start(state.clone());
+    let account_deletions = Some(solace_server::account::service::start_deletions(
+        state.clone(),
+    ));
     let stopping = state.clone();
     let shutdown = async move {
         shutdown_signal().await;
-        for task in [calendar_sync, receipt_poll, mail_maintenance]
-            .into_iter()
-            .flatten()
+        for task in [
+            calendar_sync,
+            receipt_poll,
+            mail_maintenance,
+            account_deletions,
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }

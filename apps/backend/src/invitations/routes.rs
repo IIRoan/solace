@@ -12,7 +12,7 @@ use super::service;
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::http::extract::ValidJson;
-use crate::http::schemas::invitation_import_status_schema;
+use crate::http::schemas::{event_content_schema, invitation_import_status_schema};
 use crate::http::zod;
 use crate::request_schema;
 use crate::state::AppState;
@@ -26,7 +26,7 @@ request_schema!(ImportInvitationRequest => zod::object([
     ("encryption", zod::array(zod::object([
         ("externalId", zod::string().min(1).max(512)),
         ("eventId", zod::string().min(1).max(64)),
-        ("encryptedContent", zod::string().min(1)),
+        ("encryptedContent", event_content_schema().min(1)),
         ("blindIndexTokens", zod::array(zod::string().min(1)).optional()),
         ("encryptionKeyVersion", zod::number().int().gte(1.0).max(zod::I32_MAX).optional()),
     ]).strict()).optional()),

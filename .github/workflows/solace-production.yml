@@ -49,7 +49,7 @@ jobs:
           git -C "$release_tree" -c user.name=github-actions -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Request Solace production images"
           refs=("HEAD:refs/heads/$requests_branch")
-          if jq -e --arg revision "$GITHUB_SHA" '.data | [.api, .notifications, .stalwart] | index($revision) != null' \
+          if jq -e --arg revision "$GITHUB_SHA" '.data.stalwart == $revision' \
             "$release_tree/requests.json" >/dev/null; then
             refs+=("$GITHUB_SHA:refs/tags/solace-build-$GITHUB_SHA")
           fi

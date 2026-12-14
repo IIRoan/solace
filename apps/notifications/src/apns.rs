@@ -317,7 +317,7 @@ impl Apns {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use p256::ecdsa::VerifyingKey;
     use p256::ecdsa::signature::Verifier;
     use p256::pkcs8::{EncodePrivateKey, LineEnding};
@@ -419,7 +419,7 @@ mod tests {
         ));
     }
 
-    async fn apns_answering(
+    pub(crate) async fn apns_answering(
         reply: impl Fn(&str) -> Reply + Send + Sync + 'static,
     ) -> (FakeStalwart, Apns) {
         let fake = FakeStalwart::start(move |request| reply(&request.path)).await;

@@ -157,41 +157,45 @@ impl Worker {
             }
         }
         let due_error = due.err().map(|error| error.to_string());
-        let claimed = jobs::claim_pending(&self.db, CLAIM_LIMIT)
-            .await
-            .map_err(|error| match &due_error {
-                Some(due) => format!("{due}; {error}"),
-                None => error.to_string(),
-            })?;
-        if claimed.is_empty() {
-            return due_error.map_or(Ok(()), Err);
-        }
         let (mut sent, mut skipped, mut failed) = (0, 0, 0);
-        for job in &claimed {
-            match self.dispatch(job).await {
-                Ok(()) => {
-                    sent += 1;
-                    self.status().processed += 1;
-                    if let Err(error) = jobs::mark_sent(&self.db, &job.id).await {
-                        tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Job sent but could not be marked sent");
+        for _ in 0..CLAIM_LIMIT {
+            let claimed =
+                jobs::claim_pending(&self.db, 1)
+                    .await
+                    .map_err(|error| match &due_error {
+                        Some(due) => format!("{due}; {error}"),
+                        None => error.to_string(),
+                    })?;
+            if claimed.is_empty() {
+                break;
+            }
+            for job in &claimed {
+                match self.dispatch(job).await {
+                    Ok(()) => {
+                        sent += 1;
+                        self.status().processed += 1;
+                        if let Err(error) = jobs::mark_sent(&self.db, &job.id).await {
+                            tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Job sent but could not be marked sent");
+                        }
+                        if let Err(error) = jobs::insert_log(&self.db, job, "sent").await {
+                            tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to write the notification log");
+                        }
                     }
-                    if let Err(error) = jobs::insert_log(&self.db, job, "sent").await {
-                        tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to write the notification log");
-                    }
-                }
-                Err(Undelivered::Skipped) => skipped += 1,
-                Err(Undelivered::Failed(message)) => {
-                    failed += 1;
-                    self.status().failed += 1;
-                    self.record_error(&message);
-                    tracing::error!(kind = %job.kind(), channel = %job.channel, error = %redact_pii(&message), "Failed to send job");
-                    if let Err(error) = jobs::insert_log(&self.db, job, "failed").await {
-                        tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to write the notification failure log");
-                    }
-                    let delay = jobs::retry_delay(job.attempts);
-                    if let Err(error) = jobs::mark_failed(&self.db, &job.id, delay, &message).await
-                    {
-                        tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to reschedule the job");
+                    Err(Undelivered::Skipped) => skipped += 1,
+                    Err(Undelivered::Failed(message)) => {
+                        failed += 1;
+                        self.status().failed += 1;
+                        self.record_error(&message);
+                        tracing::error!(kind = %job.kind(), channel = %job.channel, error = %redact_pii(&message), "Failed to send job");
+                        if let Err(error) = jobs::insert_log(&self.db, job, "failed").await {
+                            tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to write the notification failure log");
+                        }
+                        let delay = jobs::retry_delay(job.attempts);
+                        if let Err(error) =
+                            jobs::mark_failed(&self.db, &job.id, delay, &message).await
+                        {
+                            tracing::warn!(job_id = %job.id, error = %redact_pii(&error.to_string()), "Failed to reschedule the job");
+                        }
                     }
                 }
             }
@@ -201,6 +205,13 @@ impl Worker {
     }
 
     async fn dispatch(&self, job: &Job) -> Result<(), Undelivered> {
+        if job.kind() == "event_reminder"
+            && !TEST_EVENT_IDS.contains(&job.event_id())
+            && !jobs::reminder_current(&self.db, job).await?
+        {
+            jobs::mark_skipped(&self.db, &job.id).await?;
+            return Err(Undelivered::Skipped);
+        }
         if job.attempts >= MAX_ATTEMPTS {
             return self.skip(job, "max delivery attempts exceeded").await;
         }
@@ -213,16 +224,15 @@ impl Worker {
 
     /// Marks the job skipped; a skipped reminder push that stood in for the email queues that email, atomically.
     async fn skip(&self, job: &Job, reason: &str) -> Result<(), Undelivered> {
-        if job.channel == "push" && job.payload.email_fallback {
+        if job.channel == "push"
+            && job.payload.email_fallback
+            && jobs::delivered_devices(&self.db, &job.id).await?.is_empty()
+            && jobs::reminder_current(&self.db, job).await?
+        {
             let mut tx = self.db.begin().await?;
             jobs::mark_skipped(&mut *tx, &job.id).await?;
-            schedule::queue_email_fallback(
-                &mut *tx,
-                &job.user_id,
-                job.event_id(),
-                job.minutes_before(),
-            )
-            .await?;
+            schedule::queue_email_fallback(&mut *tx, &job.user_id, job.event_id(), &job.payload)
+                .await?;
             tx.commit().await?;
         } else {
             jobs::mark_skipped(&self.db, &job.id).await?;
@@ -278,6 +288,11 @@ impl Worker {
                 return self.skip(job, "no devices for this push kind").await;
             }
         }
+        let delivered = jobs::delivered_devices(&self.db, &job.id).await?;
+        devices.retain(|device| !delivered.contains(&device.token_hash));
+        if devices.is_empty() && !delivered.is_empty() {
+            return Ok(());
+        }
         let notification = match kind {
             "new_mail" => {
                 let count = job.payload.inbound_count.unwrap_or_default().max(1);
@@ -315,7 +330,10 @@ impl Worker {
         let mut sent = 0;
         for device in &devices {
             match self.send_to_device(apns, device, &notification).await {
-                Ok(()) => sent += 1,
+                Ok(()) => {
+                    jobs::record_push_delivery(&self.db, &job.id, &device.token_hash).await?;
+                    sent += 1;
+                }
                 Err(error) => {
                     tracing::warn!(bundle = %device.bundle_id, environment = %device.environment, error = %redact_pii(&error.to_string()), "APNs delivery failed");
                     last_error = Some(error);

@@ -611,7 +611,7 @@ async function bootstrapUser(
 export async function storePasswordEnvelopeForActiveSession(
   userId: string,
   password: string,
-  { createOnly = true }: { createOnly?: boolean } = {},
+  { createOnly = true, expected }: { createOnly?: boolean; expected?: { kdfSalt: string; wrappedAccountKey: string } } = {},
 ): Promise<boolean> {
   const session = getActiveE2eeSession();
 
@@ -629,6 +629,7 @@ export async function storePasswordEnvelopeForActiveSession(
     {
       ...envelope,
       createOnly,
+      ...(expected ? { expectedKdfSalt: expected.kdfSalt, expectedWrappedAccountKey: expected.wrappedAccountKey } : {}),
       ...(createOnly ? await enrollmentProof(password) : {}),
     },
     {
@@ -687,9 +688,11 @@ export async function storePasswordEnvelopeForActiveSession(
 async function rewrapWithSignInPassword(
   userId: string,
   password: string,
+  expected: { kdfSalt: string; wrappedAccountKey: string },
 ): Promise<void> {
   await storePasswordEnvelopeForActiveSession(userId, password, {
     createOnly: false,
+    expected,
   }).catch((error: unknown) => {
     log.warn("Failed to store the encryption envelope", { userId, error });
   });
@@ -743,7 +746,7 @@ export async function unlockWithSignInPassword(
         deviceEnvelopeSalt: (await getStoredE2eeDevice(userId))?.envelopeSalt,
       })
     )
-      await rewrapWithSignInPassword(userId, password);
+      await rewrapWithSignInPassword(userId, password, envelope);
     return null;
   }
 
@@ -761,7 +764,7 @@ export async function unlockWithSignInPassword(
           unlocked.bootstrap?.passwordEnvelope?.kdfSalt ?? envelope.kdfSalt,
       })
     ) {
-      await rewrapWithSignInPassword(userId, password);
+      await rewrapWithSignInPassword(userId, password, unlocked.bootstrap?.passwordEnvelope ?? envelope);
     }
   }
 

@@ -9,8 +9,9 @@ use solace_api_types::auth::{
 use solace_api_types::e2ee::PasswordEnvelopeRequest;
 
 use super::api::{ApiError, codes, json, validate};
+use super::email_password::require_auth_key;
 use super::hooks;
-use super::password::{self, Presented};
+use super::password;
 use super::pipeline::AuthBody;
 use crate::e2ee::recovery::{self, Completed, Reset};
 use crate::e2ee::service;
@@ -70,18 +71,12 @@ pub async fn complete(
         let body: RecoveryCompleteRequest =
             validate(RecoveryCompleteRequest::schema(), body.as_ref(), "body")?;
         // Only a derived key: a raw password here would reach a server that may already hold the kit.
-        if !matches!(Presented::of(&body.new_password), Presented::AuthKey(_)) {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "AUTH_KEY_REQUIRED",
-                "Update Solace to reset your password",
-            ));
-        }
+        require_auth_key(&body.new_password)?;
         let envelope = service::password_keys(body.password_envelope).map_err(|_| {
             ApiError::message(StatusCode::BAD_REQUEST, "Invalid encryption envelope")
         })?;
         // Check the kit before hashing a new password; both checks share the bounded credential hasher.
-        let Some(found) = recovery::verified_user(
+        if recovery::verified_user(
             &state.db,
             &body.email,
             &body.recovery_auth_key,
@@ -89,10 +84,11 @@ pub async fn complete(
         )
         .await
         .map_err(|_| ApiError::internal())?
-        else {
+        .is_none()
+        {
             return Err(invalid_kit());
-        };
-        let password_hash = password::hash(&body.new_password, &found.email)
+        }
+        let password_hash = password::hash(&body.new_password)
             .await
             .map_err(|_| ApiError::internal())?;
         let reset = Reset {

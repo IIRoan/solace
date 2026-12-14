@@ -34,11 +34,15 @@ export {
   finishEncryptionMigration,
   upgradeStoredEncryption,
 } from "./encryption-upgrade";
-export { respondToMailInvitation } from "./mail-invitation-response";
+export {
+  loadMailInvitationEvent,
+  respondToMailInvitation,
+} from "./mail-invitation-response";
 export type {
   MailInvitationResponse,
   MailInvitationResponseInput,
 } from "./mail-invitation-response";
+export { readRecentContacts, writeRecentContacts } from "./recent-contacts";
 export { createSolaceProfileLookupBatcher } from "./solace-profile-lookup";
 
 export { InviteApiService } from "./invite-api-service";
@@ -51,6 +55,7 @@ export type {
 export { NoopE2eeProvider } from "@workspace/e2ee";
 export type { E2eeProvider } from "@workspace/e2ee";
 
+export { MailApiService } from "./mail-api-service";
 export {
   MailTrustApiService,
   MailTrustClient,

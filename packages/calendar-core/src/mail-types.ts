@@ -46,14 +46,6 @@ export type MailSignup = {
   encryptionAtRestEnabled: boolean;
 };
 
-export type MailDirectoryKey = {
-  email: string;
-  publicKeyArmored: string;
-  fingerprint: string;
-  source: string;
-  trust: string;
-};
-
 export type MailVaultBackup = {
   email: string;
   vaultVersion: number;

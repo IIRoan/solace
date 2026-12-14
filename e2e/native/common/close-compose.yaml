@@ -1,6 +1,7 @@
 appId: ${APP_ID}
 ---
 - waitForAnimationToEnd
+- runFlow: dismiss-keyboard-tutorial.yaml
 - tapOn:
     text: Close
     retryTapIfNoChange: false

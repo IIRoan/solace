@@ -21,7 +21,8 @@ import { listPreviewSnippet } from "./mail-preview";
 import { classifyMessageEncryption } from "./message-security";
 import type { JmapEmailMessage, LabelDef, MailAccountStatus } from "./types";
 
-export const MAIL_OFFLINE_SNAPSHOT_VERSION = 2;
+// Version 3: snapshots from before the mail domain was pinned are dropped, so a restored config was always checked.
+export const MAIL_OFFLINE_SNAPSHOT_VERSION = 3;
 const MAX_LISTS = 6;
 const MAX_MESSAGES_PER_LIST = MAILBOX_MESSAGES_PAGE_SIZE;
 const MAX_THREADS = 20;

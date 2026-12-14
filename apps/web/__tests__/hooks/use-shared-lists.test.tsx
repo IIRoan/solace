@@ -106,8 +106,8 @@ describe("shared list writes", () => {
     await settle();
 
     expect(api.createListIdea).toHaveBeenCalledWith("c".repeat(32), content, { id: SHARE_ID, key: KEY });
-    expect(api.updateListIdea).toHaveBeenNthCalledWith(1, "a".repeat(32), content, { id: SHARE_ID, key: KEY });
-    expect(api.updateListIdea).toHaveBeenNthCalledWith(2, "b".repeat(32), content, null);
+    expect(api.updateListIdea).toHaveBeenNthCalledWith(1, "a".repeat(32), content, { id: SHARE_ID, key: KEY }, expect.any(Date));
+    expect(api.updateListIdea).toHaveBeenNthCalledWith(2, "b".repeat(32), content, null, expect.any(Date));
     expect(result.current?.share.data?.id).toBe(SHARE_ID);
   });
 
@@ -211,7 +211,7 @@ describe("refreshing old pictures", () => {
     await settle();
 
     expect(api.previewListLink).toHaveBeenCalledTimes(1);
-    expect(api.updateListIdea).toHaveBeenCalledWith("a".repeat(32), { ...linked.content, image: sharper }, null);
+    expect(api.updateListIdea).toHaveBeenCalledWith("a".repeat(32), { ...linked.content, image: sharper }, null, linked.updatedAt);
     expect(api.updateUserSettings).toHaveBeenCalledWith({ listPicturesVersion: LIST_PICTURES_VERSION }, expect.any(Function));
     const cached = queryClient.getQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY);
     expect(cached?.ideas[0]?.content?.note).toBe("Co-op night");
@@ -224,6 +224,26 @@ describe("refreshing old pictures", () => {
 
     expect(api.previewListLink).not.toHaveBeenCalled();
     expect(api.updateListIdea).not.toHaveBeenCalled();
+  });
+
+  it("reapplies a delayed picture to the latest partner edit after a version conflict", async () => {
+    const { api, queryClient } = mountRefresh(LIST_PICTURES_VERSION - 1);
+    const fresh = { ...linked, updatedAt: new Date(linked.updatedAt.getTime() + 1), content: { ...linked.content, note: "Partner's new note" } };
+    api.listListIdeas.mockResolvedValue({ ideas: [fresh], share: null });
+    api.updateListIdea.mockRejectedValueOnce({ statusCode: 409, error: "Conflict", message: "Idea changed" });
+    await settle();
+    await settle();
+    expect(api.updateListIdea).toHaveBeenLastCalledWith(linked.id, { ...fresh.content, image: sharper }, null, fresh.updatedAt);
+    expect(queryClient.getQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY)?.ideas[0]?.content?.note).toBe("Partner's new note");
+  });
+
+  it("drops a delayed picture when the source link changed during a conflict", async () => {
+    const { api } = mountRefresh(LIST_PICTURES_VERSION - 1);
+    api.listListIdeas.mockResolvedValue({ ideas: [{ ...linked, content: { ...linked.content, source: { url: "https://example.com/changed" } } }], share: null });
+    api.updateListIdea.mockRejectedValueOnce({ statusCode: 409, error: "Conflict", message: "Idea changed" });
+    await settle();
+    await settle();
+    expect(api.updateListIdea).toHaveBeenCalledTimes(1);
   });
 
   it.each([

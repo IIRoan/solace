@@ -982,9 +982,27 @@ it("hierarchy failures report only fixed categories", () => {
   }
 });
 
+it("a failed mailbox setup keeps the independent picker check but blocks message moves", async () => {
+  const setup = "04-mailboxes-and-labels";
+  const picker = "05-attachments-and-filters";
+  const moves = "06-message-actions";
+  useScenarios({ mail: ["01-unlock-and-draft", setup, picker, moves, "offline", "sign-out"] });
+  const root = journeyRoot(FIXTURE, { E2E_APP: "mail" });
+  const calls = recordJourneys((name) => name === setup);
+  expect(await aborts(main("ios"))).toBe(true);
+  expect(calls).toEqual([
+    ["calendar", "01-authentication"],
+    ["mail", "01-unlock-and-draft"],
+    ["mail", setup],
+    ["mail", picker],
+  ]);
+  const results: JourneyResult[] = read(join(root, "artifacts/results.json")).results;
+  expect(results.filter(({ passed }) => !passed).map(({ name }) => name)).toEqual([setup]);
+});
+
 it("mail recovery order and prerequisite failures", async () => {
   const conversation = ["07-conversation-first-message", "08-conversation-replies", "09-conversation-reader"];
-  const content = ["01-unlock-and-draft", "04-mailboxes-and-labels"];
+  const content = ["01-unlock-and-draft", "04-mailboxes-and-labels", "06-message-actions"];
   useScenarios({ calendar: ["01-authentication"], mail: [...content, ...conversation, "offline", "sign-out"] });
   const expected = [
     ["calendar", "01-authentication"],

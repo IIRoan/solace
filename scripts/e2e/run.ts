@@ -1005,6 +1005,10 @@ export async function main(platform: string, { diagnostic = false, resume = fals
     const names = scenarioNames(app).filter((name) => !done.includes(name));
     if (names.length === 0) throw new Error(`No ${app} user journeys found`);
     for (const name of names) {
+      if (app === "mail" && name === "06-message-actions") {
+        const mailbox = results.find((result) => result.app === "mail" && result.name === "04-mailboxes-and-labels");
+        abortUnless(mailbox?.passed === true, "The custom mailbox prerequisite failed");
+      }
       const passed = await journey(app, name);
       abortUnless(passed || name !== names[0], `The ${app} authentication/content prerequisite failed`);
     }

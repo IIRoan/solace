@@ -289,6 +289,44 @@ async fn an_update_stores_enabled_schedules_and_reports_skipped_ones() {
 }
 
 #[tokio::test]
+async fn removing_or_replacing_reminders_cancels_their_queued_work() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let event = upcoming_event(&mut user).await;
+    put(
+        &mut user,
+        &event,
+        to_json(&update(vec![setting("email", 15, true)])),
+    )
+    .await;
+    for remove in [false, true] {
+        let id = crate::helpers::hex(16);
+        sqlx::query("INSERT INTO notification_job (id,user_id,kind,channel,event_id,payload,updated_at) VALUES ($1,$2,'event_reminder','email',$3,'{}',NOW())")
+            .bind(&id).bind(&user.id).bind(&event).execute(&app.db).await.unwrap();
+        if remove {
+            ok(user
+                .delete(&format!("/api/notifications/event/{event}"))
+                .await
+                .expect_status(200));
+        } else {
+            put(
+                &mut user,
+                &event,
+                to_json(&update(vec![setting("email", 30, true)])),
+            )
+            .await;
+        }
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM notification_job WHERE id = $1")
+                .bind(id)
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(status, "skipped");
+    }
+}
+
+#[tokio::test]
 async fn the_reminder_field_follows_the_earliest_enabled_email_reminder() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

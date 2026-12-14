@@ -13,7 +13,7 @@ use super::service;
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::http::extract::ValidJson;
-use crate::http::schemas::{calendar_color_schema, encrypted_name_fields};
+use crate::http::schemas::{calendar_color_schema, encrypted_name_fields, entity_name_schema};
 use crate::http::zod;
 use crate::request_schema;
 use crate::state::AppState;
@@ -22,7 +22,7 @@ request_schema!(CreateCategoryRequest => zod::object([
     ("color", calendar_color_schema()),
 ])
 .extend(encrypted_name_fields())
-.extend([("encryptedName", zod::string())])
+.extend([("encryptedName", entity_name_schema())])
 .strict());
 
 request_schema!(UpdateCategoryRequest => zod::object([

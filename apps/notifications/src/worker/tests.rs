@@ -93,13 +93,143 @@ async fn due_reminders_become_one_job_per_channel_once() {
     payload.as_object_mut().unwrap().remove("dueAt");
     assert_eq!(
         payload,
-        json!({"kind": "event_reminder", "eventId": "e1", "minutesBefore": 15})
+        json!({"kind": "event_reminder", "eventId": "e1", "scheduleId": "n1", "minutesBefore": 15})
     );
     let sent: bool = sqlx::query_scalar("SELECT is_sent FROM event_notification WHERE id = 'n1'")
         .fetch_one(&worker.db)
         .await
         .unwrap();
     assert!(sent);
+}
+
+#[tokio::test]
+async fn deleted_users_cannot_get_late_delivery_logs() {
+    let (_scratch, worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    schedule::claim_due(&worker.db, utc_now()).await.unwrap();
+    let job = jobs::claim_pending(&worker.db, 1).await.unwrap().remove(0);
+    exec(&worker.db, "DELETE FROM \"user\" WHERE id = 'u1'").await;
+    jobs::mark_sent(&worker.db, &job.id).await.unwrap();
+    jobs::insert_log(&worker.db, &job, "sent").await.unwrap();
+    let logs: i64 = sqlx::query_scalar("SELECT count(*) FROM notification_log")
+        .fetch_one(&worker.db)
+        .await
+        .unwrap();
+    assert_eq!(logs, 0);
+}
+
+#[tokio::test]
+async fn accepted_devices_are_not_retried_and_never_trigger_fallback() {
+    use solace_server::integrations::stalwart::fake::Reply;
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    exec(&worker.db, "INSERT INTO push_device (id, user_id, platform, bundle_id, environment, token, token_hash, updated_at) VALUES ('d1','u1','ios','onl.solace.calendar','production','accepted','h1',NOW()), ('d2','u1','ios','onl.solace.calendar','production','rejected','h2',NOW())").await;
+    exec(&worker.db, "INSERT INTO mail_directory_entry (id,user_id,email,local_part,domain,stalwart_account_id,stalwart_domain_id,public_key_armored,public_key_fingerprint,updated_at) VALUES ('m1','u1','ann@solace.test','ann','solace.test','a','d','k','f',NOW())").await;
+    let (fake, apns) = crate::apns::tests::apns_answering(|path| {
+        if path.ends_with("/accepted") {
+            Reply::status(200)
+        } else {
+            Reply::status_json(503, json!({"reason":"ServiceUnavailable"}))
+        }
+    })
+    .await;
+    worker.apns = Some(apns);
+    for _ in 0..MAX_ATTEMPTS {
+        worker.tick().await;
+        exec(
+            &worker.db,
+            "UPDATE notification_job SET available_at = NOW() WHERE status = 'pending'",
+        )
+        .await;
+    }
+    let accepted = fake
+        .requests()
+        .iter()
+        .filter(|request| request.path.ends_with("/accepted"))
+        .count();
+    let rejected = fake
+        .requests()
+        .iter()
+        .filter(|request| request.path.ends_with("/rejected"))
+        .count();
+    assert_eq!(accepted, 1);
+    assert!(rejected > 1);
+    assert_eq!(
+        jobs_of(&worker.db)
+            .await
+            .iter()
+            .filter(|job| job.0 == "email")
+            .count(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_spends_no_attempts_on_work_not_started() {
+    use solace_server::integrations::stalwart::fake::Reply;
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    exec(
+        &worker.db,
+        "UPDATE event_notification SET is_enabled = FALSE",
+    )
+    .await;
+    exec(&worker.db, "INSERT INTO push_device (id,user_id,platform,bundle_id,environment,token,token_hash,updated_at) VALUES ('d1','u1','ios','onl.solace.mail','production','slow','h1',NOW())").await;
+    exec(&worker.db, r#"INSERT INTO notification_job (id,user_id,kind,channel,payload,updated_at) VALUES ('first','u1','new_mail','push','{"kind":"new_mail","emailId":"m1"}',NOW()), ('tail','u1','new_mail','push','{"kind":"new_mail","emailId":"m2"}',NOW())"#).await;
+    let started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let arrived = started.clone();
+    let (release, held) = std::sync::mpsc::channel();
+    let held = std::sync::Mutex::new(held);
+    let (fake, apns) = crate::apns::tests::apns_answering(move |_| {
+        arrived.notify_one();
+        held.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        Reply::status(200)
+    })
+    .await;
+    worker.apns = Some(apns);
+    {
+        let processing = worker.process();
+        tokio::pin!(processing);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                _ = started.notified() => {},
+                result = &mut processing => panic!("Processing ended before cancellation: {result:?}"),
+            }
+        }).await.unwrap();
+    }
+    release.send(()).unwrap();
+    let attempts: Vec<i32> =
+        sqlx::query_scalar("SELECT attempts FROM notification_job ORDER BY attempts")
+            .fetch_all(&worker.db)
+            .await
+            .unwrap();
+    assert_eq!(attempts, [0, 1]);
+    assert!(fake.requests().len() <= 1);
+}
+
+#[tokio::test]
+async fn a_removed_or_replaced_schedule_cancels_retries_and_fallback() {
+    let (_scratch, worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    schedule::claim_due(&worker.db, utc_now()).await.unwrap();
+    let job = jobs::claim_pending(&worker.db, 1).await.unwrap().remove(0);
+    assert!(jobs::reminder_current(&worker.db, &job).await.unwrap());
+    exec(
+        &worker.db,
+        "UPDATE event_notification SET notification_time = notification_time + interval '1 minute'",
+    )
+    .await;
+    assert!(!jobs::reminder_current(&worker.db, &job).await.unwrap());
+    assert!(matches!(
+        worker.dispatch(&job).await,
+        Err(Undelivered::Skipped)
+    ));
+    exec(&worker.db, "DELETE FROM event_notification").await;
+    assert!(!jobs::reminder_current(&worker.db, &job).await.unwrap());
+    assert_eq!(jobs_of(&worker.db).await.len(), 1);
 }
 
 #[tokio::test]

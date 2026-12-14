@@ -1,3 +1,5 @@
+import product from "./product-info.json";
+
 export type ParsedMailAddress = {
   email: string;
   name?: string;
@@ -257,12 +259,38 @@ export function getEmailDomain(value: string): string | null {
   return normalized.slice(atIndex + 1);
 }
 
-/** Configured Solace domain used for outbound encryption decisions. */
-export function resolveEncryptionInternalDomain(
-  defaultDomain: string | null | undefined,
-): string | null {
-  const configured = defaultDomain?.trim().toLowerCase();
-  return configured || null;
+/** The API named a mail domain this build does not trust, so Mail never decides encryption from it. */
+export class UntrustedMailDomainError extends Error {
+  constructor() {
+    super(
+      "The server named a mail domain Solace doesn't use, so Mail stays closed to keep your mail encrypted.",
+    );
+    this.name = "UntrustedMailDomainError";
+  }
+}
+
+// React Native's URL has no `hostname`, so the host is read with a pattern; anything it cannot read counts as production.
+const API_HOST_PATTERN =
+  /^https?:\/\/(\[[^\]]+\]|[^/?#:@\s]+)(?::\d+)?(?:[/?#]|$)/i;
+
+/** The mail domain encryption decisions use: a solace.onl API may name only solace.onl, other APIs also the test domain. */
+export function pinSolaceMailDomain(
+  configured: string,
+  apiBaseUrl: string,
+): string {
+  const domain = configured.trim().toLowerCase();
+  const host = API_HOST_PATTERN.exec(apiBaseUrl.trim())?.[1]
+    ?.toLowerCase()
+    .replace(/\.$/, "");
+  const production =
+    !host ||
+    host === product.mailDomain ||
+    host.endsWith(`.${product.mailDomain}`);
+  const trusted = production
+    ? [product.mailDomain]
+    : [product.mailDomain, product.testMailDomain];
+  if (!trusted.includes(domain)) throw new UntrustedMailDomainError();
+  return domain;
 }
 
 /** True only when every recipient is on the configured Solace domain. */

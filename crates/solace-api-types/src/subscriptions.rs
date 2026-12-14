@@ -77,27 +77,18 @@ pub struct SyncLogCount {
     pub sync_logs: i64,
 }
 
-/// Current clients send `encryptedName`; a readable `name` is only accepted from shipped binaries.
+/// New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateSubscriptionRequest {
     /// A client-proposed id (32 lowercase hex) that the sealed URL is bound to.
     pub id: SubscriptionId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub name: Option<String>,
     /// The name sealed as a calendar name; stored on the mirrored calendar.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub encrypted_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub encryption_key_version: Option<i32>,
+    pub encrypted_name: String,
+    pub encryption_key_version: i32,
     /// Probed and synced once, then stored only as `encryptedUrl` when that is sent.
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub encrypted_url: Option<String>,
+    pub encrypted_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub color: Option<String>,
@@ -106,10 +97,6 @@ pub struct CreateSubscriptionRequest {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateSubscriptionRequest {
-    /// A readable rename from a shipped binary; refused once the name is sealed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub encrypted_name: Option<String>,

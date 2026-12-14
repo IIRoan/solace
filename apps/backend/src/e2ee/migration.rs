@@ -21,26 +21,20 @@ pub async fn migrate(
     owner: &RouteUser,
     request: MigrateAccountKeysRequest,
 ) -> Result<PasswordEnvelope, AppError> {
+    let proof = request.password_envelope.enrollment_auth_key.as_deref();
+    if proof.is_some_and(|proof| !crate::auth::password::is_auth_key(proof)) {
+        return Err(AppError::field(
+            "Only a derived auth key is accepted",
+            "enrollmentAuthKey",
+        ));
+    }
     let credential = crate::auth::store::credential_account(&state.db, &owner.id)
         .await?
         .and_then(|account| account.password);
-    let verified = match (
-        request.password_envelope.enrollment_auth_key.as_deref(),
-        credential.as_deref(),
-    ) {
-        (Some(proof), Some(stored))
-            if matches!(
-                crate::auth::password::Presented::of(proof),
-                crate::auth::password::Presented::AuthKey(_)
-            ) =>
-        {
-            matches!(
-                crate::auth::password::verify(stored, proof, &owner.email)
-                    .await
-                    .map_err(AppError::internal)?,
-                crate::auth::password::Verdict::Match { .. }
-            )
-        }
+    let verified = match (proof, credential.as_deref()) {
+        (Some(proof), Some(stored)) => crate::auth::password::verify(stored, proof)
+            .await
+            .map_err(AppError::internal)?,
         _ => false,
     };
     if !verified {

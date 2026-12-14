@@ -422,6 +422,38 @@ async fn encrypted_entries_are_strictly_validated() {
 }
 
 #[tokio::test]
+async fn a_rule_event_saves_refuse_refuses_the_whole_import() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    for rule in [
+        r#"{"frequency":"monthly","interval":1,"byWeekDay":[1]}"#,
+        r#"{"frequency":"weekly","interval":1,"byMonth":[3]}"#,
+        r#"{"frequency":"daily","interval":1,"count":2,"until":"2099-04-01T00:00:00.000Z"}"#,
+    ] {
+        let mut series = entry("series-token");
+        series.recurrence = Some(rule.into());
+        let error = ok(owner
+            .post(
+                "/api/subscriptions/import-ics",
+                body(&calendar, vec![entry("single-token"), series]),
+            )
+            .await
+            .expect_error(400, "Validation Error", "Invalid recurrence rule format"));
+        assert_eq!(error["details"], json!({"field": "recurrence"}), "{rule}");
+    }
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE user_id = $1",
+            &owner.id
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
 async fn an_entry_keeps_the_id_its_content_is_bound_to() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

@@ -17,7 +17,7 @@ import {
   normalizeMailTrustAddress,
   resolveMailSenderKeySource,
 } from "@workspace/calendar-core";
-import { httpClient } from "@workspace/native-core/lib/api";
+import { httpClient, mailApiService } from "@workspace/native-core/lib/api";
 import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
 import {
@@ -27,7 +27,6 @@ import {
 } from "@workspace/native-core/lib/session-data-lifecycle";
 import { queryClient } from "@workspace/native-core/providers/QueryProvider";
 import { ensureVaultLoaded, isMailVaultCurrent } from "./mail-crypto";
-import { getRecipientKey } from "./mail-api";
 import {
   readMailTrustAnchor,
   writeMailTrustAnchor,
@@ -146,7 +145,7 @@ export async function resolveTrustedMailRecipient(
     }) === "self"
   )
     return vault.vault.publicKeyArmored;
-  const lookup = async () => (await getRecipientKey(email)).publicKeyArmored;
+  const lookup = async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored;
   if (!MAIL_KEY_CONTINUITY_ENABLED) return lookup();
   return resolveMailTrustRecipient({
     client: await clientFor(runtime),
@@ -155,6 +154,14 @@ export async function resolveTrustedMailRecipient(
     review: mailTrustReviewBridge.request,
     isCurrent,
   });
+}
+
+/** Whether this device saved a key for any of these recipients, which then never get unencrypted mail. */
+export async function hasSavedMailKey(
+  runtime: MailRuntime,
+  emails: string[],
+): Promise<boolean> {
+  return (await clientFor(runtime)).hasSavedKey(emails);
 }
 
 export async function lookupPinnedMailSender(
@@ -166,7 +173,7 @@ export async function lookupPinnedMailSender(
       await clientFor(runtime)
     ).verifySender(
       email,
-      async () => (await getRecipientKey(email)).publicKeyArmored,
+      async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored,
     )
   ).senderPublicKeyArmored;
 }
@@ -175,7 +182,7 @@ export async function inspectPinnedMailSender(
   runtime: MailRuntime,
   email: string,
   lookup: () => Promise<string> = async () =>
-    (await getRecipientKey(email)).publicKeyArmored,
+    (await mailApiService.getRecipientKey(email)).publicKeyArmored,
 ) {
   return (await clientFor(runtime)).verifySender(email, lookup);
 }
@@ -190,7 +197,7 @@ export async function reviewMailSenderKey(
   return reviewMailTrustSender({
     client,
     email,
-    lookup: async () => (await getRecipientKey(email)).publicKeyArmored,
+    lookup: async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored,
     review: mailTrustReviewBridge.request,
     isCurrent: () => isSessionDataScopeCurrent(scope),
   });

@@ -1,6 +1,9 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import type { CalendarEvent } from "@workspace/calendar-core";
-import { respondToMailInvitation } from "../mail-invitation-response";
+import {
+  loadMailInvitationEvent,
+  respondToMailInvitation,
+} from "../mail-invitation-response";
 
 const imported = { id: "evt-1", title: "Lunch" } as CalendarEvent;
 const synced = { ...imported, stalwartEventId: "jmap-1" } as CalendarEvent;
@@ -75,5 +78,100 @@ describe("respondToMailInvitation", () => {
     ["the imported copy cannot be loaded", {}, fakeApi({ getInvitationByExternalId: jest.fn(async () => null) }), "Invitation was accepted but could not be loaded."],
   ])("rejects when %s", async (_label, input, api, message) => {
     await expect(respond(api, input)).rejects.toThrow(message);
+  });
+});
+
+describe("loadMailInvitationEvent", () => {
+  const declinedCopy = {
+    ...imported,
+    userId: "user-1",
+    participants: [{ userId: "user-1", role: "attendee", status: "declined" }],
+  } as CalendarEvent;
+
+  function load(
+    api: ReturnType<typeof fakeApi>,
+    input: Partial<Parameters<typeof loadMailInvitationEvent>[2]> = {},
+  ) {
+    const queryClient = { invalidateQueries: jest.fn(async () => undefined) };
+    const refetchInvitation = jest.fn(async () => undefined);
+    const result = loadMailInvitationEvent(api as never, queryClient as never, {
+      inviteUid: "uid-1",
+      method: "REQUEST",
+      icsContent: "BEGIN:VCALENDAR",
+      existing: null,
+      declined: false,
+      refetchInvitation,
+      notLoadedError: "Not loaded.",
+      isCancelled: () => false,
+      ...input,
+    });
+    return { result, queryClient, refetchInvitation };
+  }
+
+  it("seals the copy the invitation query found", async () => {
+    const api = fakeApi();
+    const { result, queryClient } = load(api, { existing: imported });
+    await expect(result).resolves.toEqual({
+      event: { ...imported, sealed: true },
+      error: null,
+      declined: false,
+    });
+    expect(api.importInvitationIcs).not.toHaveBeenCalled();
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["events"] });
+  });
+
+  it("leaves a declined invitation alone", async () => {
+    const api = fakeApi();
+    await expect(load(api, { existing: declinedCopy }).result).resolves.toEqual({
+      event: null,
+      error: null,
+      declined: true,
+    });
+    await expect(load(api, { existing: imported, declined: true }).result).resolves.toEqual({
+      event: null,
+      error: null,
+    });
+    expect(api.sealImportedInvitationIfNeeded).not.toHaveBeenCalled();
+    expect(api.importInvitationIcs).not.toHaveBeenCalled();
+  });
+
+  it("imports, reloads and seals an invitation without a copy", async () => {
+    const api = fakeApi();
+    const { result, refetchInvitation } = load(api);
+    await expect(result).resolves.toEqual({
+      event: { ...imported, sealed: true },
+      error: null,
+      declined: false,
+    });
+    expect(api.importInvitationIcs).toHaveBeenCalledWith("BEGIN:VCALENDAR");
+    expect(refetchInvitation).toHaveBeenCalled();
+    expect(api.getInvitationByExternalId).toHaveBeenCalledWith("uid-1", { syncRemote: false });
+  });
+
+  it.each([
+    ["the import fails", fakeApi({ importInvitationIcs: jest.fn(async () => ({ errors: ["Calendar is read-only."] })) }), "Calendar is read-only."],
+    ["the imported copy cannot be read back", fakeApi({ getInvitationByExternalId: jest.fn(async () => null) }), "Not loaded."],
+  ])("reports when %s", async (_label, api, error) => {
+    await expect(load(api).result).resolves.toEqual(expect.objectContaining({ event: null, error }));
+  });
+
+  it("applies a cancellation and reports why a missing copy was not removed", async () => {
+    const api = fakeApi({
+      importInvitationIcs: jest.fn(async () => ({ errors: ["Unknown event."] })),
+      getInvitationByExternalId: jest.fn(async () => null),
+    });
+    const { result, refetchInvitation } = load(api, { method: "CANCEL", existing: imported });
+    await expect(result).resolves.toEqual({ event: null, error: "Unknown event." });
+    expect(refetchInvitation).toHaveBeenCalled();
+    expect(api.sealImportedInvitationIfNeeded).not.toHaveBeenCalled();
+  });
+
+  it("stops before its next request once the message changed", async () => {
+    const api = fakeApi();
+    const { result, refetchInvitation } = load(api, { isCancelled: () => true });
+    await expect(result).resolves.toBeNull();
+    expect(api.importInvitationIcs).toHaveBeenCalled();
+    expect(refetchInvitation).not.toHaveBeenCalled();
+    expect(api.getInvitationByExternalId).not.toHaveBeenCalled();
   });
 });

@@ -21,7 +21,6 @@ image.workspace = true
 jiff.workspace = true
 p256.workspace = true
 percent-encoding.workspace = true
-pbkdf2.workspace = true
 pgp.workspace = true
 rand.workspace = true
 regex-lite.workspace = true

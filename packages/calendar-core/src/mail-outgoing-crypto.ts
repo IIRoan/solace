@@ -2,8 +2,8 @@ import { assertMailMimeLimits, fitsMailUtf8ByteLimit, MAX_MAIL_MIME_BYTES } from
 import {
   getEmailDomain,
   normalizeEmailAddress,
-  resolveEncryptionInternalDomain,
   shouldEncryptOutgoingMail,
+  UntrustedMailDomainError,
 } from "./mail-addresses";
 import {
   runMailSendAction,
@@ -262,24 +262,37 @@ export async function sendJmapMailCommand<Session>(
 export async function sealOutgoingMessageBody(input: {
   recipients: string[];
   senderEmail: string;
-  internalDomain: string | null | undefined;
+  /** The Solace mail domain from `pinSolaceMailDomain`, never the server's value unchecked. */
+  internalDomain: string;
   content: OutgoingMailContent;
   /** What the self-sealed Sent copy of mail to outside recipients stores, when it differs from what is submitted. */
   sentCopyContent?: OutgoingMailContent;
   sealer: MailSealer;
   getRecipientPublicKey: (email: string) => Promise<string>;
+  /** Whether this device's mail trust state holds a saved key for any of these recipients. */
+  hasSavedRecipientKey: (recipients: string[]) => Promise<boolean>;
   /** Sign mail to outside recipients as PGP/MIME; encrypted mail is always signed inside its ciphertext. */
   sign?: boolean;
 }): Promise<OutgoingMessageBody> {
   const isCurrent = input.sealer.isCurrent;
   assertCurrent(isCurrent);
+  const internalDomain = input.internalDomain.trim().toLowerCase();
+  if (!internalDomain) throw new UntrustedMailDomainError();
   const content = copyContent(input.content);
   const recipients = [...input.recipients];
   const contentFingerprint = await fingerprintMailContent(content, isCurrent);
   assertCurrent(isCurrent);
   const base = { contentFingerprint, isCurrent };
-  const internalDomain = resolveEncryptionInternalDomain(input.internalDomain);
   if (!shouldEncryptOutgoingMail(recipients, internalDomain)) {
+    const outside = recipients.filter(
+      (recipient) => getEmailDomain(normalizeEmailAddress(recipient)) !== internalDomain,
+    );
+    // A correspondent whose key this device saved is never treated as outside Solace, even on another domain.
+    if (await input.hasSavedRecipientKey(outside))
+      throw new Error(
+        "Someone on this message has a saved encryption key, so it can't be sent unencrypted.",
+      );
+    assertCurrent(isCurrent);
     const signedMimeMessage = input.sign ? await signOutgoingMailContent(content, input.sealer) : null;
     const sentCopyCiphertext = await sealMailForSelf(input.sentCopyContent ?? content, input.sealer);
     assertCurrent(isCurrent);

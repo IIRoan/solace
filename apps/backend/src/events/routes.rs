@@ -20,8 +20,8 @@ use crate::error::AppError;
 use crate::http::extract::{ValidJson, ValidQuery};
 use crate::http::schemas::{
     bulk_event_action_schema, calendar_color_schema, client_entity_id_schema,
-    event_content_encryption_fields, event_invitation_content_schema,
-    event_participant_input_schema, refine_invitation_content_body, reminder_field_schema,
+    event_content_encryption_fields, event_content_schema, event_invitation_content_schema,
+    event_participants_schema, refine_invitation_content_body, reminder_field_schema,
     rsvp_status_schema, timezone_schema,
 };
 use crate::http::zod::{self, optional_query_boolean, optional_query_int};
@@ -69,8 +69,8 @@ request_schema!(CreateEventRequest => zod::object([
 ])
 .extend(event_content_encryption_fields())
 .extend([
-    ("encryptedContent", zod::string()),
-    ("participants", zod::array(event_participant_input_schema()).optional()),
+    ("encryptedContent", event_content_schema()),
+    ("participants", event_participants_schema()),
     ("invitationContent", event_invitation_content_schema().optional()),
 ])
 .strict()
@@ -89,7 +89,7 @@ request_schema!(UpdateEventRequest => zod::object([
 ])
 .extend(event_content_encryption_fields())
 .extend([
-    ("participants", zod::array(event_participant_input_schema()).optional()),
+    ("participants", event_participants_schema()),
     ("invitationContent", event_invitation_content_schema().optional()),
 ])
 .strict()
@@ -98,7 +98,7 @@ request_schema!(UpdateEventRequest => zod::object([
 request_schema!(RsvpRequest => zod::object([("status", rsvp_status_schema())]).strict());
 
 request_schema!(SealEncryptionRequest => zod::object([
-    ("encryptedContent", zod::string().min(1)),
+    ("encryptedContent", event_content_schema().min(1)),
     ("blindIndexTokens", zod::array(zod::string().min(1)).optional()),
     ("encryptionKeyVersion", zod::number().int().gte(1.0).max(zod::I32_MAX).optional()),
     ("expectedEncryptedContent", zod::string().min(1).optional()),

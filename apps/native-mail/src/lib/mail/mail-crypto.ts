@@ -18,11 +18,7 @@ import {
   type ParsedMailContent,
 } from "@workspace/calendar-core/mail-mime-parser";
 import { createLogger } from "@workspace/logger";
-import {
-  MailApiError,
-  mailFetch,
-  upsertAccountVaultBackup,
-} from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-mail-migration";
 import {
@@ -50,7 +46,7 @@ import type {
   LabelDef,
   MailVaultKdfParams,
 } from "./types";
-import { looksLikeMimeMessage, decryptPgpMessageLayers, currentMailVerificationKeyIds, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
+import { looksLikeMimeMessage, decryptPgpMessageLayers, currentMailVerificationKeyIds, getErrorMessage, isApiError, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
 import type { MailVaultBackup, MailSenderKeyTrustState, PgpSignatureVerificationState } from "@workspace/calendar-core";
 import {
   encryptMailForRecipients,
@@ -90,19 +86,6 @@ export type MailDecryptResult = {
 };
 
 export type MailSignatureVerificationState = PgpSignatureVerificationState;
-
-function isVaultBackupRecord(value: unknown): value is MailVaultBackup {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.email === "string" &&
-    typeof record.vaultVersion === "number" &&
-    typeof record.encryptedVaultB64 === "string" &&
-    typeof record.kdf === "string" &&
-    typeof record.kdfParams === "object" &&
-    record.kdfParams !== null
-  );
-}
 
 type UnlockedVault = {
   vault: UserKeyVault;
@@ -158,29 +141,6 @@ export function clearVaultCache(): void {
   vaultScope = null;
   vaultLoadingPromise = null;
   releaseVaultUnlock();
-}
-
-// ---------------------------------------------------------------------------
-// Backend API helpers (native auth headers via mailFetch)
-// ---------------------------------------------------------------------------
-
-async function fetchVaultBackup(): Promise<MailVaultBackup> {
-  const url = `${API_BASE_URL.replace(/\/+$/, "")}/api/mail/account/vault-backup`;
-  log.debug("[mail-crypto] fetchVaultBackup: GET");
-
-  const response = await mailFetch(url, { method: "GET" });
-  if (!response.ok) {
-    log.debug("[mail-crypto] fetchVaultBackup: HTTP %d", response.status);
-    throw new Error(`Failed to fetch mail vault backup (HTTP ${response.status}).`);
-  }
-
-  const payload: unknown = await response.json();
-  if (!isVaultBackupRecord(payload)) {
-    throw new Error("Invalid mail vault backup response");
-  }
-  const record = payload;
-  log.debug("[mail-crypto] fetchVaultBackup: received backup kdf=%s", record.kdf);
-  return record;
 }
 
 // ---------------------------------------------------------------------------
@@ -301,10 +261,10 @@ async function doLoadVault(
   log.debug("[mail-crypto] doLoadVault: step 1 — fetching vault backup");
   let backup: MailVaultBackup;
   try {
-    backup = await fetchVaultBackup();
+    backup = await mailApiService.getAccountVaultBackup();
   } catch (err) {
     throw new Error(
-      `Could not load vault backup: ${err instanceof Error ? err.message : String(err)}`,
+      `Could not load vault backup: ${getErrorMessage(err, "the request failed.")}`,
     );
   }
 
@@ -640,9 +600,9 @@ export async function saveVaultLabels(
         passphrase,
         vault.kdfParams ? { ...vault.kdfParams } : KEY_MATERIAL_KDF,
       ),
-    write: (request) => upsertAccountVaultBackup(request),
+    write: (request) => mailApiService.upsertAccountVaultBackup(request),
     reopen: async () => {
-      const backup = await fetchVaultBackup();
+      const backup = await mailApiService.getAccountVaultBackup();
       const secret = backup.wrappedSecret
         ? await unwrapVaultSecret(backup.wrappedSecret, backup.vaultVersion)
         : null;
@@ -653,7 +613,7 @@ export async function saveVaultLabels(
         throw new Error("Your mail keys changed on another device. Reopen Mail and try again.");
       return { vault, passphrase: secret, stored: backup };
     },
-    isConflict: (error) => error instanceof MailApiError && error.statusCode === 409,
+    isConflict: (error) => isApiError(error) && error.statusCode === 409,
     isCurrent: () => cachedVault === current,
   });
   cachedVault = {

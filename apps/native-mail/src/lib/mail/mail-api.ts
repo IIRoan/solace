@@ -1,19 +1,10 @@
-/** Native mail HTTP helpers; requests carry the Better Auth session cookie manually since RN fetch does not. */
-import type {
-  MailAccountStatus,
-  MailBootstrapRequest,
-  MailDemoConfig,
-  MailSignupResponse,
-  MailVaultKdfParams,
-} from "./types";
-import type { MailVaultBackup } from "@workspace/calendar-core";
+/** Native mail transport: JMAP and the mail token carry the Better Auth session cookie manually since RN fetch does not. */
 import { API_BASE_URL } from "@workspace/native-core/lib/constants";
-import { getAuthHeaders } from "@workspace/native-core/lib/api";
+import { getAuthHeaders, mailApiService } from "@workspace/native-core/lib/api";
 import { persistRenewedSessionCookie } from "@workspace/native-core/lib/session-cookie";
 import { createLogger } from "@workspace/logger";
 import {
   createMailAccessTokenManager,
-  type ApiResponse,
   type MailAccessToken,
 } from "@workspace/calendar-client";
 
@@ -37,7 +28,7 @@ export class MailApiError extends Error {
   }
 }
 
-/** `fetch` wrapper that injects the native Better Auth headers; shared with the JMAP client transport. */
+/** `fetch` wrapper that injects the native Better Auth headers for the JMAP transport and the mail token. */
 export async function mailFetch(
   input: string,
   init?: RequestInit,
@@ -50,7 +41,7 @@ export async function mailFetch(
   } else {
     headers.delete("cookie");
   }
-  // repo-rules-allow client-api-boundary: Solace mail API + JMAP transport with native Better Auth headers.
+  // repo-rules-allow client-api-boundary: JMAP transport and the mail token endpoint, which need the raw response.
   const response = await fetch(input, {
     ...init,
     headers,
@@ -60,110 +51,9 @@ export async function mailFetch(
   return response;
 }
 
-async function parseJson<T>(
-  response: Response,
-  operation:
-    | "config"
-    | "account-status"
-    | "bootstrap"
-    | "append-encryption"
-    | "vault-backup"
-    | "directory",
-): Promise<T> {
-  const payload = (await response.json().catch(() => null)) as unknown;
-
-  if (!response.ok) {
-    log.warn("Mail API request failed", {
-      operation,
-      statusCode: response.status,
-    });
-    const message =
-      payload &&
-      typeof payload === "object" &&
-      "message" in payload &&
-      typeof (payload as { message?: unknown }).message === "string"
-        ? (payload as { message: string }).message
-        : `Mail API request failed with status ${response.status}.`;
-    throw new MailApiError(message, response.status);
-  }
-
-  return payload as T;
-}
-
-export async function getMailConfig(): Promise<MailDemoConfig> {
-  const response = await mailFetch(`${backendBaseUrl}/api/mail/config`, {
-    method: "GET",
-  });
-  return parseJson<MailDemoConfig>(response, "config");
-}
-
-export async function getMailAccountStatus(): Promise<MailAccountStatus> {
-  const response = await mailFetch(`${backendBaseUrl}/api/mail/account/`, {
-    method: "GET",
-  });
-  return parseJson<MailAccountStatus>(response, "account-status");
-}
-
-export async function bootstrapAccountMailbox(
-  request: MailBootstrapRequest,
-): Promise<MailSignupResponse> {
-  const response = await mailFetch(
-    `${backendBaseUrl}/api/mail/account/bootstrap`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
-  return parseJson<MailSignupResponse>(response, "bootstrap");
-}
-
-/** Turns off Stalwart's encrypt-on-append under the key-rotation lock, keeping the mailbox's current key. */
-export async function disableAppendEncryption(): Promise<
-  ApiResponse<"SuccessMessage">
-> {
-  const response = await mailFetch(
-    `${backendBaseUrl}/api/mail/account/append-encryption/disable`,
-    { method: "POST" },
-  );
-  return parseJson<ApiResponse<"SuccessMessage">>(
-    response,
-    "append-encryption",
-  );
-}
-
-export async function upsertAccountVaultBackup(request: {
-  vaultVersion: number;
-  encryptedVaultB64: string;
-  kdf: string;
-  kdfParams: MailVaultKdfParams;
-  expectedEncryptedVaultB64?: string;
-}): Promise<MailVaultBackup> {
-  const response = await mailFetch(
-    `${backendBaseUrl}/api/mail/account/vault-backup`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
-  return parseJson<MailVaultBackup>(response, "vault-backup");
-}
-
-export type MailDirectoryKey = ApiResponse<"MailDirectoryKey">;
-
-export async function getRecipientKey(
-  email: string,
-): Promise<MailDirectoryKey> {
-  const response = await mailFetch(
-    `${backendBaseUrl}/api/mail/keys/${encodeURIComponent(email)}`,
-    { method: "GET" },
-  );
-  return parseJson<MailDirectoryKey>(response, "directory");
+/** The JMAP client turns off encrypt-on-append before an outside send. */
+export function disableAppendEncryption() {
+  return mailApiService.disableAppendEncryption();
 }
 
 type MailTokenResponse = {

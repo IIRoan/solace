@@ -981,6 +981,24 @@ describe("useEventForm reminder hydration", () => {
       } as any);
     });
 
+    it.each([["description", 1000], ["location", 255]] as const)("keeps oversized loaded %s intact and refuses a save until shortened", async (field, cap) => {
+      const form = latestFormRef.current;
+      if (!form) throw new Error("Event form was not mounted");
+      await act(async () => { await form.loadEventData({ ...baseEvent, [field]: "x".repeat(cap + 1) }); });
+      const data = makeCalendarData();
+      await act(async () => { await latestFormRef.current?.handleEventSave(data); });
+      expect(data.updateEvent).not.toHaveBeenCalled();
+      const current = latestFormRef.current;
+      if (!current) throw new Error("Event form was not mounted");
+      expect(field === "description" ? current.eventDescription : current.eventLocation).toHaveLength(cap + 1);
+      act(() => {
+        if (field === "description") current.setEventDescription("x".repeat(cap));
+        else current.setEventLocation("x".repeat(cap));
+      });
+      await act(async () => { await latestFormRef.current?.handleEventSave(data); });
+      expect(data.updateEvent).toHaveBeenCalledWith("event-1", expect.objectContaining({ [field]: "x".repeat(cap) }));
+    });
+
     it("keeps the category id when the picker is untouched", async () => {
       await act(async () => {
         await latestFormRef.current!.loadEventData({

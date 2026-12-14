@@ -1,0 +1,12 @@
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      platform: iOS
+      visible: "Speed up your typing.*"
+    commands:
+      - tapOn: Continue
+      - extendedWaitUntil:
+          notVisible: "Speed up your typing.*"
+          timeout: 60000
+      - waitForAnimationToEnd

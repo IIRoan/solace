@@ -56,7 +56,7 @@ appId: ${APP_ID}
     file: ../common/open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
-- assertVisible: ".*Maestro body survives encrypted draft storage.*"
+- runFlow: ../common/roundtrip-body.yaml
 - tapOn: Trash
 - extendedWaitUntil:
     visible: Compose message
@@ -76,7 +76,7 @@ appId: ${APP_ID}
     file: ../common/open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
-- assertVisible: ".*Maestro body survives encrypted draft storage.*"
+- runFlow: ../common/roundtrip-body.yaml
 - tapOn: More
 - tapOn: Restore to inbox
 - extendedWaitUntil:
@@ -94,7 +94,7 @@ appId: ${APP_ID}
     file: ../common/open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
-- assertVisible: ".*Maestro body survives encrypted draft storage.*"
+- runFlow: ../common/roundtrip-body.yaml
 - takeScreenshot: ${SCREENSHOT_DIR}/restored-from-trash
 - runFlow: ../common/go-back.yaml
 - tapOn: Settings
@@ -105,7 +105,11 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: Delete Maestro renamed folder
     direction: DOWN
-- tapOn: Delete Maestro renamed folder
+- waitForAnimationToEnd
+- tapOn:
+    text: Delete Maestro renamed folder
+    enabled: true
+    retryTapIfNoChange: false
 - assertVisible: "Delete mailbox\\?"
 - tapOn: Delete
 - extendedWaitUntil:

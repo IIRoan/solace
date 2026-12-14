@@ -10,7 +10,7 @@ use super::queries;
 use super::sync::unique;
 use crate::http::zod::js_trim;
 use crate::notifications::job_payload::new_mail_payload;
-use crate::telemetry::{log_ref, redact_pii};
+use crate::telemetry::log_ref;
 
 /// `enqueueInboundMailPush`: queues each email of the user's mailbox once, unless app notifications are off; the iOS NSE fetches sender and subject itself.
 pub async fn enqueue<C: ConnectionTrait>(
@@ -48,12 +48,7 @@ pub async fn enqueue<C: ConnectionTrait>(
         match insert_job(db, user_id, payload).await {
             Ok(true) => enqueued += 1,
             Ok(false) => skipped_duplicate += 1,
-            Err(error) => tracing::warn!(
-                user_ref,
-                email_ref = log_ref(email_id),
-                error = %redact_pii(&error.to_string()),
-                "Failed to enqueue mail push"
-            ),
+            Err(error) => return Err(error),
         }
     }
     let email_refs: Vec<String> = email_ids.iter().map(|id| log_ref(id)).collect();

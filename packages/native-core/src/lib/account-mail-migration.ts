@@ -33,7 +33,7 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
   const assertCurrent = () => {
     if (!isCurrent()) throw new Error("Account session changed.");
   };
-  const { calendarApiService, httpClient } = await import("./api");
+  const { calendarApiService, mailApiService } = await import("./api");
   assertCurrent();
   const status = await calendarApiService.getEncryptionMigrationStatus({
     isCurrent,
@@ -51,10 +51,7 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
     import("./mail-vault-secret"),
   ]);
   assertCurrent();
-  const stored = await httpClient.get<Schema<"MailVaultBackup">>(
-    "/api/mail/account/vault-backup",
-    { isCurrent },
-  );
+  const stored = await mailApiService.getAccountVaultBackup({ isCurrent });
   const passphrase = await secret.unwrapVaultSecret(
     stored.wrappedSecret,
     stored.vaultVersion,
@@ -72,11 +69,7 @@ async function upgrade(session: ActiveE2eeSession): Promise<void> {
     throw new Error("Mail encryption session changed.");
   const opened = { vault, passphrase, stored };
   const submit = (request: Schema<"MailKeyRotationRequest">) =>
-    httpClient.post<Schema<"MailSignup">>(
-      "/api/mail/account/key-rotation",
-      request,
-      { isCurrent },
-    );
+    mailApiService.rotateMailKey(request, { isCurrent });
   const migrate = async () => {
     if (vault.vaultVersion >= targetVaultVersion) {
       await resumeMailKeyRotation({ opened, isCurrent, submit });

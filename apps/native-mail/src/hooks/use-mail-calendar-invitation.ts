@@ -4,8 +4,11 @@ import type {
   CalendarEvent,
   InvitationResponseStatus,
 } from "@workspace/calendar-core";
-import { respondToMailInvitation } from "@workspace/calendar-client";
-import { invitationByExternalIdQueryKey, isUserDeclinedInvitationEvent } from "@workspace/calendar-core";
+import {
+  loadMailInvitationEvent,
+  respondToMailInvitation,
+} from "@workspace/calendar-client";
+import { invitationByExternalIdQueryKey } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
@@ -144,117 +147,25 @@ export function useMailCalendarInvitation({
 
     let cancelled = false;
 
-    const resolveInviteEvent = async () => {
-      const existing = existingInvitation ?? null;
-      if (cancelled) return;
-
-      if (mailCalendarInvite?.method === "CANCEL") {
-        const importSummary = mailCalendarInvite.icsContent
-          ? await calendarApiService.importInvitationIcs(
-              mailCalendarInvite.icsContent,
-            )
-          : null;
-        if (cancelled) return;
-
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
-        await refetchInvitation();
-
-        const event = await calendarApiService.getInvitationByExternalId(
-          mailCalendarInviteUid,
-          { syncRemote: false },
-        );
-        if (cancelled) return;
-
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event,
-          loading: false,
-          error:
-            !event && importSummary && importSummary.errors.length > 0
-              ? (importSummary.errors[0] ??
-                "Unable to process cancellation details.")
-              : null,
-        });
-        return;
-      }
-
-      if (inviteDeclined) {
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event: null,
-          loading: false,
-          error: null,
-        });
-        return;
-      }
-
-      if (existing) {
-        if (isUserDeclinedInvitationEvent(existing)) {
-          setInviteDeclined(true);
-          setCalendarInviteEvent({
-            eventId: mailCalendarInviteUid,
-            event: null,
-            loading: false,
-            error: null,
-          });
-          return;
-        }
-
-        const sealed = await calendarApiService.sealImportedInvitationIfNeeded(
-          existing,
-        );
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
-        if (cancelled) return;
-        setInviteDeclined(false);
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event: sealed,
-          loading: false,
-          error: null,
-        });
-        return;
-      }
-
-      const importSummary = mailCalendarInvite?.icsContent
-        ? await calendarApiService.importInvitationIcs(
-            mailCalendarInvite.icsContent,
-          )
-        : null;
-      if (cancelled) return;
-
-      if (importSummary && importSummary.errors.length > 0) {
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event: null,
-          loading: false,
-          error:
-            importSummary.errors[0] ??
-            "Unable to add this invitation to your calendar.",
-        });
-        return;
-      }
-
-      await refetchInvitation();
-      const event = await calendarApiService.getInvitationByExternalId(
-        mailCalendarInviteUid,
-        { syncRemote: false },
-      );
-      if (cancelled) return;
-
-      const sealed = event
-        ? await calendarApiService.sealImportedInvitationIfNeeded(event)
-        : null;
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
-      if (cancelled) return;
-      setInviteDeclined(false);
+    void loadMailInvitationEvent(calendarApiService, queryClient, {
+      inviteUid: mailCalendarInviteUid,
+      method: mailCalendarInvite?.method,
+      icsContent: mailCalendarInvite?.icsContent,
+      existing: existingInvitation ?? null,
+      declined: inviteDeclined,
+      refetchInvitation,
+      notLoadedError: null,
+      isCancelled: () => cancelled,
+    }).then((lookup) => {
+      if (!lookup) return;
+      if (lookup.declined !== undefined) setInviteDeclined(lookup.declined);
       setCalendarInviteEvent({
         eventId: mailCalendarInviteUid,
-        event: sealed,
+        event: lookup.event,
         loading: false,
-        error: null,
+        error: lookup.error,
       });
-    };
-    void resolveInviteEvent().catch((error: unknown) => {
+    }).catch((error: unknown) => {
       if (cancelled) return;
       setCalendarInviteEvent({
         eventId: mailCalendarInviteUid,

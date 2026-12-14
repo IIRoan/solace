@@ -21,13 +21,10 @@ export type {
   JmapIdentity,
   JmapMailbox,
   JmapSession,
-  MailAccountStatus,
   MailAddress,
   MailAttachment,
   MailAttachmentContent,
-  MailBootstrapRequest,
   MailDemoConfig,
-  MailDirectoryKey,
   MailOAuthConfig,
   MailSignup as MailSignupResponse,
   MailVaultBackup as MailVaultBackupRecord,
@@ -213,6 +210,11 @@ const mailRealtimeEventSchema = z.object({
 
 export function parseMailRealtimeEvent(value: unknown): MailRealtimeEvent {
   return mailRealtimeEventSchema.parse(value) as MailRealtimeEvent;
+}
+
+/** The sync answer with its JMAP records checked; the shared client checks only the envelope. */
+export function parseMailSyncResponse(value: unknown): MailSyncResponse {
+  return mailSyncResponseSchema.parse(value) as MailSyncResponse;
 }
 
 export type { MessageEncryptionState } from "@workspace/calendar-core";

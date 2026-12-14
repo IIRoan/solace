@@ -436,7 +436,10 @@ fn local_data(
         start: parsed.start,
         end: parsed.end,
         all_day: parsed.all_day,
-        recurrence: parsed.recurrence.as_ref().map(RecurrenceRule::to_json),
+        recurrence: parsed
+            .recurrence
+            .as_ref()
+            .and_then(RecurrenceRule::stored_json),
         timezone: resolve_timezone(parsed.timezone.as_deref()),
         synced_at: instant::now(),
         content: Some((

@@ -17,6 +17,7 @@ jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({
   useE2ee: () => ({ isReady: mockE2eeReady }),
 }));
 jest.mock("./mail-api", () => ({}));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("./account-bootstrap", () => ({}));
 jest.mock("./outgoing-message-crypto", () => ({}));
 jest.mock("../search/local-mail-search", () => ({}));

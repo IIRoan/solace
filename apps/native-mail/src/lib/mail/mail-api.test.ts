@@ -1,5 +1,5 @@
 import { persistRenewedSessionCookie } from "@workspace/native-core/lib/session-cookie";
-import { createServerMailTokenManager, getMailAccountStatus, MailApiError, mailFetch } from "./mail-api";
+import { createServerMailTokenManager, MailApiError, mailFetch } from "./mail-api";
 
 const mockWarn = jest.fn();
 jest.mock("@workspace/logger", () => ({ createLogger: () => ({ warn: (...args: unknown[]) => mockWarn(...args), info: jest.fn(), error: jest.fn(), debug: jest.fn() }) }));
@@ -109,15 +109,6 @@ describe("createServerMailTokenManager", () => {
     const manager = createServerMailTokenManager(ENDPOINT);
     await expect(manager.getAccessToken()).rejects.toBeInstanceOf(MailApiError);
     expect(mockWarn).toHaveBeenCalledWith("Mail API request failed", { operation: "token", statusCode: 403 });
-  });
-
-  it("logs only the fixed operation and status when account setup fails", async () => {
-    const privateMessage = "Synthetic private response sentinel recipient@example.com";
-    fetchMock.mockResolvedValueOnce(jsonResponse({ message: privateMessage }, 503));
-    await expect(getMailAccountStatus()).rejects.toBeInstanceOf(MailApiError);
-    expect(mockWarn).toHaveBeenCalledWith("Mail API request failed", { operation: "account-status", statusCode: 503 });
-    expect(JSON.stringify(mockWarn.mock.calls)).not.toContain(privateMessage);
-    expect(JSON.stringify(mockWarn.mock.calls)).not.toContain(ENDPOINT);
   });
 
   it("retries after clear() discards the cached token", async () => {

@@ -1,12 +1,52 @@
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import {
   isStalwartEncryptOnAppendEnabled,
-  resolveEncryptionInternalDomain,
   shouldEncryptOutgoingMail,
+  UntrustedMailDomainError,
 } from "@workspace/calendar-core";
+import { mailDemoApiService } from "@/lib/mail/api-service";
+
+jest.mock("@/lib/api-url", () => ({
+  ...jest.requireActual<typeof import("@/lib/api-url")>("@/lib/api-url"),
+  getApiBaseUrl: () => "https://api.solace.onl",
+}));
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+function serveConfig(defaultDomain: string) {
+  return jest.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      defaultDomain,
+      discoveryBaseUrl: "https://mail.solace.onl",
+      signupEnabled: true,
+      oauth: { mailTokenEndpoint: "https://api.solace.onl/api/mail/oauth/access-token" },
+      serverLimits: null,
+    }),
+  );
+}
+
+describe("web mail domain pin", () => {
+  it("opens Mail on the production domain", async () => {
+    const fetch = serveConfig("solace.onl");
+    await expect(mailDemoApiService.getConfig()).resolves.toMatchObject({
+      defaultDomain: "solace.onl",
+    });
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://api.solace.onl/api/mail/config");
+  });
+
+  it.each(["evil.example", "", "solace.test"])(
+    "refuses %j from the production API before any mail is sent",
+    async (domain) => {
+      serveConfig(domain);
+      await expect(mailDemoApiService.getConfig()).rejects.toThrow(UntrustedMailDomainError);
+    },
+  );
+});
 
 describe("web outgoing send policy", () => {
-  const domain = resolveEncryptionInternalDomain("solace.onl");
+  const domain = "solace.onl";
 
   it("never encrypts gmail recipients", () => {
     expect(shouldEncryptOutgoingMail(["friend@example.com"], domain)).toBe(false);

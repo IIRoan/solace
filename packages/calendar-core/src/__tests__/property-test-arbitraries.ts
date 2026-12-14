@@ -111,7 +111,10 @@ export const icsEventArb = fc
           "untilDays" in recurrence.end
             ? new Date(start.getTime() + recurrence.end.untilDays * 86_400_000).toISOString()
             : undefined,
-        byWeekDay: recurrence.byWeekDay.length > 0 ? [...recurrence.byWeekDay].sort((a, b) => a - b) : undefined,
+        byWeekDay:
+          recurrence.byWeekDay.length > 0 && ["daily", "weekly"].includes(recurrence.frequency)
+            ? [...recurrence.byWeekDay].sort((a, b) => a - b)
+            : undefined,
       },
     };
   });

@@ -28,6 +28,11 @@ static UNTIL_LOCAL: LazyLock<Regex> = LazyLock::new(|| pattern(r"UNTIL=\d{8}T\d{
 /// Set on a component whose RRULE could not be read, so only that event fails instead of the whole feed.
 pub const RRULE_ERROR: &str = "\u{0}rrule-error";
 
+/// Real files open at most four components at once (VCALENDAR > VEVENT > PARTICIPANT > VLOCATION) and each concatenated VCALENDAR adds one; far deeper trees overflow the stack when they drop.
+const MAX_DEPTH: usize = 64;
+/// Years of a busy calendar with alarms is tens of thousands of components; at about 1 KB each, this bounds a 15 MiB feed of empty ones.
+const MAX_COMPONENTS: usize = 100_000;
+
 /// A JavaScript `Date` with node-ical's `tz` and `dateOnly` metadata; `ms` is `None` for an invalid date.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JsDate {
@@ -476,6 +481,7 @@ fn file_zones(content: &str) -> Vec<FileZone> {
 
 pub struct Reader {
     stack: Vec<Obj>,
+    components: usize,
     next_id: u64,
     zones: Vec<FileZone>,
     /// Where floating times are read when the calendar names no zone: the user's.
@@ -499,6 +505,7 @@ fn read(content: &str, user_timezone: Option<&str>, zones: Vec<FileZone>) -> Res
         .collect();
     let mut reader = Reader {
         stack: Vec::new(),
+        components: 0,
         next_id: 0,
         zones,
         floating_zone: super::normalize_timezone(user_timezone)
@@ -548,6 +555,14 @@ impl Reader {
     ) -> Result<Obj, String> {
         let stored = match name {
             "BEGIN" => {
+                // The stack bounds the tree's depth, even when END:VCALENDAR leaves its parent on it.
+                if self.stack.len() >= MAX_DEPTH {
+                    return Err(format!("components nest more than {MAX_DEPTH} deep"));
+                }
+                self.components += 1;
+                if self.components > MAX_COMPONENTS {
+                    return Err(format!("more than {MAX_COMPONENTS} components"));
+                }
                 self.stack.push(curr);
                 return Ok(Obj::with_type(value));
             }
@@ -1190,6 +1205,31 @@ mod tests {
         let ics =
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\n€X-A:1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         assert!(parse(ics, "UTC").is_ok());
+    }
+
+    #[test]
+    fn deep_or_huge_files_fail_instead_of_exhausting_the_stack_or_memory() {
+        let deep = format!("{}{}", "BEGIN:X\n".repeat(50_000), "END:X\n".repeat(50_000));
+        assert_eq!(
+            parse(&deep, "UTC").unwrap_err(),
+            "components nest more than 64 deep"
+        );
+        let reopened = format!(
+            "{}{}",
+            "BEGIN:X\nEND:VCALENDAR\n".repeat(50_000),
+            "END:X\n".repeat(50_000)
+        );
+        assert!(parse(&reopened, "UTC").is_err());
+        let wide = format!(
+            "BEGIN:VCALENDAR\n{}END:VCALENDAR\n",
+            "BEGIN:X\nEND:X\n".repeat(MAX_COMPONENTS)
+        );
+        assert_eq!(
+            parse(&wide, "UTC").unwrap_err(),
+            "more than 100000 components"
+        );
+        let nested = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nBEGIN:PARTICIPANT\nBEGIN:VLOCATION\nEND:VLOCATION\nEND:PARTICIPANT\nEND:VEVENT\nEND:VCALENDAR\n";
+        assert!(parse(&nested.repeat(40), "UTC").is_ok());
     }
 
     #[test]

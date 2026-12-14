@@ -6,7 +6,6 @@ import {
   normalizeEmailAddress,
   parseAddressList,
   parseRecipientString,
-  resolveEncryptionInternalDomain,
   resolveReplyAllRecipients,
   resolveReplyRecipients,
   shouldEncryptOutgoingMail,
@@ -112,7 +111,7 @@ describe("mail address parsing", () => {
   });
 
   it("encrypts only when every recipient is on the configured domain", () => {
-    const domain = resolveEncryptionInternalDomain("solace.onl");
+    const domain = "solace.onl";
     expect(
       shouldEncryptOutgoingMail(["alice@solace.onl"], domain),
     ).toBe(true);

@@ -11,6 +11,9 @@ import { isReservedSystemEmail } from "./mail-addresses";
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/;
 
+export const MAX_EVENT_DESCRIPTION_LENGTH = 1000;
+export const MAX_EVENT_LOCATION_LENGTH = 255;
+
 export function normalizeParticipantEmail(
   email: string | null | undefined,
 ): string {
@@ -81,12 +84,12 @@ export function validateEventData(
   if (
     "description" in event &&
     event.description &&
-    event.description.length > 1000
+    event.description.length > MAX_EVENT_DESCRIPTION_LENGTH
   ) {
     errors.push("Description cannot exceed 1000 characters");
   }
 
-  if ("location" in event && event.location && event.location.length > 255) {
+  if ("location" in event && event.location && event.location.length > MAX_EVENT_LOCATION_LENGTH) {
     errors.push("Location cannot exceed 255 characters");
   }
 

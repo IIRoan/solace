@@ -5,17 +5,27 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*(Copy|Save to Files|Sharing|Bluetooth|Quick Share|Nearby Share).*"
     timeout: 30000
+- waitForAnimationToEnd
 - runFlow:
     when:
       platform: iOS
     commands:
-      - tapOn:
-          id: PopoverDismissRegion
-          point: 50%,10%
-          retryTapIfNoChange: false
-      - extendedWaitUntil:
-          notVisible: Save to Files
-          timeout: 30000
+      # Dismissing the system share sheet during presentation can drop the tap.
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible: Save to Files
+                commands:
+                  - waitForAnimationToEnd
+                  - tapOn:
+                      id: PopoverDismissRegion
+                      point: 50%,25%
+                      retryTapIfNoChange: false
+            - extendedWaitUntil:
+                notVisible: Save to Files
+                timeout: 15000
 - runFlow:
     when:
       platform: Android

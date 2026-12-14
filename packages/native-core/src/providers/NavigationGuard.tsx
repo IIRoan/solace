@@ -7,6 +7,7 @@ import {
   finishEncryptionMigration,
   upgradeStoredEncryption,
 } from "@workspace/calendar-client";
+import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import {
   ENCRYPTION_UPGRADE_NOTICE,
   ENCRYPTION_UPGRADE_PHASE,
@@ -325,7 +326,13 @@ export function NavigationGuard({
       log.warn("Session startup failed", {
         errorName: error instanceof Error ? error.name : typeof error,
       });
-      dispatchStartup({ type: "phase", message: "Waiting to reconnect…" });
+      dispatchStartup({
+        type: "phase",
+        message:
+          error instanceof UntrustedMailDomainError
+            ? error.message
+            : "Waiting to reconnect…",
+      });
     });
 
     return () => {

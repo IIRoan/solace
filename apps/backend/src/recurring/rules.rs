@@ -70,22 +70,19 @@ pub fn describe(parsed: &Parsed) -> Option<String> {
         Frequency::Monthly => ("Monthly", "months"),
         Frequency::Yearly => ("Yearly", "years"),
     };
-    let mut description = if rule.interval == 1.0 {
+    let mut description = if rule.interval == 1 {
         unit.0.to_owned()
     } else {
-        format!("Every {} {}", js_number_string(rule.interval), unit.1)
+        format!("Every {} {}", rule.interval, unit.1)
     };
-    if let Some(days) = rule
-        .by_week_day
-        .as_ref()
-        .filter(|days| rule.frequency == Frequency::Weekly && !days.is_empty())
-    {
-        let names: Vec<&str> = days
+    if rule.frequency == Frequency::Weekly && !rule.by_week_day.is_empty() {
+        let names: Vec<&str> = rule
+            .by_week_day
             .iter()
             .map(|day| {
-                WEEKDAYS
-                    .get(*day as usize)
-                    .filter(|_| day.fract() == 0.0 && *day >= 0.0)
+                usize::try_from(*day)
+                    .ok()
+                    .and_then(|day| WEEKDAYS.get(day))
                     .copied()
                     .unwrap_or_default()
             })
@@ -108,9 +105,13 @@ pub fn split_rule(recurrence: Option<&str>, split_ms: Option<i64>) -> Option<Str
     let recurrence = recurrence.filter(|text| !text.is_empty())?;
     parse_rule(recurrence)?;
     let mut json: Value = serde_json::from_str(recurrence).ok()?;
-    let until = split_ms.map_or(f64::NAN, |ms| ms as f64 - MS_PER_DAY);
-    json.as_object_mut()?
-        .insert("until".into(), js_date_json(until));
+    let object = json.as_object_mut()?;
+    let until = js_date_json(split_ms.map_or(f64::NAN, |ms| ms as f64 - MS_PER_DAY));
+    // A rule holds COUNT or UNTIL, and a split at an occurrence ends before its COUNT runs out.
+    if !until.is_null() {
+        object.remove("count");
+    }
+    object.insert("until".into(), until);
     Some(json.to_string())
 }
 
@@ -152,18 +153,19 @@ mod tests {
         );
         assert_eq!(
             validate_rule(
-                &text(r#"{"frequency":"daily","interval":1000,"count":2,"until":"2099-01-01"}"#)
-                    .rule
+                &text(r#"{"frequency":"daily","interval":1,"count":2,"until":"2099-01-01"}"#).rule
             ),
-            [
-                "Interval must be between 1 and 999",
-                "Cannot specify both count and until date"
-            ]
+            ["Cannot specify both count and until date"]
         );
-        assert_eq!(
-            validate_rule(&text(r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#).rule),
-            ["byWeekDay must be an array of numbers 0-6 (Sunday-Saturday)"]
-        );
+        for unreadable in [
+            r#"{"frequency":"daily","interval":1000}"#,
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":[7]}"#,
+        ] {
+            assert!(
+                parse_input(&RecurrenceRuleInput::Json(unreadable.into())).is_none(),
+                "{unreadable}"
+            );
+        }
         assert!(
             validate_rule(&text(r#"{"frequency":"daily","interval":1,"byWeekDay":[1,2]}"#).rule)
                 .is_empty()
@@ -210,20 +212,24 @@ mod tests {
     #[test]
     fn splits_end_the_old_half_a_day_early() {
         let split = |rule: &str, at: Option<i64>| split_rule(Some(rule), at);
-        assert_eq!(
-            split(
-                r#"{"frequency":"weekly","interval":1,"count":5}"#,
-                instant::parse_js_date("2099-03-09T09:00:00.000Z")
-            )
-            .as_deref(),
-            Some(
-                r#"{"frequency":"weekly","interval":1,"count":5,"until":"2099-03-08T09:00:00.000Z"}"#
-            )
+        let ended = split(
+            r#"{"frequency":"weekly","interval":1,"count":5}"#,
+            instant::parse_js_date("2099-03-09T09:00:00.000Z"),
         );
         assert_eq!(
-            split(r#"{"until":"x","frequency":"daily","interval":1}"#, None).as_deref(),
-            Some(r#"{"until":null,"frequency":"daily","interval":1}"#),
-            "an unreadable split date stores a null until in place"
+            ended.as_deref(),
+            Some(r#"{"frequency":"weekly","interval":1,"until":"2099-03-08T09:00:00.000Z"}"#),
+            "the end replaces the count"
+        );
+        assert!(crate::events::recurrence::is_valid(&ended.unwrap()));
+        assert_eq!(
+            split(
+                r#"{"until":"x","frequency":"daily","interval":1,"count":3}"#,
+                None
+            )
+            .as_deref(),
+            Some(r#"{"until":null,"frequency":"daily","interval":1,"count":3}"#),
+            "an unreadable split date stores a null until in place and keeps the count"
         );
         assert_eq!(split("{}", Some(0)), None);
         assert_eq!(split_rule(None, Some(0)), None);

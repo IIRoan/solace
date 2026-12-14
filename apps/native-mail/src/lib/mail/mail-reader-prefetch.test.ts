@@ -8,6 +8,7 @@ import {
 } from "./mail-reader-prefetch";
 
 jest.mock("./mail-api", () => ({}));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 function message(
   id: string,
