@@ -264,7 +264,7 @@ function LoadingBoard({
         <svg
           data-starlight-window="true"
           viewBox="0 0 360 220"
-          className="block h-auto w-[clamp(220px,54vw,520px)] overflow-visible"
+          className="block h-auto w-[clamp(220px,54vw,520px)] overflow-hidden"
         >
           <defs>
             <clipPath id={clipId}>
@@ -279,28 +279,50 @@ function LoadingBoard({
               </text>
             </clipPath>
             <linearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
-              <stop offset="0%" stopColor="var(--background)" stopOpacity="0.80" />
-              <stop offset="33%" stopColor="var(--background)" stopOpacity="0.80" />
-              <stop offset="44%" stopColor="var(--background)" stopOpacity="0.24" />
-              <stop offset="50%" stopColor="var(--background)" stopOpacity="0.08" />
-              <stop offset="56%" stopColor="var(--background)" stopOpacity="0.24" />
-              <stop offset="67%" stopColor="var(--background)" stopOpacity="0.80" />
-              <stop offset="100%" stopColor="var(--background)" stopOpacity="0.80" />
+              <stop offset="0%" stopColor="var(--background)" stopOpacity="0.72" />
+              <stop offset="33%" stopColor="var(--background)" stopOpacity="0.72" />
+              <stop offset="44%" stopColor="var(--background)" stopOpacity="0.20" />
+              <stop offset="50%" stopColor="var(--background)" stopOpacity="0.06" />
+              <stop offset="56%" stopColor="var(--background)" stopOpacity="0.20" />
+              <stop offset="67%" stopColor="var(--background)" stopOpacity="0.72" />
+              <stop offset="100%" stopColor="var(--background)" stopOpacity="0.72" />
             </linearGradient>
           </defs>
+
+          {/* Paint the outer perimeter stroke behind an opaque fill so variable-font contour overlaps inside glyphs stay hidden. */}
+          <text
+            x="180"
+            y="184"
+            textAnchor="middle"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-accent/65"
+            suppressHydrationWarning
+          >
+            {dayNum}
+          </text>
 
           <text
             x="180"
             y="184"
             textAnchor="middle"
-            fill="currentColor"
-            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-foreground/[0.06]"
+            fill="var(--background)"
+            className="font-sans text-[212px] font-extrabold tracking-[-0.055em]"
             suppressHydrationWarning
           >
             {dayNum}
           </text>
 
           <g clipPath={`url(#${clipId})`}>
+            <rect
+              x="0"
+              y="0"
+              width="360"
+              height="220"
+              className="fill-foreground/[0.06]"
+            />
             <image
               ref={skyRef}
               href={starlightSky.src}
@@ -309,54 +331,30 @@ function LoadingBoard({
               width="408"
               height="256"
               preserveAspectRatio="xMidYMid slice"
-              opacity="0.82"
+              opacity="0.88"
             />
             <rect
               x="0"
               y="0"
               width="360"
               height="220"
-              className="fill-background/25"
-            />
-            <text
-              x="180"
-              y="184"
-              textAnchor="middle"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-accent/70"
-              suppressHydrationWarning
-            >
-              {dayNum}
-            </text>
-            <rect
-              ref={curtainRef}
-              x="0"
-              y="0"
-              width="1080"
-              height="220"
-              fill={`url(#${curtainGradId})`}
-              style={
-                prefersReducedMotion
-                  ? { transform: "translateX(-360px)" }
-                  : undefined
-              }
+              className="fill-background/20"
             />
           </g>
 
-          <text
-            x="180"
-            y="184"
-            textAnchor="middle"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="0.9"
-            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-foreground/[0.09]"
-            suppressHydrationWarning
-          >
-            {dayNum}
-          </text>
+          <rect
+            ref={curtainRef}
+            x="0"
+            y="0"
+            width="1080"
+            height="220"
+            fill={`url(#${curtainGradId})`}
+            style={
+              prefersReducedMotion
+                ? { transform: "translateX(-360px)" }
+                : undefined
+            }
+          />
         </svg>
 
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">

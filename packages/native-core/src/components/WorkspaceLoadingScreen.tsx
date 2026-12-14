@@ -238,69 +238,17 @@ export function WorkspaceLoadingScreen({
                 </SvgText>
               </ClipPath>
               <LinearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
-                <Stop offset="0%" stopColor={theme.colors.background} stopOpacity={0.8} />
-                <Stop offset="33%" stopColor={theme.colors.background} stopOpacity={0.8} />
-                <Stop offset="44%" stopColor={theme.colors.background} stopOpacity={0.24} />
-                <Stop offset="50%" stopColor={theme.colors.background} stopOpacity={0.08} />
-                <Stop offset="56%" stopColor={theme.colors.background} stopOpacity={0.24} />
-                <Stop offset="67%" stopColor={theme.colors.background} stopOpacity={0.8} />
-                <Stop offset="100%" stopColor={theme.colors.background} stopOpacity={0.8} />
+                <Stop offset="0%" stopColor={theme.colors.background} stopOpacity={0.72} />
+                <Stop offset="33%" stopColor={theme.colors.background} stopOpacity={0.72} />
+                <Stop offset="44%" stopColor={theme.colors.background} stopOpacity={0.2} />
+                <Stop offset="50%" stopColor={theme.colors.background} stopOpacity={0.06} />
+                <Stop offset="56%" stopColor={theme.colors.background} stopOpacity={0.2} />
+                <Stop offset="67%" stopColor={theme.colors.background} stopOpacity={0.72} />
+                <Stop offset="100%" stopColor={theme.colors.background} stopOpacity={0.72} />
               </LinearGradient>
             </Defs>
 
-            <SvgText
-              x={svgWidth / 2}
-              y={textY}
-              textAnchor="middle"
-              fontSize={giantSize}
-              fontWeight="800"
-              letterSpacing={letterSpacing}
-              fill={theme.colors.foreground}
-              fillOpacity={0.06}
-            >
-              {day}
-            </SvgText>
-
-            <G clipPath={`url(#${clipId})`}>
-              <AnimatedSvgImage
-                href={starlightSource}
-                width={svgWidth + 40}
-                height={svgHeight + 28}
-                preserveAspectRatio="xMidYMid slice"
-                opacity={0.82}
-                animatedProps={skyProps}
-              />
-              <Rect
-                x={0}
-                y={0}
-                width={svgWidth}
-                height={svgHeight}
-                fill={theme.colors.background}
-                fillOpacity={0.25}
-              />
-              <SvgText
-                x={svgWidth / 2}
-                y={textY}
-                textAnchor="middle"
-                fontSize={giantSize}
-                fontWeight="800"
-                letterSpacing={letterSpacing}
-                fill="none"
-                stroke={theme.colors.primaryBase}
-                strokeWidth={2.4}
-                strokeOpacity={0.7}
-              >
-                {day}
-              </SvgText>
-              <AnimatedRect
-                y={0}
-                width={curtainWidth}
-                height={svgHeight}
-                fill={`url(#${curtainGradId})`}
-                animatedProps={curtainProps}
-              />
-            </G>
-
+            {/* Paint the outer perimeter stroke behind an opaque fill so variable-font contour overlaps inside glyphs stay hidden. */}
             <SvgText
               x={svgWidth / 2}
               y={textY}
@@ -309,12 +257,60 @@ export function WorkspaceLoadingScreen({
               fontWeight="800"
               letterSpacing={letterSpacing}
               fill="none"
-              stroke={theme.colors.foreground}
-              strokeWidth={0.9}
-              strokeOpacity={0.09}
+              stroke={theme.colors.primaryBase}
+              strokeWidth={2.2}
+              strokeLinejoin="round"
+              strokeOpacity={0.65}
             >
               {day}
             </SvgText>
+
+            <SvgText
+              x={svgWidth / 2}
+              y={textY}
+              textAnchor="middle"
+              fontSize={giantSize}
+              fontWeight="800"
+              letterSpacing={letterSpacing}
+              fill={theme.colors.background}
+            >
+              {day}
+            </SvgText>
+
+            <G clipPath={`url(#${clipId})`}>
+              <Rect
+                x={0}
+                y={0}
+                width={svgWidth}
+                height={svgHeight}
+                fill={theme.colors.foreground}
+                fillOpacity={0.06}
+              />
+              <AnimatedSvgImage
+                href={starlightSource}
+                width={svgWidth + 40}
+                height={svgHeight + 28}
+                preserveAspectRatio="xMidYMid slice"
+                opacity={0.88}
+                animatedProps={skyProps}
+              />
+              <Rect
+                x={0}
+                y={0}
+                width={svgWidth}
+                height={svgHeight}
+                fill={theme.colors.background}
+                fillOpacity={0.2}
+              />
+            </G>
+
+            <AnimatedRect
+              y={0}
+              width={curtainWidth}
+              height={svgHeight}
+              fill={`url(#${curtainGradId})`}
+              animatedProps={curtainProps}
+            />
           </Svg>
 
           <View style={styles.centerOverlay} pointerEvents="none">
