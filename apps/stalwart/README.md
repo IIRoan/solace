@@ -8,9 +8,8 @@ Solace runs the web app, API, notifications worker and two Stalwart replicas on 
 | --- | --- | --- |
 | `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `webdock-mail`; B runs on `webdock-1`. The `mail-live` Service selects the ready replicas. |
 | `solace-mail` | `solace-api`, `notifications` | API on `webdock-1`, worker on `webdock-mail`. Each has a local HAProxy route to the private mail gate. |
-| `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata and queues. The write Service is `mail-database-rw`; `mail-pg` is a compatibility alias to its primary. |
+| `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata, queues, message bodies and attachments (`Default` blob store). The write Service is `mail-database-rw`; `mail-pg` is a compatibility alias to its primary. |
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each Webdock worker, with a third witness on `roan-server`. |
-| `solace-mail` | `mail-s3` | Solace's mail blob storage. The observed StatefulSet has one replica. |
 | `solace-mail` | `app-database` | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. |
 
 `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller. Keep the API, notifications and both Stalwart replicas on the Webdock workers.
@@ -32,7 +31,7 @@ The DATA stage runs the [SimpleLogin Sieve script](stalwart/sieve/solace-simplel
 - The [Solace Zeabur configuration](../../.zeabur/README.md) versions the existing Kubernetes resources and Secret references. Review its server-side diff before applying changes to workload placement, image digests, selectors, health probes or PVCs. Keep platform Helm values, host configuration, and backup data in their operational stores.
 - Flux rolls A while B serves, then promotes B after A has stayed Ready for 60 seconds. During rollout, check that the serving peer stays ready and its pod UID stays fixed. Verify public JMAP, the API's private JMAP probe and certificate-validated STARTTLS on both MXs while each old pod is gone and again once both replicas are available.
 
-The [Stalwart release and build recipe](https://github.com/IIRoan/solace/releases/tag/stalwart-v1.1.1-solace.1) include the literal PostgreSQL subject-search patch. See the [regression and reindex instructions](tests/SUBJECT-SEARCH.md) before replacing the binary. The [former VPS relay sources](https://github.com/IIRoan/solace/tree/467b75c1f4b43da93e199c9d4fec6841a036ff61/apps/stalwart) and the [last tree with the Railway deployment and the 1.0 migration runbook](https://github.com/IIRoan/solace/tree/cbd4abc2bee07da8226641fe59acf090e88dac3e) remain in Git history.
+The [Stalwart release and build recipe](https://github.com/IIRoan/solace/releases/tag/stalwart-v1.3.0-solace.1) include the literal PostgreSQL subject-search patch. See the [regression and reindex instructions](tests/SUBJECT-SEARCH.md) before replacing the binary. The [former VPS relay sources](https://github.com/IIRoan/solace/tree/467b75c1f4b43da93e199c9d4fec6841a036ff61/apps/stalwart) and the [last tree with the Railway deployment and the 1.0 migration runbook](https://github.com/IIRoan/solace/tree/cbd4abc2bee07da8226641fe59acf090e88dac3e) remain in Git history.
 
 ## Mailbox provisioning and operator access
 

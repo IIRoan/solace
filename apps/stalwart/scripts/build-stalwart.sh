@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-STALWART_COMMIT=3adead91f3c87e7415b58c9ed8e6ec05a5dda521
+STALWART_COMMIT=0457bd74453630e61a9ade49e5587e3aa889119c
 
 git init /src
 cd /src
@@ -10,6 +10,7 @@ git fetch --depth 1 origin "$STALWART_COMMIT"
 git checkout --detach FETCH_HEAD
 git apply --check /build/stalwart-subject-search.patch
 git apply /build/stalwart-subject-search.patch
-cargo build --locked --release -p stalwart --no-default-features \
-    --features 'sqlite postgres mysql rocks s3 redis keep azure nats enterprise'
+# Avoid the SLP-vectorizer blow-up during fat LTO with Rust 1.99.1.
+cargo rustc --locked --release -p stalwart --bin stalwart --no-default-features \
+    --features 'sqlite postgres mysql rocks s3 redis keep azure nats enterprise' -- -Cno-vectorize-slp
 install -Dm755 target/release/stalwart /output/stalwart
