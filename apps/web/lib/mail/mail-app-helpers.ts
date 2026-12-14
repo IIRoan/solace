@@ -295,7 +295,7 @@ export function resolveOutgoingMessageBody(input: {
   recipients: string[];
   plaintext: string;
   html?: string;
-  internalDomain: string | null;
+  internalDomain: string;
   mimeAttachments?: OutgoingMimeAttachment[];
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
@@ -318,6 +318,10 @@ export function resolveOutgoingMessageBody(input: {
       if (!MAIL_KEY_CONTINUITY_ENABLED) return (await mailDemoApiService.getRecipientKey(email)).publicKeyArmored;
       const { resolveTrustedMailRecipient } = await import("./mail-trust");
       return resolveTrustedMailRecipient(email, verificationContext);
+    },
+    hasSavedRecipientKey: async (recipients) => {
+      const { hasSavedMailKey } = await import("./mail-trust");
+      return hasSavedMailKey(recipients, verificationContext);
     },
   });
 }

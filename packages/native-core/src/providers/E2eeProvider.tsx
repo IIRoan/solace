@@ -142,6 +142,7 @@ export function E2eeProvider({
       isStale,
       createOnly = true,
       enrollmentEmail,
+      expected,
     }: {
       e2ee: E2eeModule;
       session: E2eeSession;
@@ -149,6 +150,7 @@ export function E2eeProvider({
       isStale: () => boolean;
       createOnly?: boolean;
       enrollmentEmail?: string;
+      expected?: { kdfSalt: string; wrappedAccountKey: string };
     }) => {
       if (isStale() || sessionRef.current !== session) return;
       const stored = await putPasswordEnvelope({
@@ -158,6 +160,7 @@ export function E2eeProvider({
         password,
         createOnly,
         enrollmentEmail,
+        expected,
         isCurrent: () => sessionRef.current === session,
       });
       if (sessionRef.current !== session) return;
@@ -408,6 +411,7 @@ export function E2eeProvider({
                 password,
                 isStale,
                 createOnly: false,
+                expected: envelope ?? undefined,
               }),
           });
           // An account whose first envelope write failed gets another try whenever the sign-in password is at hand.
@@ -507,6 +511,7 @@ export function E2eeProvider({
                 e2ee,
                 session: nextSession,
                 createOnly: false,
+                expected: envelope ?? undefined,
                 password,
                 isStale,
               }),

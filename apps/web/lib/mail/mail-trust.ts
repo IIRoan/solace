@@ -169,6 +169,14 @@ export async function lookupPinnedMailSender(
   ).senderPublicKeyArmored;
 }
 
+/** Whether this device saved a key for any of these recipients, which then never get unencrypted mail. */
+export async function hasSavedMailKey(
+  emails: string[],
+  context: MailVaultVerificationContext,
+): Promise<boolean> {
+  return clientFor(context).hasSavedKey(emails);
+}
+
 export async function inspectPinnedMailSender(
   email: string,
   context: MailVaultVerificationContext,

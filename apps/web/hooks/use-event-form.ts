@@ -12,6 +12,7 @@ import type {
 } from "@workspace/calendar-core";
 import {
   buildEventDuplicate,
+  validateEventData,
   canDuplicateEvent,
   formatCalendarDayKey,
   getErrorMessage,
@@ -633,7 +634,7 @@ export function useEventForm({
     >,
     recurringScope?: RecurrenceEditScope,
   ) => {
-    const validationError = validateEventForm(
+    const validationError = validateEventData({ description: eventDescription, location: eventLocation })[0] ?? validateEventForm(
       eventTitle,
       eventCalendarId,
       eventStartDate,

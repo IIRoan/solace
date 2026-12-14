@@ -12,7 +12,7 @@ import {
   holdVaultUnlock,
   releaseVaultUnlock,
 } from "./mail/mail-crypto";
-import { getMailAccountStatus, getMailConfig } from "./mail/mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   clearCachedPrivateKey,
   clearDerivedVaultKey,
@@ -127,12 +127,12 @@ export async function prepareMailSession(
   const [mailConfig, initialMailAccount] = await Promise.all([
     input.queryClient.fetchQuery({
       queryKey: QUERY_KEYS.mailConfig(),
-      queryFn: getMailConfig,
+      queryFn: () => mailApiService.getConfig(),
       staleTime: 5 * 60_000,
     }),
     input.queryClient.fetchQuery({
       queryKey: QUERY_KEYS.mailAccount(),
-      queryFn: getMailAccountStatus,
+      queryFn: () => mailApiService.getAccountStatus(),
       staleTime: 0,
     }),
   ]);
@@ -158,6 +158,7 @@ export async function prepareMailSession(
       email: provisioned.email,
       displayName: provisioned.displayName,
       provisioned: true,
+      mailboxApproved: true,
     };
 
     input.queryClient.setQueryData(QUERY_KEYS.mailAccount(), mailAccount);

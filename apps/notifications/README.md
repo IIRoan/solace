@@ -12,16 +12,16 @@ cargo test -p solace-notifications                         # needs `cargo xtask 
 
 ## Push and reminder mail content
 
-The worker never sees reminder titles or mail sender/subject. `notification_job.payload` holds opaque refs only (`kind`, `eventId`, `minutesBefore`, `emailFallback`, `inboundCount`, `emailId`, `accountId`); a payload with any other key is refused.
+The worker never sees reminder titles or mail sender/subject. `notification_job.payload` holds opaque refs only (`kind`, `eventId`, `minutesBefore`, `scheduleId`, `dueAt`, `emailFallback`, `inboundCount`, `emailId`, `accountId`); a payload with any other key is refused.
 
 - Reminder email: generic ("You have an event at 3:04 PM. Open Solace to view the details."), no title/location/description/calendar names.
 - No duplicate reminders: email is skipped when the reminder push goes out and the account email is the user's own Solace mailbox; that push carries `emailFallback`, so if it ends skipped (e.g. the device was unregistered) the email is queued instead. Reminder mail is sent from noreply with a `solace-reminder.…@<noreply domain>` Message-ID so the Stalwart webhook doesn't also send a `new_mail` push for it; both must match, since either header alone is forgeable (`REMINDER_MESSAGE_ID_PREFIX` in `apps/backend/src/mail/webhook.rs`, which the worker imports).
 - APNs payloads are generic with `mutable-content: 1`; the iOS Notification Service Extension replaces the alert on-device. `body` keeps the `t`/`eid`/`mid` tap keys for older binaries.
 
 ```jsonc
-// event_reminder: time in the user's timezone/time format; enc = encrypted_display_title (dropped if > 4096 bytes)
-{ "aps": { "alert": { "title": "Event reminder", "body": "Starts at 15:30" }, "sound": "default", "mutable-content": 1, "thread-id": "event:<id>" },
-  "type": "event_reminder", "eventId": "<id>", "enc": "v1.<iv>.<ciphertext>", "body": { "t": "event", "eid": "<id>" } }
+// event_reminder: generic alert; the extension opens enc and encl and adds the sealed lead to due
+{ "aps": { "alert": { "title": "Event reminder", "body": "You have an upcoming event" }, "sound": "default", "mutable-content": 1, "thread-id": "event:<id>" },
+  "type": "event_reminder", "eventId": "<id>", "enc": "v1.<iv>.<ciphertext>", "encl": "v1.<iv>.<sealedLead>", "due": 1797062400, "body": { "t": "event", "eid": "<id>" } }
 // new_mail: the extension POSTs notificationJobId to /api/push/mail-preview with its scoped credential
 { "aps": { "alert": { "title": "New mail", "body": "You have a new message" }, "sound": "default", "mutable-content": 1, "thread-id": "mail:<emailId>" },
   "type": "new_mail", "notificationJobId": "<opaqueJobId>", "emailId": "<emailId>", "accountId": "<jmapAccountId>", "body": { "t": "mail", "mid": "<emailId>" } }
@@ -46,3 +46,7 @@ Hourly (`:17`), the worker deletes ephemeral rows in batches of 500 (`DELETE ...
 | `event_trash`                                | `trashed_at` older than 30 days (deleted events' restore window) |
 
 `calendar_sync_log` is pruned by the backend (latest 50 per subscription). Account deletion is handled by the API (`apps/backend/src/account/`).
+
+Reminder payloads use the API's shared typed parser, include the schedule id and due instant, and are rechecked before delivery or fallback. Replacing reminders cancels their pending jobs. Per-device acceptance receipts prevent retrying accepted pushes and suppress fallback after any success; receipts cascade with jobs (7 days after success, 30 days after skip). Delivery logs cascade with their account and are written only for surviving jobs.
+
+For development databases, apply the new lifecycle migration and use the matching API and clients together. Pending reminder jobs from an earlier worker lack a schedule id and are skipped; re-save those reminders in Calendar to schedule them again. Existing encrypted account, Lists and feed data need no reset.

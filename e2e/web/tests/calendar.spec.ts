@@ -19,7 +19,9 @@ async function createEvent(page: Page, title: string) {
   await editor.getByLabel("Event title").fill(title);
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(editor).toBeHidden();
+  await waitForWorkspace(page);
   await expect(eventButton(page, title)).toBeVisible();
+  await settleToasts(page);
 }
 
 /** Deletes through the event details and its confirmation, and returns the toast that offers Undo. */

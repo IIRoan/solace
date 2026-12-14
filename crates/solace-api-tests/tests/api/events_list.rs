@@ -319,8 +319,8 @@ async fn recurrence_rules_expand_like_the_hand_written_engine() {
             vec![
                 "2099-03-02T09:00:00.000Z",
                 "2099-03-04T09:00:00.000Z",
-                "2099-03-09T09:00:00.000Z",
-                "2099-03-11T09:00:00.000Z",
+                "2099-03-16T09:00:00.000Z",
+                "2099-03-18T09:00:00.000Z",
             ],
         ),
         (
@@ -329,7 +329,7 @@ async fn recurrence_rules_expand_like_the_hand_written_engine() {
             vec![
                 "2099-01-31T09:00:00.000Z",
                 "2099-02-28T09:00:00.000Z",
-                "2099-03-28T09:00:00.000Z",
+                "2099-03-31T09:00:00.000Z",
             ],
         ),
         (
@@ -337,8 +337,8 @@ async fn recurrence_rules_expand_like_the_hand_written_engine() {
             r#"{"frequency":"monthly","interval":1,"byMonthDay":[31],"count":3}"#,
             vec![
                 "2099-01-15T09:00:00.000Z",
+                "2099-01-31T09:00:00.000Z",
                 "2099-02-28T09:00:00.000Z",
-                "2099-03-31T09:00:00.000Z",
             ],
         ),
         (
@@ -353,7 +353,7 @@ async fn recurrence_rules_expand_like_the_hand_written_engine() {
         (
             "2099-02-10T09:00:00.000Z",
             r#"{"frequency":"yearly","interval":1,"byMonth":[3],"byMonthDay":[5],"count":2}"#,
-            vec!["2099-02-10T09:00:00.000Z", "2100-03-05T09:00:00.000Z"],
+            vec!["2099-02-10T09:00:00.000Z", "2099-03-05T09:00:00.000Z"],
         ),
     ];
     for (start, rule, expected) in cases {

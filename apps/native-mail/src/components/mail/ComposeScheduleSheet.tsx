@@ -8,7 +8,6 @@ import {
   scheduledSendLatest,
   parsedAddressesToEmails,
   validateComposeRecipients,
-  resolveEncryptionInternalDomain,
   shouldEncryptOutgoingMail,
   SCHEDULED_SEND_EXTERNAL_NOTICE,
 } from "@workspace/calendar-core";
@@ -51,7 +50,7 @@ export function ComposeScheduleSheet({
   const emails = parsedAddressesToEmails([...parsed.to, ...parsed.cc, ...parsed.bcc]);
   const hasExternalRecipients =
     emails.length > 0 &&
-    !shouldEncryptOutgoingMail(emails, resolveEncryptionInternalDomain(runtime?.config.defaultDomain));
+    !shouldEncryptOutgoingMail(emails, runtime?.config.defaultDomain);
   const maxDelayedSendSeconds = runtime?.mailServerPolicy.maxDelayedSendSeconds ?? 0;
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();

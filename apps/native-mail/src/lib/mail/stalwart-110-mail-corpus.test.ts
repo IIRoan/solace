@@ -66,15 +66,17 @@ jest.mock("./mail-trust", () => ({
   resolveTrustedMailRecipient: async (_runtime: unknown, email: string) =>
     (
       await jest
-        .requireMock<typeof import("./mail-api")>("./mail-api")
-        .getRecipientKey(email)
+        .requireMock<typeof import("@workspace/native-core/lib/api")>(
+          "@workspace/native-core/lib/api",
+        )
+        .mailApiService.getRecipientKey(email)
     ).publicKeyArmored,
+  hasSavedMailKey: async () => false,
 }));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: () => mockRecipientLookup(),
-  mailFetch: async () => ({
-    ok: true,
-    json: async () => ({
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: {
+    getRecipientKey: () => mockRecipientLookup(),
+    getAccountVaultBackup: async () => ({
       email: "fixture@solace.test",
       vaultVersion: mockVault?.vaultVersion ?? 1,
       encryptedVaultB64: "SYNTHETIC-vault-boundary",
@@ -87,9 +89,10 @@ jest.mock("./mail-api", () => ({
       },
       wrappedSecret: "SYNTHETIC-wrapped-secret",
     }),
-  }),
-  upsertAccountVaultBackup: jest.fn(),
+    upsertAccountVaultBackup: jest.fn(),
+  },
 }));
+jest.mock("./mail-api", () => ({}));
 jest.mock("./vault-secret", () => ({
   unwrapVaultSecret: async () => "SYNTHETIC-secret",
 }));

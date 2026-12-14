@@ -7,11 +7,7 @@ import { ARGON2ID_DEFAULTS } from "@workspace/calendar-core/crypto-policy";
 import { getAccountKeyVersion } from "@workspace/e2ee";
 import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import * as openpgp from "openpgp";
-import {
-  bootstrapAccountMailbox,
-  getMailAccountStatus,
-  getMailConfig,
-} from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   createEncryptedMailVault,
   type UserKeyVault,
@@ -60,8 +56,8 @@ export async function bootstrapMailboxForAccount(input: {
   const email = normalizeEmail(input.email);
   const displayName = normalizeOptionalText(input.displayName);
   const [config, status] = await Promise.all([
-    getMailConfig(),
-    getMailAccountStatus(),
+    mailApiService.getConfig(),
+    mailApiService.getAccountStatus(),
   ]);
 
   if (status.provisioned) {
@@ -123,7 +119,7 @@ export async function bootstrapMailboxForAccount(input: {
   const encryptedVault = await createEncryptedMailVault(vault, vaultSecret);
   assertCurrent();
 
-  return bootstrapAccountMailbox({
+  return mailApiService.bootstrapAccountMailbox({
     publicKeyArmored: generated.publicKeyArmored,
     fingerprint: generated.fingerprint,
     algorithm: "openpgp",

@@ -33,6 +33,26 @@ fn ingest(data: Value) -> Value {
     json!({"id": hex(8), "createdAt": "2026-10-14T12:00:00Z", "type": "message-ingest.ham", "data": data})
 }
 
+#[tokio::test]
+async fn an_outbox_insert_failure_is_retryable_and_replay_queues_once() {
+    let app = TestApp::spawn().await;
+    let owner = mailbox(&app).await;
+    let trigger = format!("audit_outbox_{}", hex(8));
+    sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.user_id = '{}' THEN RAISE EXCEPTION 'synthetic insert failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER {trigger} BEFORE INSERT ON notification_job FOR EACH ROW EXECUTE FUNCTION {trigger}();", owner.user.id)).execute(&app.db).await.unwrap();
+    let payload = json!({"events": [ingest(json!({"accountId": owner.account_id(), "documentId": "synthetic-replay"}))]});
+    assert_eq!(post_signed(&app, &payload).await.status.as_u16(), 500);
+    assert!(new_mail_jobs(&app, &owner.user.id).await.is_empty());
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {trigger} ON notification_job; DROP FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    result(&post_signed(&app, &payload).await);
+    result(&post_signed(&app, &payload).await);
+    assert_eq!(new_mail_jobs(&app, &owner.user.id).await.len(), 1);
+}
+
 /// The `new_mail` push payloads queued for this user, oldest first.
 async fn new_mail_jobs(app: &TestApp, user_id: &str) -> Vec<Value> {
     let rows: Vec<String> = sqlx::query_scalar(

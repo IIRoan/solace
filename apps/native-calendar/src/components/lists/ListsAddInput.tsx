@@ -23,7 +23,7 @@ export function ListsAddInput({
         ref={inputRef}
         value={value}
         onChangeText={onChangeText}
-        placeholder="Search or paste a link"
+        placeholder="Write an idea or paste a link"
         placeholderTextColor={theme.colors.mutedForeground}
         style={styles.input}
         accessibilityLabel="Search or paste a link to add an idea"

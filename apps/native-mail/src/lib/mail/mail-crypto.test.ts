@@ -9,7 +9,7 @@ import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-ma
  * We mock:
  *  - native-vault-crypto (to avoid running a full argon2id derivation)
  *  - mail-password-cache (to control stored password)
- *  - mail-api (mailFetch — network calls)
+ *  - the shared mail API service (vault backup reads and writes)
  *  - openpgp (heavy PGP lib)
  *
  * This lets the tests run fast and focus on the orchestration logic:
@@ -49,15 +49,16 @@ jest.mock("@workspace/native-core/lib/e2ee-session", () => ({
 }));
 const onMigration = jest.mocked(subscribeMailKeyMigration).mock.calls[0]?.[0];
 
-const mockMailFetch = jest.fn();
+const mockGetVaultBackup = jest.fn();
 const mockUpsertAccountVaultBackup = jest.fn();
-jest.mock("./mail-api", () => ({
-  mailFetch: (...args: unknown[]) => mockMailFetch(...args),
-  upsertAccountVaultBackup: (...args: unknown[]) =>
-    mockUpsertAccountVaultBackup(...args),
+jest.mock("@workspace/native-core/lib/api", () => ({
+  mailApiService: {
+    getAccountVaultBackup: (...args: unknown[]) => mockGetVaultBackup(...args),
+    upsertAccountVaultBackup: (...args: unknown[]) =>
+      mockUpsertAccountVaultBackup(...args),
+  },
 }));
 
-// Stub API_BASE_URL used by fetchVaultBackup
 jest.mock("@workspace/native-core/lib/constants", () => ({
   API_BASE_URL: "https://api.example.com",
   SECURE_STORE_KEYS: {
@@ -78,7 +79,6 @@ const mockUnwrapVaultSecret = jest.fn(
 );
 
 jest.mock("./vault-secret", () => ({
-  VAULT_WRAP_ALGORITHM: "e2ee-account-key-v1",
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: (secret: string) => mockWrapVaultSecret(secret),
   unwrapVaultSecret: (wrapped: string) => mockUnwrapVaultSecret(wrapped),
@@ -209,14 +209,11 @@ function buildRuntime(overrides?: Partial<MailRuntime["config"]>): MailRuntime {
 
 function mockSuccessfulVaultLoad(vaultVersion = 1) {
   // Backend: a vault sealed to the owner's account key.
-  mockMailFetch.mockResolvedValueOnce({
-    ok: true,
-    json: async () => ({
-      ...MOCK_VAULT_BACKUP,
-      vaultVersion,
-      wrappedSecret: "wrapped:sealed-secret",
-      wrapAlgorithm: "e2ee-account-key-v1",
-    }),
+  mockGetVaultBackup.mockResolvedValueOnce({
+    ...MOCK_VAULT_BACKUP,
+    vaultVersion,
+    wrappedSecret: "wrapped:sealed-secret",
+    wrapAlgorithm: "e2ee-account-key-v1",
   });
   mockUnlockVault.mockResolvedValueOnce(MOCK_VAULT);
   // PGP private key
@@ -290,7 +287,7 @@ describe("mail-crypto", () => {
       const opened = await pending;
       expect(opened.vault.publicKeyFingerprint).toBe(upgraded.publicKeyFingerprint);
       expect(await ensureVaultLoaded(runtime)).toBe(opened);
-      expect(mockMailFetch).toHaveBeenCalledTimes(2);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(2);
     });
 
     it("opens a sealed vault with the unwrapped secret", async () => {
@@ -308,14 +305,11 @@ describe("mail-crypto", () => {
         MOCK_VAULT_BACKUP.kdfParams,
       );
       // Only the vault backup is fetched; no server key material exists.
-      expect(mockMailFetch).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
     });
 
     it("refuses a vault without the account-key seal", async () => {
-      mockMailFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => MOCK_VAULT_BACKUP,
-      });
+      mockGetVaultBackup.mockResolvedValueOnce(MOCK_VAULT_BACKUP);
 
       const runtime = buildRuntime();
       await expect(ensureVaultLoaded(runtime)).rejects.toThrow(
@@ -325,12 +319,9 @@ describe("mail-crypto", () => {
     });
 
     it("refuses when the secret cannot be unsealed on this device", async () => {
-      mockMailFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          ...MOCK_VAULT_BACKUP,
-          wrappedSecret: "wrapped:sealed-secret",
-        }),
+      mockGetVaultBackup.mockResolvedValueOnce({
+        ...MOCK_VAULT_BACKUP,
+        wrappedSecret: "wrapped:sealed-secret",
       });
       mockUnwrapVaultSecret.mockResolvedValueOnce(null);
 
@@ -355,10 +346,10 @@ describe("mail-crypto", () => {
     });
 
     it("throws when vault backup is unavailable", async () => {
-      mockMailFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        text: async () => "Not Found",
+      mockGetVaultBackup.mockRejectedValueOnce({
+        error: "Not Found",
+        message: "Mail vault backup not found",
+        statusCode: 404,
       });
 
       const runtime = buildRuntime();
@@ -371,16 +362,16 @@ describe("mail-crypto", () => {
 
       const pending = ensureVaultLoaded(buildRuntime());
       await Promise.resolve();
-      expect(mockMailFetch).not.toHaveBeenCalled();
+      expect(mockGetVaultBackup).not.toHaveBeenCalled();
 
       releaseVaultUnlock();
       await pending;
-      expect(mockMailFetch).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
     });
 
     it("rejects a vault unlock completed after close and same-account sign-in", async () => {
       const runtime = buildRuntime();
-      mockMailFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ...MOCK_VAULT_BACKUP, wrappedSecret: "wrapped:sealed-secret", wrapAlgorithm: "e2ee-account-key-v1" }) });
+      mockGetVaultBackup.mockResolvedValueOnce({ ...MOCK_VAULT_BACKUP, wrappedSecret: "wrapped:sealed-secret", wrapAlgorithm: "e2ee-account-key-v1" });
       mockReadPrivateKey.mockResolvedValueOnce(MOCK_PRIVATE_KEY);
       mockDecryptKey.mockResolvedValueOnce(MOCK_DECRYPTED_KEY);
       let enter = () => undefined as void;
@@ -408,10 +399,10 @@ describe("mail-crypto", () => {
     });
 
     it("sign-out releases a held unlock so waiters settle", async () => {
-      mockMailFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 401,
-        text: async () => "Unauthorized",
+      mockGetVaultBackup.mockRejectedValueOnce({
+        error: "Unauthorized",
+        message: "Authentication required",
+        statusCode: 401,
       });
       holdVaultUnlock();
 
@@ -430,17 +421,14 @@ describe("mail-crypto", () => {
 
       expect(v1).toBe(v2);
       // Only the vault backup is fetched; no server key material exists.
-      expect(mockMailFetch).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
     });
 
     it("opens a sealed vault without asking the server for key material", async () => {
-      mockMailFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          ...MOCK_SAFE_VAULT_BACKUP,
-          wrappedSecret: "wrapped:sealed-secret",
-          wrapAlgorithm: "e2ee-account-key-v1",
-        }),
+      mockGetVaultBackup.mockResolvedValueOnce({
+        ...MOCK_SAFE_VAULT_BACKUP,
+        wrappedSecret: "wrapped:sealed-secret",
+        wrapAlgorithm: "e2ee-account-key-v1",
       });
       mockUnlockVault.mockResolvedValueOnce(MOCK_VAULT);
       mockReadPrivateKey.mockResolvedValueOnce(MOCK_PRIVATE_KEY);
@@ -458,7 +446,7 @@ describe("mail-crypto", () => {
         MOCK_SAFE_VAULT_BACKUP.kdfParams,
       );
       // Only the vault backup was fetched — no key-material request at all.
-      expect(mockMailFetch).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
       expect(mockUpsertAccountVaultBackup).not.toHaveBeenCalled();
     });
   });
@@ -645,10 +633,10 @@ describe("mail-crypto", () => {
         wrapped.replace(/^wrapped:/, ""),
       );
 
-      mockMailFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        text: async () => "Service unavailable",
+      mockGetVaultBackup.mockRejectedValueOnce({
+        error: "Service Unavailable",
+        message: "Service unavailable",
+        statusCode: 503,
       });
 
       const runtime = buildRuntime();

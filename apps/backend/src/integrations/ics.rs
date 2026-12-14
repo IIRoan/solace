@@ -113,6 +113,26 @@ impl RecurrenceRule {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
+
+    /// What a feed or invitation stores: parts the frequency ignores are dropped, UNTIL wins over COUNT, and a rule the API refuses leaves one event.
+    pub fn stored_json(&self) -> Option<String> {
+        let uses = |frequencies: &[Frequency]| frequencies.contains(&self.frequency);
+        let rule = Self {
+            count: self.count.filter(|_| self.until.is_none()),
+            by_week_day: self
+                .by_week_day
+                .clone()
+                .filter(|_| uses(&[Frequency::Daily, Frequency::Weekly])),
+            by_month_day: self
+                .by_month_day
+                .clone()
+                .filter(|_| uses(&[Frequency::Monthly, Frequency::Yearly])),
+            by_month: self.by_month.clone().filter(|_| uses(&[Frequency::Yearly])),
+            ..self.clone()
+        };
+        let json = rule.to_json();
+        crate::events::recurrence::is_valid(&json).then_some(json)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

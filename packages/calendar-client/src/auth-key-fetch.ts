@@ -1,7 +1,6 @@
 /** Better Auth's fetch with every password swapped for its auth key, so the API never receives a password. */
 
 import { encryptionProtocolHeaders } from "@workspace/calendar-core/encryption-protocol";
-import { FORGOT_PASSWORD_NOTICE } from "@workspace/calendar-core/product-info";
 
 type DeriveAuthKey = (password: string, email: string) => Promise<string>;
 type Fetch = (
@@ -17,9 +16,6 @@ const PASSWORD_ROUTES: Record<string, PasswordRoute> = {
   "/change-password": { current: "currentPassword", next: "newPassword" },
   "/recovery/complete": { next: "newPassword" },
 };
-
-/** After this, a server asking for the raw password is refused, so a compromised API cannot keep collecting them; hashes left by then go through support. */
-const RAW_PASSWORD_UPGRADE_ENDS = Date.UTC(2026, 11, 1);
 
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
@@ -61,7 +57,7 @@ function errorResponse(code: string, message: string): Response {
   });
 }
 
-/** The API only sees the key, so a new password gets its length rules here, with the API's own errors. */
+/** The API only sees the key, so a new password's length rules are checked here, with Better Auth's error codes. */
 function lengthError(password: unknown): Response | null {
   if (typeof password !== "string") return null;
   if (password.length < MIN_PASSWORD_LENGTH) {
@@ -71,21 +67,6 @@ function lengthError(password: unknown): Response | null {
     return errorResponse("PASSWORD_TOO_LONG", "Password too long");
   }
   return null;
-}
-
-/** A hash from before auth keys can only be checked against the raw password, which the API then replaces with a key hash. */
-async function isUpgradeRequired(response: Response): Promise<boolean> {
-  if (response.status !== 400) return false;
-  const body: unknown = await response
-    .clone()
-    .json()
-    .catch(() => null);
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    "code" in body &&
-    body.code === "PASSWORD_UPGRADE_REQUIRED"
-  );
 }
 
 export function createAuthKeyFetch(
@@ -117,16 +98,6 @@ export function createAuthKeyFetch(
         keyed[field] = await deriveAuthKey(value, email);
       }
     }
-    const send = (next: Record<string, unknown>) =>
-      fetchImpl(input, { ...init, body: JSON.stringify(next) });
-
-    const response = await send(keyed);
-    if (!route.current || !(await isUpgradeRequired(response))) {
-      return response;
-    }
-    if (Date.now() >= RAW_PASSWORD_UPGRADE_ENDS) {
-      return errorResponse("PASSWORD_UPGRADE_CLOSED", FORGOT_PASSWORD_NOTICE);
-    }
-    return send({ ...keyed, [route.current]: body[route.current] });
+    return fetchImpl(input, { ...init, body: JSON.stringify(keyed) });
   };
 }

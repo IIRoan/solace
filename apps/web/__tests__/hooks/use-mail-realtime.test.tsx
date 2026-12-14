@@ -27,7 +27,8 @@ jest.mock("../../lib/mail/api-service", () => ({
 
 import { useMailRealtime } from "../../hooks/use-mail-realtime";
 import { mailDemoApiService } from "../../lib/mail/api-service";
-import type { MailSyncResponse } from "../../lib/mail/types";
+
+type MailSyncResult = Awaited<ReturnType<typeof mailDemoApiService.syncAccount>>;
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -135,6 +136,14 @@ describe("useMailRealtime", () => {
         updated: [],
         destroyed: [],
         records: [],
+      },
+      calendarImport: {
+        messagesScanned: 0,
+        icsPartsFound: 0,
+        eventsCreated: 0,
+        eventsUpdated: 0,
+        eventsDeleted: 0,
+        errors: [],
       },
     });
   });
@@ -300,7 +309,7 @@ describe("useMailRealtime", () => {
         });
       }
       const staleResult = await mockApi.syncAccount("acct-1");
-      let finish: ((value: MailSyncResponse) => void) | undefined;
+      let finish: ((value: MailSyncResult) => void) | undefined;
       mockApi.syncAccount.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -328,7 +337,7 @@ describe("useMailRealtime", () => {
 
   it("discards an in-flight sync when realtime is disabled", async () => {
     const staleResult = await mockApi.syncAccount("acct-1");
-    let finish: ((value: MailSyncResponse) => void) | undefined;
+    let finish: ((value: MailSyncResult) => void) | undefined;
     mockApi.syncAccount.mockImplementationOnce(
       () =>
         new Promise((resolve) => {

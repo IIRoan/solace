@@ -103,6 +103,23 @@ pub struct SafeFetch {
 }
 
 impl SafeFetch {
+    #[cfg(feature = "test-support")]
+    pub fn local_test_server() -> Result<Self, reqwest::Error> {
+        Self::with_lookup(
+            Arc::new(|host| {
+                Box::pin(async move {
+                    if host != "feeds.solace.test" {
+                        return Err(std::io::Error::other(
+                            "Only the local feed fixture is allowed",
+                        ));
+                    }
+                    Ok(vec![IpAddr::from([127, 0, 0, 1])])
+                })
+            }),
+            |host| host != "127.0.0.1" && host_policy::is_private_network_host(host),
+        )
+    }
+
     pub fn new() -> Result<Self, reqwest::Error> {
         Self::with_lookup(system_lookup(), host_policy::is_private_network_host)
     }

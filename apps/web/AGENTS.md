@@ -33,3 +33,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+Lists drafts stay local until an explicit catalog search. Sync uses one snapshot; edits compare the opened item version. A frozen shared board is left only after every original and existing copy opens. Pending account deletion blocks app routes except retrying deletion; cleanup resumes in the API each minute.
+
+Event editors share the 1,000-character description and 255-character location limits from `calendar-core` validation; loaded text is never truncated. Event listings are rate-limited per account and measure source rows, relations and metadata in one read-only repeatable-read snapshot before loading content (16 MiB and 10,000 rows), then charge the expanded response separately. Server-fetched feeds retain their organizer and at most 200 participants on every sync.

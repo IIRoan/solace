@@ -16,12 +16,13 @@ import {
   type RecentContactUsageInput,
   type RecentContactsPayload,
 } from "@workspace/calendar-core";
+import {
+  readRecentContacts,
+  writeRecentContacts,
+} from "@workspace/calendar-client";
+import { calendarApiService } from "../lib/api";
 import { useAuth } from "../providers/AuthProvider";
 import { useE2ee } from "../providers/E2eeProvider";
-import {
-  loadRecentContactsCrypto,
-  saveRecentContactsCrypto,
-} from "../lib/e2ee-recent-contacts";
 
 const RECORD_DEBOUNCE_MS = 500;
 
@@ -44,7 +45,7 @@ export function useRecentContacts(options?: {
     queryKey: RECENT_CONTACTS_QUERY_KEY,
     queryFn: async () => {
       const loaded = await runWithAccountKey((accountKey, e2ee) =>
-        loadRecentContactsCrypto(accountKey, e2ee),
+        readRecentContacts(calendarApiService, accountKey, e2ee),
       );
       return loaded ?? createEmptyRecentContactsPayload();
     },
@@ -74,12 +75,11 @@ export function useRecentContacts(options?: {
 
       let saved = false;
       await runWithAccountKey(async (accountKey, e2ee) => {
-        const current = await loadRecentContactsCrypto(accountKey, e2ee);
+        const current = await readRecentContacts(calendarApiService, accountKey, e2ee);
         const next = updater(current);
-        saved = await saveRecentContactsCrypto(accountKey, e2ee, next);
-        if (saved) {
-          queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
-        }
+        await writeRecentContacts(calendarApiService, accountKey, e2ee, next);
+        saved = true;
+        queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
       });
       return saved;
     },
@@ -106,13 +106,12 @@ export function useRecentContacts(options?: {
 
       let saved = false;
       await runWithAccountKey(async (accountKey, e2ee) => {
-        const current = await loadRecentContactsCrypto(accountKey, e2ee);
+        const current = await readRecentContacts(calendarApiService, accountKey, e2ee);
         const next = addManualContact(current, input);
         if (!next) return;
-        saved = await saveRecentContactsCrypto(accountKey, e2ee, next);
-        if (saved) {
-          queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
-        }
+        await writeRecentContacts(calendarApiService, accountKey, e2ee, next);
+        saved = true;
+        queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
       });
       return saved;
     },
@@ -126,16 +125,14 @@ export function useRecentContacts(options?: {
     }
 
     await runWithAccountKey(async (accountKey, e2ee) => {
-      let current = await loadRecentContactsCrypto(accountKey, e2ee);
+      let current = await readRecentContacts(calendarApiService, accountKey, e2ee);
 
       for (const batch of pending) {
         current = recordRecentContactUsage(current, batch.entries, batch.context);
       }
 
-      const saved = await saveRecentContactsCrypto(accountKey, e2ee, current);
-      if (saved) {
-        queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, current);
-      }
+      await writeRecentContacts(calendarApiService, accountKey, e2ee, current);
+      queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, current);
     });
   }, [queryClient, runWithAccountKey]);
 

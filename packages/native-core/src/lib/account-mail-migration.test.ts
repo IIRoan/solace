@@ -8,7 +8,7 @@ import {
   activateSessionData,
   suspendSessionData,
 } from "./session-data-lifecycle";
-import { calendarApiService, httpClient } from "./api";
+import { calendarApiService, mailApiService } from "./api";
 import {
   migrateMailAccountInBackground,
   subscribeMailKeyMigration,
@@ -41,7 +41,7 @@ jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 jest.mock("./load-quick-crypto", () => ({ loadQuickCrypto: () => null }));
 jest.mock("./api", () => ({
   calendarApiService: { getEncryptionMigrationStatus: jest.fn() },
-  httpClient: { get: jest.fn(), post: jest.fn() },
+  mailApiService: { getAccountVaultBackup: jest.fn(), rotateMailKey: jest.fn() },
 }));
 jest.mock("expo-crypto", () => {
   const crypto =
@@ -64,8 +64,8 @@ const pending: Schema<"EncryptionMigrationStatus"> = {
 };
 const complete = { ...pending, mailKeyVersion: 3, migrated: true };
 const status = jest.mocked(calendarApiService.getEncryptionMigrationStatus);
-const read = jest.mocked(httpClient.get);
-const submit = jest.mocked(httpClient.post);
+const read = jest.mocked(mailApiService.getAccountVaultBackup);
+const submit = jest.mocked(mailApiService.rotateMailKey);
 let stop: () => void = () => undefined;
 
 beforeEach(() => {
@@ -127,14 +127,20 @@ it.each([1, 2])(
     }));
     read.mockImplementation(async () => stored);
     const requests: Schema<"MailKeyRotationRequest">[] = [];
-    submit.mockImplementation(async (_path, body) => {
-      const request = body as Schema<"MailKeyRotationRequest">;
+    submit.mockImplementation(async (request) => {
       requests.push(request);
       stored = { ...stored, ...request };
       if (requests.length === 1)
         throw new Error("Synthetic interrupted activation");
       activated = true;
-      return {};
+      return {
+        email: stored.email,
+        displayName: null,
+        stalwartAccountId: "synthetic-account",
+        stalwartPublicKeyId: "synthetic-key",
+        fingerprint: request.fingerprint,
+        encryptionAtRestEnabled: true,
+      };
     });
     const listener = jest.fn();
     stop = subscribeMailKeyMigration(listener);

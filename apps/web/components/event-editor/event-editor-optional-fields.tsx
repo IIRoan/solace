@@ -1,3 +1,4 @@
+import { MAX_EVENT_DESCRIPTION_LENGTH, MAX_EVENT_LOCATION_LENGTH } from "@workspace/calendar-core";
 import { useId } from "react";
 import { NotificationManager } from "@workspace/ui/components/calendar";
 import { Input } from "@workspace/ui/components/ui/input";
@@ -153,6 +154,7 @@ export function EventEditorOptionalFields({
         <Input
           value={eventForm.eventLocation}
           onChange={(event) => eventForm.setEventLocation(event.target.value)}
+          maxLength={MAX_EVENT_LOCATION_LENGTH}
           placeholder="Add location"
           aria-label="Location"
           className={fieldClass(desktop)}
@@ -178,6 +180,7 @@ export function EventEditorOptionalFields({
           onChange={(event) =>
             eventForm.setEventDescription(event.target.value)
           }
+          maxLength={MAX_EVENT_DESCRIPTION_LENGTH}
           placeholder="Add description"
           aria-label="Description"
           rows={3}

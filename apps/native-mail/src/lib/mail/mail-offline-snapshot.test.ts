@@ -33,9 +33,9 @@ jest.mock("./mail-api", () => ({
   createServerMailTokenManager: jest.fn(() => ({
     getAccessToken: jest.fn(async () => "token"),
   })),
-  getMailConfig: jest.fn(),
   mailFetch: jest.fn(),
 }));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 function message(id: string, body = "hello"): JmapEmailMessage {
   return {
@@ -399,6 +399,7 @@ describe("snapshot guards", () => {
     });
     expect(isMailOfflineSnapshot(valid)).toBe(true);
     expect(isMailOfflineSnapshot({ ...valid, version: 1 })).toBe(false);
+    expect(isMailOfflineSnapshot({ ...valid, version: 2 })).toBe(false);
     expect(isMailOfflineSnapshot({ ...valid, lists: [{}] })).toBe(false);
     expect(
       isMailOfflineSnapshot({ ...valid, decrypted: [{ messageId: "a" }] }),

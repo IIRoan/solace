@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 use serde_json::json;
 use solace_api_tests::client::{Agent, ClientKind};
 use solace_api_tests::env::{BackendTarget, TestEnv};
-use solace_api_tests::seed::{hex, insert_invite};
+use solace_api_tests::seed::{auth_key, hex, insert_invite};
 use sqlx::{Connection, Executor, PgConnection};
 
 const DATABASE: &str = "solace_test_dev";
@@ -150,7 +150,7 @@ async fn demo() -> anyhow::Result<()> {
         agent
             .post(
                 "/api/auth/sign-up/email",
-                json!({"email": email, "password": DEMO_SIGN_IN_PHRASE, "name": "Demo"}),
+                json!({"email": email, "password": auth_key(DEMO_SIGN_IN_PHRASE, &email), "name": "Demo"}),
             )
             .await?
             .expect_status(200)?;

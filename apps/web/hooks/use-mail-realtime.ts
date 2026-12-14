@@ -6,6 +6,7 @@ import { getApiBaseUrl } from "@/lib/api-url";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import {
   parseMailRealtimeEvent,
+  parseMailSyncResponse,
   type MailSyncResponse,
 } from "@/lib/mail/types";
 
@@ -36,7 +37,9 @@ export function useMailRealtime(input: {
 
     const runSync = async () => {
       if (closed) return;
-      const result = await mailDemoApiService.syncAccount(accountId);
+      const result = parseMailSyncResponse(
+        await mailDemoApiService.syncAccount(accountId),
+      );
       if (!closed) await onSyncRef.current(result);
     };
     let eventSource: EventSource | null = null;

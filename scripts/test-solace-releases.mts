@@ -80,16 +80,16 @@ test("verify the Flux artifact digest before extracting its release request", as
 test("only changes in production build inputs request images", () => {
   for (const path of stalwartFiles) assert.ok(existsSync(new URL(`../apps/stalwart/${path}`, import.meta.url)), path);
   for (const [paths, expected] of [
-    [["apps/backend/src/main.rs"], ["api"]],
-    [["apps/backend/Dockerfile"], ["api"]],
-    [["apps/notifications/src/event_reminder.html"], ["notifications"]],
-    [["apps/backend/src/integrations/stalwart/mailer.rs"], ["api", "notifications"]],
-    [["Cargo.lock"], ["api", "notifications"]],
+    [["apps/backend/src/main.rs"], []],
+    [["apps/backend/Dockerfile"], []],
+    [["apps/notifications/src/event_reminder.html"], []],
+    [["apps/backend/src/integrations/stalwart/mailer.rs"], []],
+    [["Cargo.lock"], []],
     [["apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
     [["apps/stalwart/test-env/Dockerfile.gateway", "apps/stalwart/tests/healthcheck.test.mts", "apps/stalwart/backend-gate.cfg", "apps/stalwart/admin-gate.lua"], []],
     [[".zeabur/solace-mail/data.yaml", "apps/stalwart/README.md", "apps/web/app/page.tsx"], []],
     [[".zeabur/solace-mail/stalwart-config/plan.ndjson", "apps/stalwart/stalwart/provisioner-role.ndjson"], []],
-    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.sh"], ["api", "stalwart"]],
+    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
   ]) {
     assert.deepEqual(affected(paths), new Set(expected), paths.join(", "));
   }

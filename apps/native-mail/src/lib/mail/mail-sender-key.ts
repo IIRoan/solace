@@ -10,7 +10,7 @@ import {
   resolveMailSenderKeySource,
   collectOwnMailAddresses,
 } from "@workspace/calendar-core";
-import { getRecipientKey } from "./mail-api";
+import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   decryptMailMessage,
   decryptPgpMimeMessage,
@@ -34,7 +34,7 @@ export function clearSenderKeyCache(): void {
 function lookupDirectoryKey(email: string): Promise<string | undefined> {
   let lookup = directoryKeyLookups.get(email);
   if (!lookup) {
-    lookup = getRecipientKey(email).then(
+    lookup = mailApiService.getRecipientKey(email).then(
       (key) => key.publicKeyArmored,
       () => {
         directoryKeyLookups.delete(email);

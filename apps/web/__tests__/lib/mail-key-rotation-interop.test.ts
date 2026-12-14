@@ -92,7 +92,7 @@ describe("post-quantum mail key rotation with the shipped OpenPGP build", () => 
     );
     registerAccountKeyRing(newRoot, [oldRoot]);
     await startSession(newRoot);
-    const passphrase = await unwrapVaultSecret(fixture.wrappedSecret);
+    const passphrase = await unwrapVaultSecret(fixture.wrappedSecret, 1);
     if (!passphrase)
       throw new Error(
         "The legacy vault secret did not open under the key ring.",
@@ -270,7 +270,7 @@ describe("post-quantum mail key rotation with the shipped OpenPGP build", () => 
       version: 2,
     });
 
-    await expect(unwrapVaultSecret(retiredWrap)).resolves.toBe(secret);
+    await expect(unwrapVaultSecret(retiredWrap, 1)).resolves.toBe(secret);
     await expect(unwrapVaultSecret(retiredWrap, 2)).resolves.toBeNull();
     await expect(unwrapVaultSecret(relabeled, 2)).resolves.toBeNull();
     await expect(

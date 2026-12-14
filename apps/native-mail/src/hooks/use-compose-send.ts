@@ -16,7 +16,6 @@ import {
   uploadPlaintextMailAttachments,
   shouldWarnAboutMissingAttachment,
   validateComposeRecipients,
-  resolveEncryptionInternalDomain,
   resolveMailSendHold,
   shouldEncryptOutgoingMail,
   type JmapAttachmentInput,
@@ -118,7 +117,7 @@ export function useComposeSend({
       }
       const willEncrypt = shouldEncryptOutgoingMail(
         allRecipients,
-        resolveEncryptionInternalDomain(runtime.config.defaultDomain),
+        runtime.config.defaultDomain,
       );
       const { hold, error: holdError } = resolveMailSendHold({
         sendAt,

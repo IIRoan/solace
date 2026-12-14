@@ -4,9 +4,8 @@ use std::collections::HashMap;
 
 use sea_orm::sea_query::{Condition, Expr, Query, SelectStatement};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, FromQueryResult,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, Statement,
-    Value as SqlValue,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, Statement, Value as SqlValue,
 };
 
 use super::participants::Resolved;
@@ -90,55 +89,64 @@ pub async fn by_external_id<C: ConnectionTrait>(
         .await
 }
 
-/// Single events (not series, not detached occurrences) that overlap `[start, end]`.
-pub async fn regular_in_range<C: ConnectionTrait>(
+pub const LIST_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+pub const LIST_OVER_BUDGET: &str = "Too many events in this date range. Request a shorter range.";
+const MAX_LIST_ROWS: i64 = 10_000;
+
+/// Measures the snapshot before loading content, including relations and calendar metadata; the caller holds a repeatable-read transaction.
+pub async fn listed_in_range<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     start: time::PrimitiveDateTime,
     end: time::PrimitiveDateTime,
-) -> Result<Vec<calendar_event::Model>, sea_orm::DbErr> {
-    use calendar_event::Column;
-    calendar_event::Entity::find()
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::Recurrence.is_null())
-        .filter(Column::ParentEventId.is_null())
-        .filter(
-            Condition::any()
-                .add(Column::Start.gte(start).and(Column::Start.lte(end)))
-                .add(Column::End.gte(start).and(Column::End.lte(end)))
-                .add(Column::Start.lte(start).and(Column::End.gte(end))),
+) -> Result<Vec<calendar_event::Model>, crate::error::AppError> {
+    use crate::error::AppError;
+    let inventory = db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        r#"
+        WITH listed AS MATERIALIZED (
+            SELECT id FROM calendar_event
+            WHERE user_id = $1 AND (
+                recurrence IS NOT NULL
+                OR (parent_event_id IS NULL AND (
+                    start BETWEEN $2 AND $3 OR "end" BETWEEN $2 AND $3
+                    OR (start <= $2 AND "end" >= $3)
+                ))
+                OR (parent_event_id IS NOT NULL AND start BETWEEN $2 AND $3)
+            ) LIMIT $4
+        ), inventory AS (
+            SELECT octet_length(to_jsonb(e)::text) AS bytes
+                FROM calendar_event e JOIN listed l ON e.id = l.id
+            UNION ALL
+            SELECT octet_length(to_jsonb(p)::text) + octet_length(COALESCE(to_jsonb(u)::text, ''))
+                FROM event_participant p JOIN listed l ON p.event_id = l.id
+                LEFT JOIN "user" u ON u.id = p.user_id
+            UNION ALL
+            SELECT octet_length(to_jsonb(e)::text)
+                FROM recurrence_exception e JOIN listed l ON e.parent_event_id = l.id
+            UNION ALL
+            SELECT octet_length(to_jsonb(c)::text) FROM calendar c WHERE user_id = $1
+                OR id IN (SELECT e.calendar_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            UNION ALL
+            SELECT octet_length(to_jsonb(c)::text) FROM event_category c WHERE (user_id = $1 AND is_active)
+                OR id IN (SELECT e.category_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            LIMIT $4
         )
-        .all(db)
-        .await
-}
-
-pub async fn recurring<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-) -> Result<Vec<calendar_event::Model>, sea_orm::DbErr> {
-    calendar_event::Entity::find()
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::Recurrence.is_not_null())
-        .all(db)
-        .await
-}
-
-/// Detached occurrences of a series that start in `[start, end]`.
-pub async fn modified_in_range<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    start: time::PrimitiveDateTime,
-    end: time::PrimitiveDateTime,
-) -> Result<Vec<calendar_event::Model>, sea_orm::DbErr> {
-    use calendar_event::Column;
-    calendar_event::Entity::find()
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::ParentEventId.is_not_null())
-        .filter(Column::Recurrence.is_null())
-        .filter(Column::Start.gte(start))
-        .filter(Column::Start.lte(end))
-        .all(db)
-        .await
+        SELECT ARRAY(SELECT id FROM listed) AS ids, count(*) AS rows,
+            COALESCE(sum(bytes), 0)::bigint AS bytes FROM inventory
+        "#,
+        [user_id.into(), start.into(), end.into(), (MAX_LIST_ROWS + 1).into()],
+    )).await?.ok_or_else(|| AppError::internal("Missing listing inventory"))?;
+    let rows: i64 = inventory.try_get("", "rows")?;
+    let bytes: i64 = inventory.try_get("", "bytes")?;
+    if rows > MAX_LIST_ROWS || bytes > LIST_BUDGET_BYTES as i64 {
+        return Err(AppError::validation(LIST_OVER_BUDGET));
+    }
+    let ids: Vec<String> = inventory.try_get("", "ids")?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(find_many(db, user_id, ids).await?)
 }
 
 pub async fn calendars_by_id<C: ConnectionTrait>(

@@ -60,7 +60,9 @@ request_schema!(CreateListItemRequest => zod::object([("id", client_entity_id_sc
     .extend(sealed_fields())
     .strict());
 
-request_schema!(UpdateListItemRequest => zod::object(sealed_fields()).strict());
+request_schema!(UpdateListItemRequest => zod::object(sealed_fields()).extend([
+    ("expectedUpdatedAt", zod::string().datetime()),
+]).strict());
 
 request_schema!(ListItemSyncRequest => zod::object([
     ("known", zod::array(zod::object([

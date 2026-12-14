@@ -32,7 +32,7 @@ import {
   CALENDAR_PUSH_TAP_HANDLER,
 } from "../src/lib/calendar-routes";
 import { clearIcsExportCache } from "../src/lib/event-ics-share";
-import { clearSealedLists } from "../src/lib/lists-sealed-store";
+import { clearSealedLists, openSealedLists } from "../src/lib/lists-sealed-store";
 
 /** Calendar pushes are reminders, so the extension only needs the title key, never the session cookie. */
 const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {
@@ -61,7 +61,10 @@ function RootLayout() {
                     <CalendarViewProvider>
                       <NavigationGuard
                         homeRoute={CALENDAR_HOME_ROUTE}
-                        prepareSession={clearIcsExportCache}
+                        prepareSession={async ({ userId, isCancelled }) => {
+                          await clearIcsExportCache();
+                          if (!isCancelled()) openSealedLists(userId);
+                        }}
                         pushTapHandler={CALENDAR_PUSH_TAP_HANDLER}
                         notificationExtensionSecrets={
                           NOTIFICATION_EXTENSION_SECRETS

@@ -5,14 +5,6 @@ use thiserror::Error;
 
 use crate::http::zod::js_length;
 
-const ALLOWED_KEYS: [&str; 6] = [
-    "kind",
-    "eventId",
-    "minutesBefore",
-    "inboundCount",
-    "emailId",
-    "accountId",
-];
 const MAX_OPAQUE_ID_LENGTH: usize = 128;
 const DISALLOWED: &str = "Notification job payload contains disallowed fields.";
 
@@ -37,10 +29,7 @@ fn integer_at_least(value: &Value, field: &str, min: f64) -> Result<Value, Paylo
 
 /// `sanitizeNotificationJobPayload`: unknown keys, malformed refs and refs of the other job kind are refused.
 pub fn sanitize(input: &Map<String, Value>) -> Result<Value, PayloadError> {
-    if input
-        .keys()
-        .any(|key| !ALLOWED_KEYS.contains(&key.as_str()))
-    {
+    if super::payload::parse(&Value::Object(input.clone()).to_string()).is_none() {
         return Err(PayloadError(DISALLOWED.into()));
     }
     let mut payload = Map::new();
@@ -52,6 +41,8 @@ pub fn sanitize(input: &Map<String, Value>) -> Result<Value, PayloadError> {
     }
     for (key, check) in [
         ("eventId", None),
+        ("scheduleId", None),
+        ("dueAt", Some(0.0)),
         ("minutesBefore", Some(0.0)),
         ("inboundCount", Some(1.0)),
         ("emailId", None),
@@ -64,6 +55,12 @@ pub fn sanitize(input: &Map<String, Value>) -> Result<Value, PayloadError> {
             };
             payload.insert(key.into(), checked);
         }
+    }
+    if let Some(flag) = input.get("emailFallback") {
+        if !flag.is_boolean() {
+            return Err(PayloadError(DISALLOWED.into()));
+        }
+        payload.insert("emailFallback".into(), flag.clone());
     }
     let kind = payload.get("kind").and_then(Value::as_str);
     let has = |key: &str| payload.contains_key(key);
@@ -84,10 +81,14 @@ fn sanitize_value(input: Value) -> Result<Value, PayloadError> {
 
 /// `eventReminderPayload`.
 pub fn event_reminder_payload(event_id: &str, minutes_before: u32) -> Result<Value, PayloadError> {
-    sanitize_value(json!({
-        "kind": "event_reminder",
-        "eventId": event_id,
-        "minutesBefore": minutes_before,
+    if event_id.is_empty() {
+        return Err(PayloadError("Invalid eventId.".into()));
+    }
+    sanitize_value(json!(super::payload::Payload {
+        kind: "event_reminder".into(),
+        event_id: event_id.into(),
+        minutes_before: Some(i64::from(minutes_before)),
+        ..Default::default()
     }))
 }
 
@@ -97,7 +98,11 @@ pub fn new_mail_payload(
     email_id: Option<&str>,
     account_id: Option<&str>,
 ) -> Result<Value, PayloadError> {
-    let mut payload = json!({ "kind": "new_mail", "inboundCount": inbound_count });
+    let mut payload = json!(super::payload::Payload {
+        kind: "new_mail".into(),
+        inbound_count: Some(i64::from(inbound_count)),
+        ..Default::default()
+    });
     for (key, value) in [("emailId", email_id), ("accountId", account_id)] {
         if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
             payload[key] = value.into();
@@ -191,6 +196,7 @@ mod tests {
 
     #[test]
     fn builds_event_and_mail_payloads() {
+        assert!(event_reminder_payload("", 0).is_err());
         assert_eq!(
             event_reminder_payload("evt-1", 0),
             Ok(json!({"kind": "event_reminder", "eventId": "evt-1", "minutesBefore": 0}))

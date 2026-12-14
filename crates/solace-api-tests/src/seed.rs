@@ -42,6 +42,7 @@ pub struct SeededUser {
     pub id: String,
     pub email: String,
     pub name: String,
+    /// The password a person types; the API only ever receives its `auth_key`.
     pub password: String,
     /// Session cookies issued by the seeding backend, one per sign-in.
     pub session_cookies: Vec<(String, String)>,
@@ -67,6 +68,7 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
     for (index, ((handle, name), token)) in SEED_USERS.iter().zip(invite_tokens).enumerate() {
         let email = format!("{handle}@{}", config.mail_domain);
         let password = format!("solace-test-{handle}-password");
+        let key = auth_key(&password, &email);
         let mut agent = Agent::new(config.api_base_url, config.origin, ClientKind::Browser)?;
 
         agent
@@ -79,7 +81,7 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
         let signed_up = agent
             .post(
                 "/api/auth/sign-up/email",
-                json!({"email": email, "password": password, "name": name}),
+                json!({"email": email, "password": key, "name": name}),
             )
             .await?
             .expect_status(200)?
@@ -106,7 +108,7 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
         second
             .post(
                 "/api/auth/sign-in/email",
-                json!({"email": email, "password": password}),
+                json!({"email": email, "password": key}),
             )
             .await?
             .expect_status(200)?;
@@ -115,7 +117,7 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
         if index < 2 {
             user.passkey = Some(register_passkey(&mut agent, config.origin, index == 1).await?);
         }
-        seed_e2ee(&mut agent, &email, &password).await?;
+        seed_e2ee(&mut agent, &key).await?;
         seed_calendar_data(&mut agent, &mut user).await?;
         seed_settings_and_push(&mut agent, index).await?;
         if index == 0 {
@@ -266,13 +268,7 @@ pub async fn passkey_sign_in(
         .value()
 }
 
-async fn seed_e2ee(agent: &mut Agent, email: &str, password: &str) -> Result<()> {
-    let salt = format!("solace-auth-key-v1:{}", email.trim().to_lowercase());
-    let proof = pbkdf2::pbkdf2_hmac_array::<sha2::Sha256, 32>(
-        password.as_bytes(),
-        salt.as_bytes(),
-        600_000,
-    );
+async fn seed_e2ee(agent: &mut Agent, auth_key: &str) -> Result<()> {
     agent
         .put(
             "/api/e2ee/password",
@@ -286,7 +282,7 @@ async fn seed_e2ee(agent: &mut Agent, email: &str, password: &str) -> Result<()>
                 "wrappedSearchKey": fake_blob(60),
                 "wrapAlgorithm": "AES-GCM-256",
                 "keyVersion": 2,
-                "enrollmentAuthKey": format!("solace-ak1:{}", URL_SAFE_NO_PAD.encode(proof)),
+                "enrollmentAuthKey": auth_key,
             }),
         )
         .await?
@@ -529,4 +525,32 @@ pub fn hex(len: usize) -> String {
     (0..len)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
         .collect()
+}
+
+/// The key clients send instead of an ASCII password, as `deriveAuthKey` in `@workspace/e2ee` derives it.
+pub fn auth_key(password: &str, email: &str) -> String {
+    let salt = format!("solace-auth-key-v1:{}", email.trim().to_lowercase());
+    let key = pbkdf2::pbkdf2_hmac_array::<sha2::Sha256, 32>(
+        password.as_bytes(),
+        salt.as_bytes(),
+        600_000,
+    );
+    format!("solace-ak1:{}", URL_SAFE_NO_PAD.encode(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derives_the_same_auth_key_as_the_clients() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/backend/tests/fixtures/passwords.json"
+        );
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let vector = &vectors["authKey"];
+        let field = |name: &str| vector[name].as_str().unwrap();
+        assert_eq!(auth_key(field("password"), field("email")), field("key"));
+    }
 }

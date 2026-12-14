@@ -107,12 +107,8 @@ appId: ${APP_ID}
       VERIFY_TEXT: "true"
       VERIFY_ID: category-name
 - assertVisible: Maestro renamed category
-- hideKeyboard
-- waitForAnimationToEnd
-- tapOn:
-    text: Save changes
-    enabled: true
-    retryTapIfNoChange: false
+# Submit the verified name directly instead of swiping the drawer to dismiss its keyboard before a Save tap.
+- pressKey: Enter
 - extendedWaitUntil:
     notVisible: Save changes
     timeout: 30000

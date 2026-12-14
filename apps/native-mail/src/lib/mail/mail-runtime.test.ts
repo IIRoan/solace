@@ -4,9 +4,9 @@ import { refreshMailRuntimePolicy, restoreMailRuntime, type MailRuntime } from "
 
 jest.mock("./mail-api", () => ({
   createServerMailTokenManager: jest.fn(() => ({ getAccessToken: jest.fn() })),
-  getMailConfig: jest.fn(),
   mailFetch: jest.fn(),
 }));
+jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 jest.mock("./jmap-client", () => ({
   StalwartJmapClient: jest.fn(() => ({

@@ -19,7 +19,7 @@ Application data runs on the two-replica CloudNativePG cluster. The older standa
 
 ## Releases
 
-Flux reads the protected default branch. The shared workload stage reconciles first, followed by Stalwart A and then B. The mail rollout requires a healthy peer and a full readiness window before the next replica advances. The [release workflow](../.github/workflows/solace-production.yml) records affected image requests; the release controller selects immutable images built by Zeabur.
+Flux reads the protected default branch. The shared workload stage reconciles first, followed by Stalwart A and then B. The mail rollout requires a healthy peer and a full readiness window before the next replica advances. The [release workflow](../.github/workflows/solace-production.yml) records Stalwart image requests and creates build tags only for Stalwart changes; the release controller selects immutable images built by Zeabur.
 
 Zeabur watches the default branch for API, notifications and frontend builds. Two builds can run concurrently on a node labelled `builder.zeabur.com/builds=true`, with 4 CPUs and 8 GiB per build. The Solace namespace's shared builder is capped at 8 CPUs and 16 GiB in total.
 

@@ -66,6 +66,21 @@ describe("groupEventSearchResultsByDay", () => {
     expect(day?.items[0]?.end.toISOString()).toBe("2026-12-07T09:45:00.000Z");
   });
 
+  it("finds the next occurrence of a series that began more than a thousand occurrences ago", () => {
+    const [day] = groupEventSearchResultsByDay(
+      [
+        found("journal", "2020-01-01T20:00:00.000Z", "2020-01-01T20:30:00.000Z", {
+          recurrence: RecurrenceEngine.createRecurrenceRule({ frequency: "daily", interval: 1, timezone: TIMEZONE }),
+        }),
+      ],
+      NOW,
+      TIMEZONE,
+    );
+
+    expect(day?.label).toBe("Today · Fri 4 Dec");
+    expect(day?.items[0]?.start.toISOString()).toBe("2026-12-04T20:00:00.000Z");
+  });
+
   it("counts an event already under way as today's", () => {
     const days = groupEventSearchResultsByDay(
       [found("trip", "2026-12-02T00:00:00.000Z", "2026-12-06T00:00:00.000Z", { allDay: true })],

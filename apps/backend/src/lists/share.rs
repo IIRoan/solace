@@ -341,15 +341,16 @@ pub async fn accept(
     require_access(state, user).await?;
     rate_limit::enforce("list-share-invite-open", &user.id, Limit::per_minute(30))?;
     let transaction = state.db.begin().await?;
+    let observed = open_invite(&transaction, id, false).await?;
+    let share = lock(&transaction, &observed.share_id, true)
+        .await?
+        .ok_or_else(invite_not_found)?;
     let invite = open_invite(&transaction, id, true).await?;
     if membership(&transaction, &user.id).await?.is_some() {
         return Err(AppError::Conflict(
             "Stop sharing your lists before joining another shared list".into(),
         ));
     }
-    let share = lock(&transaction, &invite.share_id, true)
-        .await?
-        .ok_or_else(invite_not_found)?;
     if share.ended_at.is_some() {
         return Err(ended());
     }

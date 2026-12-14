@@ -10,6 +10,7 @@ import {
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
 } from "@workspace/calendar-core/product-info";
+import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import { NavigationGuard } from "./NavigationGuard";
 import { QUERY_KEYS } from "../lib/query-keys";
 import type { AuthenticatedSessionInput } from "../lib/startup-crypto";
@@ -588,6 +589,24 @@ it("keeps the workspace covered when a late restore fails", async () => {
   expect(mockRestoreSession).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
     "Waiting to reconnect…",
+  );
+  expect(isWorkspaceHidden()).toBe(true);
+});
+
+it("keeps Mail closed and says why when the server names a mail domain Solace doesn't use", async () => {
+  jest.useFakeTimers();
+  mockE2eeReady = true;
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  mockPrepareSession.mockRejectedValue(new UntrustedMailDomainError());
+  signIn("fresh");
+  await renderGuard();
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(mockPrepareSession).toHaveBeenCalled();
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    new UntrustedMailDomainError().message,
   );
   expect(isWorkspaceHidden()).toBe(true);
 });

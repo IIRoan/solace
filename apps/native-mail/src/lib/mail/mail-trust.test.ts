@@ -79,7 +79,25 @@ jest.mock("@workspace/native-core/lib/api", () => ({
     get: async () => ({ encryptedTrust: mockServerCiphertext }),
     put: (...args: Parameters<typeof mockWrite>) => mockWrite(...args),
   },
+  mailApiService: {
+    getRecipientKey: () => mockDirectory(),
+    getAccountVaultBackup: async () => ({
+      email: "fixture@solace.test",
+      vaultVersion: mockVault?.vaultVersion ?? 1,
+      encryptedVaultB64: "SYNTHETIC-vault-boundary",
+      kdf: "argon2id",
+      kdfParams: {
+        saltB64: "synthetic-salt",
+        memoryKiB: 8192,
+        iterations: 1,
+        parallelism: 1,
+      },
+      wrappedSecret: "SYNTHETIC-wrapped-secret",
+    }),
+    upsertAccountVaultBackup: jest.fn(),
+  },
 }));
+jest.mock("./mail-api", () => ({}));
 jest.mock("@workspace/logger", () => ({
   createLogger: () => ({
     debug: jest.fn(),
@@ -103,26 +121,6 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: async () => {
     mockAnchor = null;
   },
-}));
-jest.mock("./mail-api", () => ({
-  getRecipientKey: () => mockDirectory(),
-  mailFetch: async () => ({
-    ok: true,
-    json: async () => ({
-      email: "fixture@solace.test",
-      vaultVersion: mockVault?.vaultVersion ?? 1,
-      encryptedVaultB64: "SYNTHETIC-vault-boundary",
-      kdf: "argon2id",
-      kdfParams: {
-        saltB64: "synthetic-salt",
-        memoryKiB: 8192,
-        iterations: 1,
-        parallelism: 1,
-      },
-      wrappedSecret: "SYNTHETIC-wrapped-secret",
-    }),
-  }),
-  upsertAccountVaultBackup: jest.fn(),
 }));
 jest.mock("./vault-secret", () => ({
   unwrapVaultSecret: async () => "SYNTHETIC-secret",
@@ -441,6 +439,23 @@ it("a cancelled native replacement reaches neither encryption nor plaintext uplo
     }),
   ).rejects.toMatchObject({ problem: { kind: "changed" } });
   unsubscribe();
+  expect(encrypt).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  encrypt.mockRestore();
+  upload.mockRestore();
+});
+it("never treats a recipient whose key this device saved as outside Solace", async () => {
+  const pinned = fixtures.keyFor("sender").email;
+  await resolveTrustedMailRecipient(runtime, pinned, current());
+  const encrypt = jest.spyOn(mailCrypto, "encryptForRecipients");
+  const upload = jest.spyOn(client, "uploadBlob");
+  await expect(
+    resolveOutgoingMessageBody({
+      runtime: { ...runtime, config: { ...runtime.config, defaultDomain: "solace.test" } },
+      recipients: ["outside@example.test", pinned.toUpperCase()],
+      plaintext: "SYNTHETIC",
+    }),
+  ).rejects.toThrow("Someone on this message has a saved encryption key");
   expect(encrypt).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
   encrypt.mockRestore();

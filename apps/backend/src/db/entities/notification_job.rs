@@ -30,6 +30,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::notification_push_delivery::Entity")]
+    NotificationPushDelivery,
     #[sea_orm(
         belongs_to = "super::user::Entity",
         from = "Column::UserId",
@@ -38,6 +40,12 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     User,
+}
+
+impl Related<super::notification_push_delivery::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::NotificationPushDelivery.def()
+    }
 }
 
 impl Related<super::user::Entity> for Entity {

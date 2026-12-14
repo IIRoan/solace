@@ -63,11 +63,14 @@ function mockLoadShell(html: string) {
   });
   const frame = mockNativeDocument.querySelector("iframe");
   if (!frame) throw new Error("Reader sandbox missing");
+  let frameSource = "";
   Object.defineProperties(frame, {
     contentDocument: { get: () => mockMailDocument },
     contentWindow: { get: () => mockMailWindow },
     srcdoc: {
+      get: () => frameSource,
       set: (html: string) => {
+        frameSource = html;
         mockMailDocument = new window.DOMParser().parseFromString(
           html,
           "text/html",
@@ -334,6 +337,74 @@ describe("HtmlEmailView", () => {
     expect(
       container.querySelector('[data-testid="mail-html-body-ready"]'),
     ).not.toBeNull();
+  });
+
+  it("starts the latest message on native load when the injected boot notification is missed", () => {
+    mockAutoBoot = false;
+    const render = (id: string) =>
+      act(() => root.render(
+        <HtmlEmailView
+          {...LIGHT_READER_PROPS}
+          messageId={id}
+          html={`<p>${id}</p>`}
+          onLinkPress={onLinkPress}
+        />,
+      ));
+    render("First pending");
+    render("Second pending");
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    const boot = mockWebViewProps.source.html.match(/data-solace-page="([^" ]+)"/)?.[1];
+    if (!boot) throw new Error("Native shell identity missing");
+    act(() => mockWebViewProps?.onLoad?.());
+    expect(mockWebViewHtml).toContain("Second pending");
+    expect(mockWebViewHtml).not.toContain("First pending");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+    const loadedDocument = mockMailDocument;
+    act(() => mockWebViewProps?.onMessage({ nativeEvent: { data: `${boot}:ready` } }));
+    expect(mockMailDocument === loadedDocument).toBe(true);
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+    expect(mockWebViewMounts).toBe(1);
+  });
+
+  it("restores the current message when a restarted native shell misses its boot notification", () => {
+    mockAutoBoot = false;
+    act(() => root.render(
+      <HtmlEmailView
+        {...LIGHT_READER_PROPS}
+        html={EMAIL_HTML}
+        onLinkPress={onLinkPress}
+      />,
+    ));
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    act(() => mockWebViewProps?.onLoad?.());
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    act(() => mockWebViewProps?.onContentProcessDidTerminate());
+    mockLoadShell(mockWebViewProps.source.html);
+    expect(mockMailDocument?.body.textContent).not.toContain("Hello");
+    act(() => mockWebViewProps?.onLoad?.());
+    expect(mockMailDocument?.body.textContent).toContain("Hello");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
+  });
+
+  it("restores the requested message when an initial blank frame load replaces it", () => {
+    act(() => root.render(
+      <HtmlEmailView
+        {...LIGHT_READER_PROPS}
+        html={EMAIL_HTML}
+        onLinkPress={onLinkPress}
+      />,
+    ));
+    if (!mockWebViewProps) throw new Error("WebView not rendered");
+    mockMailDocument = new window.DOMParser().parseFromString("", "text/html");
+    act(() => mockWebViewProps?.onLoad?.());
+    expect(mockMailDocument?.body.textContent).toContain("Hello");
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();
+    act(() => mockWebViewProps && loaded(mockWebViewProps));
+    expect(container.querySelector('[data-testid="mail-html-body-ready"]')).not.toBeNull();
   });
 
   it("ignores a frame load whose document does not match the current message", () => {

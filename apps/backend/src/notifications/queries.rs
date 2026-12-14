@@ -95,6 +95,9 @@ pub async fn delete_for_event(
     db: &DatabaseTransaction,
     event_id: &str,
 ) -> Result<u64, sea_orm::DbErr> {
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(db.get_database_backend(),
+        "UPDATE notification_job SET status = 'skipped', updated_at = NOW() WHERE event_id = $1 AND kind = 'event_reminder' AND status = 'pending'",
+        [event_id.into()])).await?;
     Ok(event_notification::Entity::delete_many()
         .filter(event_notification::Column::EventId.eq(event_id))
         .exec(db)

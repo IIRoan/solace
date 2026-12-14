@@ -341,8 +341,8 @@ describe("EventEditorBody", () => {
       );
     });
 
-    expect(container.querySelector('input[placeholder="Add location"]')).not.toBeNull();
-    expect(container.querySelector('textarea[placeholder="Add description"]')).not.toBeNull();
+    expect(container.querySelector('input[placeholder="Add location"]')?.getAttribute("maxlength")).toBe("255");
+    expect(container.querySelector('textarea[placeholder="Add description"]')?.getAttribute("maxlength")).toBe("1000");
     const participants = container.querySelector(
       'input[placeholder="Add participants"]',
     ) as HTMLInputElement | null;

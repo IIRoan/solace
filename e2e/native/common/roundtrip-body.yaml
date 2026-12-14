@@ -1,0 +1,9 @@
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible:
+      id: mail-html-body
+      containsDescendants:
+        - text: "Maestro body survives encrypted draft storage"
+    timeout: 60000
+- assertVisible: "PGP encrypted: signed with your local key"

@@ -1,11 +1,11 @@
-//! `/api/recurring`: rule validation and preview, and scoped edits and deletes of recurring series.
+//! `/api/recurring`: rule validation, and scoped edits and deletes of recurring series.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::common::{CalendarId, EventId, Timestamp};
+use crate::common::{CalendarId, EventId};
 use crate::events::{InvitationContent, ParticipantInput, TrashedEventId};
 
 /// The JSON object stored (as text) in `calendar_event.recurrence`.
@@ -61,33 +61,6 @@ pub struct RecurrenceValidation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object, nullable = false)]
     pub rule: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PreviewRecurrenceRequest {
-    pub event_start: String,
-    pub event_end: String,
-    pub recurrence_rule: RecurrenceRuleInput,
-    /// 7 to 365 days from the start; 90 when omitted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub preview_days: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RecurrencePreview {
-    pub instances: Vec<PreviewInstance>,
-    pub description: String,
-    pub total_instances: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewInstance {
-    pub date: Timestamp,
-    pub is_original: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
