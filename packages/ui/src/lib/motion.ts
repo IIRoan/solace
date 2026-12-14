@@ -195,7 +195,7 @@ export function revealSequence(root: ParentNode, steps: RevealStep[]): () => voi
 
 /** Endless loading loop that starts at once; reduced motion leaves the element still. */
 export function loopMotion(
-  element: HTMLElement,
+  element: Element,
   keyframes: Keyframe[],
   options: { duration: number; alternate?: boolean },
 ): Animation | null {

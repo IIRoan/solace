@@ -1,10 +1,11 @@
 /** Gate shown while the encrypted workspace is prepared after sign-in; owns its mount lifecycle so it can fade into the app. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
   cancelAnimation,
   interpolate,
+  useAnimatedProps,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -12,6 +13,16 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
+import Svg, {
+  ClipPath,
+  Defs,
+  G,
+  Image as SvgImage,
+  LinearGradient,
+  Rect,
+  Stop,
+  Text as SvgText,
+} from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -21,8 +32,13 @@ import { afterPaint } from "@workspace/calendar-core";
 import { usePaintedValue } from "../hooks/use-painted-value";
 
 const logoSource = require("../assets/logo.png");
+const starlightSource = require("../assets/loading-starlight.jpg");
+
+const AnimatedRect = Animated.createAnimatedComponent(Rect);
+const AnimatedSvgImage = Animated.createAnimatedComponent(SvgImage);
 
 const FADE_OUT_MS = 460;
+const SWEEP_DURATION_MS = 2800;
 
 interface WorkspaceLoadingScreenProps {
   /** When true the gate is shown; when it flips to false the screen fades out. */
@@ -51,6 +67,9 @@ export function WorkspaceLoadingScreen({
   const { width } = useWindowDimensions();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const reduceMotion = useReduceMotion();
+  const baseId = useId();
+  const clipId = `${baseId}-day-clip`;
+  const curtainGradId = `${baseId}-curtain`;
 
   const [mounted, setMounted] = useState(false);
   if (active && !mounted) {
@@ -58,6 +77,7 @@ export function WorkspaceLoadingScreen({
   }
   const logoPulse = useSharedValue(0);
   const sweep = useSharedValue(0);
+  const skyDrift = useSharedValue(0);
   const messageOpacity = useSharedValue(1);
 
   const [now, setNow] = useState(() => new Date());
@@ -89,7 +109,7 @@ export function WorkspaceLoadingScreen({
       logoPulse.value = 0;
       return;
     }
-    const pulse = { duration: 1200, easing: Easing.inOut(Easing.sin) };
+    const pulse = { duration: 1400, easing: Easing.inOut(Easing.sin) };
     logoPulse.value = withRepeat(
       withSequence(withTiming(1, pulse), withTiming(0, pulse)),
       -1,
@@ -101,12 +121,24 @@ export function WorkspaceLoadingScreen({
     sweep.value = reduceMotion ? 0.5 : 0;
     if (!mounted || reduceMotion) return;
     sweep.value = withRepeat(
-      withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }),
+      withTiming(1, { duration: SWEEP_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
       -1,
       false,
     );
     return () => cancelAnimation(sweep);
   }, [sweep, mounted, reduceMotion]);
+
+  useEffect(() => {
+    skyDrift.value = 0.5;
+    if (!mounted || reduceMotion) return;
+    const drift = { duration: SWEEP_DURATION_MS * 2, easing: Easing.inOut(Easing.sin) };
+    skyDrift.value = 0;
+    skyDrift.value = withRepeat(
+      withSequence(withTiming(1, drift), withTiming(0, drift)),
+      -1,
+    );
+    return () => cancelAnimation(skyDrift);
+  }, [skyDrift, mounted, reduceMotion]);
 
   useEffect(() => {
     if (reduceMotion) {
@@ -122,11 +154,22 @@ export function WorkspaceLoadingScreen({
     });
   }, [message, messageOpacity, reduceMotion]);
 
+  const giantSize = Math.min(Math.max(width * 0.58, 160), 280);
+  const monthSize = Math.min(Math.max(width * 0.1, 28), 46);
+  const svgWidth = Math.max(
+    180,
+    Math.min(width - theme.spacing["6"] * 2, Math.round(giantSize * 1.65)),
+  );
+  const svgHeight = Math.round(giantSize * 1.05);
+  const textY = Math.round(svgHeight * 0.5 + giantSize * 0.35);
+  const curtainWidth = svgWidth * 3;
+  const letterSpacing = -giantSize * 0.055;
+
   const sweepTravel = width * 0.62;
   const screenStyle = useAnimatedStyle(() => ({ opacity: screenOpacity.value }));
   const logoStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(logoPulse.value, [0, 1], [1, 0.55]),
-    transform: [{ scale: interpolate(logoPulse.value, [0, 1], [1, 1.06]) }],
+    opacity: interpolate(logoPulse.value, [0, 1], [1, 0.72]),
+    transform: [{ scale: interpolate(logoPulse.value, [0, 1], [1, 1.04]) }],
   }));
   const sweepStyle = useAnimatedStyle(() => ({
     transform: [
@@ -134,11 +177,15 @@ export function WorkspaceLoadingScreen({
     ],
   }));
   const messageStyle = useAnimatedStyle(() => ({ opacity: messageOpacity.value }));
+  const curtainProps = useAnimatedProps(() => ({
+    x: interpolate(sweep.value, [0, 1], [-svgWidth * 2, 0]),
+  }));
+  const skyProps = useAnimatedProps(() => ({
+    x: interpolate(skyDrift.value, [0, 1], [-28, -12]),
+    y: interpolate(skyDrift.value, [0, 1], [-18, -8]),
+  }));
 
   if (!mounted) return null;
-
-  const giantSize = Math.min(Math.max(width * 0.58, 160), 280);
-  const monthSize = Math.min(Math.max(width * 0.1, 28), 46);
 
   return (
     <Animated.View
@@ -171,12 +218,105 @@ export function WorkspaceLoadingScreen({
         </View>
 
         <View style={styles.center}>
-          <Text
-            allowFontScaling={false}
-            style={[styles.giantDay, { fontSize: giantSize, lineHeight: giantSize }]}
+          <Svg
+            testID="starlight-window-svg"
+            width={svgWidth}
+            height={svgHeight}
+            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           >
-            {day}
-          </Text>
+            <Defs>
+              <ClipPath id={clipId}>
+                <SvgText
+                  x={svgWidth / 2}
+                  y={textY}
+                  textAnchor="middle"
+                  fontSize={giantSize}
+                  fontWeight="800"
+                  letterSpacing={letterSpacing}
+                >
+                  {day}
+                </SvgText>
+              </ClipPath>
+              <LinearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
+                <Stop offset="0%" stopColor={theme.colors.background} stopOpacity={0.8} />
+                <Stop offset="33%" stopColor={theme.colors.background} stopOpacity={0.8} />
+                <Stop offset="44%" stopColor={theme.colors.background} stopOpacity={0.24} />
+                <Stop offset="50%" stopColor={theme.colors.background} stopOpacity={0.08} />
+                <Stop offset="56%" stopColor={theme.colors.background} stopOpacity={0.24} />
+                <Stop offset="67%" stopColor={theme.colors.background} stopOpacity={0.8} />
+                <Stop offset="100%" stopColor={theme.colors.background} stopOpacity={0.8} />
+              </LinearGradient>
+            </Defs>
+
+            <SvgText
+              x={svgWidth / 2}
+              y={textY}
+              textAnchor="middle"
+              fontSize={giantSize}
+              fontWeight="800"
+              letterSpacing={letterSpacing}
+              fill={theme.colors.foreground}
+              fillOpacity={0.06}
+            >
+              {day}
+            </SvgText>
+
+            <G clipPath={`url(#${clipId})`}>
+              <AnimatedSvgImage
+                href={starlightSource}
+                width={svgWidth + 40}
+                height={svgHeight + 28}
+                preserveAspectRatio="xMidYMid slice"
+                opacity={0.82}
+                animatedProps={skyProps}
+              />
+              <Rect
+                x={0}
+                y={0}
+                width={svgWidth}
+                height={svgHeight}
+                fill={theme.colors.background}
+                fillOpacity={0.25}
+              />
+              <SvgText
+                x={svgWidth / 2}
+                y={textY}
+                textAnchor="middle"
+                fontSize={giantSize}
+                fontWeight="800"
+                letterSpacing={letterSpacing}
+                fill="none"
+                stroke={theme.colors.primaryBase}
+                strokeWidth={2.4}
+                strokeOpacity={0.7}
+              >
+                {day}
+              </SvgText>
+              <AnimatedRect
+                y={0}
+                width={curtainWidth}
+                height={svgHeight}
+                fill={`url(#${curtainGradId})`}
+                animatedProps={curtainProps}
+              />
+            </G>
+
+            <SvgText
+              x={svgWidth / 2}
+              y={textY}
+              textAnchor="middle"
+              fontSize={giantSize}
+              fontWeight="800"
+              letterSpacing={letterSpacing}
+              fill="none"
+              stroke={theme.colors.foreground}
+              strokeWidth={0.9}
+              strokeOpacity={0.09}
+            >
+              {day}
+            </SvgText>
+          </Svg>
+
           <View style={styles.centerOverlay} pointerEvents="none">
             <Text
               allowFontScaling={false}
@@ -234,7 +374,7 @@ function createStyles(theme: ThemeTokens) {
     logo: {
       width: 22,
       height: 22,
-      borderRadius: 6,
+      borderRadius: 11,
     },
     wordmark: {
       color: theme.colors.mutedForeground,
@@ -254,12 +394,6 @@ function createStyles(theme: ThemeTokens) {
       alignItems: "center",
       justifyContent: "center",
     },
-    giantDay: {
-      color: theme.colors.foreground,
-      fontWeight: "800",
-      textAlign: "center",
-      opacity: 0.07,
-    },
     centerOverlay: {
       ...StyleSheet.absoluteFill,
       alignItems: "center",
@@ -275,7 +409,7 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.mutedForeground,
       fontSize: 15,
       fontWeight: "500",
-      opacity: 0.6,
+      opacity: 0.75,
     },
     footer: {
       gap: theme.spacing["3"],

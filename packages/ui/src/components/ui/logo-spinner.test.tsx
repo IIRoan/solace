@@ -76,8 +76,10 @@ describe("PageLoadingOverlay", () => {
     expect(overlay).not.toBeNull();
     expect(overlay?.style.opacity).toBe("1");
     expect(overlay?.style.visibility).toBe("");
-    expect(overlay?.querySelector("svg")).toBeNull();
     expect(overlay?.querySelector<HTMLElement>("[style*='mask-image']")?.style.maskImage).toContain("solace-mark.png");
+    const starlightSvg = overlay?.querySelector("svg[data-starlight-window='true']");
+    expect(starlightSvg).not.toBeNull();
+    expect(starlightSvg?.querySelector("image")?.getAttribute("href")).toContain("loading-starlight.jpg");
   });
 
   it("announces one steady loading status instead of the cycling board", () => {

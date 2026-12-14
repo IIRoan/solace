@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { loopMotion } from "../../lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
 import { LogoMark } from "../layout/logo-mark";
 import { useCyclingMessage } from "../../hooks/use-cycling-message";
 import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
 import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
+import starlightSky from "./loading-starlight.jpg";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;
 
@@ -102,9 +103,21 @@ const LOGO_PULSE: Keyframe[] = [
   { opacity: 0.58, transform: "scale(1.04)" },
 ];
 
+const LOADING_SWEEP_DURATION_MS = 2800;
+
 const LOADING_SWEEP: Keyframe[] = [
   { transform: "translateX(-120%)" },
   { transform: "translateX(120%)" },
+];
+
+const STARLIGHT_CURTAIN_SWEEP: Keyframe[] = [
+  { transform: "translateX(-720px)" },
+  { transform: "translateX(0px)" },
+];
+
+const STARLIGHT_SKY_DRIFT: Keyframe[] = [
+  { transform: "translate(-10px, -6px)" },
+  { transform: "translate(10px, 6px)" },
 ];
 
 function useLogoPulse() {
@@ -189,6 +202,11 @@ function LoadingBoard({
   enableCycling = true,
 }: LoadingBoardProps) {
   const sweepRef = useRef<HTMLDivElement>(null);
+  const curtainRef = useRef<SVGRectElement>(null);
+  const skyRef = useRef<SVGImageElement>(null);
+  const baseId = useId();
+  const clipId = `${baseId}-day-clip`;
+  const curtainGradId = `${baseId}-curtain`;
   const prefersReducedMotion = usePrefersReducedMotion();
   const now = useLoadingNow();
   const { message: cyclingMessage, isTransitioning } = useCyclingMessage({
@@ -200,10 +218,26 @@ function LoadingBoard({
   const { dayName, dayNum, monthName, year } = getLoadingDateParts(now);
 
   useEffect(() => {
-    const sweepNode = sweepRef.current;
-    if (!sweepNode || prefersReducedMotion) return;
-    const sweep = loopMotion(sweepNode, LOADING_SWEEP, { duration: 2400 });
-    return () => sweep?.cancel();
+    if (prefersReducedMotion) return;
+    const animations = [
+      sweepRef.current
+        ? loopMotion(sweepRef.current, LOADING_SWEEP, { duration: LOADING_SWEEP_DURATION_MS })
+        : null,
+      curtainRef.current
+        ? loopMotion(curtainRef.current, STARLIGHT_CURTAIN_SWEEP, {
+            duration: LOADING_SWEEP_DURATION_MS,
+          })
+        : null,
+      skyRef.current
+        ? loopMotion(skyRef.current, STARLIGHT_SKY_DRIFT, {
+            duration: LOADING_SWEEP_DURATION_MS * 2,
+            alternate: true,
+          })
+        : null,
+    ];
+    return () => {
+      for (const animation of animations) animation?.cancel();
+    };
   }, [prefersReducedMotion]);
 
   return (
@@ -226,24 +260,114 @@ function LoadingBoard({
         </span>
       </div>
 
-      <div className="relative select-none text-center leading-none">
-        <span
-          className="block font-bold text-foreground/[0.07]"
-          suppressHydrationWarning
-          style={{ fontSize: "clamp(140px, 38vw, 380px)", lineHeight: 1 }}
+      <div className="relative flex items-center justify-center select-none text-center leading-none">
+        <svg
+          data-starlight-window="true"
+          viewBox="0 0 360 220"
+          className="block h-auto w-[clamp(220px,54vw,520px)] overflow-visible"
         >
-          {dayNum}
-        </span>
+          <defs>
+            <clipPath id={clipId}>
+              <text
+                x="180"
+                y="184"
+                textAnchor="middle"
+                className="font-sans text-[212px] font-extrabold tracking-[-0.055em]"
+                suppressHydrationWarning
+              >
+                {dayNum}
+              </text>
+            </clipPath>
+            <linearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
+              <stop offset="0%" stopColor="var(--background)" stopOpacity="0.80" />
+              <stop offset="33%" stopColor="var(--background)" stopOpacity="0.80" />
+              <stop offset="44%" stopColor="var(--background)" stopOpacity="0.24" />
+              <stop offset="50%" stopColor="var(--background)" stopOpacity="0.08" />
+              <stop offset="56%" stopColor="var(--background)" stopOpacity="0.24" />
+              <stop offset="67%" stopColor="var(--background)" stopOpacity="0.80" />
+              <stop offset="100%" stopColor="var(--background)" stopOpacity="0.80" />
+            </linearGradient>
+          </defs>
 
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
+          <text
+            x="180"
+            y="184"
+            textAnchor="middle"
+            fill="currentColor"
+            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-foreground/[0.06]"
+            suppressHydrationWarning
+          >
+            {dayNum}
+          </text>
+
+          <g clipPath={`url(#${clipId})`}>
+            <image
+              ref={skyRef}
+              href={starlightSky.src}
+              x="-24"
+              y="-18"
+              width="408"
+              height="256"
+              preserveAspectRatio="xMidYMid slice"
+              opacity="0.82"
+            />
+            <rect
+              x="0"
+              y="0"
+              width="360"
+              height="220"
+              className="fill-background/25"
+            />
+            <text
+              x="180"
+              y="184"
+              textAnchor="middle"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-accent/70"
+              suppressHydrationWarning
+            >
+              {dayNum}
+            </text>
+            <rect
+              ref={curtainRef}
+              x="0"
+              y="0"
+              width="1080"
+              height="220"
+              fill={`url(#${curtainGradId})`}
+              style={
+                prefersReducedMotion
+                  ? { transform: "translateX(-360px)" }
+                  : undefined
+              }
+            />
+          </g>
+
+          <text
+            x="180"
+            y="184"
+            textAnchor="middle"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="0.9"
+            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-foreground/[0.09]"
+            suppressHydrationWarning
+          >
+            {dayNum}
+          </text>
+        </svg>
+
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
           <span
-            className="text-[clamp(22px,4vw,52px)] font-bold tracking-[-0.02em] text-foreground"
+            className="text-[clamp(22px,4vw,52px)] font-bold tracking-[-0.03em] text-foreground"
             suppressHydrationWarning
           >
             {monthName}
           </span>
           <span
-            className="text-base font-medium text-muted-foreground/50"
+            className="text-base font-medium text-muted-foreground/70"
             suppressHydrationWarning
           >
             {year}
