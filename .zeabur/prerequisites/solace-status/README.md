@@ -8,7 +8,7 @@ src="$PWD/.zeabur/prerequisites/solace-status"
 out=$(mktemp -d)
 git archive 6528a60735112ce3ca4e2515896228954ac2c5d1 apps/gatus/entrypoint.sh apps/gatus/status.html apps/gatus/stalwart-discord-bridge.py | tar -x -C "$out" --strip-components=2
 cp "$src"/confirmation.sql "$src"/kustomization.yaml "$out/"
-(cd "$out" && git apply -p2 "$src/runtime.patch" && node --test "$src/test.mts")
+(cd "$out" && git apply -p2 "$src/runtime.patch" && bun test "$src/status.test.mts")
 kubectl kustomize "$out"
 ```
 

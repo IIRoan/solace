@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { Database } from "bun:sqlite";
+import { test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
 test("the second failure confirms the original event, even after raw samples expire", () => {
-  const db = new DatabaseSync(":memory:");
+  const db = new Database(":memory:");
   db.exec(`
+    PRAGMA foreign_keys = ON;
     CREATE TABLE endpoint_events (endpoint_event_id INTEGER PRIMARY KEY, endpoint_id, event_type, event_timestamp);
     CREATE TABLE endpoint_results (endpoint_result_id INTEGER PRIMARY KEY, endpoint_id, success, timestamp, suite_result_id);
     ${readFileSync(new URL("./confirmation.sql", import.meta.url), "utf8")}
   `);
-  const confirmed = () => db.prepare("SELECT event_id FROM solace_confirmed_events").all().map(row => row.event_id);
+  const confirmed = () => db.query<{ event_id: number }, []>("SELECT event_id FROM solace_confirmed_events").all().map(row => row.event_id);
   db.exec(`
     INSERT INTO endpoint_events VALUES (1, 1, 'UNHEALTHY', 0);
     INSERT INTO endpoint_results VALUES (1, 1, 0, 0, NULL);
@@ -24,7 +25,7 @@ test("the second failure confirms the original event, even after raw samples exp
   assert.deepEqual(confirmed(), []);
   db.exec("INSERT INTO endpoint_results VALUES (5, 1, 0, 900, NULL), (6, 1, 0, 1200, NULL)");
   assert.deepEqual(confirmed(), [3]);
-  assert.equal(db.prepare("SELECT count(*) n FROM endpoint_results WHERE success = 0").get()?.n, 5);
+  assert.equal(db.query<{ n: number }, []>("SELECT count(*) n FROM endpoint_results WHERE success = 0").get()?.n, 5);
   db.exec("DELETE FROM endpoint_results");
   assert.deepEqual(confirmed(), [3]);
   db.exec("DELETE FROM endpoint_events");
