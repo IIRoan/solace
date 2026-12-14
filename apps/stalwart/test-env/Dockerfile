@@ -1,7 +1,7 @@
 # Test-only Stalwart for the Rust rewrite test environment: no frp tunnels, no outbound delivery, test secrets only.
-FROM stalwartlabs/stalwart:v1.1.1@sha256:5ebdf474b237161742fe4309396af4ae8797c938e8e6eb7e2d4837332c4f9851
+FROM stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65
 
-ARG STALWART_CLI_VERSION=1.0.14
+ARG STALWART_CLI_VERSION=2.0.1
 
 USER root
 
