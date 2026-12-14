@@ -1,3 +1,5 @@
+import { CLIENT_ENTITY_ID_PATTERN } from "./content-encryption";
+import { isApiError } from "./types";
 import { z } from "./zod";
 import { CRYPTO_POLICY } from "./crypto-policy";
 import {
@@ -18,6 +20,8 @@ export const MAIL_TRUST_MAX_PLAINTEXT_BYTES = 1_048_576;
 export const MAIL_TRUST_MAX_CIPHERTEXT_LENGTH = 1_400_000;
 export const mailTrustQueryKeys = {
   account: (accountId: string) => ["mail-trust", accountId] as const,
+  record: (accountId: string, recordId: string) =>
+    ["mail-trust-record", accountId, recordId] as const,
 };
 
 const fingerprintSchema = z.string().regex(/^(?:[A-F0-9]{40}|[A-F0-9]{64})$/);
@@ -31,7 +35,7 @@ const previousKeySchema = z
     publicKeyArmored: publicKeyArmoredSchema,
   })
   .strict();
-const pinSchema = z
+export const mailTrustPinSchema = z
   .object({
     email: z
       .string()
@@ -51,24 +55,51 @@ const pinSchema = z
       .optional(),
   })
   .strict();
+export const mailTrustSignerSchema = mailTrustPinSchema.pick({
+  email: true, fingerprint: true, publicKeyArmored: true,
+});
+
+const trustRefSchema = mailTrustPinSchema.pick({ email: true, fingerprint: true })
+  .extend({ recordId: z.string().regex(CLIENT_ENTITY_ID_PATTERN) });
+
+export const mailTrustIndexSchema = z.object({
+  version: z.literal(3),
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+  pins: z.array(trustRefSchema).max(MAIL_TRUST_MAX_RECORDS),
+  externalSigners: z.array(trustRefSchema).max(MAIL_TRUST_MAX_RECORDS),
+}).strict().refine(({ pins, externalSigners }) => {
+  const all = [...pins, ...externalSigners];
+  return new Set(all.map((ref) => ref.recordId)).size === all.length &&
+    new Set(all.map((ref) => ref.email)).size === all.length;
+});
+
+export type MailTrustIndex = z.infer<typeof mailTrustIndexSchema>;
+export type MailTrustReference = z.infer<typeof trustRefSchema>;
+
+/** Earlier accounts kept the keys inside the directory. The next key change splits them into records on the device. */
 export const mailTrustStateSchema = z
   .object({
-    version: z.literal(1),
+    version: z.literal([1, 2]),
     revision: z
       .number()
       .int()
       .min(0)
       .max(Number.MAX_SAFE_INTEGER - 1),
-    pins: z.array(pinSchema).max(MAIL_TRUST_MAX_RECORDS),
+    pins: z.array(mailTrustPinSchema).max(MAIL_TRUST_MAX_RECORDS),
+    // Outside signing keys never authorize encryption or change the protected-send policy.
+    externalSigners: z.array(mailTrustSignerSchema).max(MAIL_TRUST_MAX_RECORDS).optional(),
   })
   .strict()
+  .refine((state) => (state.version === 2) === (state.externalSigners !== undefined))
   .refine(
-    (state) =>
-      new Set(state.pins.map((pin) => pin.email)).size === state.pins.length,
+    (state) => {
+      const emails = [...state.pins, ...(state.externalSigners ?? [])].map((pin) => pin.email);
+      return new Set(emails).size === emails.length;
+    },
   );
 
 export type MailTrustState = z.infer<typeof mailTrustStateSchema>;
-export type MailTrustPin = z.infer<typeof pinSchema>;
+export type MailTrustPin = z.infer<typeof mailTrustPinSchema>;
 export type MailTrustObservedKey = Pick<
   MailTrustPin,
   "publicKeyArmored" | "fingerprint"
@@ -79,6 +110,7 @@ export type MailTrustInspectedKey = MailTrustObservedKey & {
 };
 export type MailTrustProblem = {
   kind:
+    | "trust_signer"
     | "changed"
     | "unavailable"
     | "missing"
@@ -110,6 +142,12 @@ export class MailTrustBlockedError extends Error {
 
 export function mailTrustProblemMessage(problem: MailTrustProblem): string {
   switch (problem.kind) {
+    case "trust_signer":
+      if (problem.oldFingerprint)
+        return problem.oldFingerprint === problem.newFingerprint
+          ? "The attached certificate updates the saved key. Confirm the fingerprint with the sender before updating it."
+          : "This message does not match the saved key. Confirm the new fingerprint with the sender through another trusted channel before replacing it.";
+      return "Check this fingerprint with the sender by phone or through another trusted channel before saving.";
     case "changed":
       return "This recipient's saved encryption key changed. Compare the fingerprints before approving the replacement.";
     case "missing":
@@ -129,6 +167,25 @@ export function mailTrustProblemMessage(problem: MailTrustProblem): string {
   }
 }
 
+/** Never echo a server response or an OpenPGP exception into the reader. */
+export function mailSignerReviewError(error: unknown): string {
+  if (error instanceof MailTrustBlockedError) {
+    switch (error.problem.kind) {
+      case "review_changed":
+        return mailTrustProblemMessage(error.problem);
+      case "capacity":
+        return "Your saved key history is full. The key was not saved.";
+      case "update_required":
+        return "Update Solace before saving this key.";
+      default:
+        return "Solace couldn’t check your saved keys. Reopen the message to review the key again.";
+    }
+  }
+  if (isApiError(error) && error.statusCode === 400)
+    return "The mail server rejected the key update. The key was not saved.";
+  return "Solace couldn’t confirm the save. Reopen the message to check the key before trying again.";
+}
+
 export function normalizeMailTrustAddress(value: string): string {
   const email = normalizeEmailAddress(parseRecipientString(value).email);
   if (!isValidEmailAddress(email))
@@ -142,7 +199,7 @@ export function parseMailTrustState(value: unknown): MailTrustState {
     typeof value === "object" &&
     "version" in value &&
     typeof value.version === "number" &&
-    value.version > 1
+    value.version > 2
   ) {
     throw new MailTrustBlockedError({ kind: "update_required" });
   }
@@ -157,15 +214,16 @@ export function parseMailTrustState(value: unknown): MailTrustState {
   return parsed.data;
 }
 
-export function observeMailTrustKey(
-  state: MailTrustState,
+export function observeMailTrustPin(
+  pin: MailTrustPin | undefined,
   emailInput: string,
   key: MailTrustObservedKey,
   now: string,
   approvedOldFingerprint?: string,
-): MailTrustState {
+): MailTrustPin {
   const email = normalizeMailTrustAddress(emailInput);
-  const pin = state.pins.find((candidate) => candidate.email === email);
+  if (pin && pin.email !== email)
+    throw new MailTrustBlockedError({ kind: "review_changed", email });
   if (
     pin &&
     pin.fingerprint !== key.fingerprint &&
@@ -185,9 +243,7 @@ export function observeMailTrustKey(
     pin?.fingerprint === key.fingerprint &&
     pin.publicKeyArmored === key.publicKeyArmored
   )
-    return state;
-  if (!pin && state.pins.length >= MAIL_TRUST_MAX_RECORDS)
-    throw new MailTrustBlockedError({ kind: "capacity", email });
+    return pin;
   const previous =
     pin && pin.fingerprint !== key.fingerprint
       ? [
@@ -208,15 +264,9 @@ export function observeMailTrustKey(
     firstSeen: pin?.firstSeen ?? now,
     ...(previous?.length ? { previous } : {}),
   };
-  return parseMailTrustState({
-    version: 1,
-    revision: state.revision + 1,
-    pins: pin
-      ? state.pins.map((candidate) =>
-          candidate.email === email ? next : candidate,
-        )
-      : [...state.pins, next],
-  });
+  const parsed = mailTrustPinSchema.safeParse(next);
+  if (!parsed.success) throw new MailTrustBlockedError({ kind: "unavailable", email });
+  return parsed.data;
 }
 
 export function createMailTrustReviewBridge() {
@@ -243,18 +293,36 @@ export function createMailTrustReviewBridge() {
 
 export const MAIL_TRUST_RESET_WARNING =
   "This forgets every saved correspondent key. The next protected send will establish keys again. Compare fingerprints through another trusted channel first. This cannot recover previous history.";
+const MAIL_SIGNER_TRUST_NOTICE =
+  "Solace encrypts and syncs this key across your devices to check future signatures. Saving it does not encrypt your replies.";
 export const MAIL_TRUST_IDENTITY_NOTICE =
   "Compare the offered fingerprint with your contact through a separate trusted channel. First use records the offered key without independently verifying identity. This device checks its highest saved history revision when local storage is available. A fresh device or cleared local storage cannot detect earlier server history.";
-export function mailTrustReviewActions(problem: MailTrustProblem) {
+/** Group both sides of a comparison alike. The stored fingerprint stays unformatted. */
+export function mailTrustReviewFingerprint(fingerprint: string): string {
+  return fingerprint.match(/.{1,4}/g)?.join(" ") ?? fingerprint;
+}
+
+export function mailTrustReviewContent(problem: MailTrustProblem, confirmReset: boolean) {
+  const { kind, email, oldFingerprint, newFingerprint } = problem;
+  const signer = kind === "trust_signer";
+  const action = !oldFingerprint ? "Save" : oldFingerprint === newFingerprint ? "Update" : "Replace";
+  const facts: { label: string; value: string; fingerprint: boolean }[] = [];
+  if (email)
+    facts.push({ label: signer ? "Sender" : "Email address", value: email, fingerprint: false });
+  if (oldFingerprint)
+    facts.push({ label: "Saved fingerprint", value: oldFingerprint, fingerprint: true });
+  if (newFingerprint)
+    facts.push({ label: signer ? "Key fingerprint" : "Offered fingerprint", value: newFingerprint, fingerprint: true });
   return {
-    approve:
-      problem.kind === "changed" &&
-      Boolean(problem.oldFingerprint && problem.newFingerprint),
-    retry: problem.kind !== "update_required",
-    reset:
-      problem.resetAllowed === true &&
-      problem.expectedEncryptedTrust !== undefined &&
-      ["unavailable", "missing", "rollback", "capacity"].includes(problem.kind),
+    title: confirmReset ? "Reset saved key history?" : signer ? `${action} public key?` : "Check encryption keys",
+    description: confirmReset ? MAIL_TRUST_RESET_WARNING : mailTrustProblemMessage(problem),
+    facts,
+    notice: signer ? MAIL_SIGNER_TRUST_NOTICE : MAIL_TRUST_IDENTITY_NOTICE,
+    approve: signer && email && newFingerprint ? `${action} key`
+      : kind === "changed" && oldFingerprint && newFingerprint ? "Approve replacement" : null,
+    retry: kind !== "update_required" && !signer,
+    reset: problem.resetAllowed === true && problem.expectedEncryptedTrust !== undefined &&
+      ["unavailable", "missing", "rollback", "capacity"].includes(kind),
   };
 }
 
@@ -272,6 +340,8 @@ export type MailSenderKeyTrustState =
   | { kind: "unavailable"; reason: "history" | "directory" | "local" }
   | { kind: "key_changed"; oldFingerprint: string; newFingerprint: string };
 export type MailSenderVerification = {
+  reviewAttachedKey?: (key: MailTrustObservedKey) => Promise<boolean>;
+  reviewReplacement?: (key: MailTrustObservedKey) => Promise<boolean>;
   senderPublicKeyArmored?: string;
   senderKeyTrustState?: MailSenderKeyTrustState;
 };
@@ -344,8 +414,9 @@ export function getMailSenderTrustNotice(
           }
         : {
             label: "Sender key history unavailable",
-            description:
-              "Earlier signature verification does not establish current sender-key continuity while saved history is unavailable.",
+            description: signature === "not_signed"
+              ? "This message is unsigned. Solace could not check the saved keys for this sender."
+              : "Solace could not check this sender's saved keys. A previous signature check cannot confirm the current key.",
             tone: "warning",
           };
     default:

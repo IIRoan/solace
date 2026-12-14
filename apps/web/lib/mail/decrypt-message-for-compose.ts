@@ -1,5 +1,5 @@
 import { createLogger } from "@workspace/logger";
-import type { MailDemoConfig } from "@workspace/calendar-core";
+import { mailSignerAddress, type MailDemoConfig } from "@workspace/calendar-core";
 import { assertMailVerificationContext, captureMailVerificationContext, resolveMailSenderVerification } from "./mail-sender-verification";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import {
@@ -55,8 +55,9 @@ export async function decryptMessageForCompose(
     armoredMessage = await input.client.getBlobAsText(input.session, blobId);
   }
 
+  const senderEmail = mailSignerAddress(input.message.from);
   const verification = await resolveMailSenderVerification({
-    senderEmail: input.message.from?.[0]?.email,
+    senderEmail,
     internalDomain: input.config?.defaultDomain,
     context: verificationContext,
   });
@@ -64,7 +65,7 @@ export async function decryptMessageForCompose(
 
   const decrypted = await mailCryptoWorkerClient.decryptMessage({
     armoredMessage,
-    senderEmail: input.message.from?.[0]?.email ?? undefined,
+    senderEmail,
     senderPublicKeyArmored: verification.senderPublicKeyArmored,
     senderIsSelf: verification.senderKeyTrustState?.kind === "self",
     expectedVaultFingerprint: verificationContext.fingerprint,

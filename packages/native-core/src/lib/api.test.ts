@@ -73,6 +73,8 @@ describe("trust requests awaiting the actual native auth-header resolver", () =>
   it.each([
     ["get", "different-account"],
     ["put", "different-account"],
+    ["record", "different-account"],
+    ["record", "same-account"],
     ["get", "same-account"],
     ["put", "same-account"],
   ] as const)(
@@ -102,7 +104,10 @@ describe("trust requests awaiting the actual native auth-header resolver", () =>
       const pending =
         method === "get"
           ? service.get()
-          : service.put({
+          : method === "record"
+            ? service.readRecord("a".repeat(32))
+            : service.put({
+              records: [],
               encryptedTrust: "mt1.SYNTHETIC-old-account-ciphertext",
               expectedEncryptedTrust: null,
             });

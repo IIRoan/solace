@@ -18,6 +18,7 @@ jest.mock("lucide-react", () => ({
 }));
 
 import {
+  ConfirmationDialogContent,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -29,7 +30,7 @@ import {
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("DialogContent spotlight variant", () => {
+describe("DialogContent", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -128,6 +129,39 @@ describe("DialogContent spotlight variant", () => {
     expect(footer?.className.split(" ")).toEqual(
       expect.arrayContaining(["px-5", "py-4", "border-t"]),
     );
+  });
+
+  it("keeps confirmation details inset with the heading and actions outside the scrolling region", () => {
+    act(() => {
+      root.render(
+        <Dialog open>
+          <ConfirmationDialogContent
+            title="Save public key?"
+            description="Check the fingerprint."
+            details={<code>1234 ABCD</code>}
+          >
+            <button type="button">Cancel</button>
+          </ConfirmationDialogContent>
+        </Dialog>,
+      );
+    });
+
+    const body = document.querySelector("[data-slot='dialog-body']");
+    const footer = document.querySelector("[data-slot='dialog-footer']");
+    expect(body?.getAttribute("tabindex")).toBe("0");
+    expect(body?.getAttribute("aria-label")).toBe("Confirmation details");
+    expect(body?.className.split(" ")).toEqual(
+      expect.arrayContaining([
+        "p-5",
+        "min-h-0",
+        "overflow-y-auto",
+        "wrap-anywhere",
+      ]),
+    );
+    expect(body?.querySelector("h2")?.textContent).toBe("Save public key?");
+    expect(body?.querySelector("code")?.textContent).toBe("1234 ABCD");
+    expect(body?.nextElementSibling).toBe(footer);
+    expect(footer?.querySelector("button")?.textContent).toBe("Cancel");
   });
 
   it("uses the dedicated spotlight animation instead of generic transform classes", () => {

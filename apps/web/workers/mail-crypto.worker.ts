@@ -88,8 +88,7 @@ function readDecryptedContent(plaintext: string, editable: boolean) {
   };
 }
 
-async function handleDecryptMessage(payload: {
-  armoredMessage: string;
+async function handleDecryptMessage(payload: ({ armoredMessage: string } | { rawMime: string }) & {
   senderEmail?: string;
   senderPublicKeyArmored?: string;
   /** Set only when the sender resolved as this account, which alone may verify with its earlier keys. */
@@ -121,9 +120,9 @@ async function handleDecryptMessage(payload: {
     payload.senderIsSelf === true,
   );
 
-  const result = await decryptPgpMessageLayers({
-    armoredMessage: payload.armoredMessage,
-    currentVerificationKeyIds: currentMailVerificationKeyIds(verificationKeys),
+  const decrypt = (source: string, keys: typeof verificationKeys) => decryptPgpMessageLayers({
+    armoredMessage: source,
+    currentVerificationKeyIds: currentMailVerificationKeyIds(keys),
     extractMimeCiphertext: extractNestedPgpMimeCiphertext,
     decryptLayer: async (armoredMessage) => {
       const decrypted = await openpgp.decrypt({
@@ -132,7 +131,7 @@ async function handleDecryptMessage(payload: {
           config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
         }),
         decryptionKeys,
-        verificationKeys,
+        verificationKeys: keys,
         config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
       });
       return {
@@ -141,10 +140,13 @@ async function handleDecryptMessage(payload: {
             ? decrypted.data
             : new TextDecoder().decode(decrypted.data),
         signatures: decrypted.signatures,
-        hasVerificationKey: Boolean(verificationKeys),
+        hasVerificationKey: Boolean(keys),
       };
     },
   });
+  const result = "rawMime" in payload
+    ? { plaintext: payload.rawMime, signatureVerificationState: "not_signed" as const }
+    : await decrypt(payload.armoredMessage, verificationKeys);
   const signed = await resolveSignedMailContent<
     openpgp.Key,
     openpgp.Message<Uint8Array>,
@@ -152,6 +154,7 @@ async function handleDecryptMessage(payload: {
   >(
     {
       ...result,
+      recheckEncrypted: "rawMime" in payload ? undefined : (key) => decrypt(payload.armoredMessage, key),
       senderEmail: payload.senderEmail,
       senderPublicKeyArmored: payload.senderPublicKeyArmored,
       ownKeys: Array.isArray(verificationKeys) ? verificationKeys : undefined,
@@ -180,6 +183,7 @@ async function handleInspectPublicKey(payload: {
   knownArmoredKey?: string;
   forEncryption: boolean;
   certifiedAddress?: string;
+  savedSigner?: boolean;
 }) {
   return inspectMailPublicKey(payload, openpgp);
 }

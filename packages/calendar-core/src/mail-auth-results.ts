@@ -1,3 +1,6 @@
+import type { MailSignatureNoticeInput } from "./encryption-notices";
+import { getSimpleLoginForward, type MailSimpleLoginFields } from "./mail-simplelogin";
+
 export type MailAuthStatus = "pass" | "fail" | "none" | "unknown";
 
 export type MailAuthResult = {
@@ -71,11 +74,16 @@ export function hasAuthResults(results: MailAuthResult): boolean {
 
 export type MailAuthBadgeTone = "pass" | "fail" | "neutral";
 
+const MAIL_AUTH_LABELS: Record<MailAuthBadgeTone, string> = {
+  pass: "Validation passed",
+  fail: "Validation failed",
+  neutral: "Validation incomplete",
+};
+
 export function resolveAuthBadgeTone(results: MailAuthResult): MailAuthBadgeTone {
-  if (results.spf === "pass" && results.dkim === "pass") return "pass";
-  if (results.spf === "fail" || results.dkim === "fail" || results.dmarc === "fail") {
-    return "fail";
-  }
+  const { spf, dkim, dmarc } = results;
+  if (spf === "fail" || dkim === "fail" || dmarc === "fail") return "fail";
+  if (spf === "pass" && dkim === "pass" && (dmarc === "pass" || dmarc === "none")) return "pass";
   return "neutral";
 }
 
@@ -92,4 +100,25 @@ export function formatAuthResultsSummary(
     lines.push("Signed by SimpleLogin (simplelogin.co)");
   }
   return lines;
+}
+
+/** A verified PGP signature never supplies a missing mail server result. */
+export function getMailAuthNotice(
+  message: MailAuthResultsFields & MailSimpleLoginFields,
+  security?: MailSignatureNoticeInput,
+) {
+  const results = parseAuthResults(getTrustedAuthResultsHeader(message));
+  const verifiedSender =
+    security?.readState === "decrypted" &&
+    security.signatureVerificationState === "verified" &&
+    security.senderKeyTrustState?.kind === "pinned";
+  const available = hasAuthResults(results);
+  if (!available && !verifiedSender) return null;
+
+  const tone = resolveAuthBadgeTone(results);
+  const summary = formatAuthResultsSummary(results, {
+    simpleLoginForward: getSimpleLoginForward(message) !== null,
+  });
+  if (verifiedSender && results.dkim === "none") summary.push("DKIM: unavailable");
+  return { tone, label: available ? MAIL_AUTH_LABELS[tone] : "Validation unavailable", summary };
 }

@@ -109,13 +109,16 @@ describe("classifyMessageEncryption", () => {
     ).toBe("pgp_mime");
   });
 
-  it.each([
-    ["application/pgp-encrypted", "blob"],
-    ["application/pgp-keys", "key"],
-  ])("flags attachments with PGP mime type %s", (type, name) => {
-    expect(
-      classifyMessageEncryption(message({ attachments: [{ type, name }] })),
-    ).toBe("unknown_encrypted");
+  it("flags attachments with an encrypted PGP MIME type", () => {
+    const attachments = [{ type: "application/pgp-encrypted", name: "blob" }];
+    expect(classifyMessageEncryption(message({ attachments }))).toBe("unknown_encrypted");
+  });
+
+  it("keeps ordinary mail with a public key or detached signature readable", () => {
+    expect(classifyMessageEncryption(message({ attachments: [
+      { type: "application/pgp-keys", name: "key" },
+      { type: "application/pgp-signature", name: "signature.asc" },
+    ] }))).toBe("plain");
   });
 
   it.each([["secret.asc"], ["secret.pgp"], ["secret.gpg"]])(

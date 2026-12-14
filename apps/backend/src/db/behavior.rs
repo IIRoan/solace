@@ -100,6 +100,7 @@ impl ActiveModelBehavior for entities::rate_limit::ActiveModel {}
 impl ActiveModelBehavior for entities::mail_policy_monitor::ActiveModel {}
 
 impl ActiveModelBehavior for entities::user_mail_trust::ActiveModel {}
+impl ActiveModelBehavior for entities::user_mail_trust_record::ActiveModel {}
 
 impl ActiveModelBehavior for entities::user_recovery_kit::ActiveModel {}
 

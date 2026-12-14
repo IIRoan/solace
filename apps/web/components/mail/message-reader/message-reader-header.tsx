@@ -2,13 +2,13 @@
 
 import {
   formatDateTimeLabel,
-  getSimpleLoginForward,
   resolveTimezone,
-  summarizeMailRecipients,
 } from "@workspace/calendar-core";
+import { Clock } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { SenderAvatar } from "../mail-avatar";
 import { RecipientPopover } from "../recipient-popover";
+import { MailSignatureBadge, MailSignerPrompt } from "./mail-signature-badge";
 import { AuthResultsBadge } from "../auth-results-badge";
 import { formatMessageDate } from "../mail-helpers";
 import { READER_COLUMN_CLASS } from "./constants";
@@ -27,29 +27,13 @@ export function MessageReaderHeader({
   controller: MessageReaderController;
   view: MessageReaderViewModel;
 }) {
-  const { isMobile, message, props } = controller;
-  const {
-    decryptError,
-    timeFormat,
-    timezone,
-    accountEmail,
-    accountName,
-    identities,
-  } = props;
+  const { isMobile, message } = controller;
   const { senderEmail, enrichedSender } = view;
-  const recipients = summarizeMailRecipients(message, {
-    email: accountEmail,
-    name: accountName,
-    identityEmails: identities.map((identity) => identity.email),
-  });
-  const fullDate = message.receivedAt
-    ? formatDateTimeLabel(new Date(message.receivedAt), resolveTimezone(timezone), timeFormat)
-    : null;
   const address = senderEmail && enrichedSender.name?.trim() ? enrichedSender.email : null;
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "flex shrink-0 flex-col gap-3")}>
-      <div className="flex items-center gap-[15px] max-md:gap-[13px]">
+      <div className="flex items-center gap-[15px] max-md:items-start max-md:gap-[13px]">
         <SenderAvatar
           email={senderEmail}
           name={enrichedSender.name ?? undefined}
@@ -65,10 +49,7 @@ export function MessageReaderHeader({
                   email={enrichedSender.email}
                   className="truncate text-[16.5px] leading-[1.35] font-semibold max-md:text-[17px]"
                 />
-                <AuthResultsBadge
-                  message={message}
-                  simpleLoginForward={getSimpleLoginForward(message) !== null}
-                />
+                <AuthResultsBadge message={message} security={controller.props} />
               </>
             ) : (
               <span className="truncate text-[16.5px] font-semibold">Unknown sender</span>
@@ -76,30 +57,48 @@ export function MessageReaderHeader({
           </div>
           <div className="flex min-w-0 items-center gap-2 text-[14.5px] text-muted-foreground">
             {address ? <span className="min-w-0 truncate">{address}</span> : null}
-            <MessageReaderRecipients summary={recipients} />
+            <MessageReaderRecipients summary={view.recipients} />
           </div>
+          <MailSignatureBadge controller={controller} view={view} />
         </div>
-        {fullDate ? (
-          <time
-            dateTime={message.receivedAt ?? undefined}
-            title={fullDate}
-            className="shrink-0 self-start pt-0.5 text-[14.5px] text-muted-foreground tabular-nums"
-          >
-            {isMobile ? formatMessageDate(message.receivedAt, timeFormat, timezone ?? undefined) : fullDate}
-          </time>
-        ) : null}
+        <MessageReaderDate controller={controller} />
       </div>
-      <MessageReaderUnsubscribeLine controller={controller} />
-
+      <MessageReaderSenderActions controller={controller} />
       {isMobile && (
         <MessageReaderMobileActionsDrawer controller={controller} view={view} />
       )}
-
-      {decryptError && (
-        <div className="rounded-2xl bg-destructive/10 px-5 py-3 text-sm text-destructive">
-          {decryptError}
-        </div>
-      )}
     </div>
+  );
+}
+
+export function MessageReaderSenderActions({ controller }: { controller: MessageReaderController }) {
+  const { message, props } = controller;
+  return (
+    <>
+      {props.readState === "decrypted" && props.onReviewSigner ? (
+        <MailSignerPrompt key={message.id} review={props.onReviewSigner} signature={props.signatureVerificationState} />
+      ) : null}
+      <MessageReaderUnsubscribeLine controller={controller} />
+    </>
+  );
+}
+
+export function MessageReaderDate({ controller }: { controller: MessageReaderController }) {
+  const { detailsBeside, isMobile, message, props } = controller;
+  const { timeFormat, timezone } = props;
+  const { receivedAt } = message;
+  if (!receivedAt) return null;
+  const fullDate = formatDateTimeLabel(new Date(receivedAt), resolveTimezone(timezone), timeFormat);
+  return (
+    <time
+      dateTime={receivedAt}
+      title={fullDate}
+      className={cn("text-[14.5px] tabular-nums", detailsBeside
+        ? "inline-flex min-h-6 items-center gap-2"
+        : "shrink-0 self-start pt-0.5 text-muted-foreground")}
+    >
+      {detailsBeside && <Clock className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+      {isMobile ? formatMessageDate(receivedAt, timeFormat, timezone ?? undefined) : fullDate}
+    </time>
   );
 }

@@ -2,10 +2,8 @@ import { useState } from "react";
 import { StyleSheet, Text } from "react-native";
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
-  MAIL_TRUST_IDENTITY_NOTICE,
-  MAIL_TRUST_RESET_WARNING,
-  mailTrustProblemMessage,
-  mailTrustReviewActions,
+  mailTrustReviewContent,
+  mailTrustReviewFingerprint,
   type MailTrustProblem,
   type MailTrustReviewAction,
 } from "@workspace/calendar-core";
@@ -50,22 +48,16 @@ type ReviewProps = {
 export function MailTrustReviewDrawer({ problem, settle }: ReviewProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetAcknowledged, setResetAcknowledged] = useState(false);
+  const { theme } = useTheme();
+  const review = mailTrustReviewContent(problem, confirmReset);
   return (
     <BottomSheet visible onDismiss={() => settle("cancel")}>
       <BottomSheetHeader>
-        <BottomSheetTitle>
-          {confirmReset ? "Reset saved key history?" : "Check encryption keys"}
-        </BottomSheetTitle>
+        <BottomSheetTitle>{review.title}</BottomSheetTitle>
       </BottomSheetHeader>
       <SheetScroll>
         <SheetSection>
-          <SheetMessage
-            text={
-              confirmReset
-                ? MAIL_TRUST_RESET_WARNING
-                : mailTrustProblemMessage(problem)
-            }
-          />
+          <SheetMessage text={review.description} />
         </SheetSection>
         {confirmReset ? (
           <SheetSection>
@@ -77,7 +69,20 @@ export function MailTrustReviewDrawer({ problem, settle }: ReviewProps) {
           </SheetSection>
         ) : (
           <>
-            <MailTrustFacts problem={problem} />
+            {review.facts.map(({ label, value, fingerprint }) => (
+              <SheetSection key={label} title={label}>
+                {fingerprint ? (
+                  <Fingerprint value={value} />
+                ) : (
+                  <Text style={createStyles(theme).address} selectable>
+                    {value}
+                  </Text>
+                )}
+              </SheetSection>
+            ))}
+            <SheetSection>
+              <SheetMessage text={review.notice} />
+            </SheetSection>
             <MailTrustPinRemoval problem={problem} settle={settle} />
           </>
         )}
@@ -90,11 +95,17 @@ export function MailTrustReviewDrawer({ problem, settle }: ReviewProps) {
               onPress={() => settle("reset")}
             />
           ) : (
-            <MailTrustActions
-              problem={problem}
-              settle={settle}
-              requestReset={() => setConfirmReset(true)}
-            />
+            <>
+              {review.approve ? (
+                <SheetButton label={review.approve} onPress={() => settle("approve")} />
+              ) : null}
+              {review.retry ? (
+                <SheetButton label="Retry" variant="secondary" onPress={() => settle("retry")} />
+              ) : null}
+              {review.reset ? (
+                <SheetButton label="Reset key history…" variant="secondary" onPress={() => setConfirmReset(true)} />
+              ) : null}
+            </>
           )}
           <SheetButton
             label="Cancel"
@@ -106,75 +117,34 @@ export function MailTrustReviewDrawer({ problem, settle }: ReviewProps) {
     </BottomSheet>
   );
 }
-function MailTrustFacts({ problem }: Pick<ReviewProps, "problem">) {
+function Fingerprint({ value }: { value: string }) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
   return (
-    <>
-      {problem.email ? (
-        <SheetSection>
-          <Text style={styles.text} selectable>
-            {problem.email}
-          </Text>
-        </SheetSection>
-      ) : null}
-      {problem.oldFingerprint ? (
-        <SheetSection title="Saved fingerprint">
-          <Text style={styles.text} selectable>
-            {problem.oldFingerprint}
-          </Text>
-        </SheetSection>
-      ) : null}
-      {problem.newFingerprint ? (
-        <SheetSection title="Offered fingerprint">
-          <Text style={styles.text} selectable>
-            {problem.newFingerprint}
-          </Text>
-        </SheetSection>
-      ) : null}
-      <SheetSection>
-        <SheetMessage text={MAIL_TRUST_IDENTITY_NOTICE} />
-      </SheetSection>
-    </>
-  );
-}
-function MailTrustActions({
-  problem,
-  settle,
-  requestReset,
-}: ReviewProps & { requestReset: () => void }) {
-  const actions = mailTrustReviewActions(problem);
-  return (
-    <>
-      {actions.approve ? (
-        <SheetButton
-          label="Approve replacement"
-          onPress={() => settle("approve")}
-        />
-      ) : null}
-      {actions.retry ? (
-        <SheetButton
-          label="Retry"
-          variant="secondary"
-          onPress={() => settle("retry")}
-        />
-      ) : null}
-      {actions.reset ? (
-        <SheetButton
-          label="Reset key history…"
-          variant="secondary"
-          onPress={requestReset}
-        />
-      ) : null}
-    </>
+    <Text
+      style={createStyles(theme).fingerprint}
+      textBreakStrategy="balanced"
+      selectable
+    >
+      {mailTrustReviewFingerprint(value)}
+    </Text>
   );
 }
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({
-    text: {
+    address: {
+      paddingHorizontal: theme.spacing["1"],
+      fontWeight: "500",
       color: theme.colors.foreground,
       fontSize: theme.typography.fontSize.sm.size,
       lineHeight: theme.typography.fontSize.sm.lineHeight,
+    },
+    fingerprint: {
+      paddingHorizontal: theme.spacing["1"],
+      color: theme.colors.foreground,
+      fontFamily: theme.typography.fontFamily.mono,
+      fontSize: theme.typography.fontSize.sm.size,
+      lineHeight: theme.typography.fontSize.base.lineHeight,
+      writingDirection: "ltr",
     },
   });
 }
@@ -190,8 +160,9 @@ function MailTrustPinRemoval({ problem, settle }: ReviewProps) {
     return (
       <SheetSection title="Remove one saved key">
         <SheetMessage
-          text={`This forgets only the saved key for ${selected.email}. Compare that person's fingerprint through another trusted channel before sending to them again. Saved fingerprint: ${selected.fingerprint}`}
+          text={`This forgets only the saved key for ${selected.email}. Compare that person's fingerprint through another trusted channel before sending to them again.`}
         />
+        <Fingerprint value={selected.fingerprint} />
         <SheetButton
           label="Remove selected saved key"
           variant="destructive"

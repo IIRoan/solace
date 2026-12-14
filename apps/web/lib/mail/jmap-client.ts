@@ -153,6 +153,8 @@ const EMAIL_LIST_GET_PROPERTIES = [
 
 const EMAIL_FULL_GET_PROPERTIES = [
   "id",
+  "blobId",
+  "size",
   "threadId",
   "messageId",
   "inReplyTo",

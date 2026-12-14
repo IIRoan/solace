@@ -14,6 +14,7 @@ import { getAllMessageLabels } from "../../lib/mail/use-labels";
 import { openCalendarEvent } from "../../lib/open-calendar-event";
 import { MailAttachmentCards } from "./MailAttachmentCards";
 import { MailMessageBody } from "./MailMessageBody";
+import { MailSignerPrompt } from "./MailSignatureBadge";
 import { MailMessageHeader } from "./MailMessageHeader";
 import { MailThreadHeader } from "./MailThreadHeader";
 
@@ -95,7 +96,19 @@ export function MailReaderPage({
         timeFormat={timeFormat}
         timezone={timezone}
         trackers={body.trackers}
+        signatureVerificationState={content.decryptResult?.signatureVerificationState}
+        senderKeyTrustState={content.decryptResult?.senderKeyTrustState}
+        readState={content.readState}
       />
+
+      {content.readState === "decrypted" && content.decryptResult?.reviewSigner ? (
+        <MailSignerPrompt
+          key={messageId}
+          signature={content.decryptResult.signatureVerificationState}
+          review={content.decryptResult.reviewSigner}
+          recheck={content.recheckSigner}
+        />
+      ) : null}
 
       <MailMessageBody
         messageId={messageId}

@@ -67,7 +67,7 @@ function RemoteContentPrompt({
     <div
       className={cn(
         READER_BLOCK_CLASS,
-        "flex flex-col gap-2 py-2 pr-2 pl-5 sm:flex-row sm:items-center sm:justify-between",
+        "flex w-full flex-wrap items-center justify-between gap-2 py-2 pr-2 pl-5",
       )}
     >
       <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--text-secondary)]">
@@ -197,16 +197,29 @@ function MailQuoteToggle({ controller, view, kind }: BodyProps & { kind: BodyKin
   );
 }
 
+export function MessageReaderContentControls({ controller, view }: BodyProps) {
+  if (resolveBodyKind(controller, view) !== "html") return null;
+  const { remoteContentPrompt, trackers } = view;
+  return (
+    <>
+      <MessageReaderTrackerLine trackers={trackers} isMobile={controller.isMobile} />
+      {remoteContentPrompt && (
+        <RemoteContentPrompt
+          canLoadOnce={remoteContentPrompt.canLoadOnce}
+          trustEmail={remoteContentPrompt.canTrustSender ? controller.externalContentSenderEmail : null}
+          onAllow={() => controller.setAllowExternalContent(true)}
+        />
+      )}
+    </>
+  );
+}
+
 export function MessageReaderBody({ controller, view }: BodyProps) {
   const {
     detailsBeside,
-    externalContentSenderEmail,
     isEventReminderEmail,
-    isMobile,
     linkedCalendarEvent,
-    setAllowExternalContent,
   } = controller;
-  const { remoteContentPrompt, trackers } = view;
   const kind = resolveBodyKind(controller, view);
   const bodyPending = kind === "pending";
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -224,14 +237,7 @@ export function MessageReaderBody({ controller, view }: BodyProps) {
 
   return (
     <>
-      {kind === "html" ? <MessageReaderTrackerLine trackers={trackers} isMobile={isMobile} /> : null}
-      {kind === "html" && remoteContentPrompt ? (
-        <RemoteContentPrompt
-          canLoadOnce={remoteContentPrompt.canLoadOnce}
-          trustEmail={remoteContentPrompt.canTrustSender ? externalContentSenderEmail : null}
-          onAllow={() => setAllowExternalContent(true)}
-        />
-      ) : null}
+      {!detailsBeside && <MessageReaderContentControls controller={controller} view={view} />}
       <MailPage>
         {detailsBeside ? null : (
           <>

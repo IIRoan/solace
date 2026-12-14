@@ -7,9 +7,11 @@ import {
   createMailTrustAnchor,
   MailTrustApiService,
   MailTrustClient,
+  type PutMailTrustRequest,
   resolveMailTrustRecipient,
   reviewMailTrustSender,
 } from "../mail-trust";
+import { MailTrustStore } from "../../test-fixtures/mail-trust";
 import { HttpClient } from "../http-client";
 
 const A = "A".repeat(40),
@@ -55,28 +57,29 @@ async function setup() {
       return null;
     }
   };
-  let row: string | null = null;
+  const store = new MailTrustStore();
   let current = true;
   let beforeWrite: (() => Promise<void>) | null = null;
+  const { records, commit } = store;
+  const readRecord = jest.fn(async (id: string) => {
+    const value = records.get(id);
+    if (!value) throw { statusCode: 404 };
+    return value;
+  });
   const writes = jest.fn(
-    async (body: {
-      encryptedTrust: string;
-      expectedEncryptedTrust: string | null;
-    }) => {
+    async (body: PutMailTrustRequest) => {
       const action = beforeWrite;
       beforeWrite = null;
       await action?.();
-      if (row !== body.expectedEncryptedTrust) throw { statusCode: 409 };
-      row = body.encryptedTrust;
-      return { encryptedTrust: row };
+      return commit(body);
     },
   );
-  const reads = jest.fn(async (_fresh?: boolean) => ({ encryptedTrust: row }));
+  const reads = jest.fn(async (_fresh?: boolean) => store.read());
   const inspect = jest.fn(
     async (
       armored: string,
       known?: string,
-      _purpose?: "send" | "verify",
+      _purpose?: "send" | "verify" | "saved_signer",
       certifiedAddress?: string,
     ) => {
       const fingerprint = new Map([
@@ -121,6 +124,7 @@ async function setup() {
       accountId,
       isCurrent: () => current,
       read: reads,
+      readRecord,
       write: writes,
       encryptJson: encrypt,
       decryptJson: decrypt,
@@ -140,13 +144,16 @@ async function setup() {
     encrypt,
     decrypt,
     reads,
+    readRecord,
+    records,
+    commit,
     writes,
     inspect,
     get row() {
-      return row;
+      return store.row;
     },
     set row(value: string | null) {
-      row = value;
+      store.row = value;
     },
     setCurrent: (value: boolean) => {
       current = value;
@@ -191,8 +198,8 @@ it("persists ciphertext before returning the first send key and reads only the p
     await s.decrypt(s.row ?? "", "mail-trust-anchor:v1:user-a"),
   ).toBeNull();
   expect(await s.decrypt(s.row ?? "", "mail-trust:v1:user-a")).toMatchObject({
-    version: 1,
-    pins: [{ email: "alice@solace.test", fingerprint: A }],
+    version: 3,
+    pins: [{ email: "alice@solace.test", fingerprint: A, recordId: expect.any(String) }],
   });
 });
 it("reports a saved key for any recipient form of a pinned address without writing", async () => {
@@ -303,7 +310,7 @@ it("does not reset a newer version, a changed remote blob, or unavailable routes
   const s = await setup();
   s.row =
     "mt1." +
-    (await s.encrypt({ version: 2, future: true }, "mail-trust:v1:user-a"));
+    (await s.encrypt({ version: 4, future: true }, "mail-trust:v1:user-a"));
   const saved = s.row;
   const newer = await problemOf(
     s.client.ensureRecipient("alice@solace.test", "PUBLIC-A"),
@@ -432,6 +439,7 @@ it("strictly validates the additive API response and never retries a conditional
   await expect(api.get()).rejects.toBeDefined();
   expect(
     await api.put({
+      records: [],
       encryptedTrust: "SYNTHETIC",
       expectedEncryptedTrust: null,
     }),
@@ -488,7 +496,7 @@ it("never resets an explicit future wire version even if the caller supplies an 
 it("reconciles a committed first pin after a lost response without writing it again", async () => {
   const s = await setup();
   s.writes.mockImplementationOnce(async (body) => {
-    s.row = body.encryptedTrust;
+    s.commit(body);
     throw { statusCode: 503 };
   });
   const problem = await problemOf(
@@ -627,12 +635,23 @@ it("blocks replay of a valid older blob dropping later pins, including after reo
 });
 it("removes only the selected capacity pin using exact ciphertext and fingerprint CAS", async () => {
   const s = await setup();
-  for (let i = 0; i < 256; i += 1)
-    await s.client.ensureRecipient(`synthetic-${i}@solace.test`, "PUBLIC-A");
+  const pins = Array.from({ length: 255 }, (_, index) => ({
+    email: `synthetic-${index}@solace.test`,
+    fingerprint: A,
+    publicKeyArmored: "PUBLIC-A",
+    firstSeen: now,
+    revision: 1,
+  }));
+  s.row = "mt1." + await s.encrypt({ version: 1, revision: pins.length, pins }, "mail-trust:v1:user-a");
+  await s.client.ensureRecipient("synthetic-255@solace.test", "PUBLIC-A");
+  expect(s.records.size).toBe(256);
+  const full = new Map(s.records);
   const problem = await problemOf(
     s.client.ensureRecipient("one-more@solace.test", "PUBLIC-B"),
   );
+  expect(problem.kind).toBe("capacity");
   expect(problem.removablePins).toHaveLength(256);
+  expect(s.records).toEqual(full);
   await expect(
     s.client.removePin(problem, {
       email: "synthetic-4@solace.test",
@@ -655,7 +674,10 @@ it("removes only the selected capacity pin using exact ciphertext and fingerprin
     pins: { email: string }[];
   };
   expect(state.pins).toHaveLength(256);
-  expect(state.revision).toBe(258);
+  // The last pin splits the old history in the same write, followed by removal and replacement.
+  expect(state.revision).toBe(pins.length + 3);
+  expect(s.records.size).toBe(256);
+  expect([...full].filter(([id, value]) => s.records.get(id) === value)).toHaveLength(255);
   expect(
     state.pins.some((pin) => pin.email === "synthetic-4@solace.test"),
   ).toBe(false);
@@ -703,15 +725,12 @@ it("does not parse the pinned sender twice during one verification", async () =>
 it("allows explicit recovery for an individually malformed saved key while refusing reset of healthy readable pins", async () => {
   const s = await setup();
   await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");
-  const decoded = (await s.decrypt(s.row ?? "", "mail-trust:v1:user-a")) as {
-    version: 1;
-    revision: number;
-    pins: { publicKeyArmored: string }[];
-  };
-  const pin = decoded.pins[0];
-  if (!pin) throw new Error("Synthetic pin missing");
-  pin.publicKeyArmored = "SYNTHETIC malformed saved key";
-  s.row = "mt1." + (await s.encrypt(decoded, "mail-trust:v1:user-a"));
+  const [id] = s.records.keys();
+  if (!id) throw new Error("Synthetic pin missing");
+  s.records.set(id, await s.encrypt({
+    email: "alice@solace.test", publicKeyArmored: "SYNTHETIC malformed saved key",
+    fingerprint: A, revision: 1, firstSeen: now,
+  }, `mail-trust-record:v1:user-a:pin:${id}`));
   const problem = await problemOf(
     s.client.ensureRecipient("alice@solace.test", "PUBLIC-A"),
   );
@@ -916,4 +935,322 @@ it("checks a first-contact sender against the published key on read without savi
   ).resolves.toEqual({ senderKeyTrustState: { kind: "unpinned" } });
   expect(s.writes).not.toHaveBeenCalled();
   expect(await s.client.lookupVerificationKey("carol@solace.test")).toBeUndefined();
+});
+
+it("splits old history and saves an approved signer in one write, even on retry", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const key = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  const approve = jest.fn(async () => "approve" as const);
+  s.row = "mt1." + await s.encrypt({
+    version: 1, revision: 3,
+    pins: [{ email: "alice@solace.test", publicKeyArmored: "PUBLIC-B", fingerprint: B, firstSeen: now, revision: 1 }],
+  }, "mail-trust:v1:user-a");
+  const old = s.row;
+  const result = await s.client.verifyExternalSender(email, approve);
+  expect(s.writes).not.toHaveBeenCalled();
+  if (!result.reviewAttachedKey) throw new Error("Missing key review");
+  expect(approve).not.toHaveBeenCalled();
+  expect(s.row).toBe(old);
+  s.writes.mockRejectedValueOnce({ statusCode: 400 });
+  await expect(result.reviewAttachedKey(key)).rejects.toMatchObject({ statusCode: 400 });
+  expect(s.row).toBe(old);
+  expect(s.records.size).toBe(0);
+  await expect(result.reviewAttachedKey(key)).resolves.toBe(true);
+  expect(s.writes).toHaveBeenCalledTimes(2);
+  expect(s.writes.mock.calls[1]?.[0].expectedEncryptedTrust).toBe(old);
+  expect(s.records.size).toBe(2);
+  expect(await s.decrypt(s.row, "mail-trust:v1:user-a")).toMatchObject({ version: 3, revision: 4 });
+  expect(await s.create().lookupVerificationKey("alice@solace.test")).toBe("PUBLIC-B");
+  expect((await s.create().verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-A");
+});
+
+it("refreshes a stale reference once when a second device replaces a record", async () => {
+  const s = await setup();
+  const email = "alice@solace.test";
+  await s.client.ensureRecipient(email, "PUBLIC-A");
+  const stale = s.row;
+  await s.create().ensureRecipient(email, "PUBLIC-A-SUBKEY");
+  s.reads.mockClear().mockResolvedValueOnce({ encryptedTrust: stale });
+  expect(await s.create().lookupVerificationKey(email)).toBe("PUBLIC-A-SUBKEY");
+  expect(s.reads.mock.calls).toEqual([[false], [true]]);
+});
+
+it("retries a missing outside signer once without falling back to an attached key", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  await s.client.reviewExternalSigner(email, { publicKeyArmored: "PUBLIC-A", fingerprint: A }, async () => "approve");
+  s.records.clear();
+  s.reads.mockClear();
+  await expect(s.create().verifyExternalSender(email, async () => "approve")).rejects.toThrow(MailTrustBlockedError);
+  expect(s.reads.mock.calls).toEqual([[false], [true]]);
+});
+
+it("checks an unsigned sender from the index without downloading their certificate", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  await s.client.reviewExternalSigner(email, { publicKeyArmored: "PUBLIC-A", fingerprint: A }, async () => "approve");
+  const second = s.create();
+  expect(await second.hasExternalSigner(email)).toBe(true);
+  expect(await second.hasExternalSigner("other@example.test")).toBe(false);
+  expect(s.readRecord).not.toHaveBeenCalled();
+});
+
+it("requires fresh approval to update or replace an outside key and rejects a concurrent change", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const first = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  const updated = { publicKeyArmored: "PUBLIC-A-SUBKEY", fingerprint: A };
+  const next = { publicKeyArmored: "PUBLIC-B", fingerprint: B };
+  const approve = jest.fn(async (_problem: MailTrustProblem) => "approve" as const);
+  await s.client.reviewExternalSigner(email, first, approve);
+  const cancel = await s.client.verifyExternalSender(email, async () => "cancel");
+  expect(await cancel.reviewReplacement?.(next)).toBe(false);
+  expect(s.writes).toHaveBeenCalledTimes(1);
+  const stale = await s.client.verifyExternalSender(email, approve);
+  const second = await s.create().verifyExternalSender(email, approve);
+  expect(await second.reviewReplacement?.(updated)).toBe(true);
+  expect(s.inspect).toHaveBeenCalledWith("PUBLIC-A-SUBKEY", "PUBLIC-A", "verify", email);
+  await expect(stale.reviewReplacement?.(next)).rejects.toMatchObject({ problem: { kind: "review_changed" } });
+  const current = await s.client.verifyExternalSender(email, approve);
+  expect(current.senderPublicKeyArmored).toBe("PUBLIC-A-SUBKEY");
+  expect(await current.reviewReplacement?.(next)).toBe(true);
+  expect(approve).toHaveBeenLastCalledWith({
+    kind: "trust_signer", email, oldFingerprint: A, newFingerprint: B,
+  });
+  expect((await s.create().verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-B");
+  expect(s.records.size).toBe(1);
+});
+
+it("checks a previous signer without writing or offering to replace it", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  s.row = "mt1." + await s.encrypt({
+    version: 2, revision: 3, pins: [],
+    externalSigners: [{ email, publicKeyArmored: "PUBLIC-B", fingerprint: B }],
+  }, "mail-trust:v1:user-a");
+  const result = await s.client.verifyExternalSender(email, async () => "approve");
+  expect(s.writes).not.toHaveBeenCalled();
+  expect(result.senderPublicKeyArmored).toBe("PUBLIC-B");
+  expect(result.reviewAttachedKey).toBeUndefined();
+});
+
+it("keeps the review available during a lookup outage and requires a fresh read before saving", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const key = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  const approve = jest.fn(async () => "approve" as const);
+  s.reads.mockRejectedValueOnce({ statusCode: 503 });
+  const result = await s.client.verifyExternalSender(email, approve);
+  expect(result.senderKeyTrustState).toEqual({ kind: "unavailable", reason: "history" });
+  expect(approve).not.toHaveBeenCalled();
+  if (!result.reviewAttachedKey) throw new Error("Missing key review");
+  s.reads.mockRejectedValueOnce({ statusCode: 503 });
+  await expect(result.reviewAttachedKey(key)).rejects.toThrow();
+  expect(approve).toHaveBeenCalledWith({ kind: "trust_signer", email, newFingerprint: A });
+  expect(s.writes).not.toHaveBeenCalled();
+  await expect(result.reviewAttachedKey(key)).resolves.toBe(true);
+  expect(s.reads).toHaveBeenLastCalledWith(true);
+  expect((await s.create().verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-A");
+});
+
+it("never replaces a previously saved signer or resets unreadable history after a failed lookup", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const approve = async () => "approve" as const;
+  const key = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  await s.client.reviewExternalSigner(email, key, approve);
+  s.reads.mockRejectedValueOnce({ statusCode: 503 });
+  const pending = await s.client.verifyExternalSender(email, approve);
+  if (!pending.reviewAttachedKey) throw new Error("Missing key review");
+  await expect(pending.reviewAttachedKey({ publicKeyArmored: "PUBLIC-B", fingerprint: B })).rejects.toThrow();
+  s.row = null;
+  await expect(pending.reviewAttachedKey(key)).rejects.toThrow();
+  s.row = "broken";
+  await expect(pending.reviewAttachedKey(key)).rejects.toThrow();
+  expect(s.writes).toHaveBeenCalledTimes(1);
+});
+
+it("only saves a reviewed external signer, separately from encryption keys, across devices", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const key = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  expect((await s.client.verifyExternalSender(email)).senderPublicKeyArmored).toBeUndefined();
+  expect(await s.client.reviewExternalSigner(email, key, async () => "cancel")).toBe(false);
+  expect(s.writes).not.toHaveBeenCalled();
+  expect(await s.client.reviewExternalSigner(email, key, async (problem) => {
+    expect(problem).toMatchObject({ kind: "trust_signer", email, newFingerprint: A });
+    return "approve";
+  })).toBe(true);
+  expect(s.row).not.toContain(email);
+  expect(s.row).not.toContain("PUBLIC-A");
+  expect(await s.decrypt(s.row ?? "", "mail-trust:v1:user-a")).toMatchObject({
+    version: 3, pins: [], externalSigners: [{ email, fingerprint: A, recordId: expect.any(String) }],
+  });
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-B");
+  expect(await s.create().verifyExternalSender(email.toUpperCase())).toEqual({
+    senderPublicKeyArmored: "PUBLIC-A", senderKeyTrustState: { kind: "pinned" },
+  });
+  expect(await s.client.hasSavedKey([email])).toBe(false);
+  expect(await s.client.hasSavedKey(["alice@solace.test"])).toBe(true);
+  expect(await s.client.lookupVerificationKey(email)).toBeUndefined();
+});
+
+it("refuses a changed review, a concurrent replacement and approval after sign-out", async () => {
+  const s = await setup();
+  const email = "outside@example.test";
+  const key = { publicKeyArmored: "PUBLIC-A", fingerprint: A };
+  const approve = async () => "approve" as const;
+  await expect(s.client.reviewExternalSigner(email, { ...key, fingerprint: B }, approve)).rejects.toThrow();
+  expect(s.writes).not.toHaveBeenCalled();
+  s.beforeWrite(async () => {
+    await s.create().reviewExternalSigner(email, { publicKeyArmored: "PUBLIC-B", fingerprint: B }, approve);
+  });
+  await expect(s.client.reviewExternalSigner(email, key, approve)).rejects.toThrow();
+  expect((await s.client.verifyExternalSender(email)).senderPublicKeyArmored).toBe("PUBLIC-B");
+  const saved = s.row;
+  await expect(s.client.reviewExternalSigner(email, key, approve)).rejects.toThrow();
+  await expect(s.client.reviewExternalSigner("other@example.test", key, async () => {
+    s.setCurrent(false);
+    return "approve";
+  })).rejects.toThrow();
+  expect(s.row).toBe(saved);
+});
+
+it("fetches only one encrypted signer on another device and leaves unrelated records untouched", async () => {
+  const s = await setup();
+  const outside = "outside@example.test";
+  await s.client.reviewExternalSigner(outside, { publicKeyArmored: "PUBLIC-A", fingerprint: A }, async () => "approve");
+  const [signerId] = s.records.keys();
+  if (!signerId) throw new Error("Missing record");
+  const sealed = s.records.get(signerId);
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-B");
+  expect(s.records.size).toBe(2);
+  expect(s.records.get(signerId)).toBe(sealed);
+  const update = s.writes.mock.calls[1]?.[0];
+  expect(update?.records.filter((row) => row.encryptedRecord)).toHaveLength(1);
+  expect(JSON.stringify(update)).not.toContain(sealed);
+  expect(JSON.stringify(update)).not.toContain("PUBLIC-");
+  expect(JSON.stringify(update)).not.toContain(outside);
+  const index = await s.decrypt(s.row ?? "", "mail-trust:v1:user-a");
+  expect(JSON.stringify(index)).not.toContain("publicKeyArmored");
+  const second = s.create();
+  expect(await second.hasSavedKey(["alice@solace.test"])).toBe(true);
+  await second.verifyExternalSender("unknown@example.test");
+  expect(s.readRecord).not.toHaveBeenCalled();
+  expect((await second.verifyExternalSender(outside)).senderPublicKeyArmored).toBe("PUBLIC-A");
+  expect(s.readRecord.mock.calls).toEqual([[signerId]]);
+  expect(await second.lookupVerificationKey("alice@solace.test")).toBe("PUBLIC-B");
+  expect(s.readRecord).toHaveBeenCalledTimes(2);
+});
+
+it("refuses a swapped, missing or replayed encrypted key under a different record id", async () => {
+  const s = await setup();
+  const address = "alice@solace.test";
+  await s.client.ensureRecipient(address, "PUBLIC-A");
+  const [prior] = s.records.values();
+  await s.client.ensureRecipient(address, "PUBLIC-A-SUBKEY");
+  const [id] = s.records.keys();
+  if (!prior || !id) throw new Error("Missing synthetic record");
+  s.records.set(id, prior);
+  await expect(s.create().lookupVerificationKey(address)).rejects.toThrow();
+  s.records.delete(id);
+  await expect(s.create().ensureRecipient(address, "PUBLIC-B")).rejects.toThrow();
+  expect(s.writes).toHaveBeenCalledTimes(2);
+});
+
+it("splits a development account's older ciphertext once and preserves earlier keys, approvals and revision", async () => {
+  const s = await setup();
+  const email = "alice@solace.test";
+  const outside = "outside@example.test";
+  s.row = "mt1." + await s.encrypt({
+    version: 2, revision: 9,
+    pins: [{ email, fingerprint: B, publicKeyArmored: "PUBLIC-B", revision: 2, firstSeen: now,
+      previous: [{ fingerprint: A, publicKeyArmored: "PUBLIC-A" }] }],
+    externalSigners: [{ email: outside, fingerprint: C, publicKeyArmored: "PUBLIC-C" }],
+  }, "mail-trust:v1:user-a");
+  const previous = s.row;
+  expect(await s.client.lookupVerificationKey(email)).toBe("PUBLIC-B\nPUBLIC-A");
+  expect(s.writes).not.toHaveBeenCalled();
+  await s.client.ensureRecipient(email, "PUBLIC-B");
+  expect(await s.create().lookupVerificationKey(email)).toBe("PUBLIC-B\nPUBLIC-A");
+  expect(s.writes.mock.calls[0]?.[0].expectedEncryptedTrust).toBe(previous);
+  expect(await s.decrypt(s.row ?? "", "mail-trust:v1:user-a")).toMatchObject({ version: 3, revision: 10 });
+  expect(s.records.size).toBe(2);
+  expect((await s.create().verifyExternalSender(outside)).senderPublicKeyArmored).toBe("PUBLIC-C");
+  expect(s.writes).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a large keyring out of the directory and reads one sender on another device", async () => {
+  const s = await setup();
+  const signers = Array.from({ length: 256 }, (_, i) => ({
+    email: "sender" + i + "@example.test",
+    fingerprint: A,
+    publicKeyArmored: i === 255 ? "PUBLIC-A" : "x".repeat(3500),
+  }));
+  s.row = "mt1." + await s.encrypt({
+    version: 2, revision: 1, pins: [], externalSigners: signers,
+  }, "mail-trust:v1:user-a");
+  const original = s.row;
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");
+  expect(s.records.size).toBe(257);
+  expect(s.row?.length).toBeLessThan(original.length / 10);
+  expect(s.readRecord).not.toHaveBeenCalled();
+  expect(JSON.stringify(s.writes.mock.calls[0]?.[0]).length).toBeLessThan(4_500_000);
+  const known = await s.create().verifyExternalSender("sender255@example.test");
+  expect(known.senderPublicKeyArmored).toBe("PUBLIC-A");
+  expect(s.readRecord).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the known revision if the server loses history during segmentation", async () => {
+  const s = await setup();
+  s.row = "mt1." + await s.encrypt({
+    version: 1, revision: 7, pins: [],
+  }, "mail-trust:v1:user-a");
+  s.beforeWrite(async () => { s.row = null; });
+  await expect(s.client.ensureRecipient("alice@solace.test", "PUBLIC-A")).rejects.toMatchObject({
+    problem: { kind: "missing" },
+  });
+  expect(s.writes).toHaveBeenCalledTimes(1);
+});
+
+it("resolves competing attempts to split the same account without overwriting another device", async () => {
+  const s = await setup();
+  const email = "alice@solace.test";
+  s.row = "mt1." + await s.encrypt({
+    version: 1, revision: 1,
+    pins: [{ email, fingerprint: A, publicKeyArmored: "PUBLIC-A", revision: 1, firstSeen: now }],
+  }, "mail-trust:v1:user-a");
+  s.beforeWrite(async () => {
+    await s.create().ensureRecipient("bob@solace.test", "PUBLIC-B");
+  });
+  await s.client.ensureRecipient("carol@solace.test", "PUBLIC-C");
+  expect(await s.client.lookupVerificationKey(email)).toBe("PUBLIC-A");
+  expect(await s.client.lookupVerificationKey("bob@solace.test")).toBe("PUBLIC-B");
+  expect(await s.client.lookupVerificationKey("carol@solace.test")).toBe("PUBLIC-C");
+  expect(s.records.size).toBe(3);
+  expect(await s.decrypt(s.row ?? "", "mail-trust:v1:user-a")).toMatchObject({ version: 3, revision: 3 });
+});
+
+it("never falls back to a directory key or silently resets when a sender record is unavailable", async () => {
+  const s = await setup();
+  const email = "alice@solace.test";
+  await s.client.ensureRecipient(email, "PUBLIC-A");
+  const lookup = jest.fn(async () => "PUBLIC-B");
+  s.records.clear();
+  expect(await s.create().verifySender(email, lookup)).toEqual({
+    senderKeyTrustState: { kind: "unavailable", reason: "history" },
+  });
+  expect(lookup).not.toHaveBeenCalled();
+  expect(s.writes).toHaveBeenCalledTimes(1);
+});
+
+it("does not accept an encrypted record after the account changes during its fetch", async () => {
+  const s = await setup();
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");
+  s.readRecord.mockImplementationOnce(async (id) => {
+    s.setCurrent(false);
+    return s.records.get(id) ?? "";
+  });
+  await expect(s.client.lookupVerificationKey("alice@solace.test")).rejects.toThrow("session changed");
 });

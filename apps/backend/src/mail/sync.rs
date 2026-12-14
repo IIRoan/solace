@@ -29,7 +29,7 @@ const CACHE_SWEEP_AT: usize = 4096;
 const RECENT_INBOUND_BACKUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 const RECENT_INGEST_LOOKUP_WINDOW_MS: i64 = 2 * 60 * 1000;
 const MAX_CHANGE_PAGES: usize = 25;
-const HEADER_PROPERTIES: [&str; 7] = [
+const HEADER_PROPERTIES: [&str; 9] = [
     "id",
     "threadId",
     "mailboxIds",
@@ -37,6 +37,8 @@ const HEADER_PROPERTIES: [&str; 7] = [
     "subject",
     "receivedAt",
     "keywords",
+    "header:Authentication-Results:asText:all",
+    "header:X-Solace-SimpleLogin:asText",
 ];
 const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
     "id",
@@ -48,8 +50,11 @@ const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
     "keywords",
     "messageId",
 ];
-const FULL_PROPERTIES: [&str; 15] = [
+// A synced body can open without another Email/get. Include the original blob reference and server checks.
+const FULL_PROPERTIES: [&str; 19] = [
     "id",
+    "blobId",
+    "size",
     "threadId",
     "mailboxIds",
     "from",
@@ -59,6 +64,8 @@ const FULL_PROPERTIES: [&str; 15] = [
     "to",
     "cc",
     "bcc",
+    "header:Authentication-Results:asText:all",
+    "header:X-Solace-SimpleLogin:asText",
     "bodyStructure",
     "bodyValues",
     "textBody",
@@ -1107,13 +1114,21 @@ pub(super) mod tests {
                 json!({"oldState": "email-state-1", "newState": "email-state-2", "hasMoreChanges": false, "created": ["in-1"], "updated": [], "destroyed": []}),
             ),
             "Email/get" if arguments["fetchAllBodyValues"] == json!(true) => {
+                let properties = arguments["properties"].as_array().unwrap();
+                assert!(properties.contains(&json!("blobId")));
+                assert!(properties.contains(&json!("size")));
                 *counted.lock().unwrap() += 1;
                 ("error".into(), json!({"type": "invalidArguments"}))
             }
-            "Email/get" => (
-                method.into(),
-                json!({"state": "email-state-2", "list": [{"id": "in-1", "subject": "Lunch", "mailboxIds": {"mb-inbox": true}, "from": [{"email": "a@example.com", "name": "Sam"}]}]}),
-            ),
+            "Email/get" => {
+                let properties = arguments["properties"].as_array().unwrap();
+                assert!(properties.contains(&json!("header:Authentication-Results:asText:all")));
+                assert!(properties.contains(&json!("header:X-Solace-SimpleLogin:asText")));
+                (
+                    method.into(),
+                    json!({"state": "email-state-2", "list": [{"id": "in-1", "subject": "Lunch", "mailboxIds": {"mb-inbox": true}, "from": [{"email": "a@example.com", "name": "Sam"}]}]}),
+                )
+            }
             "Mailbox/get" => (method.into(), json!({"state": "m", "list": []})),
             other => unchanged(other),
         })

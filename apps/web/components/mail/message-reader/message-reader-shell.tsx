@@ -62,8 +62,13 @@ export function MessageReaderShell({
         title={<MessageReaderTitle controller={controller} view={view} />}
       >
         <article className="flex flex-col gap-5 pb-3 max-md:gap-4">
-          <MessageReaderHeader controller={controller} view={view} />
+          {!detailsBeside && <MessageReaderHeader controller={controller} view={view} />}
           <div className={cn(READER_COLUMN_CLASS, "flex flex-col gap-3")}>
+            {controller.props.decryptError && (
+              <div className="rounded-2xl bg-destructive/10 px-5 py-3 text-sm text-destructive">
+                {controller.props.decryptError}
+              </div>
+            )}
             <MessageReaderBody controller={controller} view={view} />
             {detailsBeside ? null : (
               <MessageReaderHeaderAttachments

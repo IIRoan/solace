@@ -106,8 +106,8 @@ it("shows both native fingerprints and commits only an explicit approval action"
     oldFingerprint: "A".repeat(40),
     newFingerprint: "B".repeat(40),
   });
-  expect(container.textContent).toContain("A".repeat(40));
-  expect(container.textContent).toContain("B".repeat(40));
+  expect(container.textContent).toContain("AAAA ".repeat(10).trim());
+  expect(container.textContent).toContain("BBBB ".repeat(10).trim());
   expect(settle).not.toHaveBeenCalled();
   act(() => button("Approve replacement").click());
   expect(settle).toHaveBeenCalledWith("approve");
@@ -185,4 +185,37 @@ it("requires acknowledged deliberate reset for valid older history rather than c
   );
   act(() => button("Reset saved key history").click());
   expect(settle).toHaveBeenCalledWith("reset");
+});
+
+it("shows the outside sender and fingerprint before trusting a signing key", () => {
+  render({
+    kind: "trust_signer",
+    email: "sender@example.test",
+    newFingerprint: "1234".repeat(10),
+  });
+  expect(container.textContent).toContain("Save public key?");
+  expect(container.textContent).toContain("Sender");
+  expect(container.textContent).toContain("sender@example.test");
+  expect(container.textContent).toContain("Key fingerprint");
+  expect(container.textContent).toContain("1234 ".repeat(10).trim());
+  expect(container.textContent).toContain("does not encrypt your replies");
+  expect(container.textContent).not.toContain("Approve replacement");
+  expect(settle).not.toHaveBeenCalled();
+  act(() => button("Save key").click());
+  expect(settle).toHaveBeenCalledWith("approve");
+});
+
+it("keeps all 64 fingerprint digits on mobile and dismisses without approval", () => {
+  const email = `${"a".repeat(64)}@example.test`;
+  render({
+    kind: "trust_signer",
+    email,
+    newFingerprint: "0123456789ABCDEF".repeat(4),
+  });
+  expect(container.textContent).toContain(email);
+  expect(container.textContent).toContain(
+    "0123 4567 89AB CDEF ".repeat(4).trim(),
+  );
+  act(() => button("Cancel").click());
+  expect(settle.mock.calls).toEqual([["cancel"]]);
 });

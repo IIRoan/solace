@@ -11,6 +11,8 @@ import {
 } from "./mail-mime-limits";
 import {
   getPgpMimeEnvelopeContentType,
+  hasMailKeyFileHint,
+  PGP_PUBLIC_KEY_BEGIN,
   resolveNestedPgpMimeCiphertext,
 } from "./mail-pgp-layers";
 import { signatureTextToHtml } from "./mail-signature";
@@ -605,16 +607,35 @@ export function readMailMimeSignedParts(raw: string): MailMimeSignedParts | null
   return { signedText: content.replace(/\r?\n/g, "\r\n"), armoredSignature, content };
 }
 
-/** Decoded `application/pgp-keys` parts of a MIME entity; oversized parts are left out. */
-export function readMailMimeKeyParts(raw: string): string[] {
-  const keys: string[] = [];
+/** A signature below an unsigned wrapper cannot vouch for the entire message. */
+export function hasNestedMailSignature(raw: string): boolean {
+  return /application\/pgp-signature/i.test(raw) &&
+    readMailMimeLeaves(raw).some((leaf) => readLeafHeaders(leaf.headers).type === "application/pgp-signature");
+}
+
+/** Older stored messages may have a generic attachment type or a filename without its extension. */
+export function readMailMimeKeyPart(raw: string): string | Uint8Array<ArrayBuffer> | null {
+  // Only rule out obvious misses here. readLeafHeaders handles encoded and continued names.
+  if (!/application\/pgp-keys|\b(?:file)?name\s*[=*]|content-disposition\s*:\s*attachment/i.test(raw)) return null;
+  let candidate: string | Uint8Array<ArrayBuffer> | null = null;
   for (const leaf of readMailMimeLeaves(raw)) {
     const headers = readLeafHeaders(leaf.headers);
-    if (headers.type !== "application/pgp-keys" || leaf.end - leaf.bodyStart > MAX_MIME_KEY_CHARACTERS * 2) continue;
-    const key = new TextDecoder().decode(decodeLeafBytes(raw, leaf, headers.encoding)).trim();
-    if (key.length <= MAX_MIME_KEY_CHARACTERS) keys.push(key);
+    // A detached signature left inside this entity was never verified as multipart/signed.
+    if (headers.type === "application/pgp-signature") return null;
+    const namedKey = headers.type === "application/pgp-keys" || hasMailKeyFileHint(headers.filename);
+    if (!namedKey && (headers.disposition !== "attachment" || headers.type === "message/rfc822")) continue;
+    if (leaf.end - leaf.bodyStart > MAX_MIME_KEY_CHARACTERS * 2) {
+      if (namedKey) return null;
+      continue;
+    }
+    const bytes = decodeLeafBytes(raw, leaf, headers.encoding);
+    const armor = new TextDecoder().decode(bytes).trim();
+    if (!namedKey && !armor.startsWith(PGP_PUBLIC_KEY_BEGIN)) continue;
+    // Never choose among multiple key files, even if a candidate cannot be decoded.
+    if (candidate !== null || bytes.length > MAX_MIME_KEY_CHARACTERS) return null;
+    candidate = armor.startsWith(PGP_PUBLIC_KEY_BEGIN) ? armor : bytes;
   }
-  return keys;
+  return candidate;
 }
 
 /** The armored inner message of an RFC 3156 envelope, or null when the payload is not one. */

@@ -1,6 +1,12 @@
 import { fitsMailUtf8ByteLimit, MAX_MAIL_MIME_HEADER_BYTES } from "./mail-mime-limits";
 export const PGP_MESSAGE_BEGIN = "-----BEGIN PGP MESSAGE-----";
 export const PGP_MESSAGE_END = "-----END PGP MESSAGE-----";
+export const PGP_PUBLIC_KEY_BEGIN = "-----BEGIN PGP PUBLIC KEY BLOCK-----";
+
+/** Some stored messages retain the publickey filename prefix but lose the extension or MIME type. */
+export function hasMailKeyFileHint(filename: string | null | undefined): boolean {
+  return /(?:\.asc$|^public[ -]?key\b)/i.test(filename?.trim() ?? "");
+}
 
 export const MAX_PGP_DECRYPT_LAYERS = 4;
 

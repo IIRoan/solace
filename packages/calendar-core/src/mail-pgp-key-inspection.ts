@@ -2,6 +2,7 @@ import {
   isPostQuantumMailKey,
   hasPostQuantumMailSignatures,
 } from "./mail-key-rotation";
+import { PGP_PUBLIC_KEY_BEGIN } from "./mail-pgp-layers";
 import { CRYPTO_POLICY } from "./crypto-policy";
 import { normalizeEmailAddress } from "./mail-addresses";
 import {
@@ -14,33 +15,34 @@ export const MAIL_PGP_KEY_GENERATION_PROFILE = {
   curve: "curve25519Legacy",
 } as const;
 
-const PUBLIC_KEY_BEGIN = "-----BEGIN PGP PUBLIC KEY BLOCK-----";
-
 type KeyIdentity = { equals(other: KeyIdentity): boolean };
 
-type InspectablePublicKey<Key> = {
-  keyPacket: { algorithm: number; version: number };
-  subkeys: { keyPacket: { algorithm: number } }[];
+type UserVerification = { userID: string | null; keyID: KeyIdentity; valid: boolean | null };
+
+export type MailSigningKey = {
   verifyPrimaryKey(): Promise<void>;
   isPrivate(): boolean;
   getFingerprint(): string;
   getKeyID(): KeyIdentity;
   armor(): string;
+  getSigningKey(): Promise<unknown>;
+  verifyAllUsers(): Promise<UserVerification[]>;
+};
+
+type InspectablePublicKey<Key> = MailSigningKey & {
+  keyPacket: { algorithm: number; version: number };
+  subkeys: { keyPacket: { algorithm: number } }[];
   update(source: Key): Promise<Key>;
   getEncryptionKey(): Promise<unknown>;
-  verifyAllUsers(
-    keys?: Key[],
-  ): Promise<
-    { userID: string | null; keyID: KeyIdentity; valid: boolean | null }[]
-  >;
+  verifyAllUsers(keys?: Key[]): Promise<UserVerification[]>;
 };
 
 /** The keys a sender-key value holds: the sender's key, then the earlier keys pinned before a rotation. */
 export function splitArmoredPublicKeys(armored: string): string[] {
   const blocks = armored
-    .split(PUBLIC_KEY_BEGIN)
+    .split(PGP_PUBLIC_KEY_BEGIN)
     .slice(1)
-    .map((block) => `${PUBLIC_KEY_BEGIN}${block}`);
+    .map((block) => `${PGP_PUBLIC_KEY_BEGIN}${block}`);
   if (blocks.length === 0 || blocks.length > MAIL_TRUST_MAX_PREVIOUS_KEYS + 2)
     throw new Error("Invalid public mail key.");
   return blocks;
@@ -73,6 +75,14 @@ function namesAddress(userID: string | null, address: string): boolean {
     typeof userID === "string" &&
     userIdAddress(userID) === normalizeEmailAddress(address)
   );
+}
+
+/** An address in an uncertified or revoked user ID cannot establish who a key belongs to. */
+export async function assertMailKeyAddress(key: MailSigningKey, address: string): Promise<void> {
+  const users = await key.verifyAllUsers();
+  if (!users.some((user) =>
+    user.valid === true && user.keyID.equals(key.getKeyID()) && namesAddress(user.userID, address)
+  )) throw new Error("The mail key does not name this address.");
 }
 
 /** A rotation proof: `key` certifies a user ID naming `address` itself, and `known`'s primary certified that same user ID. */
@@ -114,6 +124,7 @@ export async function inspectMailPublicKey<
     armoredKey: string;
     knownArmoredKey?: string;
     forEncryption: boolean;
+    savedSigner?: boolean;
     /** The pinned address a replacement must be certified for by the known key. */
     certifiedAddress?: string;
   },
@@ -122,7 +133,7 @@ export async function inspectMailPublicKey<
   const read = async (armoredKey: string) => {
     if (
       armoredKey.length > CRYPTO_POLICY.openPgp.maxPublicKeyChars ||
-      !armoredKey.trimStart().startsWith(PUBLIC_KEY_BEGIN)
+      !armoredKey.trimStart().startsWith(PGP_PUBLIC_KEY_BEGIN)
     )
       throw new Error("Invalid public mail key.");
     const key = await provider.readKey({ armoredKey });
@@ -143,19 +154,14 @@ export async function inspectMailPublicKey<
         input.certifiedAddress,
       ).catch(() => false);
   }
-  await key.verifyPrimaryKey();
+  // For a previously approved certificate, OpenPGP verifies the key at signature time.
+  // Never apply that exception to a new certificate, an update, or an encryption key.
   const address = input.certifiedAddress;
-  if (address && !input.knownArmoredKey) {
-    const users = await key.verifyAllUsers();
-    if (
-      !users.some(
-        (user) =>
-          user.valid === true &&
-          user.keyID.equals(key.getKeyID()) &&
-          namesAddress(user.userID, address),
-      )
-    )
-      throw new Error("The mail key does not name this address.");
+  const historical = input.savedSigner && address && !input.knownArmoredKey && !input.forEncryption;
+  if (!historical) await key.verifyPrimaryKey();
+  if (address && (!input.knownArmoredKey || !input.forEncryption)) {
+    await assertMailKeyAddress(key, address);
+    if (!input.forEncryption && !historical) await key.getSigningKey();
   }
   if (input.forEncryption) await key.getEncryptionKey();
   if (key.getFingerprint().toUpperCase() !== fingerprint)

@@ -1,11 +1,14 @@
 import {
   containsArmoredPgpMessage,
+  hasMailKeyFileHint,
+  PGP_PUBLIC_KEY_BEGIN,
   isCompleteArmoredPgpMessage,
 } from "./mail-pgp-layers";
 import type {
   JmapBodyStructure,
   JmapBodyValue,
   JmapMessageBody,
+  JmapEmailMessage,
 } from "./mail-jmap-types";
 import type { MessageEncryptionState } from "./mail-types";
 import { stripHtmlTags } from "./html-text";
@@ -138,6 +141,7 @@ export function isPgpAttachment(attachment: {
   return (
     type === "application/pgp-encrypted" ||
     type === "application/pgp-keys" ||
+    type === "application/pgp-signature" ||
     name.endsWith(".asc") ||
     name.endsWith(".pgp") ||
     name.endsWith(".gpg")
@@ -161,6 +165,50 @@ export function messageHasVisibleAttachments(message: {
     : message.hasAttachment === true;
 }
 
+function isKeyOrSignature(attachment: { name?: string | null; type?: string | null }) {
+  const type = attachment.type?.toLowerCase();
+  if (type === "application/pgp-encrypted") return false;
+  return type === "application/pgp-keys" || type === "application/pgp-signature" ||
+    /^(?:public[ -]?key.*|signature)\.asc$/i.test(attachment.name ?? "");
+}
+
+/** A generic .asc may be encrypted data or a public key. Only the decoded attachment distinguishes them. */
+export function resolveMailAttachmentEncryption(
+  state: MessageEncryptionState,
+  decoded?: readonly { name?: string | null; type?: string | null; content?: unknown }[] | null,
+): MessageEncryptionState {
+  if (state !== "unknown_encrypted" || !decoded) return state;
+  const ambiguous = decoded.filter((part) => isPgpAttachment(part) && !isKeyOrSignature(part));
+  if (ambiguous.length !== 1) return state;
+  const part = ambiguous[0];
+  if (!part?.name?.toLowerCase().endsWith(".asc") || part.type?.toLowerCase() === "application/pgp-encrypted" ||
+      !(part.content instanceof Uint8Array)) return state;
+  const prefix = new TextDecoder().decode(part.content.subarray(0, 64)).trimStart();
+  return prefix.startsWith(PGP_PUBLIC_KEY_BEGIN) ? "plain" : state;
+}
+
+export function hasMailMimeSignature(message: JmapEmailMessage): boolean {
+  const part = message.bodyStructure;
+  return (part?.type?.toLowerCase() === "multipart/signed" &&
+    part.subParts?.[1]?.type?.toLowerCase() === "application/pgp-signature") ||
+    Boolean(message.attachments?.some((attachment) => attachment.type?.toLowerCase() === "application/pgp-signature"));
+}
+
+// Automatic checks load the complete original into memory in addition to the displayed JMAP body.
+export const MAX_MAIL_SIGNATURE_BYTES = 8 * 1024 * 1024;
+
+/** A detached signature covers the original MIME bytes, never a reconstruction from JMAP body values. */
+export function mailSignatureBlobId(message: JmapEmailMessage): string | null {
+  const { size } = message;
+  if (!message.blobId || !size || !Number.isSafeInteger(size) || size < 1 || size > MAX_MAIL_SIGNATURE_BYTES) return null;
+  const type = message.bodyStructure?.type?.toLowerCase();
+  if (type === "multipart/encrypted") return null;
+  const candidate = message.attachments?.some((part) =>
+    isKeyOrSignature(part) || (hasMailKeyFileHint(part.name) && part.type?.toLowerCase() !== "application/pgp-encrypted")
+  );
+  return hasMailMimeSignature(message) || candidate ? message.blobId : null;
+}
+
 export function classifyMessageEncryption(
   message: JmapMessageBody & {
     attachments?: { type?: string | null; name?: string | null }[];
@@ -170,7 +218,7 @@ export function classifyMessageEncryption(
     return "inline_pgp";
   if (message.bodyStructure?.type?.toLowerCase() === "multipart/encrypted")
     return "pgp_mime";
-  return message.attachments?.some(isPgpAttachment)
+  return message.attachments?.some((part) => isPgpAttachment(part) && !isKeyOrSignature(part))
     ? "unknown_encrypted"
     : "plain";
 }

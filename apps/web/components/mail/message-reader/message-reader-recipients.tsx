@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, Tag } from "lucide-react";
+import { ChevronDown, Tag, Users } from "lucide-react";
 import {
   parseSubAddress,
   type MailRecipientSummary,
@@ -22,8 +22,10 @@ export function SelfTag({ tag }: { tag: string }) {
 /** "to you & 2 others", opening the full To, Cc and Bcc list. */
 export function MessageReaderRecipients({
   summary,
+  standalone = false,
 }: {
   summary: MailRecipientSummary;
+  standalone?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -47,9 +49,10 @@ export function MessageReaderRecipients({
           type="button"
           className="-mx-1 inline-flex min-h-6 min-w-0 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-left transition-colors hover:text-foreground data-[state=open]:text-foreground"
         >
+          {standalone && <Users aria-hidden className="mr-1 size-4 shrink-0 text-muted-foreground" />}
           <span className="min-w-0 truncate">
             <span className="sr-only">Recipients: </span>
-            to {lead.self ? "you" : lead.name || lead.email}
+            {standalone ? "To" : "to"} {lead.self ? "you" : lead.name || lead.email}
             {lead.self && summary.selfTag ? <SelfTag tag={summary.selfTag} /> : null}
             {others > 0 ? ` & ${others} ${others === 1 ? "other" : "others"}` : null}
           </span>

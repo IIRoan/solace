@@ -273,10 +273,12 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
     );
 
     let (before, _, _) = stored_states(&app, &account).await;
+    let validation = "mx.solace.test; dkim=pass; spf=pass; dmarc=pass";
     let email_id = owner
         .append(
             "inbox",
             json!({"from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}], "subject": "Sync me",
+                   "header:Authentication-Results:asText": validation,
                    "bodyValues": {"t": {"value": "Hello"}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
         )
         .await;
@@ -298,6 +300,12 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
             .find(|r| r["id"] == json!(email_id))
             .expect("created email record");
         assert_eq!(record["subject"], json!("Sync me"));
+        assert!(record["blobId"].as_str().is_some_and(|id| !id.is_empty()));
+        assert!(record["size"].as_u64().is_some_and(|size| size > 0));
+        assert_eq!(
+            record["header:Authentication-Results:asText:all"],
+            json!([validation])
+        );
         assert_eq!(record["from"][0]["email"], json!("sam@example.com"));
         assert!(
             record["bodyValues"].is_object(),

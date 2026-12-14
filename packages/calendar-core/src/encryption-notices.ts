@@ -147,6 +147,52 @@ export type MailSecurityNoticeInput = {
   senderKeyTrustState?: MailSenderKeyTrustState;
 };
 
+export type MailSignatureNoticeInput = Partial<
+  Pick<MailSecurityNoticeInput, "readState" | "signatureVerificationState" | "senderKeyTrustState">
+>;
+
+/** A signature authenticates the signed content separately from delivery and mailbox encryption. */
+export function getMailSignatureNotice(input: MailSignatureNoticeInput) {
+  const { signatureVerificationState: signature, senderKeyTrustState: trust } = input;
+  if (input.readState !== "decrypted" || !signature) return null;
+  if (signature === "not_signed") {
+    if (trust?.kind !== "pinned") return null;
+    return {
+      label: "Saved key · Unsigned message",
+      caption: "Unsigned",
+      description: "You saved a public key for this address. This message has no PGP signature to check against it.",
+      tone: "plain" as const,
+      confirmed: false,
+    };
+  }
+  const notice = getMailSenderTrustNotice(trust, signature);
+  const warning = notice?.tone === "warning" || signature === "failed" || signature === "unverified";
+  const confirmed = signature === "verified" && (trust?.kind === "self" || trust?.kind === "pinned");
+  const detail = getMailSignatureVerificationLabel(signature, trust);
+  const explanation = signature === "attached_key"
+    ? "The signature matches the attached public key. Confirm who owns the key before trusting it."
+    : [detail, notice?.description].filter(Boolean).join(". ");
+  return {
+    label: confirmed ? "PGP-signed message"
+      : signature === "attached_key" ? "PGP-signed message · Unconfirmed key"
+      : signature === "failed" ? "PGP signature check failed"
+      : signature === "unverified" ? "PGP signature not verified"
+      : "PGP-signed message · " + (notice?.tone === "warning" ? notice.label : detail),
+    caption: confirmed ? "PGP verified" : null,
+    description: explanation,
+    tone: warning ? "warning" as const : "plain" as const,
+    confirmed,
+  };
+}
+
+export function mailSignerPrompt(signature: PgpSignatureVerificationState | undefined) {
+  if (signature === "failed")
+    return "This signature matches the attached key, but it does not match your saved key. Review the change with the sender.";
+  return signature === "attached_key"
+    ? "The signature matches the attached public key. Save this key for future messages?"
+    : "This message is unsigned. Save the attached public key to check future signatures?";
+}
+
 export function getMailSecurityNotice(input: MailSecurityNoticeInput): {
   label: string;
   description: string;
@@ -168,6 +214,10 @@ export function getMailSecurityNotice(input: MailSecurityNoticeInput): {
     };
   }
 
+  if (input.messageState === "plain" || input.messageState === "unknown_encrypted") {
+    const signed = getMailSignatureNotice(input);
+    if (signed && input.signatureVerificationState !== "not_signed") return signed;
+  }
   const pgp =
     input.messageState === "inline_pgp" ||
     input.messageState === "pgp_mime" ||

@@ -39,6 +39,7 @@ export interface MessageReaderProps {
   attachments?: MailAttachment[];
   signatureVerificationState: MailSignatureVerificationState;
   senderKeyTrustState?: MailSenderKeyTrustState;
+  onReviewSigner?: () => Promise<boolean>;
   decryptError: string | null;
   readState?: MailReadState;
   accountEncryptedAtRest: boolean;

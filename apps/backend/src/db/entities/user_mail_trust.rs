@@ -21,10 +21,18 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     User,
+    #[sea_orm(has_many = "super::user_mail_trust_record::Entity")]
+    UserMailTrustRecord,
 }
 
 impl Related<super::user::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::User.def()
+    }
+}
+
+impl Related<super::user_mail_trust_record::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserMailTrustRecord.def()
     }
 }

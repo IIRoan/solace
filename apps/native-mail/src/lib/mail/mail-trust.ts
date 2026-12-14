@@ -13,7 +13,6 @@ import {
   inspectMailPublicKey,
   MAIL_KEY_CONTINUITY_ENABLED,
   MailTrustBlockedError,
-  mailTrustQueryKeys,
   normalizeMailTrustAddress,
   resolveMailSenderKeySource,
 } from "@workspace/calendar-core";
@@ -83,7 +82,6 @@ async function clientFor(runtime: MailRuntime): Promise<MailTrustClient> {
         : null;
     },
   };
-  const key = mailTrustQueryKeys.account(session.userId);
   const anchor = createMailTrustAnchor({
     accountId: session.userId,
     ...cipher,
@@ -94,19 +92,7 @@ async function clientFor(runtime: MailRuntime): Promise<MailTrustClient> {
     accountId: session.userId,
     isCurrent,
     ...cipher,
-    read: (fresh) =>
-      queryClient.fetchQuery({
-        queryKey: key,
-        queryFn: () => api.get(),
-        staleTime: fresh ? 0 : 60_000,
-        retry: false,
-      }),
-    write: async (body) => {
-      const response = await api.put(body);
-      if (!isCurrent()) throw new Error("Mail encryption session changed.");
-      queryClient.setQueryData(key, response);
-      return response;
-    },
+    ...api.forAccount(session.userId, queryClient),
     readAnchor: anchor.read,
     markEstablished: anchor.mark,
     inspectKey: (armoredKey, knownArmoredKey, purpose, certifiedAddress) =>
@@ -115,6 +101,7 @@ async function clientFor(runtime: MailRuntime): Promise<MailTrustClient> {
           armoredKey,
           knownArmoredKey,
           forEncryption: purpose === "send",
+          ...(purpose === "saved_signer" ? { savedSigner: true } : {}),
           certifiedAddress,
         },
         openpgp,
@@ -176,6 +163,14 @@ export async function lookupPinnedMailSender(
       async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored,
     )
   ).senderPublicKeyArmored;
+}
+
+export async function hasExternalMailSigner(email: string, runtime: MailRuntime) {
+  return (await clientFor(runtime)).hasExternalSigner(email);
+}
+
+export async function inspectExternalMailSender(email: string, runtime: MailRuntime) {
+  return (await clientFor(runtime)).verifyExternalSender(email, mailTrustReviewBridge.request);
 }
 
 export async function inspectPinnedMailSender(

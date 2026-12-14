@@ -2668,6 +2668,36 @@
         }
       }
     },
+    "/api/mail/trust/record": {
+      "post": {
+        "tags": [
+          "Mail"
+        ],
+        "operationId": "getMailTrustRecord",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetMailTrustRecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailTrustRecord"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
     "/api/me": {
       "get": {
         "tags": [
@@ -6095,6 +6125,19 @@
           }
         }
       },
+      "GetMailTrustRecordRequest": {
+        "type": "object",
+        "required": [
+          "recordId"
+        ],
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "HealthStatus": {
         "type": "object",
         "required": [
@@ -7948,7 +7991,7 @@
       },
       "MailTrust": {
         "type": "object",
-        "description": "The account's opaque encrypted correspondent-key history.",
+        "description": "The sealed directory of opaque correspondent record ids.",
         "required": [
           "encryptedTrust"
         ],
@@ -7961,6 +8004,37 @@
             "maxLength": 1400000
           }
         }
+      },
+      "MailTrustRecord": {
+        "type": "object",
+        "required": [
+          "encryptedRecord"
+        ],
+        "properties": {
+          "encryptedRecord": {
+            "type": "string",
+            "maxLength": 1400000,
+            "minLength": 1
+          }
+        }
+      },
+      "MailTrustRecordWrite": {
+        "type": "object",
+        "required": [
+          "recordId"
+        ],
+        "properties": {
+          "encryptedRecord": {
+            "type": "string",
+            "maxLength": 1400000,
+            "minLength": 1
+          },
+          "recordId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "additionalProperties": false
       },
       "MailVaultBackup": {
         "type": "object",
@@ -8712,7 +8786,8 @@
         "type": "object",
         "required": [
           "encryptedTrust",
-          "expectedEncryptedTrust"
+          "expectedEncryptedTrust",
+          "records"
         ],
         "properties": {
           "encryptedTrust": {
@@ -8726,6 +8801,14 @@
               "null"
             ],
             "maxLength": 1400000
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MailTrustRecordWrite"
+            },
+            "description": "Retain the listed records, supplying ciphertext only for newly allocated ids.",
+            "maxItems": 512
           }
         },
         "additionalProperties": false

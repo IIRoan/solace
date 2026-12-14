@@ -4,33 +4,26 @@ import { Feather } from "@expo/vector-icons";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailPalette } from "@workspace/native-core/components/mail/mail-ui";
 import {
-  formatAuthResultsSummary,
-  getTrustedAuthResultsHeader,
-  hasAuthResults,
-  parseAuthResults,
-  resolveAuthBadgeTone,
+  getMailAuthNotice,
   type MailAuthResultsFields,
+  type MailSignatureNoticeInput,
+  type MailSimpleLoginFields,
 } from "@workspace/calendar-core";
 
 type MailAuthResultsBadgeProps = {
-  message: MailAuthResultsFields;
-  simpleLoginForward?: boolean;
+  message: MailAuthResultsFields & MailSimpleLoginFields;
+  security: MailSignatureNoticeInput;
 };
 
 export function MailAuthResultsBadge({
   message,
-  simpleLoginForward = false,
+  security,
 }: MailAuthResultsBadgeProps) {
   const { theme } = useTheme();
   const palette = useMailPalette();
-  const trustedHeader = getTrustedAuthResultsHeader(message);
-  const results = parseAuthResults(trustedHeader);
-
-  if (!hasAuthResults(results)) {
-    return null;
-  }
-
-  const tone = resolveAuthBadgeTone(results);
+  const notice = getMailAuthNotice(message, security);
+  if (!notice) return null;
+  const { tone, label, summary } = notice;
   const icon = tone === "fail" ? "alert-octagon" : "shield";
   const color =
     tone === "pass"
@@ -38,14 +31,13 @@ export function MailAuthResultsBadge({
       : tone === "fail"
         ? theme.colors.destructive
         : theme.colors.mutedForeground;
-  const summary = formatAuthResultsSummary(results, { simpleLoginForward });
 
   return (
     <Pressable
-      onPress={() => Alert.alert("Authentication", summary.join("\n"))}
+      onPress={() => Alert.alert(label, summary.join("\n"))}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel="Authentication results"
+      accessibilityLabel={label}
     >
       <Feather name={icon} size={13} color={color} />
     </Pressable>

@@ -9,7 +9,6 @@ import {
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
   MailTrustBlockedError,
-  mailTrustQueryKeys,
   normalizeMailTrustAddress,
   resolveMailSenderKeySource,
 } from "@workspace/calendar-core";
@@ -96,24 +95,11 @@ function clientFor(context: MailVaultVerificationContext): MailTrustClient {
     writeCiphertext: (value) =>
       writeMailTrustAnchor(session.userId, value, isCurrent),
   });
-  const key = mailTrustQueryKeys.account(session.userId);
   const client = new MailTrustClient({
     accountId: session.userId,
     isCurrent,
     ...cipher,
-    read: (fresh) =>
-      queries.fetchQuery({
-        queryKey: key,
-        queryFn: () => api.get(),
-        staleTime: fresh ? 0 : 60_000,
-        retry: false,
-      }),
-    write: async (body) => {
-      const response = await api.put(body);
-      if (!isCurrent()) throw new Error("Mail encryption session changed.");
-      queries.setQueryData(key, response);
-      return response;
-    },
+    ...api.forAccount(session.userId, queries),
     readAnchor: anchor.read,
     markEstablished: anchor.mark,
     inspectKey: (armoredKey, knownArmoredKey, purpose, certifiedAddress) =>
@@ -121,6 +107,7 @@ function clientFor(context: MailVaultVerificationContext): MailTrustClient {
         armoredKey,
         knownArmoredKey,
         forEncryption: purpose === "send",
+        ...(purpose === "saved_signer" ? { savedSigner: true } : {}),
         certifiedAddress,
       }),
   });
@@ -175,6 +162,14 @@ export async function hasSavedMailKey(
   context: MailVaultVerificationContext,
 ): Promise<boolean> {
   return clientFor(context).hasSavedKey(emails);
+}
+
+export function hasExternalMailSigner(email: string, context: MailVaultVerificationContext) {
+  return clientFor(context).hasExternalSigner(email);
+}
+
+export async function inspectExternalMailSender(email: string, context: MailVaultVerificationContext) {
+  return clientFor(context).verifyExternalSender(email, mailTrustReviewBridge.request);
 }
 
 export async function inspectPinnedMailSender(

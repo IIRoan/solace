@@ -11,12 +11,8 @@ import {
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
+  ConfirmationDialogContent,
   Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import { cn } from "@workspace/ui/lib/utils";
 import type { MessageReaderController } from "../use-message-reader-controller";
@@ -64,29 +60,23 @@ export function MessageReaderUnsubscribeLine({
         <span className="truncate">{MAIL_UNSUBSCRIBE_LABELS.action}</span>
       </button>
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent
-          showClose={false}
-          className="max-w-md overflow-hidden border-border/50 bg-popover p-0 shadow-2xl"
+        <ConfirmationDialogContent
+          title={MAIL_UNSUBSCRIBE_LABELS.title}
+          description={describeMailUnsubscribe(first, address)}
         >
-          <DialogHeader className="px-5 pt-5 pb-3">
-            <DialogTitle>{MAIL_UNSUBSCRIBE_LABELS.title}</DialogTitle>
-            <DialogDescription>{describeMailUnsubscribe(first, address)}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 border-t border-border/50 px-5 py-4">
-            <Button size="sm" variant="outline" onClick={() => setConfirmOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setConfirmOpen(false);
-                onUnsubscribe(message);
-              }}
-            >
-              {MAIL_UNSUBSCRIBE_LABELS.action}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+          <Button size="sm" variant="outline" onClick={() => setConfirmOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setConfirmOpen(false);
+              onUnsubscribe(message);
+            }}
+          >
+            {MAIL_UNSUBSCRIBE_LABELS.action}
+          </Button>
+        </ConfirmationDialogContent>
       </Dialog>
     </>
   );

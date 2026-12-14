@@ -5,6 +5,7 @@ import {
   type JmapEmailMessage,
   type JmapMailbox,
   type MailSenderKeyTrustState,
+  type MailTrustObservedKey,
   type PgpSignatureVerificationState,
 } from "@workspace/calendar-core";
 import type { ParsedMailAttachment } from "@workspace/calendar-core/mail-mime-parser";
@@ -121,6 +122,7 @@ const jmapAttachmentSchema = z.object({
 
 const jmapEmailMessageSchema = z.object({
   id: z.string(),
+  blobId: z.string().optional(),
   threadId: z.string().optional(),
   messageId: z.array(z.string()).optional(),
   inReplyTo: z.array(z.string()).optional(),
@@ -255,6 +257,8 @@ export type GenerateKeyPairResult = {
 export type MailSignatureVerificationState = PgpSignatureVerificationState;
 
 export type MailDecryptResult = {
+  attachedSenderKey?: MailTrustObservedKey;
+  replacementSenderKey?: MailTrustObservedKey;
   /** The decoded text part, shortened to the read limit; null when the message has none or could not be parsed. */
   plaintext: string | null;
   html?: string | null;

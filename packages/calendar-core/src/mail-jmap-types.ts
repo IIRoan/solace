@@ -88,6 +88,7 @@ export type JmapEmailMessage<
   MailUnsubscribeFields &
   MailAuthResultsFields & {
     id: string;
+    blobId?: string;
     threadId?: string;
     messageId?: string[];
     inReplyTo?: string[];

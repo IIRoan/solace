@@ -28,11 +28,9 @@ import {
 } from "./mail-compose-context";
 import { getMailComposeBridge } from "./mail-compose-bridge";
 import {
+  ConfirmationDialogContent,
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import {
@@ -190,36 +188,28 @@ function ClearComposeButton({
         </SimpleTooltip>
       )}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent
-          showClose={false}
-          className="max-w-md p-0 overflow-hidden bg-popover border-border/50 shadow-2xl"
+        <ConfirmationDialogContent
+          title="Clear this message?"
+          description="This removes the recipients, subject, text and attachments."
         >
-          <DialogHeader className="px-5 pt-5 pb-3">
-            <DialogTitle>Clear this message?</DialogTitle>
-            <DialogDescription>
-              This removes the recipients, subject, text and attachments.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="px-5 py-4 border-t border-border/50 gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                setConfirmOpen(false);
-                onClear();
-              }}
-            >
-              Clear message
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setConfirmOpen(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => {
+              setConfirmOpen(false);
+              onClear();
+            }}
+          >
+            Clear message
+          </Button>
+        </ConfirmationDialogContent>
       </Dialog>
     </>
   );
@@ -1254,38 +1244,29 @@ export function ComposeForm({
           setAttachmentWarning((current) => ({ ...current, open }))
         }
       >
-        <DialogContent
-          showClose={false}
-          className="max-w-md p-0 overflow-hidden bg-popover border-border/50 shadow-2xl"
+        <ConfirmationDialogContent
+          title="Forgot an attachment?"
+          description={`Your message mentions “${attachmentWarning.keyword}” but no files are attached.`}
         >
-          <DialogHeader className="px-5 pt-5 pb-3">
-            <DialogTitle>Forgot an attachment?</DialogTitle>
-            <DialogDescription>
-              Your message mentions “{attachmentWarning.keyword}” but no files are
-              attached.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="px-5 py-4 border-t border-border/50 gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setAttachmentWarning((current) => ({ ...current, open: false }))
-              }
-            >
-              Go back
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setAttachmentWarning((current) => ({ ...current, open: false }));
-                void requestSend(true, attachmentWarning.sendAt);
-              }}
-            >
-              Send anyway
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setAttachmentWarning((current) => ({ ...current, open: false }))
+            }
+          >
+            Go back
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setAttachmentWarning((current) => ({ ...current, open: false }));
+              void requestSend(true, attachmentWarning.sendAt);
+            }}
+          >
+            Send anyway
+          </Button>
+        </ConfirmationDialogContent>
       </Dialog>
     </div>
   );

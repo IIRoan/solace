@@ -41,9 +41,7 @@ describe("AuthResultsBadge", () => {
     });
 
     const trigger = container.querySelector("button")!;
-    expect(trigger.getAttribute("aria-label")).toBe(
-      "Authentication results: SPF: pass, DKIM: fail",
-    );
+    expect(trigger.getAttribute("aria-label")).toBe("Validation failed");
     expect(document.body.textContent).not.toContain("DKIM: fail");
 
     trigger.focus();
@@ -64,5 +62,14 @@ describe("AuthResultsBadge", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.body.textContent).not.toContain("DKIM: fail");
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps an incomplete result neutral and hides the control when there are no checks", () => {
+    act(() => root.render(
+      <AuthResultsBadge message={{ [AUTH_RESULTS_JMAP_PROPERTY]: ["mx.solace.onl; dkim=pass"] }} showLabel />,
+    ));
+    expect(container.textContent).toBe("Validation incomplete");
+    act(() => root.render(<AuthResultsBadge message={{}} showLabel />));
+    expect(container.querySelector("button")).toBeNull();
   });
 });
