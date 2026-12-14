@@ -12,19 +12,19 @@
     "sha256": "91b4acb30e46884f46cffd69e283c33081e8cea13d0bf901c448dbf0eb50b710"
   },
   "stalwart-arm64": {
-    "url": "https://github.com/stalwartlabs/stalwart/releases/download/v1.1.1/stalwart-aarch64-apple-darwin.tar.gz",
-    "sha256": "c5183bcd29f635cd7bbdf03714dd1974fec8e6557c1c0636be9d8c8e39ae7fd2"
+    "url": "https://github.com/stalwartlabs/stalwart/releases/download/v1.3.0/stalwart-aarch64-apple-darwin.tar.gz",
+    "sha256": "6dd72477506aaa17c060e8023ec8461ee682f66f0bbf54b383664d985dcd80e8"
   },
   "stalwart-x86_64": {
-    "url": "https://github.com/stalwartlabs/stalwart/releases/download/v1.1.1/stalwart-x86_64-apple-darwin.tar.gz",
-    "sha256": "37cf083326fed8e931ffdc641a93a288398ac5b143cf69b62d0705f81e318361"
+    "url": "https://github.com/stalwartlabs/stalwart/releases/download/v1.3.0/stalwart-x86_64-apple-darwin.tar.gz",
+    "sha256": "41b0eaf8cf539c8af0519f6dabc6229e83d03131e77e7cf15fecae3db11e642b"
   },
   "stalwart-cli-arm64": {
-    "url": "https://github.com/stalwartlabs/cli/releases/download/v1.0.14/stalwart-cli-aarch64-apple-darwin.tar.xz",
-    "sha256": "ba033a42cf91e9ecbd4a9125078d6c0615ff7512f86d0746e13938004b49de56"
+    "url": "https://github.com/stalwartlabs/cli/releases/download/v2.0.1/stalwart-cli-aarch64-apple-darwin.tar.xz",
+    "sha256": "530ba63f6e9532ae5753915bf6e8d2aff596871da3b50ba22560c1f77fdfb78d"
   },
   "stalwart-cli-x86_64": {
-    "url": "https://github.com/stalwartlabs/cli/releases/download/v1.0.14/stalwart-cli-x86_64-apple-darwin.tar.xz",
-    "sha256": "523e72759d7579640463f63b9562ae815be012f4825e39cd7538e228c50d6570"
+    "url": "https://github.com/stalwartlabs/cli/releases/download/v2.0.1/stalwart-cli-x86_64-apple-darwin.tar.xz",
+    "sha256": "ae415218c7f2f14e33219f7bc7eb5183bc45df910452b4e3a8952c1a1e4ffee6"
   }
 }
