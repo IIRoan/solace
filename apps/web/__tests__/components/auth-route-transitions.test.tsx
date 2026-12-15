@@ -308,13 +308,22 @@ describe("auth redirects with route transitions", () => {
     );
   }
 
-  it("uses the other wallpaper at original resolution on both home layouts", () => {
+  it("uses wallpaper 3 at full resolution with a dimming scrim on both home layouts", () => {
     renderPage(<HomeAppClient />);
     const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
     expect(wallpapers).toHaveLength(2);
     for (const wallpaper of wallpapers) {
-      expect(wallpaper.getAttribute("data-image-src")).toBe("/wallpaper02.jpg");
+      expect(wallpaper.getAttribute("data-image-src")).toBe("/wallpaper3.jpeg");
       expect(wallpaper.getAttribute("data-image-original")).toBe("true");
+    }
+    const shades = container.querySelectorAll<HTMLElement>("[data-home-wallpaper-shade]");
+    expect(shades).toHaveLength(2);
+    expect(shades[0]?.classList.contains("bg-foreground/30")).toBe(true);
+    expect(shades[0]?.classList.contains("dark:bg-background/30")).toBe(true);
+    expect(shades[1]?.classList.contains("bg-background/30")).toBe(true);
+    for (const shade of shades) {
+      expect(shade.style.backgroundImage).toContain("linear-gradient");
+      expect(shade.style.backgroundColor).toBe("");
     }
   });
 
