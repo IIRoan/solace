@@ -64,8 +64,11 @@ export default function LicensesPage() {
           >
             Gracile
           </a>{" "}
-          (&copy; Gracile). These illustrations remain the artist&apos;s
-          property and are not covered by Solace&apos;s AGPL-3.0 license.
+          (&copy; Gracile). Solace is a non-commercial project built for private,
+          personal use rather than as a commercial product, and these
+          illustrations are used under the artist&apos;s personal-use terms.
+          They remain the artist&apos;s property and are not covered by
+          Solace&apos;s AGPL-3.0 license.
         </p>
       </section>
       <section aria-labelledby="licenses-third-party">

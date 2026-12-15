@@ -103,6 +103,7 @@ it("publishes the AGPL notice, the source, artwork credits and the bundled packa
   const gracileLink = page.querySelector('a[href="https://www.gracile.jp/gallery"]');
   expect(gracileLink?.textContent).toBe("Gracile");
   expect(gracileLink?.getAttribute("rel")).toContain("noopener");
+  expect(page.textContent).toContain("non-commercial project built for private");
   expect(page.textContent).toContain("not covered by Solace's AGPL-3.0 license");
   expect(page.textContent).toContain("openpgp");
   expect(page.textContent).toContain("Permission is hereby granted");
