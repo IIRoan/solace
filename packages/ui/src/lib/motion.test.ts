@@ -270,6 +270,15 @@ describe("loopMotion", () => {
     ]);
   });
 
+  it("supports constant-speed loops without an ease-in stall", () => {
+    const frames = [{ transform: "translateX(-270px)" }, { transform: "translateX(-18px)" }];
+    loopMotion(document.createElement("div"), frames, { duration: 60_000, alternate: true, easing: "linear" });
+    expect(firstAnimateCall()).toEqual([
+      frames,
+      expect.objectContaining({ duration: 60_000, easing: "linear", direction: "alternate" }),
+    ]);
+  });
+
   it("leaves the element still under reduced motion", () => {
     reducedMotion = true;
     expect(loopMotion(document.createElement("div"), [], { duration: 2400 })).toBeNull();

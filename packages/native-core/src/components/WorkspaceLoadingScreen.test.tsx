@@ -54,6 +54,7 @@ jest.mock("react-native-reanimated", () => {
       createAnimatedComponent,
     },
     Easing: {
+      linear: (x: number) => x,
       sin: (x: number) => x,
       quad: (x: number) => x,
       cubic: (x: number) => x,
@@ -189,8 +190,8 @@ describe("WorkspaceLoadingScreen", () => {
 
   it("separates the long reversing background from the short progress sweep", () => {
     act(() => root.render(<WorkspaceLoadingScreen active message="Loading workspace" />));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 30_000 }));
     expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 60_000 }));
-    expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 120_000 }));
     expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 2800 }));
     expect(withRepeat).toHaveBeenCalledWith(1, -1, true);
   });

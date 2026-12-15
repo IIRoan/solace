@@ -28,7 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "../providers/ThemeProvider";
 import { useReduceMotion } from "../lib/use-reduce-motion";
-import { afterPaint, STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS } from "@workspace/calendar-core";
+import { afterPaint, STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS, STARLIGHT_SKY_PAN } from "@workspace/calendar-core";
 import { usePaintedValue } from "../hooks/use-painted-value";
 
 const logoSource = require("../assets/logo.png");
@@ -133,7 +133,7 @@ export function WorkspaceLoadingScreen({
     curtain.value = reduceMotion ? 0.5 : 0;
     if (!mounted || reduceMotion) return;
     curtain.value = withRepeat(
-      withTiming(1, { duration: STARLIGHT_CURTAIN_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
+      withTiming(1, { duration: STARLIGHT_CURTAIN_DURATION_MS, easing: Easing.linear }),
       -1,
       true,
     );
@@ -143,7 +143,7 @@ export function WorkspaceLoadingScreen({
   useEffect(() => {
     skyDrift.value = 0.5;
     if (!mounted || reduceMotion) return;
-    const drift = { duration: STARLIGHT_SKY_DRIFT_DURATION_MS, easing: Easing.inOut(Easing.sin) };
+    const drift = { duration: STARLIGHT_SKY_DRIFT_DURATION_MS, easing: Easing.linear };
     skyDrift.value = 0;
     skyDrift.value = withRepeat(
       withSequence(withTiming(1, drift), withTiming(0, drift)),
@@ -190,11 +190,11 @@ export function WorkspaceLoadingScreen({
   }));
   const messageStyle = useAnimatedStyle(() => ({ opacity: messageOpacity.value }));
   const curtainProps = useAnimatedProps(() => ({
-    x: interpolate(curtain.value, [0, 1], [-svgWidth * 2, 0]),
+    x: interpolate(curtain.value, [0, 1], [-svgWidth * 1.5, -svgWidth * 0.5]),
   }));
   const skyProps = useAnimatedProps(() => ({
-    x: interpolate(skyDrift.value, [0, 1], [-28, -12]),
-    y: interpolate(skyDrift.value, [0, 1], [-18, -8]),
+    x: interpolate(skyDrift.value, [0, 1], [svgWidth * STARLIGHT_SKY_PAN.startX, svgWidth * STARLIGHT_SKY_PAN.endX]),
+    y: -18,
   }));
 
   if (!mounted) return null;
@@ -300,8 +300,8 @@ export function WorkspaceLoadingScreen({
               />
               <AnimatedSvgImage
                 href={starlightSource}
-                width={svgWidth + 40}
-                height={svgHeight + 28}
+                width={svgWidth * STARLIGHT_SKY_PAN.width}
+                height={svgHeight + 36}
                 preserveAspectRatio="xMidYMid slice"
                 opacity={0.88}
                 animatedProps={skyProps}

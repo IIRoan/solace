@@ -80,13 +80,20 @@ describe("PageLoadingOverlay", () => {
     if (!sky || !curtain) throw new Error("Starlight background missing");
     const calls = jest.mocked(loopMotion).mock.calls;
     expect(calls.find(([element]) => element === curtain)?.[2]).toEqual({
-      duration: 60_000,
+      duration: 30_000,
       alternate: true,
+      easing: "linear",
     });
     expect(calls.find(([element]) => element === sky)?.[2]).toEqual({
-      duration: 120_000,
+      duration: 60_000,
       alternate: true,
+      easing: "linear",
     });
+    expect(calls.find(([element]) => element === sky)?.[1]).toEqual([
+      { transform: "translateX(-270px)" },
+      { transform: "translateX(-18px)" },
+    ]);
+    expect(Number(sky.getAttribute("width"))).toBe(648);
     expect(loopMotion).toHaveBeenCalledWith(expect.anything(), expect.any(Array), { duration: 2800 });
     act(() => root.render(null));
     expect(mockCancelAnimation).toHaveBeenCalledTimes(3);

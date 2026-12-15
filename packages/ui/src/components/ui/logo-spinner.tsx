@@ -8,7 +8,7 @@ import { useCyclingMessage } from "../../hooks/use-cycling-message";
 import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
 import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
 import starlightSky from "./loading-starlight.jpg";
-import { STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS } from "@workspace/calendar-core";
+import { STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS, STARLIGHT_SKY_PAN } from "@workspace/calendar-core";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;
 
@@ -112,13 +112,13 @@ const LOADING_SWEEP: Keyframe[] = [
 ];
 
 const STARLIGHT_CURTAIN_SWEEP: Keyframe[] = [
-  { transform: "translateX(-720px)" },
-  { transform: "translateX(0px)" },
+  { transform: "translateX(-540px)" },
+  { transform: "translateX(-180px)" },
 ];
 
 const STARLIGHT_SKY_DRIFT: Keyframe[] = [
-  { transform: "translate(-10px, -6px)" },
-  { transform: "translate(10px, 6px)" },
+  { transform: `translateX(${STARLIGHT_SKY_PAN.startX * 360}px)` },
+  { transform: `translateX(${STARLIGHT_SKY_PAN.endX * 360}px)` },
 ];
 
 function useLogoPulse() {
@@ -228,12 +228,14 @@ function LoadingBoard({
         ? loopMotion(curtainRef.current, STARLIGHT_CURTAIN_SWEEP, {
             duration: STARLIGHT_CURTAIN_DURATION_MS,
             alternate: true,
+            easing: "linear",
           })
         : null,
       skyRef.current
         ? loopMotion(skyRef.current, STARLIGHT_SKY_DRIFT, {
             duration: STARLIGHT_SKY_DRIFT_DURATION_MS,
             alternate: true,
+            easing: "linear",
           })
         : null,
     ];
@@ -328,9 +330,9 @@ function LoadingBoard({
             <image
               ref={skyRef}
               href={starlightSky.src}
-              x="-24"
+              x="0"
               y="-18"
-              width="408"
+              width={360 * STARLIGHT_SKY_PAN.width}
               height="256"
               preserveAspectRatio="xMidYMid slice"
               opacity="0.88"
