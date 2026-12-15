@@ -427,7 +427,7 @@ jest.mock("../../hooks/use-settings", () => ({
 }));
 
 jest.mock("@workspace/ui/components/layout", () => ({
-  Logo: () => null,
+  LogoMark: () => null,
   WorkspaceHeader: ({
     primaryAction,
     onLogout,

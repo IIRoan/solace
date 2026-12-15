@@ -8,7 +8,7 @@ import {
   MAIL_UNSUBSCRIBE_LABELS,
   parseMailtoLink,
 } from "@workspace/calendar-core";
-import { Logo } from "@workspace/ui/components/layout";
+import Logo from "@workspace/ui/components/layout/logo";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
   canonicalMailLinkUrl,

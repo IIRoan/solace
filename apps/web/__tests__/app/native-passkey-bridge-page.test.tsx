@@ -30,10 +30,13 @@ jest.mock("lucide-react", () => {
 });
 
 jest.mock("@workspace/ui/components/layout", () => ({
-  Logo: (props: React.HTMLAttributes<HTMLDivElement>) => (
+  ThemeToggle: () => <button type="button">Theme</button>,
+}));
+jest.mock("@workspace/ui/components/layout/logo", () => ({
+  __esModule: true,
+  default: (props: React.HTMLAttributes<HTMLDivElement>) => (
     <div {...props}>Solace</div>
   ),
-  ThemeToggle: () => <button type="button">Theme</button>,
 }));
 
 jest.mock("@workspace/ui/components/ui/button", () => ({

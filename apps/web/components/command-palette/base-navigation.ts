@@ -1,13 +1,5 @@
-import * as Icons from "lucide-react";
-import React from "react";
-import type { LucideIcon, LucideProps } from "lucide-react";
-
-const iconSet = Icons as typeof Icons & Record<string, LucideIcon | undefined>;
-const FallbackIcon: LucideIcon =
-  iconSet.Settings ??
-  React.forwardRef<SVGSVGElement, LucideProps>(function FallbackIcon() {
-    return null;
-  });
+import { Bell, Globe, Palette, Shield, User, Users } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 export type BasePaletteView =
   | "appearance"
@@ -31,7 +23,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "appearance",
     label: "Appearance",
-    icon: iconSet.Palette ?? FallbackIcon,
+    icon: Palette,
     description: "Theme and layout settings",
     targetView: "appearance",
     keywords: [
@@ -47,7 +39,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "time-region",
     label: "Time & Region",
-    icon: iconSet.Globe ?? FallbackIcon,
+    icon: Globe,
     description: "Timezone and format preferences",
     targetView: "time-region",
     keywords: ["timezone", "time zone", "time format", "region", "12 hour", "24 hour", "am pm"],
@@ -56,7 +48,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "notifications",
     label: "Notifications",
-    icon: iconSet.Bell ?? FallbackIcon,
+    icon: Bell,
     description: "Email reminders and iPhone alerts",
     targetView: "notifications",
     keywords: [
@@ -74,7 +66,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "account",
     label: "Account",
-    icon: iconSet.User ?? FallbackIcon,
+    icon: User,
     description: "Manage your account and preferences",
     targetView: "account",
     keywords: ["account", "reset", "settings", "delete account"],
@@ -83,7 +75,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "security",
     label: "Security",
-    icon: iconSet.Shield ?? FallbackIcon,
+    icon: Shield,
     description: "Security settings",
     targetView: "security",
     keywords: ["security", "passkey", "authentication", "password", "recovery kit", "forgot password"],
@@ -92,7 +84,7 @@ export const BASE_SETTINGS_NAVIGATION_ITEMS: BasePaletteNavigationItem[] = [
   {
     id: "invites",
     label: "Invites",
-    icon: iconSet.Users ?? FallbackIcon,
+    icon: Users,
     description: "Invite friends to join Solace",
     targetView: "invites",
     keywords: ["invite", "invitations", "friends", "share", "referral"],

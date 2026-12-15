@@ -9,7 +9,8 @@ import {
 } from "react";
 import { Key } from "lucide-react";
 import { createLogger } from "@workspace/logger";
-import { Logo, ThemeToggle } from "@workspace/ui/components/layout";
+import { ThemeToggle } from "@workspace/ui/components/layout";
+import Logo from "@workspace/ui/components/layout/logo";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
   runNativePasskeyBridgeAction,
