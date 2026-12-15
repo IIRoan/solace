@@ -9,7 +9,7 @@
       "distribution": "internal",
       "channel": "development",
       "environment": "development",
-      "bun": "1.4.4",
+      "bun": "1.4.5",
       "node": "22.23.4",
       "env": {
         "APP_VARIANT": "development",
@@ -26,7 +26,7 @@
       "distribution": "internal",
       "channel": "preview",
       "environment": "preview",
-      "bun": "1.4.4",
+      "bun": "1.4.5",
       "node": "22.23.4",
       "env": {
         "APP_VARIANT": "preview",
@@ -43,7 +43,7 @@
       "channel": "master",
       "autoIncrement": true,
       "environment": "production",
-      "bun": "1.4.4",
+      "bun": "1.4.5",
       "node": "22.23.4",
       "env": {
         "APP_VARIANT": "production",

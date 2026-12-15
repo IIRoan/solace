@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
 import {
   ConfirmationDialogContent,
@@ -8,13 +9,23 @@ import {
 import { Button } from "@workspace/ui/components/ui/button";
 import { createLogger } from "@workspace/logger";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
-import { MailCommandPalette } from "../mail-command-palette";
 import { PrivateSearchIndexPrompt } from "../../command-palette/private-search-index-prompt";
-import { ComposeDialog } from "../compose-dialog";
 import { AttachmentPreviewDialog } from "../attachment-preview-dialog";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
 
 const log = createLogger("mail-app-overlays");
+
+// The rich-text editor is Mail's largest dependency, so it loads once the inbox is showing instead of before it.
+const ComposeDialog = dynamic(
+  () => import("../compose-dialog").then((m) => m.ComposeDialog),
+  { ssr: false },
+);
+
+// The settings menu brings every settings page with it, so it loads after the inbox too.
+const MailCommandPalette = dynamic(
+  () => import("../mail-command-palette").then((m) => m.MailCommandPalette),
+  { ssr: false },
+);
 
 // Only the first page is loaded, so the count is exact only once every message is.
 function emptyFolderConsequence(folder: string, loadedCount: number, hasMore: boolean) {

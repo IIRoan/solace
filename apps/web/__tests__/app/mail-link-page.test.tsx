@@ -9,7 +9,7 @@ const mockResolveMailLink = jest.fn<(id: string) => Promise<MailLink | null>>();
 const mockOpenMailDocument = jest.fn();
 const mockOpenMailLinkTarget = jest.fn();
 
-jest.mock("@workspace/ui/components/layout", () => ({ Logo: () => <div>Solace</div> }));
+jest.mock("@workspace/ui/components/layout", () => ({ LogoMark: () => <div>Solace</div> }));
 jest.mock("@workspace/ui/components/ui/button", () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }));

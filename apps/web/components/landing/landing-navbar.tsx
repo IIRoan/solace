@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Menu } from "lucide-react";
-import Logo from "@workspace/ui/components/layout/logo";
+import { LogoMark } from "@workspace/ui/components/layout/logo-mark";
 import { ThemeToggle } from "@workspace/ui/components/layout/theme-toggle";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
@@ -41,7 +41,7 @@ export function LandingNavbar({ onSignIn, isLeaving }: LandingNavbarProps) {
             aria-label="Solace home"
             className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
           >
-            <Logo width={26} height={26} className="text-accent" aria-hidden />
+            <LogoMark className="size-[26px]" />
             <span className="text-[15px] font-semibold tracking-tight text-foreground">
               Solace
             </span>

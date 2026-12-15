@@ -2,6 +2,7 @@
   "name": "@workspace/e2ee",
   "version": "0.1.0",
   "type": "module",
+  "sideEffects": false,
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",

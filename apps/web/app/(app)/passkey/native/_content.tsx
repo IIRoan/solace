@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Key } from "lucide-react";
 import { createLogger } from "@workspace/logger";
-import { Logo, ThemeToggle } from "@workspace/ui/components/layout";
+import { LogoMark, ThemeToggle } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
   runNativePasskeyBridgeAction,
@@ -400,12 +400,7 @@ export function NativePasskeyBridgeContent() {
       <div className="relative flex w-full flex-col justify-center px-6 py-10 sm:px-12">
         <div className="relative z-10 mx-auto w-full max-w-md">
           <div className="mb-10 flex items-center justify-between">
-            <Logo
-              width={44}
-              height={44}
-              className="text-accent"
-              aria-label="Solace"
-            />
+            <LogoMark className="size-11" label="Solace" />
             <ThemeToggle />
           </div>
 

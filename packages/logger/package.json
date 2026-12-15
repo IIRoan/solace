@@ -2,6 +2,7 @@
   "name": "@workspace/logger",
   "version": "0.10.0",
   "type": "module",
+  "sideEffects": false,
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit"

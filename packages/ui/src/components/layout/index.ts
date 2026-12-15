@@ -4,5 +4,4 @@ export { WorkspaceHeader } from "./workspace-header";
 export type { WorkspaceApp, WorkspaceHeaderProps } from "./workspace-header";
 export { NextCard } from "./next-card";
 export { ThemeToggle } from "./theme-toggle";
-export { default as Logo } from "./logo";
 export { LogoMark } from "./logo-mark";
