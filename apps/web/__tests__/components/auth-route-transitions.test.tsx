@@ -308,12 +308,12 @@ describe("auth redirects with route transitions", () => {
     );
   }
 
-  it("uses the green forest wallpaper at full resolution with a dimming scrim on both home layouts", () => {
+  it("uses the green meadow wallpaper at full resolution with a dimming scrim on both home layouts", () => {
     renderPage(<HomeAppClient />);
     const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
     expect(wallpapers).toHaveLength(2);
     for (const wallpaper of wallpapers) {
-      expect(wallpaper.getAttribute("data-image-src")).toBe("/assets/wallpaper-forest.jpg");
+      expect(wallpaper.getAttribute("data-image-src")).toBe("/assets/wallpaper-meadow.jpg");
       expect(wallpaper.getAttribute("data-image-original")).toBe("true");
     }
     const shades = container.querySelectorAll<HTMLElement>("[data-home-wallpaper-shade]");

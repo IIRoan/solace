@@ -214,12 +214,12 @@ export function HomeAppClient() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[44svh] max-h-[340px] min-h-[240px] overflow-hidden lg:hidden"
       >
         <Image
-          src="/assets/wallpaper-forest.jpg"
+          src="/assets/wallpaper-meadow.jpg"
           alt=""
           fill
           preload
           unoptimized
-          className="object-cover object-[50%_45%]"
+          className="object-cover object-[50%_42%]"
         />
         <div data-home-wallpaper-shade className="absolute inset-0 bg-foreground/30 dark:bg-background/30" style={MOBILE_SKY_SCRIM_STYLE} />
       </div>
@@ -308,12 +308,12 @@ export function HomeAppClient() {
         <div className="dark relative h-full min-h-[calc(100svh-2rem)] w-full overflow-hidden rounded-[22px]">
           {/* The tall cover crop needs the original high-resolution source, not a variant sized only to the panel's width. */}
           <Image
-            src="/assets/wallpaper-forest.jpg"
+            src="/assets/wallpaper-meadow.jpg"
             alt=""
             fill
             preload
             unoptimized
-            className="object-cover object-center"
+            className="object-cover object-[50%_52%]"
           />
           <div data-home-wallpaper-shade className="absolute inset-0 bg-background/30" style={DESKTOP_WALLPAPER_SCRIM_STYLE} />
           <div className="absolute right-7 bottom-6 left-7">
