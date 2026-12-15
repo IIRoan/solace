@@ -10,8 +10,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
 WORKDIR /source/apps/web
 RUN bun run build
 
-ADD --checksum=sha256:5e531967a8585233b37a989dad584b3cd2484bfdf6ecf1558a7c0c840469ada0 https://github.com/nextrs-sh/nextrs/releases/download/v0.1.0-rc.2/nextrs-v0.1.0-rc.2-linux-x86_64.tar.gz /tmp/nextrs.tar.gz
-RUN mkdir -p /usr/local/bin && tar -xzf /tmp/nextrs.tar.gz -C /usr/local/bin --strip-components=1 nextrs-v0.1.0-rc.2-linux-x86_64/nextrs && rm /tmp/nextrs.tar.gz
+ADD --checksum=sha256:7169edc0409323a16640413a9130252e14f464267d118ca6ac2b89c53dcf1c2e https://github.com/nextrs-sh/nextrs/releases/download/v0.1.0-rc.6/nextrs-v0.1.0-rc.6-linux-x86_64.tar.gz /tmp/nextrs.tar.gz
+RUN mkdir -p /usr/local/bin && tar -xzf /tmp/nextrs.tar.gz -C /usr/local/bin --strip-components=1 nextrs-v0.1.0-rc.6-linux-x86_64/nextrs && rm /tmp/nextrs.tar.gz
 WORKDIR /source/apps/web/.next/standalone/apps/web
 RUN mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
 
