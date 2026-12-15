@@ -8,7 +8,7 @@ import {
   MAIL_UNSUBSCRIBE_LABELS,
   parseMailtoLink,
 } from "@workspace/calendar-core";
-import { Logo } from "@workspace/ui/components/layout";
+import { LogoMark } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
   canonicalMailLinkUrl,
@@ -86,7 +86,7 @@ export function MailLinkPageContent() {
     <main className="flex min-h-[100dvh]">
       <div className="flex w-full flex-col justify-center px-6 py-10 sm:px-12">
         <div className="mx-auto w-full max-w-md">
-          <Logo width={44} height={44} className="mb-10 text-accent" aria-label="Solace" />
+          <LogoMark className="mb-10 size-11" label="Solace" />
           {state.status === "resolving" ? (
             <p role="status" className="text-sm text-muted-foreground">
               Opening link…

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useSession } from "@/lib/auth-client";
 import { useSearchParams } from "next/navigation";
 import { createLogger } from "@workspace/logger";
@@ -15,7 +16,6 @@ import {
   PageLoadingOverlay,
 } from "@workspace/ui/components/ui";
 import { MobileCalendarWrapper } from "@workspace/ui/components";
-import { CommandPalette } from "@/components/command-palette";
 import { CommandPaletteProvider } from "@/components/command-palette-context";
 import {
   CalendarDataProvider,
@@ -62,6 +62,12 @@ import { NextMailCard } from "@/components/workspace/next-mail-card";
 import { CalendarSearchDrawer } from "@/components/calendar-search";
 
 const log = createLogger("calendar");
+
+// The settings menu brings every settings page with it, so it loads after the calendar is showing.
+const CommandPalette = dynamic(
+  () => import("@/components/command-palette/command-palette").then((m) => m.CommandPalette),
+  { ssr: false },
+);
 
 const KeyboardPaletteContext = createContext<{
   openPalette: () => void;

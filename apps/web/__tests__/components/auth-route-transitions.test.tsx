@@ -96,7 +96,6 @@ jest.mock("@/lib/profile-picture", () => ({
   resolveAvatarUrl: (image?: string | null) => image ?? undefined,
 }));
 jest.mock("@workspace/ui/components/layout", () => ({
-  Logo: () => null,
   LogoMark: ({ label }: { label?: string }) => (
     <span role={label ? "img" : undefined} aria-label={label} />
   ),
@@ -182,9 +181,6 @@ jest.mock("@workspace/ui/components", () => ({
 }));
 jest.mock("@workspace/ui/components/calendar", () => ({
   useCalendarContext: jest.fn(),
-}));
-jest.mock("@/components/command-palette", () => ({
-  CommandPalette: () => null,
 }));
 jest.mock("@/components/command-palette-context", () => ({
   CommandPaletteProvider: MockContainer,

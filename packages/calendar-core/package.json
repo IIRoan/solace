@@ -2,6 +2,7 @@
   "name": "@workspace/calendar-core",
   "version": "0.1.0",
   "type": "module",
+  "sideEffects": ["./src/zod.ts"],
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -913,7 +913,7 @@
     },
     {
      "name": "@next/env",
-     "version": "16.4.5",
+     "version": "16.4.6",
      "copyright": []
     },
     {
@@ -3283,7 +3283,7 @@
     },
     {
      "name": "next",
-     "version": "16.4.5",
+     "version": "16.4.6",
      "copyright": [
       "Copyright (c) 2025 Vercel, Inc."
      ]

@@ -1,17 +1,22 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useLayoutEffect, useRef } from "react";
 import { createLogger } from "@workspace/logger";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import { Logo } from "@workspace/ui/components/layout";
+import { LogoMark } from "@workspace/ui/components/layout";
 import { Typography, TypographySize, TypographyWeight } from "@workspace/ui/solace";
-import { ComposeForm } from "../compose-dialog";
 import { MessageReader } from "../message-reader";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
 import { MailReaderLayer, useMailReaderDrawer } from "./mail-reader-layer";
 
 const log = createLogger("mail-app-detail-pane");
+
+const ComposeForm = dynamic(
+  () => import("../compose-dialog").then((m) => m.ComposeForm),
+  { ssr: false },
+);
 
 export function MailAppDetailPane({
   controller,
@@ -74,11 +79,6 @@ export function MailAppDetailPane({
     accountEmail,
     accountDisplayName,
     composeMailPolicy,
-    composeScheduling,
-    composeSessionId,
-    handleDismissCompose,
-    handleFullComposeSend,
-    handleComposeImageUpload,
   } = controller;
   // Each conversation gets its own surface; it shows at once with its header while the rest loads.
   const openKey = selectedMessage && !selectedIsDraft ? (selectedMessage.threadId ?? selectedMessage.id) : null;
@@ -258,33 +258,7 @@ export function MailAppDetailPane({
         ))}
       </div>
 
-      <div
-        className="absolute inset-0 flex flex-col overflow-hidden bg-card transition-[transform,opacity] duration-200 ease-in-out motion-reduce:transition-opacity"
-        style={{
-          opacity: isFullCompose ? 1 : 0,
-          transform: isFullCompose ? "translateX(0)" : "translateX(16px)",
-          pointerEvents: isFullCompose ? "auto" : "none",
-        }}
-      >
-        <ComposeForm
-          key={composeSessionId}
-          identities={activeMailbox.pickerIdentities}
-          fallbackFromEmail={activeMailbox.email ?? accountEmail}
-          onClose={() => handleDismissCompose()}
-          onSend={handleFullComposeSend}
-          scheduling={composeScheduling}
-          onImageUpload={handleComposeImageUpload}
-          activeMailbox={
-            activeMailbox
-              ? {
-                  client: activeMailbox.client,
-                  session: activeMailbox.session,
-                }
-              : null
-          }
-          isBusy={isBusy}
-        />
-      </div>
+      <MailFullComposeLayer controller={controller} />
     </>
   );
 
@@ -297,6 +271,53 @@ export function MailAppDetailPane({
       }
     >
       {panes}
+    </div>
+  );
+}
+
+/** Full-window compose; the form mounts only while open, so opening the mailbox never builds a hidden editor. */
+function MailFullComposeLayer({
+  controller,
+}: {
+  controller: MailAppContentController;
+}) {
+  const {
+    isFullCompose,
+    activeMailbox,
+    accountEmail,
+    isBusy,
+    composeScheduling,
+    composeSessionId,
+    handleDismissCompose,
+    handleFullComposeSend,
+    handleComposeImageUpload,
+  } = controller;
+
+  return (
+    <div
+      className="absolute inset-0 flex flex-col overflow-hidden bg-card transition-[transform,opacity] duration-200 ease-in-out motion-reduce:transition-opacity"
+      style={{
+        opacity: isFullCompose ? 1 : 0,
+        transform: isFullCompose ? "translateX(0)" : "translateX(16px)",
+        pointerEvents: isFullCompose ? "auto" : "none",
+      }}
+    >
+      {isFullCompose && activeMailbox ? (
+        <ComposeForm
+          key={composeSessionId}
+          identities={activeMailbox.pickerIdentities}
+          fallbackFromEmail={activeMailbox.email ?? accountEmail}
+          onClose={() => handleDismissCompose()}
+          onSend={handleFullComposeSend}
+          scheduling={composeScheduling}
+          onImageUpload={handleComposeImageUpload}
+          activeMailbox={{
+            client: activeMailbox.client,
+            session: activeMailbox.session,
+          }}
+          isBusy={isBusy}
+        />
+      ) : null}
     </div>
   );
 }
@@ -323,7 +344,7 @@ function MailReaderEmptyState() {
             <path d="M2 4 L63 46 L124 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
           </svg>
           <span className="absolute top-10 left-1/2 flex size-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent">
-            <Logo width="15" height="15" className="text-accent-foreground" />
+            <LogoMark className="size-[15px] bg-accent-foreground" />
           </span>
         </span>
       </div>

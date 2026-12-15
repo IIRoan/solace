@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "AGPL-3.0-only",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -51,7 +51,7 @@
     "@types/node": "^20.19.25",
     "babel-jest": "^30.5.2",
     "babel-preset-jest": "^30.5.0",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.4.5",
     "jest-environment-jsdom": "30.5.2",
     "prettier": "3.9.10",
     "react-doctor": "^0.9.22",
@@ -59,7 +59,7 @@
   },
   "engines": {
     "node": "^22.23.4 || ^24.22.1 || ^26.12.1",
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "overrides": {
     "esbuild": "0.28.1",

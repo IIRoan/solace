@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import Logo from "@workspace/ui/components/layout/logo";
+import { LogoMark } from "@workspace/ui/components/layout/logo-mark";
 import { ThemeToggle } from "@workspace/ui/components/layout/theme-toggle";
 import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-routes";
 import { PublicPageWallpaper } from "@/components/public-page-wallpaper";
@@ -26,12 +26,7 @@ export function PublicInformationPage({
       <div className="relative flex w-full flex-col justify-center px-6 py-10 sm:px-12 lg:w-1/2 lg:px-16 xl:px-24">
         <div className="mx-auto w-full max-w-md">
           <div className="mb-10 flex items-center justify-between">
-            <Logo
-              width={44}
-              height={44}
-              className="text-accent"
-              aria-label="Solace"
-            />
+            <LogoMark className="size-11" label="Solace" />
             <ThemeToggle />
           </div>
           <div className="mb-8">
