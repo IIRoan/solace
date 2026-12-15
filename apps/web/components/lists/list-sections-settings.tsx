@@ -28,10 +28,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/component
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 
+import { PaletteButton } from "../command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
 import { SectionGlyph } from "./section-glyph";
 
-const FIELD_CLASS =
-  "h-9 w-full min-w-0 rounded-[10px] border border-input-border bg-transparent px-3 text-[14px] text-foreground placeholder:text-muted-foreground max-md:h-11 max-md:text-base";
+const FIELD_CLASS = PALETTE_INPUT_CLASS;
 const PILL_CLASS =
   "flex h-9 cursor-pointer items-center gap-2 rounded-full pr-4 pl-3 text-[14px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
 const RING_CLASS = "ring-[color-mix(in_oklab,var(--event-color)_55%,var(--foreground))]";
@@ -227,10 +228,10 @@ function SectionEdit({
       onIcon={(icon) => change({ icon })}
     >
       {isListKind(section.id) ? null : (
-        <Button type="button" variant="ghost" size="sm" className="ml-auto text-destructive hover:text-destructive" onClick={remove}>
-          <Trash2 aria-hidden />
+        <PaletteButton type="button" variant="destructive" className="ml-auto" onClick={remove}>
+          <Trash2 aria-hidden className="size-3.5" />
           Remove
-        </Button>
+        </PaletteButton>
       )}
     </SectionEditor>
   );
@@ -294,7 +295,7 @@ export function ListSectionsSettings({
   };
   return (
     <section aria-labelledby="lists-sections" className="flex flex-col gap-3">
-      <h3 id="lists-sections" className="text-[15px] font-[650] text-foreground">
+      <h3 id="lists-sections" className="text-[12.5px] font-semibold text-muted-foreground">
         Sections
       </h3>
       <ul className="flex flex-wrap gap-2">
@@ -331,7 +332,7 @@ export function ListSectionsSettings({
                   type="button"
                   className={cn(
                     PILL_CLASS,
-                    "border border-input-border text-muted-foreground transition-colors hover:bg-hover hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground",
+                    "bg-muted text-muted-foreground ring-1 ring-inset ring-border transition-colors hover:bg-foreground/[0.08] hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground dark:hover:bg-foreground/[0.12]",
                   )}
                 >
                   <Plus aria-hidden className="size-4" />

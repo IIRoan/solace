@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -74,13 +75,25 @@ export function MailCommandPalette({
     onUpdateLabel,
     onDeleteLabel,
     initialView,
+    mailConnection,
     beside,
   });
+  const sidebarUser = {
+    name: c.session?.user?.name,
+    email: c.session?.user?.email,
+    image: c.accountImage,
+    onProfileClick: () => {
+      c.paletteList.highlight(0);
+      if (!beside) c.goForward("general");
+    },
+  };
   const viewProps: MailCommandPaletteViewContentProps = {
     open,
     currentView: c.currentView,
     paletteList: c.paletteList,
     sections: c.sections,
+    sidebarUser,
+    onClose: () => onOpenChange(false),
     goBack: c.goBack,
     goForward: c.goForward,
     localSettings: c.localSettings,
@@ -131,7 +144,27 @@ export function MailCommandPalette({
           </VisuallyHidden>
           {beside ? (
             <PaletteBesidePanes
-              list={<CommandPaletteSettingsList list={c.paletteList} listRef={c.paletteList.listRef} inputRef={c.paletteList.inputRef} sections={c.sections} beside />}
+              list={
+                <CommandPaletteSettingsList
+                  list={c.paletteList}
+                  listRef={c.paletteList.listRef}
+                  inputRef={c.paletteList.inputRef}
+                  sections={c.sections}
+                  beside
+                  user={sidebarUser}
+                  topBar={
+                    <button
+                      type="button"
+                      onClick={() => onOpenChange(false)}
+                      aria-label="Back to Mail"
+                      className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[8px] px-2 pl-1 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ChevronLeft className="size-4" />
+                      <span>Mail</span>
+                    </button>
+                  }
+                />
+              }
               nested={nested}
               detailKey={detailView ?? "none"}
               detailRef={c.paletteList.detailRef}

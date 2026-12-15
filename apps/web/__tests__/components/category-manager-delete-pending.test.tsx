@@ -21,6 +21,12 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("sonner", () => ({
   toast: { error: jest.fn(), success: jest.fn() },
 }));
@@ -153,7 +159,10 @@ describe("CategoryManager deletion pending state", () => {
 
       await click("Work");
       await click("Delete category");
-      await click("Delete Work");
+      const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+        onConfirm: () => void;
+      };
+      await act(async () => options.onConfirm());
       await flush();
 
       expect(container.querySelector("#category-name")).toBeNull();

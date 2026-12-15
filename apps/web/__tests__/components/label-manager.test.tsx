@@ -14,6 +14,12 @@ import { createRoot, type Root } from "react-dom/client";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("lucide-react", () =>
   new Proxy({}, { get: () => () => null }),
 );
@@ -30,6 +36,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  jest.clearAllMocks();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -94,7 +101,7 @@ describe("LabelManager", () => {
     expect(container.textContent).toContain("Work");
   });
 
-  it("requires a second click to delete a label", async () => {
+  it("asks in the toaster before deleting a label", async () => {
     const onDeleteLabel = jest.fn<Parameters<typeof Harness>[0]["onDeleteLabel"]>(async () => undefined);
     act(() => {
       root.render(
@@ -107,15 +114,21 @@ describe("LabelManager", () => {
     });
 
     act(() => button("Work").click());
-    const status = container.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("");
-    act(() => button("Delete label…").click());
+    act(() => button("Delete label").click());
     expect(onDeleteLabel).not.toHaveBeenCalled();
-    expect(status?.textContent).toContain("Delete “Work”?");
-    act(() => button("Keep label").click());
-    expect(status?.textContent).toBe("");
-    act(() => button("Delete label…").click());
-    await act(async () => button("Delete label").click());
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “Work”?",
+        confirmLabel: "Delete label",
+        cancelLabel: "Keep label",
+        destructive: true,
+      }),
+    );
+
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    await act(async () => options.onConfirm());
     expect(onDeleteLabel).toHaveBeenCalledWith("l1");
   });
 

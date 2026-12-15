@@ -252,10 +252,13 @@ export const WORKING_DAYS = [
 
 export type PaletteView =
   | "main"
+  | "general"
   | "appearance"
   | "time-region"
   | "timezone"
   | "notifications"
+  | "privacy"
+  | "calendar"
   | "calendar-defaults"
   | "special"
   | "riftbound"
@@ -275,4 +278,12 @@ export type PaletteView =
   | "subscriptions-import-ics"
   | "subscriptions-edit"
   | "event-editor"
-  | "invites";
+  | "invites"
+  | "mail-writing"
+  | "mail-signatures"
+  | "mail-templates"
+  | "mail-reading"
+  | "mail-trusted-senders"
+  | "mail-auto-reply"
+  | "lists"
+  | "lists-sharing";

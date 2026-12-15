@@ -17,6 +17,12 @@ jest.mock("../../hooks/use-passkeys", () => ({
   useDeletePasskey: jest.fn(),
 }));
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
 import {
@@ -66,16 +72,25 @@ describe("PasskeySettings", () => {
     container.remove();
   });
 
-  it("asks before deleting a passkey and names it", async () => {
+  it("asks in the toaster before deleting a passkey and names it", async () => {
     await act(async () => {
       root.render(<PasskeySettings open onBack={() => {}} />);
     });
 
     act(() => findButton("Delete YubiKey")?.click());
     expect(deletePasskey).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Delete “YubiKey”?");
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “YubiKey”?",
+        confirmLabel: "Delete passkey",
+        destructive: true,
+      }),
+    );
 
-    act(() => findButton("Delete passkey")?.click());
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    act(() => options.onConfirm());
     expect(deletePasskey).toHaveBeenCalledWith("pk-1");
   });
 

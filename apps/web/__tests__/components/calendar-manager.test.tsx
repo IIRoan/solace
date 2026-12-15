@@ -53,6 +53,12 @@ jest.mock("@workspace/calendar-client", () => ({
   loadCalendarIcsExport: jest.fn(async () => ({ icsContent: "BEGIN:VCALENDAR", filename: "solace-calendars.ics" })),
 }));
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("sonner", () => ({
   toast: {
     error: jest.fn(),
@@ -280,13 +286,18 @@ describe("CalendarManager", () => {
 
     act(() => findButton("Delete")?.click());
     expect(handleCalendarDelete).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Delete “Primary”?");
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “Primary”?",
+        confirmLabel: "Delete calendar",
+        destructive: true,
+      }),
+    );
 
-    act(() => findButton("Cancel")?.click());
-    expect(findButton("Delete calendar")).toBeUndefined();
-
-    act(() => findButton("Delete")?.click());
-    act(() => findButton("Delete calendar")?.click());
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    act(() => options.onConfirm());
     expect(handleCalendarDelete).toHaveBeenCalledWith(
       expect.objectContaining({ id: "cal-1" }),
       expect.anything(),
@@ -315,7 +326,7 @@ describe("CalendarManager", () => {
       });
 
       const back = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Back"]',
+        'button[aria-label^="Back"]',
       );
 
       expect(back?.className).toContain("focus-visible:");

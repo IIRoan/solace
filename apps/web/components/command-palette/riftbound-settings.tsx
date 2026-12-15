@@ -43,6 +43,8 @@ import {
 import {
   PALETTE_COMPACT_SELECT_CLASS,
   PALETTE_INPUT_CLASS,
+  PALETTE_SELECT_CONTENT_CLASS,
+  PALETTE_SELECT_ITEM_CLASS,
 } from "./palette-styles";
 import { SettingToggleRow } from "./setting-toggle-row";
 
@@ -98,6 +100,8 @@ function RiftboundForm({
   return (
     <PaletteView
       title="Riftbound"
+      subtitle="Import public store tournaments while Calendar is open."
+      backLabel="Calendar"
       onBack={goBack}
       footer={
         <div className="flex items-center gap-2">
@@ -271,9 +275,13 @@ function RiftboundForm({
             >
               <SelectValue placeholder="Choose" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {owned.map((calendar) => (
-                <SelectItem key={calendar.id} value={calendar.id}>
+                <SelectItem
+                  key={calendar.id}
+                  value={calendar.id}
+                  className={PALETTE_SELECT_ITEM_CLASS}
+                >
                   <span className="flex min-w-0 items-center gap-2">
                     <span
                       aria-hidden
@@ -303,9 +311,13 @@ function RiftboundForm({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {riftboundDurationOptions(draft.durationMinutes).map((option) => (
-                <SelectItem key={option.value} value={String(option.value)}>
+                <SelectItem
+                  key={option.value}
+                  value={String(option.value)}
+                  className={PALETTE_SELECT_ITEM_CLASS}
+                >
                   {option.label}
                 </SelectItem>
               ))}

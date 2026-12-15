@@ -12,6 +12,11 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 
 const mockRevokeInvite = jest.fn();
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
 
 jest.mock("../../hooks/use-invites", () => ({
   useInvites: () => ({
@@ -75,28 +80,31 @@ describe("InviteSettings", () => {
     container.remove();
   });
 
-  it("asks before revoking an invite, focusing Cancel first", async () => {
+  it("asks in the toaster before revoking an invite and restores focus on cancel", async () => {
     await act(async () => {
       root.render(<InviteSettings goBack={() => {}} />);
     });
 
     act(() => findButton("Revoke invite")?.click());
     expect(mockRevokeInvite).not.toHaveBeenCalled();
-    const group = container.querySelector("fieldset");
-    const titleId = group?.getAttribute("aria-labelledby") ?? "";
-    expect(document.getElementById(titleId)?.textContent).toBe(
-      "Revoke the invite for “friend@example.com”?",
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Revoke the invite for “friend@example.com”?",
+        confirmLabel: "Revoke invite",
+        destructive: true,
+      }),
     );
-    await nextFrame();
-    expect(document.activeElement).toBe(findButton("Cancel"));
 
-    act(() => findButton("Cancel")?.click());
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+      onCancel: () => void;
+    };
+    act(() => options.onCancel());
     expect(mockRevokeInvite).not.toHaveBeenCalled();
     await nextFrame();
     expect(document.activeElement).toBe(findButton("Revoke invite"));
 
-    act(() => findButton("Revoke invite")?.click());
-    act(() => findButton("Revoke invite")?.click());
+    act(() => options.onConfirm());
     expect(mockRevokeInvite).toHaveBeenCalledWith("invite-1");
   });
 });

@@ -1,6 +1,7 @@
 export const HOME_PATH = "/home";
 export const CALENDAR_HOME_PATH = "/calendar";
 export const MAIL_HOME_PATH = "/mail";
+export const SETTINGS_PATH = "/settings";
 export const LOGIN_PATH = "/login";
 
 export type RouteSearchParamValue = string | string[] | null | undefined;

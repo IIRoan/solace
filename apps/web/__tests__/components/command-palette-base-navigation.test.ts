@@ -34,13 +34,12 @@ describe("base command palette navigation", () => {
     expect(ids).not.toContain("events");
   });
 
-  it("keeps Riftbound inside Special", () => {
+  it("keeps Riftbound inside Calendar", () => {
     const ids = NAVIGATION_ITEMS.map((item) => item.id);
-    expect(ids).toContain("special");
     expect(ids).not.toContain("riftbound");
     expect(buildInitialHistory("riftbound")).toEqual([
       "main",
-      "special",
+      "calendar",
       "riftbound",
     ]);
   });

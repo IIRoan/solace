@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Check, Copy, Users, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Users, X } from "lucide-react";
 import {
   LIST_COUNTRIES,
   getErrorMessage,
@@ -21,12 +21,14 @@ import { toast } from "@workspace/ui/lib/toast";
 
 import { useListShareInvite, useListSharing, useListsPreferences } from "@/hooks/use-lists";
 
+import { PaletteButton } from "../command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 import { ListSectionsSettings } from "./list-sections-settings";
 
 type SiteField = "animeSite" | "watchSite";
 
-const FIELD_CLASS =
-  "h-9 w-full min-w-0 rounded-[10px] border border-input-border bg-transparent px-3 text-[14px] text-foreground placeholder:text-muted-foreground max-md:h-11 max-md:text-base";
+const FIELD_CLASS = PALETTE_INPUT_CLASS;
 const LABEL_CLASS = "flex flex-col gap-1.5 text-[13.5px] font-medium text-foreground";
 const HINT_CLASS = "text-[13px] font-normal text-muted-foreground";
 
@@ -78,7 +80,7 @@ function SiteInput({
   );
 }
 
-const SECTION_TITLE_CLASS = "text-[15px] font-[650] text-foreground";
+const SECTION_TITLE_CLASS = "text-[12.5px] font-semibold text-muted-foreground";
 
 function InviteLink({ link }: { link: string }) {
   const [copied, setCopied] = useState(false);
@@ -169,9 +171,9 @@ function JoinField({ initialCode }: { initialCode: string | null }) {
           aria-describedby={error ? errorId : undefined}
           className={FIELD_CLASS}
         />
-        <Button type="submit" variant="outline" className="h-9 shrink-0 max-md:h-11" disabled={!text.trim() || invite.isFetching}>
+        <PaletteButton type="submit" variant="secondary" className="h-11 shrink-0 md:h-9" disabled={!text.trim() || invite.isFetching}>
           {invite.isFetching ? "Checking…" : "Join"}
-        </Button>
+        </PaletteButton>
       </div>
       {error ? (
         <span id={errorId} className="text-[13px] font-normal text-destructive">
@@ -182,29 +184,6 @@ function JoinField({ initialCode }: { initialCode: string | null }) {
   );
 }
 
-function StopSharingConfirm({ partner, onCancel }: { partner: string | null; onCancel: () => void }) {
-  const { end } = useListSharing();
-  const titleId = useId();
-  return (
-    <fieldset aria-labelledby={titleId} className="flex min-w-0 flex-col gap-1 rounded-[12px] bg-muted p-3">
-      <p id={titleId} className="text-[14px] font-medium break-words text-foreground">
-        {partner ? `Stop sharing with ${partner}?` : "Stop sharing?"}
-      </p>
-      <p className={HINT_CLASS}>
-        {partner ? "You each keep your own copy of every idea." : "Your ideas stay yours."}
-      </p>
-      <div className="mt-2 flex gap-2">
-        <Button type="button" variant="destructive" size="sm" disabled={end.isPending} onClick={() => end.mutate()}>
-          Stop sharing
-        </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </fieldset>
-  );
-}
-
 const TEXT_BUTTON_CLASS =
   "cursor-pointer rounded-sm outline-none underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -212,15 +191,15 @@ function ShareAction({ share, onStop }: { share: ListShareView | null; onStop: (
   const { invite } = useListSharing();
   if (listSharePartner(share)) {
     return (
-      <Button type="button" variant="outline" size="sm" onClick={onStop}>
+      <PaletteButton type="button" variant="destructive" onClick={onStop}>
         Stop sharing
-      </Button>
+      </PaletteButton>
     );
   }
   return (
-    <Button type="button" variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate()}>
+    <PaletteButton type="button" variant="secondary" disabled={invite.isPending} onClick={() => invite.mutate()}>
       {invite.isPending ? "Making a link…" : share ? "New link" : "Invite"}
-    </Button>
+    </PaletteButton>
   );
 }
 
@@ -238,10 +217,9 @@ function JoinLink({ joinCode }: { joinCode: string | null }) {
   );
 }
 
-/** Sharing as one status line with its action; links, joining and confirmations open under it. */
-function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCode: string | null }) {
-  const { invite } = useListSharing();
-  const [stopping, setStopping] = useState(false);
+/** Sharing as one status line with its action; links and joining open under it, while stopping confirms in the toaster. */
+export function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCode: string | null }) {
+  const { invite, end } = useListSharing();
   const partner = listSharePartner(share);
   if (share?.ended) {
     return <p className={HINT_CLASS}>Sharing ended. Keeping your copy of every idea…</p>;
@@ -249,6 +227,18 @@ function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCo
   const { title, detail } = listShareStatus(share);
   const waiting = share !== null && !partner;
   const link = waiting ? (invite.data ?? share.inviteLink) : null;
+  const partnerLabel = partner ? partner.name || partner.email : null;
+  const askStopSharing = () =>
+    confirmActionToast({
+      id: "confirm-stop-list-sharing",
+      title: partnerLabel ? `Stop sharing with ${partnerLabel}?` : "Stop sharing?",
+      description: partnerLabel
+        ? "You each keep your own copy of every idea."
+        : "Your ideas stay yours.",
+      confirmLabel: "Stop sharing",
+      destructive: true,
+      onConfirm: () => end.mutate(),
+    });
   return (
     <section aria-labelledby="lists-sharing" className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -261,22 +251,79 @@ function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCo
           </h3>
           <p className={cn(HINT_CLASS, "break-words")}>{detail}</p>
         </div>
-        <ShareAction share={share} onStop={() => setStopping(true)} />
+        <ShareAction share={share} onStop={askStopSharing} />
       </div>
       <div className="flex flex-col gap-3 pl-[52px] empty:hidden">
         {link ? <InviteLink link={link} /> : null}
-        {stopping ? (
-          <StopSharingConfirm partner={partner ? partner.name || partner.email : null} onCancel={() => setStopping(false)} />
-        ) : null}
-        {waiting && !stopping ? (
-          <p className={HINT_CLASS}>
-            <button type="button" className={cn(TEXT_BUTTON_CLASS, "text-destructive")} onClick={() => setStopping(true)}>
+        {waiting ? (
+          <div>
+            <PaletteButton type="button" variant="destructive" onClick={askStopSharing}>
               Stop sharing
-            </button>
-          </p>
+            </PaletteButton>
+          </div>
         ) : null}
         {share ? null : <JoinLink joinCode={joinCode} />}
       </div>
+    </section>
+  );
+}
+
+export function ListsWhereToWatch({
+  preferences,
+  save,
+}: {
+  preferences: ListsPreferences;
+  save: (change: Partial<ListsPreferences>) => void;
+}) {
+  return (
+    <section aria-labelledby="lists-where-to-watch" className="flex flex-col gap-4">
+      <h3 id="lists-where-to-watch" className={SECTION_TITLE_CLASS}>
+        Where to watch
+      </h3>
+      <label className={LABEL_CLASS}>
+        Country
+        <span className={HINT_CLASS}>Netflix, Prime Video and Crunchyroll are checked here.</span>
+        <div className="relative">
+          <select
+            value={preferences.country}
+            onChange={(event) => save({ country: event.target.value })}
+            className={cn(FIELD_CLASS, "cursor-pointer appearance-none pr-9 dark:[color-scheme:dark]")}
+          >
+            <option value="" className="bg-popover text-popover-foreground">
+              Not set
+            </option>
+            {LIST_COUNTRIES.map(([code, name]) => (
+              <option key={code} value={code} className="bg-popover text-popover-foreground">
+                {name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+        </div>
+      </label>
+      <SiteInput
+        key={`anime:${preferences.animeSite}`}
+        field="animeSite"
+        label="Anime site"
+        hint="Opens anime none of the three services has."
+        preferences={preferences}
+        save={save}
+      />
+      <SiteInput
+        key={`watch:${preferences.watchSite}`}
+        field="watchSite"
+        label="Film and series site"
+        hint="Opens films and series none of the three services has."
+        preferences={preferences}
+        save={save}
+      />
+      <p className={HINT_CLASS}>
+        Put {"{title}"} in a site’s address where the title goes. To check where something streams, Solace asks JustWatch
+        with its title and your country; neither is stored.
+      </p>
     </section>
   );
 }
@@ -317,47 +364,7 @@ export function ListsSettings({
       <div className="mt-6 flex flex-col gap-8">
         {share === undefined ? null : <ListsSharing share={share} joinCode={joinCode} />}
         <ListSectionsSettings sections={sections} counts={counts} shared={listSharePartner(share ?? null) !== null} save={onSaveSections} />
-        <section aria-labelledby="lists-where-to-watch" className="flex flex-col gap-4">
-          <h3 id="lists-where-to-watch" className={SECTION_TITLE_CLASS}>
-            Where to watch
-          </h3>
-          <label className={LABEL_CLASS}>
-            Country
-            <span className={HINT_CLASS}>Netflix, Prime Video and Crunchyroll are checked here.</span>
-            <select
-              value={preferences.country}
-              onChange={(event) => save({ country: event.target.value })}
-              className={cn(FIELD_CLASS, "cursor-pointer")}
-            >
-              <option value="">Not set</option>
-              {LIST_COUNTRIES.map(([code, name]) => (
-                <option key={code} value={code}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <SiteInput
-            key={`anime:${preferences.animeSite}`}
-            field="animeSite"
-            label="Anime site"
-            hint="Opens anime none of the three services has."
-            preferences={preferences}
-            save={save}
-          />
-          <SiteInput
-            key={`watch:${preferences.watchSite}`}
-            field="watchSite"
-            label="Film and series site"
-            hint="Opens films and series none of the three services has."
-            preferences={preferences}
-            save={save}
-          />
-          <p className={HINT_CLASS}>
-            Put {"{title}"} in a site’s address where the title goes. To check where something streams, Solace asks JustWatch
-            with its title and your country; neither is stored.
-          </p>
-        </section>
+        <ListsWhereToWatch preferences={preferences} save={save} />
       </div>
     </div>
   );

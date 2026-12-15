@@ -28,7 +28,10 @@ import {
   PaletteFormActions,
   PaletteView,
 } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import {
+  PALETTE_INPUT_CLASS,
+  PALETTE_TEXTAREA_CLASS,
+} from "../command-palette/palette-styles";
 
 export function VacationReplySettingsPanel({
   goBack,
@@ -44,7 +47,11 @@ export function VacationReplySettingsPanel({
   const vacation = useMailVacationResponse(connection, userId);
 
   return (
-    <PaletteView title="Auto-reply" onBack={goBack}>
+    <PaletteView
+      title="Auto-reply"
+      subtitle="Answer incoming mail automatically while you're away."
+      onBack={goBack}
+    >
       {vacation.loading ? (
         <PaletteEmptyState>Loading auto-reply…</PaletteEmptyState>
       ) : !vacation.supported || vacation.loadError ? (
@@ -108,7 +115,7 @@ function VacationReplyForm({
         checked={form.enabled}
         onToggle={() => patch({ enabled: !form.enabled })}
       />
-      <div className="grid grid-cols-1 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <PaletteField label="First day" htmlFor={`${id}-from`} hint="Optional">
           <input
             id={`${id}-from`}
@@ -155,7 +162,7 @@ function VacationReplyForm({
           maxLength={VACATION_REPLY_MAX_CHARS}
           rows={5}
           onChange={(event) => patch({ text: event.target.value })}
-          className="bg-muted text-base text-foreground md:text-[15px]"
+          className={PALETTE_TEXTAREA_CLASS}
           {...fieldError("text")}
         />
       </PaletteField>

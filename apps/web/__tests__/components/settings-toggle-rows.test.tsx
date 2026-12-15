@@ -22,6 +22,7 @@ jest.mock("lucide-react", () => {
     Key: Icon,
     Keyboard: Icon,
     Loader2: Icon,
+    Lock: Icon,
     Mail: Icon,
     Search: Icon,
     Send: Icon,

@@ -49,8 +49,10 @@ afterEach(async () => {
 });
 
 function button(label: string) {
-  return Array.from(container.querySelectorAll("button")).find((element) =>
-    element.textContent?.includes(label),
+  return Array.from(container.querySelectorAll("button")).find(
+    (element) =>
+      element.textContent?.includes(label) ||
+      element.getAttribute("aria-label") === label,
   );
 }
 

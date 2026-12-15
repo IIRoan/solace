@@ -1,41 +1,81 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { useSession } from "@/lib/auth-client";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type CSSProperties } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import {
+  formatClockTime,
+  formatEventCountdown,
+  formatInUserTimezone,
+  resolveTimezone,
+  type CalendarEvent,
+  type TimeFormat,
+} from "@workspace/calendar-core";
+import { LogoMark } from "@workspace/ui/components/layout";
+import { NavUser } from "@workspace/ui/components/navigation";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks";
+import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
+import { formatAddress } from "@/components/mail/mail-helpers";
+import { useInboxSummary } from "@/hooks/use-inbox-summary";
+import { useListsAccessChecking, useListsHref } from "@/hooks/use-lists";
+import { useNextEvent } from "@/hooks/use-next-event";
+import { useNow } from "@/hooks/use-now";
+import { useSettings } from "@/hooks/use-settings";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
+import { useUserTimeFormat } from "@/hooks/use-user-time-format";
+import { CALENDAR_HOME_PATH, HOME_PATH, MAIL_HOME_PATH, SETTINGS_PATH } from "@/lib/app-routes";
+import { useSession } from "@/lib/auth-client";
+import { signOutAndClearLocalState } from "@/lib/auth-local-state";
 import {
   beginAuthNavigation,
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
-import { usePrefersReducedMotion } from "@workspace/ui/hooks";
-import { Logo, ThemeToggle } from "@workspace/ui/components/layout";
-import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
-import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
-import { CalendarDays, Mail, ChevronRight, List, LogOut } from "lucide-react";
-import { useListsAccessChecking, useListsHref } from "@/hooks/use-lists";
-import { signOutAndClearLocalState } from "@/lib/auth-local-state";
-import Link from "next/link";
-import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
-import { Button } from "@workspace/ui/components/ui/button";
+import { resolveAvatarUrl } from "@/lib/profile-picture";
 
-const NAV_ITEMS = [
-  {
-    href: CALENDAR_HOME_PATH,
-    label: "Calendar",
-    description: "Events, schedules & reminders",
-    icon: CalendarDays,
-  },
-  {
-    href: MAIL_HOME_PATH,
-    label: "Mail",
-    description: "Inbox, drafts & sent messages",
-    icon: Mail,
-  },
-];
+interface HomeWorkspaceItem {
+  href: string;
+  label: string;
+  detail: string;
+  badge?: number;
+}
 
-const subscribeNever = () => () => {};
-const getServerTimeOfDay = () => "";
+const MOBILE_SKY_SCRIM_STYLE: CSSProperties = {
+  // repo-rules-allow theme-tokens-only: photo scrim fading /assets/wallpaper3.jpeg into the bare canvas, not a styled UI surface.
+  backgroundImage: "linear-gradient(to bottom, color-mix(in oklch, var(--background) 10%, transparent) 0%, color-mix(in oklch, var(--background) 46%, transparent) 52%, var(--background) 100%)",
+};
+
+const DESKTOP_WALLPAPER_SCRIM_STYLE: CSSProperties = {
+  // repo-rules-allow theme-tokens-only: photo scrim over /assets/wallpaper3.jpeg for date legibility, not a styled UI surface.
+  backgroundImage: "linear-gradient(to top, color-mix(in oklch, var(--background) 62%, transparent) 0%, color-mix(in oklch, var(--background) 6%, transparent) 45%, color-mix(in oklch, var(--background) 14%, transparent) 100%)",
+};
+
+function formatTimeOfDay(now: Date, timezone: string): string {
+  const hour = Number(formatInUserTimezone(now, timezone, "H"));
+  if (hour < 12) return " morning";
+  if (hour < 17) return " afternoon";
+  return " evening";
+}
+
+function formatNextEventSummary(
+  event: CalendarEvent,
+  now: Date,
+  timezone: string,
+  timeFormat: TimeFormat,
+): string {
+  const title = event.title || "Untitled event";
+  const countdown = formatEventCountdown(event.start, event.end, now);
+  if (countdown === "now") {
+    return `${title} · Until ${formatClockTime(event.end, timezone, timeFormat)}`;
+  }
+  const time = formatClockTime(event.start, timezone, timeFormat);
+  const sameDay =
+    formatInUserTimezone(event.start, timezone, "yyyy-MM-dd") ===
+    formatInUserTimezone(now, timezone, "yyyy-MM-dd");
+  return sameDay
+    ? `${title} · ${time}`
+    : `${title} · ${formatInUserTimezone(event.start, timezone, "EEE")} ${time}`;
+}
 
 export function HomeAppClient() {
   const { data: session, isPending } = useSession();
@@ -44,11 +84,11 @@ export function HomeAppClient() {
   const containerRef = useRef<HTMLDivElement>(null);
   const listsHref = useListsHref();
   const listsChecking = useListsAccessChecking();
-  const timeOfDay = useSyncExternalStore(
-    subscribeNever,
-    getTimeOfDay,
-    getServerTimeOfDay,
-  );
+  const now = useNow();
+  const nextEvent = useNextEvent(now);
+  const { unreadCount, newest } = useInboxSummary();
+  const { settings } = useSettings();
+  const timeFormat = useUserTimeFormat();
 
   const handleSignOut = () => {
     const finishNavigation = beginAuthNavigation("/login");
@@ -56,6 +96,10 @@ export function HomeAppClient() {
     void signOutAndClearLocalState()
       .then(finishNavigation)
       .catch(finishNavigation);
+  };
+
+  const handleOpenSettings = () => {
+    router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(HOME_PATH)}`);
   };
 
   const hasSession = Boolean(session?.user);
@@ -81,22 +125,36 @@ export function HomeAppClient() {
       {
         selector: "[data-home-header]",
         offset: { y: -8 },
-        duration: 400,
+        duration: 380,
+        easing: MOTION_EASING.soft,
+      },
+      {
+        selector: "[data-home-wallpaper]",
+        offset: { y: 10 },
+        duration: 460,
+        delay: 40,
         easing: MOTION_EASING.soft,
       },
       {
         selector: "[data-home-greeting]",
-        offset: { y: 10 },
-        duration: 450,
-        delay: 80,
+        offset: { y: 8 },
+        duration: 400,
+        delay: 60,
         easing: MOTION_EASING.soft,
       },
       {
         selector: "[data-home-nav-item]",
-        offset: { y: 8 },
-        duration: 350,
-        delay: 180,
-        stagger: 70,
+        offset: { y: 10 },
+        duration: 380,
+        delay: 110,
+        stagger: 65,
+        easing: MOTION_EASING.soft,
+      },
+      {
+        selector: "[data-home-footer]",
+        offset: { y: 6 },
+        duration: 360,
+        delay: 220,
         easing: MOTION_EASING.soft,
       },
     ]);
@@ -106,84 +164,168 @@ export function HomeAppClient() {
     return null;
   }
 
+  const timezone = resolveTimezone(settings?.timezone);
   const firstName = session.user.name?.split(" ")[0] ?? "there";
-  const navItems = listsHref
-    ? [...NAV_ITEMS, { href: listsHref, label: "Lists", description: "Dates, films, games & recipes", icon: List }]
-    : NAV_ITEMS;
+  const timeOfDay = formatTimeOfDay(now, timezone);
+  const dayNumber = formatInUserTimezone(now, timezone, "d");
+  const weekdayMonth = formatInUserTimezone(now, timezone, "EEEE, MMMM");
+  const fullDate = formatInUserTimezone(now, timezone, "EEEE, MMMM d");
+  const shortDate = formatInUserTimezone(now, timezone, "EEE, MMM d");
+
+  const calendarDetail = nextEvent
+    ? formatNextEventSummary(nextEvent.event, now, timezone, timeFormat)
+    : "Events, schedules & reminders";
+  const mailDetail = newest
+    ? `${formatAddress(newest.from)} — ${newest.subject || "(No subject)"}`
+    : "Inbox, drafts & sent messages";
+
+  const navItems: HomeWorkspaceItem[] = [
+    {
+      href: CALENDAR_HOME_PATH,
+      label: "Calendar",
+      detail: calendarDetail,
+    },
+    {
+      href: MAIL_HOME_PATH,
+      label: "Mail",
+      detail: mailDetail,
+      badge: unreadCount > 0 ? unreadCount : undefined,
+    },
+    ...(listsHref
+      ? [
+          {
+            href: listsHref,
+            label: "Lists",
+            detail: "Dates, films, games & recipes",
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <div ref={containerRef} className="min-h-svh bg-background flex flex-col">
-      <header
-        data-home-header
-        className="flex items-center justify-between px-5 pt-safe-top pt-4 pb-3 border-b border-border/40"
+    <div
+      ref={containerRef}
+      className="relative flex min-h-svh flex-col overflow-x-clip bg-background text-foreground lg:flex-row"
+    >
+      {/* Mobile-only borderless starry sky that melts into the bare canvas above the greeting. */}
+      <div
+        aria-hidden="true"
+        data-home-wallpaper
+        className="pointer-events-none absolute inset-x-0 top-0 h-[44svh] max-h-[340px] min-h-[240px] overflow-hidden lg:hidden"
       >
-        <Logo className="h-5 w-auto text-foreground" aria-label="Solace" />
-        <div className="flex items-center gap-1">
-          <ThemeToggle />
-          <SimpleTooltip content="Sign out">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={handleSignOut}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="Sign out"
-            >
-              <LogOut aria-hidden="true" />
-            </Button>
-          </SimpleTooltip>
-        </div>
-      </header>
+        <Image
+          src="/assets/wallpaper-forest.jpg"
+          alt=""
+          fill
+          preload
+          unoptimized
+          className="object-cover object-[50%_45%]"
+        />
+        <div data-home-wallpaper-shade className="absolute inset-0 bg-foreground/30 dark:bg-background/30" style={MOBILE_SKY_SCRIM_STYLE} />
+      </div>
 
-      <main className="flex-1 flex flex-col px-5 pt-10 pb-8 max-w-md mx-auto w-full">
-        <div data-home-greeting className="mb-10">
-          <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground mb-1">
-            Good{timeOfDay}
-          </p>
-          <h1 className="text-3xl font-semibold tracking-tight text-foreground">
-            {firstName}
+      {/* Bare canvas column: full width on phones, left half on desktop. */}
+      <div className="relative z-10 flex flex-1 flex-col justify-between px-6 pt-safe-top pt-6 pb-8 sm:px-10 lg:w-[49%] lg:flex-none lg:px-12 lg:py-8">
+        <header
+          data-home-header
+          className="flex items-center justify-between"
+        >
+          <span className="dark inline-flex lg:contents">
+            <LogoMark className="size-5" label="Solace" />
+          </span>
+          <NavUser
+            user={{
+              name: session.user.name || "Unknown User",
+              email: session.user.email || "",
+              avatar: resolveAvatarUrl(session.user.image),
+            }}
+            onLogout={handleSignOut}
+            onOpenSettings={handleOpenSettings}
+            listsHref={listsHref}
+          />
+        </header>
+
+        <main className="my-auto flex flex-col pt-[14svh] pb-6 lg:py-8">
+          <h1 className="sr-only">
+            Good{timeOfDay}, {firstName}
           </h1>
-        </div>
+          <div data-home-greeting aria-hidden="true" className="mb-8 lg:hidden">
+            <p className="text-xs font-medium text-accent/90">{fullDate}</p>
+            <p className="mt-1 text-2xl font-[650] tracking-tight text-foreground">
+              Good{timeOfDay}, {firstName}
+            </p>
+          </div>
 
-        <nav>
-          <ul className="divide-y divide-border/50 border-t border-b border-border/50">
-            {navItems.map((item) => (
-              <li key={item.href} data-home-nav-item>
-                <Link
-                  href={item.href}
-                  className="flex items-center justify-between py-4 group transition-colors hover:text-accent cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <item.icon
-                      size={17}
-                      className="text-muted-foreground group-hover:text-accent transition-colors flex-shrink-0"
-                    />
-                    <div>
-                      <span className="text-[15px] font-medium leading-none block mb-0.5">
+          <nav aria-label="Workspaces">
+            <ul className="group/nav flex flex-col gap-3 lg:gap-4">
+              {navItems.map((item) => (
+                <li key={item.href} data-home-nav-item>
+                  <Link
+                    href={item.href}
+                    className="group/item relative flex flex-col rounded-xl py-1.5 outline-none transition-opacity duration-300 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background group-hover/nav:[&:not(:hover):not(:focus-visible)]:opacity-35 group-focus-within/nav:[&:not(:hover):not(:focus-visible)]:opacity-35 motion-reduce:transition-none"
+                  >
+                    <span className="inline-flex items-baseline">
+                      <span className="block text-[2.35rem] leading-[1.04] font-[650] tracking-[-0.044em] text-foreground sm:text-[2.75rem] lg:text-[3.25rem] xl:text-[3.5rem]">
                         {item.label}
                       </span>
-                      <span className="text-[12px] text-muted-foreground">
-                        {item.description}
-                      </span>
-                    </div>
-                  </div>
-                  <ChevronRight
-                    size={14}
-                    className="text-muted-foreground/50 group-hover:text-accent transition-colors"
-                  />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </main>
+                      {item.badge !== undefined ? (
+                        <span className="ml-2 -translate-y-3.5 text-sm font-semibold tabular-nums text-accent lg:-translate-y-5 lg:text-lg">
+                          <span aria-hidden="true">{item.badge}</span>
+                          <span className="sr-only"> ({item.badge} unread)</span>
+                        </span>
+                      ) : null}
+                    </span>
+
+                    <span className="mt-1 truncate text-xs text-muted-foreground opacity-70 transition-opacity duration-300 ease-out group-hover/item:opacity-95 group-focus-visible/item:opacity-95 motion-reduce:transition-none lg:mt-1.5 lg:text-[13px]">
+                      {item.detail}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </main>
+
+        <footer
+          data-home-footer
+          className="hidden items-baseline gap-2 lg:flex"
+        >
+          <span className="text-sm font-medium text-foreground/90">
+            Good{timeOfDay}, {firstName}
+          </span>
+          <span className="text-sm text-muted-foreground/70">
+            · {shortDate}
+          </span>
+        </footer>
+      </div>
+
+      {/* Desktop right wallpaper panel, echoing /login's framed split. */}
+      <aside
+        aria-hidden="true"
+        data-home-wallpaper
+        className="hidden lg:block lg:w-[51%] lg:p-4 lg:pl-0"
+      >
+        <div className="dark relative h-full min-h-[calc(100svh-2rem)] w-full overflow-hidden rounded-[22px]">
+          {/* The tall cover crop needs the original high-resolution source, not a variant sized only to the panel's width. */}
+          <Image
+            src="/assets/wallpaper-forest.jpg"
+            alt=""
+            fill
+            preload
+            unoptimized
+            className="object-cover object-center"
+          />
+          <div data-home-wallpaper-shade className="absolute inset-0 bg-background/30" style={DESKTOP_WALLPAPER_SCRIM_STYLE} />
+          <div className="absolute right-7 bottom-6 left-7">
+            <div className="text-5xl leading-[0.95] font-[650] tracking-[-0.045em] tabular-nums text-foreground/95">
+              {dayNumber}
+            </div>
+            <div className="mt-1.5 text-sm font-medium text-foreground/75">
+              {weekdayMonth}
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   );
-}
-
-function getTimeOfDay(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return " morning";
-  if (hour < 17) return " afternoon";
-  return " evening";
 }

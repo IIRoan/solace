@@ -12,6 +12,13 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 
 import { PageLoadingOverlay } from "./logo-spinner";
+import { loopMotion } from "../../lib/motion";
+
+let mockReducedMotion = false;
+const mockCancelAnimation = jest.fn();
+jest.mock("../../lib/motion", () => ({
+  loopMotion: jest.fn(() => ({ cancel: mockCancelAnimation })),
+}));
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -25,7 +32,7 @@ jest.mock("../../hooks/use-cycling-message", () => ({
 }));
 
 jest.mock("../../hooks/use-prefers-reduced-motion", () => ({
-  usePrefersReducedMotion: () => false,
+  usePrefersReducedMotion: () => mockReducedMotion,
 }));
 
 function getExpectedDateParts(date: Date) {
@@ -46,6 +53,8 @@ describe("PageLoadingOverlay", () => {
   let root: Root;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+    mockReducedMotion = false;
     jest.useFakeTimers();
     jest.setSystemTime(new Date("2026-05-01T12:00:00.000Z"));
     container = document.createElement("div");
@@ -64,6 +73,38 @@ describe("PageLoadingOverlay", () => {
     jest.useRealTimers();
   });
 
+  it("uses long alternating background passes without slowing the progress sweep", () => {
+    act(() => root.render(<PageLoadingOverlay isLoading={true} />));
+    const sky = container.querySelector<SVGImageElement>("svg image");
+    const curtain = container.querySelector<SVGRectElement>("rect[fill^='url(#']");
+    if (!sky || !curtain) throw new Error("Starlight background missing");
+    const calls = jest.mocked(loopMotion).mock.calls;
+    expect(calls.find(([element]) => element === curtain)?.[2]).toEqual({
+      duration: 30_000,
+      alternate: true,
+      easing: "linear",
+    });
+    expect(calls.find(([element]) => element === sky)?.[2]).toEqual({
+      duration: 60_000,
+      alternate: true,
+      easing: "linear",
+    });
+    expect(calls.find(([element]) => element === sky)?.[1]).toEqual([
+      { transform: "translateX(-270px)" },
+      { transform: "translateX(-18px)" },
+    ]);
+    expect(Number(sky.getAttribute("width"))).toBe(648);
+    expect(loopMotion).toHaveBeenCalledWith(expect.anything(), expect.any(Array), { duration: 2800 });
+    act(() => root.render(null));
+    expect(mockCancelAnimation).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the background still for reduced motion", () => {
+    mockReducedMotion = true;
+    act(() => root.render(<PageLoadingOverlay isLoading={true} />));
+    expect(loopMotion).not.toHaveBeenCalled();
+  });
+
   it("renders immediately visible when loading starts", () => {
     act(() => {
       root.render(<PageLoadingOverlay isLoading={true} fadeDurationMs={300} />);
@@ -76,8 +117,24 @@ describe("PageLoadingOverlay", () => {
     expect(overlay).not.toBeNull();
     expect(overlay?.style.opacity).toBe("1");
     expect(overlay?.style.visibility).toBe("");
-    expect(overlay?.querySelector("svg")).toBeNull();
     expect(overlay?.querySelector<HTMLElement>("[style*='mask-image']")?.style.maskImage).toContain("solace-mark.png");
+    const starlightSvg = overlay?.querySelector("svg[data-starlight-window='true']");
+    expect(starlightSvg).not.toBeNull();
+    const skyImage = starlightSvg?.querySelector("image");
+    expect(skyImage?.getAttribute("href")).toContain("loading-starlight.jpg");
+    expect(Number(skyImage?.getAttribute("opacity"))).toBeLessThanOrEqual(0.5);
+    const strokeText = starlightSvg?.querySelector("text[fill='none']");
+    expect(Number(strokeText?.getAttribute("stroke-opacity"))).toBeLessThanOrEqual(0.35);
+  });
+
+  it("keeps the corner labels readable without competing with the date", () => {
+    act(() => root.render(<PageLoadingOverlay isLoading={true} message="Preparing your view…" />));
+    const labels = Array.from(container.querySelectorAll('[aria-hidden="true"] span, [aria-hidden="true"] p'));
+    for (const text of ["Solace", getExpectedDateParts(new Date()).dayName, "Preparing your view…"]) {
+      const label = labels.find((element) => element.textContent === text);
+      expect(label?.classList.contains("text-sm")).toBe(true);
+      expect(label?.classList.contains(text === "Preparing your view…" ? "text-muted-foreground/70" : "text-muted-foreground/60")).toBe(true);
+    }
   });
 
   it("announces one steady loading status instead of the cycling board", () => {

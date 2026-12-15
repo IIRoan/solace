@@ -82,23 +82,26 @@ describe("palette page transitions", () => {
       {
         opacity: 0,
         visibility: "visible",
-        transform: "translate(12px, 0px) scale(1)",
+        transform: "translate(24px, 0px) scale(1)",
       },
       { opacity: 1, visibility: "visible", transform: "none" },
     ]);
     showPage("main", 1);
     expect(animate.mock.calls[1][0][0].transform).toBe(
-      "translate(-12px, 0px) scale(1)",
+      "translate(-24px, 0px) scale(1)",
     );
     expect(animationAt(0).cancel).toHaveBeenCalledTimes(1);
     expect(container.querySelector("[style*='height']")).toBeNull();
   });
 
-  it("swaps another page at the same depth in place, like the next highlighted setting", () => {
+  it("gently fades another page at the same depth, like the next highlighted setting", () => {
     showPage("calendars", 0);
     showPage("appearance", 0);
     expect(container.textContent).toBe("appearance");
-    expect(animate).not.toHaveBeenCalled();
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate.mock.calls[0][0][0].transform).toBe(
+      "translate(0px, 6px) scale(1)",
+    );
   });
 
   it("fills the mobile drawer without making its content the scroll container", () => {

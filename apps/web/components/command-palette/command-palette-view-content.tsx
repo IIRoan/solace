@@ -1,25 +1,44 @@
 "use client";
 
+import Link from "next/link";
+import { Mail, Settings } from "lucide-react";
 import type { UserSettings } from "@/lib/types/calendar";
 import { parseWorkingDays } from "@/lib/calendar-view-model";
+import { MAIL_HOME_PATH } from "@/lib/app-routes";
 import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
 import { PasskeySettings } from "../passkey-settings";
 import { SubscriptionManagement } from "../subscription-management";
 import { CalendarManager } from "../calendar-manager";
 import { CategoryManager } from "../category-manager";
-import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { TimeRegionSettings } from "./time-region-settings";
 import { RiftboundSettings } from "./riftbound-settings";
 import { SpecialSettings } from "./special-settings";
 import { CalendarDefaultsSettings } from "./calendar-defaults-settings";
-import { AccountSettings } from "./account-settings";
-import { SecuritySettings } from "./security-settings";
 import { InviteSettings } from "./invite-settings";
 import type { PaletteView } from "./constants";
-import { CommandPaletteSettingsList } from "./settings-list";
-import { Settings } from "lucide-react";
-import { PaletteViewHeader } from "./palette-ui";
+import {
+  CommandPaletteSettingsList,
+  type SettingsListSection,
+  type SettingsSidebarUser,
+} from "./settings-list";
+import {
+  PaletteSettingRow,
+  PaletteView as SheetView,
+  PaletteViewHeader,
+} from "./palette-ui";
+import { GeneralSettings } from "../settings/general-settings";
+import { PrivacySecuritySettings } from "../settings/privacy-security-settings";
+import { MailWritingSettings } from "../settings/mail-writing-settings";
+import { MailReadingSettings } from "../settings/mail-reading-settings";
+import {
+  ListsPreferencesSettingsView,
+  ListsSharingSettingsView,
+} from "../settings/lists-settings-views";
+import type { UnifiedSettingsNavItem } from "../settings/unified-settings-nav";
+import { MailSignaturesPanel } from "../mail/mail-signatures-panel";
+import { MailTemplatesPanel } from "../mail/mail-templates-panel";
+import { TrustedSendersPanel } from "../mail/trusted-senders-panel";
 
 const CALENDAR_MANAGER_VIEWS = new Set<PaletteView>([
   "calendars",
@@ -49,7 +68,10 @@ type CommandPaletteViewContentProps = {
     next: PaletteView,
     options?: { preservePasskeyAddMode?: boolean },
   ) => void;
-  paletteList: UseCommandPaletteListResult;
+  paletteList: UseCommandPaletteListResult<UnifiedSettingsNavItem>;
+  sections: SettingsListSection<UnifiedSettingsNavItem>[];
+  sidebarUser?: SettingsSidebarUser;
+  onClose?: () => void;
   saving: boolean;
   handleReset: () => void;
   deletingAccount: boolean;
@@ -79,6 +101,9 @@ export function CommandPaletteViewContent({
   goBack,
   goForward,
   paletteList,
+  sections,
+  sidebarUser,
+  onClose,
   saving,
   handleReset,
   deletingAccount,
@@ -99,15 +124,51 @@ export function CommandPaletteViewContent({
   const workingDaysList = parseWorkingDays(localSettings.workingDays);
 
   if (currentView === "main") {
-    return <CommandPaletteSettingsList list={paletteList} listRef={paletteList.listRef} inputRef={paletteList.inputRef} />;
+    return (
+      <CommandPaletteSettingsList
+        list={paletteList}
+        listRef={paletteList.listRef}
+        inputRef={paletteList.inputRef}
+        sections={sections}
+        user={sidebarUser}
+        onDone={onClose}
+      />
+    );
   }
 
-  if (currentView === "appearance") {
+  if (
+    currentView === "general" ||
+    currentView === "appearance" ||
+    currentView === "time-region" ||
+    currentView === "account"
+  ) {
     return (
-      <AppearanceSettings
+      <GeneralSettings
         localSettings={localSettings}
         updateSetting={updateSetting}
         goBack={goBack}
+        onOpenTimezone={() => goForward("timezone")}
+        onOpenInvites={() => goForward("invites")}
+        accountName={accountName}
+        accountEmail={accountEmail}
+        accountImage={accountImage}
+        sessionLoading={sessionLoading}
+        updatingProfile={updatingProfile}
+        handleUpdateProfile={handleUpdateProfile}
+        saving={saving}
+        handleReset={handleReset}
+      />
+    );
+  }
+
+  if (currentView === "timezone") {
+    return (
+      <TimeRegionSettings
+        localSettings={localSettings}
+        updateSetting={updateSetting}
+        goBack={goBack}
+        goForward={(view) => goForward(view as PaletteView)}
+        currentView="timezone"
       />
     );
   }
@@ -122,68 +183,18 @@ export function CommandPaletteViewContent({
     );
   }
 
-  if (currentView === "time-region" || currentView === "timezone") {
+  if (currentView === "privacy" || currentView === "security") {
     return (
-      <TimeRegionSettings
-        localSettings={localSettings}
-        updateSetting={updateSetting}
+      <PrivacySecuritySettings
+        open={open}
         goBack={goBack}
-        goForward={goForward}
-        currentView={currentView}
-      />
-    );
-  }
-
-  if (currentView === "special") {
-    return <SpecialSettings goBack={goBack} goForward={goForward} />;
-  }
-
-  if (currentView === "riftbound") return <RiftboundSettings goBack={goBack} />;
-
-  if (currentView === "calendar-defaults") {
-    return (
-      <CalendarDefaultsSettings
-        localSettings={localSettings}
-        updateSetting={updateSetting}
-        goBack={goBack}
-        workingDaysList={workingDaysList}
-      />
-    );
-  }
-
-  if (currentView === "account") {
-    return (
-      <AccountSettings
-        goBack={goBack}
-        saving={saving}
-        handleReset={handleReset}
+        onOpenPasskeys={() => goForward("passkeys")}
+        hasPasswordAccount={hasPasswordAccount}
+        changingPassword={changingPassword}
+        handleChangePassword={handleChangePassword}
         deletingAccount={deletingAccount}
+        accountEmail={accountEmail ?? null}
         handleDeleteAccount={handleDeleteAccount}
-        accountName={accountName}
-        accountEmail={accountEmail}
-        accountImage={accountImage}
-        sessionLoading={sessionLoading}
-        changingPassword={changingPassword}
-        hasPasswordAccount={hasPasswordAccount}
-        handleChangePassword={handleChangePassword}
-        updatingProfile={updatingProfile}
-        handleUpdateProfile={handleUpdateProfile}
-        onOpenInvites={() => goForward("invites")}
-        onOpenSecurity={() => goForward("security")}
-      />
-    );
-  }
-
-  if (currentView === "security") {
-    return (
-      <SecuritySettings
-        localSettings={localSettings}
-        updateSetting={updateSetting}
-        goBack={goBack}
-        goForward={goForward}
-        hasPasswordAccount={hasPasswordAccount}
-        changingPassword={changingPassword}
-        handleChangePassword={handleChangePassword}
       />
     );
   }
@@ -197,6 +208,24 @@ export function CommandPaletteViewContent({
       />
     );
   }
+
+  if (currentView === "calendar" || currentView === "calendar-defaults") {
+    return (
+      <CalendarDefaultsSettings
+        localSettings={localSettings}
+        updateSetting={updateSetting}
+        goBack={goBack}
+        workingDaysList={workingDaysList}
+        onOpenRiftbound={() => goForward("riftbound")}
+      />
+    );
+  }
+
+  if (currentView === "special") {
+    return <SpecialSettings goBack={goBack} goForward={goForward} />;
+  }
+
+  if (currentView === "riftbound") return <RiftboundSettings goBack={goBack} />;
 
   if (currentView === "invites") {
     return <InviteSettings goBack={goBack} />;
@@ -246,12 +275,82 @@ export function CommandPaletteViewContent({
     );
   }
 
+  if (currentView === "mail-writing") {
+    return (
+      <MailWritingSettings
+        goBack={goBack}
+        onOpenSignatures={() => goForward("mail-signatures")}
+        onOpenTemplates={() => goForward("mail-templates")}
+      />
+    );
+  }
+
+  if (currentView === "mail-signatures") {
+    return <MailSignaturesPanel goBack={goBack} identities={[]} />;
+  }
+
+  if (currentView === "mail-templates") {
+    return <MailTemplatesPanel goBack={goBack} />;
+  }
+
+  if (currentView === "mail-reading") {
+    return (
+      <MailReadingSettings
+        goBack={goBack}
+        onOpenTrustedSenders={() => goForward("mail-trusted-senders")}
+      />
+    );
+  }
+
+  if (currentView === "mail-trusted-senders") {
+    return (
+      <SheetView title="Trusted senders" backLabel="Reading" onBack={goBack}>
+        <TrustedSendersPanel />
+      </SheetView>
+    );
+  }
+
+  if (currentView === "mail-auto-reply") {
+    return (
+      <SheetView
+        title="Auto-reply"
+        subtitle="Reply automatically while you're away."
+        onBack={goBack}
+      >
+        <div className="mt-5">
+          <PaletteSettingRow
+            icon={Mail}
+            boxedIcon
+            label="Manage auto-reply in Mail"
+            description="Auto-reply syncs directly with your mail server session."
+          >
+            <Link
+              href={`${MAIL_HOME_PATH}?palette=auto-reply`}
+              onClick={onClose}
+              className="inline-flex h-[30px] items-center rounded-[8px] bg-muted px-3 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Open in Mail
+            </Link>
+          </PaletteSettingRow>
+        </div>
+      </SheetView>
+    );
+  }
+
+  if (currentView === "lists") {
+    return <ListsPreferencesSettingsView goBack={goBack} />;
+  }
+
+  if (currentView === "lists-sharing") {
+    return <ListsSharingSettingsView goBack={goBack} />;
+  }
+
   return (
     <div className="flex flex-col">
       <PaletteViewHeader title="Settings" onBack={goBack} />
       <div className="flex-1 overflow-y-auto p-1">
-        <div className="flex items-center gap-3 px-3 py-2.5 rounded-md">
-          <Settings className="size-4 text-muted-foreground shrink-0" />
+        <div className="flex items-center gap-3 rounded-md px-3 py-2.5">
+          <Settings className="size-4 shrink-0 text-muted-foreground" />
           <span className="text-sm text-muted-foreground">This section is coming soon</span>
         </div>
       </div>

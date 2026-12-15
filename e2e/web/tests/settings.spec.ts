@@ -5,7 +5,7 @@ import { readFixture } from "../support/fixture";
 import { openSettingsPage, signIn, waitForWorkspace } from "../support/session";
 
 async function openCalendarDefaults(page: Page) {
-  return openSettingsPage(page, /^Calendar Defaults/);
+  return openSettingsPage(page, /^Calendar$/);
 }
 
 /** Working days and the shortcuts switch are sealed preferences, so a reload proves the encrypted settings round trip. */

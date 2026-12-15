@@ -3,10 +3,11 @@
 import { useState, useEffect, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSettings } from "@/hooks/use-settings";
+import { useEventTrash } from "@/hooks/use-event-trash";
+import { useListsHref } from "@/hooks/use-lists";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import type { UserSettings } from "@/lib/types/calendar";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
-import { NAVIGATION_ITEMS } from "./navigation-config";
 import type { PaletteView } from "./constants";
 import { getDialogTitle } from "./command-palette-nav";
 import {
@@ -22,12 +23,14 @@ import {
   persistSettingsReset,
   persistSettingsUpdate,
 } from "./command-palette-actions";
+import {
+  buildUnifiedSettingsSearchItems,
+  buildUnifiedSettingsSections,
+} from "../settings/unified-settings-nav";
 import { useSession } from "@/lib/auth-client";
 import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useNumberedShortcuts, useIsMobile } from "@workspace/ui/hooks";
-
-const ROOT_ITEMS = NAVIGATION_ITEMS.filter((item) => item.parent === null);
 
 type UseCommandPaletteControllerOptions = {
   open: boolean;
@@ -45,6 +48,8 @@ export function useCommandPaletteController({
 }: UseCommandPaletteControllerOptions) {
   const calendarData = useSharedCalendarData();
   const { calendars } = calendarData;
+  const { trash } = useEventTrash();
+  const listsHref = useListsHref();
   const { settings, loading, updateSettings, resetSettings } = useSettings();
   const queryClient = useQueryClient();
   const { data: session, isPending: sessionLoading } = useSession();
@@ -141,8 +146,16 @@ export function useCommandPaletteController({
     }
   }, [initialView, open]);
 
+  const sections = buildUnifiedSettingsSections({
+    calendarCount: calendars.length,
+    trashCount: trash.data?.length ?? 0,
+    hasLists: Boolean(listsHref),
+  });
+  const rootItems = sections.flatMap((section) => section.items);
+  const searchItems = buildUnifiedSettingsSearchItems(sections);
+
   useNumberedShortcuts(
-    ROOT_ITEMS.map((item) => () => goForward(item.targetView as PaletteView)),
+    rootItems.map((item) => () => goForward(item.targetView as PaletteView)),
     open && currentView === "main",
   );
 
@@ -223,8 +236,8 @@ export function useCommandPaletteController({
   };
 
   const paletteList = useCommandPaletteList({
-    items: ROOT_ITEMS,
-    searchItems: NAVIGATION_ITEMS,
+    items: rootItems,
+    searchItems,
     open,
     atList: currentView === "main",
     openItem: (item) => goForward(item.targetView as PaletteView),
@@ -234,6 +247,7 @@ export function useCommandPaletteController({
 
   return {
     calendars,
+    sections,
     loading,
     localSettings,
     isMobile,

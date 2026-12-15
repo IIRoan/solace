@@ -195,14 +195,14 @@ export function revealSequence(root: ParentNode, steps: RevealStep[]): () => voi
 
 /** Endless loading loop that starts at once; reduced motion leaves the element still. */
 export function loopMotion(
-  element: HTMLElement,
+  element: Element,
   keyframes: Keyframe[],
-  options: { duration: number; alternate?: boolean },
+  options: { duration: number; alternate?: boolean; easing?: string },
 ): Animation | null {
   if (!canAnimate(element) || prefersReducedMotion()) return null;
   return element.animate(keyframes, {
     duration: options.duration,
-    easing: MOTION_EASING.gentle,
+    easing: options.easing ?? MOTION_EASING.gentle,
     iterations: Infinity,
     direction: options.alternate ? "alternate" : "normal",
   });

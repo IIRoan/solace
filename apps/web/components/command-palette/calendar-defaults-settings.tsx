@@ -6,7 +6,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/ui/select";
-import { Bell, Calendar, BookOpen, Clock, Keyboard } from "lucide-react";
 import {
   DEFAULT_REMINDER_MINUTES,
   DEFAULT_REMINDER_SETTING_OPTIONS,
@@ -19,13 +18,36 @@ import { WORKING_DAYS } from "./constants";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { toast } from "@workspace/ui/lib/toast";
 import {
+  PaletteDayChips,
   PaletteNavRow,
   PaletteSection,
+  PaletteSegmentedControl,
   PaletteSelectRow,
+  PaletteSettingRow,
   PaletteView,
 } from "./palette-ui";
-import { PALETTE_COMPACT_SELECT_CLASS } from "./palette-styles";
+import {
+  PALETTE_COMPACT_SELECT_CLASS,
+  PALETTE_SELECT_CONTENT_CLASS,
+  PALETTE_SELECT_ITEM_CLASS,
+} from "./palette-styles";
 import { SettingToggleRow } from "./setting-toggle-row";
+
+const VIEW_SEGMENTS: { value: CalendarView; label: string }[] = [
+  { value: "day", label: "Day" },
+  { value: "3day", label: "3 Days" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "agenda", label: "Agenda" },
+];
+
+const DAY_CHIP_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+const WORKING_DAY_CHIPS = DAY_CHIP_ORDER.flatMap((value) => {
+  const entry = WORKING_DAYS.find((day) => day.value === value);
+  return entry
+    ? [{ value: entry.value, label: entry.label, short: entry.label.slice(0, 1) }]
+    : [];
+});
 
 interface CalendarDefaultsSettingsProps {
   localSettings: UserSettings;
@@ -35,6 +57,7 @@ interface CalendarDefaultsSettingsProps {
   ) => void;
   goBack: () => void;
   workingDaysList: number[];
+  onOpenRiftbound?: () => void;
 }
 
 export function CalendarDefaultsSettings({
@@ -42,6 +65,7 @@ export function CalendarDefaultsSettings({
   updateSetting,
   goBack,
   workingDaysList,
+  onOpenRiftbound,
 }: CalendarDefaultsSettingsProps) {
   const { calendars, updateCalendar, refetchCalendars } =
     useSharedCalendarData();
@@ -61,7 +85,7 @@ export function CalendarDefaultsSettings({
 
       await refetchCalendars();
       toast.success(`Set "${calendar.name}" as default`);
-    } catch (error) {
+    } catch {
       toast.error(
         "Default calendar not changed. Check your connection and try again.",
       );
@@ -84,9 +108,29 @@ export function CalendarDefaultsSettings({
     localSettings.defaultReminderMinutes ?? DEFAULT_REMINDER_MINUTES;
 
   return (
-    <PaletteView title="Calendar Defaults" onBack={goBack}>
-      <PaletteSection>
-        <PaletteSelectRow icon={BookOpen} label="Default calendar">
+    <PaletteView
+      title="Calendar"
+      subtitle="Default view, event timing, and working schedule."
+      onBack={goBack}
+      showPrivacyFooter
+    >
+      <PaletteSection label="Defaults">
+        <PaletteSettingRow
+          label="Default view"
+          description="Opening layout when you launch Calendar"
+        >
+          <PaletteSegmentedControl
+            label="Default view"
+            value={localSettings.defaultView}
+            options={VIEW_SEGMENTS}
+            onValueChange={(value) => updateSetting("defaultView", value)}
+          />
+        </PaletteSettingRow>
+
+        <PaletteSelectRow
+          label="Default calendar"
+          description="Where new events are saved"
+        >
           <Select
             value={defaultCalendar?.id}
             onValueChange={handleDefaultCalendarChange}
@@ -95,11 +139,15 @@ export function CalendarDefaultsSettings({
               aria-label="Default calendar"
               className={`w-auto min-w-[140px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
             >
-              <SelectValue />
+              <SelectValue placeholder="Select calendar" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {editableCalendars.map((calendar) => (
-                <SelectItem key={calendar.id} value={calendar.id}>
+                <SelectItem
+                  key={calendar.id}
+                  value={calendar.id}
+                  className={PALETTE_SELECT_ITEM_CLASS}
+                >
                   {calendar.name}
                 </SelectItem>
               ))}
@@ -107,30 +155,10 @@ export function CalendarDefaultsSettings({
           </Select>
         </PaletteSelectRow>
 
-        <PaletteSelectRow icon={Calendar} label="Default view">
-          <Select
-            value={localSettings.defaultView}
-            onValueChange={(value) =>
-              updateSetting("defaultView", value as CalendarView)
-            }
-          >
-            <SelectTrigger
-              aria-label="Default view"
-              className={`w-auto min-w-[120px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="month">Month</SelectItem>
-              <SelectItem value="week">Week</SelectItem>
-              <SelectItem value="3day">3 Days</SelectItem>
-              <SelectItem value="day">Day</SelectItem>
-              <SelectItem value="agenda">Agenda</SelectItem>
-            </SelectContent>
-          </Select>
-        </PaletteSelectRow>
-
-        <PaletteSelectRow icon={Clock} label="Default event duration">
+        <PaletteSelectRow
+          label="Default event duration"
+          description="Starting length for new events"
+        >
           <Select
             value={String(localSettings.defaultEventDuration)}
             onValueChange={(value) =>
@@ -143,10 +171,14 @@ export function CalendarDefaultsSettings({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {eventDurationOptions(localSettings.defaultEventDuration).map(
                 (option) => (
-                  <SelectItem key={option.value} value={String(option.value)}>
+                  <SelectItem
+                    key={option.value}
+                    value={String(option.value)}
+                    className={PALETTE_SELECT_ITEM_CLASS}
+                  >
                     {option.label}
                   </SelectItem>
                 ),
@@ -155,7 +187,10 @@ export function CalendarDefaultsSettings({
           </Select>
         </PaletteSelectRow>
 
-        <PaletteSelectRow icon={Bell} label="Default reminder">
+        <PaletteSelectRow
+          label="Default reminder"
+          description="Applied automatically to new events"
+        >
           <Select
             value={String(defaultReminder)}
             onValueChange={(value) =>
@@ -168,17 +203,23 @@ export function CalendarDefaultsSettings({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {DEFAULT_REMINDER_SETTING_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={String(option.value)}>
+                <SelectItem
+                  key={option.value}
+                  value={String(option.value)}
+                  className={PALETTE_SELECT_ITEM_CLASS}
+                >
                   {option.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </PaletteSelectRow>
+      </PaletteSection>
 
-        <PaletteSelectRow icon={Calendar} label="First day of week">
+      <PaletteSection label="Week">
+        <PaletteSelectRow label="First day of week">
           <Select
             value={String(localSettings.weekStartDay)}
             onValueChange={(value) =>
@@ -191,37 +232,48 @@ export function CalendarDefaultsSettings({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={PALETTE_SELECT_CONTENT_CLASS}>
               {WORKING_DAYS.map((day) => (
-                <SelectItem key={day.value} value={String(day.value)}>
+                <SelectItem
+                  key={day.value}
+                  value={String(day.value)}
+                  className={PALETTE_SELECT_ITEM_CLASS}
+                >
                   {day.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </PaletteSelectRow>
-      </PaletteSection>
 
-      <PaletteSection label="Working Days">
-        {WORKING_DAYS.map((day) => (
-          <PaletteNavRow
-            key={day.value}
-            icon={Calendar}
-            label={day.label}
-            onClick={() => toggleWorkingDay(day.value)}
-            checked={workingDaysList.includes(day.value)}
+        <PaletteSettingRow
+          label="Working days"
+          description="Highlighted softly on week and month grids"
+        >
+          <PaletteDayChips
+            days={WORKING_DAY_CHIPS}
+            selected={workingDaysList}
+            onToggle={toggleWorkingDay}
           />
-        ))}
+        </PaletteSettingRow>
       </PaletteSection>
 
-      <PaletteSection label="Keyboard">
+      <PaletteSection label="Shortcuts and integrations">
         <SettingToggleRow
           checked={keyboardShortcuts}
           description="Single keys switch views and dates; press ? for the list."
-          icon={Keyboard}
           label="Keyboard shortcuts"
-          onToggle={() => updateSetting("keyboardShortcuts", !keyboardShortcuts)}
+          onToggle={() =>
+            updateSetting("keyboardShortcuts", !keyboardShortcuts)
+          }
         />
+        {onOpenRiftbound ? (
+          <PaletteNavRow
+            label="Riftbound"
+            description="Import public store tournaments while Calendar is open"
+            onClick={onOpenRiftbound}
+          />
+        ) : null}
       </PaletteSection>
     </PaletteView>
   );

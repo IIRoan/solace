@@ -24,6 +24,7 @@ export default function LicensesPage() {
       title="Open source licenses"
       description="Solace is open source and built on open source software. This page lists the packages the web and iPhone apps are built from, with their copyright notices and licenses."
       currentPath={PRODUCT_ROUTES.licenses}
+      wallpaperSrc="/assets/wallpaper-meadow.jpg"
     >
       <section aria-labelledby="licenses-solace">
         <h2
@@ -43,6 +44,31 @@ export default function LicensesPage() {
             Read the source code
           </a>
           .
+        </p>
+      </section>
+      <section aria-labelledby="licenses-artwork">
+        <h2
+          id="licenses-artwork"
+          className="text-base font-semibold text-foreground"
+        >
+          Artwork
+        </h2>
+        <p className="mt-2">
+          Background illustrations on the home, sign-in, privacy and licenses
+          pages are by{" "}
+          <a
+            href="https://www.gracile.jp/gallery"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-4 cursor-pointer"
+          >
+            Gracile
+          </a>{" "}
+          (&copy; Gracile). Solace is a non-commercial project built for private,
+          personal use rather than as a commercial product, and these
+          illustrations are used under the artist&apos;s personal-use terms.
+          They remain the artist&apos;s property and are not covered by
+          Solace&apos;s AGPL-3.0 license.
         </p>
       </section>
       <section aria-labelledby="licenses-third-party">

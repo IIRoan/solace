@@ -28,6 +28,7 @@ import {
   PaletteView,
 } from "../command-palette/palette-ui";
 import { PALETTE_INPUT_CLASS, PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 
 async function runWithSavingFlag<T>(
   setSaving: (value: boolean) => void,
@@ -127,12 +128,6 @@ function AddContactForm({
   );
 }
 
-const REMOVE_CONTACT_LABEL = {
-  idle: "Remove contact…",
-  confirm: "Remove contact",
-  removing: "Removing…",
-} as const;
-
 function ContactDetailView({
   contact,
   onBack,
@@ -154,7 +149,7 @@ function ContactDetailView({
   const [displayName, setDisplayName] = useState(contact.displayName ?? "");
   const [phone, setPhone] = useState(contact.phone ?? "");
   const [notes, setNotes] = useState(contact.notes ?? "");
-  const [removeStep, setRemoveStep] = useState<"idle" | "confirm" | "removing">("idle");
+  const [removing, setRemoving] = useState(false);
 
   const trusted = isTrustedSender(contact.email, settings);
   const contextSummary = formatContactContextSummary(contact);
@@ -168,7 +163,11 @@ function ContactDetailView({
   };
 
   return (
-    <PaletteView title={getContactDisplayLabel(contact)} onBack={onBack}>
+    <PaletteView
+      title={getContactDisplayLabel(contact)}
+      backLabel="Contacts"
+      onBack={onBack}
+    >
       <div className="flex items-center gap-3 p-2">
         <SolaceAvatar
           email={contact.email}
@@ -228,38 +227,37 @@ function ContactDetailView({
         onCheckedChange={handleTrustedChange}
       />
 
-      <p role="status" className="px-2 pt-2 text-[13px] leading-[130%] text-destructive empty:pt-0">
-        {removeStep === "idle"
-          ? null
-          : `Remove “${getContactDisplayLabel(contact)}” from contacts? Their name, phone number and notes are deleted.`}
-      </p>
-
       <PaletteFormActions>
         <PaletteButton
           variant="destructive"
           className="mr-auto"
-          disabled={removeStep === "removing"}
-          onClick={() => {
-            if (removeStep === "idle") {
-              setRemoveStep("confirm");
-              return;
-            }
-            setRemoveStep("removing");
-            void onRemove()
-              .catch(() =>
-                toast.error("Contact not removed. Check your connection and try again."),
-              )
-              .finally(() => setRemoveStep("idle"));
-          }}
+          loading={removing}
+          disabled={removing}
+          onClick={() =>
+            confirmActionToast({
+              id: `confirm-remove-contact-${contact.email}`,
+              title: `Remove “${getContactDisplayLabel(contact)}”?`,
+              description:
+                "Their name, phone number and notes are deleted from your contacts.",
+              confirmLabel: "Remove contact",
+              cancelLabel: "Keep contact",
+              destructive: true,
+              onConfirm: () => {
+                setRemoving(true);
+                return onRemove()
+                  .catch(() => {
+                    toast.error(
+                      "Contact not removed. Check your connection and try again.",
+                    );
+                  })
+                  .finally(() => setRemoving(false));
+              },
+            })
+          }
         >
-          <Trash2 className="size-3.5" />
-          {REMOVE_CONTACT_LABEL[removeStep]}
+          {removing ? null : <Trash2 className="size-3.5" />}
+          {removing ? "Removing…" : "Remove contact"}
         </PaletteButton>
-        {removeStep === "confirm" ? (
-          <PaletteButton variant="ghost" onClick={() => setRemoveStep("idle")}>
-            Keep contact
-          </PaletteButton>
-        ) : null}
         <PaletteButton
           variant="primary"
           loading={isSaving}
@@ -352,8 +350,7 @@ export function ContactsSettingsPanel({ goBack }: { goBack: () => void }) {
       }
       actions={
           <PaletteButton
-            variant="ghost"
-            className="px-2"
+            variant="secondary"
             onClick={() => setIsAdding((value) => !value)}
           >
             <Plus className="size-3.5" />

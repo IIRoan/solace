@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Plus, RotateCw, Tag, Trash2 } from "lucide-react";
+import { Plus, RotateCw, Tag, Trash2 } from "lucide-react";
 import {
   CATEGORY_NAME_MAX_LENGTH,
   PRESET_COLOR_OPTIONS,
@@ -28,12 +28,13 @@ import {
   PaletteEmptyState,
   PaletteField,
   PaletteFormActions,
-  PaletteIconBox,
   PaletteNavRow,
   PaletteSection,
+  PaletteSettingRow,
   PaletteView,
 } from "./command-palette/palette-ui";
 import { PALETTE_INPUT_CLASS } from "./command-palette/palette-styles";
+import { confirmActionToast } from "./settings/settings-confirm-toast";
 
 interface CategoryManagerProps {
   currentView: PaletteViewId;
@@ -92,7 +93,11 @@ function CategoriesListView({
   };
 
   return (
-    <PaletteView title="Categories" onBack={onBack}>
+    <PaletteView
+      title="Categories"
+      subtitle="Group and color-code events across your calendars."
+      onBack={onBack}
+    >
       <PaletteSection label="Actions">
         <PaletteNavRow
           icon={Plus}
@@ -243,7 +248,7 @@ function CategoryCreateView({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <PaletteView title="Create Category" onBack={onBack}>
+    <PaletteView title="Create Category" backLabel="Categories" onBack={onBack}>
       <CategoryFields
         name={name}
         color={color}
@@ -281,14 +286,14 @@ function CategoryEditView({
 
   if (categoriesQuery.isLoading) {
     return (
-      <PaletteView title="Edit Category" onBack={onBack}>
+      <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
         <PaletteEmptyState>Loading category…</PaletteEmptyState>
       </PaletteView>
     );
   }
   if (!category || !categories) {
     return (
-      <PaletteView title="Edit Category" onBack={onBack}>
+      <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
         <PaletteEmptyState>
           {categoriesQuery.isError
             ? getErrorMessage(categoriesQuery.error, "Failed to load category")
@@ -322,7 +327,6 @@ function CategoryEditForm({
   const [name, setName] = useState(() => category.name);
   const [color, setColor] = useState<EventColor>(() => category.color);
   const [nameError, setNameError] = useState<string>();
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const usage = categoryUsageDetail(
     useCategoryUsageCounts().data?.[category.id] ?? category.usageCount,
   );
@@ -350,7 +354,7 @@ function CategoryEditForm({
   };
 
   return (
-    <PaletteView title="Edit Category" onBack={onBack}>
+    <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
       <CategoryFields
         name={name}
         color={color}
@@ -372,47 +376,33 @@ function CategoryEditForm({
         </PaletteButton>
       </PaletteFormActions>
       <PaletteSection label="Delete">
-        {confirmingDelete ? (
-          <div>
-            <div className="flex items-start gap-3 p-2 text-[13px] leading-[130%] text-muted-foreground">
-              <PaletteIconBox>
-                <AlertTriangle className="size-4 text-destructive" />
-              </PaletteIconBox>
-              <span>
-                {usage
+        <PaletteSettingRow
+          label="Delete category"
+          description="Events in this category stay on your calendars."
+        >
+          <PaletteButton
+            variant="destructive"
+            onClick={() =>
+              confirmActionToast({
+                id: `confirm-delete-category-${category.id}`,
+                title: `Delete “${category.name}”?`,
+                description: usage
                   ? `${usage} will keep their details but lose this category.`
-                  : "This category is not used by any events."}
-              </span>
-            </div>
-            <PaletteFormActions>
-              <PaletteButton
-                variant="ghost"
-                onClick={() => setConfirmingDelete(false)}
-              >
-                Cancel
-              </PaletteButton>
-              <PaletteButton
-                variant="destructive"
+                  : "This category is not used by any events.",
+                confirmLabel: `Delete ${category.name}`,
+                destructive: true,
                 // The optimistic removal unmounts this category, so leave the view right away.
-                onClick={() => {
+                onConfirm: () => {
                   deleteCategory.mutate(category.id);
                   onBack();
-                }}
-              >
-                <Trash2 className="size-3.5" />
-                Delete {category.name}
-              </PaletteButton>
-            </PaletteFormActions>
-          </div>
-        ) : (
-          <PaletteNavRow
-            icon={Trash2}
-            label={<span className="text-destructive">Delete category</span>}
-            description="Events in this category stay on your calendars."
-            trailing={null}
-            onClick={() => setConfirmingDelete(true)}
-          />
-        )}
+                },
+              })
+            }
+          >
+            <Trash2 className="size-3.5" />
+            Delete category
+          </PaletteButton>
+        </PaletteSettingRow>
       </PaletteSection>
     </PaletteView>
   );

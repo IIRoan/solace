@@ -16,7 +16,7 @@ export function AccountAvatar({
   onImageLoadedChange?: (loaded: boolean) => void;
 }) {
   const sizeClass =
-    size === "lg" ? "size-14" : size === "sm" ? "size-8" : "size-10";
+    size === "lg" ? "size-14" : size === "sm" ? "size-8" : "size-9";
 
   return (
     <IdentityAvatar

@@ -33,9 +33,7 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
   await expect(
     page.getByRole("main").getByRole("button", { name: eventName }),
   ).toBeVisible();
-  const settings = await openSettingsPage(page, /^Account/);
-  await settings.getByRole("button", { name: /^Security/ }).click();
-  const security = page.getByRole("dialog", { name: "Security", exact: true });
+  const security = await openSettingsPage(page, /^Privacy and security/);
   await security.getByRole("button", { name: /^Recovery kit/ }).click();
   await security.getByLabel("Current password").fill(invitePassword);
   await security

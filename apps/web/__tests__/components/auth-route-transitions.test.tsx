@@ -22,6 +22,25 @@ const mockNextRouter = {
 let mockAuthNavigationPending = false;
 let mockListsHref: string | undefined;
 let mockListsChecking = false;
+let mockNextEvent: {
+  event: {
+    id: string;
+    title: string;
+    start: Date;
+    end: Date;
+    calendarId: string;
+  };
+  calendar: null;
+} | null = null;
+let mockInboxSummary: {
+  unreadCount: number;
+  newest: {
+    id: string;
+    subject: string;
+    from: { name?: string; email: string }[];
+  } | null;
+} = { unreadCount: 0, newest: null };
+const mockNow = new Date("2026-12-14T18:00:00.000Z");
 
 function MockContainer({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
@@ -61,15 +80,62 @@ jest.mock("@/hooks/use-lists", () => ({
   useListsHref: () => mockListsHref,
   useListsAccessChecking: () => mockListsChecking,
 }));
+jest.mock("@/hooks/use-now", () => ({
+  useNow: () => mockNow,
+}));
+jest.mock("@/hooks/use-next-event", () => ({
+  useNextEvent: () => mockNextEvent,
+}));
+jest.mock("@/hooks/use-inbox-summary", () => ({
+  useInboxSummary: () => mockInboxSummary,
+}));
+jest.mock("@/hooks/use-user-time-format", () => ({
+  useUserTimeFormat: () => "24h",
+}));
+jest.mock("@/lib/profile-picture", () => ({
+  resolveAvatarUrl: (image?: string | null) => image ?? undefined,
+}));
 jest.mock("@workspace/ui/components/layout", () => ({
   Logo: () => null,
+  LogoMark: ({ label }: { label?: string }) => (
+    <span role={label ? "img" : undefined} aria-label={label} />
+  ),
   ThemeToggle: () => null,
+}));
+jest.mock("@workspace/ui/components/navigation", () => ({
+  NavUser: ({
+    onLogout,
+    onOpenSettings,
+  }: {
+    onLogout?: () => void;
+    onOpenSettings?: () => void;
+  }) => (
+    <div>
+      <button type="button" aria-label="Settings" onClick={onOpenSettings}>
+        Settings
+      </button>
+      <button type="button" aria-label="Sign out" onClick={onLogout}>
+        Sign out
+      </button>
+    </div>
+  ),
 }));
 jest.mock("@workspace/ui/components/ui", () => ({
   FORCE_LOADING_DESIGN_PREVIEW: false,
   PageLoadingOverlay: ({ isLoading }: { isLoading: boolean }) =>
     isLoading ? <div data-testid="loading-overlay">Loading</div> : null,
   DashboardSkeleton: () => <div>Loading calendar</div>,
+}));
+jest.mock("next/image", () => ({
+  __esModule: true,
+  default: ({ alt, src, unoptimized }: { alt: string; src: string; unoptimized?: boolean }) => (
+    <span
+      role={alt ? "img" : undefined}
+      aria-label={alt || undefined}
+      data-image-src={src}
+      data-image-original={unoptimized ? "true" : "false"}
+    />
+  ),
 }));
 jest.mock("@workspace/ui/components/ui/logo-spinner", () => ({
   FORCE_LOADING_DESIGN_PREVIEW: false,
@@ -206,6 +272,9 @@ describe("auth redirects with route transitions", () => {
     mockAuthNavigationPending = false;
     mockListsHref = undefined;
     mockListsChecking = false;
+    mockNextEvent = null;
+    mockInboxSummary = { unreadCount: 0, newest: null };
+    mockNextRouter.push.mockReset();
     jest.useFakeTimers();
     window.history.replaceState(null, "", "/home");
     container = document.createElement("div");
@@ -239,6 +308,25 @@ describe("auth redirects with route transitions", () => {
     );
   }
 
+  it("uses the green forest wallpaper at full resolution with a dimming scrim on both home layouts", () => {
+    renderPage(<HomeAppClient />);
+    const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
+    expect(wallpapers).toHaveLength(2);
+    for (const wallpaper of wallpapers) {
+      expect(wallpaper.getAttribute("data-image-src")).toBe("/assets/wallpaper-forest.jpg");
+      expect(wallpaper.getAttribute("data-image-original")).toBe("true");
+    }
+    const shades = container.querySelectorAll<HTMLElement>("[data-home-wallpaper-shade]");
+    expect(shades).toHaveLength(2);
+    expect(shades[0]?.classList.contains("bg-foreground/30")).toBe(true);
+    expect(shades[0]?.classList.contains("dark:bg-background/30")).toBe(true);
+    expect(shades[1]?.classList.contains("bg-background/30")).toBe(true);
+    for (const shade of shades) {
+      expect(shade.style.backgroundImage).toContain("linear-gradient");
+      expect(shade.style.backgroundColor).toBe("");
+    }
+  });
+
   it("redirects once when the home session disappears on logout", () => {
     renderPage(<HomeAppClient />);
     expect(mockCompleteAuthNavigation).not.toHaveBeenCalled();
@@ -265,6 +353,42 @@ describe("auth redirects with route transitions", () => {
     mockListsHref = "/lists";
     renderPage(<HomeAppClient />);
     expect(container.querySelector('a[href="/lists"]')?.textContent).toContain("Lists");
+  });
+
+  it("shows live next-event and unread-mail summaries on home and routes Settings from NavUser", () => {
+    mockNextEvent = {
+      event: {
+        id: "ev-1",
+        title: "Dinner with Maya",
+        start: new Date("2026-12-14T19:30:00.000Z"),
+        end: new Date("2026-12-14T21:00:00.000Z"),
+        calendarId: "cal-1",
+      },
+      calendar: null,
+    };
+    mockInboxSummary = {
+      unreadCount: 2,
+      newest: {
+        id: "msg-1",
+        subject: "Saturday market?",
+        from: [{ name: "Maya Lindqvist", email: "maya@example.com" }],
+      },
+    };
+    renderPage(<HomeAppClient />);
+
+    expect(container.querySelector('a[href="/calendar"]')?.textContent).toContain(
+      "Dinner with Maya",
+    );
+    const mailLink = container.querySelector('a[href="/mail"]')?.textContent ?? "";
+    expect(mailLink).toContain("2 unread");
+    expect(mailLink).toContain("Maya Lindqvist — Saturday market?");
+
+    const settingsButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Settings"]',
+    );
+    if (!settingsButton) throw new Error("Missing settings button");
+    act(() => settingsButton.click());
+    expect(mockNextRouter.push).toHaveBeenCalledWith("/settings?from=%2Fhome", undefined);
   });
 
   it("waits for the session check before redirecting an unauthenticated visitor", () => {

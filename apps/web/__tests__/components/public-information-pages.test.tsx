@@ -23,7 +23,12 @@ jest.mock("@workspace/ui/components/layout/theme-toggle", () => ({
 }));
 jest.mock("next/image", () => ({
   __esModule: true,
-  default: () => null,
+  default: ({ src, unoptimized }: { src?: string; unoptimized?: boolean }) => (
+    <span
+      data-image-src={src ?? ""}
+      data-image-original={unoptimized ? "true" : "false"}
+    />
+  ),
 }));
 jest.mock("../../components/command-palette/palette-ui", () => ({
   PaletteSection: ({
@@ -62,6 +67,20 @@ it("keeps the wallpaper one viewport tall however long the page is", () => {
   expect(page.querySelector(".sticky.top-0.h-dvh")).not.toBeNull();
 });
 
+it("gives privacy, support, and licenses distinct full-resolution wallpapers", () => {
+  const srcs = [PrivacyPage, SupportPage, LicensesPage].map((Page) => {
+    const img = render(<Page />).querySelector("[data-image-src]");
+    expect(img?.getAttribute("data-image-original")).toBe("true");
+    return img?.getAttribute("data-image-src");
+  });
+  expect(srcs).toEqual([
+    "/assets/wallpaper-overgrown.jpg",
+    "/assets/wallpaper3.jpeg",
+    "/assets/wallpaper-meadow.jpg",
+  ]);
+  expect(new Set(srcs).size).toBe(3);
+});
+
 it("describes sealed feed names and encrypted mail attachments without speculative copy", () => {
   const page = render(<PrivacyPage />);
   const text = page.textContent?.replace(/\s+/g, " ");
@@ -75,12 +94,17 @@ it("describes sealed feed names and encrypted mail attachments without speculati
   );
 });
 
-it("publishes the AGPL notice, the source and the bundled packages' licenses", () => {
+it("publishes the AGPL notice, the source, artwork credits and the bundled packages' licenses", () => {
   const page = render(<LicensesPage />);
   expect(page.textContent).toContain("GNU Affero General Public License");
   expect(
     page.querySelector('a[href="https://github.com/IIRoan/solace"]'),
   ).not.toBeNull();
+  const gracileLink = page.querySelector('a[href="https://www.gracile.jp/gallery"]');
+  expect(gracileLink?.textContent).toBe("Gracile");
+  expect(gracileLink?.getAttribute("rel")).toContain("noopener");
+  expect(page.textContent).toContain("non-commercial project built for private");
+  expect(page.textContent).toContain("not covered by Solace's AGPL-3.0 license");
   expect(page.textContent).toContain("openpgp");
   expect(page.textContent).toContain("Permission is hereby granted");
   expect(page.textContent).not.toContain("gsap");
