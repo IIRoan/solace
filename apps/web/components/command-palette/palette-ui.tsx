@@ -161,8 +161,8 @@ export function PaletteView({
             />
           </div>
           {toolbar ? (
-            <div className="mx-auto w-full max-w-[760px] shrink-0 px-8 pt-3 lg:px-14">
-              {toolbar}
+            <div className="shrink-0 px-8 pt-3 lg:px-14">
+              <div className="mx-auto w-full max-w-[760px]">{toolbar}</div>
             </div>
           ) : null}
           <div

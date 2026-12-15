@@ -26,7 +26,7 @@ jest.mock("../../hooks/use-recent-contacts", () => ({
   }),
 }));
 
-import { PaletteViewHeader } from "../../components/command-palette/palette-ui";
+import { PaletteView, PaletteViewHeader } from "../../components/command-palette/palette-ui";
 import { PaletteBesideContext } from "../../components/command-palette/palette-beside-context";
 import { ContactsSettingsPanel } from "../../components/mail/contacts-settings-panel";
 
@@ -59,6 +59,24 @@ function click(selector: string) {
 }
 
 describe("settings back navigation", () => {
+  it("aligns a desktop search toolbar with the page content instead of insetting it twice", () => {
+    act(() => root.render(
+      <PaletteBesideContext value={{ nested: false }}>
+        <PaletteView title="Contacts" onBack={() => {}} toolbar={<input aria-label="Search contacts" />}>
+          <span>Contact list</span>
+        </PaletteView>
+      </PaletteBesideContext>,
+    ));
+    const toolbarContent = container.querySelector('[aria-label="Search contacts"]')?.parentElement;
+    const toolbarFrame = toolbarContent?.parentElement;
+    const bodyFrame = container.querySelector('[data-slot="palette-body"]');
+    expect(toolbarContent?.className).toBe(bodyFrame?.firstElementChild?.className);
+    expect(toolbarFrame?.classList.contains("px-8")).toBe(true);
+    expect(toolbarFrame?.classList.contains("lg:px-14")).toBe(true);
+    expect(toolbarContent?.classList.contains("px-8")).toBe(false);
+    expect(toolbarContent?.classList.contains("lg:px-14")).toBe(false);
+  });
+
   it.each([null, { nested: false }, { nested: true }])(
     "returns from a contact editor to Contacts without closing settings (%j)",
     (context) => {
