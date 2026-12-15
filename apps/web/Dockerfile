@@ -23,5 +23,7 @@ COPY --from=build --chown=65534:65534 /source/apps/web/.next/static/ .next/stati
 COPY --from=build --chown=65534:65534 /source/apps/web/public/ public/
 USER 65534:65534
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+# The StatefulSet's startup and readiness probes check the server (.zeabur/solace-mail/frontend.yaml).
+HEALTHCHECK NONE
 ENTRYPOINT ["/usr/local/bin/nextrs"]
 CMD ["start", "/app/apps/web", "--js-runtime", "embedded-v8", "--isolates", "2", "--host", "0.0.0.0", "--port", "3000", "--trusted-proxy", "10.42.0.0/16", "--js-env", "SOLACE_API_URL", "--js-env", "SOLACE_APP_URL", "--js-env", "SOLACE_APPLE_TEAM_ID", "--js-env", "STALWART_ADMIN_URL"]
