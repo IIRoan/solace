@@ -238,7 +238,7 @@ function MailboxForm({
   };
 
   return (
-    <PaletteView title={title} onBack={onBack}>
+    <PaletteView title={title} backLabel="Mailboxes" onBack={onBack}>
       {onSubmit ? (
         <PaletteField label="Name" htmlFor="mailbox-name">
           <input

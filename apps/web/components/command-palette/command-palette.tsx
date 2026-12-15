@@ -21,7 +21,7 @@ import {
   DrawerTitle,
 } from "@workspace/ui/components/ui/drawer";
 import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
-import { Loader2 } from "lucide-react";
+import { ChevronLeft, Loader2 } from "lucide-react";
 import type { EventEditorMode } from "../command-palette-context";
 
 export type CommandPaletteProps = {
@@ -169,6 +169,17 @@ export function CommandPalette({
               sections={c.sections}
               beside
               user={sidebarUser}
+              topBar={
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  aria-label="Back to Calendar"
+                  className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[8px] px-2 pl-1 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronLeft className="size-4" />
+                  <span>Calendar</span>
+                </button>
+              }
             />
           }
           nested={pageOpen}

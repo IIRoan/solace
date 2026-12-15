@@ -52,13 +52,13 @@ export function PaletteViewHeader({
   if (beside) {
     return (
       <div className="mx-auto w-full max-w-[760px] shrink-0">
-        {/* A top-level section has no back button; deeper drill-down pages slide in with a return link. */}
-        {beside.nested ? (
+        {/* Local editors do not enter navigation history, so their parent label also enables Back. */}
+        {beside.nested || Boolean(backLabel) ? (
           <button
             type="button"
             onClick={onBack}
             aria-label={backLabel ? `Back to ${backLabel}` : "Back"}
-            className="mb-1.5 -ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] pr-2 pl-1 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+            className="mb-1.5 -ml-1.5 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[8px] pr-2 pl-1 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChevronLeft className="size-4" strokeWidth={1.85} />
             <span>{backLabel ?? "Back"}</span>

@@ -464,7 +464,7 @@ function MailPreferencesViewContent(props: MailPreferencesViewContentProps) {
 
   if (currentView === "trusted-senders") {
     return (
-      <PaletteView title="Trusted senders" onBack={goBack}>
+      <PaletteView title="Trusted senders" backLabel="Reading" onBack={goBack}>
         <TrustedSendersPanel />
       </PaletteView>
     );

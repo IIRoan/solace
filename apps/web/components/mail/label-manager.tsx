@@ -108,7 +108,7 @@ function LabelForm({
   };
 
   return (
-    <PaletteView title={title} onBack={onBack}>
+    <PaletteView title={title} backLabel="Labels" onBack={onBack}>
       <PaletteField label="Name" htmlFor="label-name">
         <input
           ref={nameInputRef}

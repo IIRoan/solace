@@ -163,7 +163,11 @@ function ContactDetailView({
   };
 
   return (
-    <PaletteView title={getContactDisplayLabel(contact)} onBack={onBack}>
+    <PaletteView
+      title={getContactDisplayLabel(contact)}
+      backLabel="Contacts"
+      onBack={onBack}
+    >
       <div className="flex items-center gap-3 p-2">
         <SolaceAvatar
           email={contact.email}

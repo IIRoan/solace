@@ -248,7 +248,7 @@ function CategoryCreateView({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <PaletteView title="Create Category" onBack={onBack}>
+    <PaletteView title="Create Category" backLabel="Categories" onBack={onBack}>
       <CategoryFields
         name={name}
         color={color}
@@ -286,14 +286,14 @@ function CategoryEditView({
 
   if (categoriesQuery.isLoading) {
     return (
-      <PaletteView title="Edit Category" onBack={onBack}>
+      <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
         <PaletteEmptyState>Loading category…</PaletteEmptyState>
       </PaletteView>
     );
   }
   if (!category || !categories) {
     return (
-      <PaletteView title="Edit Category" onBack={onBack}>
+      <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
         <PaletteEmptyState>
           {categoriesQuery.isError
             ? getErrorMessage(categoriesQuery.error, "Failed to load category")
@@ -354,7 +354,7 @@ function CategoryEditForm({
   };
 
   return (
-    <PaletteView title="Edit Category" onBack={onBack}>
+    <PaletteView title="Edit Category" backLabel="Categories" onBack={onBack}>
       <CategoryFields
         name={name}
         color={color}
