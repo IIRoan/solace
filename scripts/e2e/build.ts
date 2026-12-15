@@ -65,7 +65,7 @@ function build(platform: Platform, apps: readonly AppName[]): void {
   mkdirSync(binaries, { recursive: true });
   for (const app of apps) {
     const project = projectOf(app);
-    host.run(["bunx", "expo", "prebuild", "--platform", platform, "--clean", "--no-install"], { cwd: project });
+    host.run(["bun", "x", "--no-install", "expo", "prebuild", "--platform", platform, "--clean", "--no-install"], { cwd: project });
     (platform === "ios" ? buildIos : buildAndroid)(app, project, binaries);
     console.log(`Built ${app}: release ${platform} binary against the isolated loopback API`);
   }
@@ -73,8 +73,8 @@ function build(platform: Platform, apps: readonly AppName[]): void {
 
 function fingerprint(platform: Platform, app: AppName): string {
   const cwd = projectOf(app);
-  const cli = host.output(["node", "-p", "require.resolve('expo-updates/bin/cli.js', {paths: [process.cwd()]})"], { cwd });
-  return JSON.parse(host.output(["node", cli, "fingerprint:generate", "--platform", platform], { cwd })).hash;
+  const cli = require.resolve("expo-updates/bin/cli.js", { paths: [cwd] });
+  return JSON.parse(host.output([process.execPath, cli, "fingerprint:generate", "--platform", platform], { cwd })).hash;
 }
 
 /** Rebuild only the Hermes bundle and assets into the cached native app, as Expo's Xcode bundle phase does. */
@@ -86,12 +86,11 @@ export function refreshJavascript(app: AppName): void {
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   copyApp(join(layer, `${app}.app`), target);
-  const resolved = host.output(["node", "-e", "require('expo/scripts/resolveAppEntry')", cwd, "ios", "absolute"], { cwd });
+  const resolved = host.output([process.execPath, "-e", "require('expo/scripts/resolveAppEntry')", cwd, "ios", "absolute"], { cwd });
   const entry = resolved.split("\n").at(-1) ?? "";
-  const cli = host.output(["node", "-p", "require.resolve('@expo/cli', {paths: [require.resolve('expo/package.json')]})"], { cwd });
   const source = join(staging, "main.jsbundle");
   const paths = ["--entry-file", entry, "--bundle-output", source, "--assets-dest", target];
-  host.run(["node", cli, "export:embed", ...paths, ...EMBED_OPTIONS], { cwd });
+  host.run(["bun", "x", "--no-install", "expo", "export:embed", ...paths, ...EMBED_OPTIONS], { cwd });
   host.run([join(layer, "hermesc"), "-emit-binary", "-O", "-out", join(target, "main.jsbundle"), source]);
   const signing = ["--sign", "-", "--preserve-metadata=identifier,entitlements,flags", "--timestamp=none"];
   host.run(["codesign", "--force", ...signing, target]);

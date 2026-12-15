@@ -4,7 +4,7 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
-    "eas-build-pre-install": "node ../../packages/native-core/expo-config.ts --check-environment",
+    "eas-build-pre-install": "bun --no-env-file ../../packages/native-core/expo-config.ts --check-environment",
     "dev": "bun run ./scripts/dev.ts",
     "dev:expo": "APP_VARIANT=development expo start --dev-client",
     "build:dev:ios": "eas build --platform ios --profile development",

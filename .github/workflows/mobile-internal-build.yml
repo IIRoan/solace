@@ -117,17 +117,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
+      - uses: ./.github/actions/setup-workspace
         with:
-          node-version-file: .node-version
-
-      - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+          node-for: EAS CLI and React Native
 
       - uses: chainguard-actions/expo-expo-github-action@f202d68400237adfeabf5142b03e4b5aea4e70f8 # 8.2.1
         with:
@@ -199,22 +191,14 @@ jobs:
           sudo docker image prune --all --force > /dev/null
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" /tmp
 
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
-        with:
-          node-version-file: .node-version
-
-      - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
       - uses: chainguard-actions/actions-setup-java@85062aee0f74838a204ba15f5ffcf69e60651582 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: EAS CLI and React Native
 
       - uses: chainguard-actions/expo-expo-github-action@f202d68400237adfeabf5142b03e4b5aea4e70f8 # 8.2.1
         with:
@@ -259,11 +243,6 @@ jobs:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
-        with:
-          node-version-file: .node-version
 
       - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
         with:

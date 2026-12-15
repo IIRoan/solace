@@ -38,6 +38,9 @@ describe("PR test coverage", () => {
         (step) => step.run ?? [],
       );
       expect(commands).toEqual([
+        ...(groups[index] === "native"
+          ? ["bun test scripts/tests/native-fingerprint.test.ts"]
+          : []),
         `bun run test:coverage --group=${groups[index]} --summary="$GITHUB_STEP_SUMMARY"`,
       ]);
       return suitesForGroup(groups[index]).map((suite) => suite.cwd);

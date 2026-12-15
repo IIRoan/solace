@@ -19,6 +19,10 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: Jest and Expo fingerprinting
+      - name: Check native version and patch changes trigger new builds
+        run: bun test scripts/tests/native-fingerprint.test.ts
       - run: bun run test:coverage --group=native --summary="$GITHUB_STEP_SUMMARY"
 
       - name: Upload native coverage

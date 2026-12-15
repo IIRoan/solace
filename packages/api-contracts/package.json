@@ -5,7 +5,7 @@
   "sideEffects": false,
   "private": true,
   "scripts": {
-    "generate": "openapi-typescript openapi.json --output src/generated/schema.ts",
+    "generate": "bun --no-env-file --bun openapi-typescript openapi.json --output src/generated/schema.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: Jest
       - run: bun run test:coverage --group=web --summary="$GITHUB_STEP_SUMMARY"
 
       - name: Upload UI coverage
