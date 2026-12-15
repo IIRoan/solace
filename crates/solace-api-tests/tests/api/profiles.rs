@@ -662,6 +662,23 @@ async fn rate_limits_hold_across_api_processes() {
     }
     let limited = ok(elsewhere.delete("/api/profiles/me/avatar").await);
     assert_eq!(limited.status.as_u16(), 429, "{}", limited.text());
+    use hmac::{KeyInit, Mac};
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(app.env.better_auth_secret.as_bytes())
+        .expect("key");
+    mac.update(format!("profile-avatar|{}", user.id).as_bytes());
+    let key: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    // Both test servers share one OS process, so only the database row proves the processes share the count.
+    let count: i32 = sqlx::query_scalar("SELECT count FROM rate_limit WHERE key = $1")
+        .bind(&key)
+        .fetch_one(&app.db)
+        .await
+        .expect("HMACed rate limit row");
+    assert_eq!(count, 11, "the refused request is counted too");
 }
 
 #[tokio::test]

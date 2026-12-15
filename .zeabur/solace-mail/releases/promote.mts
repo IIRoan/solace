@@ -196,7 +196,11 @@ export async function promoteFrontend(api: Kubernetes) {
   const image = nativeImage(build, "frontend", revision);
   if (!image) return;
   const frontend = await api<Workload>(FRONTEND);
-  if (imageReferences(image).includes(deployedImage(frontend, "frontend"))) return;
+  const index = frontend.spec.template.spec.containers.findIndex(({ name }) => name === "frontend");
+  const envFrom = frontend.spec.template.spec.containers[index]?.envFrom ?? [];
+  // A frontend an older controller released without its runtime config is released again.
+  if (envFrom.some(({ configMapRef }) => configMapRef?.name === WEB_RUNTIME) &&
+      imageReferences(image).includes(deployedImage(frontend, "frontend"))) return;
   const annotations = frontend.metadata.annotations ?? {};
   if (build.spec.notify?.length || annotations["keel.sh/policy"]) {
     throw Error("Frontend deployment must be delegated to the release controller");
@@ -215,13 +219,11 @@ export async function promoteFrontend(api: Kubernetes) {
     }
     release[component] = deployed;
   }
-  const index = frontend.spec.template.spec.containers.findIndex(({ name }) => name === "frontend");
-  const envFrom = (frontend.spec.template.spec.containers[index].envFrom ?? [])
-    .filter(({ configMapRef }) => configMapRef?.name !== WEB_RUNTIME);
+  const others = envFrom.filter(({ configMapRef }) => configMapRef?.name !== WEB_RUNTIME);
   await api(FRONTEND, [
     { op: "test", path: "/metadata/resourceVersion", value: frontend.metadata.resourceVersion },
     { op: "replace", path: `/spec/template/spec/containers/${index}/image`, value: image },
-    { op: "add", path: `/spec/template/spec/containers/${index}/envFrom`, value: [...envFrom, { configMapRef: { name: WEB_RUNTIME } }] },
+    { op: "add", path: `/spec/template/spec/containers/${index}/envFrom`, value: [...others, { configMapRef: { name: WEB_RUNTIME } }] },
     { op: "add", path: "/metadata/annotations", value: { ...annotations, "solace.onl/release": JSON.stringify(release) } },
   ]);
   console.info(`Released frontend ${revision.slice(0, 12)} after both backend rollouts`);
@@ -244,7 +246,8 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
     kind: "Job",
     metadata: { name: `solace-migrate-${revision.slice(0, 12)}`, namespace: "solace-mail", labels },
     spec: {
-      backoffLimit: 3,
+      // Kubernetes' doubling retry delays spread ten attempts over about 35 minutes, enough to outlast a database failover.
+      backoffLimit: 10,
       ttlSecondsAfterFinished: 7 * 24 * 3600,
       template: {
         metadata: { labels },
@@ -257,7 +260,7 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
     },
   });
   if (status === 403) {
-    console.info("Migration Jobs are not permitted yet; serving processes still migrate at startup.");
+    console.info("Migration Jobs are not permitted yet; only an API started without a command migrates.");
     return;
   }
   if (status !== 201 && status !== 409) throw Error(`Migration Job request failed (${status})`);

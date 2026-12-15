@@ -74,9 +74,9 @@ pub async fn sync_due(state: &AppState) {
             if recent {
                 continue;
             }
-            match queries::claim_due(&state.db, &feed.id, feed.last_sync_at).await {
-                Ok(true) => {}
-                Ok(false) => continue,
+            let claimed = match queries::claim_due(&state.db, &feed.id, feed.last_sync_at).await {
+                Ok(Some(claimed)) => claimed,
+                Ok(None) => continue,
                 Err(error) => {
                     tracing::error!(
                         subscription_id = %feed.id,
@@ -85,9 +85,9 @@ pub async fn sync_due(state: &AppState) {
                     );
                     continue;
                 }
-            }
+            };
             // Its own task, so a feed that panics the parser cannot stop every later sync.
-            let (task_state, task_feed) = (state.clone(), feed.clone());
+            let (task_state, task_feed) = (state.clone(), claimed);
             let synced = tokio::spawn(async move {
                 service::sync_feed(&task_state, &task_feed, &task_feed.url).await
             })
@@ -219,6 +219,20 @@ mod tests {
 
         assert_eq!(statuses(&fixture.logs(&never.id).await), ["success"]);
         assert_eq!(statuses(&fixture.logs(&stale.id).await), ["success"]);
+    }
+
+    #[tokio::test]
+    async fn a_feed_paused_after_it_was_listed_is_not_claimed() {
+        let fixture = fixture().await;
+        let feed = fixture.feed("/feed.ics", None, 15).await;
+        fixture
+            .sql(&format!(
+                "UPDATE calendar_subscription SET is_active = false WHERE id = '{}'",
+                feed.id
+            ))
+            .await;
+        let claimed = queries::claim_due(&fixture.state.db, &feed.id, None).await;
+        assert!(claimed.unwrap().is_none());
     }
 
     #[tokio::test]

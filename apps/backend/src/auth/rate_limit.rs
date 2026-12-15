@@ -139,11 +139,12 @@ static LAST_PRUNE_MS: AtomicI64 = AtomicI64::new(0);
 const PRUNE_INTERVAL_MS: i64 = 5 * 60_000;
 const LONGEST_WINDOW_SECONDS: i64 = 3600;
 
-/// Counts the request; `Some(retry_after_seconds)` when it is over the limit.
+/// Counts the request; `Some(retry_after_seconds)` when it is over the limit. Sliding windows restart from each accepted request (Better Auth's rule); fixed ones from the first.
 pub async fn consume(
     db: &DatabaseConnection,
     key: &str,
     rule: Rule,
+    sliding: bool,
 ) -> Result<Option<i64>, sea_orm::DbErr> {
     let now = instant::unix_millis(instant::now());
     let window_start = now - rule.window * 1000;
@@ -153,7 +154,7 @@ pub async fn consume(
         r#"INSERT INTO "rate_limit" ("key", "count", "last_request") VALUES ($1, 1, $2)
            ON CONFLICT ("key") DO UPDATE SET
              "count" = CASE WHEN "rate_limit"."last_request" <= $3 THEN 1 ELSE LEAST("rate_limit"."count" + 1, $4) END,
-             "last_request" = CASE WHEN "rate_limit"."last_request" <= $3 OR "rate_limit"."count" < $5 THEN $2 ELSE "rate_limit"."last_request" END
+             "last_request" = CASE WHEN "rate_limit"."last_request" <= $3 OR ($6 AND "rate_limit"."count" < $5) THEN $2 ELSE "rate_limit"."last_request" END
            RETURNING "count", "last_request""#,
         [
             key.into(),
@@ -161,6 +162,7 @@ pub async fn consume(
             window_start.into(),
             i32::try_from(rule.max + 1).unwrap_or(i32::MAX).into(),
             i32::try_from(rule.max).unwrap_or(i32::MAX).into(),
+            sliding.into(),
         ],
     ))
     .one(db)

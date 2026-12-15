@@ -51,9 +51,23 @@ async fn run(config: Config, command: Vec<String>) -> anyhow::Result<()> {
             db::await_migrations(&db)
                 .await
                 .context("wait for the migrations")?;
-            let jobs = start_jobs(&AppState::new(config, db)?);
+            let mut jobs = start_jobs(&AppState::new(config, db)?);
             tracing::info!("Jobs are running");
-            shutdown_signal().await;
+            // A job ends only by panicking; exiting then lets the platform restart the process.
+            let job_ended = std::future::poll_fn(|cx| {
+                if jobs
+                    .iter_mut()
+                    .any(|job| std::pin::Pin::new(job).poll(cx).is_ready())
+                {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            });
+            tokio::select! {
+                () = shutdown_signal() => {}
+                () = job_ended => anyhow::bail!("a background job stopped"),
+            }
             jobs.iter().for_each(JoinHandle::abort);
             Ok(())
         }

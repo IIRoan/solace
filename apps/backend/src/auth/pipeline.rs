@@ -70,7 +70,7 @@ async fn prepare(state: &AppState, request: Request) -> Result<Request, Rejectio
     if let Some(rule) = rate_limit::rule_for(&path) {
         let ip = rate_limit::client_key_ip(request.headers(), state.config.is_production);
         let key = rate_limit::hashed_key(&state.config.auth_secret, &ip, &path);
-        if let Some(retry_after) = rate_limit::consume(&state.db, &key, rule)
+        if let Some(retry_after) = rate_limit::consume(&state.db, &key, rule, true)
             .await
             .map_err(ApiError::from)?
         {

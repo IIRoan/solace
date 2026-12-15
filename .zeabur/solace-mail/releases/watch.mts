@@ -149,14 +149,16 @@ async function main() {
   };
   const reconcile = reconcileQueue(async () => {
     if (stop.signal.aborted) return;
-    try {
-      await releaseMigrations(api);
-      await promoteFrontend(api);
-      await promote(api);
+    let failed = false;
+    // A failing step never holds back the others; the whole pass is retried.
+    for (const step of [releaseMigrations, promoteFrontend, promote]) {
+      failed = !(await step(api).then(() => true, () => false)) || failed;
+    }
+    if (!failed) {
       reconciled = true;
       clearTimeout(retry);
       retry = undefined;
-    } catch {
+    } else {
       reconciled = false;
       if (!stop.signal.aborted) {
         console.error("Release reconciliation failed; retrying after a delay.");

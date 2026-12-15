@@ -214,15 +214,17 @@ pub async fn directory_key(
         Some(active) => format!("user:{}", active.user.id),
         None => format!("ip:{}", client_ip(&headers)),
     };
-    if let Err(AppError::RateLimited { message, .. }) =
-        rate_limit::enforce(&state, "mail-directory-keys", &key, DIRECTORY_KEY_LIMIT).await
-    {
-        return Ok(plain_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests",
-            &message,
-            None,
-        ));
+    match rate_limit::enforce(&state, "mail-directory-keys", &key, DIRECTORY_KEY_LIMIT).await {
+        Ok(()) => {}
+        Err(AppError::RateLimited { message, .. }) => {
+            return Ok(plain_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests",
+                &message,
+                None,
+            ));
+        }
+        Err(error) => return Err(error),
     }
     match service::directory_key(&state, &email, signed_in.is_some()).await {
         Ok(key) => Ok(Json(key).into_response()),

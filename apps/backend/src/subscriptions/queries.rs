@@ -306,10 +306,7 @@ pub async fn user_timezone<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<String, sea_orm::DbErr> {
-    let settings = match settings::find(db, user_id).await? {
-        Some(settings) => settings,
-        None => settings::create(db, user_id).await?,
-    };
+    let settings = settings::get_or_create(db, user_id).await?;
     Ok(instant::resolve_timezone(Some(&settings.timezone)))
 }
 
@@ -599,26 +596,28 @@ pub async fn due<C: ConnectionTrait>(
         .await
 }
 
-/// Stamps a due feed only if no other process synced it since `seen`, so each scheduled sync runs in one process.
+/// Stamps a feed that is still due and that no other process synced since `seen`, returning its current row; each scheduled sync runs in one process.
 pub async fn claim_due<C: ConnectionTrait>(
     db: &C,
     id: &str,
     seen: Option<TimeDateTime>,
-) -> Result<bool, sea_orm::DbErr> {
+) -> Result<Option<calendar_subscription::Model>, sea_orm::DbErr> {
     let unchanged = match seen {
         Some(at) => calendar_subscription::Column::LastSyncAt.eq(at),
         None => calendar_subscription::Column::LastSyncAt.is_null(),
     };
-    let claimed = calendar_subscription::Entity::update_many()
+    let mut claimed = calendar_subscription::Entity::update_many()
         .col_expr(
             calendar_subscription::Column::LastSyncAt,
             Expr::value(instant::now()),
         )
         .filter(calendar_subscription::Column::Id.eq(id))
+        .filter(calendar_subscription::Column::IsActive.eq(true))
+        .filter(calendar_subscription::Column::EncryptedUrl.is_null())
         .filter(unchanged)
-        .exec(db)
+        .exec_with_returning(db)
         .await?;
-    Ok(claimed.rows_affected == 1)
+    Ok(claimed.pop())
 }
 
 /// Serializes mirror writes per feed until the transaction ends, so concurrent syncs never insert one UID twice.

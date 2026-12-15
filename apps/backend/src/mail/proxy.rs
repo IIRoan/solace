@@ -232,7 +232,7 @@ fn operation(upstream_path: &str) -> &'static str {
 async fn relay(state: &AppState, upstream_path: String, request: Request) -> Response {
     let started = Instant::now();
     let (parts, body) = request.into_parts();
-    if let Err(AppError::RateLimited { message, .. }) = rate_limit::enforce(
+    match rate_limit::enforce(
         state,
         "mail-jmap-proxy",
         &client_ip(&parts.headers),
@@ -240,7 +240,12 @@ async fn relay(state: &AppState, upstream_path: String, request: Request) -> Res
     )
     .await
     {
-        return proxy_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", &message);
+        Ok(()) => {}
+        Err(AppError::RateLimited { message, .. }) => {
+            return proxy_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", &message);
+        }
+        // Mail stays readable while the counters' database is unavailable; Stalwart applies its own limits.
+        Err(_) => tracing::warn!("JMAP proxy rate limit unavailable"),
     }
     let client_authorization = parts
         .headers

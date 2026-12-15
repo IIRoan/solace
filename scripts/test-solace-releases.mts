@@ -269,9 +269,16 @@ test("wait for the ready API and notification replicas on the same revision", as
 
 test("preserve the current frontend and reject other sources and deployers", async () => {
   const { api, builds, frontend, writes } = frontendFixture();
-  frontend.spec.template.spec.containers[0].image = image("frontend");
+  const released: Workload = frontend;
+  released.spec.template.spec.containers[0].image = image("frontend");
+  released.spec.template.spec.containers[0].envFrom = [{ configMapRef: { name: "solace-web-runtime" } }];
   await promoteFrontend(api);
   assert.deepEqual(writes, []);
+  // An older controller released this image without its runtime config.
+  delete released.spec.template.spec.containers[0].envFrom;
+  await promoteFrontend(api);
+  assert.equal(writes.length, 1);
+  writes.length = 0;
   builds.frontend.status.latestImage = image("api");
   await assert.rejects(promoteFrontend(api), /unexpected native image/);
   builds.frontend.status.latestImage = image("frontend", "2");

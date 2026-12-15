@@ -73,6 +73,9 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(file = %file.display(), "Loaded environment file");
     }
     let cli = parse_cli(std::env::args().skip(1))?;
+    settings
+        .frontend_base()
+        .context("FRONTEND_URL must be set")?;
     if cli.test_email || cli.test_push {
         return run_tests(cli, settings).await;
     }
@@ -83,9 +86,6 @@ async fn main() -> anyhow::Result<()> {
         _ => bail!("unexpected arguments: {}", cli.extra.join(" ")),
     };
     let port = settings.port().map_err(anyhow::Error::msg)?;
-    settings
-        .frontend_base()
-        .context("FRONTEND_URL must be set")?;
     let db = connect(&settings).await?;
     let schema = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.clone());
     if release_migrates {

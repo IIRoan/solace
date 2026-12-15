@@ -34,11 +34,14 @@ pub async fn find<C: ConnectionTrait>(
         .await
 }
 
-/// A row of database defaults, or the row a concurrent first read just created.
-pub async fn create<C: ConnectionTrait>(
+/// The user's settings, created from database defaults on first read; a concurrent first read's row wins.
+pub async fn get_or_create<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<user_settings::Model, sea_orm::DbErr> {
+    if let Some(settings) = find(db, user_id).await? {
+        return Ok(settings);
+    }
     let now = crate::instant::now();
     user_settings::Entity::insert(user_settings::ActiveModel {
         id: Set(cuid()),

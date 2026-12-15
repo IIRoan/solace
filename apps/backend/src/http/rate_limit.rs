@@ -33,7 +33,7 @@ pub async fn enforce(
         max: i64::from(limit.requests),
     };
     let key = hashed_key(&state.config.auth_secret, store, key);
-    match consume(&state.db, &key, rule).await? {
+    match consume(&state.db, &key, rule, false).await? {
         None => Ok(()),
         Some(retry_after) => Err(AppError::RateLimited {
             message: format!("Rate limit exceeded. Try again in {retry_after} seconds."),
@@ -44,6 +44,8 @@ pub async fn enforce(
 
 #[cfg(test)]
 mod tests {
+    use sea_orm::ConnectionTrait;
+
     use super::*;
     use crate::config::Config;
     use crate::db::scratch::ScratchDatabase;
@@ -68,5 +70,23 @@ mod tests {
         }
         assert!(enforce(&second, "test-store", "b", limit).await.is_ok());
         assert!(enforce(&second, "other-store", "a", limit).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn steady_traffic_under_the_limit_is_never_refused() {
+        let database = ScratchDatabase::create().await;
+        let state = AppState::new(Config::for_tests(&[]), database.db.clone()).unwrap();
+        let limit = Limit::per_minute(2);
+        // One request every 31 seconds: a window counted from the latest request would refuse the third.
+        for _ in 0..4 {
+            assert!(enforce(&state, "test-store", "steady", limit).await.is_ok());
+            database
+                .db
+                .execute_unprepared(
+                    r#"UPDATE "rate_limit" SET "last_request" = "last_request" - 31000"#,
+                )
+                .await
+                .unwrap();
+        }
     }
 }

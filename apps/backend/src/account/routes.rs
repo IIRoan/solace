@@ -105,7 +105,7 @@ pub async fn validate_invite(
     headers: HeaderMap,
     ValidQuery(query): ValidQuery<InviteTokenQuery>,
 ) -> Result<Response, AppError> {
-    if let Some(message) = over_public_invite_limit(&state, &headers, "validate").await {
+    if let Some(message) = over_public_invite_limit(&state, &headers, "validate").await? {
         let body = InviteValidation::Invalid(InviteInvalid {
             valid: false,
             reason: message,
@@ -123,7 +123,7 @@ pub async fn claim_invite(
     headers: HeaderMap,
     ValidJson(body): ValidJson<ClaimInviteRequest>,
 ) -> Result<Response, AppError> {
-    if let Some(message) = over_public_invite_limit(&state, &headers, "claim").await {
+    if let Some(message) = over_public_invite_limit(&state, &headers, "claim").await? {
         let body = InviteClaimResult::Refused(InviteClaimRefused {
             success: false,
             reason: message,
@@ -138,7 +138,7 @@ async fn over_public_invite_limit(
     state: &AppState,
     headers: &HeaderMap,
     action: &str,
-) -> Option<String> {
+) -> Result<Option<String>, AppError> {
     match rate_limit::enforce(
         state,
         "account-invite-public",
@@ -147,8 +147,9 @@ async fn over_public_invite_limit(
     )
     .await
     {
-        Err(AppError::RateLimited { message, .. }) => Some(message),
-        _ => None,
+        Ok(()) => Ok(None),
+        Err(AppError::RateLimited { message, .. }) => Ok(Some(message)),
+        Err(error) => Err(error),
     }
 }
 

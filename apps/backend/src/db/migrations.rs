@@ -21,8 +21,10 @@ mod m20261207_134208_list_share_settings;
 mod m20261212_150000_audit_lifecycle;
 mod m20261214_142622_mail_trust_records;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, TransactionTrait};
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use std::collections::HashSet;
+
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, TransactionTrait};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, seaql_migrations};
 
 /// The advisory lock every migration runner takes, so the API and the worker starting together apply each migration once.
 const MIGRATION_LOCK: i64 = 0x736f_6c61_6365;
@@ -69,11 +71,25 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     migrated
 }
 
-/// Waits until the release step has applied every migration this build knows, so serving processes never migrate.
+/// Waits until the release step has applied every migration this build knows; newer ones are fine, so a rolled-back build still starts.
 pub async fn await_migrations(db: &DatabaseConnection) -> Result<(), DbErr> {
     let mut announced = false;
     loop {
-        let pending = Migrator::get_pending_migrations(db).await?.len();
+        let applied: HashSet<String> =
+            if SchemaManager::new(db).has_table("seaql_migrations").await? {
+                seaql_migrations::Entity::find()
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .map(|row| row.version)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+        let pending = Migrator::migrations()
+            .iter()
+            .filter(|migration| !applied.contains(migration.name()))
+            .count();
         if pending == 0 {
             return Ok(());
         }
@@ -172,6 +188,15 @@ mod tests {
             .expect("it notices the release")
             .unwrap()
             .unwrap();
+        // A newer release's migration, which this build does not know, must not stop it from starting.
+        scratch
+            .db
+            .execute_unprepared(
+                "INSERT INTO seaql_migrations (version, applied_at) VALUES ('m29991231_000000_from_a_newer_release', 0)",
+            )
+            .await
+            .unwrap();
+        await_migrations(&scratch.db).await.unwrap();
     }
 
     #[tokio::test]
