@@ -46,6 +46,28 @@ export default function LicensesPage() {
           .
         </p>
       </section>
+      <section aria-labelledby="licenses-artwork">
+        <h2
+          id="licenses-artwork"
+          className="text-base font-semibold text-foreground"
+        >
+          Artwork
+        </h2>
+        <p className="mt-2">
+          Background illustrations on the sign-in, privacy, support and licenses
+          pages are by{" "}
+          <a
+            href="https://www.gracile.jp/gallery"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-4 cursor-pointer"
+          >
+            Gracile
+          </a>{" "}
+          (&copy; Gracile). These illustrations remain the artist&apos;s
+          property and are not covered by Solace&apos;s AGPL-3.0 license.
+        </p>
+      </section>
       <section aria-labelledby="licenses-third-party">
         <h2
           id="licenses-third-party"
