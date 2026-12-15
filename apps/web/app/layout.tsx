@@ -5,6 +5,7 @@ import { solaceSans } from "@workspace/ui/lib/fonts";
 import { LoggerBootstrap } from "@/components/logger-bootstrap";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -58,6 +59,7 @@ export default function RootLayout({
       <body
         className={`${solaceSans.variable} bg-background font-sans antialiased`}
       >
+        <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <SurfaceMotionProvider />
         <RouteTransitionProvider>
           <LoggerBootstrap />

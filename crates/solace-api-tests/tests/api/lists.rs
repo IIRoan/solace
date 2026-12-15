@@ -257,6 +257,41 @@ async fn accounts_without_the_grant_see_it_disabled_and_are_refused() {
 }
 
 #[tokio::test]
+async fn the_grant_command_turns_lists_on_once() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let db = solace_server::db::connect(&app.database_url, 1)
+        .await
+        .expect("command pool");
+    solace_server::lists::service::grant_access(&db, &user.id)
+        .await
+        .expect("grant lists");
+    let granted_at: String =
+        sqlx::query_scalar("SELECT granted_at::text FROM list_access WHERE user_id = $1")
+            .bind(&user.id)
+            .fetch_one(&app.db)
+            .await
+            .expect("grant row");
+    solace_server::lists::service::grant_access(&db, &user.id)
+        .await
+        .expect("grant lists again");
+    let kept: String =
+        sqlx::query_scalar("SELECT granted_at::text FROM list_access WHERE user_id = $1")
+            .bind(&user.id)
+            .fetch_one(&app.db)
+            .await
+            .expect("grant row");
+    assert_eq!(kept, granted_at, "a second grant keeps the first");
+    let access: ListsAccess = ok(user
+        .get("/api/lists/access")
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(access, ListsAccess { enabled: true });
+    create(&mut user).await;
+}
+
+#[tokio::test]
 async fn ideas_are_stored_sealed_under_the_id_the_client_proposed() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;

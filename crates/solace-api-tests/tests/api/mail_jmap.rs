@@ -681,6 +681,9 @@ async fn the_mail_health_route_uses_the_private_gate_without_the_public_edge() {
         "DATABASE_URL" => Some("postgresql://test:test@localhost/solace_test_unused".into()),
         "STALWART_BASE_URL" => Some(base.clone()),
         "STALWART_GATE_KEY" => Some(gate_key.into()),
+        "BACKEND_URL" | "FRONTEND_URL" => Some("http://localhost".into()),
+        "STALWART_DEFAULT_DOMAIN" => Some("solace.test".into()),
+        "EMAIL_FROM" => Some("noreply@solace.test".into()),
         _ => None,
     })
     .unwrap();

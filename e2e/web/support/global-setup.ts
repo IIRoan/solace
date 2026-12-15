@@ -1,11 +1,11 @@
 import { API_URL, APP_URL } from "./fixture";
 
-/** Refuses a web build that would talk to a deployed API instead of the disposable loopback one. */
+/** Refuses a web server that would hand the browser a deployed API instead of the disposable loopback one. */
 export default async function globalSetup() {
-  const response = await fetch(`${APP_URL}/login`);
-  const policy = response.headers.get("content-security-policy") ?? "";
-  const connect = policy.split(";").find((directive) => directive.trim().startsWith("connect-src")) ?? "";
-  if (!connect.split(/\s+/).includes(API_URL) || connect.includes("https://")) {
-    throw new Error(`The web build must use NEXT_PUBLIC_API_URL=${API_URL}; rebuild apps/web with the E2E env`);
+  const script = await (await fetch(`${APP_URL}/runtime-config.js`)).text();
+  const json = /Object\.freeze\((\{.*\})\);/s.exec(script)?.[1];
+  const config: unknown = json ? JSON.parse(json) : null;
+  if (typeof config !== "object" || config === null || !("apiUrl" in config) || config.apiUrl !== API_URL) {
+    throw new Error(`The web server must run with SOLACE_API_URL=${API_URL}; restart apps/web with the E2E env`);
   }
 }

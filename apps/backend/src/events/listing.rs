@@ -65,7 +65,7 @@ pub async fn list(
     start: &str,
     end: &str,
 ) -> Result<EventList, AppError> {
-    rate_limit::enforce("event-list", &user.id, Limit::per_minute(120))?;
+    rate_limit::enforce(state, "event-list", &user.id, Limit::per_minute(120)).await?;
     if start.is_empty() || end.is_empty() {
         return Err(AppError::validation(
             "Start and end date parameters are required",

@@ -54,9 +54,8 @@ spec:
           image: zot.zot.svc:5000/solace-mail/frontend@sha256:22e25160a90d46c9fc73cfc2f057cd7e00df732863f1e71883e9cddf5ee136eb
           ports:
             - {name: http, containerPort: 3000}
-          env:
-            - {name: SOLACE_APPLE_TEAM_ID, value: HXJACWP87H}
-            - {name: STALWART_ADMIN_URL, value: "https://mail.solace.onl/admin/"}
+          envFrom:
+            - configMapRef: {name: solace-web-runtime}
           lifecycle:
             preStop:
               sleep: {seconds: 5}

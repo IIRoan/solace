@@ -192,11 +192,15 @@ struct MailIngestEvent {
 
 /// Checks the post as the TypeScript route did, in its order: configuration, size, signature with its rate limits, then JSON and shape.
 pub async fn receive(
-    secret: Option<&str>,
+    state: &AppState,
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Payload, Refusal> {
-    let secret = secret.ok_or(Refusal::Unconfigured)?;
+    let secret = state
+        .config
+        .stalwart_webhook_secret
+        .as_deref()
+        .ok_or(Refusal::Unconfigured)?;
     let declared = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -219,20 +223,28 @@ pub async fn receive(
         .and_then(|value| value.to_str().ok());
     if !signature_is_valid(text, signature, secret) {
         limit(
+            state,
             "stalwart-webhook-unsigned",
             &client_ip(headers),
             UNSIGNED_LIMIT,
-        )?;
+        )
+        .await?;
         return Err(Refusal::BadSignature);
     }
-    limit("stalwart-webhook-signed", "stalwart-ingest", SIGNED_LIMIT)?;
+    limit(
+        state,
+        "stalwart-webhook-signed",
+        "stalwart-ingest",
+        SIGNED_LIMIT,
+    )
+    .await?;
     let value: Value = serde_json::from_str(text).map_err(|_| Refusal::InvalidJson)?;
     validate(Some(&value)).map_err(|_| Refusal::InvalidPayload)
 }
 
-/// Like the other in-memory limits, a poisoned store lets the request through.
-fn limit(store: &'static str, key: &str, limit: Limit) -> Result<(), Refusal> {
-    match rate_limit::enforce(store, key, limit) {
+/// A limiter whose database is unreachable lets the signed ingest through rather than drop mail pushes.
+async fn limit(state: &AppState, store: &str, key: &str, limit: Limit) -> Result<(), Refusal> {
+    match rate_limit::enforce(state, store, key, limit).await {
         Err(AppError::RateLimited { message, .. }) => Err(Refusal::RateLimited(message)),
         _ => Ok(()),
     }
@@ -543,7 +555,10 @@ mod tests {
         let body = r#"{"events":[]}"#;
         let mut headers = HeaderMap::new();
         headers.insert("x-signature", HeaderValue::from_str(&sign(body)).unwrap());
-        let refusal = receive(None, &headers, Body::from(body)).await.unwrap_err();
+        let state = AppState::new(Config::for_tests(&[]), Default::default()).unwrap();
+        let refusal = receive(&state, &headers, Body::from(body))
+            .await
+            .unwrap_err();
         let response = refusal.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -557,14 +572,16 @@ mod tests {
 
     #[tokio::test]
     async fn bodies_are_signed_as_request_text_decodes_them() {
+        let state = AppState::new(
+            Config::for_tests(&[("STALWART_WEBHOOK_SECRET", SECRET)]),
+            Default::default(),
+        )
+        .unwrap();
         let received = |raw: &'static [u8], signed: &str| {
             let mut headers = HeaderMap::new();
             headers.insert("x-signature", HeaderValue::from_str(&sign(signed)).unwrap());
-            async move {
-                receive(Some(SECRET), &headers, Body::from(raw))
-                    .await
-                    .map(drop)
-            }
+            let state = &state;
+            async move { receive(state, &headers, Body::from(raw)).await.map(drop) }
         };
         assert_eq!(
             received(b"\xef\xbb\xbf{}", "{}").await,
@@ -710,7 +727,7 @@ mod tests {
             "DATABASE_URL" => Some(database.url.clone()),
             "BETTER_AUTH_SECRET" => Some("solace-test-auth-secret-0123456789abcdef".into()),
             "EMAIL_FROM" => Some(NOREPLY.into()),
-            _ => None,
+            _ => Config::test_value(name),
         })
         .unwrap();
         seed_user(&database.db).await;

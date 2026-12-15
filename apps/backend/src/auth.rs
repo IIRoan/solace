@@ -11,7 +11,7 @@ mod passkeys;
 pub mod password;
 mod passwords;
 pub mod pipeline;
-mod rate_limit;
+pub(crate) mod rate_limit;
 mod recovery;
 pub mod session;
 mod sessions;

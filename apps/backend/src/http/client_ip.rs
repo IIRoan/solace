@@ -1,4 +1,4 @@
-//! The client address for rate limits: `getClientIp` from `lib/rate-limit.ts`, used in memory only and never stored.
+//! The client address for rate limits: `getClientIp` from `lib/rate-limit.ts`, stored only as a keyed HMAC in `rate_limit`.
 
 use std::net::IpAddr;
 

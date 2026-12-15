@@ -10,6 +10,7 @@ use solace_api_types::health::{ConnectionTest, HealthStatus, MailHealthFailure};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::error::AppError;
 use crate::http::client_ip::client_ip;
 use crate::http::rate_limit::{self, Limit};
 use crate::instant;
@@ -96,8 +97,10 @@ async fn metadata_health(state: &AppState, headers: &HeaderMap, expiry: bool) ->
     } else {
         "mail-policy-health"
     };
-    let status = if rate_limit::enforce(store, &client_ip(headers), Limit::per_minute(30)).is_err()
-    {
+    let status = if matches!(
+        rate_limit::enforce(state, store, &client_ip(headers), Limit::per_minute(30)).await,
+        Err(AppError::RateLimited { .. })
+    ) {
         StatusCode::TOO_MANY_REQUESTS
     } else {
         match monitor::health(state).await {

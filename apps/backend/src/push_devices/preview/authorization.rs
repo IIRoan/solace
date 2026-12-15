@@ -107,10 +107,12 @@ async fn reader(state: &AppState, headers: &HeaderMap) -> Result<PreviewReader, 
         return Err(AppError::Unauthenticated);
     }
     rate_limit::enforce(
+        state,
         "notification-preview",
         &claims.device,
         Limit::per_minute(120),
-    )?;
+    )
+    .await?;
     let user_id = current_owner(state, &claims.session, &claims.device, claims.stepped_up)
         .await?
         .ok_or(AppError::Unauthenticated)?;

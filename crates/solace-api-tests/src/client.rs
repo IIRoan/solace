@@ -60,6 +60,14 @@ impl Agent {
         })
     }
 
+    /// The same client, cookies and address, talking to another server.
+    pub fn at(&self, base_url: &str) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            ..self.clone()
+        }
+    }
+
     pub fn client_ip(&self) -> &str {
         &self.client_ip
     }

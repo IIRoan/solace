@@ -1,4 +1,4 @@
-//! Schema migrations, applied in order at startup and recorded in `seaql_migrations`; each runs in its own transaction.
+//! Schema migrations, applied in order by the release step (`solace-server migrate`) and recorded in `seaql_migrations`; each runs in its own transaction.
 
 mod m20260928_150000_prisma_baseline;
 mod m20261028_120000_encrypted_only_content;
@@ -69,6 +69,22 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     migrated
 }
 
+/// Waits until the release step has applied every migration this build knows, so serving processes never migrate.
+pub async fn await_migrations(db: &DatabaseConnection) -> Result<(), DbErr> {
+    let mut announced = false;
+    loop {
+        let pending = Migrator::get_pending_migrations(db).await?.len();
+        if pending == 0 {
+            return Ok(());
+        }
+        if !announced {
+            tracing::info!(pending, "Waiting for the release to apply migrations");
+            announced = true;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -136,6 +152,26 @@ mod tests {
             "{error}"
         );
         assert!(schema(&stale.db).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn serving_processes_wait_until_the_release_step_migrates() {
+        let scratch = ScratchDatabase::empty().await;
+        let waiting = tokio::spawn({
+            let db = scratch.db.clone();
+            async move { await_migrations(&db).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !waiting.is_finished(),
+            "nothing serves before the schema is current"
+        );
+        migrate(&scratch.db).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
+            .await
+            .expect("it notices the release")
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend,
+  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend, releaseMigrations,
 } from "./promote.mts";
 
 type Resource = {
@@ -150,6 +150,7 @@ async function main() {
   const reconcile = reconcileQueue(async () => {
     if (stop.signal.aborted) return;
     try {
+      await releaseMigrations(api);
       await promoteFrontend(api);
       await promote(api);
       reconciled = true;

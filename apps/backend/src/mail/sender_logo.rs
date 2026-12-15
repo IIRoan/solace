@@ -77,7 +77,7 @@ pub async fn logo(
     State(state): State<AppState>,
     ValidJson(body): ValidJson<MailSenderLogoRequest>,
 ) -> Result<Json<MailSenderLogo>, AppError> {
-    rate_limit::enforce("mail-sender-logo", &user.id, Limit::per_minute(120))?;
+    rate_limit::enforce(&state, "mail-sender-logo", &user.id, Limit::per_minute(120)).await?;
     let logo = match CACHE.get(&body.domain) {
         Some(logo) => logo,
         None => {

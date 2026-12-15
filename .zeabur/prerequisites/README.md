@@ -6,7 +6,7 @@ The frontend build reads Chainguard pull credentials from the existing `chaingua
 
 Review server-side diffs and preserve the existing field owners, Secret references, volume bindings and resource names. Apply only the resources changed by the deployment. Never reinitialize the live release-image ConfigMap or retarget Stalwart's active Build while applying unrelated prerequisites.
 
-The private repository configures Flux to read this repository's protected default branch. Shared Solace workloads reconcile first, then Stalwart A, then B, with peer-readiness protection between mail replicas. API and notification images are delegated to native Zeabur/Keel updates. The frontend release controller waits for complete API and notification rollouts of the same Git revision before changing the frontend image.
+The private repository configures Flux to read this repository's protected default branch. Shared Solace workloads reconcile first, then Stalwart A, then B, with peer-readiness protection between mail replicas. API and notification images are delegated to native Zeabur/Keel updates. The frontend release controller waits for complete API and notification rollouts of the same Git revision before changing the frontend image. It also creates each API build's migration Job, which needs the `batch/jobs` create rule in `production-releases.yaml`; without it the controller logs the refusal and the API keeps migrating at startup.
 
 Frontend Build notifications and its `keel.sh/policy` annotation must be absent, and its Flux `ssa: Ignore` delegation must remain. The release-controller Deployment omits `spec.replicas` so an operator can pause it for recovery without Flux resuming it.
 

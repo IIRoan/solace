@@ -504,8 +504,11 @@ async fn mirror(
             people.truncate(crate::http::schemas::MAX_EVENT_PARTICIPANTS);
         }
     }
-    let counts = reconcile(&state.db, feed, &parsed.events).await?;
-    queries::record_sync(&state.db, &feed.id, None, Some(validators)).await?;
+    let mirror = state.db.begin().await?;
+    queries::lock_feed_mirror(&mirror, &feed.id).await?;
+    let counts = reconcile(&mirror, feed, &parsed.events).await?;
+    queries::record_sync(&mirror, &feed.id, None, Some(validators)).await?;
+    mirror.commit().await?;
     let outcome = SyncOutcome {
         error_message: None,
         added: counts.added,
@@ -909,7 +912,7 @@ pub(crate) mod tests {
         let config = Config::from_lookup(|name| match name {
             "DATABASE_URL" => Some(url.clone()),
             "BETTER_AUTH_SECRET" => Some("solace-test-auth-secret-0123456789abcdef".into()),
-            _ => None,
+            _ => Config::test_value(name),
         })
         .unwrap();
         let mut state = AppState::new(config, database.db.clone()).unwrap();

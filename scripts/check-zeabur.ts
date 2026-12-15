@@ -22,7 +22,11 @@ const CLUSTER_KINDS = [
   "ValidatingAdmissionPolicyBinding",
 ];
 const STAGES = { solace: ".", "solace-stalwart-a": "solace-mail/stalwart-a", "solace-stalwart-b": "solace-mail/stalwart-b" };
-const RELEASE_CONTAINERS = { "stalwart-a": "stalwart", "stalwart-b": "stalwart", "solace-api": "api", notifications: "worker" };
+const RELEASE_CONTAINERS = {
+  "stalwart-a": "stalwart", "stalwart-b": "stalwart", "solace-api": "api", "solace-api-jobs": "api", notifications: "worker",
+};
+// Each process type runs from the same image with its own command; the release step runs `migrate` (`releases/promote.mts`).
+const PROCESS_TYPES = [["solace-api", "api", "serve"], ["solace-api-jobs", "api", "jobs"], ["notifications", "worker", "run"]];
 
 // One type serves every kind of manifest; a field a manifest lacks fails the check that reads it.
 type Manifest = any;
@@ -124,6 +128,10 @@ function check(flux: string, gatewayDir?: string): void {
       checkServiceTargets(network, api, "solace-api", "solace-api-direct");
       checkFrontend(network, docs);
       checkGateway(findResource(docs, "Deployment", "notifications"), docs, "mail-gate");
+      checkGateway(findResource(docs, "Deployment", "solace-api-jobs"), docs, "mail-gate");
+      for (const [name, container, command] of PROCESS_TYPES) {
+        assert.deepEqual(findContainer(findResource(docs, "Deployment", name), container).args, [command], name);
+      }
       checkRedis(docs, network);
       for (const name of ["app-database", "mail-database"]) {
         const { parameters } = findResource(docs, "Cluster", name).spec.postgresql;

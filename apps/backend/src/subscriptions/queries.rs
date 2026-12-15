@@ -12,13 +12,13 @@ use sea_orm::{
 use crate::db::cuid;
 use crate::db::entities::{
     calendar, calendar_event, calendar_subscription, calendar_sync_log, recurrence_exception,
-    user_settings,
 };
 use crate::entity_metadata::{EncryptedName, apply_name};
 use crate::events::queries as events;
 use crate::instant;
 use crate::integrations::ics::parse::{NewEvent, ParsedEvent};
 use crate::integrations::ics::{RecurrenceRule, resolve_timezone};
+use crate::settings::queries as settings;
 
 pub async fn owned_with_calendars<C: ConnectionTrait>(
     db: &C,
@@ -306,20 +306,9 @@ pub async fn user_timezone<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<String, sea_orm::DbErr> {
-    let settings = user_settings::Entity::find()
-        .filter(user_settings::Column::UserId.eq(user_id))
-        .one(db)
-        .await?;
-    let settings = match settings {
+    let settings = match settings::find(db, user_id).await? {
         Some(settings) => settings,
-        None => {
-            user_settings::ActiveModel {
-                user_id: Set(user_id.to_owned()),
-                ..Default::default()
-            }
-            .insert(db)
-            .await?
-        }
+        None => settings::create(db, user_id).await?,
     };
     Ok(instant::resolve_timezone(Some(&settings.timezone)))
 }
@@ -608,6 +597,39 @@ pub async fn due<C: ConnectionTrait>(
         .order_by_asc(calendar_subscription::Column::LastSyncAt)
         .all(db)
         .await
+}
+
+/// Stamps a due feed only if no other process synced it since `seen`, so each scheduled sync runs in one process.
+pub async fn claim_due<C: ConnectionTrait>(
+    db: &C,
+    id: &str,
+    seen: Option<TimeDateTime>,
+) -> Result<bool, sea_orm::DbErr> {
+    let unchanged = match seen {
+        Some(at) => calendar_subscription::Column::LastSyncAt.eq(at),
+        None => calendar_subscription::Column::LastSyncAt.is_null(),
+    };
+    let claimed = calendar_subscription::Entity::update_many()
+        .col_expr(
+            calendar_subscription::Column::LastSyncAt,
+            Expr::value(instant::now()),
+        )
+        .filter(calendar_subscription::Column::Id.eq(id))
+        .filter(unchanged)
+        .exec(db)
+        .await?;
+    Ok(claimed.rows_affected == 1)
+}
+
+/// Serializes mirror writes per feed until the transaction ends, so concurrent syncs never insert one UID twice.
+pub async fn lock_feed_mirror<C: ConnectionTrait>(db: &C, id: &str) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 110014))",
+        [id.into()],
+    ))
+    .await
+    .map(|_| ())
 }
 
 /// Deletes every feed's sync logs beyond its `keep` most recent.

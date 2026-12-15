@@ -9,8 +9,8 @@ import {
 import { HOME_PATH } from "../../lib/app-routes";
 
 const originalEnv = {
-  NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
-  NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+  SOLACE_API_URL: process.env.SOLACE_API_URL,
+  SOLACE_APP_URL: process.env.SOLACE_APP_URL,
 };
 
 type TestGlobal = typeof globalThis & {
@@ -22,8 +22,8 @@ const originalWindow = testGlobal.window;
 
 describe("api-url helpers", () => {
   beforeEach(() => {
-    delete process.env.NEXT_PUBLIC_API_URL;
-    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.SOLACE_API_URL;
+    delete process.env.SOLACE_APP_URL;
     delete testGlobal.window;
   });
 
@@ -34,22 +34,47 @@ describe("api-url helpers", () => {
       delete testGlobal.window;
     }
 
-    process.env.NEXT_PUBLIC_API_URL = originalEnv.NEXT_PUBLIC_API_URL;
-    process.env.NEXT_PUBLIC_APP_URL = originalEnv.NEXT_PUBLIC_APP_URL;
+    process.env.SOLACE_API_URL = originalEnv.SOLACE_API_URL;
+    process.env.SOLACE_APP_URL = originalEnv.SOLACE_APP_URL;
   });
 
-  it("prefers NEXT_PUBLIC_API_URL when provided", () => {
-    process.env.NEXT_PUBLIC_API_URL = "https://api.solace.test";
+  it("prefers SOLACE_API_URL when provided", () => {
+    process.env.SOLACE_API_URL = "https://api.solace.test";
 
     expect(getApiBaseUrl()).toBe("https://api.solace.test");
   });
 
+  it("reads the browser's URLs from the runtime config, never its build env", () => {
+    process.env.SOLACE_API_URL = "https://api.build.test";
+    process.env.SOLACE_APP_URL = "https://app.build.test";
+    testGlobal.window = {
+      location: { origin: "https://app.solace.test" },
+      __SOLACE_CONFIG__: {
+        apiUrl: "https://api.solace.test",
+        appUrl: "https://app.solace.test",
+      },
+    } as Window & typeof globalThis;
+
+    expect(getApiBaseUrl()).toBe("https://api.solace.test");
+    expect(getAppBaseUrl()).toBe("https://app.solace.test");
+    expect(getSafeAuthCallbackUrl("https://api.build.test/x")).toBeNull();
+  });
+
+  it("falls back to port 4001 on the browser host without a runtime config", () => {
+    testGlobal.window = {
+      location: { origin: "https://dev.solace.test:4000" },
+    } as Window & typeof globalThis;
+
+    expect(getApiBaseUrl()).toBe("https://dev.solace.test:4001");
+    expect(getAppBaseUrl()).toBe("https://dev.solace.test:4000");
+  });
+
   it("remaps a localhost API url to the current browser host on LAN", () => {
-    process.env.NEXT_PUBLIC_API_URL = "http://localhost:4001";
     testGlobal.window = {
       location: {
         origin: "http://192.168.88.246:4000",
       },
+      __SOLACE_CONFIG__: { apiUrl: "http://localhost:4001" },
     } as Window & typeof globalThis;
 
     expect(getApiBaseUrl()).toBe("http://192.168.88.246:4001");
@@ -59,32 +84,32 @@ describe("api-url helpers", () => {
     expect(getApiBaseUrl()).toBe("http://localhost:4001");
   });
 
-  it("uses NEXT_PUBLIC_APP_URL as the app base url", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+  it("uses SOLACE_APP_URL as the app base url", () => {
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     expect(getAppBaseUrl()).toBe("https://app.solace.test");
   });
 
   it("remaps a localhost app url to the current browser host on LAN", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "http://localhost:4000";
     testGlobal.window = {
       location: {
         origin: "http://192.168.88.246:4000",
       },
+      __SOLACE_CONFIG__: { appUrl: "http://localhost:4000" },
     } as Window & typeof globalThis;
 
     expect(getAppBaseUrl()).toBe("http://192.168.88.246:4000");
   });
 
   it("rejects callback urls from untrusted origins", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
-    process.env.NEXT_PUBLIC_API_URL = "https://api.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_API_URL = "https://api.solace.test";
 
     expect(getSafeAuthCallbackUrl("https://evil.test/steal")).toBeNull();
   });
 
   it("accepts relative callback urls and resolves them against the app origin", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     expect(getSafeAuthCallbackUrl("/calendar?from=signin")).toBe(
       "https://app.solace.test/calendar?from=signin",
@@ -92,7 +117,7 @@ describe("api-url helpers", () => {
   });
 
   it("returns an internal redirect target when the callback stays on the app origin", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     expect(
       resolveAuthRedirectTarget(
@@ -106,8 +131,8 @@ describe("api-url helpers", () => {
   });
 
   it("returns an external redirect target when the callback points at the api origin", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
-    process.env.NEXT_PUBLIC_API_URL = "https://api.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_API_URL = "https://api.solace.test";
 
     expect(
       resolveAuthRedirectTarget(
@@ -121,7 +146,7 @@ describe("api-url helpers", () => {
   });
 
   it("keeps next paths that resolve to another origin on the app", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     for (const nextPath of [
       "//evil.test/phish",
@@ -145,7 +170,7 @@ describe("api-url helpers", () => {
   });
 
   it("never turns a same-origin callback into a protocol-relative path", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     for (const callbackUrl of [
       "https://app.solace.test//evil.test/phish",
@@ -160,7 +185,7 @@ describe("api-url helpers", () => {
   });
 
   it("falls back to a safe relative next path when the callback is invalid", () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://app.solace.test";
+    process.env.SOLACE_APP_URL = "https://app.solace.test";
 
     expect(
       resolveAuthRedirectTarget("https://evil.test/phish", "http://[::1"),

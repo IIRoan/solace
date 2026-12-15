@@ -1377,7 +1377,7 @@ pub mod tests {
             "STALWART_DEFAULT_DOMAIN" => Some("solace.test".into()),
             "STALWART_PROVISION_TOKEN" => Some("token-1".into()),
             "MAIL_BRIDGE_HMAC_KEY" => Some("ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=".into()),
-            _ => None,
+            _ => Config::test_value(name),
         })
         .unwrap();
         let state = AppState::new(config, database.db.clone()).unwrap();
@@ -1630,7 +1630,7 @@ pub mod tests {
             "BACKEND_URL" => Some("https://api.solace.test/".into()),
             "STALWART_BASE_URL" => Some(fake.base_url.clone()),
             "STALWART_DEFAULT_DOMAIN" => Some("solace.test".into()),
-            _ => None,
+            _ => Config::test_value(name),
         })
         .unwrap();
         AppState::new(config, sea_orm::DatabaseConnection::default()).unwrap()

@@ -9,8 +9,8 @@ import { Readable } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { affected, stalwartFiles } from "./solace-release-request.mts";
 import {
-  ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, SOURCE, promote, promoteFrontend, readRequests,
-  type Build, type Kubernetes, type Workload,
+  ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, JOBS, SOURCE, promote, promoteFrontend, readRequests,
+  releaseMigrations, type Build, type Kubernetes, type Workload,
 } from "../.zeabur/solace-mail/releases/promote.mts";
 import { reconcileQueue, releaseState, watchEvents, watchResource } from "../.zeabur/solace-mail/releases/watch.mts";
 
@@ -163,6 +163,52 @@ function frontendFixture() {
   };
 }
 
+function migrationFixture(status = 201) {
+  const { api, builds, backends } = frontendFixture();
+  const server: Workload = backends["solace-api"];
+  const env = [{ name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "app-postgres-url", key: "DATABASE_URL" } } }];
+  const envFrom = [{ secretRef: { name: "api-runtime" } }];
+  server.spec.template.spec = {
+    containers: [{ name: "edge", image: "haproxy" }, { ...server.spec.template.spec.containers[0], env, envFrom, readinessProbe: {} }],
+    affinity: { podAntiAffinity: {} }, nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Always",
+  };
+  const created: [string, { metadata: { name: string }; spec: { template: { spec: Record<string, unknown> } } }][] = [];
+  const create = async (path: string, body: object) => {
+    created.push([path, body as (typeof created)[number][1]]);
+    return status;
+  };
+  return { api, builds, created, create, env, envFrom };
+}
+
+test("run each API revision's migrations as a Job in the API's environment", async () => {
+  const { api, builds, created, create, env, envFrom } = migrationFixture();
+  await releaseMigrations(api, create);
+  assert.equal(created.length, 1);
+  const [path, job] = created[0];
+  assert.equal(path, JOBS);
+  assert.equal(job.metadata.name, `solace-migrate-${revision.slice(0, 12)}`);
+  const pod = JSON.parse(JSON.stringify(job.spec.template.spec));
+  assert.deepEqual(pod, {
+    nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Never",
+    containers: [{ name: "migrate", image: builds.api.status.latestImage, args: ["migrate"], env, envFrom }],
+  });
+});
+
+test("start no migrations for an unfinished build and tolerate missing Job permissions", async () => {
+  for (const patch of [{ latestRevision: "b".repeat(40) }, { conditions: [] }]) {
+    const { api, builds, created, create } = migrationFixture();
+    Object.assign(builds.api.status, patch);
+    await releaseMigrations(api, create);
+    assert.deepEqual(created, []);
+  }
+  for (const status of [403, 409]) {
+    const { api, create } = migrationFixture(status);
+    await releaseMigrations(api, create);
+  }
+  const { api, create } = migrationFixture(500);
+  await assert.rejects(releaseMigrations(api, create), /Migration Job request failed/);
+});
+
 test("promote the frontend and record the approved images together", async () => {
   const { api, writes, builds, backends } = frontendFixture();
   const frontend = builds.frontend.status.latestImage;
@@ -175,6 +221,7 @@ test("promote the frontend and record the approved images together", async () =>
   assert.deepEqual(writes, [[FRONTEND, [
     { op: "test", path: "/metadata/resourceVersion", value: "17" },
     { op: "replace", path: "/spec/template/spec/containers/0/image", value: frontend },
+    { op: "add", path: "/spec/template/spec/containers/0/envFrom", value: [{ configMapRef: { name: "solace-web-runtime" } }] },
     { op: "add", path: "/metadata/annotations", value: {
       "kustomize.toolkit.fluxcd.io/ssa": "Ignore", "solace.onl/release": JSON.stringify(approved),
     } },

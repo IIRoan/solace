@@ -26,10 +26,12 @@ pub async fn authorize(
     input: NotificationPreviewAuthorizationRequest,
 ) -> Result<NotificationPreviewAuthorization, AppError> {
     rate_limit::enforce(
+        state,
         "notification-preview-grant",
         &user.id,
         Limit::per_minute(30),
-    )?;
+    )
+    .await?;
     let hash = super::super::token_hash(&input.token);
     let device = push_device::Entity::find()
         .filter(push_device::Column::UserId.eq(&user.id))

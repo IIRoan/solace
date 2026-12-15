@@ -1,4 +1,7 @@
-export function GET(): Response {
+import { connection } from "next/server";
+
+export async function GET(): Promise<Response> {
+  await connection();
   const headers = { "Cache-Control": "no-store" };
   const configured = process.env.STALWART_ADMIN_URL;
   if (!configured) return new Response(null, { status: 404, headers });

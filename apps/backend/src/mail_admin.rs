@@ -21,7 +21,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     if request.uri().path() != "/api/internal/stalwart/admin-access" {
         return next.run(request).await;
     }
-    let mut response = match gateway_access(&state, request.headers()) {
+    let mut response = match gateway_access(&state, request.headers()).await {
         Ok(()) => next.run(request).await,
         Err(error) => error.into_response(),
     };
@@ -32,7 +32,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     response
 }
 
-fn gateway_access(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), AppError> {
+async fn gateway_access(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), AppError> {
     let denied = || AppError::NotFound("Not Found".into());
     let expected = state
         .config
@@ -55,10 +55,12 @@ fn gateway_access(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(
         .and_then(|value| value.parse::<std::net::IpAddr>().ok())
         .ok_or_else(denied)?;
     rate_limit::enforce(
+        state,
         "stalwart-admin-access",
         &ip.to_string(),
         Limit::per_minute(240),
     )
+    .await
 }
 
 #[utoipa::path(

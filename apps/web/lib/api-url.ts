@@ -1,6 +1,30 @@
 import { HOME_PATH } from "./app-routes";
 
 const AUTH_REDIRECT_FALLBACK_PATH = HOME_PATH;
+
+export type SolaceRuntimeConfig = { apiUrl?: string; appUrl?: string };
+
+declare global {
+  interface Window {
+    /** Set by `/runtime-config.js`, which runs before any Next.js code. */
+    __SOLACE_CONFIG__?: Readonly<SolaceRuntimeConfig>;
+  }
+}
+
+/** Deployment URLs come from the server's runtime env, so one image serves any environment. */
+export function readServerRuntimeConfig(): SolaceRuntimeConfig {
+  return {
+    apiUrl: process.env.SOLACE_API_URL || undefined,
+    appUrl: process.env.SOLACE_APP_URL || undefined,
+  };
+}
+
+function runtimeUrl(key: keyof SolaceRuntimeConfig) {
+  return typeof window === "undefined"
+    ? readServerRuntimeConfig()[key]
+    : window.__SOLACE_CONFIG__?.[key];
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 function isLoopbackHost(hostname?: string | null) {
@@ -44,12 +68,12 @@ function remapLoopbackUrlForBrowser(urlString: string): string {
   }
 }
 
-/** API base URL precedence: NEXT_PUBLIC_API_URL, then browser origin on port 4001, then localhost. */
+/** API base URL precedence: SOLACE_API_URL, then browser origin on port 4001, then localhost. */
 export const getApiBaseUrl = () => {
-  const configuredUrl = process.env.NEXT_PUBLIC_API_URL;
+  const apiUrl = runtimeUrl("apiUrl");
 
-  if (configuredUrl) {
-    return remapLoopbackUrlForBrowser(configuredUrl);
+  if (apiUrl) {
+    return remapLoopbackUrlForBrowser(apiUrl);
   }
 
   const browserOrigin = getBrowserOriginUrl();
@@ -62,11 +86,11 @@ export const getApiBaseUrl = () => {
   return "http://localhost:4001";
 };
 
-/** App base URL precedence: NEXT_PUBLIC_APP_URL, then browser origin, then localhost. */
+/** App base URL precedence: SOLACE_APP_URL, then browser origin, then localhost. */
 export const getAppBaseUrl = () => {
-  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
-  if (configuredUrl) {
-    return remapLoopbackUrlForBrowser(configuredUrl);
+  const appUrl = runtimeUrl("appUrl");
+  if (appUrl) {
+    return remapLoopbackUrlForBrowser(appUrl);
   }
 
   return (
@@ -118,8 +142,8 @@ export const getSafeAuthCallbackUrl = (callbackUrl?: string | null) => {
       [
         getAppBaseUrl(),
         getApiBaseUrl(),
-        process.env.NEXT_PUBLIC_APP_URL,
-        process.env.NEXT_PUBLIC_API_URL,
+        runtimeUrl("appUrl"),
+        runtimeUrl("apiUrl"),
       ].flatMap((value) => {
         const origin = toOrigin(value);
         return origin ? [origin] : [];

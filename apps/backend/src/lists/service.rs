@@ -39,6 +39,22 @@ fn not_found() -> AppError {
     AppError::NotFound("Idea not found".into())
 }
 
+/// `solace-server grant-lists`: turns Lists on for one account; a second grant keeps the first.
+pub async fn grant_access<C: ConnectionTrait>(db: &C, user_id: &str) -> Result<(), sea_orm::DbErr> {
+    list_access::Entity::insert(list_access::ActiveModel {
+        user_id: Set(user_id.to_owned()),
+        granted_at: Set(instant::now()),
+    })
+    .on_conflict(
+        sea_orm::sea_query::OnConflict::column(list_access::Column::UserId)
+            .do_nothing()
+            .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await
+    .map(|_| ())
+}
+
 async fn enabled(state: &AppState, user: &RouteUser) -> Result<bool, AppError> {
     Ok(list_access::Entity::find_by_id(user.id.clone())
         .one(&state.db)
@@ -268,7 +284,7 @@ pub async fn preview(
     url: &str,
 ) -> Result<ListLinkPreview, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-link-preview", &user.id, Limit::per_minute(30))?;
+    rate_limit::enforce(state, "list-link-preview", &user.id, Limit::per_minute(30)).await?;
     preview::preview(&state.safe_fetch, state.igdb.as_deref(), url).await
 }
 
@@ -280,7 +296,7 @@ pub async fn search(
 ) -> Result<ListSearchResults, AppError> {
     require_access(state, user).await?;
     // Four sites per search, so the same 90 searches a minute as when one request asked them all.
-    rate_limit::enforce("list-search", &user.id, Limit::per_minute(360))?;
+    rate_limit::enforce(state, "list-search", &user.id, Limit::per_minute(360)).await?;
     let results =
         title_search::search(&state.safe_fetch, state.igdb.as_deref(), query, source).await;
     Ok(ListSearchResults { results })
@@ -293,7 +309,7 @@ pub async fn places(
 ) -> Result<ListPlaceSearchResults, AppError> {
     require_access(state, user).await?;
     // Every pause in typing makes two Apple calls, and Apple allows the whole team 25,000 a day.
-    rate_limit::enforce("list-places", &user.id, Limit::per_minute(60))?;
+    rate_limit::enforce(state, "list-places", &user.id, Limit::per_minute(60)).await?;
     let found = match state.apple_maps.as_deref() {
         Some(maps) => {
             // The server's own address would rank places near the data centre, so the account's zone stands in for where the user is.
@@ -322,7 +338,7 @@ pub async fn place_map(
 ) -> Result<ListPlaceMap, AppError> {
     require_access(state, user).await?;
     // Clients ask only once the highlighted place settles, and Apple counts every map against the team's daily allowance.
-    rate_limit::enforce("list-place-map", &user.id, Limit::per_minute(60))?;
+    rate_limit::enforce(state, "list-place-map", &user.id, Limit::per_minute(60)).await?;
     let at = (request.latitude, request.longitude);
     let dark = request.color_scheme == ListMapColorScheme::Dark;
     let image = match state.apple_maps.as_deref() {
@@ -343,7 +359,13 @@ pub async fn where_to_watch(
     request: ListWhereToWatchRequest,
 ) -> Result<ListWhereToWatch, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-where-to-watch", &user.id, Limit::per_minute(60))?;
+    rate_limit::enforce(
+        state,
+        "list-where-to-watch",
+        &user.id,
+        Limit::per_minute(60),
+    )
+    .await?;
     let services = watch::where_to_watch(&state.safe_fetch, &request).await?;
     Ok(ListWhereToWatch { services })
 }

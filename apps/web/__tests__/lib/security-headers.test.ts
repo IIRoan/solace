@@ -2,14 +2,13 @@ import { describe, expect, it } from "@jest/globals";
 
 import {
   buildContentSecurityPolicy,
-  buildSecurityHeaderRoutes,
   PERMISSIONS_POLICY,
+  SECURITY_HEADER_ROUTES,
 } from "../../lib/security-headers";
 
 const PRODUCTION_ENV = {
   NODE_ENV: "production",
-  NEXT_PUBLIC_API_URL: "https://api.solace.onl/",
-  NEXT_PUBLIC_APP_URL: "https://app.solace.onl",
+  SOLACE_API_URL: "https://api.solace.onl/",
 };
 
 function directives(policy: string): Map<string, string[]> {
@@ -55,7 +54,7 @@ describe("buildContentSecurityPolicy", () => {
 
   it("only relaxes eval and connect sources in development", () => {
     const csp = directives(
-      buildContentSecurityPolicy({ NODE_ENV: "development", NEXT_PUBLIC_API_URL: "http://localhost:4001" }),
+      buildContentSecurityPolicy({ NODE_ENV: "development", SOLACE_API_URL: "http://localhost:4001" }),
     );
 
     expect(csp.get("script-src")).toContain("'unsafe-eval'");
@@ -69,7 +68,7 @@ describe("buildContentSecurityPolicy", () => {
 
   it("skips upgrade-insecure-requests only for an http loopback API", () => {
     const upgrades = (apiUrl: string) =>
-      directives(buildContentSecurityPolicy({ NODE_ENV: "production", NEXT_PUBLIC_API_URL: apiUrl })).has(
+      directives(buildContentSecurityPolicy({ NODE_ENV: "production", SOLACE_API_URL: apiUrl })).has(
         "upgrade-insecure-requests",
       );
 
@@ -84,7 +83,7 @@ describe("buildContentSecurityPolicy", () => {
 
   it("ignores missing or non-http env values", () => {
     const csp = directives(
-      buildContentSecurityPolicy({ NODE_ENV: "production", NEXT_PUBLIC_API_URL: "javascript:alert(1)" }),
+      buildContentSecurityPolicy({ NODE_ENV: "production", SOLACE_API_URL: "javascript:alert(1)" }),
     );
 
     expect(csp.get("connect-src")).toEqual(["'self'", "blob:", "data:"]);
@@ -92,13 +91,21 @@ describe("buildContentSecurityPolicy", () => {
   });
 });
 
-describe("buildSecurityHeaderRoutes", () => {
-  it("applies the full header set to every path", () => {
-    const [allRoutes] = buildSecurityHeaderRoutes(PRODUCTION_ENV);
-    const headers = headerMap(allRoutes?.headers ?? []);
+describe("SECURITY_HEADER_ROUTES", () => {
+  // Mirrors next.config headers(): every matching entry applies and later keys win.
+  const headersFor = (path: string) =>
+    Object.assign(
+      {},
+      ...SECURITY_HEADER_ROUTES.filter(
+        (route) => route.source === "/:path*" || route.source === path,
+      ).map((route) => headerMap(route.headers)),
+    ) as Record<string, string>;
+
+  it("applies the static header set to every path and leaves the CSP to the proxy", () => {
+    const [allRoutes] = SECURITY_HEADER_ROUTES;
 
     expect(allRoutes?.source).toBe("/:path*");
-    expect(headers).toMatchObject({
+    expect(headerMap(allRoutes?.headers ?? [])).toEqual({
       "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
@@ -106,7 +113,9 @@ describe("buildSecurityHeaderRoutes", () => {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Permissions-Policy": PERMISSIONS_POLICY,
     });
-    expect(headers["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
+    for (const route of SECURITY_HEADER_ROUTES) {
+      expect(headerMap(route.headers)["Content-Security-Policy"]).toBeUndefined();
+    }
   });
 
   it("keeps passkeys enabled while disabling device features", () => {
@@ -117,39 +126,12 @@ describe("buildSecurityHeaderRoutes", () => {
     }
   });
 
-  it("never allows the app to be framed", () => {
-    const routes = buildSecurityHeaderRoutes(PRODUCTION_ENV);
-
-    expect(headerMap(routes[0]?.headers ?? [])["X-Frame-Options"]).toBe("DENY");
-    for (const route of routes) {
-      expect(headerMap(route.headers)["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
-    }
-  });
-
-  it("allows https form actions and drops the referrer only on the mail link page", () => {
-    const routes = buildSecurityHeaderRoutes(PRODUCTION_ENV);
-    // Mirrors next.config headers(): every matching entry applies and later keys win.
-    const headersFor = (path: string) =>
-      Object.assign(
-        {},
-        ...routes
-          .filter((route) => route.source === "/:path*" || route.source === path)
-          .map((route) => headerMap(route.headers)),
-      ) as Record<string, string>;
-    const formAction = (path: string) =>
-      directives(headersFor(path)["Content-Security-Policy"] ?? "").get("form-action");
-
-    expect(routes.map((route) => route.source)).toEqual(["/:path*", "/mail/link"]);
-    expect(formAction("/mail/link")).toEqual(["'self'", "https://api.solace.onl", "https:"]);
+  it("drops the referrer only on the mail link page", () => {
+    expect(SECURITY_HEADER_ROUTES.map((route) => route.source)).toEqual(["/:path*", "/mail/link"]);
     expect(headersFor("/mail/link")["Referrer-Policy"]).toBe("no-referrer");
+    expect(headersFor("/mail/link")["X-Frame-Options"]).toBe("DENY");
     for (const path of ["/mail", "/calendar", "/login", "/mail/link/other"]) {
-      expect(formAction(path)).toEqual(["'self'", "https://api.solace.onl"]);
       expect(headersFor(path)["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
     }
-    const link = directives(headersFor("/mail/link")["Content-Security-Policy"] ?? "");
-    const mail = directives(headersFor("/mail")["Content-Security-Policy"] ?? "");
-    link.delete("form-action");
-    mail.delete("form-action");
-    expect(link).toEqual(mail);
   });
 });

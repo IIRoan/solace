@@ -648,6 +648,23 @@ async fn update_user_renames_but_never_changes_the_picture() {
 }
 
 #[tokio::test]
+async fn rate_limits_hold_across_api_processes() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut elsewhere = user.agent.at(&app.another_process().await);
+    for attempt in 0..10 {
+        let agent = if attempt % 2 == 0 {
+            &mut user.agent
+        } else {
+            &mut elsewhere
+        };
+        ok(ok(agent.delete("/api/profiles/me/avatar").await).expect_status(200));
+    }
+    let limited = ok(elsewhere.delete("/api/profiles/me/avatar").await);
+    assert_eq!(limited.status.as_u16(), 429, "{}", limited.text());
+}
+
+#[tokio::test]
 async fn avatar_writes_are_rate_limited_per_user() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;

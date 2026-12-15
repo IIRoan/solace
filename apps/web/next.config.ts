@@ -3,7 +3,7 @@ import path from "node:path";
 import { getAllowedNextDevOrigins } from "@workspace/runtime/next-dev";
 import type { NextConfig } from "next";
 
-import { buildSecurityHeaderRoutes } from "./lib/security-headers";
+import { SECURITY_HEADER_ROUTES } from "./lib/security-headers";
 
 const repoRoot = path.join(import.meta.dirname, "../..");
 
@@ -26,9 +26,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   allowedDevOrigins: getAllowedNextDevOrigins(),
   reactCompiler: true,
-  // CSP hosts are derived from NEXT_PUBLIC_* env at build time.
+  // Static headers only: the CSP names the runtime SOLACE_API_URL, so proxy.ts sets it per request.
   async headers() {
-    return buildSecurityHeaderRoutes(process.env);
+    return SECURITY_HEADER_ROUTES;
   },
   compiler: {
     removeConsole:

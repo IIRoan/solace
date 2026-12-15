@@ -1,4 +1,4 @@
-//! `CalendarSyncService`: due feeds sync 5 seconds after boot and then every 15 minutes, one feed at a time and never two runs at once.
+//! `CalendarSyncService`: due feeds sync 5 seconds after boot and then every 15 minutes, one feed at a time, and each due feed in only one process.
 
 use std::future::Future;
 use std::time::Duration;
@@ -73,6 +73,18 @@ pub async fn sync_due(state: &AppState) {
             });
             if recent {
                 continue;
+            }
+            match queries::claim_due(&state.db, &feed.id, feed.last_sync_at).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::error!(
+                        subscription_id = %feed.id,
+                        message = redact_pii(&error.to_string()),
+                        "Failed to claim subscription for sync"
+                    );
+                    continue;
+                }
             }
             // Its own task, so a feed that panics the parser cannot stop every later sync.
             let (task_state, task_feed) = (state.clone(), feed.clone());
@@ -195,6 +207,18 @@ mod tests {
             .await
             .unwrap();
         assert!(remaining.iter().all(|log| !oldest.contains(&log.id)));
+    }
+
+    #[tokio::test]
+    async fn concurrent_runs_sync_each_due_feed_once() {
+        let fixture = fixture().await;
+        let never = fixture.feed("/feed.ics", None, 15).await;
+        let stale = fixture.feed("/feed.ics", Some(20), 15).await;
+
+        tokio::join!(sync_due(&fixture.state), sync_due(&fixture.state));
+
+        assert_eq!(statuses(&fixture.logs(&never.id).await), ["success"]);
+        assert_eq!(statuses(&fixture.logs(&stale.id).await), ["success"]);
     }
 
     #[tokio::test]

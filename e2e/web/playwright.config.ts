@@ -41,6 +41,6 @@ export default defineConfig({
     url: `${APP_URL}/login`,
     reuseExistingServer: false,
     timeout: 120_000,
-    env: { NEXT_PUBLIC_API_URL: API_URL, NEXT_PUBLIC_APP_URL: APP_URL, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { SOLACE_API_URL: API_URL, SOLACE_APP_URL: APP_URL, NEXT_TELEMETRY_DISABLED: "1" },
   },
 });
