@@ -25,27 +25,13 @@ Zeabur watches the default branch for API, notifications and frontend builds. Tw
 
 Keel deploys successful API and notifications builds. Frontend builds have no Keel notification or policy: the release controller deploys their immutable image only after both backend deployments finish the same Git revision, including every replica's readiness window. A failed, superseded or incomplete backend build keeps the previous frontend serving. Flux ignores these delegated application workloads; preserve that ownership when changing their configuration. Validate frontend/backend overlap when changing the API during a staged rollout.
 
-The API image has three process types: `serve` (the `solace-api` replicas), `jobs` (`solace-api-jobs`, one replica: feed sync, mail maintenance and account deletions) and `migrate`. When an API build finishes, the release controller runs `migrate` from that image as the Job `solace-migrate-<revision>` in the API's environment; `serve`, `jobs` and the worker's `run` wait until the schema matches their build. The frontend image holds no deployment values: the release controller attaches the `solace-web-runtime` ConfigMap whenever it deploys a frontend image.
+The API image has three process types: `serve` (the `solace-api` replicas), `jobs` (`solace-api-jobs`, one replica: feed sync, mail maintenance and account deletions) and `migrate`. When an API build finishes, the release controller runs `migrate` from that image as the Job `solace-migrate-<revision>` in the API's environment; `serve`, `jobs` and the worker's `run` wait until every migration of their build is applied. The frontend image holds no deployment values: the release controller attaches the `solace-web-runtime` ConfigMap whenever it deploys a frontend image.
 
 The release controller watches Kubernetes build, source and rollout changes instead of starting a Job every minute. It checks current state on startup, resumes watches with an initial snapshot after disconnections and retries failed release checks. The API server must support WatchList streaming snapshots. Polling timestamps alone do not trigger a release check. GitHub pushes notify Zeabur's native `/hooks/github` receiver; build polling runs hourly as a recovery path. Kubernetes watches handle promotion once images and replicas are ready. Flux retains its normal Git reconciliation intervals.
 
 Provision `solace-mail/solace-build-webhook` with a `secret` key through the operator process and configure a push-only GitHub repository webhook at `https://builds.roan.dev/hooks/github` using the same HMAC secret. The private infrastructure repository already exposes this upstream receiver. Apply the Build trigger changes only after validating the signed webhook; keep secrets outside Git.
 
 When replacing the former `solace-release-controller` CronJob, first suspend it and let its active Job finish, then apply the named `watch` permissions in `prerequisites/production-releases.yaml` before deploying the watcher. Remove the obsolete CronJob patch from the private Flux configuration. After the new Deployment is Ready, delete the suspended CronJob explicitly: Flux uses `prune: false` and will retain it otherwise. Keep the old CronJob snapshot and generated code for rollback; scale the watcher Deployment to zero and wait for its pod to terminate before restoring the old schedule.
-
-To move a running installation to separate process types, apply the Job permission in `prerequisites/production-releases.yaml` and the policies in `prerequisites/networking/`, then wait for the next API build's `solace-migrate-*` Job to complete. Flux creates `solace-api-jobs` once, at zero replicas and from the last pinned image; give it the API's current image so Keel tracks it, start it, then set the process types on the delegated workloads, which Flux ignores:
-
-```sh
-image=$(kubectl -n solace-mail get deployment solace-api -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}')
-kubectl -n solace-mail set image deployment/solace-api-jobs api="$image"
-kubectl -n solace-mail scale deployment solace-api-jobs --replicas=1
-kubectl -n solace-mail patch deployment solace-api -p '{"spec":{"template":{"spec":{"containers":[{"name":"api","args":["serve"]}]}}}}'
-kubectl -n solace-mail patch deployment notifications -p '{"spec":{"template":{"spec":{"containers":[{"name":"worker","args":["run"]}]}}}}'
-```
-
-Until then the API migrates at startup and every replica runs the jobs, as before. To roll back, remove those `args` and scale `solace-api-jobs` to zero.
-
-A migration Job that fails ten times stays failed and new API and worker pods keep waiting: fix the cause, delete the Job and restart the release controller (`kubectl -n solace-mail rollout restart deployment/solace-release-controller`), which starts it again.
 
 Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Registry credentials must be available to both cluster pulls and CI. Monitor their expiry and rotate them through the private operator process.
 
