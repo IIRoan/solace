@@ -20,10 +20,10 @@ jobs:
         uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
+      - name: Setup Bun
+        uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
         with:
-          node-version-file: .node-version
+          bun-version-file: .bun-version
       - name: Publish affected image requests
         env:
           INITIAL_REVISION: 868422a26812f5ce634b9a53c5ac9ffb8de1d940
@@ -38,7 +38,7 @@ jobs:
             git worktree add --detach "$release_tree" HEAD
             git -C "$release_tree" switch --orphan "$requests_branch"
           fi
-          node scripts/solace-release-request.mts "$INITIAL_REVISION" "$GITHUB_SHA" \
+          bun --no-env-file scripts/solace-release-request.mts "$INITIAL_REVISION" "$GITHUB_SHA" \
             "$release_tree/requests.json"
           printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [requests.json]\n' \
             > "$release_tree/kustomization.yaml"

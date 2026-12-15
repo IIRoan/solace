@@ -188,6 +188,8 @@ Shared Zeabur platform configuration and every service used by other projects li
 
 Build and release automation **MUST** react to signed GitHub webhooks and Kubernetes build/readiness events when supported. Do not add per-minute polling Jobs where an event trigger exists. Use bounded, low-frequency polling only to recover missed events (hourly for native Zeabur Builds), retain normal upstream controller reconciliation, and preserve deployment dependency order, readiness gates and a single release writer.
 
+Use the pinned Bun runtime for workflow scripts and tests. `.github/actions/setup-workspace` installs Bun and the locked dependencies. Set `node-for` only for tools that also need Node.js, such as Jest and the native build toolchain.
+
 Verify only — **don't start dev servers, builds, tunnels, EAS builds, OTA publishes, or `kubectl` applies unless asked.**
 
 - `bun run lint` — repo rules + web, native-calendar, native-mail, native-core lint (Rust lints with `cargo xtask check`)

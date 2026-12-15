@@ -33,18 +33,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/build/Build/Products/Release-iphonesimulator
           key: ${{ matrix.app }}-simulator-app-v2-${{ hashFiles('bun.lock', 'patches/**', 'packages/*/package.json', 'packages/*/*.json', 'packages/*/*.ts', 'packages/*/*.cts', 'packages/*/*.mts', 'packages/*/src/**', 'packages/native-core/plugins/**', format('apps/native-{0}/app/**', matrix.app), format('apps/native-{0}/src/**', matrix.app), format('apps/native-{0}/assets/**', matrix.app), format('apps/native-{0}/*.json', matrix.app), format('apps/native-{0}/*.ts', matrix.app), format('apps/native-{0}/*.js', matrix.app), format('apps/native-{0}/*.cts', matrix.app), format('apps/native-{0}/*.mts', matrix.app)) }}
-      - uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
+      - uses: ./.github/actions/setup-workspace
+        if: steps.app.outputs.cache-hit != 'true'
         with:
-          node-version-file: .node-version
-      - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - if: steps.app.outputs.cache-hit != 'true'
-        run: bun install --frozen-lockfile
-        working-directory: .
+          node-for: EAS CLI and React Native
       - id: eas
         if: steps.app.outputs.cache-hit != 'true'
-        run: echo "version=$(node -p "require('../../packages/native-core/expo-apps.json').easCliVersion")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(bun -p "require('../../packages/native-core/expo-apps.json').easCliVersion")" >> "$GITHUB_OUTPUT"
       - if: steps.app.outputs.cache-hit != 'true'
         uses: chainguard-actions/expo-expo-github-action@f202d68400237adfeabf5142b03e4b5aea4e70f8 # 8.2.1
         with:
@@ -59,15 +54,18 @@ jobs:
           set -euo pipefail
           # Production EAS values, so the simulator app talks to the same services as the store build.
           # Ad-hoc signing keeps the App Group entitlement, which the keychain needs; an unsigned build can't sign in.
-          eas env:exec production '
+          build=$(cat <<'BUILD'
             set -euo pipefail
-            node ../../packages/native-core/expo-config.ts --check-environment
-            npx expo prebuild --platform ios --clean
-            workspace=$(ls -d ios/*.xcworkspace | head -1)
+            bun --no-env-file ../../packages/native-core/expo-config.ts --check-environment
+            bun x --no-install expo prebuild --platform ios --clean
+            set -- ios/*.xcworkspace
+            workspace=$1
             xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \
               -configuration Release -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
               -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= -quiet
-          ' --non-interactive
+          BUILD
+          )
+          eas env:exec production "$build" --non-interactive
       - if: steps.app.outputs.cache-hit != 'true'
         uses: chainguard-actions/actions-cache/save@46c2783c2418d3de33490be27a0d86c6268bc4fd # v6.1.0
         with:
@@ -81,7 +79,8 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
-          xcrun simctl install "$device" "$(ls -d "$RUNNER_TEMP"/build/Build/Products/Release-iphonesimulator/*.app | head -1)"
+          apps=("$RUNNER_TEMP"/build/Build/Products/Release-iphonesimulator/*.app)
+          xcrun simctl install "$device" "${apps[0]}"
           echo "device=$device" >> "$GITHUB_OUTPUT"
       - name: Install Maestro
         env:

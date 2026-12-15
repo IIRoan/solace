@@ -12,29 +12,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
-      - uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
+      - uses: ./.github/actions/setup-workspace
         with:
-          node-version-file: .node-version
-      - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
+          node-for: Jest and Expo fingerprinting
       - name: Check Expo SDK dependency compatibility
         env:
           CI: "1"
           EXPO_OFFLINE: "1"
           EXPO_NO_DOTENV: "1"
         run: |
-          cd apps/native-calendar && bunx expo install --check
-          cd ../native-mail && bunx expo install --check
+          cd apps/native-calendar && bun x --bun --no-install expo install --check
+          cd ../native-mail && bun x --bun --no-install expo install --check
       - run: bun run check:rules
       - run: bun test scripts/tests/notification-extension.test.ts
       - run: bun test scripts/tests/ios-no-camera.test.ts
       - run: bun test scripts/tests/native-fingerprint.test.ts
       - run: bun test scripts/tests/easignore.test.ts
       - name: Lint native apps and shared components
-        run: bun run --cwd packages/native-core lint && bun run --cwd apps/native-calendar lint && bun run --cwd apps/native-mail lint
+        run: bun --bun run --cwd packages/native-core lint && bun --bun run --cwd apps/native-calendar lint && bun --bun run --cwd apps/native-mail lint
       - name: Typecheck native apps and shared components
-        run: bun run typecheck:native
+        run: bun --bun run typecheck:native
       - name: Run native unit tests
         run: bun run test:native

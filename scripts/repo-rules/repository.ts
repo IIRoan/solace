@@ -107,9 +107,23 @@ export const repositoryRules: Rule[] = [
     examples: { path: "apps/web/.env", bad: ["SECRET=1"], good: [] },
   },
   {
-    id: "pinned-workflow-actions",
-    summary: "Every action a workflow uses is a local ./ workflow or pinned to a full commit SHA.",
+    id: "workflow-bun",
+    summary: "Use Bun for workflow scripts and request Node.js through setup-workspace only for tools that need it.",
     files: (file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file),
+    check: (file) => [
+      ...matchLines(file, /^[ \t]*(?:- )?uses: *["']?\S+\/[^/\s]*setup-node@/m, () => "use setup-workspace with node-for to name the tool that needs Node.js"),
+      ...matchLines(file, /^[ \t]*(?:(?:- )?run: *)?node +(?:--test\b|\S+\.m?ts\b)/m, () => "run TypeScript scripts and tests with Bun"),
+    ],
+    examples: {
+      path: ".github/workflows/example.yml",
+      bad: ["- uses: actions/setup-node@v6", "- run: node --test scripts/test.mts", "  node scripts/release.ts"],
+      good: ["- uses: ./.github/actions/setup-workspace", "  run: bun test ./scripts/test.mts", "  bun scripts/release.ts"],
+    },
+  },
+  {
+    id: "pinned-workflow-actions",
+    summary: "Workflows and composite actions use local actions or pin a full commit SHA.",
+    files: (file) => /^\.github\/(?:workflows\/[^/]+|actions\/.+\/action)\.ya?ml$/.test(file),
     check: (file) =>
       matchLines(
         file,

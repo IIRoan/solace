@@ -4,14 +4,14 @@ Build the test image, then run the disposable probe:
 
 ```sh
 podman build -t localhost/solace-test-stalwart -f apps/stalwart/test-env/Dockerfile apps/stalwart
-node apps/stalwart/tests/probe-subject-search.mts --assert-fixed
+bun apps/stalwart/tests/probe-subject-search.mts --assert-fixed
 ```
 
 The cleanup regression also inspects the real containers' anonymous volumes and checks that none remain:
 
 ```sh
 STALWART_SUBJECT_TEST_IMAGE=localhost/solace-test-stalwart \
-  node --test apps/stalwart/tests/subject-search.test.mts
+  bun test --timeout 300000 ./apps/stalwart/tests/subject-search.test.mts
 ```
 
 `cargo xtask test-env up` also builds the image when its mail container is not already running; the explicit build avoids using a stale image while an existing test service stays up.

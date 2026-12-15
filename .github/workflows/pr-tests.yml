@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
-      - run: bun run lint
+      - run: bun --bun run lint
 
   typecheck:
     name: Type checks
@@ -60,8 +60,8 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
-      - run: bun run typecheck
-      - run: bun run typecheck:native
+      - run: bun --bun run typecheck
+      - run: bun --bun run typecheck:native
 
   build-web:
     name: Web production build
@@ -70,6 +70,8 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: Next.js
       - name: Build the web production bundle
         working-directory: apps/web
         env:
@@ -86,18 +88,13 @@ jobs:
       - name: Checkout
         uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
 
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
-        with:
-          node-version-file: .node-version
-
-      - name: Verify production releases
-        run: node --test scripts/test-solace-releases.mts scripts/test-solace-production-status.mts
-
       - name: Setup Bun
         uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
         with:
           bun-version-file: .bun-version
+
+      - name: Verify production releases
+        run: bun test ./scripts/test-solace-releases.mts ./scripts/test-solace-production-status.mts
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -154,18 +151,17 @@ jobs:
               -e HAPROXY_TEST_BINARY=haproxy -e SOLACE_GATE_CONFIG_DIR=/gateway \
               -v "$GITHUB_WORKSPACE/apps/stalwart:/work:ro" \
               -v "$gateway:/gateway:ro" -v "$relay:/etc/relay-secondary:ro" -v "$relay/resolv.conf:/etc/resolv.conf:ro" \
-              --workdir /work --entrypoint node solace-gateway-check \
-              --test tests/backend-gate.test.mts tests/postgres-tls.test.mts
+              -v "$(command -v bun):/usr/local/bin/bun:ro" \
+              --workdir /work --entrypoint bun solace-gateway-check \
+              test --timeout 120000 ./tests/backend-gate.test.mts ./tests/postgres-tls.test.mts
           done < "$gateway/images"
 
       - name: Check mail service helpers
-        run: node --test apps/stalwart/tests/*.test.mts
+        run: bun test ./apps/stalwart/tests/*.test.mts
       - name: Check iOS notification extension configuration
         run: bun test scripts/tests/notification-extension.test.ts
       - name: Check iOS native code has no camera or microphone access
         run: bun test scripts/tests/ios-no-camera.test.ts
-      - name: Check native version and patch changes trigger new builds
-        run: bun test scripts/tests/native-fingerprint.test.ts
       - name: Check EAS uploads skip everything git ignores
         run: bun test scripts/tests/easignore.test.ts
       - name: Check App Store release automation
@@ -237,18 +233,7 @@ jobs:
       - name: Cache Rust builds
         uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
 
-      - name: Setup Node.js
-        uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
-        with:
-          node-version-file: .node-version
-
-      - name: Setup Bun
-        uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
 
       - name: Install sea-orm-cli
         run: cargo install sea-orm-cli@2.0.4 --locked
@@ -257,28 +242,28 @@ jobs:
         run: cargo xtask test-env up && cargo xtask test-env template
 
       - name: Verify PostgreSQL subject search on encrypted drafts
-        run: node apps/stalwart/tests/probe-subject-search.mts --assert-fixed
+        run: bun apps/stalwart/tests/probe-subject-search.mts --assert-fixed
 
       - name: Verify the JMAP vacation responder and send holds
-        run: node apps/stalwart/tests/probe-jmap-send-features.mts --assert
+        run: bun apps/stalwart/tests/probe-jmap-send-features.mts --assert
 
       - name: Verify the Stalwart plan applies with its own key
-        run: node apps/stalwart/tests/probe-stalwart-plan.mts
+        run: bun apps/stalwart/tests/probe-stalwart-plan.mts
 
       - name: Verify disposable probe cleanup
         env:
           STALWART_SUBJECT_TEST_IMAGE: localhost/solace-test-stalwart
-        run: node --test --test-name-pattern=SubjectProbeCleanupIntegrationTests apps/stalwart/tests/subject-search.test.mts
+        run: bun test --timeout 300000 --test-name-pattern=SubjectProbeCleanupIntegrationTests ./apps/stalwart/tests/subject-search.test.mts
 
       - name: Verify JMAP gateway access controls
         run: >-
           podman run --rm --network none
           -e HAPROXY_TEST_BINARY=/usr/sbin/haproxy
           -v "${GITHUB_WORKSPACE}/apps/stalwart:/work:ro"
-          -v "$(command -v node):/usr/local/bin/node:ro"
-          --workdir /work --entrypoint node
+          -v "$(command -v bun):/usr/local/bin/bun:ro"
+          --workdir /work --entrypoint bun
           localhost/solace-test-stalwart
-          --test tests/admin-gate.test.mts tests/backend-gate.test.mts
+          test --timeout 120000 ./tests/admin-gate.test.mts ./tests/backend-gate.test.mts
 
       # Memory budgets stay local: shared runners' RSS is too noisy for fixed MiB limits.
       - name: Run cargo xtask check
