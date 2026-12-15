@@ -1,0 +1,13 @@
+name: Set up the Solace workspace
+description: Install the pinned Node.js and Bun versions and workspace dependencies after checkout
+runs:
+  using: composite
+  steps:
+    - uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
+      with:
+        node-version-file: .node-version
+    - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
+      with:
+        bun-version-file: .bun-version
+    - run: bun install --frozen-lockfile
+      shell: bash

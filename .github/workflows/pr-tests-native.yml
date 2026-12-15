@@ -1,0 +1,32 @@
+name: Native tests
+run-name: "${{ github.workflow }} · PR #${{ github.event.number }} · ${{ github.sha }}"
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-tests-native-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Native coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - run: bun run test:coverage --group=native --summary="$GITHUB_STEP_SUMMARY"
+
+      - name: Upload native coverage
+        if: always()
+        uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
+        with:
+          name: native-coverage
+          path: |
+            packages/native-core/coverage
+            apps/native-calendar/coverage
+            apps/native-mail/coverage
