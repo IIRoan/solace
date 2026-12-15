@@ -84,7 +84,7 @@ export function HomePageClient() {
         <div className="mx-auto w-full max-w-6xl px-6 sm:px-8 lg:px-10">
           <div className="relative aspect-[4/5] overflow-hidden rounded-2xl sm:aspect-[4/3] lg:aspect-video">
             <Image
-              src="/wallpaper.jpg"
+              src="/assets/wallpaper.jpg"
               alt=""
               fill
               preload

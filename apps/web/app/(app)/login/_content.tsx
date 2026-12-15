@@ -1387,7 +1387,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
         <div className="relative hidden lg:block lg:w-1/2">
           <div className="absolute inset-4 overflow-hidden rounded-2xl shadow-2xl">
             <Image
-              src="/wallpaper.jpg"
+              src="/assets/wallpaper.jpg"
               alt=""
               className="size-full object-cover"
               fill

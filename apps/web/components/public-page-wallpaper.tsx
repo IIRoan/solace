@@ -29,7 +29,7 @@ export function PublicPageWallpaper() {
           className="absolute inset-x-0 top-0 h-[120%] transition-transform duration-300 ease-out will-change-transform"
         >
           <Image
-            src="/wallpaper.jpg"
+            src="/assets/wallpaper.jpg"
             alt=""
             className="size-full object-cover"
             fill

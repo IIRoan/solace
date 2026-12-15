@@ -313,7 +313,7 @@ describe("auth redirects with route transitions", () => {
     const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
     expect(wallpapers).toHaveLength(2);
     for (const wallpaper of wallpapers) {
-      expect(wallpaper.getAttribute("data-image-src")).toBe("/wallpaper3.jpeg");
+      expect(wallpaper.getAttribute("data-image-src")).toBe("/assets/wallpaper3.jpeg");
       expect(wallpaper.getAttribute("data-image-original")).toBe("true");
     }
     const shades = container.querySelectorAll<HTMLElement>("[data-home-wallpaper-shade]");

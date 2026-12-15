@@ -41,12 +41,12 @@ interface HomeWorkspaceItem {
 }
 
 const MOBILE_SKY_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim fading /wallpaper3.jpeg into the bare canvas, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim fading /assets/wallpaper3.jpeg into the bare canvas, not a styled UI surface.
   backgroundImage: "linear-gradient(to bottom, color-mix(in oklch, var(--background) 10%, transparent) 0%, color-mix(in oklch, var(--background) 46%, transparent) 52%, var(--background) 100%)",
 };
 
 const DESKTOP_WALLPAPER_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim over /wallpaper3.jpeg for date legibility, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim over /assets/wallpaper3.jpeg for date legibility, not a styled UI surface.
   backgroundImage: "linear-gradient(to top, color-mix(in oklch, var(--background) 62%, transparent) 0%, color-mix(in oklch, var(--background) 6%, transparent) 45%, color-mix(in oklch, var(--background) 14%, transparent) 100%)",
 };
 
@@ -214,7 +214,7 @@ export function HomeAppClient() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[44svh] max-h-[340px] min-h-[240px] overflow-hidden lg:hidden"
       >
         <Image
-          src="/wallpaper3.jpeg"
+          src="/assets/wallpaper3.jpeg"
           alt=""
           fill
           preload
@@ -308,7 +308,7 @@ export function HomeAppClient() {
         <div className="dark relative h-full min-h-[calc(100svh-2rem)] w-full overflow-hidden rounded-[22px]">
           {/* The tall cover crop needs the original high-resolution source, not a variant sized only to the panel's width. */}
           <Image
-            src="/wallpaper3.jpeg"
+            src="/assets/wallpaper3.jpeg"
             alt=""
             fill
             preload
