@@ -23,7 +23,12 @@ jest.mock("@workspace/ui/components/layout/theme-toggle", () => ({
 }));
 jest.mock("next/image", () => ({
   __esModule: true,
-  default: () => null,
+  default: ({ src, unoptimized }: { src?: string; unoptimized?: boolean }) => (
+    <span
+      data-image-src={src ?? ""}
+      data-image-original={unoptimized ? "true" : "false"}
+    />
+  ),
 }));
 jest.mock("../../components/command-palette/palette-ui", () => ({
   PaletteSection: ({
@@ -60,6 +65,20 @@ it.each([PrivacyPage, SupportPage, LicensesPage])(
 it("keeps the wallpaper one viewport tall however long the page is", () => {
   const page = render(<PrivacyPage />);
   expect(page.querySelector(".sticky.top-0.h-dvh")).not.toBeNull();
+});
+
+it("gives privacy, support, and licenses distinct full-resolution wallpapers", () => {
+  const srcs = [PrivacyPage, SupportPage, LicensesPage].map((Page) => {
+    const img = render(<Page />).querySelector("[data-image-src]");
+    expect(img?.getAttribute("data-image-original")).toBe("true");
+    return img?.getAttribute("data-image-src");
+  });
+  expect(srcs).toEqual([
+    "/assets/wallpaper-orbit.jpg",
+    "/assets/wallpaper-horizon.jpg",
+    "/assets/wallpaper-dusk.jpg",
+  ]);
+  expect(new Set(srcs).size).toBe(3);
 });
 
 it("describes sealed feed names and encrypted mail attachments without speculative copy", () => {

@@ -6,7 +6,11 @@ import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced
 import { followPageScroll } from "@workspace/ui/lib/motion";
 
 /** Stays one viewport tall beside content of any length, with spare image height that drifts as the page scrolls. */
-export function PublicPageWallpaper() {
+export function PublicPageWallpaper({
+  src = "/assets/wallpaper.jpg",
+}: {
+  src?: string;
+}) {
   const frameRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -29,7 +33,7 @@ export function PublicPageWallpaper() {
           className="absolute inset-x-0 top-0 h-[120%] transition-transform duration-300 ease-out will-change-transform"
         >
           <Image
-            src="/assets/wallpaper.jpg"
+            src={src}
             alt=""
             className="size-full object-cover"
             fill

@@ -11,12 +11,14 @@ export function PublicInformationPage({
   eyebrow,
   description,
   currentPath,
+  wallpaperSrc = "/assets/wallpaper.jpg",
   children,
 }: {
   title: string;
   eyebrow: string;
   description: string;
   currentPath: string;
+  wallpaperSrc?: string;
   children: ReactNode;
 }) {
   return (
@@ -87,7 +89,7 @@ export function PublicInformationPage({
         </div>
       </div>
       <div className="hidden lg:block lg:w-1/2">
-        <PublicPageWallpaper />
+        <PublicPageWallpaper src={wallpaperSrc} />
       </div>
     </main>
   );
