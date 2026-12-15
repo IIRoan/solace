@@ -28,7 +28,7 @@ const summaryPath = process.argv
 
 const testArgs = useCoverage ? ["run", "test:coverage"] : ["run", "test"];
 
-const suites: TestSuite[] = ["apps", "packages"]
+const allSuites: TestSuite[] = ["apps", "packages"]
   .flatMap((group) =>
     fs
       .readdirSync(path.join(rootDir, group))
@@ -41,7 +41,26 @@ const suites: TestSuite[] = ["apps", "packages"]
       Boolean(JSON.parse(fs.readFileSync(manifest, "utf8")).scripts?.test)
     );
   })
-  .map((cwd) => ({ name: path.basename(cwd), cwd, command: "bun", args: testArgs }));
+  .map((cwd) => ({
+    name: path.basename(cwd),
+    cwd,
+    command: "bun",
+    args: testArgs,
+  }));
+
+function suiteGroup(name: string) {
+  if (name === "web" || name === "ui") return "web";
+  if (name.startsWith("native-")) return "native";
+  return "shared";
+}
+
+export function suitesForGroup(group?: string): TestSuite[] {
+  if (group === undefined) return allSuites;
+  const suites = allSuites.filter((suite) => suiteGroup(suite.name) === group);
+  if (!suites.length)
+    throw new Error("Expected a test group of web, native or shared");
+  return suites;
+}
 
 function parseTestCounts(output: string): {
   passed: number;
@@ -73,6 +92,8 @@ function runSuite(suite: TestSuite): Promise<SuiteResult> {
 
     const child = spawn(suite.command, suite.args, {
       cwd: suite.cwd,
+      // Bun can load a production NODE_ENV from .env before Jest selects its test transforms.
+      env: { ...process.env, NODE_ENV: "test" },
       stdio: "pipe",
       shell: true,
     });
@@ -107,6 +128,10 @@ function runSuite(suite: TestSuite): Promise<SuiteResult> {
 }
 
 async function main() {
+  const group = process.argv
+    .find((arg) => arg.startsWith("--group="))
+    ?.slice("--group=".length);
+  const suites = suitesForGroup(group);
   log.info(
     `Running ${suites.length} test suites${useCoverage ? " with coverage" : ""}...`,
   );
@@ -155,7 +180,7 @@ async function main() {
   if (summaryPath) {
     const allPassed = suitesFailed.length === 0;
     const lines: string[] = [
-      "## Test Results",
+      group ? `## Test Results (${group})` : "## Test Results",
       "",
       allPassed
         ? "> **All suites passed** :white_check_mark:"
@@ -194,4 +219,4 @@ async function main() {
   log.ok("All suites passed");
 }
 
-main();
+if (import.meta.main) await main();

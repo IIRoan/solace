@@ -44,18 +44,45 @@ jobs:
             .zeabur/solace-mail/stalwart-a .zeabur/solace-mail/stalwart-b scripts/check-zeabur.ts)
           printf 'rust=%s\nmail_gateway=%s\n' "$rust" "$mail_gateway" >> "$GITHUB_OUTPUT"
 
-  test:
-    name: Tests
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - run: bun run lint
+
+  typecheck:
+    name: Type checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - run: bun run typecheck
+      - run: bun run typecheck:native
+
+  build-web:
+    name: Web production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - name: Build the web production bundle
+        working-directory: apps/web
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: bun run build
+
+  automation:
+    name: Automation and services
     needs: changes
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      - name: Require integration input detection
-        if: needs.changes.result != 'success'
-        run: exit 1
-
       - name: Checkout
         uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
 
@@ -87,20 +114,8 @@ jobs:
       - name: Test privacy-safe transport verification
         run: bun test scripts/crypto-transport.test.ts
 
-      - name: Run lint checks
-        run: bun run lint
-
-      - name: Run type checks
-        run: bun run typecheck && bun run typecheck:native
-
-      - name: Run tests with coverage
-        run: bun run scripts/run-tests.ts --coverage --summary="$GITHUB_STEP_SUMMARY"
-
-      - name: Build the web production bundle
-        working-directory: apps/web
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: bun run build
+      - name: Check PR test coverage groups
+        run: bun test scripts/tests/run-tests.test.ts
 
       - name: Validate Solace GitOps manifests
         run: |
@@ -158,22 +173,50 @@ jobs:
       - name: Check security.txt copies match and are not about to expire
         run: bun test scripts/tests/security-txt.test.ts
 
-      - name: Upload UI coverage
-        if: always()
-        uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
-        with:
-          name: ui-coverage
-          path: packages/ui/coverage
+  # Branch protection requires Tests even when a prerequisite fails or is skipped.
+  test:
+    name: Tests
+    needs: [changes, lint, typecheck, build-web, automation]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+    steps:
+      - name: Require every local job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
 
-      - name: Upload native coverage
-        if: always()
-        uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
-        with:
-          name: native-coverage
-          path: |
-            packages/native-core/coverage
-            apps/native-calendar/coverage
-            apps/native-mail/coverage
+      # The same head can be tested against different base commits, so match the PR merge SHA too.
+      - name: Require all three coverage runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVISION: "PR #${{ github.event.number }} · ${{ github.sha }}"
+        shell: bash
+        run: |
+          while true; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100")
+            pending=false
+            for group in web native shared; do
+              result=$(jq -r --arg group "$group" --arg revision "$REVISION" '
+                .workflow_runs
+                | map(select(.path == ".github/workflows/pr-tests-\($group).yml"
+                    and .display_title == (.name + " · " + $revision)))
+                | max_by(.id)
+                | if .status == "completed" then .conclusion else "pending" end
+              ' <<< "$runs")
+              echo "$group coverage: $result"
+              case "$result" in
+                success) ;;
+                pending) pending=true ;;
+                *) exit 1 ;;
+              esac
+            done
+            if [[ "$pending" == false ]]; then exit 0; fi
+            sleep 30
+          done
 
   rust:
     name: Rust

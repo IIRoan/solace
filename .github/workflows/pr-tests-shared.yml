@@ -1,0 +1,22 @@
+name: Shared package tests
+run-name: "${{ github.workflow }} · PR #${{ github.event.number }} · ${{ github.sha }}"
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-tests-shared-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Shared package coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - run: bun run test:coverage --group=shared --summary="$GITHUB_STEP_SUMMARY"
