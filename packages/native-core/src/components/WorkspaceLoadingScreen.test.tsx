@@ -97,9 +97,17 @@ jest.mock("react-native-svg", () => ({
   G: ({ children, clipPath }: { children?: ReactNode; clipPath?: string }) => (
     <g clipPath={clipPath}>{children}</g>
   ),
-  Image: ({ href, x, y }: { href?: unknown; x?: number; y?: number }) => (
-    <image href={String(href)} x={x} y={y} />
-  ),
+  Image: ({
+    href,
+    x,
+    y,
+    opacity,
+  }: {
+    href?: unknown;
+    x?: number;
+    y?: number;
+    opacity?: number;
+  }) => <image href={String(href)} x={x} y={y} opacity={opacity} />,
   LinearGradient: ({ children, id }: { children?: ReactNode; id?: string }) => (
     <linearGradient id={id}>{children}</linearGradient>
   ),
@@ -179,9 +187,9 @@ describe("WorkspaceLoadingScreen", () => {
     expect(screen).not.toBeNull();
     const starlightSvg = container.querySelector("[data-testid='starlight-window-svg']");
     expect(starlightSvg).not.toBeNull();
-    expect(starlightSvg?.querySelector("image")?.getAttribute("href")).toBe(
-      "loading-starlight.jpg",
-    );
+    const skyImage = starlightSvg?.querySelector("image");
+    expect(skyImage?.getAttribute("href")).toBe("loading-starlight.jpg");
+    expect(Number(skyImage?.getAttribute("opacity"))).toBeLessThanOrEqual(0.5);
     expect(container.textContent).toContain("14");
     expect(container.textContent).toContain("December");
     expect(container.textContent).toContain("2026");

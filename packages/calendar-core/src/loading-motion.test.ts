@@ -1,4 +1,9 @@
-import { STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS, STARLIGHT_SKY_PAN } from "./loading-motion";
+import {
+  STARLIGHT_CURTAIN_DURATION_MS,
+  STARLIGHT_SKY_DRIFT_DURATION_MS,
+  STARLIGHT_SKY_PAN,
+  STARLIGHT_WINDOW_OPACITY,
+} from "./loading-motion";
 
 describe("starlight background motion", () => {
   it("moves visibly from the first second while postponing the return", () => {
@@ -13,5 +18,16 @@ describe("starlight background motion", () => {
       expect(x).toBeLessThan(0);
       expect(x + STARLIGHT_SKY_PAN.width).toBeGreaterThan(1);
     }
+  });
+
+  it("keeps the starlight window subtle behind the foreground date", () => {
+    const peakVisibility =
+      STARLIGHT_WINDOW_OPACITY.sky *
+      (1 - STARLIGHT_WINDOW_OPACITY.veil) *
+      (1 - STARLIGHT_WINDOW_OPACITY.curtainPeak);
+    expect(STARLIGHT_WINDOW_OPACITY.sky).toBeLessThanOrEqual(0.5);
+    expect(STARLIGHT_WINDOW_OPACITY.stroke).toBeLessThanOrEqual(0.35);
+    expect(peakVisibility).toBeGreaterThan(0.1);
+    expect(peakVisibility).toBeLessThanOrEqual(0.25);
   });
 });

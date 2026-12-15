@@ -8,7 +8,12 @@ import { useCyclingMessage } from "../../hooks/use-cycling-message";
 import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
 import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
 import starlightSky from "./loading-starlight.jpg";
-import { STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS, STARLIGHT_SKY_PAN } from "@workspace/calendar-core";
+import {
+  STARLIGHT_CURTAIN_DURATION_MS,
+  STARLIGHT_SKY_DRIFT_DURATION_MS,
+  STARLIGHT_SKY_PAN,
+  STARLIGHT_WINDOW_OPACITY,
+} from "@workspace/calendar-core";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;
 
@@ -283,13 +288,13 @@ function LoadingBoard({
               </text>
             </clipPath>
             <linearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
-              <stop offset="0%" stopColor="var(--background)" stopOpacity="0.72" />
-              <stop offset="33%" stopColor="var(--background)" stopOpacity="0.72" />
-              <stop offset="44%" stopColor="var(--background)" stopOpacity="0.20" />
-              <stop offset="50%" stopColor="var(--background)" stopOpacity="0.06" />
-              <stop offset="56%" stopColor="var(--background)" stopOpacity="0.20" />
-              <stop offset="67%" stopColor="var(--background)" stopOpacity="0.72" />
-              <stop offset="100%" stopColor="var(--background)" stopOpacity="0.72" />
+              <stop offset="0%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+              <stop offset="33%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+              <stop offset="44%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainShoulder} />
+              <stop offset="50%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainPeak} />
+              <stop offset="56%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainShoulder} />
+              <stop offset="67%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+              <stop offset="100%" stopColor="var(--background)" stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
             </linearGradient>
           </defs>
 
@@ -302,7 +307,8 @@ function LoadingBoard({
             stroke="currentColor"
             strokeWidth="2.2"
             strokeLinejoin="round"
-            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-accent/65"
+            strokeOpacity={STARLIGHT_WINDOW_OPACITY.stroke}
+            className="font-sans text-[212px] font-extrabold tracking-[-0.055em] text-accent"
             suppressHydrationWarning
           >
             {dayNum}
@@ -335,14 +341,15 @@ function LoadingBoard({
               width={360 * STARLIGHT_SKY_PAN.width}
               height="256"
               preserveAspectRatio="xMidYMid slice"
-              opacity="0.88"
+              opacity={STARLIGHT_WINDOW_OPACITY.sky}
             />
             <rect
               x="0"
               y="0"
               width="360"
               height="220"
-              className="fill-background/20"
+              fill="var(--background)"
+              fillOpacity={STARLIGHT_WINDOW_OPACITY.veil}
             />
           </g>
 
@@ -392,7 +399,7 @@ function LoadingBoard({
           <div
             ref={sweepRef}
             // repo-rules-allow theme-tokens-only: the sweep highlight is inherently a moving gradient between transparent and primary.
-            className="absolute inset-0 bg-gradient-to-r from-transparent via-accent/80 to-transparent"
+            className="absolute inset-0 bg-gradient-to-r from-transparent via-accent/55 to-transparent"
           />
         </div>
       </div>

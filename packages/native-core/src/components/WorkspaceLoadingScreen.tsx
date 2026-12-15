@@ -28,7 +28,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "../providers/ThemeProvider";
 import { useReduceMotion } from "../lib/use-reduce-motion";
-import { afterPaint, STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS, STARLIGHT_SKY_PAN } from "@workspace/calendar-core";
+import {
+  afterPaint,
+  STARLIGHT_CURTAIN_DURATION_MS,
+  STARLIGHT_SKY_DRIFT_DURATION_MS,
+  STARLIGHT_SKY_PAN,
+  STARLIGHT_WINDOW_OPACITY,
+} from "@workspace/calendar-core";
 import { usePaintedValue } from "../hooks/use-painted-value";
 
 const logoSource = require("../assets/logo.png");
@@ -250,13 +256,13 @@ export function WorkspaceLoadingScreen({
                 </SvgText>
               </ClipPath>
               <LinearGradient id={curtainGradId} x1="0%" y1="0%" x2="100%" y2="12%">
-                <Stop offset="0%" stopColor={theme.colors.background} stopOpacity={0.72} />
-                <Stop offset="33%" stopColor={theme.colors.background} stopOpacity={0.72} />
-                <Stop offset="44%" stopColor={theme.colors.background} stopOpacity={0.2} />
-                <Stop offset="50%" stopColor={theme.colors.background} stopOpacity={0.06} />
-                <Stop offset="56%" stopColor={theme.colors.background} stopOpacity={0.2} />
-                <Stop offset="67%" stopColor={theme.colors.background} stopOpacity={0.72} />
-                <Stop offset="100%" stopColor={theme.colors.background} stopOpacity={0.72} />
+                <Stop offset="0%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+                <Stop offset="33%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+                <Stop offset="44%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainShoulder} />
+                <Stop offset="50%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainPeak} />
+                <Stop offset="56%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainShoulder} />
+                <Stop offset="67%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
+                <Stop offset="100%" stopColor={theme.colors.background} stopOpacity={STARLIGHT_WINDOW_OPACITY.curtainOuter} />
               </LinearGradient>
             </Defs>
 
@@ -272,7 +278,7 @@ export function WorkspaceLoadingScreen({
               stroke={theme.colors.primaryBase}
               strokeWidth={2.2}
               strokeLinejoin="round"
-              strokeOpacity={0.65}
+              strokeOpacity={STARLIGHT_WINDOW_OPACITY.stroke}
             >
               {day}
             </SvgText>
@@ -303,7 +309,7 @@ export function WorkspaceLoadingScreen({
                 width={svgWidth * STARLIGHT_SKY_PAN.width}
                 height={svgHeight + 36}
                 preserveAspectRatio="xMidYMid slice"
-                opacity={0.88}
+                opacity={STARLIGHT_WINDOW_OPACITY.sky}
                 animatedProps={skyProps}
               />
               <Rect
@@ -312,7 +318,7 @@ export function WorkspaceLoadingScreen({
                 width={svgWidth}
                 height={svgHeight}
                 fill={theme.colors.background}
-                fillOpacity={0.2}
+                fillOpacity={STARLIGHT_WINDOW_OPACITY.veil}
               />
             </G>
 
@@ -346,7 +352,10 @@ export function WorkspaceLoadingScreen({
             <Animated.View
               style={[
                 styles.sweep,
-                { backgroundColor: theme.colors.primaryBase },
+                {
+                  backgroundColor: theme.colors.primaryBase,
+                  opacity: STARLIGHT_WINDOW_OPACITY.progressSweep,
+                },
                 sweepStyle,
               ]}
             />

@@ -120,7 +120,11 @@ describe("PageLoadingOverlay", () => {
     expect(overlay?.querySelector<HTMLElement>("[style*='mask-image']")?.style.maskImage).toContain("solace-mark.png");
     const starlightSvg = overlay?.querySelector("svg[data-starlight-window='true']");
     expect(starlightSvg).not.toBeNull();
-    expect(starlightSvg?.querySelector("image")?.getAttribute("href")).toContain("loading-starlight.jpg");
+    const skyImage = starlightSvg?.querySelector("image");
+    expect(skyImage?.getAttribute("href")).toContain("loading-starlight.jpg");
+    expect(Number(skyImage?.getAttribute("opacity"))).toBeLessThanOrEqual(0.5);
+    const strokeText = starlightSvg?.querySelector("text[fill='none']");
+    expect(Number(strokeText?.getAttribute("stroke-opacity"))).toBeLessThanOrEqual(0.35);
   });
 
   it("keeps the corner labels readable without competing with the date", () => {
