@@ -18,7 +18,15 @@ import { ComposeSettingsPanel } from "./compose-settings-panel";
 import { ContactsSettingsPanel } from "./contacts-settings-panel";
 import type { MailPaletteItem } from "./mail-command-palette-items";
 import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
-import { CommandPaletteSettingsList, type SettingsListSection } from "../command-palette/settings-list";
+import { CommandPaletteSettingsList, type SettingsListSection, type SettingsSidebarUser } from "../command-palette/settings-list";
+import { GeneralSettings } from "../settings/general-settings";
+import { PrivacySecuritySettings } from "../settings/privacy-security-settings";
+import { MailWritingSettings } from "../settings/mail-writing-settings";
+import { MailReadingSettings } from "../settings/mail-reading-settings";
+import {
+  ListsPreferencesSettingsView,
+  ListsSharingSettingsView,
+} from "../settings/lists-settings-views";
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
@@ -53,6 +61,8 @@ export type MailCommandPaletteViewContentProps = {
   currentView: MailPaletteView;
   paletteList: UseCommandPaletteListResult<MailPaletteItem>;
   sections: SettingsListSection<MailPaletteItem>[];
+  sidebarUser?: SettingsSidebarUser;
+  onClose?: () => void;
   goBack: () => void;
   goForward: (
     view: MailPaletteView,
@@ -196,8 +206,73 @@ export function MailCommandPaletteViewContent(
         listRef={props.paletteList.listRef}
         inputRef={props.paletteList.inputRef}
         sections={props.sections}
+        user={props.sidebarUser}
+        onDone={props.onClose}
       />
     );
+  }
+
+  if (currentView === "general") {
+    return (
+      <GeneralSettings
+        localSettings={localSettings}
+        updateSetting={updateSetting}
+        goBack={goBack}
+        onOpenTimezone={() => goForward("timezone")}
+        onOpenInvites={() => goForward("invites")}
+        accountName={props.sessionName}
+        accountEmail={props.sessionEmail}
+        accountImage={props.accountImage}
+        sessionLoading={props.sessionLoading}
+        updatingProfile={props.updatingProfile}
+        handleUpdateProfile={props.handleUpdateProfile}
+      />
+    );
+  }
+
+  if (currentView === "privacy") {
+    return (
+      <PrivacySecuritySettings
+        open={open}
+        goBack={goBack}
+        onOpenPasskeys={() => goForward("passkeys", { passkeyAddMode: false })}
+        hasPasswordAccount={props.hasPasswordAccount}
+        changingPassword={props.changingPassword}
+        handleChangePassword={props.handleChangePassword}
+        deletingAccount={props.deletingAccount}
+        accountEmail={props.sessionEmail ?? null}
+        handleDeleteAccount={props.handleDeleteAccount}
+        privateSearchIndexOverride={props.privateSearchIndex}
+      />
+    );
+  }
+
+  if (currentView === "mail-writing") {
+    return (
+      <MailWritingSettings
+        goBack={goBack}
+        identities={props.identities}
+        onOpenSignatures={() => goForward("signatures")}
+        onOpenTemplates={() => goForward("templates")}
+      />
+    );
+  }
+
+  if (currentView === "mail-reading") {
+    return (
+      <MailReadingSettings
+        goBack={goBack}
+        onOpenTrustedSenders={() => goForward("trusted-senders")}
+      />
+    );
+  }
+
+  if (currentView === "lists") {
+    return <ListsPreferencesSettingsView goBack={goBack} />;
+  }
+
+  if (currentView === "lists-sharing") {
+    return <ListsSharingSettingsView goBack={goBack} />;
   }
 
   if (currentView === "appearance") {

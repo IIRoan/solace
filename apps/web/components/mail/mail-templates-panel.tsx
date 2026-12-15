@@ -26,7 +26,10 @@ import {
   PaletteSection,
   PaletteView,
 } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import {
+  PALETTE_INPUT_CLASS,
+  PALETTE_TEXTAREA_CLASS,
+} from "../command-palette/palette-styles";
 
 type Editing = { id: string | null; draft: MailTemplateDraft };
 
@@ -40,6 +43,7 @@ export function MailTemplatesPanel({ goBack }: { goBack: () => void }) {
     return (
       <PaletteView
         title={editing.id ? "Edit template" : "New template"}
+        backLabel="Templates"
         onBack={() => setEditing(null)}
       >
         <MailTemplateForm
@@ -66,22 +70,26 @@ export function MailTemplatesPanel({ goBack }: { goBack: () => void }) {
   }
 
   return (
-    <PaletteView title="Templates" onBack={goBack}>
-      <p className="p-2 text-[13px] leading-[130%] text-muted-foreground">
-        {MAIL_TEMPLATES_DESCRIPTION}
-      </p>
-      <PaletteNavRow
-        icon={Plus}
-        label="New template"
-        disabled={templates.length >= MAIL_TEMPLATE_LIMITS.count}
-        description={
-          templates.length >= MAIL_TEMPLATE_LIMITS.count
-            ? `You can keep up to ${MAIL_TEMPLATE_LIMITS.count} templates.`
-            : undefined
-        }
-        trailing={null}
-        onClick={() => setEditing({ id: null, draft: EMPTY_MAIL_TEMPLATE_DRAFT })}
-      />
+    <PaletteView
+      title="Templates"
+      subtitle={MAIL_TEMPLATES_DESCRIPTION}
+      backLabel="Writing"
+      onBack={goBack}
+    >
+      <PaletteSection>
+        <PaletteNavRow
+          icon={Plus}
+          label="New template"
+          disabled={templates.length >= MAIL_TEMPLATE_LIMITS.count}
+          description={
+            templates.length >= MAIL_TEMPLATE_LIMITS.count
+              ? `You can keep up to ${MAIL_TEMPLATE_LIMITS.count} templates.`
+              : undefined
+          }
+          trailing={null}
+          onClick={() => setEditing({ id: null, draft: EMPTY_MAIL_TEMPLATE_DRAFT })}
+        />
+      </PaletteSection>
       {templates.length === 0 ? (
         <PaletteEmptyState>No templates yet.</PaletteEmptyState>
       ) : (
@@ -183,7 +191,7 @@ function MailTemplateForm({
           value={draft.body}
           rows={6}
           onChange={(event) => patch({ body: event.target.value })}
-          className="bg-muted text-base text-foreground md:text-[15px]"
+          className={PALETTE_TEXTAREA_CLASS}
           {...fieldProps("body")}
         />
         <PaletteFieldError id={`${id}-body-error`} message={errors.body} />

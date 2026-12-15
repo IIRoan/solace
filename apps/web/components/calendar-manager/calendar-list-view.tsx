@@ -7,6 +7,7 @@ import { ChevronRight, Eye, EyeOff, Globe, Plus } from "lucide-react";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { partitionCalendarsByKind } from "@/lib/calendar-ui-helpers";
 import {
+  PaletteEmptyState,
   PaletteNavRow,
   PaletteSection,
   PaletteView,
@@ -31,7 +32,7 @@ function CalendarRow({
   const { toggleCalendarVisibility, isCalendarVisible } = useCalendarContext();
   const isVisible = isCalendarVisible(calendar.id);
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1.5">
       <button
         type="button"
         onClick={onOpen}
@@ -44,16 +45,16 @@ function CalendarRow({
           />
         </span>
         <div className="flex-1 min-w-0">
-          <div className="text-[15px] leading-[130%] truncate">
+          <div className="truncate text-[14px] leading-[1.35] font-medium text-foreground">
             {calendar.name}
           </div>
           {subtitle ? (
-            <div className="text-[13px] leading-[130%] text-muted-foreground">
+            <div className="mt-0.5 text-[13px] leading-[1.35] text-muted-foreground">
               {subtitle}
             </div>
           ) : null}
         </div>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground/50" />
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
       </button>
       <button
         type="button"
@@ -61,7 +62,7 @@ function CalendarRow({
         aria-label={
           isVisible ? `Hide ${calendar.name}` : `Show ${calendar.name}`
         }
-        className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+        className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[8px] bg-muted text-muted-foreground ring-1 ring-inset ring-border outline-none transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-foreground/[0.12] md:size-[30px]"
       >
         {isVisible ? (
           <Eye className="size-3.5" strokeWidth={2} />
@@ -114,7 +115,11 @@ export function CalendarListView({
   const { ownedCalendars, publicCalendars, subscribedCalendars } =
     partitionCalendarsByKind(calendars);
   return (
-    <PaletteView title="Calendars" onBack={onBack}>
+    <PaletteView
+      title="Calendars and feeds"
+      subtitle="Create calendars, manage feeds, and import or export .ics files."
+      onBack={onBack}
+    >
       <PaletteSection label="Actions">
         <PaletteNavRow
           icon={Plus}
@@ -129,18 +134,22 @@ export function CalendarListView({
       </PaletteSection>
 
       <PaletteSection label="Your Calendars">
-        {ownedCalendars.map((calendar) => (
-          <CalendarRow
-            key={calendar.id}
-            calendar={calendar}
-            subtitle={ownedCalendarSubtitle(calendar)}
-            onOpen={() =>
-              calendar.isSyncOnly
-                ? onGoToSubscriptions(calendar.id)
-                : onEdit(calendar)
-            }
-          />
-        ))}
+        {ownedCalendars.length === 0 ? (
+          <PaletteEmptyState>No calendars yet.</PaletteEmptyState>
+        ) : (
+          ownedCalendars.map((calendar) => (
+            <CalendarRow
+              key={calendar.id}
+              calendar={calendar}
+              subtitle={ownedCalendarSubtitle(calendar)}
+              onOpen={() =>
+                calendar.isSyncOnly
+                  ? onGoToSubscriptions(calendar.id)
+                  : onEdit(calendar)
+              }
+            />
+          ))
+        )}
       </PaletteSection>
 
       <ExternalCalendarSection

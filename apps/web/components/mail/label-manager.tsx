@@ -18,6 +18,7 @@ import {
 } from "../command-palette/palette-ui";
 import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
 import { LabelColorPicker } from "./label-color-picker";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 
 export type LabelManagerView = "labels" | "label-create" | "label-edit";
 
@@ -43,7 +44,6 @@ type LabelFormState = {
   saving: boolean;
   failure: string | null;
   nameMissing: boolean;
-  confirmDelete: boolean;
 };
 
 function labelFormReducer(
@@ -76,9 +76,8 @@ function LabelForm({
     saving: false,
     failure: null,
     nameMissing: false,
-    confirmDelete: false,
   });
-  const { name, color, saving, failure, nameMissing, confirmDelete } = form;
+  const { name, color, saving, failure, nameMissing } = form;
   const nameInputRef = useRef<HTMLInputElement>(null);
   const trimmed = name.trim();
   const changed = trimmed !== initialName || color !== initialColor;
@@ -144,11 +143,6 @@ function LabelForm({
           disabled={saving}
         />
       </PaletteField>
-      <p role="status" className="px-2 pt-2 text-[13px] leading-[130%] text-destructive empty:pt-0">
-        {confirmDelete
-          ? `Delete “${initialName}”? Messages stay in their mailboxes; only this label is removed from them.`
-          : null}
-      </p>
       {failure ? (
         <p className="px-2 pt-2 text-[13px] leading-[130%] text-destructive" role="alert">
           {failure}
@@ -157,24 +151,31 @@ function LabelForm({
       <PaletteFormActions>
         {onDelete ? (
           <PaletteButton
-            variant={confirmDelete ? "destructive" : "ghost"}
+            variant="destructive"
             className="mr-auto"
             disabled={saving}
             onClick={() =>
-              confirmDelete
-                ? run(onDelete, "Label not deleted. Check your connection and try again.")
-                : patch({ confirmDelete: true })
+              confirmActionToast({
+                id: `confirm-delete-label-${initialName}`,
+                title: `Delete “${initialName}”?`,
+                description:
+                  "Messages stay in their mailboxes; only this label is removed from them.",
+                confirmLabel: "Delete label",
+                cancelLabel: "Keep label",
+                destructive: true,
+                onConfirm: () =>
+                  run(
+                    onDelete,
+                    "Label not deleted. Check your connection and try again.",
+                  ),
+              })
             }
           >
-            {confirmDelete ? "Delete label" : "Delete label…"}
+            Delete label
           </PaletteButton>
         ) : null}
-        <PaletteButton
-          variant="ghost"
-          onClick={confirmDelete ? () => patch({ confirmDelete: false }) : onBack}
-          disabled={saving}
-        >
-          {confirmDelete ? "Keep label" : "Cancel"}
+        <PaletteButton variant="ghost" onClick={onBack} disabled={saving}>
+          Cancel
         </PaletteButton>
         <PaletteButton
           variant="primary"

@@ -1,5 +1,7 @@
 export type MailPaletteView =
   | "main"
+  | "general"
+  | "privacy"
   | "account"
   | "appearance"
   | "time-region"
@@ -14,6 +16,8 @@ export type MailPaletteView =
   | "labels"
   | "label-create"
   | "label-edit"
+  | "mail-writing"
+  | "mail-reading"
   | "composing"
   | "templates"
   | "signatures"
@@ -23,7 +27,9 @@ export type MailPaletteView =
   | "contacts"
   | "auto-reply"
   | "scheduled"
-  | "mail-settings";
+  | "mail-settings"
+  | "lists"
+  | "lists-sharing";
 
 export type MailPaletteChromeState = {
   navHistory: MailPaletteView[];

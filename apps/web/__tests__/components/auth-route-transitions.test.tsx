@@ -363,7 +363,7 @@ describe("auth redirects with route transitions", () => {
     );
     if (!settingsButton) throw new Error("Missing settings button");
     act(() => settingsButton.click());
-    expect(mockNextRouter.push).toHaveBeenCalledWith("/calendar?palette=settings", undefined);
+    expect(mockNextRouter.push).toHaveBeenCalledWith("/settings?from=%2Fhome", undefined);
   });
 
   it("waits for the session check before redirecting an unauthenticated visitor", () => {

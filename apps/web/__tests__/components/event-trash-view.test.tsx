@@ -28,22 +28,10 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
-jest.mock("../../components/event-editor/event-confirm-dialog", () => ({
-  EventConfirmDialog: ({
-    title,
-    confirmLabel,
-    onConfirm,
-  }: {
-    title: string;
-    confirmLabel: string;
-    onConfirm: () => void;
-  }) => (
-    <div role="dialog" aria-label={title}>
-      <button type="button" onClick={onConfirm}>
-        Confirm {confirmLabel}
-      </button>
-    </div>
-  ),
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
 import { EventTrashView } from "../../components/calendar-manager/event-trash-view";
@@ -122,7 +110,7 @@ describe("EventTrashView", () => {
     expect(api.restoreTrashedEvent).toHaveBeenCalledWith("trash-1");
   });
 
-  it("asks before deleting one event forever or emptying the trash", async () => {
+  it("asks in the toaster before deleting one event forever or emptying the trash", async () => {
     api.listTrashedEvents.mockResolvedValue([entry]);
     api.deleteTrashedEvent.mockResolvedValue({ success: true, message: "" });
     api.emptyEventTrash.mockResolvedValue({ success: true, message: "" });
@@ -130,21 +118,38 @@ describe("EventTrashView", () => {
 
     await act(async () => button("Delete forever").click());
     expect(api.deleteTrashedEvent).not.toHaveBeenCalled();
-    expect(container.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe(
-      "Delete “Dentist” forever?",
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “Dentist” forever?",
+        confirmLabel: "Delete forever",
+        destructive: true,
+      }),
     );
-    await act(async () => button("Confirm Delete forever").click());
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    await act(async () => options.onConfirm());
     expect(api.deleteTrashedEvent).toHaveBeenCalledWith("trash-1");
   });
 
-  it("empties the trash after a confirm", async () => {
+  it("empties the trash after a toaster confirm", async () => {
     api.listTrashedEvents.mockResolvedValue([entry]);
     api.emptyEventTrash.mockResolvedValue({ success: true, message: "" });
     await renderView();
 
     await act(async () => button("Empty trash").click());
     expect(api.emptyEventTrash).not.toHaveBeenCalled();
-    await act(async () => button("Confirm Empty trash").click());
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Empty the trash?",
+        confirmLabel: "Empty trash",
+        destructive: true,
+      }),
+    );
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    await act(async () => options.onConfirm());
     expect(api.emptyEventTrash).toHaveBeenCalled();
   });
 

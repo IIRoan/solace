@@ -23,7 +23,7 @@ import { useNow } from "@/hooks/use-now";
 import { useSettings } from "@/hooks/use-settings";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
-import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
+import { CALENDAR_HOME_PATH, HOME_PATH, MAIL_HOME_PATH, SETTINGS_PATH } from "@/lib/app-routes";
 import { useSession } from "@/lib/auth-client";
 import { signOutAndClearLocalState } from "@/lib/auth-local-state";
 import {
@@ -99,7 +99,7 @@ export function HomeAppClient() {
   };
 
   const handleOpenSettings = () => {
-    router.push(`${CALENDAR_HOME_PATH}?palette=settings`);
+    router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(HOME_PATH)}`);
   };
 
   const hasSession = Boolean(session?.user);

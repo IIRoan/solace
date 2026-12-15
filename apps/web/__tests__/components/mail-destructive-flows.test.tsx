@@ -52,6 +52,12 @@ jest.mock("@workspace/ui/components/ui/tooltip", () => ({
   SimpleTooltip: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("@/lib/mail/schedule-mail-settings-sync", () => ({
   scheduleMailSettingsServerSync: jest.fn(),
 }));
@@ -65,6 +71,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  jest.clearAllMocks();
   localStorage.clear();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -141,10 +148,20 @@ describe("mailbox manager", () => {
     expect(button("Show Receipts in mailbox menu").getAttribute("aria-pressed")).toBe("false");
 
     act(() => button("Receipts").click());
-    act(() => button("Delete mailbox…").click());
+    act(() => button("Delete mailbox").click());
     expect(onDeleteMailbox).not.toHaveBeenCalled();
-    expect(status()).toContain("permanently deleted");
-    await act(async () => button("Delete mailbox").click());
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “Receipts”?",
+        description: expect.stringContaining("permanently deleted"),
+        confirmLabel: "Delete mailbox",
+        destructive: true,
+      }),
+    );
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    await act(async () => options.onConfirm());
     expect(onDeleteMailbox).toHaveBeenCalledWith("m1");
   });
 
@@ -198,14 +215,23 @@ describe("mailbox manager", () => {
 });
 
 describe("contacts", () => {
-  it("asks before removing a contact", async () => {
+  it("asks in the toaster before removing a contact", async () => {
     act(() => root.render(<ContactsSettingsPanel goBack={jest.fn()} />));
 
     act(() => button("ada@example.com").click());
-    act(() => button("Remove contact…").click());
+    act(() => button("Remove contact").click());
     expect(mockRemoveContact).not.toHaveBeenCalled();
-    expect(status()).toContain("Remove “Ada” from contacts?");
-    await act(async () => button("Remove contact").click());
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Remove “Ada”?",
+        confirmLabel: "Remove contact",
+        destructive: true,
+      }),
+    );
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => Promise<void>;
+    };
+    await act(async () => options.onConfirm());
     expect(mockRemoveContact).toHaveBeenCalledWith("ada@example.com");
   });
 });

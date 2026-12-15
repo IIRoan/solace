@@ -55,6 +55,25 @@ jest.mock("@workspace/ui/components/ui/identity-avatar", () => {
   };
 });
 
+const mockToastSuccess = jest.fn();
+const mockToastError = jest.fn();
+const mockConfirmDeleteAccountToast = jest.fn();
+
+jest.mock("@workspace/ui/lib/toast", () => ({
+  toast: {
+    success: (...args: unknown[]) => mockToastSuccess(...args),
+    error: (...args: unknown[]) => mockToastError(...args),
+    custom: jest.fn(),
+    dismiss: jest.fn(),
+  },
+}));
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: jest.fn(),
+  confirmDeleteAccountToast: (...args: unknown[]) =>
+    mockConfirmDeleteAccountToast(...args),
+}));
+
 import { AccountSettings } from "../../components/command-palette/account-settings";
 
 (
@@ -76,6 +95,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 
 describe("AccountSettings", () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -88,7 +108,7 @@ describe("AccountSettings", () => {
     container.remove();
   });
 
-  it("renders account info and delete-account confirmation flow", async () => {
+  it("renders account info and opens delete-account confirmation in the toaster", async () => {
     const handleDeleteAccount = jest.fn();
     const handleChangePassword = jest.fn<NonNullable<React.ComponentProps<typeof AccountSettings>["handleChangePassword"]>>(
       async () => undefined,
@@ -127,44 +147,17 @@ describe("AccountSettings", () => {
       await Promise.resolve();
     });
 
-    const confirmDeleteButton = Array.from(
-      container.querySelectorAll("button"),
-    ).find((el) => el.textContent?.includes("Delete my account"));
-    expect(confirmDeleteButton).toBeDefined();
-    expect(confirmDeleteButton?.disabled).toBe(false);
-    expect(document.activeElement?.textContent).toBe("Cancel");
-
-    const emailInput = Array.from(container.querySelectorAll("label"))
-      .find((label) => label.textContent === "Type your email to confirm")
-      ?.control as HTMLInputElement | null | undefined;
-    expect(emailInput?.getAttribute("autocomplete")).toBe("off");
-
-    await act(async () => {
-      setInputValue(emailInput as HTMLInputElement, "someone@example.com");
-      confirmDeleteButton?.click();
-      await Promise.resolve();
-    });
-
     expect(handleDeleteAccount).not.toHaveBeenCalled();
-    expect(emailInput?.getAttribute("aria-invalid")).toBe("true");
-    const errorId = emailInput?.getAttribute("aria-describedby");
-    expect(errorId).toBeTruthy();
-    expect(document.getElementById(errorId ?? "")?.textContent).toBe(
-      "That doesn’t match. Type avery@example.com to delete your account.",
+    expect(mockConfirmDeleteAccountToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountEmail: "avery@example.com",
+        onConfirm: handleDeleteAccount,
+      }),
     );
-    expect(document.activeElement).toBe(emailInput);
-
-    await act(async () => {
-      setInputValue(emailInput as HTMLInputElement, "  AVERY@Example.com ");
-      await Promise.resolve();
-    });
-    expect(emailInput?.hasAttribute("aria-invalid")).toBe(false);
-
-    await act(async () => {
-      confirmDeleteButton?.click();
-      await Promise.resolve();
-    });
-
+    const toastArg = mockConfirmDeleteAccountToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    toastArg.onConfirm();
     expect(handleDeleteAccount).toHaveBeenCalledTimes(1);
   });
 
@@ -313,7 +306,7 @@ describe("AccountSettings", () => {
       currentPassword: "old-password",
       newPassword: "new-password",
     });
-    expect(container.textContent).toContain(
+    expect(mockToastSuccess).toHaveBeenCalledWith(
       "Your password has been updated. It also unlocks your encrypted data when you sign in.",
     );
   });

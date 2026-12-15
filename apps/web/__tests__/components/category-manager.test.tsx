@@ -25,6 +25,12 @@ jest.mock("@workspace/ui/components/calendar", () => ({
   getColorSwatchValue: () => "#2563eb",
 }));
 
+const mockConfirmActionToast = jest.fn();
+
+jest.mock("../../components/settings/settings-confirm-toast", () => ({
+  confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
+}));
+
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
 import {
@@ -295,11 +301,19 @@ describe("CategoryManager", () => {
 
     expect(deleteMutation.mutate).not.toHaveBeenCalled();
     await click(findButton("Delete category"));
-    expect(container.textContent).toContain(
-      "2 events will keep their details but lose this category.",
+    expect(mockConfirmActionToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Delete “Work”?",
+        description: "2 events will keep their details but lose this category.",
+        confirmLabel: "Delete Work",
+        destructive: true,
+      }),
     );
 
-    await click(findButton("Delete Work"));
+    const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
+      onConfirm: () => void;
+    };
+    await act(async () => options.onConfirm());
     expect(deleteMutation.mutate).toHaveBeenCalledWith("cat-1");
     expect(onBack).toHaveBeenCalled();
   });

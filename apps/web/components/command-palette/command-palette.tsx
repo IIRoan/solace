@@ -10,7 +10,6 @@ import { PaletteBesidePanes } from "./palette-beside";
 import { CommandPaletteSettingsList } from "./settings-list";
 import type { PaletteView } from "./constants";
 import { usePaletteBeside } from "@/hooks/use-palette-beside";
-import { cn } from "@workspace/ui/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -51,41 +50,19 @@ function CommandPaletteLoadingDialog({
         variant="spotlight"
         showClose={false}
         aria-describedby={undefined}
-        className="overflow-hidden p-0 bg-popover border-border/50 shadow-2xl"
+        className="overflow-hidden border-border/50 bg-popover p-0 shadow-2xl"
       >
         <VisuallyHidden>
           <DialogTitle>Loading Settings</DialogTitle>
         </VisuallyHidden>
-        <div className="flex items-center justify-center min-h-[200px] p-6">
+        <div className="flex min-h-[200px] items-center justify-center p-6">
           <div className="text-center">
-            <Loader2 className="size-6 animate-spin mx-auto mb-2 text-muted-foreground" />
+            <Loader2 className="mx-auto mb-2 size-6 animate-spin text-muted-foreground" />
             <p className="text-xs text-muted-foreground">Loading…</p>
           </div>
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function CommandPaletteShortcutsFooter({ beside = false }: { beside?: boolean }) {
-  return (
-    <div
-      className={cn(
-        "text-xs text-muted-foreground flex items-center shrink-0",
-        beside ? "px-3 pt-3 pb-1" : "px-3 py-2 border-t border-border/50",
-      )}
-    >
-      <span className="hidden sm:flex items-center gap-2">
-        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[11px] font-medium">
-          ↑↓
-        </kbd>{" "}
-        to navigate
-        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[11px] font-medium">
-          ↵
-        </kbd>{" "}
-        to select
-      </span>
-    </div>
   );
 }
 
@@ -132,6 +109,16 @@ export function CommandPalette({
   }
 
   const localSettings = c.localSettings;
+  const sidebarUser = {
+    name: c.session?.user?.name,
+    email: c.session?.user?.email,
+    image: c.accountImage,
+    onProfileClick: () => {
+      c.paletteList.highlight(0);
+      if (!beside) c.goForward("general");
+    },
+  };
+
   const renderView = (view: PaletteView) => (
     <CommandPaletteViewContent
       open={open}
@@ -141,6 +128,9 @@ export function CommandPalette({
       goBack={c.goBack}
       goForward={c.goForward}
       paletteList={c.paletteList}
+      sections={c.sections}
+      sidebarUser={sidebarUser}
+      onClose={() => onOpenChange(false)}
       saving={c.busy.saving}
       handleReset={c.handleReset}
       deletingAccount={c.busy.deletingAccount}
@@ -172,10 +162,14 @@ export function CommandPalette({
       >
         <PaletteBesidePanes
           list={
-            <>
-              <CommandPaletteSettingsList list={c.paletteList} listRef={c.paletteList.listRef} inputRef={c.paletteList.inputRef} beside />
-              <CommandPaletteShortcutsFooter beside />
-            </>
+            <CommandPaletteSettingsList
+              list={c.paletteList}
+              listRef={c.paletteList.listRef}
+              inputRef={c.paletteList.inputRef}
+              sections={c.sections}
+              beside
+              user={sidebarUser}
+            />
           }
           nested={pageOpen}
           detailKey={pageOpen ? c.currentView : highlighted?.id ?? "none"}
@@ -193,16 +187,13 @@ export function CommandPalette({
   }
 
   const paletteContent = (
-    <>
-      <TransitionContainer
-        viewKey={c.currentView}
-        fill={c.isMobile}
-        navigationDepth={c.chrome.navHistory.length}
-      >
-        {renderView(c.currentView)}
-      </TransitionContainer>
-      {!c.isMobile && <CommandPaletteShortcutsFooter />}
-    </>
+    <TransitionContainer
+      viewKey={c.currentView}
+      fill={c.isMobile}
+      navigationDepth={c.chrome.navHistory.length}
+    >
+      {renderView(c.currentView)}
+    </TransitionContainer>
   );
 
   if (c.isMobile) {
@@ -210,8 +201,8 @@ export function CommandPalette({
       <Drawer open={open} onOpenChange={onOpenChange} direction="bottom">
         <DrawerContent
           responsive
-          responsiveHeight="90svh"
-          className="bg-popover border-border/50 flex flex-col overflow-hidden p-0 [--palette-view-height:100%] [--palette-view-max-height:100%]"
+          responsiveHeight="92svh"
+          className="flex flex-col overflow-hidden border-border/50 bg-background p-0 [--palette-view-height:100%] [--palette-view-max-height:100%]"
         >
           <VisuallyHidden>
             <DrawerTitle>{c.title}</DrawerTitle>

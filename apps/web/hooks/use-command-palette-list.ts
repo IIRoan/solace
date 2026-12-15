@@ -8,6 +8,7 @@ export type PaletteListItem = {
   description: string;
   icon: ComponentType<{ className?: string }>;
   keywords?: readonly string[];
+  badge?: string | number;
 };
 
 type UseCommandPaletteListOptions<T extends PaletteListItem> = {
@@ -21,6 +22,8 @@ type UseCommandPaletteListOptions<T extends PaletteListItem> = {
   showList: () => void;
   /** The list has a sheet beside it, which shows the highlighted page instead of opening it. */
   beside: boolean;
+  /** Optional initial item id to highlight when the list opens. */
+  initialSelectedId?: string;
 };
 
 export type UseCommandPaletteListResult<T extends PaletteListItem = PaletteListItem> = {
@@ -58,9 +61,16 @@ export function useCommandPaletteList<T extends PaletteListItem>({
   openItem,
   showList,
   beside,
+  initialSelectedId,
 }: UseCommandPaletteListOptions<T>): UseCommandPaletteListResult<T> {
+  const initialIndex = initialSelectedId
+    ? Math.max(
+        0,
+        allItems.findIndex((item) => item.id === initialSelectedId),
+      )
+    : 0;
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(initialIndex);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -71,10 +81,10 @@ export function useCommandPaletteList<T extends PaletteListItem>({
     if (!open) return;
     const frameId = requestAnimationFrame(() => {
       setQuery("");
-      setSelectedIndex(0);
+      setSelectedIndex(initialIndex);
     });
     return () => cancelAnimationFrame(frameId);
-  }, [open]);
+  }, [initialIndex, open]);
 
   useEffect(() => {
     if (!open || !atList) return;

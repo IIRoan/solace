@@ -171,16 +171,43 @@ describe("searchSettingsPages", () => {
 });
 
 describe("buildMailPaletteSections", () => {
-  it("lists every Mail page beside a sheet and folds them under one row without it", () => {
-    const ids = (beside: boolean) =>
-      buildMailPaletteSections({ beside }).map((section) => section.items.map((item) => item.id));
-    expect(ids(true)[0]).toEqual(MAIL_SETTINGS_NAV_ITEMS.map((item) => item.id));
-    expect(ids(false)[0]).toEqual(["mail-settings"]);
-    expect(ids(false)[1]).toEqual(["appearance", "time-region", "notifications", "account"]);
+  it("groups Mail settings into Solace, Mail, and optional Lists sections", () => {
+    const sections = buildMailPaletteSections({ beside: true });
+    expect(sections.map((section) => section.label)).toEqual(["Solace", "Mail"]);
+    expect(sections[0]?.items.map((item) => item.id)).toEqual([
+      "general",
+      "notifications",
+      "privacy",
+    ]);
+    expect(sections[1]?.items.map((item) => item.id)).toEqual([
+      "mail-writing",
+      "mail-reading",
+      "auto-reply",
+      "mailboxes",
+      "labels",
+      "contacts",
+    ]);
+
+    const withLists = buildMailPaletteSections({ beside: true, hasLists: true });
+    expect(withLists.map((section) => section.label)).toEqual([
+      "Solace",
+      "Mail",
+      "Lists",
+    ]);
   });
 
-  it("lets the search find Mail's pages and the account pages the menu nests", () => {
+  it("lets the search find Mail's pages and nested settings", () => {
     const ids = buildMailPaletteSearchItems({}).map((item) => item.id);
-    expect(ids).toEqual(expect.arrayContaining([...MAIL_SETTINGS_NAV_ITEMS.map((item) => item.id), "security", "invites"]));
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "general",
+        "privacy",
+        "mail-writing",
+        "mail-reading",
+        ...MAIL_SETTINGS_NAV_ITEMS.map((item) => item.id),
+        "security",
+        "invites",
+      ]),
+    );
   });
 });

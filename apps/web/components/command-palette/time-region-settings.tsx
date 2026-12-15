@@ -105,7 +105,8 @@ export function TimeRegionSettings({
 
     return (
       <PaletteView
-        title="Timezone"
+        title="Time zone"
+        backLabel="General"
         onBack={goBack}
         toolbar={
           <PaletteSearchField

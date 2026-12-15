@@ -30,7 +30,10 @@ import {
   PaletteSelect,
   PaletteView,
 } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import {
+  PALETTE_INPUT_CLASS,
+  PALETTE_TEXTAREA_CLASS,
+} from "../command-palette/palette-styles";
 
 type Editing = { id: string | null; draft: MailSignatureDraft };
 
@@ -58,6 +61,7 @@ export function MailSignaturesPanel({
     return (
       <PaletteView
         title={editing.id ? "Edit signature" : "New signature"}
+        backLabel="Signatures"
         onBack={() => setEditing(null)}
       >
         <MailSignatureForm
@@ -91,20 +95,24 @@ export function MailSignaturesPanel({
   }
 
   return (
-    <PaletteView title="Signatures" onBack={goBack}>
-      <p className="p-2 text-[13px] leading-[130%] text-muted-foreground">
-        {MAIL_SIGNATURES_DESCRIPTION}
-      </p>
-      <PaletteNavRow
-        icon={Plus}
-        label="New signature"
-        disabled={full}
-        description={
-          full ? `You can keep up to ${MAIL_SIGNATURE_LIMITS.count} signatures.` : undefined
-        }
-        trailing={null}
-        onClick={() => setEditing({ id: null, draft: EMPTY_MAIL_SIGNATURE_DRAFT })}
-      />
+    <PaletteView
+      title="Signatures"
+      subtitle={MAIL_SIGNATURES_DESCRIPTION}
+      backLabel="Writing"
+      onBack={goBack}
+    >
+      <PaletteSection>
+        <PaletteNavRow
+          icon={Plus}
+          label="New signature"
+          disabled={full}
+          description={
+            full ? `You can keep up to ${MAIL_SIGNATURE_LIMITS.count} signatures.` : undefined
+          }
+          trailing={null}
+          onClick={() => setEditing({ id: null, draft: EMPTY_MAIL_SIGNATURE_DRAFT })}
+        />
+      </PaletteSection>
       {signatures.length === 0 ? (
         <PaletteEmptyState>No signatures yet.</PaletteEmptyState>
       ) : (
@@ -245,7 +253,7 @@ function MailSignatureForm({
           rows={5}
           placeholder={"Kind regards,\nAlex"}
           onChange={(event) => patch({ body: event.target.value })}
-          className="bg-muted text-base text-foreground md:text-[15px]"
+          className={PALETTE_TEXTAREA_CLASS}
           {...fieldProps("body")}
         />
         <PaletteFieldError id={`${id}-body-error`} message={errors.body} />

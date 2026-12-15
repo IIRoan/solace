@@ -9,7 +9,7 @@ import { cn } from "@workspace/ui/lib/utils";
 
 import { handleLogout } from "@/hooks/use-dashboard-user-actions";
 import { LISTS_PATH, type useListIdeas } from "@/hooks/use-lists";
-import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
+import { SETTINGS_PATH } from "@/lib/app-routes";
 import { useSession } from "@/lib/auth-client";
 import { resolveAvatarUrl } from "@/lib/profile-picture";
 
@@ -28,7 +28,7 @@ function ListsHeader({ className }: { className?: string }) {
         avatar: resolveAvatarUrl(session?.user.image),
       }}
       onLogout={() => void handleLogout().catch(() => undefined)}
-      onOpenSettings={() => router.push(`${CALENDAR_HOME_PATH}?palette=settings`)}
+      onOpenSettings={() => router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(LISTS_PATH)}`)}
       listsHref={LISTS_PATH}
       className={className}
     />

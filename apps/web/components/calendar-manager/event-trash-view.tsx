@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import {
   EVENT_TRASH_EMPTY_MESSAGE,
   formatTrashEntryDetail,
@@ -10,14 +10,16 @@ import {
 } from "@workspace/calendar-core";
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
 
-import { EventConfirmDialog } from "@/components/event-editor/event-confirm-dialog";
 import { useEventTrash } from "@/hooks/use-event-trash";
 import { useSettings } from "@/hooks/use-settings";
 import {
   PaletteButton,
   PaletteEmptyState,
+  PaletteSection,
   PaletteView,
 } from "../command-palette/palette-ui";
+import { PALETTE_STATIC_ROW_CLASS } from "../command-palette/palette-styles";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 
 type PendingConfirm = { kind: "entry"; entry: TrashedCalendarEvent } | { kind: "all" };
 
@@ -34,23 +36,25 @@ function TrashRow({
 }) {
   const titleId = useId();
   return (
-    <li className="flex flex-wrap items-center gap-x-1 gap-y-1 p-2">
-      <div className="min-w-48 flex-1">
-        <p id={titleId} className="truncate text-[15px] leading-[130%] text-foreground">
+    <li className={`${PALETTE_STATIC_ROW_CLASS} flex-wrap gap-y-2 sm:flex-nowrap`}>
+      <div className="min-w-[180px] flex-1">
+        <p id={titleId} className="truncate text-[14px] leading-[1.35] font-medium text-foreground">
           {entry.title}
         </p>
-        <p className="mt-0.5 text-[13px] leading-[130%] text-muted-foreground">
+        <p className="mt-0.5 text-[13px] leading-[1.35] text-muted-foreground">
           {formatTrashEntryDetail(entry, timezone)}
         </p>
       </div>
-      <PaletteButton variant="ghost" aria-describedby={titleId} onClick={onRestore}>
-        <RotateCcw className="size-3.5" />
-        Restore
-      </PaletteButton>
-      <PaletteButton variant="ghost" aria-describedby={titleId} onClick={onDelete}>
-        <Trash2 className="size-3.5" />
-        Delete forever
-      </PaletteButton>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <PaletteButton variant="secondary" aria-describedby={titleId} onClick={onRestore}>
+          <RotateCcw className="size-3.5" />
+          Restore
+        </PaletteButton>
+        <PaletteButton variant="destructive" aria-describedby={titleId} onClick={onDelete}>
+          <Trash2 className="size-3.5" />
+          Delete forever
+        </PaletteButton>
+      </div>
     </li>
   );
 }
@@ -102,17 +106,19 @@ function TrashEntries({
     return <PaletteEmptyState>{EVENT_TRASH_EMPTY_MESSAGE}</PaletteEmptyState>;
   }
   return (
-    <ul aria-label="Deleted events" className="flex flex-col gap-px">
-      {trash.data.map((entry) => (
-        <TrashRow
-          key={entry.id}
-          entry={entry}
-          timezone={timezone}
-          onRestore={() => onRestore(entry)}
-          onDelete={() => onDelete(entry)}
-        />
-      ))}
-    </ul>
+    <PaletteSection label="Deleted events">
+      <ul aria-label="Deleted events" className="flex flex-col gap-1">
+        {trash.data.map((entry) => (
+          <TrashRow
+            key={entry.id}
+            entry={entry}
+            timezone={timezone}
+            onRestore={() => onRestore(entry)}
+            onDelete={() => onDelete(entry)}
+          />
+        ))}
+      </ul>
+    </PaletteSection>
   );
 }
 
@@ -120,18 +126,30 @@ function TrashEntries({
 export function EventTrashView({ onBack }: { onBack: () => void }) {
   const { trash, restore, deleteForever, empty } = useEventTrash();
   const timezone = resolveTimezone(useSettings().settings?.timezone);
-  const [pending, setPending] = useState<PendingConfirm | null>(null);
   const entries = trash.data ?? [];
 
-  const confirm = () => {
-    if (pending?.kind === "all") empty.mutate();
-    else if (pending) deleteForever.mutate(pending.entry.id);
-    setPending(null);
+  const askConfirm = (pending: PendingConfirm) => {
+    const copy = confirmCopy(pending);
+    confirmActionToast({
+      id:
+        pending.kind === "all"
+          ? "confirm-empty-trash"
+          : `confirm-delete-trash-${pending.entry.id}`,
+      title: copy.title,
+      description: copy.description,
+      confirmLabel: copy.confirmLabel,
+      destructive: true,
+      onConfirm: () => {
+        if (pending.kind === "all") empty.mutate();
+        else deleteForever.mutate(pending.entry.id);
+      },
+    });
   };
 
   return (
     <PaletteView
       title="Trash"
+      subtitle="Restore events deleted in the last 30 days."
       onBack={onBack}
       footer={
         entries.length > 0 ? (
@@ -142,7 +160,7 @@ export function EventTrashView({ onBack }: { onBack: () => void }) {
             <PaletteButton
               variant="destructive"
               loading={empty.isPending}
-              onClick={() => setPending({ kind: "all" })}
+              onClick={() => askConfirm({ kind: "all" })}
             >
               Empty trash
             </PaletteButton>
@@ -154,18 +172,8 @@ export function EventTrashView({ onBack }: { onBack: () => void }) {
         trash={trash}
         timezone={timezone}
         onRestore={(entry) => restore.mutate({ trashId: entry.id, calendarId: entry.calendarId })}
-        onDelete={(entry) => setPending({ kind: "entry", entry })}
+        onDelete={(entry) => askConfirm({ kind: "entry", entry })}
       />
-      {pending ? (
-        <EventConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setPending(null);
-          }}
-          onConfirm={confirm}
-          {...confirmCopy(pending)}
-        />
-      ) : null}
     </PaletteView>
   );
 }

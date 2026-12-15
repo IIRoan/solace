@@ -1,8 +1,7 @@
 "use client";
 
 import { useId, useReducer } from "react";
-import { Lock } from "lucide-react";
-import { InlineMessage } from "./account-settings-inline-message";
+import { toast } from "@workspace/ui/lib/toast";
 import { getAccountSettingsErrorMessage } from "./account-settings-utils";
 import {
   initialSecurityUiState,
@@ -12,7 +11,7 @@ import {
   PaletteButton,
   PaletteField,
   PaletteFormActions,
-  PaletteNavRow,
+  PaletteSettingRow,
 } from "./palette-ui";
 import { PALETTE_INPUT_CLASS } from "./palette-styles";
 
@@ -40,30 +39,23 @@ export function PasswordSection({
     currentPassword: currentPwd,
     newPassword: newPwd,
     confirmPassword: confirmPwd,
-    message: msg,
   } = security;
-  const setMsg = (message: typeof msg) =>
-    dispatch({ type: "setMessage", message });
 
   const isBusy = changingPassword;
   const isFormOpen = activeForm !== null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMsg(null);
     if (!newPwd.trim()) {
-      setMsg({ kind: "error", text: "Enter a new password." });
+      toast.error("Enter a new password.");
       return;
     }
     if (!currentPwd.trim()) {
-      setMsg({ kind: "error", text: "Enter your current password." });
+      toast.error("Enter your current password.");
       return;
     }
     if (newPwd !== confirmPwd) {
-      setMsg({
-        kind: "error",
-        text: "New password and confirmation must match.",
-      });
+      toast.error("New password and confirmation must match.");
       return;
     }
     try {
@@ -71,13 +63,10 @@ export function PasswordSection({
         currentPassword: currentPwd,
         newPassword: newPwd,
       });
-      setMsg({
-        kind: "success",
-        text: "Password updated. You're signed out everywhere else.",
-      });
+      toast.success("Password updated. You're signed out everywhere else.");
       dispatch({ type: "finishForm" });
     } catch (err) {
-      setMsg({ kind: "error", text: getAccountSettingsErrorMessage(err) });
+      toast.error(getAccountSettingsErrorMessage(err));
     }
   };
 
@@ -88,16 +77,20 @@ export function PasswordSection({
 
   return (
     <div>
-      <InlineMessage msg={msg} />
       {!isFormOpen ? (
-        <PaletteNavRow
-          icon={Lock}
-          label="Change Password"
-          description="Update your email sign-in password"
-          trailing={null}
-          onClick={() => dispatch({ type: "openForm", form: "change-password" })}
-          disabled={isBusy}
-        />
+        <PaletteSettingRow
+          label="Password"
+          description="Also unlocks your encryption on a new device"
+        >
+          <PaletteButton
+            variant="secondary"
+            aria-label="Change Password"
+            onClick={() => dispatch({ type: "openForm", form: "change-password" })}
+            disabled={isBusy}
+          >
+            Change
+          </PaletteButton>
+        </PaletteSettingRow>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)}>
           <PaletteField label="Current password" htmlFor={`${fieldId}-current`}>

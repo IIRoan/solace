@@ -74,13 +74,25 @@ export function MailCommandPalette({
     onUpdateLabel,
     onDeleteLabel,
     initialView,
+    mailConnection,
     beside,
   });
+  const sidebarUser = {
+    name: c.session?.user?.name,
+    email: c.session?.user?.email,
+    image: c.accountImage,
+    onProfileClick: () => {
+      c.paletteList.highlight(0);
+      if (!beside) c.goForward("general");
+    },
+  };
   const viewProps: MailCommandPaletteViewContentProps = {
     open,
     currentView: c.currentView,
     paletteList: c.paletteList,
     sections: c.sections,
+    sidebarUser,
+    onClose: () => onOpenChange(false),
     goBack: c.goBack,
     goForward: c.goForward,
     localSettings: c.localSettings,
@@ -131,7 +143,16 @@ export function MailCommandPalette({
           </VisuallyHidden>
           {beside ? (
             <PaletteBesidePanes
-              list={<CommandPaletteSettingsList list={c.paletteList} listRef={c.paletteList.listRef} inputRef={c.paletteList.inputRef} sections={c.sections} beside />}
+              list={
+                <CommandPaletteSettingsList
+                  list={c.paletteList}
+                  listRef={c.paletteList.listRef}
+                  inputRef={c.paletteList.inputRef}
+                  sections={c.sections}
+                  beside
+                  user={sidebarUser}
+                />
+              }
               nested={nested}
               detailKey={detailView ?? "none"}
               detailRef={c.paletteList.detailRef}

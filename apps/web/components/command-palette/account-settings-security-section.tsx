@@ -2,7 +2,6 @@
 
 import { useReducer } from "react";
 
-import { InlineMessage } from "./account-settings-inline-message";
 import { AccountSecurityActions } from "./account-settings-security-actions";
 import { AccountSecurityForm } from "./account-settings-security-form";
 import {
@@ -34,7 +33,6 @@ export function AccountSecuritySection({
 
   return (
     <PaletteSection label="Security">
-      <InlineMessage msg={security.message} />
       <AccountSecurityActions
         hasPasswordAccount={hasPasswordAccount}
         busy={isBusy}

@@ -1,16 +1,19 @@
 import type { PaletteView } from "./constants";
 
 const PARENT_CHAINS: Partial<Record<PaletteView, PaletteView[]>> = {
+  general: ["main"],
   appearance: ["main"],
   "time-region": ["main"],
-  timezone: ["main", "time-region"],
+  timezone: ["main", "general"],
   notifications: ["main"],
+  privacy: ["main"],
+  calendar: ["main"],
   "calendar-defaults": ["main"],
   special: ["main"],
-  riftbound: ["main", "special"],
+  riftbound: ["main", "calendar"],
   account: ["main"],
   security: ["main"],
-  passkeys: ["main", "security"],
+  passkeys: ["main", "privacy"],
   calendars: ["main"],
   "calendar-create": ["main", "calendars"],
   "calendar-edit": ["main", "calendars"],
@@ -18,13 +21,21 @@ const PARENT_CHAINS: Partial<Record<PaletteView, PaletteView[]>> = {
   "category-create": ["main", "categories"],
   "category-edit": ["main", "categories"],
   trash: ["main"],
-  subscriptions: ["main"],
-  "subscriptions-add-feed": ["main", "subscriptions"],
-  "subscriptions-holidays": ["main", "subscriptions"],
-  "subscriptions-import-ics": ["main", "subscriptions"],
-  "subscriptions-edit": ["main", "subscriptions"],
+  subscriptions: ["main", "calendars"],
+  "subscriptions-add-feed": ["main", "calendars", "subscriptions"],
+  "subscriptions-holidays": ["main", "calendars", "subscriptions"],
+  "subscriptions-import-ics": ["main", "calendars", "subscriptions"],
+  "subscriptions-edit": ["main", "calendars", "subscriptions"],
   "event-editor": ["main"],
-  invites: ["main"],
+  invites: ["main", "general"],
+  "mail-writing": ["main"],
+  "mail-signatures": ["main", "mail-writing"],
+  "mail-templates": ["main", "mail-writing"],
+  "mail-reading": ["main"],
+  "mail-trusted-senders": ["main", "mail-reading"],
+  "mail-auto-reply": ["main"],
+  lists: ["main"],
+  "lists-sharing": ["main"],
 };
 
 export function buildInitialHistory(view: PaletteView): PaletteView[] {
@@ -37,16 +48,38 @@ export function getDialogTitle(currentView: PaletteView): string {
   switch (currentView) {
     case "main":
       return "Settings";
+    case "general":
+      return "General";
     case "appearance":
       return "Appearance Settings";
     case "notifications":
-      return "Notification Settings";
+      return "Notifications";
+    case "privacy":
+    case "security":
+      return "Privacy and security";
     case "time-region":
       return "Time & Region Settings";
     case "timezone":
-      return "Timezone Selection";
+      return "Time zone";
+    case "calendar":
     case "calendar-defaults":
-      return "Calendar Defaults";
+      return "Calendar";
+    case "mail-writing":
+      return "Writing";
+    case "mail-signatures":
+      return "Signatures";
+    case "mail-templates":
+      return "Templates";
+    case "mail-reading":
+      return "Reading";
+    case "mail-trusted-senders":
+      return "Trusted senders";
+    case "mail-auto-reply":
+      return "Auto-reply";
+    case "lists":
+      return "Lists";
+    case "lists-sharing":
+      return "Sharing";
     case "special":
       return "Special";
     case "riftbound":

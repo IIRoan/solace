@@ -4,9 +4,9 @@ import { useReducer, useRef, useState } from "react";
 import { Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 
 import { AnimatedCollapse } from "@workspace/ui/components/ui/animated-collapse";
+import { toast } from "@workspace/ui/lib/toast";
 
 import { AccountAvatar } from "./account-settings-shared";
-import { InlineMessage } from "./account-settings-inline-message";
 import { getAccountSettingsErrorMessage } from "./account-settings-utils";
 import {
   initialProfileUiState,
@@ -52,38 +52,24 @@ export function AccountProfileSection({
   };
 
   const openImage = async (file: File) => {
-    dispatch({ type: "setMessage", message: null });
     try {
       setPendingImage(await createImageBitmap(file));
     } catch {
-      dispatch({
-        type: "setMessage",
-        message: {
-          kind: "error",
-          text: "This image couldn't be opened. Try a JPEG, PNG or WebP.",
-        },
-      });
+      toast.error("This image couldn't be opened. Try a JPEG, PNG or WebP.");
     }
   };
 
   const handleAvatarSave = async (image: string | null) => {
     if (!handleUpdateProfile) return;
-    dispatch({ type: "setMessage", message: null });
     const successText = image
       ? "Profile picture updated."
       : "Profile picture removed.";
     try {
       await handleUpdateProfile({ image });
       closeForm();
-      dispatch({
-        type: "setMessage",
-        message: { kind: "success", text: successText },
-      });
+      toast.success(successText);
     } catch (error) {
-      dispatch({
-        type: "setMessage",
-        message: { kind: "error", text: getAccountSettingsErrorMessage(error) },
-      });
+      toast.error(getAccountSettingsErrorMessage(error));
     }
   };
 
@@ -98,8 +84,8 @@ export function AccountProfileSection({
   );
 
   return (
-    <div className="pb-2">
-      <div className="flex items-center gap-3 p-2">
+    <div className="pb-1">
+      <div className="flex flex-wrap items-center gap-3.5 py-2 sm:flex-nowrap">
         {handleUpdateProfile ? (
           <button
             type="button"
@@ -128,7 +114,7 @@ export function AccountProfileSection({
         ) : (
           <div className="shrink-0">{avatar}</div>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[160px] flex-1">
           {sessionLoading ? (
             <div className="space-y-1.5">
               <div className="h-4 w-28 animate-pulse rounded bg-muted" />
@@ -136,17 +122,29 @@ export function AccountProfileSection({
             </div>
           ) : (
             <>
-              <p className="truncate text-[15px] font-medium text-foreground">
+              <p className="truncate text-[14px] leading-[1.35] font-medium text-foreground">
                 {displayName ?? displayEmail ?? "Solace account"}
               </p>
               {displayEmail ? (
-                <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+                <p className="mt-0.5 truncate text-[13px] leading-[1.35] text-muted-foreground">
                   {displayEmail}
                 </p>
               ) : null}
             </>
           )}
         </div>
+        {handleUpdateProfile && !editing ? (
+          <PaletteButton
+            variant="secondary"
+            disabled={updatingProfile}
+            onClick={() => {
+              if (hasPicture) dispatch({ type: "toggleAvatarForm" });
+              else choosePhoto();
+            }}
+          >
+            {hasPicture ? "Change photo" : "Add photo"}
+          </PaletteButton>
+        ) : null}
       </div>
 
       {handleUpdateProfile ? (
@@ -164,10 +162,8 @@ export function AccountProfileSection({
         />
       ) : null}
 
-      <InlineMessage msg={editing ? null : profile.message} />
-
       <AnimatedCollapse isOpen={editing && !!handleUpdateProfile}>
-        <div className="p-2">
+        <div className="py-2">
           {pendingImage ? (
             <>
               <AvatarCropper
@@ -193,7 +189,7 @@ export function AccountProfileSection({
                 Change photo
               </PaletteButton>
               <PaletteButton
-                variant="ghost"
+                variant="destructive"
                 onClick={() => void handleAvatarSave(null)}
                 loading={updatingProfile}
                 className="h-9"
@@ -212,11 +208,6 @@ export function AccountProfileSection({
               </PaletteButton>
             </div>
           )}
-          {profile.message?.kind === "error" ? (
-            <p className="mt-2 text-[13px] text-destructive" role="alert">
-              {profile.message.text}
-            </p>
-          ) : null}
         </div>
       </AnimatedCollapse>
     </div>

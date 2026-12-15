@@ -7,6 +7,8 @@ import { authClient, useSession } from "@/lib/auth-client";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useSettings } from "@/hooks/use-settings";
 import { usePrivateSearchIndexControls } from "@/hooks/use-private-search-index-controls";
+import { useListsHref } from "@/hooks/use-lists";
+import { useMailVacationResponse, type MailConnection } from "@/hooks/use-mail-vacation-response";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import type { UserSettings } from "@/lib/types/calendar";
@@ -43,6 +45,7 @@ export type UseMailCommandPaletteControllerOptions = {
   ) => Promise<void>;
   onDeleteLabel?: (id: string) => Promise<void>;
   initialView?: string;
+  mailConnection?: MailConnection | null;
   /** The list stays beside the pages, so a click shows a page and a double click enters it. */
   beside: boolean;
 };
@@ -60,6 +63,7 @@ export function useMailCommandPaletteController({
   onUpdateLabel,
   onDeleteLabel,
   initialView,
+  mailConnection = null,
   beside,
 }: UseMailCommandPaletteControllerOptions) {
   const [chrome, dispatchChrome] = useReducer(
@@ -181,10 +185,26 @@ export function useMailCommandPaletteController({
         dispatchBusy({ type: "setLocalImageOverride", value: image }),
     });
 
-  const sections = buildMailPaletteSections({ timezone: settings?.timezone, beside });
+  const listsHref = useListsHref();
+  const vacation = useMailVacationResponse(mailConnection, sessionUserId);
+  const autoReplyBadge = vacation.supported
+    ? vacation.response?.isEnabled
+      ? "On"
+      : "Off"
+    : undefined;
+  const sections = buildMailPaletteSections({
+    timezone: settings?.timezone,
+    beside,
+    hasLists: Boolean(listsHref),
+    autoReplyBadge,
+    mailboxCount: mailboxes.length,
+  });
   const paletteList = useCommandPaletteList({
     items: sections.flatMap((section) => section.items),
-    searchItems: buildMailPaletteSearchItems({ timezone: settings?.timezone }),
+    searchItems: buildMailPaletteSearchItems({
+      timezone: settings?.timezone,
+      hasLists: Boolean(listsHref),
+    }),
     open,
     atList: currentView === "main",
     openItem: (item) => goForward(item.id as MailPaletteView),

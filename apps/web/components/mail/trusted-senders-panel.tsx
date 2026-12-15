@@ -17,7 +17,10 @@ import {
   PaletteIconBox,
   PaletteSection,
 } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import {
+  PALETTE_INPUT_CLASS,
+  PALETTE_STATIC_ROW_CLASS,
+} from "../command-palette/palette-styles";
 
 export function TrustedSendersPanel() {
   const { settings } = useMailDisplaySettings();
@@ -40,7 +43,7 @@ export function TrustedSendersPanel() {
 
   return (
     <>
-      <p className="p-2 text-[13px] leading-[130%] text-muted-foreground">
+      <p className="mt-3 text-[13px] leading-[1.45] text-muted-foreground">
         {TRUSTED_SENDER_DESCRIPTION}
       </p>
       <PaletteField label="Add a sender" htmlFor={emailInputId}>
@@ -74,7 +77,7 @@ export function TrustedSendersPanel() {
             type="email"
             autoComplete="email"
           />
-          <PaletteButton type="submit" variant="primary" className="h-9">
+          <PaletteButton type="submit" variant="primary" className="h-11 shrink-0 md:h-9">
             Add
           </PaletteButton>
         </form>
@@ -88,27 +91,27 @@ export function TrustedSendersPanel() {
         <PaletteEmptyState>No trusted senders yet.</PaletteEmptyState>
       ) : (
         <PaletteSection label="Your trusted senders">
-          <ul className="flex flex-col gap-px">
+          <ul className="flex flex-col gap-1">
             {trustedEntries.map(({ email, label }) => (
               <li
                 key={email}
-                className="flex items-center gap-3 rounded-lg px-2 py-1.5"
+                className={PALETTE_STATIC_ROW_CLASS}
               >
-                <PaletteIconBox>
+                <PaletteIconBox boxed>
                   <ShieldCheck className="size-4" />
                 </PaletteIconBox>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[15px] leading-[130%] text-foreground wrap-anywhere">
+                  <div className="text-[14px] leading-[1.35] font-medium text-foreground wrap-anywhere">
                     {label}
                   </div>
                   {label !== email ? (
-                    <div className="text-[13px] leading-[130%] text-muted-foreground wrap-anywhere">
+                    <div className="mt-0.5 text-[13px] leading-[1.35] text-muted-foreground wrap-anywhere">
                       {email}
                     </div>
                   ) : null}
                 </div>
                 <PaletteButton
-                  variant="ghost"
+                  variant="destructive"
                   onClick={() => removeTrustedSender(email)}
                   aria-label={`Remove ${label} from trusted senders`}
                 >

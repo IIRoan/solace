@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Mail, Bell, Send, Smartphone } from "lucide-react";
+import { Smartphone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@workspace/ui/lib/toast";
 import type { UserSettings } from "@/lib/types/calendar";
@@ -22,13 +22,13 @@ import { calendarApiService } from "@/lib/calendar-api-service";
 import { usePushDevices } from "@/hooks/use-push-devices";
 import { SettingToggleRow } from "./setting-toggle-row";
 import {
-  PaletteIconBox,
-  PaletteNavRow,
+  PaletteButton,
   PaletteSection,
+  PaletteSettingRow,
   PaletteView,
 } from "./palette-ui";
 
-const TEXT_BLOCK_CLASS = "p-2 text-[13px] leading-[130%] text-muted-foreground";
+const HINT_CLASS = "py-1 text-[13px] leading-[1.4] text-muted-foreground";
 
 interface NotificationSettingsProps {
   localSettings: UserSettings;
@@ -121,13 +121,16 @@ export function NotificationSettingsView({
   });
 
   return (
-    <PaletteView title="Notifications" onBack={goBack}>
-      <p className={TEXT_BLOCK_CLASS}>{NOTIFICATION_SETTINGS_INTRO}</p>
+    <PaletteView
+      title="Notifications"
+      subtitle={NOTIFICATION_SETTINGS_INTRO}
+      onBack={goBack}
+      showPrivacyFooter
+    >
       <PaletteSection label="Mail">
         <SettingToggleRow
           checked={localSettings.emailNotifications}
           description={EMAIL_REMINDER_SETTING.description}
-          icon={Mail}
           label={EMAIL_REMINDER_SETTING.label}
           onToggle={() =>
             updateSetting(
@@ -141,51 +144,49 @@ export function NotificationSettingsView({
         <SettingToggleRow
           checked={appEnabled}
           description={APP_NOTIFICATION_SETTING.description}
-          icon={Bell}
           label={APP_NOTIFICATION_SETTING.label}
           onToggle={() => updateSetting("pushNotifications", !appEnabled)}
         />
-        <p className={TEXT_BLOCK_CLASS}>{APP_NOTIFICATION_WEB_HINT}</p>
-        <PaletteNavRow
-          icon={Send}
+        <p className={HINT_CLASS}>{APP_NOTIFICATION_WEB_HINT}</p>
+        <PaletteSettingRow
           label={TEST_NOTIFICATION_SETTING.label}
           description={TEST_NOTIFICATION_SETTING.description}
-          trailing={null}
-          onClick={onSendTest}
-          disabled={!appEnabled || isSendingTest}
-        />
+        >
+          <PaletteButton
+            variant="secondary"
+            loading={isSendingTest}
+            disabled={!appEnabled || isSendingTest}
+            onClick={onSendTest}
+          >
+            Send test
+          </PaletteButton>
+        </PaletteSettingRow>
       </PaletteSection>
       <PaletteSection label={PUSH_DEVICES_SECTION.label}>
         {devicesStatus === "paused" ? (
-          <p className={TEXT_BLOCK_CLASS}>{PUSH_DEVICES_SECTION.paused}</p>
+          <p className={HINT_CLASS}>{PUSH_DEVICES_SECTION.paused}</p>
         ) : null}
         {devicesStatus === "loading" ? (
-          <p className={TEXT_BLOCK_CLASS}>{PUSH_DEVICES_SECTION.loading}</p>
+          <p className={HINT_CLASS}>{PUSH_DEVICES_SECTION.loading}</p>
         ) : null}
         {devicesStatus === "error" ? (
-          <p className={TEXT_BLOCK_CLASS}>{PUSH_DEVICES_SECTION.error}</p>
+          <p className={HINT_CLASS}>{PUSH_DEVICES_SECTION.error}</p>
         ) : null}
         {devicesStatus === "empty" ? (
-          <p className={TEXT_BLOCK_CLASS}>{PUSH_DEVICES_SECTION.empty}</p>
+          <p className={HINT_CLASS}>{PUSH_DEVICES_SECTION.empty}</p>
         ) : null}
         {devicesStatus === "ready"
           ? devices.map((device) => (
-              <div key={device.id} className="flex items-center gap-3 p-2">
-                <PaletteIconBox>
-                  <Smartphone className="size-4" />
-                </PaletteIconBox>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] leading-[130%] text-foreground">
-                    {formatPushDeviceLabel({
-                      platform: device.platform ?? "",
-                      bundleId: device.bundleId ?? "",
-                    })}
-                  </div>
-                  <div className="text-[13px] leading-[130%] text-muted-foreground">
-                    {formatPushDeviceLastSeen(device.lastSeenAt)}
-                  </div>
-                </div>
-              </div>
+              <PaletteSettingRow
+                key={device.id}
+                icon={Smartphone}
+                boxedIcon
+                label={formatPushDeviceLabel({
+                  platform: device.platform ?? "",
+                  bundleId: device.bundleId ?? "",
+                })}
+                description={formatPushDeviceLastSeen(device.lastSeenAt)}
+              />
             ))
           : null}
       </PaletteSection>

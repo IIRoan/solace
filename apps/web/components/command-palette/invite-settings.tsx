@@ -1,17 +1,16 @@
 "use client";
 
-import React, { useId, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   UserPlus,
-  X,
   Copy,
   Check,
   Mail,
   Loader2,
-  Users,
   RotateCcw,
 } from "lucide-react";
 import type { InviteRecord } from "@workspace/calendar-client";
+import { toast } from "@workspace/ui/lib/toast";
 import {
   useCreateInvite,
   useInvites,
@@ -21,13 +20,13 @@ import { format } from "date-fns";
 import {
   PaletteButton,
   PaletteEmptyState,
-  PaletteFormActions,
   PaletteIconBox,
   PaletteSection,
   PaletteView,
 } from "./palette-ui";
 import { PALETTE_INPUT_CLASS } from "./palette-styles";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 
 interface InviteSettingsProps {
   goBack: () => void;
@@ -71,10 +70,7 @@ function InviteRow({
   revoking: boolean;
 }) {
   const [copied, setCopied] = useState(false);
-  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const revokeRef = useRef<HTMLButtonElement>(null);
-  const confirmId = useId();
   const isActive = isInviteActive(invite);
   const isExpired = isActive && isInviteExpired(invite);
   const isInactive = invite.status === "revoked" || isExpired;
@@ -82,69 +78,24 @@ function InviteRow({
   async function copyToken() {
     await navigator.clipboard.writeText(invite.token);
     setCopied(true);
+    toast.success("Invite token copied.");
     setTimeout(() => setCopied(false), 2000);
   }
 
-  if (confirmingRevoke) {
-    return (
-      <fieldset
-        aria-labelledby={`${confirmId}-title`}
-        aria-describedby={`${confirmId}-body`}
-        className="min-w-0 p-2"
-      >
-        <p
-          id={`${confirmId}-title`}
-          className="text-[15px] leading-[130%] break-words text-foreground"
-        >
-          Revoke the invite for &ldquo;{invite.email}&rdquo;?
-        </p>
-        <p
-          id={`${confirmId}-body`}
-          className="mt-0.5 text-[13px] leading-[130%] text-muted-foreground"
-        >
-          Their invite token stops working, so they can&rsquo;t use it to sign
-          up.
-        </p>
-        <PaletteFormActions>
-          <PaletteButton
-            ref={cancelRef}
-            variant="ghost"
-            onClick={() => {
-              setConfirmingRevoke(false);
-              requestAnimationFrame(() => revokeRef.current?.focus());
-            }}
-          >
-            Cancel
-          </PaletteButton>
-          <PaletteButton
-            variant="destructive"
-            onClick={() => {
-              setConfirmingRevoke(false);
-              onRevoke(invite.id);
-            }}
-          >
-            <X className="size-3.5" />
-            Revoke invite
-          </PaletteButton>
-        </PaletteFormActions>
-      </fieldset>
-    );
-  }
-
   return (
-    <div className="flex items-start gap-3 p-2">
-      <PaletteIconBox>
+    <div className="flex items-start gap-3 py-2.5">
+      <PaletteIconBox boxed>
         <Mail className="size-4" />
       </PaletteIconBox>
       <div className="min-w-0 flex-1">
         <p
-          className={`truncate text-[15px] leading-[130%] ${
+          className={`truncate text-[14px] leading-[1.35] font-medium ${
             isInactive ? "text-muted-foreground" : "text-foreground"
           }`}
         >
           {invite.email}
         </p>
-        <div className="mt-0.5 flex items-center gap-2 text-[13px] leading-[130%]">
+        <div className="mt-0.5 flex items-center gap-2 text-[13px] leading-[1.35]">
           <span className={STATUS_COLORS[invite.status]}>
             {STATUS_LABELS[invite.status]}
             {isExpired ? " (expired)" : ""}
@@ -155,15 +106,15 @@ function InviteRow({
           </span>
         </div>
         {isActive && !isExpired && (
-          <div className="mt-1.5 flex items-center gap-1">
-            <code className="max-w-[180px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <code className="max-w-[180px] truncate rounded-[6px] bg-muted px-2 py-0.5 font-mono text-xs text-foreground ring-1 ring-inset ring-border">
               {invite.token}
             </code>
             <SimpleTooltip content="Copy invite token">
               <button
                 type="button"
                 onClick={copyToken}
-                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-muted text-muted-foreground ring-1 ring-inset ring-border outline-none transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-foreground/[0.12]"
                 aria-label="Copy invite token"
               >
                 {copied ? (
@@ -177,62 +128,68 @@ function InviteRow({
         )}
       </div>
       {isActive && !isExpired && (
-        <SimpleTooltip content="Revoke invite">
-          <button
-            type="button"
-            ref={revokeRef}
-            onClick={() => {
-              setConfirmingRevoke(true);
-              // The confirm replaces this row, so focus lands on the safe choice once it renders.
-              requestAnimationFrame(() => cancelRef.current?.focus());
-            }}
-            disabled={revoking}
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-            aria-label="Revoke invite"
-          >
-            {revoking ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <X className="size-4" />
-            )}
-          </button>
-        </SimpleTooltip>
+        <PaletteButton
+          variant="destructive"
+          ref={revokeRef}
+          onClick={() =>
+            confirmActionToast({
+              id: `confirm-revoke-invite-${invite.id}`,
+              title: `Revoke the invite for “${invite.email}”?`,
+              description:
+                "Their invite token stops working, so they can’t use it to sign up.",
+              confirmLabel: "Revoke invite",
+              destructive: true,
+              onConfirm: () => onRevoke(invite.id),
+              onCancel: () =>
+                requestAnimationFrame(() => revokeRef.current?.focus()),
+            })
+          }
+          disabled={revoking}
+          loading={revoking}
+          aria-label="Revoke invite"
+        >
+          Revoke
+        </PaletteButton>
       )}
     </div>
   );
 }
 
+function showInviteFeedback(message: SectionMessage) {
+  if (!message) return;
+  if (message.kind === "success") toast.success(message.text);
+  else if (message.kind === "warning") toast.warning(message.text);
+  else toast.error(message.text);
+}
+
 export function InviteSettings({ goBack }: InviteSettingsProps) {
   const [email, setEmail] = useState("");
-  const [message, setMessage] = useState<SectionMessage>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const { data, isLoading, refetch } = useInvites();
 
   const createMutation = useCreateInvite({
     onCreated: () => setEmail(""),
-    onFeedback: setMessage,
+    onFeedback: showInviteFeedback,
   });
 
   const revokeMutation = useRevokeInvite({
     onRevoked: () => setRevokingId(null),
-    onFeedback: setMessage,
+    onFeedback: showInviteFeedback,
   });
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed) {
-      setMessage({ kind: "error", text: "Enter an email address to invite." });
+      toast.error("Enter an email address to invite.");
       return;
     }
-    setMessage(null);
     createMutation.mutate(trimmed);
   }
 
   function handleRevoke(id: string) {
     setRevokingId(id);
-    setMessage(null);
     revokeMutation.mutate(id);
   }
 
@@ -247,6 +204,8 @@ export function InviteSettings({ goBack }: InviteSettingsProps) {
   return (
     <PaletteView
       title="Invites"
+      subtitle="Invite someone to join Solace. They'll receive a token to use at sign-up."
+      backLabel="General"
       onBack={goBack}
       actions={
         <SimpleTooltip content="Refresh invites">
@@ -261,34 +220,7 @@ export function InviteSettings({ goBack }: InviteSettingsProps) {
         </SimpleTooltip>
       }
     >
-      <p className="p-2 text-[13px] leading-[130%] text-muted-foreground">
-        Invite someone to join Solace. They&apos;ll receive a token to use at
-        sign-up.
-      </p>
-
-      <div role="status">
-        {message && message.kind !== "error" ? (
-          <div
-            className={`mx-2 my-1 rounded-lg px-3 py-2 text-[13px] ${
-              message.kind === "success"
-                ? "bg-success/10 text-success"
-                : "bg-warning/10 text-warning"
-            }`}
-          >
-            {message.text}
-          </div>
-        ) : null}
-      </div>
-      {message?.kind === "error" ? (
-        <div
-          role="alert"
-          className="mx-2 my-1 rounded-lg bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
-        >
-          {message.text}
-        </div>
-      ) : null}
-
-      <form onSubmit={handleCreate} className="flex gap-2 px-2 pt-2 pb-3">
+      <form onSubmit={handleCreate} className="mt-4 flex gap-2 pb-2">
         <div className="flex-1">
           <input
             id="invite-email"
@@ -296,10 +228,7 @@ export function InviteSettings({ goBack }: InviteSettingsProps) {
             type="email"
             placeholder="friend@example.com"
             value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              setMessage(null);
-            }}
+            onChange={(e) => setEmail(e.target.value)}
             disabled={createMutation.isPending}
             className={PALETTE_INPUT_CLASS}
             autoComplete="off"
@@ -309,7 +238,7 @@ export function InviteSettings({ goBack }: InviteSettingsProps) {
           type="submit"
           variant="primary"
           loading={createMutation.isPending}
-          className="h-9 shrink-0"
+          className="h-11 shrink-0 md:h-9"
         >
           {createMutation.isPending ? null : <UserPlus className="size-4" />}
           Invite

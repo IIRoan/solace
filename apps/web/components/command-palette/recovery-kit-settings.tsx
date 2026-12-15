@@ -1,37 +1,36 @@
 "use client";
 
 import { useId, useReducer } from "react";
-import { Copy, Download, LifeBuoy, Printer, Trash2 } from "lucide-react";
+import { Copy, Download, Printer } from "lucide-react";
 import {
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
 import { Checkbox } from "@workspace/ui/components/ui/checkbox";
+import { toast } from "@workspace/ui/lib/toast";
 import { useRecoveryKit } from "@/hooks/use-recovery-kit";
-import { InlineMessage } from "./account-settings-inline-message";
-import type { SectionMessage } from "./account-settings-types";
+import { confirmActionToast } from "../settings/settings-confirm-toast";
 import { getAccountSettingsErrorMessage } from "./account-settings-utils";
 import {
   PaletteButton,
   PaletteField,
   PaletteFormActions,
-  PaletteNavRow,
+  PaletteSettingRow,
 } from "./palette-ui";
 import { PALETTE_INPUT_CLASS } from "./palette-styles";
 
 type KitState =
-  | { stage: "idle"; message: SectionMessage }
+  | { stage: "idle" }
   | {
       stage: "password";
       password: string;
       pending: boolean;
-      message: SectionMessage;
+      error: string | null;
     }
   | {
       stage: "shown";
       recoveryKey: string;
       saved: boolean;
-      message: SectionMessage;
     };
 
 type KitAction =
@@ -41,46 +40,42 @@ type KitAction =
   | { type: "fail"; text: string }
   | { type: "created"; recoveryKey: string }
   | { type: "saved"; value: boolean }
-  | { type: "notice"; message: SectionMessage }
-  | { type: "close"; message?: SectionMessage };
+  | { type: "close" };
 
-const IDLE: KitState = { stage: "idle", message: null };
+const IDLE: KitState = { stage: "idle" };
 
 function reducer(state: KitState, action: KitAction): KitState {
   switch (action.type) {
     case "open":
-      return { stage: "password", password: "", pending: false, message: null };
+      return { stage: "password", password: "", pending: false, error: null };
     case "password":
       return state.stage === "password"
-        ? { ...state, password: action.value }
+        ? { ...state, password: action.value, error: null }
         : state;
     case "submit":
       return state.stage === "password"
-        ? { ...state, pending: true, message: null }
+        ? { ...state, pending: true, error: null }
         : state;
     case "fail":
       return state.stage === "password"
         ? {
             ...state,
             pending: false,
-            message: { kind: "error", text: action.text },
+            error: action.text,
           }
-        : { ...state, message: { kind: "error", text: action.text } };
+        : state;
     case "created":
       return {
         stage: "shown",
         recoveryKey: action.recoveryKey,
         saved: false,
-        message: null,
       };
     case "saved":
       return state.stage === "shown"
         ? { ...state, saved: action.value }
         : state;
-    case "notice":
-      return { ...state, message: action.message };
     case "close":
-      return { stage: "idle", message: action.message ?? null };
+      return IDLE;
   }
 }
 
@@ -121,6 +116,16 @@ function printKit(recoveryKey: string) {
   window.print();
 }
 
+function formatSavedDate(createdAt?: string | Date | null): string {
+  if (!createdAt) return "Saved";
+  const parsed = createdAt instanceof Date ? createdAt : new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) return "Saved";
+  return `Saved ${parsed.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "long",
+  })}`;
+}
+
 function statusText(
   status: ReturnType<typeof useRecoveryKit>["status"],
 ): string {
@@ -129,10 +134,7 @@ function statusText(
   if (status.data.requiresRenewal) return RECOVERY_KIT_RENEWAL_NOTICE;
   if (!status.data.exists)
     return "Not set up. Without one, a forgotten password needs support.";
-  const created = status.data.createdAt;
-  return created
-    ? `Created ${new Date(created).toISOString().slice(0, 10)}`
-    : "Set up";
+  return `${formatSavedDate(status.data.createdAt)} · The only way back in without your password`;
 }
 
 function ShownKit({
@@ -146,31 +148,24 @@ function ShownKit({
 }) {
   const copy = () => {
     navigator.clipboard.writeText(recoveryKey).then(
+      () => toast.success("Recovery key copied."),
       () =>
-        dispatch({
-          type: "notice",
-          message: { kind: "success", text: "Recovery key copied." },
-        }),
-      () =>
-        dispatch({
-          type: "fail",
-          text: "Copy failed. Select the key and copy it yourself.",
-        }),
+        toast.error("Copy failed. Select the key and copy it yourself."),
     );
   };
 
   return (
-    <div className="p-2">
+    <div className="py-2">
       <p
         aria-label="Recovery key"
-        className="select-all break-all rounded-lg bg-muted px-3 py-3 text-center font-mono text-[15px] tracking-wide text-foreground"
+        className="select-all break-all rounded-lg bg-muted px-3 py-3 text-center font-mono text-[15px] tracking-wide text-foreground ring-1 ring-inset ring-border/70"
       >
         {recoveryKey}
       </p>
-      <p className="mt-2 text-[13px] leading-[130%] text-muted-foreground">
+      <p className="mt-2 text-[13px] leading-[1.4] text-muted-foreground">
         {RECOVERY_KIT_NOTICE}
       </p>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2.5 flex flex-wrap gap-2">
         <PaletteButton onClick={copy}>
           <Copy className="size-3.5" aria-hidden="true" />
           Copy
@@ -198,12 +193,10 @@ function ShownKit({
         <PaletteButton
           variant="primary"
           disabled={!saved}
-          onClick={() =>
-            dispatch({
-              type: "close",
-              message: { kind: "success", text: "Recovery kit ready." },
-            })
-          }
+          onClick={() => {
+            dispatch({ type: "close" });
+            toast.success("Recovery kit ready.");
+          }}
         >
           Done
         </PaletteButton>
@@ -228,47 +221,59 @@ export function RecoveryKitSettings() {
     dispatch({ type: "submit" });
     create(state.password).then(
       (recoveryKey) => dispatch({ type: "created", recoveryKey }),
-      (error: unknown) =>
-        dispatch({ type: "fail", text: getAccountSettingsErrorMessage(error) }),
+      (error: unknown) => {
+        const message = getAccountSettingsErrorMessage(error);
+        dispatch({ type: "fail", text: message });
+        toast.error(message);
+      },
     );
   };
 
   const removeKit = () => {
-    remove.mutateAsync().then(
-      () =>
-        dispatch({
-          type: "notice",
-          message: { kind: "success", text: "Recovery kit removed." },
-        }),
-      (error: unknown) =>
-        dispatch({ type: "fail", text: getAccountSettingsErrorMessage(error) }),
-    );
+    confirmActionToast({
+      id: "confirm-remove-recovery-kit",
+      title: "Remove recovery kit?",
+      description:
+        "Without a recovery kit, a forgotten password cannot be reset on your own.",
+      confirmLabel: "Remove kit",
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await remove.mutateAsync();
+          toast.success("Recovery kit removed.");
+        } catch (error: unknown) {
+          toast.error(getAccountSettingsErrorMessage(error));
+        }
+      },
+    });
   };
 
   return (
     <div>
-      <InlineMessage msg={state.message} />
       {state.stage === "idle" ? (
-        <>
-          <PaletteNavRow
-            icon={LifeBuoy}
-            label={
-              status.data?.exists ? "Create a new recovery kit" : "Recovery kit"
+        <PaletteSettingRow
+          label="Recovery kit"
+          description={statusText(status)}
+        >
+          <PaletteButton
+            variant="secondary"
+            aria-label={
+              status.data?.exists ? "New recovery kit" : "Recovery kit"
             }
-            description={statusText(status)}
             onClick={() => dispatch({ type: "open" })}
-          />
+          >
+            {status.data?.exists ? "New kit" : "Create kit"}
+          </PaletteButton>
           {status.data?.exists ? (
-            <PaletteNavRow
-              icon={Trash2}
-              label="Remove recovery kit"
-              description="A forgotten password then needs support"
-              trailing={null}
+            <PaletteButton
+              variant="destructive"
               disabled={remove.isPending}
               onClick={removeKit}
-            />
+            >
+              Remove
+            </PaletteButton>
           ) : null}
-        </>
+        </PaletteSettingRow>
       ) : null}
       {state.stage === "password" ? (
         <form onSubmit={submit}>
@@ -285,9 +290,15 @@ export function RecoveryKitSettings() {
                 dispatch({ type: "password", value: event.target.value })
               }
               autoComplete="current-password"
+              aria-invalid={state.error ? true : undefined}
               disabled={state.pending}
               className={PALETTE_INPUT_CLASS}
             />
+            {state.error ? (
+              <p role="alert" className="text-[13px] text-destructive">
+                {state.error}
+              </p>
+            ) : null}
           </PaletteField>
           <PaletteFormActions>
             <PaletteButton

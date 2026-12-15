@@ -4,7 +4,7 @@ import type { ReactNode, Ref } from "react";
 import { PaletteBesideContext } from "./palette-beside-context";
 import { TransitionContainer } from "./transition-container";
 
-/** The list on the canvas and, beside it, the sheet that shows what the list has highlighted. */
+/** The bare-canvas sidebar on the left and one raised sheet beside it on the right. */
 export function PaletteBesidePanes({
   list,
   detail,
@@ -20,20 +20,22 @@ export function PaletteBesidePanes({
 }) {
   return (
     <>
-      <div className="flex min-h-0 flex-col">{list}</div>
-      <section
-        ref={detailRef}
-        tabIndex={-1}
-        aria-label="Details"
-        data-palette-detail
-        className="flex min-h-0 flex-col overflow-hidden rounded-sheet bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring [--palette-view-height:100%] [--palette-view-max-height:100%]"
-      >
-        <PaletteBesideContext.Provider value={{ nested }}>
-          <TransitionContainer viewKey={detailKey} navigationDepth={nested ? 1 : 0} fill>
-            {detail}
-          </TransitionContainer>
-        </PaletteBesideContext.Provider>
-      </section>
+      <aside className="flex min-h-0 flex-col bg-background">{list}</aside>
+      <div className="flex min-h-0 min-w-0 flex-col p-4 pl-0">
+        <section
+          ref={detailRef}
+          tabIndex={-1}
+          aria-label="Details"
+          data-palette-detail
+          className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[22px] bg-card shadow-[var(--shadow-border)] outline-none focus-visible:ring-2 focus-visible:ring-ring [--palette-view-height:100%] [--palette-view-max-height:100%]"
+        >
+          <PaletteBesideContext.Provider value={{ nested }}>
+            <TransitionContainer viewKey={detailKey} navigationDepth={nested ? 1 : 0} fill>
+              {detail}
+            </TransitionContainer>
+          </PaletteBesideContext.Provider>
+        </section>
+      </div>
     </>
   );
 }
