@@ -1,4 +1,4 @@
-FROM cgr.dev/lunary.roan.zip/bun:1.4.4@sha256:20f673bf76089b5ca842d09601cfba0b274046bc13ac4a193d838837b64c66db AS bun
+FROM cgr.dev/lunary.roan.zip/bun:1.4.5@sha256:05cee98c75ab6ce837bc0a589e868120560652887add8d4bb253a9f5819c49eb AS bun
 
 FROM cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05 AS build
 USER 0
