@@ -28,7 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "../providers/ThemeProvider";
 import { useReduceMotion } from "../lib/use-reduce-motion";
-import { afterPaint } from "@workspace/calendar-core";
+import { afterPaint, STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS } from "@workspace/calendar-core";
 import { usePaintedValue } from "../hooks/use-painted-value";
 
 const logoSource = require("../assets/logo.png");
@@ -77,6 +77,7 @@ export function WorkspaceLoadingScreen({
   }
   const logoPulse = useSharedValue(0);
   const sweep = useSharedValue(0);
+  const curtain = useSharedValue(0);
   const skyDrift = useSharedValue(0);
   const messageOpacity = useSharedValue(1);
 
@@ -129,9 +130,20 @@ export function WorkspaceLoadingScreen({
   }, [sweep, mounted, reduceMotion]);
 
   useEffect(() => {
+    curtain.value = reduceMotion ? 0.5 : 0;
+    if (!mounted || reduceMotion) return;
+    curtain.value = withRepeat(
+      withTiming(1, { duration: STARLIGHT_CURTAIN_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+    return () => cancelAnimation(curtain);
+  }, [curtain, mounted, reduceMotion]);
+
+  useEffect(() => {
     skyDrift.value = 0.5;
     if (!mounted || reduceMotion) return;
-    const drift = { duration: SWEEP_DURATION_MS * 2, easing: Easing.inOut(Easing.sin) };
+    const drift = { duration: STARLIGHT_SKY_DRIFT_DURATION_MS, easing: Easing.inOut(Easing.sin) };
     skyDrift.value = 0;
     skyDrift.value = withRepeat(
       withSequence(withTiming(1, drift), withTiming(0, drift)),
@@ -178,7 +190,7 @@ export function WorkspaceLoadingScreen({
   }));
   const messageStyle = useAnimatedStyle(() => ({ opacity: messageOpacity.value }));
   const curtainProps = useAnimatedProps(() => ({
-    x: interpolate(sweep.value, [0, 1], [-svgWidth * 2, 0]),
+    x: interpolate(curtain.value, [0, 1], [-svgWidth * 2, 0]),
   }));
   const skyProps = useAnimatedProps(() => ({
     x: interpolate(skyDrift.value, [0, 1], [-28, -12]),

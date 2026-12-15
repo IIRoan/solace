@@ -8,6 +8,7 @@ import { useCyclingMessage } from "../../hooks/use-cycling-message";
 import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
 import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
 import starlightSky from "./loading-starlight.jpg";
+import { STARLIGHT_CURTAIN_DURATION_MS, STARLIGHT_SKY_DRIFT_DURATION_MS } from "@workspace/calendar-core";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;
 
@@ -225,12 +226,13 @@ function LoadingBoard({
         : null,
       curtainRef.current
         ? loopMotion(curtainRef.current, STARLIGHT_CURTAIN_SWEEP, {
-            duration: LOADING_SWEEP_DURATION_MS,
+            duration: STARLIGHT_CURTAIN_DURATION_MS,
+            alternate: true,
           })
         : null,
       skyRef.current
         ? loopMotion(skyRef.current, STARLIGHT_SKY_DRIFT, {
-            duration: LOADING_SWEEP_DURATION_MS * 2,
+            duration: STARLIGHT_SKY_DRIFT_DURATION_MS,
             alternate: true,
           })
         : null,

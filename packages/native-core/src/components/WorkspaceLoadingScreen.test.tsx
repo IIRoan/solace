@@ -2,6 +2,7 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { withRepeat, withTiming } from "react-native-reanimated";
 import { WorkspaceLoadingScreen } from "./WorkspaceLoadingScreen";
 
 (
@@ -73,9 +74,9 @@ jest.mock("react-native-reanimated", () => {
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
     useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     useSharedValue: (initial: number) => ({ value: initial }),
-    withRepeat: (value: number) => value,
+    withRepeat: jest.fn((value: number) => value),
     withSequence: (...values: number[]) => values[values.length - 1] ?? 0,
-    withTiming: (toValue: number) => toValue,
+    withTiming: jest.fn((toValue: number) => toValue),
   };
 });
 
@@ -145,6 +146,7 @@ describe("WorkspaceLoadingScreen", () => {
   let root: Root;
 
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.useFakeTimers();
     jest.setSystemTime(new Date("2026-12-14T12:00:00.000Z"));
     mockReduceMotion = false;
@@ -185,6 +187,14 @@ describe("WorkspaceLoadingScreen", () => {
     expect(container.textContent).toContain("Booting up your schedule");
   });
 
+  it("separates the long reversing background from the short progress sweep", () => {
+    act(() => root.render(<WorkspaceLoadingScreen active message="Loading workspace" />));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 60_000 }));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 120_000 }));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 2800 }));
+    expect(withRepeat).toHaveBeenCalledWith(1, -1, true);
+  });
+
   it("centers the starlight curtain statically when reduced motion is enabled", () => {
     mockReduceMotion = true;
 
@@ -197,5 +207,6 @@ describe("WorkspaceLoadingScreen", () => {
     const curtain = container.querySelector("rect[fill^='url(#']");
     expect(curtain).not.toBeNull();
     expect(Number(curtain?.getAttribute("x"))).toBeLessThan(0);
+    expect(withRepeat).not.toHaveBeenCalled();
   });
 });
