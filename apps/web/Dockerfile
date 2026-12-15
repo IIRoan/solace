@@ -7,11 +7,13 @@ WORKDIR /source
 COPY . .
 RUN bun install --frozen-lockfile
 ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
-RUN cd apps/web && bun run build
+WORKDIR /source/apps/web
+RUN bun run build
 
 ADD --checksum=sha256:5e531967a8585233b37a989dad584b3cd2484bfdf6ecf1558a7c0c840469ada0 https://github.com/nextrs-sh/nextrs/releases/download/v0.1.0-rc.2/nextrs-v0.1.0-rc.2-linux-x86_64.tar.gz /tmp/nextrs.tar.gz
 RUN mkdir -p /usr/local/bin && tar -xzf /tmp/nextrs.tar.gz -C /usr/local/bin --strip-components=1 nextrs-v0.1.0-rc.2-linux-x86_64/nextrs && rm /tmp/nextrs.tar.gz
-RUN cd apps/web/.next/standalone/apps/web && mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
+WORKDIR /source/apps/web/.next/standalone/apps/web
+RUN mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
 
 FROM bun AS runtime
 COPY --from=build /usr/local/bin/nextrs /usr/local/bin/nextrs
