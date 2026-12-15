@@ -41,12 +41,12 @@ interface HomeWorkspaceItem {
 }
 
 const MOBILE_SKY_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim fading /wallpaper.jpg into the bare canvas, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim fading /wallpaper02.jpg into the bare canvas, not a styled UI surface.
   background: "linear-gradient(to bottom, color-mix(in oklch, var(--background) 10%, transparent) 0%, color-mix(in oklch, var(--background) 46%, transparent) 52%, var(--background) 100%)",
 };
 
 const DESKTOP_WALLPAPER_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim over /wallpaper.jpg for date legibility, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim over /wallpaper02.jpg for date legibility, not a styled UI surface.
   background: "linear-gradient(to top, color-mix(in oklch, var(--background) 62%, transparent) 0%, color-mix(in oklch, var(--background) 6%, transparent) 45%, color-mix(in oklch, var(--background) 14%, transparent) 100%)",
 };
 
@@ -214,11 +214,11 @@ export function HomeAppClient() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[44svh] max-h-[340px] min-h-[240px] overflow-hidden lg:hidden"
       >
         <Image
-          src="/wallpaper.jpg"
+          src="/wallpaper02.jpg"
           alt=""
           fill
           preload
-          sizes="100vw"
+          unoptimized
           className="object-cover object-[50%_18%] opacity-90"
         />
         <div className="absolute inset-0" style={MOBILE_SKY_SCRIM_STYLE} />
@@ -306,12 +306,13 @@ export function HomeAppClient() {
         className="hidden lg:block lg:w-[51%] lg:p-4 lg:pl-0"
       >
         <div className="dark relative h-full min-h-[calc(100svh-2rem)] w-full overflow-hidden rounded-[22px]">
+          {/* The tall cover crop needs the original 4K source, not a variant sized only to the panel's width. */}
           <Image
-            src="/wallpaper.jpg"
+            src="/wallpaper02.jpg"
             alt=""
             fill
             preload
-            sizes="51vw"
+            unoptimized
             className="object-cover object-[55%_42%]"
           />
           <div className="absolute inset-0" style={DESKTOP_WALLPAPER_SCRIM_STYLE} />

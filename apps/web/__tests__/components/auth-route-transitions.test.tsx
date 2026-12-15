@@ -128,8 +128,14 @@ jest.mock("@workspace/ui/components/ui", () => ({
 }));
 jest.mock("next/image", () => ({
   __esModule: true,
-  default: ({ alt }: { alt: string }) =>
-    alt ? <span role="img" aria-label={alt} /> : null,
+  default: ({ alt, src, unoptimized }: { alt: string; src: string; unoptimized?: boolean }) => (
+    <span
+      role={alt ? "img" : undefined}
+      aria-label={alt || undefined}
+      data-image-src={src}
+      data-image-original={unoptimized ? "true" : "false"}
+    />
+  ),
 }));
 jest.mock("@workspace/ui/components/ui/logo-spinner", () => ({
   FORCE_LOADING_DESIGN_PREVIEW: false,
@@ -301,6 +307,16 @@ describe("auth redirects with route transitions", () => {
       ),
     );
   }
+
+  it("uses the other wallpaper at original resolution on both home layouts", () => {
+    renderPage(<HomeAppClient />);
+    const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
+    expect(wallpapers).toHaveLength(2);
+    for (const wallpaper of wallpapers) {
+      expect(wallpaper.getAttribute("data-image-src")).toBe("/wallpaper02.jpg");
+      expect(wallpaper.getAttribute("data-image-original")).toBe("true");
+    }
+  });
 
   it("redirects once when the home session disappears on logout", () => {
     renderPage(<HomeAppClient />);
