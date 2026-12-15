@@ -37,17 +37,13 @@ jobs:
           set -euo pipefail
           echo "SOLACE_E2E_DIR=$RUNNER_TEMP/solace-e2e" >> "$GITHUB_ENV"
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
-      - uses: chainguard-actions/actions-setup-node@e48c216084bced86b5920cab79ca959830ec540e # v6
-        with:
-          node-version-file: .node-version
-      - uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
-        with:
-          bun-version-file: .bun-version
       - uses: chainguard-actions/actions-setup-java@85062aee0f74838a204ba15f5ffcf69e60651582 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: React Native
       - name: Prepare native build tools
         shell: bash
         run: |

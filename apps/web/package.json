@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "node scripts/prepare-pdf-worker.mts && bun --bun next dev --turbopack --port 4000",
-    "build": "node scripts/prepare-pdf-worker.mts && next build --turbopack",
+    "dev": "bun scripts/prepare-pdf-worker.mts && bun --bun next dev --turbopack --port 4000",
+    "build": "bun scripts/prepare-pdf-worker.mts && next build --turbopack",
     "start": "bun --bun next start",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "lint:react-doctor": "eslint --flag unstable_native_nodejs_ts_config . --config eslint.react-doctor.config.mts",

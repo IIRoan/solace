@@ -693,9 +693,7 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   link("Solace", join(layer, "mail.app/Alias"));
   write(join(layer, "hermesc"), "");
   write(join(root, "binaries/mail.app/Stale"), "");
-  spyOn(host, "output")
-    .mockReturnValueOnce("warning\n/repo/apps/native-mail/index.ts")
-    .mockReturnValueOnce("/repo/node_modules/@expo/cli/build/bin/cli");
+  spyOn(host, "output").mockReturnValueOnce("warning\n/repo/apps/native-mail/index.ts");
   const run = spyOn(host, "run").mockReturnValue("");
   refreshJavascript("mail");
   const target = join(root, "binaries/mail.app");
@@ -703,7 +701,7 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   expect(readFileSync(join(target, "Solace"), "utf8")).toBe("native");
   expect(readlinkSync(join(target, "Alias"))).toBe("Solace");
   const [embed, compile, sign] = run.mock.calls.map(([command]) => command);
-  expect(embed.slice(1, 3)).toEqual(["/repo/node_modules/@expo/cli/build/bin/cli", "export:embed"]);
+  expect(embed.slice(0, 5)).toEqual(["bun", "x", "--no-install", "expo", "export:embed"]);
   const option = (flag: string) => embed[embed.indexOf(flag) + 1];
   expect(option("--entry-file")).toBe("/repo/apps/native-mail/index.ts");
   expect(["--dev", "--minify", "--assets-dest"].map(option)).toEqual(["false", "false", target]);
