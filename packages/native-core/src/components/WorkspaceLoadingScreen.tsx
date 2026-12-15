@@ -17,13 +17,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "../providers/ThemeProvider";
 import { useReduceMotion } from "../lib/use-reduce-motion";
-import { afterPaint } from "@workspace/calendar-core";
+import {
+  afterPaint,
+  LOADING_SPLIT_INK_DURATION_MS,
+  LOADING_SPLIT_INK_OPACITY,
+} from "@workspace/calendar-core";
 import { usePaintedValue } from "../hooks/use-painted-value";
 
 const logoSource = require("../assets/logo.png");
 
 const FADE_OUT_MS = 460;
-const SWEEP_DURATION_MS = 2200;
 
 interface WorkspaceLoadingScreenProps {
   /** When true the gate is shown; when it flips to false the screen fades out. */
@@ -90,7 +93,7 @@ export function WorkspaceLoadingScreen({
       logoPulse.value = 0;
       return;
     }
-    const pulse = { duration: 1200, easing: Easing.inOut(Easing.sin) };
+    const pulse = { duration: 1400, easing: Easing.inOut(Easing.sin) };
     logoPulse.value = withRepeat(
       withSequence(withTiming(1, pulse), withTiming(0, pulse)),
       -1,
@@ -102,7 +105,10 @@ export function WorkspaceLoadingScreen({
     sweep.value = reduceMotion ? 0.5 : 0;
     if (!mounted || reduceMotion) return;
     sweep.value = withRepeat(
-      withTiming(1, { duration: SWEEP_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
+      withTiming(1, {
+        duration: LOADING_SPLIT_INK_DURATION_MS,
+        easing: Easing.inOut(Easing.quad),
+      }),
       -1,
       false,
     );
@@ -123,23 +129,35 @@ export function WorkspaceLoadingScreen({
     });
   }, [message, messageOpacity, reduceMotion]);
 
-  const sweepTravel = width * 0.62;
+  const giantSize = Math.round(Math.min(Math.max(width * 0.54, 156), 256));
+  const monthSize = Math.round(Math.min(Math.max(width * 0.095, 28), 44));
+  const dayBoxWidth = Math.round(giantSize * 1.35);
+  const bandWidth = Math.round(dayBoxWidth * 0.32);
+  const trackWidth = Math.max(120, width - theme.spacing["6"] * 2);
+  const barWidth = Math.round(trackWidth * 0.24);
+
   const screenStyle = useAnimatedStyle(() => ({ opacity: screenOpacity.value }));
   const logoStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(logoPulse.value, [0, 1], [1, 0.55]),
-    transform: [{ scale: interpolate(logoPulse.value, [0, 1], [1, 1.06]) }],
+    opacity: interpolate(logoPulse.value, [0, 1], [1, 0.72]),
+    transform: [{ scale: interpolate(logoPulse.value, [0, 1], [1, 1.04]) }],
   }));
   const sweepStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: interpolate(sweep.value, [0, 1], [-sweepTravel, sweepTravel]) },
+      { translateX: interpolate(sweep.value, [0, 1], [-barWidth, trackWidth]) },
     ],
+  }));
+  const bandX = useDerivedValue(() =>
+    interpolate(sweep.value, [0, 1], [-bandWidth, dayBoxWidth]),
+  );
+  const inkClipStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: bandX.value }],
+  }));
+  const inkInnerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -bandX.value }],
   }));
   const messageStyle = useAnimatedStyle(() => ({ opacity: messageOpacity.value }));
 
   if (!mounted) return null;
-
-  const giantSize = Math.min(Math.max(width * 0.58, 160), 280);
-  const monthSize = Math.min(Math.max(width * 0.1, 28), 46);
 
   return (
     <Animated.View
@@ -172,12 +190,32 @@ export function WorkspaceLoadingScreen({
         </View>
 
         <View style={styles.center}>
-          <Text
-            allowFontScaling={false}
-            style={[styles.giantDay, { fontSize: giantSize, lineHeight: giantSize }]}
-          >
-            {day}
-          </Text>
+          <View style={{ width: dayBoxWidth, height: giantSize, overflow: "hidden" }}>
+            <Text
+              allowFontScaling={false}
+              style={[styles.giantDay, { fontSize: giantSize, lineHeight: giantSize }]}
+            >
+              {day}
+            </Text>
+            <Animated.View
+              testID="split-ink-highlight"
+              pointerEvents="none"
+              style={[
+                styles.inkClip,
+                { width: bandWidth, height: giantSize },
+                inkClipStyle,
+              ]}
+            >
+              <Animated.View style={[{ width: dayBoxWidth, height: giantSize }, inkInnerStyle]}>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.giantDayHi, { fontSize: giantSize, lineHeight: giantSize }]}
+                >
+                  {day}
+                </Text>
+              </Animated.View>
+            </Animated.View>
+          </View>
           <View style={styles.centerOverlay} pointerEvents="none">
             <Text
               allowFontScaling={false}
@@ -197,7 +235,11 @@ export function WorkspaceLoadingScreen({
             <Animated.View
               style={[
                 styles.sweep,
-                { backgroundColor: theme.colors.primaryBase, opacity: 0.55 },
+                {
+                  width: barWidth,
+                  backgroundColor: theme.colors.primaryBase,
+                  opacity: LOADING_SPLIT_INK_OPACITY.bar,
+                },
                 sweepStyle,
               ]}
             />
@@ -257,26 +299,41 @@ function createStyles(theme: ThemeTokens) {
     },
     giantDay: {
       color: theme.colors.foreground,
-      fontWeight: "800",
+      fontWeight: "700",
       textAlign: "center",
-      opacity: 0.07,
+      fontVariant: ["tabular-nums"],
+      opacity: LOADING_SPLIT_INK_OPACITY.base,
+    },
+    inkClip: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      overflow: "hidden",
+    },
+    giantDayHi: {
+      color: theme.colors.foreground,
+      fontWeight: "700",
+      textAlign: "center",
+      fontVariant: ["tabular-nums"],
+      opacity: LOADING_SPLIT_INK_OPACITY.highlight,
     },
     centerOverlay: {
       ...StyleSheet.absoluteFill,
       alignItems: "center",
       justifyContent: "center",
-      gap: 2,
+      gap: 4,
     },
     month: {
       color: theme.colors.foreground,
-      fontWeight: "800",
+      fontWeight: "700",
       letterSpacing: -0.5,
     },
     year: {
       color: theme.colors.mutedForeground,
       fontSize: 15,
       fontWeight: "500",
-      opacity: 0.6,
+      fontVariant: ["tabular-nums"],
+      opacity: 0.65,
     },
     footer: {
       gap: theme.spacing["3"],
@@ -289,8 +346,7 @@ function createStyles(theme: ThemeTokens) {
       textTransform: "uppercase",
     },
     track: {
-      height: 2,
-      borderRadius: 999,
+      height: 1,
       overflow: "hidden",
       backgroundColor: theme.colors.border,
     },
@@ -298,8 +354,7 @@ function createStyles(theme: ThemeTokens) {
       position: "absolute",
       top: 0,
       bottom: 0,
-      width: "38%",
-      borderRadius: 999,
+      left: 0,
     },
   });
 }

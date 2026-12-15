@@ -7,6 +7,7 @@ import { LogoMark } from "../layout/logo-mark";
 import { useCyclingMessage } from "../../hooks/use-cycling-message";
 import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
 import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
+import { LOADING_SPLIT_INK_DURATION_MS } from "@workspace/calendar-core";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;
 
@@ -102,12 +103,27 @@ const LOGO_PULSE: Keyframe[] = [
   { opacity: 0.58, transform: "scale(1.04)" },
 ];
 
-const LOADING_SWEEP_DURATION_MS = 2200;
-
 const LOADING_SWEEP: Keyframe[] = [
-  { transform: "translateX(-120%)" },
-  { transform: "translateX(120%)" },
+  { transform: "translateX(-100%)" },
+  { transform: "translateX(420%)" },
 ];
+
+function easeInOutQuad(progress: number): number {
+  return progress < 0.5
+    ? 2 * progress * progress
+    : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+}
+
+const SPLIT_INK_SWEEP: Keyframe[] = Array.from({ length: 17 }, (_, index) => {
+  const progress = index / 16;
+  const center = -18 + easeInOutQuad(progress) * 136;
+  const left = Math.max(0, Math.min(100, center - 16));
+  const right = Math.max(0, Math.min(100, 100 - (center + 16)));
+  return {
+    offset: progress,
+    clipPath: `inset(0% ${right.toFixed(1)}% 0% ${left.toFixed(1)}%)`,
+  };
+});
 
 function useLogoPulse() {
   const logoRef = useRef<HTMLDivElement>(null);
@@ -191,6 +207,7 @@ function LoadingBoard({
   enableCycling = true,
 }: LoadingBoardProps) {
   const sweepRef = useRef<HTMLDivElement>(null);
+  const inkRef = useRef<HTMLSpanElement>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
   const now = useLoadingNow();
   const { message: cyclingMessage, isTransitioning } = useCyclingMessage({
@@ -202,12 +219,23 @@ function LoadingBoard({
   const { dayName, dayNum, monthName, year } = getLoadingDateParts(now);
 
   useEffect(() => {
-    const sweepNode = sweepRef.current;
-    if (!sweepNode || prefersReducedMotion) return;
-    const sweep = loopMotion(sweepNode, LOADING_SWEEP, {
-      duration: LOADING_SWEEP_DURATION_MS,
-    });
-    return () => sweep?.cancel();
+    if (prefersReducedMotion) return;
+    const animations = [
+      sweepRef.current
+        ? loopMotion(sweepRef.current, LOADING_SWEEP, {
+            duration: LOADING_SPLIT_INK_DURATION_MS,
+          })
+        : null,
+      inkRef.current
+        ? loopMotion(inkRef.current, SPLIT_INK_SWEEP, {
+            duration: LOADING_SPLIT_INK_DURATION_MS,
+            easing: "linear",
+          })
+        : null,
+    ];
+    return () => {
+      for (const animation of animations) animation?.cancel();
+    };
   }, [prefersReducedMotion]);
 
   return (
@@ -218,36 +246,53 @@ function LoadingBoard({
       <div className="relative flex items-center justify-between gap-4">
         <div className="flex shrink-0 items-center gap-2">
           <LogoMark className="size-5" />
-          <span className="text-sm font-semibold uppercase tracking-[0.3em] text-muted-foreground/60">
+          <span className="text-sm font-semibold uppercase tracking-[0.24em] text-muted-foreground/60">
             Solace
           </span>
         </div>
         <span
-          className="min-w-0 text-right text-sm font-semibold uppercase tracking-[0.25em] text-muted-foreground/60"
+          className="min-w-0 text-right text-sm font-semibold uppercase tracking-[0.22em] text-muted-foreground/60"
           suppressHydrationWarning
         >
           {dayName}
         </span>
       </div>
 
-      <div className="relative select-none text-center leading-none">
-        <span
-          className="block font-bold text-foreground/[0.07]"
-          suppressHydrationWarning
-          style={{ fontSize: "clamp(140px, 38vw, 380px)", lineHeight: 1 }}
-        >
-          {dayNum}
-        </span>
-
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
+      <div className="relative flex items-center justify-center select-none text-center leading-none">
+        <div className="relative inline-block tabular-nums">
           <span
-            className="text-[clamp(22px,4vw,52px)] font-bold tracking-[-0.02em] text-foreground"
+            className="block font-bold tracking-[-0.06em] text-foreground/[0.065]"
+            suppressHydrationWarning
+            style={{ fontSize: "clamp(140px, 38vw, 340px)", lineHeight: 0.92 }}
+          >
+            {dayNum}
+          </span>
+          <span
+            ref={inkRef}
+            data-split-ink-highlight="true"
+            className="pointer-events-none absolute inset-0 block font-bold tracking-[-0.06em] text-foreground/[0.135]"
+            suppressHydrationWarning
+            style={{
+              fontSize: "clamp(140px, 38vw, 340px)",
+              lineHeight: 0.92,
+              clipPath: prefersReducedMotion
+                ? "inset(0% 34% 0% 34%)"
+                : "inset(0% 100% 0% 0%)",
+            }}
+          >
+            {dayNum}
+          </span>
+        </div>
+
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5">
+          <span
+            className="text-[clamp(24px,4vw,50px)] font-semibold tracking-[-0.035em] text-foreground"
             suppressHydrationWarning
           >
             {monthName}
           </span>
           <span
-            className="text-base font-medium text-muted-foreground/50"
+            className="text-[15px] font-medium tabular-nums text-muted-foreground/65"
             suppressHydrationWarning
           >
             {year}
@@ -258,7 +303,7 @@ function LoadingBoard({
       <div className="relative">
         <p
           className={cn(
-            "mb-3 text-sm font-medium uppercase tracking-widest text-muted-foreground/70 transition-opacity duration-300",
+            "mb-3 text-sm font-medium uppercase tracking-[0.16em] text-muted-foreground/70 transition-opacity duration-300",
             isTransitioning && enableCycling && !message
               ? "opacity-20"
               : "opacity-100",
@@ -266,11 +311,15 @@ function LoadingBoard({
         >
           {displayText}
         </p>
-        <div className="relative h-px w-full overflow-hidden bg-border/40">
+        <div className="relative h-px w-full overflow-hidden bg-border/60">
           <div
             ref={sweepRef}
-            // repo-rules-allow theme-tokens-only: the sweep highlight is inherently a moving gradient between transparent and primary.
-            className="absolute inset-0 bg-gradient-to-r from-transparent via-accent/55 to-transparent"
+            className="absolute inset-y-0 left-0 w-[24%] bg-accent/75"
+            style={
+              prefersReducedMotion
+                ? { transform: "translateX(158%)" }
+                : undefined
+            }
           />
         </div>
       </div>

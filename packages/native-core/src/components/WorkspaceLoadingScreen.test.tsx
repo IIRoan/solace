@@ -114,7 +114,7 @@ describe("WorkspaceLoadingScreen", () => {
     jest.useRealTimers();
   });
 
-  it("renders the minimal typographic date board and status message", () => {
+  it("renders the Split Ink date board and status message", () => {
     act(() => {
       root.render(
         <WorkspaceLoadingScreen
@@ -129,21 +129,21 @@ describe("WorkspaceLoadingScreen", () => {
     );
     expect(screen).not.toBeNull();
     expect(
-      container.querySelector("[data-testid='starlight-window-svg']"),
-    ).toBeNull();
+      container.querySelector("[data-testid='split-ink-highlight']"),
+    ).not.toBeNull();
     expect(container.textContent).toContain("14");
     expect(container.textContent).toContain("December");
     expect(container.textContent).toContain("2026");
     expect(container.textContent).toContain("Booting up your schedule");
   });
 
-  it("runs only the pulse and progress sweep animations", () => {
+  it("runs the synchronized 3200ms split-ink sweep and logo pulse", () => {
     act(() =>
       root.render(<WorkspaceLoadingScreen active message="Loading workspace" />),
     );
     expect(withTiming).toHaveBeenCalledWith(
       1,
-      expect.objectContaining({ duration: 2200 }),
+      expect.objectContaining({ duration: 3200 }),
     );
     expect(withRepeat).toHaveBeenCalledTimes(2);
   });

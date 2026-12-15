@@ -73,17 +73,28 @@ describe("PageLoadingOverlay", () => {
     jest.useRealTimers();
   });
 
-  it("runs only the subtle progress sweep and cancels it on unmount", () => {
+  it("runs the synchronized split-ink highlight and hairline sweep and cancels both on unmount", () => {
     act(() => root.render(<PageLoadingOverlay isLoading={true} />));
-    expect(loopMotion).toHaveBeenCalledTimes(1);
-    expect(loopMotion).toHaveBeenCalledWith(expect.anything(), expect.any(Array), { duration: 2200 });
+    const ink = container.querySelector<HTMLSpanElement>("[data-split-ink-highlight='true']");
+    if (!ink) throw new Error("Split ink highlight missing");
+    const calls = jest.mocked(loopMotion).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls.find(([element]) => element === ink)?.[2]).toEqual({
+      duration: 3200,
+      easing: "linear",
+    });
+    expect(calls.find(([element]) => element !== ink)?.[2]).toEqual({
+      duration: 3200,
+    });
     act(() => root.render(null));
-    expect(mockCancelAnimation).toHaveBeenCalledTimes(1);
+    expect(mockCancelAnimation).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the sweep still for reduced motion", () => {
+  it("keeps the split-ink band and hairline sweep still for reduced motion", () => {
     mockReducedMotion = true;
     act(() => root.render(<PageLoadingOverlay isLoading={true} />));
+    const ink = container.querySelector<HTMLSpanElement>("[data-split-ink-highlight='true']");
+    expect(ink?.style.clipPath).toBe("inset(0% 34% 0% 34%)");
     expect(loopMotion).not.toHaveBeenCalled();
   });
 
@@ -100,6 +111,7 @@ describe("PageLoadingOverlay", () => {
     expect(overlay?.style.opacity).toBe("1");
     expect(overlay?.style.visibility).toBe("");
     expect(overlay?.querySelector<HTMLElement>("[style*='mask-image']")?.style.maskImage).toContain("solace-mark.png");
+    expect(overlay?.querySelector("[data-split-ink-highlight='true']")).not.toBeNull();
     expect(overlay?.querySelector("svg[data-starlight-window='true']")).toBeNull();
   });
 
