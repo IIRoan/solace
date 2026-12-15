@@ -16,7 +16,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [solace-api, notifications]
+                values: [solace-api, solace-api-jobs, solace-migrate, notifications]
         - podSelector:
             matchLabels:
               cnpg.io/cluster: app-database
@@ -81,7 +81,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [solace-api, notifications]
+        values: [solace-api, solace-api-jobs, solace-migrate, notifications]
   policyTypes:
     - Egress
   egress:
@@ -91,4 +91,16 @@ spec:
               cnpg.io/cluster: app-database
       ports:
         - port: 5432
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
           protocol: TCP

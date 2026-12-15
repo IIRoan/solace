@@ -463,7 +463,7 @@ mod tests {
             "STALWART_JMAP_URL" if with_mailer => Some("http://127.0.0.1:1".into()),
             "STALWART_JMAP_USERNAME" if with_mailer => Some("noreply".into()),
             "STALWART_JMAP_PASSWORD" if with_mailer => Some("x".into()),
-            _ => None,
+            _ => crate::config::Config::test_value(name),
         })
         .unwrap();
         let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()

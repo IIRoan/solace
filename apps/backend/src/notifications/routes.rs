@@ -80,12 +80,19 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(seal))
 }
 
-fn enforce(user: &RouteUser, uri: &Uri, limit: Limit) -> Result<(), AppError> {
+async fn enforce(
+    state: &AppState,
+    user: &RouteUser,
+    uri: &Uri,
+    limit: Limit,
+) -> Result<(), AppError> {
     rate_limit::enforce(
+        state,
         "notifications",
         &format!("{}:{}", user.id, uri.path()),
         limit,
     )
+    .await
 }
 
 #[utoipa::path(get, path = "/api/notifications/event/{eventId}", operation_id = "getEventNotifications", tag = "Notifications", params(("eventId" = String, Path)), responses((status = 200, body = EventNotifications)))]
@@ -96,7 +103,7 @@ pub async fn get(
     Path(event_id): Path<String>,
     uri: Uri,
 ) -> Result<Json<EventNotifications>, AppError> {
-    enforce(&user, &uri, READ_LIMIT)?;
+    enforce(&state, &user, &uri, READ_LIMIT).await?;
     Ok(Json(service::get(&state, &user, &event_id).await?))
 }
 
@@ -110,7 +117,7 @@ pub async fn set(
     uri: Uri,
     ValidJson(body): ValidJson<UpdateEventNotificationsRequest>,
 ) -> Result<Json<NotificationUpdateResult>, AppError> {
-    enforce(&user, &uri, WRITE_LIMIT)?;
+    enforce(&state, &user, &uri, WRITE_LIMIT).await?;
     Ok(Json(
         service::set(
             &state,
@@ -131,7 +138,7 @@ pub async fn delete(
     Path(event_id): Path<String>,
     uri: Uri,
 ) -> Result<Json<NotificationDeleteResult>, AppError> {
-    enforce(&user, &uri, WRITE_LIMIT)?;
+    enforce(&state, &user, &uri, WRITE_LIMIT).await?;
     Ok(Json(service::delete(&state, &user, &event_id).await?))
 }
 
@@ -145,6 +152,6 @@ pub async fn seal(
     uri: Uri,
     ValidJson(body): ValidJson<SealEventRemindersRequest>,
 ) -> Result<Json<SealedReminders>, AppError> {
-    enforce(&user, &uri, WRITE_LIMIT)?;
+    enforce(&state, &user, &uri, WRITE_LIMIT).await?;
     Ok(Json(service::seal(&state, &user, &event_id, body).await?))
 }

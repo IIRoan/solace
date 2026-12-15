@@ -24,8 +24,8 @@ export function getAllowedNextDevOrigins(
 ) {
   const origins = new Set(["localhost", "127.0.0.1"]);
 
-  addHost(origins, env.NEXT_PUBLIC_APP_URL);
-  addHost(origins, env.NEXT_PUBLIC_API_URL);
+  addHost(origins, env.SOLACE_APP_URL);
+  addHost(origins, env.SOLACE_API_URL);
   addHost(origins, env.EXPO_PUBLIC_APP_URL);
   addHost(origins, env.EXPO_PUBLIC_API_URL);
 

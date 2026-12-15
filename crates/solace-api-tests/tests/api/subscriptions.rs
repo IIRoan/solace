@@ -1,6 +1,7 @@
 //! `/api/subscriptions`: SSRF refusals, feed CRUD, snapshot reconciliation and ICS imports against isolated local fixtures.
 
 use serde_json::{Value, json};
+use solace_api_tests::client::ResponseResult;
 use solace_api_tests::seed::{fake_envelope, fake_token};
 use solace_api_types::Timestamp;
 use solace_api_types::e2ee::EncryptionUpgrades;
@@ -2557,6 +2558,42 @@ async fn broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calenda
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn concurrent_syncs_never_mirror_one_uid_twice() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let (id, _) = subscribe(&mut user, &server).await;
+    let events: String = (0..40)
+        .map(|n| format!("BEGIN:VEVENT\r\nUID:burst-{n}@example.com\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nSUMMARY:Synthetic burst {n}\r\nEND:VEVENT\r\n"))
+        .collect();
+    *server.answer.lock().unwrap() = (
+        200,
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Solace Test//EN\r\n{events}END:VCALENDAR\r\n"
+        ),
+        "burst".into(),
+    );
+    let path = format!("/api/subscriptions/{id}/sync");
+    let mut syncs = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        let (mut agent, path) = (user.agent.clone(), path.clone());
+        let body = json!({"url": server.url});
+        syncs.spawn(async move { agent.post(&path, body).await });
+    }
+    for response in syncs.join_all().await {
+        ok(response.expect_status(200));
+    }
+    let mirrored: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(DISTINCT external_id) FROM calendar_event WHERE subscription_id = $1",
+    )
+    .bind(&id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(mirrored, (40, 40));
 }
 
 #[tokio::test]

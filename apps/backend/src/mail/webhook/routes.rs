@@ -38,8 +38,7 @@ pub async fn stalwart_webhook(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, AppError> {
-    let secret = state.config.stalwart_webhook_secret.as_deref();
-    match webhook::receive(secret, &headers, body).await {
+    match webhook::receive(&state, &headers, body).await {
         Ok(payload) => Ok(Json(webhook::handle_payload(&state, payload).await?).into_response()),
         Err(refusal) => Ok(refusal.into_response()),
     }

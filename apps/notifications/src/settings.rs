@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use solace_server::integrations::stalwart::mailer::MailerConfig;
 
 const DEFAULT_PORT: u16 = 4002;
-const DEFAULT_STALWART_URL: &str = "https://mail.solace.onl";
 
 #[derive(Clone)]
 pub struct Settings {
@@ -69,7 +68,7 @@ impl Settings {
         solace_server::config::sender_address(&raw)
     }
 
-    /// The noreply mailer, or `None` while its credentials or sender are missing.
+    /// The noreply mailer, or `None` while its Stalwart URL, credentials or sender are missing.
     pub fn mailer(&self) -> Option<MailerConfig> {
         let password = self
             .values
@@ -78,8 +77,7 @@ impl Settings {
         Some(MailerConfig {
             base_url: self
                 .get("STALWART_JMAP_URL")
-                .or_else(|| self.get("STALWART_BASE_URL"))
-                .unwrap_or_else(|| DEFAULT_STALWART_URL.into()),
+                .or_else(|| self.get("STALWART_BASE_URL"))?,
             username: self.get("STALWART_JMAP_USERNAME")?,
             password: password.clone(),
             from: self.sender_address()?,
@@ -118,12 +116,15 @@ impl Settings {
         }
     }
 
-    /// `path` on the web app (`FRONTEND_URL`, else `NEXT_PUBLIC_APP_URL`), with `query`.
-    pub fn frontend_url(&self, path: &str, query: &[(&str, &str)]) -> String {
-        let base = self
-            .get("FRONTEND_URL")
+    /// The web app's origin (`FRONTEND_URL`, else `NEXT_PUBLIC_APP_URL`); the worker refuses to start without it.
+    pub fn frontend_base(&self) -> Option<String> {
+        self.get("FRONTEND_URL")
             .or_else(|| self.get("NEXT_PUBLIC_APP_URL"))
-            .unwrap_or_else(|| "http://localhost".into());
+    }
+
+    /// `path` on the web app, with `query`.
+    pub fn frontend_url(&self, path: &str, query: &[(&str, &str)]) -> String {
+        let base = self.frontend_base().unwrap_or_default();
         let base = base.trim_end_matches('/');
         let Ok(mut url) = url::Url::parse(base) else {
             return format!("{base}{path}");
@@ -254,14 +255,15 @@ mod tests {
     }
 
     #[test]
-    fn the_mailer_needs_credentials_and_a_sender() {
+    fn the_mailer_needs_stalwart_credentials_and_a_sender() {
         let full = [
+            ("STALWART_BASE_URL", "http://stalwart.invalid"),
             ("STALWART_JMAP_USERNAME", "noreply"),
             ("STALWART_JMAP_PASSWORD", "secret"),
             ("EMAIL_FROM", "noreply@solace.onl"),
         ];
         let mailer = Settings::from_pairs(&full).mailer().unwrap();
-        assert_eq!(mailer.base_url, DEFAULT_STALWART_URL);
+        assert_eq!(mailer.base_url, "http://stalwart.invalid");
         assert_eq!(mailer.from_name, "Solace");
         for missing in 0..full.len() {
             let partial: Vec<_> = full
@@ -304,10 +306,7 @@ mod tests {
             settings.frontend_url("/settings", &[]),
             "https://solace.onl/settings"
         );
-        assert_eq!(
-            Settings::from_pairs(&[]).frontend_url("/privacy", &[]),
-            "http://localhost/privacy"
-        );
+        assert_eq!(Settings::from_pairs(&[]).frontend_base(), None);
     }
 
     #[test]

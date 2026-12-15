@@ -92,7 +92,7 @@ pub async fn upload_avatar(
     user: RouteUser,
     ValidJson(body): ValidJson<UploadAvatarRequest>,
 ) -> Result<Json<AvatarResponse>, AppError> {
-    enforce_write_limit(&user)?;
+    enforce_write_limit(&state, &user).await?;
     Ok(Json(avatars::upload(&state, &user.id, &body.image).await?))
 }
 
@@ -103,12 +103,12 @@ pub async fn remove_avatar(
     State(state): State<AppState>,
     user: RouteUser,
 ) -> Result<Json<AvatarResponse>, AppError> {
-    enforce_write_limit(&user)?;
+    enforce_write_limit(&state, &user).await?;
     Ok(Json(avatars::remove(&state, &user.id).await?))
 }
 
-fn enforce_write_limit(user: &RouteUser) -> Result<(), AppError> {
-    rate_limit::enforce("profile-avatar", &user.id, AVATAR_WRITE_LIMIT)
+async fn enforce_write_limit(state: &AppState, user: &RouteUser) -> Result<(), AppError> {
+    rate_limit::enforce(state, "profile-avatar", &user.id, AVATAR_WRITE_LIMIT).await
 }
 
 fn served(picture: Option<Picture>) -> Response {

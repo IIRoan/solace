@@ -28,7 +28,8 @@ spec:
       imagePullSecrets:
         - name: chainguard-registry
       containers:
-        - env:
+        - args: [run]
+          env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -234,7 +235,8 @@ spec:
             - mountPath: /etc/solace-api
               name: edge
               readOnly: true
-        - env:
+        - args: [serve]
+          env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -336,6 +338,143 @@ spec:
             defaultMode: 420
             name: api-edge-upstream
           name: edge
+---
+# The API's background jobs as their own process type; Flux only creates it, at zero replicas, and the switch-over in `.zeabur/README.md` scales it up.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+    keel.sh/policy: force
+  labels:
+    app.kubernetes.io/name: solace-api-jobs
+    app.kubernetes.io/part-of: solace
+  name: solace-api-jobs
+  namespace: solace-mail
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 0
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: solace-api-jobs
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: solace-api-jobs
+        app.kubernetes.io/part-of: solace
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: chainguard-registry
+      containers:
+        - args: [jobs]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: DATABASE_URL
+                  name: app-postgres-url
+            - name: STALWART_BASE_URL
+              value: http://stalwart-gate.railway.internal:8081
+            - name: CALENDAR_SYNC
+              value: 'true'
+            - name: DATABASE_POOL_SIZE
+              value: '4'
+          envFrom:
+            - secretRef:
+                name: api-runtime
+          image: ${SOLACE_API_IMAGE:=zot.zot.svc:5000/solace-api/api@sha256:96c0ec8970441cfd0b2adabcf05a1eaebf2b75c4b0aff160098c80793d457679}
+          imagePullPolicy: IfNotPresent
+          name: api
+          resources:
+            limits:
+              cpu: 500m
+              memory: 384Mi
+            requests:
+              cpu: 25m
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /etc/app-pg-ca
+              name: app-pg-ca
+              readOnly: true
+            - mountPath: /etc/app-database-ca
+              name: app-database-ca
+              readOnly: true
+        - command:
+            - haproxy
+            - -db
+            - -f
+            - /etc/mail-gate/haproxy.cfg
+          env:
+            - name: SOLACE_MAIL_UPSTREAM
+              value: mail-live.solace-mail.svc.cluster.local:8081
+          image: cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
+          imagePullPolicy: IfNotPresent
+          name: mail-gate
+          resources:
+            limits:
+              cpu: 125m
+              memory: 64Mi
+            requests:
+              cpu: 20m
+              memory: 24Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /etc/mail-gate
+              name: mail-gate
+              readOnly: true
+      hostAliases:
+        - hostnames:
+            - stalwart-gate.railway.internal
+          ip: 127.0.0.1
+      nodeSelector:
+        roan.dev/provider: webdock
+      securityContext:
+        fsGroup: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 40
+      tolerations:
+        - effect: NoSchedule
+          key: roan.dev/apps-only
+          operator: Equal
+          value: 'true'
+        - effect: NoSchedule
+          key: roan.dev/mail-only
+          operator: Equal
+          value: 'true'
+      volumes:
+        - configMap:
+            defaultMode: 420
+            name: notifications-edge-upstream
+          name: mail-gate
+        - configMap:
+            defaultMode: 420
+            name: app-pg-ca
+          name: app-pg-ca
+        - secret:
+            secretName: app-database-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+          name: app-database-ca
 ---
 apiVersion: batch/v1
 kind: CronJob

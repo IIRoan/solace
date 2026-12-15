@@ -1,4 +1,7 @@
-import { afterEach, expect, it } from "@jest/globals";
+import { afterEach, expect, it, jest } from "@jest/globals";
+
+// Outside a request there is no prerender to stop, so connection() only has to resolve.
+jest.mock("next/server", () => ({ connection: async () => undefined }));
 
 import { GET } from "../../app/admin/route";
 
@@ -9,9 +12,9 @@ afterEach(() => {
   else process.env.STALWART_ADMIN_URL = previous;
 });
 
-it("keeps an unconfigured environment out of the production admin UI", () => {
+it("keeps an unconfigured environment out of the production admin UI", async () => {
   delete process.env.STALWART_ADMIN_URL;
-  const response = GET();
+  const response = await GET();
   expect(response.status).toBe(404);
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -21,9 +24,9 @@ it.each([
   "https://mail-preview.solace.test/admin/",
   "http://127.0.0.1:58082/admin/",
   "http://[::1]:58082/admin/",
-])("uses the configured environment target %s", (target) => {
+])("uses the configured environment target %s", async (target) => {
   process.env.STALWART_ADMIN_URL = target;
-  const response = GET();
+  const response = await GET();
   expect(response.status).toBe(302);
   expect(response.headers.get("Location")).toBe(target);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -36,9 +39,9 @@ it.each([
   "https://mail.solace.test/admin/?token=secret",
   "https://mail.solace.test/admin/#token",
   "https://mail.solace.test/",
-])("refuses a malformed or unsafe target %s", (target) => {
+])("refuses a malformed or unsafe target %s", async (target) => {
   process.env.STALWART_ADMIN_URL = target;
-  const response = GET();
+  const response = await GET();
   expect(response.status).toBe(503);
   expect(response.headers.get("Location")).toBeNull();
 });

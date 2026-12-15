@@ -255,7 +255,7 @@ pub async fn invite(
     request: CreateListShareInviteRequest,
 ) -> Result<ListShareInviteCreated, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-share-invite", &user.id, Limit::per_minute(10))?;
+    rate_limit::enforce(state, "list-share-invite", &user.id, Limit::per_minute(10)).await?;
     let transaction = state.db.begin().await?;
     let caller = membership(&transaction, &user.id)
         .await?
@@ -315,7 +315,13 @@ pub async fn read_invite(
     id: &str,
 ) -> Result<ListShareInvite, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-share-invite-open", &user.id, Limit::per_minute(30))?;
+    rate_limit::enforce(
+        state,
+        "list-share-invite-open",
+        &user.id,
+        Limit::per_minute(30),
+    )
+    .await?;
     let invite = open_invite(&state.db, id, false).await?;
     let inviter = user::Entity::find_by_id(invite.inviter_id.clone())
         .one(&state.db)
@@ -339,7 +345,13 @@ pub async fn accept(
     request: JoinListShareRequest,
 ) -> Result<ListShare, AppError> {
     require_access(state, user).await?;
-    rate_limit::enforce("list-share-invite-open", &user.id, Limit::per_minute(30))?;
+    rate_limit::enforce(
+        state,
+        "list-share-invite-open",
+        &user.id,
+        Limit::per_minute(30),
+    )
+    .await?;
     let transaction = state.db.begin().await?;
     let observed = open_invite(&transaction, id, false).await?;
     let share = lock(&transaction, &observed.share_id, true)

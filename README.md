@@ -33,7 +33,7 @@ A calendar and mail monorepo: web frontend, native Calendar and Mail apps, API b
 - Notifications: Rust, Stalwart JMAP (noreply identity), APNs
 - Mail server: Stalwart on Zeabur OSS, Cloudflare HTTPS, and SMTP through the two Webdock MX hosts
 - Authentication: Better Auth's protocol and tables, served by the Rust API, with passkey support
-- Database: PostgreSQL; SeaORM migrations in `apps/backend/src/db/migrations`, applied by the API and the worker at startup
+- Database: PostgreSQL; SeaORM migrations in `apps/backend/src/db/migrations`, applied by the release step (`solace-server migrate`)
 
 ## Development
 
@@ -63,7 +63,7 @@ The API (port 4001) and the worker (port 4002) run against local podman services
 
 Values that differ locally, such as a tunnel's URLs, go in `apps/backend/.env`. The API and the worker both read it on top of the test values, so copy only the lines you change from `apps/backend/.env.example`: its placeholders would replace the test database and Stalwart.
 
-The web app (port 4000) calls the API on port 4001 of its own host. To use another API, set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` (see `apps/web/.env.local.example`).
+The web app (port 4000) calls the API on port 4001 of its own host. To use another API, set `SOLACE_API_URL` in `apps/web/.env.local` (see `apps/web/.env.local.example`); the web server reads it at runtime, so one build serves any API.
 
 ## Testing and TDD
 
@@ -83,7 +83,7 @@ cargo test -p solace-api-tests --test api
 
 ## Database migrations
 
-Migrations are Rust files in `apps/backend/src/db/migrations`, run by SeaORM's migrator. The API and the notifications worker apply any pending ones at startup under a Postgres advisory lock, so a deploy brings the database up to date by itself; `seaql_migrations` records what ran.
+Migrations are Rust files in `apps/backend/src/db/migrations`, run by SeaORM's migrator under a Postgres advisory lock; `seaql_migrations` records what ran. In production they are the release step: the release controller runs `solace-server migrate` as a Job for each API build, and the API's `serve` and `jobs` processes and the worker's `run` wait until the database has every migration their build knows. Started without a command, as `cargo xtask dev` does, the API and the worker apply pending migrations themselves.
 
 ```bash
 cargo xtask migrate new add_event_colour   # scaffold and register a migration, then write its `up`

@@ -2,7 +2,7 @@
 
 type SecurityHeaderEnv = {
   NODE_ENV?: string;
-  NEXT_PUBLIC_API_URL?: string;
+  SOLACE_API_URL?: string;
 };
 
 type Header = { key: string; value: string };
@@ -34,7 +34,7 @@ export function buildContentSecurityPolicy(
   { allowHttpsFormActions = false }: { allowHttpsFormActions?: boolean } = {},
 ): string {
   const isDev = env.NODE_ENV === "development";
-  const apiOrigin = toOrigin(env.NEXT_PUBLIC_API_URL);
+  const apiOrigin = toOrigin(env.SOLACE_API_URL);
 
   const directives: Array<[string, string[]]> = [
     ["default-src", ["'self'"]],
@@ -101,31 +101,17 @@ export const PERMISSIONS_POLICY = [
   "publickey-credentials-get=(self)",
 ].join(", ");
 
-function buildBaseHeaders(env: SecurityHeaderEnv): Header[] {
-  return [
-    { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
-    { key: "X-Content-Type-Options", value: "nosniff" },
-    { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    { key: "Permissions-Policy", value: PERMISSIONS_POLICY },
-    { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-    { key: "X-Frame-Options", value: "DENY" },
-    { key: "Content-Security-Policy", value: buildContentSecurityPolicy(env) },
-  ];
-}
+const BASE_HEADERS: Header[] = [
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: PERMISSIONS_POLICY },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "X-Frame-Options", value: "DENY" },
+];
 
-/** Entries for `headers()` in next.config.ts. Later entries override earlier keys. */
-export function buildSecurityHeaderRoutes(env: SecurityHeaderEnv) {
-  return [
-    { source: "/:path*", headers: buildBaseHeaders(env) },
-    {
-      source: "/mail/link",
-      headers: [
-        { key: "Referrer-Policy", value: "no-referrer" },
-        {
-          key: "Content-Security-Policy",
-          value: buildContentSecurityPolicy(env, { allowHttpsFormActions: true }),
-        },
-      ],
-    },
-  ];
-}
+/** Entries for `headers()` in next.config.ts; `proxy.ts` adds the CSP per request. Later entries override earlier keys. */
+export const SECURITY_HEADER_ROUTES = [
+  { source: "/:path*", headers: BASE_HEADERS },
+  { source: "/mail/link", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
+];

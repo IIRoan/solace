@@ -57,6 +57,8 @@ spec:
           env:
             - {name: SOLACE_APPLE_TEAM_ID, value: HXJACWP87H}
             - {name: STALWART_ADMIN_URL, value: "https://mail.solace.onl/admin/"}
+          envFrom:
+            - configMapRef: {name: solace-web-runtime}
           lifecycle:
             preStop:
               sleep: {seconds: 5}

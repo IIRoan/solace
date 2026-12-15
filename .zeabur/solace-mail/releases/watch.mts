@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend,
+  BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, SOURCE, kubeClient, kubeRequest, promote, promoteFrontend, releaseMigrations,
 } from "./promote.mts";
 
 type Resource = {
@@ -149,13 +149,16 @@ async function main() {
   };
   const reconcile = reconcileQueue(async () => {
     if (stop.signal.aborted) return;
-    try {
-      await promoteFrontend(api);
-      await promote(api);
+    let failed = false;
+    // A failing step never holds back the others; the whole pass is retried.
+    for (const step of [releaseMigrations, promoteFrontend, promote]) {
+      failed = !(await step(api).then(() => true, () => false)) || failed;
+    }
+    if (!failed) {
       reconciled = true;
       clearTimeout(retry);
       retry = undefined;
-    } catch {
+    } else {
       reconciled = false;
       if (!stop.signal.aborted) {
         console.error("Release reconciliation failed; retrying after a delay.");

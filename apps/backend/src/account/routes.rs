@@ -72,10 +72,12 @@ pub async fn email_availability(
     ValidQuery(query): ValidQuery<EmailAvailabilityQuery>,
 ) -> Result<Json<EmailAvailability>, AppError> {
     rate_limit::enforce(
+        &state,
         "account-email-availability",
         &client_ip(&headers),
         EMAIL_AVAILABILITY_LIMIT,
-    )?;
+    )
+    .await?;
     Ok(Json(service::availability(&state, &query.email).await?))
 }
 
@@ -103,7 +105,7 @@ pub async fn validate_invite(
     headers: HeaderMap,
     ValidQuery(query): ValidQuery<InviteTokenQuery>,
 ) -> Result<Response, AppError> {
-    if let Some(message) = over_public_invite_limit(&headers, "validate") {
+    if let Some(message) = over_public_invite_limit(&state, &headers, "validate").await? {
         let body = InviteValidation::Invalid(InviteInvalid {
             valid: false,
             reason: message,
@@ -121,7 +123,7 @@ pub async fn claim_invite(
     headers: HeaderMap,
     ValidJson(body): ValidJson<ClaimInviteRequest>,
 ) -> Result<Response, AppError> {
-    if let Some(message) = over_public_invite_limit(&headers, "claim") {
+    if let Some(message) = over_public_invite_limit(&state, &headers, "claim").await? {
         let body = InviteClaimResult::Refused(InviteClaimRefused {
             success: false,
             reason: message,
@@ -132,14 +134,22 @@ pub async fn claim_invite(
 }
 
 /// The limiter's message when this client is over its budget for `action`; the public invite routes answer it in their own shape.
-fn over_public_invite_limit(headers: &HeaderMap, action: &str) -> Option<String> {
+async fn over_public_invite_limit(
+    state: &AppState,
+    headers: &HeaderMap,
+    action: &str,
+) -> Result<Option<String>, AppError> {
     match rate_limit::enforce(
+        state,
         "account-invite-public",
         &format!("{action}:{}", client_ip(headers)),
         PUBLIC_INVITE_LIMIT,
-    ) {
-        Err(AppError::RateLimited { message, .. }) => Some(message),
-        _ => None,
+    )
+    .await
+    {
+        Ok(()) => Ok(None),
+        Err(AppError::RateLimited { message, .. }) => Ok(Some(message)),
+        Err(error) => Err(error),
     }
 }
 

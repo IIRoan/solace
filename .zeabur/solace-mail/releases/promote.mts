@@ -9,6 +9,9 @@ export const GITOPS = "/api/v1/namespaces/solace-gitops/configmaps/";
 export const BUILDS = "/apis/builder.zeabur.com/v1alpha1/namespaces/solace-mail/builds/";
 export const DEPLOYMENTS = "/apis/apps/v1/namespaces/solace-mail/deployments/";
 export const FRONTEND = "/apis/apps/v1/namespaces/solace-mail/statefulsets/solace-web";
+export const JOBS = "/apis/batch/v1/namespaces/solace-mail/jobs";
+/** The frontend's runtime configuration; each released image starts with it. */
+export const WEB_RUNTIME = "solace-web-runtime";
 export const SOURCE = "/apis/source.toolkit.fluxcd.io/v1/namespaces/solace-gitops/gitrepositories/solace-release-requests";
 export const ARTIFACT_ROOT = "gitrepository/solace-gitops/solace-release-requests/";
 const ARTIFACT_PATH = new RegExp(`^${ARTIFACT_ROOT}[a-f0-9]{40}\\.tar\\.gz$`);
@@ -23,6 +26,8 @@ const A = "SOLACE_STALWART_A_IMAGE";
 const B = "SOLACE_STALWART_B_IMAGE";
 
 export type Kubernetes = <T>(path: string, patch?: object) => Promise<T>;
+/** Creates an object and answers the HTTP status, so 409 (exists) and 403 (not yet permitted) are not errors. */
+export type Create = (path: string, body: object) => Promise<number>;
 type Conditions = { type: string; status: string }[];
 type Metadata = { resourceVersion: string; generation?: number; annotations?: Record<string, string> };
 export type Build = {
@@ -30,9 +35,10 @@ export type Build = {
   spec: { suspend?: boolean; notify?: unknown[]; source: { git: { ref: string } } };
   status?: { observedGeneration?: number; latestRevision?: string; remoteRevision?: string; latestImage?: string; conditions?: Conditions };
 };
+type Container = { name: string; image: string; envFrom?: { configMapRef?: { name: string }; [source: string]: unknown }[]; [field: string]: unknown };
 export type Workload = {
   metadata: Metadata;
-  spec: { replicas?: number; template: { spec: { containers: { name: string; image: string }[] } } };
+  spec: { replicas?: number; template: { spec: { containers: Container[]; [field: string]: unknown } } };
   status?: {
     observedGeneration?: number; availableReplicas?: number; updatedReplicas?: number; readyReplicas?: number;
     replicas?: number; terminatingReplicas?: number; conditions?: Conditions;
@@ -40,7 +46,9 @@ export type Workload = {
 };
 type Requests = Record<string, string>;
 
-export function kubeRequest(path: string, patch?: object, signal = AbortSignal.timeout(15000)): Promise<IncomingMessage> {
+export function kubeRequest(
+  path: string, patch?: object, signal = AbortSignal.timeout(15000), method = patch ? "PATCH" : "GET",
+): Promise<IncomingMessage> {
   const credentials = "/var/run/secrets/kubernetes.io/serviceaccount";
   const ca = readFileSync(`${credentials}/ca.crt`);
   // Projected service-account tokens rotate while the release watcher is running.
@@ -48,10 +56,11 @@ export function kubeRequest(path: string, patch?: object, signal = AbortSignal.t
   return new Promise<IncomingMessage>((resolve, reject) => {
     const call = request(new URL(path, "https://kubernetes.default.svc"), {
       ca,
-      method: patch ? "PATCH" : "GET",
+      method,
       headers: {
         Authorization: `Bearer ${token}`,
-        "Content-Type": Array.isArray(patch) ? "application/json-patch+json" : "application/merge-patch+json",
+        "Content-Type": method === "POST" ? "application/json"
+          : Array.isArray(patch) ? "application/json-patch+json" : "application/merge-patch+json",
       },
       signal,
     }, resolve);
@@ -68,6 +77,12 @@ export function kubeClient(): Kubernetes {
     }
     return await json(response) as T;
   };
+}
+
+export async function kubeCreate(path: string, body: object) {
+  const response = await kubeRequest(path, body, undefined, "POST");
+  response.resume();
+  return response.statusCode ?? 0;
 }
 
 async function downloadArtifact(url: string) {
@@ -181,7 +196,11 @@ export async function promoteFrontend(api: Kubernetes) {
   const image = nativeImage(build, "frontend", revision);
   if (!image) return;
   const frontend = await api<Workload>(FRONTEND);
-  if (imageReferences(image).includes(deployedImage(frontend, "frontend"))) return;
+  const index = frontend.spec.template.spec.containers.findIndex(({ name }) => name === "frontend");
+  const envFrom = frontend.spec.template.spec.containers[index]?.envFrom ?? [];
+  // A frontend an older controller released without its runtime config is released again.
+  if (envFrom.some(({ configMapRef }) => configMapRef?.name === WEB_RUNTIME) &&
+      imageReferences(image).includes(deployedImage(frontend, "frontend"))) return;
   const annotations = frontend.metadata.annotations ?? {};
   if (build.spec.notify?.length || annotations["keel.sh/policy"]) {
     throw Error("Frontend deployment must be delegated to the release controller");
@@ -200,13 +219,52 @@ export async function promoteFrontend(api: Kubernetes) {
     }
     release[component] = deployed;
   }
-  const index = frontend.spec.template.spec.containers.findIndex(({ name }) => name === "frontend");
+  const others = envFrom.filter(({ configMapRef }) => configMapRef?.name !== WEB_RUNTIME);
   await api(FRONTEND, [
     { op: "test", path: "/metadata/resourceVersion", value: frontend.metadata.resourceVersion },
     { op: "replace", path: `/spec/template/spec/containers/${index}/image`, value: image },
+    { op: "add", path: `/spec/template/spec/containers/${index}/envFrom`, value: [...others, { configMapRef: { name: WEB_RUNTIME } }] },
     { op: "add", path: "/metadata/annotations", value: { ...annotations, "solace.onl/release": JSON.stringify(release) } },
   ]);
   console.info(`Released frontend ${revision.slice(0, 12)} after both backend rollouts`);
+}
+
+/** The release step: one Job per API revision runs `solace-server migrate` in the API's own environment; `serve` replicas wait for it. */
+export async function releaseMigrations(api: Kubernetes, create: Create = kubeCreate) {
+  const build = await api<Build>(`${BUILDS}api`);
+  const revision = build.status?.remoteRevision ?? "";
+  if (!REVISION.test(revision)) return;
+  const image = nativeImage(build, "api", revision);
+  if (!image) return;
+  const { spec: { template } } = await api<Workload>(`${DEPLOYMENTS}solace-api`);
+  const server = template.spec.containers.find(({ name }) => name === "api");
+  if (!server) throw Error("Release workload has no api container");
+  const { env, envFrom, volumeMounts, resources, securityContext } = server;
+  const labels = { "app.kubernetes.io/name": "solace-migrate", "app.kubernetes.io/part-of": "solace" };
+  const status = await create(JOBS, {
+    apiVersion: "batch/v1",
+    kind: "Job",
+    metadata: { name: `solace-migrate-${revision.slice(0, 12)}`, namespace: "solace-mail", labels },
+    spec: {
+      // Kubernetes' doubling retry delays spread ten attempts over about 35 minutes, enough to outlast a database failover.
+      backoffLimit: 10,
+      ttlSecondsAfterFinished: 7 * 24 * 3600,
+      template: {
+        metadata: { labels },
+        spec: {
+          // The API's replica anti-affinity would keep the Job off every node already serving.
+          ...template.spec, affinity: undefined, initContainers: undefined, restartPolicy: "Never",
+          containers: [{ name: "migrate", image, args: ["migrate"], env, envFrom, volumeMounts, resources, securityContext }],
+        },
+      },
+    },
+  });
+  if (status === 403) {
+    console.info("Migration Jobs are not permitted yet; only an API started without a command migrates.");
+    return;
+  }
+  if (status !== 201 && status !== 409) throw Error(`Migration Job request failed (${status})`);
+  if (status === 201) console.info(`Started migrations for ${revision.slice(0, 12)}`);
 }
 
 export async function promote(api: Kubernetes, getRequests = readRequests) {
@@ -245,6 +303,7 @@ export async function promote(api: Kubernetes, getRequests = readRequests) {
 
 if ((import.meta as ImportMeta & { main: boolean }).main) {
   const api = kubeClient();
+  await releaseMigrations(api);
   await promoteFrontend(api);
   await promote(api);
 }

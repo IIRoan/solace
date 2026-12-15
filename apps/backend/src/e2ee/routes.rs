@@ -187,7 +187,7 @@ pub async fn delete_device(
     user: RouteUser,
     Path(device_id): Path<String>,
 ) -> Result<Json<SuccessMessage>, AppError> {
-    rate_limit::enforce("e2ee-devices", &user.id, DELETE_DEVICE_LIMIT)?;
+    rate_limit::enforce(&state, "e2ee-devices", &user.id, DELETE_DEVICE_LIMIT).await?;
     Ok(Json(
         service::delete_device(&state, &user, &device_id).await?,
     ))
@@ -202,7 +202,13 @@ pub async fn store_password_envelope(
     ValidJson(body): ValidJson<PasswordEnvelopeRequest>,
 ) -> Result<Json<PasswordEnvelope>, AppError> {
     if body.enrollment_auth_key.is_some() {
-        rate_limit::enforce("encryption-enrollment", &user.id, CREDENTIAL_PROOF_LIMIT)?;
+        rate_limit::enforce(
+            &state,
+            "encryption-enrollment",
+            &user.id,
+            CREDENTIAL_PROOF_LIMIT,
+        )
+        .await?;
     }
     Ok(Json(
         service::store_password_envelope(&state, &user, body).await?,
@@ -227,7 +233,7 @@ pub async fn store_recovery_kit(
     user: RouteUser,
     ValidJson(body): ValidJson<RecoveryKitRequest>,
 ) -> Result<Json<RecoveryKitStatus>, AppError> {
-    rate_limit::enforce("recovery-kit", &user.id, CREDENTIAL_PROOF_LIMIT)?;
+    rate_limit::enforce(&state, "recovery-kit", &user.id, CREDENTIAL_PROOF_LIMIT).await?;
     Ok(Json(recovery::store(&state, &user, body).await?))
 }
 
@@ -249,6 +255,12 @@ pub async fn migrate_account_keys(
     State(state): State<AppState>,
     ValidJson(body): ValidJson<MigrateAccountKeysRequest>,
 ) -> Result<Json<PasswordEnvelope>, AppError> {
-    rate_limit::enforce("encryption-migration", &user.id, CREDENTIAL_PROOF_LIMIT)?;
+    rate_limit::enforce(
+        &state,
+        "encryption-migration",
+        &user.id,
+        CREDENTIAL_PROOF_LIMIT,
+    )
+    .await?;
     Ok(Json(super::migration::migrate(&state, &user, body).await?))
 }

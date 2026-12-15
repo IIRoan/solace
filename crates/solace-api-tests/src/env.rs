@@ -178,7 +178,6 @@ impl TestEnv {
                 "STALWART_WEBHOOK_SECRET",
                 self.stalwart_webhook_secret.clone(),
             ),
-            // Every STALWART_* variable is set: the backend otherwise falls back to production Stalwart.
             ("STALWART_BASE_URL", self.stalwart_url.clone()),
             ("STALWART_JMAP_URL", self.stalwart_url.clone()),
             ("STALWART_DEFAULT_DOMAIN", self.mail_domain.clone()),

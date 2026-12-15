@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "@jest/globals";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { config, proxy } from "@/proxy";
 
@@ -37,16 +38,62 @@ describe("landing proxy", () => {
     expect(response.headers.get("location")).toBeNull();
   });
 
-  it("runs only on the landing page and only when a session cookie is present", () => {
-    expect(config.matcher).toEqual([
-      {
-        source: "/",
-        has: [{ type: "cookie", key: "__Secure-better-auth.session_token" }],
-      },
-      {
-        source: "/",
-        has: [{ type: "cookie", key: "better-auth.session_token" }],
-      },
+  it("runs on every document route but not on build assets or public files", () => {
+    const matches = (url: string) => unstable_doesMiddlewareMatch({ config, url });
+
+    for (const url of ["/", "/login", "/calendar", "/mail", "/mail/link", "/home?x=1", "/admin"]) {
+      expect(matches(url)).toBe(true);
+    }
+    for (const url of [
+      "/_next/static/chunks/app.js",
+      "/_next/image?url=%2Fx.png&w=64&q=75",
+      "/runtime-config.js",
+      "/favicon.ico",
+      "/manifest.json",
+    ]) {
+      expect(matches(url)).toBe(false);
+    }
+  });
+});
+
+describe("content security policy", () => {
+  const previousApiUrl = process.env.SOLACE_API_URL;
+  afterEach(() => {
+    if (previousApiUrl === undefined) delete process.env.SOLACE_API_URL;
+    else process.env.SOLACE_API_URL = previousApiUrl;
+  });
+
+  const directive = (response: Response, name: string) =>
+    response.headers
+      .get("content-security-policy")
+      ?.split(";")
+      .map((part) => part.trim().split(/\s+/))
+      .find(([directiveName]) => directiveName === name)
+      ?.slice(1);
+
+  it("names the API from the runtime env on each request", () => {
+    process.env.SOLACE_API_URL = "https://api.one.test";
+    expect(directive(proxy(request("/calendar")), "connect-src")).toContain("https://api.one.test");
+
+    process.env.SOLACE_API_URL = "https://api.two.test";
+    const connect = directive(proxy(request("/calendar")), "connect-src");
+    expect(connect).toContain("https://api.two.test");
+    expect(connect).not.toContain("https://api.one.test");
+  });
+
+  it("allows https form actions only on the mail link page", () => {
+    process.env.SOLACE_API_URL = "https://api.solace.test";
+
+    expect(directive(proxy(request("/mail/link")), "form-action")).toEqual([
+      "'self'",
+      "https://api.solace.test",
+      "https:",
     ]);
+    for (const path of ["/", "/mail", "/login", "/mail/link/other"]) {
+      expect(directive(proxy(request(path)), "form-action")).toEqual([
+        "'self'",
+        "https://api.solace.test",
+      ]);
+    }
   });
 });

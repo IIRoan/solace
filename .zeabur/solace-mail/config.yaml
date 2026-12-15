@@ -16,3 +16,13 @@ data:
     BAMCA0gAMEUCIQCVjK2PgyU7SxrqNUIttXxAc9SLoISWsFfn1jjtZhQvYAIgJjp3
     LBZG7Mf20Ax8T2pSPxnzuZ6QX6VC2UN254OUaFs=
     -----END CERTIFICATE-----
+---
+# The web image holds no deployment values; the release controller starts each frontend image with these (`releases/promote.mts`).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: solace-web-runtime
+  namespace: solace-mail
+data:
+  SOLACE_API_URL: https://api.solace.onl
+  SOLACE_APP_URL: https://solace.onl

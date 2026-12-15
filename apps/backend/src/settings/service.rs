@@ -14,11 +14,7 @@ use crate::instant;
 use crate::state::AppState;
 
 pub async fn get(state: &AppState, user: &RouteUser) -> Result<UserSettings, AppError> {
-    let settings = match queries::find(&state.db, &user.id).await? {
-        Some(settings) => settings,
-        None => queries::create(&state.db, &user.id).await?,
-    };
-    Ok(record(settings))
+    Ok(record(queries::get_or_create(&state.db, &user.id).await?))
 }
 
 /// `SettingsService.update`.

@@ -1,4 +1,4 @@
-//! Schema migrations, applied in order at startup and recorded in `seaql_migrations`; each runs in its own transaction.
+//! Schema migrations, applied in order by the release step (`solace-server migrate`) and recorded in `seaql_migrations`; each runs in its own transaction.
 
 mod m20260928_150000_prisma_baseline;
 mod m20261028_120000_encrypted_only_content;
@@ -21,8 +21,10 @@ mod m20261207_134208_list_share_settings;
 mod m20261212_150000_audit_lifecycle;
 mod m20261214_142622_mail_trust_records;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, TransactionTrait};
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use std::collections::HashSet;
+
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, TransactionTrait};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, seaql_migrations};
 
 /// The advisory lock every migration runner takes, so the API and the worker starting together apply each migration once.
 const MIGRATION_LOCK: i64 = 0x736f_6c61_6365;
@@ -67,6 +69,36 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     let migrated = Migrator::up(db, None).await;
     lock.commit().await?;
     migrated
+}
+
+/// Waits until the release step has applied every migration this build knows; newer ones are fine, so a rolled-back build still starts.
+pub async fn await_migrations(db: &DatabaseConnection) -> Result<(), DbErr> {
+    let mut announced = false;
+    loop {
+        let applied: HashSet<String> =
+            if SchemaManager::new(db).has_table("seaql_migrations").await? {
+                seaql_migrations::Entity::find()
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .map(|row| row.version)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+        let pending = Migrator::migrations()
+            .iter()
+            .filter(|migration| !applied.contains(migration.name()))
+            .count();
+        if pending == 0 {
+            return Ok(());
+        }
+        if !announced {
+            tracing::info!(pending, "Waiting for the release to apply migrations");
+            announced = true;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +168,35 @@ mod tests {
             "{error}"
         );
         assert!(schema(&stale.db).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn serving_processes_wait_until_the_release_step_migrates() {
+        let scratch = ScratchDatabase::empty().await;
+        let waiting = tokio::spawn({
+            let db = scratch.db.clone();
+            async move { await_migrations(&db).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !waiting.is_finished(),
+            "nothing serves before the schema is current"
+        );
+        migrate(&scratch.db).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
+            .await
+            .expect("it notices the release")
+            .unwrap()
+            .unwrap();
+        // A newer release's migration, which this build does not know, must not stop it from starting.
+        scratch
+            .db
+            .execute_unprepared(
+                "INSERT INTO seaql_migrations (version, applied_at) VALUES ('m29991231_000000_from_a_newer_release', 0)",
+            )
+            .await
+            .unwrap();
+        await_migrations(&scratch.db).await.unwrap();
     }
 
     #[tokio::test]

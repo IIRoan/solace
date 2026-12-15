@@ -76,12 +76,19 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// The limiter keys on the request path without its query, so a query string cannot start a fresh budget.
-fn enforce(user: &RouteUser, uri: &Uri, limit: Limit) -> Result<(), AppError> {
+async fn enforce(
+    state: &AppState,
+    user: &RouteUser,
+    uri: &Uri,
+    limit: Limit,
+) -> Result<(), AppError> {
     rate_limit::enforce(
+        state,
         "push-devices",
         &format!("{}:{}", user.id, uri.path()),
         limit,
     )
+    .await
 }
 
 /// The caller's enabled devices, most recently seen first; tokens never leave the server.
@@ -92,7 +99,7 @@ pub async fn list(
     user: RouteUser,
     uri: Uri,
 ) -> Result<Json<PushDeviceList>, AppError> {
-    enforce(&user, &uri, LIST_LIMIT)?;
+    enforce(&state, &user, &uri, LIST_LIMIT).await?;
     Ok(Json(service::list(&state, &user).await?))
 }
 
@@ -105,7 +112,7 @@ pub async fn register(
     uri: Uri,
     ValidJson(body): ValidJson<RegisterPushDeviceRequest>,
 ) -> Result<Json<PushDeviceRegistration>, AppError> {
-    enforce(&user, &uri, REGISTER_LIMIT)?;
+    enforce(&state, &user, &uri, REGISTER_LIMIT).await?;
     Ok(Json(service::register(&state, &user, body).await?))
 }
 
@@ -118,7 +125,7 @@ pub async fn unregister(
     uri: Uri,
     ValidJson(body): ValidJson<UnregisterPushDeviceRequest>,
 ) -> Result<Json<PushDeviceUnregistration>, AppError> {
-    enforce(&user, &uri, UNREGISTER_LIMIT)?;
+    enforce(&state, &user, &uri, UNREGISTER_LIMIT).await?;
     Ok(Json(service::unregister(&state, &user, body).await?))
 }
 
@@ -130,7 +137,7 @@ pub async fn test(
     user: RouteUser,
     uri: Uri,
 ) -> Result<Json<PushTestResult>, AppError> {
-    enforce(&user, &uri, TEST_LIMIT)?;
+    enforce(&state, &user, &uri, TEST_LIMIT).await?;
     Ok(Json(service::enqueue_test(&state, &user).await?))
 }
 

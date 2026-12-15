@@ -232,10 +232,20 @@ fn operation(upstream_path: &str) -> &'static str {
 async fn relay(state: &AppState, upstream_path: String, request: Request) -> Response {
     let started = Instant::now();
     let (parts, body) = request.into_parts();
-    if let Err(AppError::RateLimited { message, .. }) =
-        rate_limit::enforce("mail-jmap-proxy", &client_ip(&parts.headers), RATE_LIMIT)
+    match rate_limit::enforce(
+        state,
+        "mail-jmap-proxy",
+        &client_ip(&parts.headers),
+        RATE_LIMIT,
+    )
+    .await
     {
-        return proxy_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", &message);
+        Ok(()) => {}
+        Err(AppError::RateLimited { message, .. }) => {
+            return proxy_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", &message);
+        }
+        // Mail stays readable while the counters' database is unavailable; Stalwart applies its own limits.
+        Err(_) => tracing::warn!("JMAP proxy rate limit unavailable"),
     }
     let client_authorization = parts
         .headers
@@ -710,7 +720,7 @@ pub(super) mod tests {
             "BETTER_AUTH_SECRET" => Some("solace-test-auth-secret-0123456789abcdef".into()),
             "STALWART_BASE_URL" => Some(stalwart.into()),
             "STALWART_GATE_KEY" => Some("g".repeat(64)),
-            _ => None,
+            _ => crate::config::Config::test_value(name),
         })
         .unwrap();
         let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()

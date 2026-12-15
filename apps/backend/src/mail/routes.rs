@@ -142,7 +142,7 @@ pub async fn rotate_key(
     State(state): State<AppState>,
     ValidJson(body): ValidJson<MailKeyRotationRequest>,
 ) -> Result<Json<MailSignup>, AppError> {
-    rate_limit::enforce("mail-key-rotation", &user.id, Limit::per_minute(30))?;
+    rate_limit::enforce(&state, "mail-key-rotation", &user.id, Limit::per_minute(30)).await?;
     Ok(Json(
         super::rotation::rotate_key(&state, &user, body).await?,
     ))
@@ -155,7 +155,13 @@ pub async fn disable_append_encryption(
     user: RouteUser,
     State(state): State<AppState>,
 ) -> Result<Json<SuccessMessage>, AppError> {
-    rate_limit::enforce("mail-append-encryption", &user.id, Limit::per_minute(30))?;
+    rate_limit::enforce(
+        &state,
+        "mail-append-encryption",
+        &user.id,
+        Limit::per_minute(30),
+    )
+    .await?;
     Ok(Json(
         super::rotation::disable_append_encryption(&state, &user).await?,
     ))
@@ -208,15 +214,17 @@ pub async fn directory_key(
         Some(active) => format!("user:{}", active.user.id),
         None => format!("ip:{}", client_ip(&headers)),
     };
-    if let Err(AppError::RateLimited { message, .. }) =
-        rate_limit::enforce("mail-directory-keys", &key, DIRECTORY_KEY_LIMIT)
-    {
-        return Ok(plain_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests",
-            &message,
-            None,
-        ));
+    match rate_limit::enforce(&state, "mail-directory-keys", &key, DIRECTORY_KEY_LIMIT).await {
+        Ok(()) => {}
+        Err(AppError::RateLimited { message, .. }) => {
+            return Ok(plain_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests",
+                &message,
+                None,
+            ));
+        }
+        Err(error) => return Err(error),
     }
     match service::directory_key(&state, &email, signed_in.is_some()).await {
         Ok(key) => Ok(Json(key).into_response()),

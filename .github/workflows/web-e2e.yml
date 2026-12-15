@@ -70,11 +70,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build the guarded test harness
         run: cargo build -p xtask
-      - name: Build the web production bundle against the loopback API
+      - name: Build the web production bundle
         working-directory: apps/web
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:4001
-          NEXT_PUBLIC_APP_URL: http://localhost:4100
           NEXT_TELEMETRY_DISABLED: "1"
         run: bun run build
       - name: Install Chromium

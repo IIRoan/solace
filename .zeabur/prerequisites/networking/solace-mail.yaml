@@ -431,8 +431,10 @@ spec:
               - 100.64.0.0/10
               - 127.0.0.0/8
   podSelector:
-    matchLabels:
-      app.kubernetes.io/name: solace-api
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [solace-api, solace-api-jobs]
   policyTypes:
     - Egress
 ---
@@ -445,8 +447,10 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: solace-api
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [solace-api, solace-api-jobs]
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: notifications
@@ -468,8 +472,10 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: solace-api
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [solace-api, solace-api-jobs]
       ports:
         - port: 8333
           protocol: TCP
@@ -533,6 +539,20 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: notifications
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solace-api-processes-ingress
+  namespace: solace-mail
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [solace-api-jobs, solace-migrate]
   policyTypes:
     - Ingress
 ---

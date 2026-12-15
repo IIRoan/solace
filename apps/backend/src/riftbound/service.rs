@@ -58,8 +58,8 @@ fn clean(value: Option<&Value>, max: usize) -> String {
     js_trim(&truncated).to_owned()
 }
 
-fn enforce(user: &RouteUser) -> Result<(), AppError> {
-    rate_limit::enforce("riftbound", &user.id, Limit::per_minute(12))
+async fn enforce(state: &AppState, user: &RouteUser) -> Result<(), AppError> {
+    rate_limit::enforce(state, "riftbound", &user.id, Limit::per_minute(12)).await
 }
 
 fn store_model(value: &Value) -> Option<RiftboundStore> {
@@ -86,7 +86,7 @@ pub async fn resolve_store(
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(AppError::validation("Use a valid Riftbound event link."));
     }
-    enforce(user)?;
+    enforce(state, user).await?;
     let event = tournament(state, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Riftbound event not found.".into()))?;
@@ -182,7 +182,7 @@ pub async fn events(
     if ids.iter().any(|id| uuid::Uuid::parse_str(id).is_err()) {
         return Err(AppError::validation("Use resolved Riftbound store IDs."));
     }
-    rate_limit::enforce("riftbound-events", &user.id, Limit::per_minute(3))?;
+    rate_limit::enforce(state, "riftbound-events", &user.id, Limit::per_minute(3)).await?;
     tokio::time::timeout(
         Duration::from_secs(60),
         load_events(state, ids, include_registrations),

@@ -5,9 +5,6 @@ use thiserror::Error;
 
 use crate::integrations::stalwart::mailer::MailerConfig;
 
-const DEV_BACKEND_URL: &str = "http://localhost:4001";
-const DEV_FRONTEND_URL: &str = "http://localhost:4000";
-const DEFAULT_STALWART_BASE_URL: &str = "https://mail.solace.onl";
 const DEFAULT_MOBILE_AUTH_CALLBACK_URL: &str = "solace://api/auth";
 const AUTH_SECRET_MIN_LENGTH: usize = 32;
 const DEV_AUTH_SECRET: &str = "default-dev-secret-change-in-production";
@@ -130,10 +127,10 @@ impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let var = |name: &str| lookup(name).filter(|value| !value.is_empty());
         let is_production = var("NODE_ENV").as_deref() == Some("production");
-        let backend_url = var("BACKEND_URL").unwrap_or_else(|| DEV_BACKEND_URL.into());
+        let backend_url = var("BACKEND_URL").ok_or(ConfigError::Missing("BACKEND_URL"))?;
         let frontend_url = var("FRONTEND_URL")
             .or_else(|| var("NEXT_PUBLIC_APP_URL"))
-            .unwrap_or_else(|| DEV_FRONTEND_URL.into());
+            .ok_or(ConfigError::Missing("FRONTEND_URL"))?;
         let app_url = var("NEXT_PUBLIC_APP_URL");
         let port = match var("PORT") {
             Some(port) => port.parse().map_err(|_| ConfigError::Invalid("PORT"))?,
@@ -144,7 +141,9 @@ impl Config {
             Some("none") => SameSite::None,
             _ => SameSite::Lax,
         };
-        let noreply_email = noreply_email(&var);
+        let noreply_email = noreply_email(&var)?;
+        let stalwart_base_url =
+            var("STALWART_BASE_URL").ok_or(ConfigError::Missing("STALWART_BASE_URL"))?;
         let passkey_origin = var("PASSKEY_ORIGIN")
             .or_else(|| app_url.clone())
             .unwrap_or_else(|| frontend_url.clone());
@@ -170,12 +169,11 @@ impl Config {
                     .ok_or(ConfigError::Invalid("DATABASE_POOL_SIZE"))?,
                 None => crate::db::DEFAULT_POOL_SIZE,
             },
-            stalwart_base_url: var("STALWART_BASE_URL")
-                .unwrap_or_else(|| DEFAULT_STALWART_BASE_URL.into()),
             stalwart_default_domain: var("STALWART_DEFAULT_DOMAIN")
-                .unwrap_or_else(|| "solace.onl".into()),
+                .ok_or(ConfigError::Missing("STALWART_DEFAULT_DOMAIN"))?,
             stalwart_provision_token: trimmed(&var, "STALWART_PROVISION_TOKEN").unwrap_or_default(),
-            mailer: mailer(&var, &noreply_email),
+            mailer: mailer(&var, &stalwart_base_url, &noreply_email),
+            stalwart_base_url,
             noreply_email,
             stalwart_webhook_secret: trimmed(&var, "STALWART_WEBHOOK_SECRET"),
             stalwart_gate_key: trimmed(&var, "STALWART_GATE_KEY"),
@@ -208,20 +206,23 @@ fn trimmed(var: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> 
         .filter(|value| !value.is_empty())
 }
 
-fn noreply_email(var: &impl Fn(&str) -> Option<String>) -> String {
-    trimmed(var, "EMAIL_FROM")
+fn noreply_email(var: &impl Fn(&str) -> Option<String>) -> Result<String, ConfigError> {
+    let raw = trimmed(var, "EMAIL_FROM")
         .or_else(|| var("AUTH_EMAIL_FROM").or_else(|| var("AUTH_RESET_EMAIL_FROM")))
-        .and_then(|value| sender_address(&value))
-        .unwrap_or_else(|| "noreply@solace.onl".into())
+        .ok_or(ConfigError::Missing("EMAIL_FROM"))?;
+    sender_address(&raw).ok_or(ConfigError::Invalid("EMAIL_FROM"))
 }
 
 /// `email-client.ts`: Stalwart JMAP credentials and the noreply address and name.
-fn mailer(var: &impl Fn(&str) -> Option<String>, from: &str) -> Option<MailerConfig> {
+fn mailer(
+    var: &impl Fn(&str) -> Option<String>,
+    stalwart_base_url: &str,
+    from: &str,
+) -> Option<MailerConfig> {
     let username = trimmed(var, "STALWART_JMAP_USERNAME")?;
     let password = var("STALWART_JMAP_PASSWORD")?;
     let base_url = var("STALWART_JMAP_URL")
-        .or_else(|| var("STALWART_BASE_URL"))
-        .unwrap_or_else(|| DEFAULT_STALWART_BASE_URL.into())
+        .unwrap_or_else(|| stalwart_base_url.to_owned())
         .trim_end_matches('/')
         .to_owned();
     Some(MailerConfig {
@@ -321,12 +322,27 @@ impl Config {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned())
                 .or_else(|| match name {
-                    "DATABASE_URL" => Some("postgres://localhost/solace_test".into()),
                     "BETTER_AUTH_SECRET" => Some("solace-test-auth-secret-0123456789abcdef".into()),
-                    _ => None,
+                    _ => Self::test_value(name),
                 })
         })
         .unwrap()
+    }
+
+    /// The required variables a unit test leaves unset, all on reserved test hosts.
+    pub fn test_value(name: &str) -> Option<String> {
+        Some(
+            match name {
+                "DATABASE_URL" => "postgres://localhost/solace_test",
+                "BACKEND_URL" => "http://localhost:4001",
+                "FRONTEND_URL" => "http://localhost:4000",
+                "STALWART_BASE_URL" => "http://stalwart.invalid",
+                "STALWART_DEFAULT_DOMAIN" => "solace.test",
+                "EMAIL_FROM" => "noreply@solace.test",
+                _ => return None,
+            }
+            .into(),
+        )
     }
 }
 
@@ -343,6 +359,7 @@ mod tests {
             vars.iter()
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.clone())
+                .or_else(|| Config::test_value(name))
         })
     }
 
@@ -367,8 +384,28 @@ mod tests {
         assert_eq!(named.noreply_email, "noreply@solace.onl");
         let bare = config(&[DB, ("EMAIL_FROM", " noreply@solace.onl (Solace)")]).unwrap();
         assert_eq!(bare.noreply_email, "noreply@solace.onl");
-        let unusable = config(&[DB, ("EMAIL_FROM", "Solace")]).unwrap();
-        assert_eq!(unusable.noreply_email, "noreply@solace.onl");
+        assert_eq!(
+            config(&[DB, ("EMAIL_FROM", "Solace")]).err(),
+            Some(ConfigError::Invalid("EMAIL_FROM"))
+        );
+    }
+
+    #[test]
+    fn deployment_values_have_no_defaults() {
+        for name in [
+            "BACKEND_URL",
+            "FRONTEND_URL",
+            "STALWART_BASE_URL",
+            "STALWART_DEFAULT_DOMAIN",
+            "EMAIL_FROM",
+        ] {
+            let missing = Config::from_lookup(|wanted| {
+                (wanted != name)
+                    .then(|| Config::test_value(wanted))
+                    .flatten()
+            });
+            assert_eq!(missing.err(), Some(ConfigError::Missing(name)));
+        }
     }
 
     #[test]
@@ -409,8 +446,12 @@ mod tests {
 
     #[test]
     fn urls_fall_back_like_the_typescript_backend() {
-        let config = config(&[DB, ("NEXT_PUBLIC_APP_URL", "https://app.example")]).unwrap();
-        assert_eq!(config.backend_url, DEV_BACKEND_URL);
+        let config = Config::from_lookup(|name| match name {
+            "FRONTEND_URL" => None,
+            "NEXT_PUBLIC_APP_URL" => Some("https://app.example".into()),
+            _ => Config::test_value(name),
+        })
+        .unwrap();
         assert_eq!(config.frontend_url, "https://app.example");
         assert_eq!(config.passkey_origin, "https://app.example");
         assert!(!config.is_production);

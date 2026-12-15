@@ -34,6 +34,8 @@ pub struct TestApp {
     pub env: TestEnv,
     /// The backend's own database, for state checks.
     pub db: PgPool,
+    /// Its URL, for the server's own commands.
+    pub database_url: String,
     root_user_id: String,
     /// The in-process server's database, dropped with the app.
     scratch: Option<ScratchDatabase>,
@@ -231,9 +233,15 @@ impl TestApp {
             mode,
             env,
             db,
+            database_url: database_url.to_owned(),
             root_user_id,
             scratch,
         }
+    }
+
+    /// Another in-process API on this app's database, as a second replica would run.
+    pub async fn another_process(&self) -> String {
+        serve_rust(&self.env, self.mode, &self.database_url, |_| {}, false).await
     }
 
     /// `better-auth.<suffix>`, with the `__Secure-` prefix in production.

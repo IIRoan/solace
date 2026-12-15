@@ -7,25 +7,13 @@ WORKDIR /source
 COPY . .
 RUN bun install --frozen-lockfile
 ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
-ENV NEXT_PUBLIC_API_URL=https://api.solace.onl \
-    NEXT_PUBLIC_APP_URL=https://solace.onl
-ENV SOLACE_APPLE_TEAM_ID=HXJACWP87H STALWART_ADMIN_URL=https://mail.solace.onl/admin/
-RUN cd apps/web && bun run build
-
-RUN node <<'JS'
-const { headers } = require("./apps/web/.next/routes-manifest.json");
-const policy = headers.flatMap(route => route.headers)
-  .find(header => header.key.toLowerCase() === "content-security-policy")?.value;
-const connect = policy?.split(";").map(directive => directive.trim())
-  .find(directive => directive.startsWith("connect-src "))?.split(" ");
-if (!connect?.includes(process.env.NEXT_PUBLIC_API_URL)) {
-  throw new Error("The production frontend cannot connect to the Solace API");
-}
-JS
+WORKDIR /source/apps/web
+RUN bun run build
 
 ADD --checksum=sha256:5e531967a8585233b37a989dad584b3cd2484bfdf6ecf1558a7c0c840469ada0 https://github.com/nextrs-sh/nextrs/releases/download/v0.1.0-rc.2/nextrs-v0.1.0-rc.2-linux-x86_64.tar.gz /tmp/nextrs.tar.gz
 RUN mkdir -p /usr/local/bin && tar -xzf /tmp/nextrs.tar.gz -C /usr/local/bin --strip-components=1 nextrs-v0.1.0-rc.2-linux-x86_64/nextrs && rm /tmp/nextrs.tar.gz
-RUN cd apps/web/.next/standalone/apps/web && mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
+WORKDIR /source/apps/web/.next/standalone/apps/web
+RUN mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
 
 FROM bun AS runtime
 COPY --from=build /usr/local/bin/nextrs /usr/local/bin/nextrs
@@ -36,4 +24,4 @@ COPY --from=build --chown=65534:65534 /source/apps/web/public/ public/
 USER 65534:65534
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 ENTRYPOINT ["/usr/local/bin/nextrs"]
-CMD ["start", "/app/apps/web", "--js-runtime", "embedded-v8", "--isolates", "2", "--host", "0.0.0.0", "--port", "3000", "--trusted-proxy", "10.42.0.0/16"]
+CMD ["start", "/app/apps/web", "--js-runtime", "embedded-v8", "--isolates", "2", "--host", "0.0.0.0", "--port", "3000", "--trusted-proxy", "10.42.0.0/16", "--js-env", "SOLACE_API_URL", "--js-env", "SOLACE_APP_URL", "--js-env", "SOLACE_APPLE_TEAM_ID", "--js-env", "STALWART_ADMIN_URL"]

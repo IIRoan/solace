@@ -32,7 +32,7 @@ const CLEANUP_MINUTE: i8 = 17;
 const DRAIN: Duration = Duration::from_secs(50);
 const TEST_PUSH_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `--test` (reminder email) and `--test-push` (lock-screen push) send once to a recipient and exit.
+/// `run` waits for the release's migrations; `--test` (reminder email) and `--test-push` (lock-screen push) send once to a recipient and exit.
 struct Cli {
     test_email: bool,
     test_push: bool,
@@ -73,20 +73,30 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(file = %file.display(), "Loaded environment file");
     }
     let cli = parse_cli(std::env::args().skip(1))?;
+    settings
+        .frontend_base()
+        .context("FRONTEND_URL must be set")?;
     if cli.test_email || cli.test_push {
         return run_tests(cli, settings).await;
     }
-    if !cli.extra.is_empty() {
-        bail!("unexpected arguments: {}", cli.extra.join(" "));
-    }
+    // `run` is the production process type: the release step (`solace-server migrate`) owns the schema.
+    let release_migrates = match cli.extra.as_slice() {
+        [] => false,
+        [command] if command == "run" => true,
+        _ => bail!("unexpected arguments: {}", cli.extra.join(" ")),
+    };
     let port = settings.port().map_err(anyhow::Error::msg)?;
     let db = connect(&settings).await?;
-    // Either service may start first after a deploy, so each brings the schema up to date before using it.
-    solace_server::db::migrate(&sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(
-        db.clone(),
-    ))
-    .await
-    .context("apply the migrations")?;
+    let schema = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.clone());
+    if release_migrates {
+        solace_server::db::await_migrations(&schema)
+            .await
+            .context("wait for the migrations")?;
+    } else {
+        solace_server::db::migrate(&schema)
+            .await
+            .context("apply the migrations")?;
+    }
     let worker = Arc::new(Worker::new(db.clone(), settings));
     let (stop, stopped) = watch::channel(false);
     let ticker = tokio::spawn(run_ticks(worker.clone(), stopped.clone()));

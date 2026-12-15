@@ -9,7 +9,7 @@ mod migrations;
 pub mod scratch;
 
 pub use behavior::cuid;
-pub use migrations::{Migrator, migrate};
+pub use migrations::{Migrator, await_migrations, migrate};
 
 use std::time::Duration;
 

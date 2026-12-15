@@ -1,4 +1,7 @@
-import { afterEach, expect, it } from "@jest/globals";
+import { afterEach, expect, it, jest } from "@jest/globals";
+
+// Outside a request there is no prerender to stop, so connection() only has to resolve.
+jest.mock("next/server", () => ({ connection: async () => undefined }));
 import { GET } from "../../app/.well-known/apple-app-site-association/route";
 
 const previous = process.env.SOLACE_APPLE_TEAM_ID;
@@ -9,10 +12,10 @@ afterEach(() => {
 
 it.each([undefined, "", "invalid", "ABCDEFGHIJ.another.app"])(
   "does not authorize apps without a valid configured Apple team: %p",
-  (team) => {
+  async (team) => {
     if (team === undefined) delete process.env.SOLACE_APPLE_TEAM_ID;
     else process.env.SOLACE_APPLE_TEAM_ID = team;
-    const response = GET();
+    const response = await GET();
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   },
@@ -20,7 +23,7 @@ it.each([undefined, "", "invalid", "ABCDEFGHIJ.another.app"])(
 
 it("authorizes only the two release apps under the configured team", async () => {
   process.env.SOLACE_APPLE_TEAM_ID = " ABC1234567 ";
-  const response = GET();
+  const response = await GET();
   expect(response.status).toBe(200);
   expect(response.headers.get("Content-Type")).toContain("application/json");
   expect(await response.json()).toEqual({
