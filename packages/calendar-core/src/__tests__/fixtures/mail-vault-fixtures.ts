@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "../../zod";
+import * as z from "../../zod";
 
 const kdfSchema = z.strictObject({
   saltB64: z.string(),

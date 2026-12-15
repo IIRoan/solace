@@ -1,5 +1,5 @@
 import { assessMailLink, shouldConfirmMailLink } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 
 export const MAIL_LINK_CHANNEL = "solace:mail-link";
 export const MAIL_LINK_PATH = "/mail/link";

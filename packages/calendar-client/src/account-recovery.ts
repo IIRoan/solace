@@ -1,6 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import type { E2eeModule } from "@workspace/e2ee";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import type { AccountApiService } from "./account-api-service";
 
 export const RECOVERY_KEY_TYPO_MESSAGE =

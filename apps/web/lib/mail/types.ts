@@ -10,7 +10,7 @@ import {
 } from "@workspace/calendar-core";
 import type { ParsedMailAttachment } from "@workspace/calendar-core/mail-mime-parser";
 import type { MailVaultPreviousKey } from "@workspace/calendar-core/mail-key-rotation";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 
 export type {
   JmapAttachment,

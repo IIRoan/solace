@@ -8,7 +8,7 @@ import {
 import { Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { stripHtmlTags } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import {
   buildEmailHtmlDocument,
   processEmailHtml,

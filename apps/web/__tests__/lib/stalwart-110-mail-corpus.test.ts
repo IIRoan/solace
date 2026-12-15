@@ -4,7 +4,7 @@ import {
   MAX_MAIL_DISPLAY_CHARACTERS,
   MAX_MAIL_DISPLAY_HTML_CHARACTERS,
 } from "@workspace/calendar-core/mail-mime-limits";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import { loadStalwart110MailFixtures } from "../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
 const fixtures = loadStalwart110MailFixtures();

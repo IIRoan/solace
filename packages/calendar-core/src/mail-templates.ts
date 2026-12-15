@@ -1,7 +1,7 @@
 import { newClientEntityId } from "./content-encryption";
 import type { TextSelection } from "./mail-compose-format";
 import { encodedSize, entryNameError, entryPreview, normalizeEntries } from "./mail-settings-entries";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export const MAIL_TEMPLATE_LIMITS = {
   count: 50,

@@ -1,7 +1,7 @@
 import { CALENDAR_COLORS, type CalendarColorName } from "./color-utils";
 import { newClientEntityId } from "./content-encryption";
 import { LIST_KINDS, LIST_KIND_COLORS, LIST_KIND_LABELS, isListKind, listSectionIdOf, listSectionIdSchema, type ListKind } from "./lists";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export const LIST_SECTION_LABEL_MAX = 40;
 export const LIST_SECTIONS_MAX = 24;

@@ -1,5 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
-import { z } from "./zod";
+import * as z from "./zod";
 import { CALENDAR_COLORS, isValidCalendarColor } from "./color-utils";
 import { isReservedSystemEmail } from "./mail-addresses";
 import { CLIENT_ENTITY_ID_PATTERN } from "./content-encryption";

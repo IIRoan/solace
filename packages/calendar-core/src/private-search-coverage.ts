@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import {
   MAIL_BODY_EXCERPT_MAX_CHARS,
   MAIL_BODY_MAX_INDEXED,
