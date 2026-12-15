@@ -75,7 +75,7 @@ it("gives privacy, support, and licenses distinct full-resolution wallpapers", (
   });
   expect(srcs).toEqual([
     "/assets/wallpaper-overgrown.jpg",
-    "/assets/wallpaper-forest.jpg",
+    "/assets/wallpaper3.jpeg",
     "/assets/wallpaper-meadow.jpg",
   ]);
   expect(new Set(srcs).size).toBe(3);

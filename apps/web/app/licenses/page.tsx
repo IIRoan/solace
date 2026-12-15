@@ -54,7 +54,7 @@ export default function LicensesPage() {
           Artwork
         </h2>
         <p className="mt-2">
-          Background illustrations on the sign-in, privacy, support and licenses
+          Background illustrations on the home, sign-in, privacy and licenses
           pages are by{" "}
           <a
             href="https://www.gracile.jp/gallery"

@@ -49,7 +49,7 @@ export default function SupportPage() {
       title="Help with Calendar and Mail"
       description="Find help with your Solace account, calendars, inbox and encrypted data. You can read this page without signing in."
       currentPath={PRODUCT_ROUTES.support}
-      wallpaperSrc="/assets/wallpaper-forest.jpg"
+      wallpaperSrc="/assets/wallpaper3.jpeg"
     >
       <section aria-labelledby="support-questions">
         <h2
