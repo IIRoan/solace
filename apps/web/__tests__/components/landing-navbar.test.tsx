@@ -26,9 +26,8 @@ jest.mock("lucide-react", () => ({
   ArrowRight: () => <svg aria-hidden />,
 }));
 
-jest.mock("@workspace/ui/components/layout/logo", () => ({
-  __esModule: true,
-  default: () => <svg aria-hidden />,
+jest.mock("@workspace/ui/components/layout/logo-mark", () => ({
+  LogoMark: () => <span aria-hidden />,
 }));
 
 jest.mock("@workspace/ui/components/layout/theme-toggle", () => ({
