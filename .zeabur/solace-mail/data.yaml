@@ -891,12 +891,13 @@ spec:
       log_rotation_size: '0'
       log_truncate_on_rotation: 'false'
       logging_collector: 'on'
-      max_connections: '32'
+      max_connections: '64'
       max_parallel_workers: '8'
       max_replication_slots: '32'
       max_slot_wal_keep_size: 1GB
       max_worker_processes: '12'
-      shared_buffers: 48MB
+      # Holds the whole mail database (166 MB on 2026-12-15), so Stalwart's blob reads never wait on the encrypted volume.
+      shared_buffers: 256MB
       shared_memory_type: mmap
       shared_preload_libraries: ''
       ssl_max_protocol_version: TLSv1.3
@@ -940,11 +941,11 @@ spec:
     updateInterval: 30
   resources:
     limits:
-      cpu: 750m
-      memory: 512Mi
+      cpu: '2'
+      memory: 1Gi
     requests:
       cpu: 75m
-      memory: 128Mi
+      memory: 384Mi
   smartShutdownTimeout: 0
   startDelay: 3600
   stopDelay: 1800
