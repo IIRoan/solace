@@ -73,35 +73,28 @@ describe("PageLoadingOverlay", () => {
     jest.useRealTimers();
   });
 
-  it("uses long alternating background passes without slowing the progress sweep", () => {
+  it("runs the synchronized split-ink highlight and hairline sweep and cancels both on unmount", () => {
     act(() => root.render(<PageLoadingOverlay isLoading={true} />));
-    const sky = container.querySelector<SVGImageElement>("svg image");
-    const curtain = container.querySelector<SVGRectElement>("rect[fill^='url(#']");
-    if (!sky || !curtain) throw new Error("Starlight background missing");
+    const ink = container.querySelector<HTMLSpanElement>("[data-split-ink-highlight='true']");
+    if (!ink) throw new Error("Split ink highlight missing");
     const calls = jest.mocked(loopMotion).mock.calls;
-    expect(calls.find(([element]) => element === curtain)?.[2]).toEqual({
-      duration: 30_000,
-      alternate: true,
+    expect(calls).toHaveLength(2);
+    expect(calls.find(([element]) => element === ink)?.[2]).toEqual({
+      duration: 3200,
       easing: "linear",
     });
-    expect(calls.find(([element]) => element === sky)?.[2]).toEqual({
-      duration: 60_000,
-      alternate: true,
-      easing: "linear",
+    expect(calls.find(([element]) => element !== ink)?.[2]).toEqual({
+      duration: 3200,
     });
-    expect(calls.find(([element]) => element === sky)?.[1]).toEqual([
-      { transform: "translateX(-270px)" },
-      { transform: "translateX(-18px)" },
-    ]);
-    expect(Number(sky.getAttribute("width"))).toBe(648);
-    expect(loopMotion).toHaveBeenCalledWith(expect.anything(), expect.any(Array), { duration: 2800 });
     act(() => root.render(null));
-    expect(mockCancelAnimation).toHaveBeenCalledTimes(3);
+    expect(mockCancelAnimation).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the background still for reduced motion", () => {
+  it("keeps the split-ink band and hairline sweep still for reduced motion", () => {
     mockReducedMotion = true;
     act(() => root.render(<PageLoadingOverlay isLoading={true} />));
+    const ink = container.querySelector<HTMLSpanElement>("[data-split-ink-highlight='true']");
+    expect(ink?.style.clipPath).toBe("inset(0% 34% 0% 34%)");
     expect(loopMotion).not.toHaveBeenCalled();
   });
 
@@ -118,13 +111,8 @@ describe("PageLoadingOverlay", () => {
     expect(overlay?.style.opacity).toBe("1");
     expect(overlay?.style.visibility).toBe("");
     expect(overlay?.querySelector<HTMLElement>("[style*='mask-image']")?.style.maskImage).toContain("solace-mark.png");
-    const starlightSvg = overlay?.querySelector("svg[data-starlight-window='true']");
-    expect(starlightSvg).not.toBeNull();
-    const skyImage = starlightSvg?.querySelector("image");
-    expect(skyImage?.getAttribute("href")).toContain("loading-starlight.jpg");
-    expect(Number(skyImage?.getAttribute("opacity"))).toBeLessThanOrEqual(0.5);
-    const strokeText = starlightSvg?.querySelector("text[fill='none']");
-    expect(Number(strokeText?.getAttribute("stroke-opacity"))).toBeLessThanOrEqual(0.35);
+    expect(overlay?.querySelector("[data-split-ink-highlight='true']")).not.toBeNull();
+    expect(overlay?.querySelector("svg[data-starlight-window='true']")).toBeNull();
   });
 
   it("keeps the corner labels readable without competing with the date", () => {
