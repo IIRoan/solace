@@ -123,6 +123,16 @@ describe("PageLoadingOverlay", () => {
     expect(starlightSvg?.querySelector("image")?.getAttribute("href")).toContain("loading-starlight.jpg");
   });
 
+  it("keeps the corner labels readable without competing with the date", () => {
+    act(() => root.render(<PageLoadingOverlay isLoading={true} message="Preparing your view…" />));
+    const labels = Array.from(container.querySelectorAll('[aria-hidden="true"] span, [aria-hidden="true"] p'));
+    for (const text of ["Solace", getExpectedDateParts(new Date()).dayName, "Preparing your view…"]) {
+      const label = labels.find((element) => element.textContent === text);
+      expect(label?.classList.contains("text-sm")).toBe(true);
+      expect(label?.classList.contains(text === "Preparing your view…" ? "text-muted-foreground/70" : "text-muted-foreground/60")).toBe(true);
+    }
+  });
+
   it("announces one steady loading status instead of the cycling board", () => {
     act(() => {
       root.render(<PageLoadingOverlay isLoading={true} />);

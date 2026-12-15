@@ -79,7 +79,7 @@ export function WorkspaceLoadingScreen({
   const sweep = useSharedValue(0);
   const curtain = useSharedValue(0);
   const skyDrift = useSharedValue(0);
-  const messageOpacity = useSharedValue(1);
+  const messageOpacity = useSharedValue(0.7);
 
   const [now, setNow] = useState(() => new Date());
   const { weekday, day, month, year } = useMemo(() => getDateParts(now), [now]);
@@ -154,12 +154,12 @@ export function WorkspaceLoadingScreen({
 
   useEffect(() => {
     if (reduceMotion) {
-      messageOpacity.value = 1;
+      messageOpacity.value = 0.7;
       return;
     }
     messageOpacity.value = 0.35;
     return afterPaint(() => {
-      messageOpacity.value = withTiming(1, {
+      messageOpacity.value = withTiming(0.7, {
         duration: 320,
         easing: Easing.out(Easing.quad),
       });
@@ -339,7 +339,6 @@ export function WorkspaceLoadingScreen({
         <View style={styles.footer}>
           <Animated.Text
             style={[styles.status, messageStyle]}
-            numberOfLines={1}
           >
             {message.replace(/…$/, "")}
           </Animated.Text>
@@ -373,6 +372,7 @@ function createStyles(theme: ThemeTokens) {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
+      gap: theme.spacing["4"],
     },
     brand: {
       flexDirection: "row",
@@ -386,17 +386,19 @@ function createStyles(theme: ThemeTokens) {
     },
     wordmark: {
       color: theme.colors.mutedForeground,
-      fontSize: 11,
+      fontSize: theme.typography.fontSize.sm.size,
       fontWeight: "700",
-      letterSpacing: 5,
+      letterSpacing: 3,
       opacity: 0.6,
     },
     weekday: {
       color: theme.colors.mutedForeground,
-      fontSize: 11,
+      fontSize: theme.typography.fontSize.sm.size,
       fontWeight: "600",
-      letterSpacing: 3,
-      opacity: 0.45,
+      letterSpacing: 2,
+      opacity: 0.6,
+      flexShrink: 1,
+      textAlign: "right",
     },
     center: {
       alignItems: "center",
@@ -424,11 +426,10 @@ function createStyles(theme: ThemeTokens) {
     },
     status: {
       color: theme.colors.mutedForeground,
-      fontSize: 11,
+      fontSize: theme.typography.fontSize.sm.size,
       fontWeight: "500",
       letterSpacing: 1.5,
       textTransform: "uppercase",
-      opacity: 0.6,
     },
     track: {
       height: 2,

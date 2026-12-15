@@ -249,15 +249,15 @@ function LoadingBoard({
       aria-hidden="true"
       className="relative flex h-full flex-col justify-between overflow-hidden p-8 sm:p-14"
     >
-      <div className="relative flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <LogoMark className="size-4" />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.5em] text-muted-foreground/40">
+      <div className="relative flex items-center justify-between gap-4">
+        <div className="flex shrink-0 items-center gap-2">
+          <LogoMark className="size-5" />
+          <span className="text-sm font-semibold uppercase tracking-[0.3em] text-muted-foreground/60">
             Solace
           </span>
         </div>
         <span
-          className="text-[11px] font-semibold uppercase tracking-[0.4em] text-muted-foreground/30"
+          className="min-w-0 text-right text-sm font-semibold uppercase tracking-[0.25em] text-muted-foreground/60"
           suppressHydrationWarning
         >
           {dayName}
@@ -380,7 +380,7 @@ function LoadingBoard({
       <div className="relative">
         <p
           className={cn(
-            "mb-3 text-[11px] font-medium uppercase tracking-widest text-muted-foreground transition-opacity duration-300",
+            "mb-3 text-sm font-medium uppercase tracking-widest text-muted-foreground/70 transition-opacity duration-300",
             isTransitioning && enableCycling && !message
               ? "opacity-20"
               : "opacity-100",
