@@ -24,7 +24,7 @@ export default function LicensesPage() {
       title="Open source licenses"
       description="Solace is open source and built on open source software. This page lists the packages the web and iPhone apps are built from, with their copyright notices and licenses."
       currentPath={PRODUCT_ROUTES.licenses}
-      wallpaperSrc="/assets/wallpaper-dusk.jpg"
+      wallpaperSrc="/assets/wallpaper-meadow.jpg"
     >
       <section aria-labelledby="licenses-solace">
         <h2

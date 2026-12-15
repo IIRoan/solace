@@ -74,9 +74,9 @@ it("gives privacy, support, and licenses distinct full-resolution wallpapers", (
     return img?.getAttribute("data-image-src");
   });
   expect(srcs).toEqual([
-    "/assets/wallpaper-orbit.jpg",
-    "/assets/wallpaper-horizon.jpg",
-    "/assets/wallpaper-dusk.jpg",
+    "/assets/wallpaper-overgrown.jpg",
+    "/assets/wallpaper-forest.jpg",
+    "/assets/wallpaper-meadow.jpg",
   ]);
   expect(new Set(srcs).size).toBe(3);
 });

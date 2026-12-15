@@ -26,7 +26,7 @@ export default function PrivacyPage() {
       title="How Solace handles your data"
       description="Solace Calendar and Solace Mail help you manage your time and communication without advertising, profiling or data sales. This page explains the data the service handles and the limits of its encryption."
       currentPath={PRODUCT_ROUTES.privacy}
-      wallpaperSrc="/assets/wallpaper-orbit.jpg"
+      wallpaperSrc="/assets/wallpaper-overgrown.jpg"
     >
       <div className="flex flex-col gap-8 text-sm leading-6 text-muted-foreground">
         <PrivacyOverview />
