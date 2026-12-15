@@ -119,6 +119,10 @@ describe("required Tests check", () => {
 
   it("requires the latest result for each coverage workflow", () => {
     expect(checkRuns(runs)).toBe(0);
+    // GitHub can use the display title as the name before a workflow lands on the default branch.
+    expect(
+      checkRuns(runs.map((run) => ({ ...run, name: run.display_title }))),
+    ).toBe(0);
     for (const run of runs) {
       for (const conclusion of ["failure", "cancelled", "skipped"]) {
         expect(checkRuns([{ ...run, id: 2, conclusion }, ...runs])).toBe(1);

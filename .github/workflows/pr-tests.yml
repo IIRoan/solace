@@ -203,7 +203,7 @@ jobs:
               result=$(jq -r --arg group "$group" --arg revision "$REVISION" '
                 .workflow_runs
                 | map(select(.path == ".github/workflows/pr-tests-\($group).yml"
-                    and .display_title == (.name + " · " + $revision)))
+                    and (.display_title | endswith(" · " + $revision))))
                 | max_by(.id)
                 | if .status == "completed" then .conclusion else "pending" end
               ' <<< "$runs")
