@@ -1767,6 +1767,22 @@ it("failed Android journey records connectivity without repairing it and iOS is 
   }
 });
 
+it("an Android mapping that vanishes while a journey runs is restored before it ends", async () => {
+  journeyRoot();
+  const { commands, ports } = stubDevice();
+  host.processArguments = () => "xtask e2e serve";
+  host.waitUrl = async () => undefined;
+  runDeps.runMaestro = async (_command, _env, log) => {
+    ports.delete(4001);
+    await Bun.sleep(2500);
+    write(log, "1/1 Flow Passed");
+    return ports.has(4001) ? 0 : 1;
+  };
+  expect(await runJourney("android", "calendar", "synthetic.yaml", [])).toBe(true);
+  const repairs = commands.filter(([, , , action, argument]) => action === "reverse" && argument !== "--list");
+  expect(repairs.map((command) => command.slice(4))).toEqual([["tcp:4001", "tcp:4001"]]);
+});
+
 it("failure hierarchies preserve selectors and states without credentials", () => {
   const fixture = {
     email: "journey@solace.test",

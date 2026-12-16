@@ -23,7 +23,7 @@ import os from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 
 import { APPS, type AppName, backendPid, directory, glob, host, isRecord, isWithinDirectory, REPO } from "./common.ts";
-import { adbTool, type ConnectivityStatus, observe, prepare } from "./connectivity.ts";
+import { adbTool, type ConnectivityStatus, observe, prepare, restoreForwarding } from "./connectivity.ts";
 import { waitApi } from "./services.ts";
 
 export const CALENDAR_START = ["01-authentication", "02-calendar-management"];
@@ -891,6 +891,13 @@ export async function runJourney(
   // Without the API the journey would only report a sign-in or loading assertion that says nothing about the app.
   if (!blocked) {
     const iosTimeout = name === "calendar-01-authentication" ? 2400 : 1800;
+    // The mappings can also vanish mid-journey, which left a CI sign-in unable to reach the API.
+    const watcher =
+      platform === "android"
+        ? setInterval(() => {
+            if (restoreForwarding(device).length) console.log(`Restored Android port forwarding during ${app}/${journey}`);
+          }, 2000)
+        : undefined;
     // A failed journey runs once: a replay would start from app and server state it already changed, such as a completed sign-in.
     try {
       exitCode = await runDeps.runMaestro(command, env, log, platform === "ios" ? iosTimeout : 600);
@@ -898,6 +905,8 @@ export async function runJourney(
     } catch (error) {
       if (!(error instanceof MaestroTimeoutError)) throw error;
       reason = "journey-timeout";
+    } finally {
+      clearInterval(watcher);
     }
   }
   if (app === "mail" && CONVERSATION_JOURNEYS.includes(journey)) {
