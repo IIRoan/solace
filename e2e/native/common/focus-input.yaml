@@ -1,10 +1,11 @@
 appId: ${APP_ID}
 ---
+# One screen query on the Intel simulator can take over a minute while it is busy.
 - extendedWaitUntil:
     visible:
       id: ${INPUT_ID}
       enabled: true
-    timeout: 30000
+    timeout: 180000
 - tapOn:
     id: ${INPUT_ID}
     enabled: true
