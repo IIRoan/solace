@@ -703,7 +703,7 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   write(join(root, "binaries/mail.app/Stale"), "");
   spyOn(host, "output").mockReturnValueOnce("warning\n/repo/apps/native-mail/index.ts");
   const run = spyOn(host, "run").mockReturnValue("");
-  refreshJavascript("mail");
+  refreshJavascript("ios", "mail");
   const target = join(root, "binaries/mail.app");
   expect(readdirSync(target).sort()).toEqual(["Alias", "Solace"]);
   expect(readFileSync(join(target, "Solace"), "utf8")).toBe("native");
@@ -716,6 +716,45 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   expect(compile.slice(0, 5)).toEqual([join(layer, "hermesc"), "-emit-binary", "-O", "-out", join(target, "main.jsbundle")]);
   expect(sign.slice(0, 3)).toEqual(["codesign", "--force", "--sign"]);
   expect(sign.at(-1)).toBe(target);
+});
+
+/** A cached Android layer whose Metro images hashed to `resources`, and an SDK with two build-tools versions. */
+function androidLayer(resources: Record<string, string>): string {
+  const sdk = temp();
+  mkdirSync(join(sdk, "build-tools/36.1.0"), { recursive: true });
+  mkdirSync(join(sdk, "build-tools/37.0.0"), { recursive: true });
+  const root = isolate({ ANDROID_HOME: sdk });
+  for (const file of ["mail.apk", "hermesc", "debug.keystore"]) write(join(root, "native/mail", file), "");
+  write(join(root, "native/mail/resources.json"), resources);
+  spyOn(host, "output").mockReturnValueOnce("/repo/apps/native-mail/index.ts");
+  return sdk;
+}
+
+it("Android JavaScript refresh swaps the bundle into the cached APK and signs it again", () => {
+  const sdk = androidLayer({});
+  const run = spyOn(host, "run").mockReturnValue("");
+  refreshJavascript("android", "mail");
+  const root = directory();
+  const staging = join(root, "private/bundle-mail");
+  const [embed, compile, remove, add, align, sign] = run.mock.calls.map(([command]) => command);
+  expect(embed.slice(embed.indexOf("--platform"), embed.indexOf("--platform") + 2)).toEqual(["--platform", "android"]);
+  expect(compile.slice(0, 5)).toEqual([join(root, "native/mail/hermesc"), "-w", "-emit-binary", "-max-diagnostic-width=80", "-O"]);
+  expect(remove).toEqual(["zip", "-q", "-d", join(staging, "unsigned.apk"), "assets/index.android.bundle"]);
+  expect(add).toEqual(["zip", "-q", "-0", join(staging, "unsigned.apk"), "assets/index.android.bundle"]);
+  expect(run.mock.calls[3][1]).toEqual({ cwd: join(staging, "apk") });
+  expect(align[0]).toBe(join(sdk, "build-tools/37.0.0/zipalign"));
+  expect(sign.slice(0, 4)).toEqual([join(sdk, "build-tools/37.0.0/apksigner"), "sign", "--ks", join(root, "native/mail/debug.keystore")]);
+  expect(sign.slice(-3)).toEqual(["--out", join(root, "binaries/mail.apk"), join(staging, "aligned.apk")]);
+});
+
+it("Android JavaScript refresh rebuilds the APK when its images changed", () => {
+  androidLayer({ "drawable-mdpi/icon.png": "0".repeat(64) });
+  const run = spyOn(host, "run").mockReturnValue("");
+  expect(() => refreshJavascript("android", "mail")).toThrow(/release APK/);
+  const commands = run.mock.calls.map(([command]) => command.join(" "));
+  expect(commands.some((command) => command.includes("expo prebuild --platform android"))).toBe(true);
+  expect(commands.some((command) => command.includes("gradlew assembleRelease"))).toBe(true);
+  expect(commands.some((command) => command.includes("apksigner"))).toBe(false);
 });
 
 it("a native layer without its hermesc is not cached", () => {
