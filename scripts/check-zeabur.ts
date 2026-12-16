@@ -108,7 +108,7 @@ function check(flux: string, gatewayDir?: string): void {
   const prerequisites = read("prerequisites/project.yaml");
   assert.deepEqual(new Set(prerequisites.map((doc) => doc.kind)), new Set(["Namespace"]));
   const seen = new Set([...network, ...prerequisites].map(identity));
-  const replicas: { fixture: Record<string, string>; image: string; drainCommand: string[] }[] = [];
+  const replicas: { fixture: Record<string, string>; image: string; drainCommand: string[]; sleepSeconds: number }[] = [];
   for (const [stage, path] of Object.entries(STAGES)) {
     const docs = render(flux, stage, join(ROOT, path));
     for (const doc of docs) {
@@ -157,18 +157,24 @@ function check(flux: string, gatewayDir?: string): void {
       assert.equal(probe.initialDelaySeconds, 8);
       assert.equal(stalwart.readinessProbe.initialDelaySeconds, 8);
       assert.deepEqual(gateway.lifecycle.preStop, { sleep: { seconds: 20 } });
-      const drainCommand = stalwart.lifecycle.preStop.exec.command;
-      assert.ok(drainCommand, replica);
-      const mounts = stalwart.volumeMounts.map((mount: Manifest) => `${mount.name}:${mount.mountPath}`);
-      assert.ok(mounts.includes("gateway-tmp:/run/solace-gateway"), replica);
+      const watcher = findContainer(deployment, "database-ca");
+      const drainCommand = watcher.lifecycle.preStop.exec.command;
+      assert.deepEqual(drainCommand, ["node", "/opt/mail/database-ca.mts", "--drain"], replica);
+      const sleepSeconds = stalwart.lifecycle.preStop.sleep.seconds;
+      assert.ok(sleepSeconds >= 24, replica);
+      const hookSeconds = sleepSeconds + gateway.lifecycle.preStop.sleep.seconds;
+      assert.ok(deployment.spec.template.spec.terminationGracePeriodSeconds >= hookSeconds + 10, replica);
+      assert.ok(watcher.volumeMounts.some((mount: Manifest) => mount.name === "gateway-tmp" && mount.mountPath === "/tmp"), replica);
+      assert.ok(!stalwart.volumeMounts.some((mount: Manifest) => mount.name === "gateway-tmp"), replica);
       assert.match(gateway.image, PINNED_IMAGE, replica);
-      replicas.push({ fixture: checkGateway(deployment, docs, "config"), image: gateway.image, drainCommand });
+      replicas.push({ fixture: checkGateway(deployment, docs, "config"), image: gateway.image, drainCommand, sleepSeconds });
     }
     console.log(`${stage}: rendered ${docs.length} resources`);
   }
-  const [{ fixture, drainCommand }, second] = replicas;
+  const [{ fixture, drainCommand, sleepSeconds }, second] = replicas;
   assert.deepEqual(fixture, second.fixture);
   assert.deepEqual(drainCommand, second.drainCommand);
+  assert.equal(sleepSeconds, second.sleepSeconds);
   const alias = findResource(network, "Service", "mail-pg");
   assert.deepEqual(alias.spec.selector, { "cnpg.io/cluster": "mail-database", "cnpg.io/instanceRole": "primary" });
   console.log(`Networking: rendered ${network.length} resources, including the mail database alias`);
@@ -177,7 +183,7 @@ function check(flux: string, gatewayDir?: string): void {
   for (const key of ["haproxy.cfg", "admin-gate.lua", "database-ca.mts"]) writeFileSync(join(gatewayDir, key), fixture[key]);
   const images = new Set(replicas.map(({ image }) => image));
   writeFileSync(join(gatewayDir, "images"), `${[...images].join("\n")}\n`);
-  writeFileSync(join(gatewayDir, "drain-command.json"), `${JSON.stringify(drainCommand)}\n`);
+  writeFileSync(join(gatewayDir, "drain-command.json"), `${JSON.stringify({ drainCommand, sleepSeconds })}\n`);
 }
 
 function checkFrontend(network: Manifest[], workloads: Manifest[]): void {

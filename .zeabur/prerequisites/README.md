@@ -14,26 +14,40 @@ Frontend Build notifications and its `keel.sh/policy` annotation must be absent,
 
 The [`stalwart-config`](../solace-mail/stalwart-config/) Deployment applies `plan.ndjson`. When the plan changes, Flux replaces the Deployment's pod. The new pod applies the plan through the `stalwart-management` Service and reloads the settings on both replicas before it becomes ready. It has no rights in the cluster. Its Stalwart API key holds only the permissions in `api-key.json`, works only from the pod network and cannot read mail, accounts, roles or logs. The pod waits until the `stalwart-config` Secret exists, so nothing is applied before then.
 
-Compare the live settings with the plan before the first run. Each property in the plan replaces the live one completely, and listeners, webhooks and alerts that the plan does not list are deleted. With an administrator's API key in `STALWART_ADMIN_TOKEN`, save the live settings in the plan's format:
+For manual operations, use the same pinned CLI image as the deployment. Run the following from the repository root on an authorized operator host with private routing to the `stalwart-management` ClusterIP. Apply the Service from [networking](networking/) first. Keep the administrator token in the operator environment and the snapshot outside the repository. The server image has no shell or CLI.
 
-```sh
-{ printf '%s\n' "$STALWART_ADMIN_TOKEN"; jq -r .object .zeabur/solace-mail/stalwart-config/plan.ndjson | sort -u; } |
-  kubectl -n solace-mail exec -i deploy/stalwart-a -c stalwart -- sh -c '
-    IFS= read -r STALWART_TOKEN; export STALWART_TOKEN
-    stalwart-cli --url "http://$(hostname -i):8080" snapshot --allow-unresolved Tenant,Directory,SymmetricKey,Certificate $(cat)' > live.ndjson
+```bash
+set -eo pipefail
+umask 077
+cli_image=$(awk '$1 == "image:" && $2 ~ /^ghcr.io\/stalwartlabs\/cli:/ {print $2; exit}' .zeabur/solace-mail/stalwart-config/deployment.yaml)
+management_ip=$(kubectl -n solace-mail get service stalwart-management -o jsonpath='{.spec.clusterIP}')
+solace_stalwart_cli() {
+  STALWART_TOKEN="${STALWART_ADMIN_TOKEN:?}" podman run --rm -i --read-only --cap-drop=ALL \
+    --security-opt=no-new-privileges --http-proxy=false --tmpfs=/tmp:mode=1777 \
+    -e HOME=/tmp -e STALWART_TOKEN -e STALWART_URL="http://${management_ip:?}:8080" \
+    "${cli_image:?}" "$@"
+}
 ```
 
-Apply the `stalwart-management` Service from [networking](networking/), then create the key and store it:
+Verify that the operator container can take this snapshot before switching server images. If its private route is unavailable, keep the current images until the operator host has access. Compare the live settings with the plan before the first run. Each property in the plan replaces the live one completely, and listeners, webhooks and alerts that the plan does not list are deleted.
 
-```sh
-key=$({ printf '%s\n' "$STALWART_ADMIN_TOKEN"; cat .zeabur/solace-mail/stalwart-config/api-key.json; } |
-  kubectl -n solace-mail exec -i deploy/stalwart-a -c stalwart -- sh -c '
-    IFS= read -r STALWART_TOKEN; export STALWART_TOKEN
-    stalwart-cli --url "http://$(hostname -i):8080" create ApiKey --stdin' |
+```bash
+snapshot=$(mktemp)
+mapfile -t objects < <(jq -r .object .zeabur/solace-mail/stalwart-config/plan.ndjson | sort -u)
+solace_stalwart_cli snapshot --allow-unresolved Tenant,Directory,SymmetricKey,Certificate,MessagingGateway "${objects[@]}" > "$snapshot"
+```
+
+After reviewing the snapshot, remove it and create the scoped key.
+
+```bash
+rm -- "$snapshot"
+key=$(solace_stalwart_cli create ApiKey --stdin < .zeabur/solace-mail/stalwart-config/api-key.json |
   sed -n 's/^ *Secret: //p')
-test -n "$key" && printf %s "$key" |
+test -n "$key"
+printf %s "$key" |
   kubectl -n solace-mail create secret generic stalwart-config --from-file=STALWART_TOKEN=/dev/stdin --dry-run=client -o yaml |
   kubectl apply --server-side -f -
+unset key STALWART_ADMIN_TOKEN
 ```
 
 The same commands rotate the key; afterwards apply the plan again and delete the previous key from the administrator's API keys in Stalwart, which allows five per account. A plan with a new object type needs more permissions: add them to `api-key.json` and rotate the key before merging.

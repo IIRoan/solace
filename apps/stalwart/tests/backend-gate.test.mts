@@ -258,13 +258,18 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
     const smtp = await proxiedConnection(22525);
     const replies = createInterface(smtp)[Symbol.asyncIterator]();
     assert.match((await replies.next()).value, /^220 /);
-    const [command, ...args]: string[] = JSON.parse(readFileSync(join(GATE_FIXTURE ?? "", "drain-command.json"), "utf8"));
+    const fixture = GATE_FIXTURE ?? "";
+    const { drainCommand, sleepSeconds }: { drainCommand: string[]; sleepSeconds: number } =
+      JSON.parse(readFileSync(join(fixture, "drain-command.json"), "utf8"));
+    const [command, ...args] = drainCommand;
     const drainStarted = performance.now();
     const drain = await promisify(execFile)(command, args);
-    assert.ok(performance.now() - drainStarted >= 18_000);
     assert.equal(drain.stdout.trim(), "");
     assert.equal(await canConnect(18080), false);
     assert.equal(await canConnect(8084), false);
+    const remaining = sleepSeconds * 1000 - (performance.now() - drainStarted);
+    assert.ok(remaining >= 18_000, "Stalwart must stay available for MX failover");
+    await sleep(remaining);
     smtp.write("EHLO fixture.example\r\n");
     assert.equal((await replies.next()).value, "250-fixture");
     assert.equal((await replies.next()).value, "250-STARTTLS");
