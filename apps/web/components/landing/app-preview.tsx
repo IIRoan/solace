@@ -154,6 +154,7 @@ export function AppPreview() {
     labels: [],
     moveTargets: [],
     spamActions: { canReportSpam: false, canNotSpam: false },
+    rowShortcuts: { deleteIsPermanent: false },
     display: {
       showLabelChips: false,
       threadExpandEnabled: false,
@@ -220,20 +221,15 @@ export function AppPreview() {
           filter={{ value: "all", onChange: noop }}
           searchInputRef={null}
           search={{
-            open: false,
             value: "",
             busy: false,
-            onOpenChange: noop,
+            shortcutHint: false,
+            onFocus: noop,
             onChange: noop,
             onKeyDown: noop,
             onClear: noop,
           }}
-          advanced={{
-            filters: { conditions: [] },
-            expanded: false,
-            onFiltersChange: noop,
-            onExpandedChange: noop,
-          }}
+          filters={{ count: 0, open: false, onOpenChange: noop, picker: null }}
           refresh={{ spinning: false, disabled: false, onClick: noop }}
         />
         {rows.map((row, index) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { mailListDayLabel, type TimeFormat } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailListDayLabel, type TimeFormat } from "@workspace/calendar-core";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
@@ -30,7 +30,7 @@ const MOVE_EXCLUDED_ROLES = new Set(["sent", "drafts"]);
 const EMPTY_RELATED_MESSAGES: JmapEmailMessage[] = [];
 const EMPTY_LABELS: LabelDef[] = [];
 
-/** Where the current mailbox lets messages go, and whether they can be reported as spam or rescued from it. */
+/** Where the current mailbox lets messages go, whether they can be archived, reported as spam or rescued from it, and what the row shortcuts do. */
 function resolveMailboxActions(
   mailboxes: JmapMailbox[] | undefined,
   currentMailboxId: string | null | undefined,
@@ -40,14 +40,17 @@ function resolveMailboxActions(
   const role = mailboxes?.find((mailbox) => mailbox.id === currentMailboxId)?.role;
   const isInSpam = isSpamMailboxRole(role);
   const hasSpamMailbox = Boolean(findSpamMailbox(mailboxes ?? []));
+  const moveTargets = (mailboxes ?? []).filter(
+    (mailbox) =>
+      mailbox.id !== currentMailboxId &&
+      !MOVE_EXCLUDED_ROLES.has(mailbox.role?.toLowerCase() ?? ""),
+  );
   return {
-    moveTargets: (mailboxes ?? []).filter(
-      (mailbox) =>
-        mailbox.id !== currentMailboxId &&
-        !MOVE_EXCLUDED_ROLES.has(mailbox.role?.toLowerCase() ?? ""),
-    ),
+    moveTargets,
     canReportSpam: canReport && !isInSpam && !isTrashMailboxRole(role) && hasSpamMailbox,
     canNotSpam: canRescue && isInSpam,
+    canArchive: canArchiveFromMailboxRole(role),
+    rowShortcuts: { deleteIsPermanent: isTrashMailboxRole(role) },
   };
 }
 
@@ -92,6 +95,8 @@ export interface MessageListProps {
   currentMailboxId?: string | null;
   onDelete?: (id: string) => void;
   onMove?: (id: string, targetMailboxId: string) => void;
+  /** Archives these messages, creating the Archive folder if the account has none. */
+  onArchive?: (ids: string[]) => void;
   onMarkAsUnread?: (id: string) => void;
   onMarkAsRead?: (id: string) => void;
   onBulkDelete?: (ids: string[]) => void;
@@ -130,6 +135,7 @@ export function MessageList({
   currentMailboxId,
   onDelete,
   onMove,
+  onArchive,
   onMarkAsUnread,
   onMarkAsRead,
   onBulkDelete,
@@ -163,7 +169,7 @@ export function MessageList({
   // Day headings are counted from when this mailbox opened; switching mailboxes remounts the list.
   const [openedAt] = useState(() => new Date());
 
-  const { moveTargets, canReportSpam, canNotSpam } = resolveMailboxActions(
+  const { moveTargets, canReportSpam, canNotSpam, canArchive, rowShortcuts } = resolveMailboxActions(
     mailboxes,
     currentMailboxId,
     Boolean(onReportSpam),
@@ -223,10 +229,12 @@ export function MessageList({
     onToggleSelect: handleToggleSelect,
     onToggleThreadExpand: handleToggleThreadExpand,
   };
+  const archive = canArchive ? onArchive : undefined;
   const presentation: MessageListRowPresentation = {
     labels,
     moveTargets,
     spamActions: { canReportSpam, canNotSpam },
+    rowShortcuts,
     display: { showLabelChips, threadExpandEnabled },
     threadUi: {
       expandedThreads: state.expandedThreads,
@@ -239,6 +247,7 @@ export function MessageList({
     mailboxActions: {
       onDelete,
       onMove,
+      onArchive: archive,
       onMarkAsUnread,
       onMarkAsRead,
       onBulkDelete,
@@ -285,6 +294,7 @@ export function MessageList({
           onBulkDelete={onBulkDelete}
           onBulkReportSpam={onBulkReportSpam}
           onBulkMove={onBulkMove}
+          onBulkArchive={archive}
         />
       ) : null}
     </div>

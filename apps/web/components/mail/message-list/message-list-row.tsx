@@ -1,6 +1,8 @@
 "use client";
 
-import { ChevronDown, Paperclip, RotateCcw, Star } from "lucide-react";
+import type { ReactNode } from "react";
+import { Archive, ChevronDown, Mail, MailOpen, Paperclip, RotateCcw, Star, Trash2 } from "lucide-react";
+import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { cn } from "@workspace/ui/lib/utils";
 import { ContextDropdown, Icon, Icons, Size } from "@workspace/ui/solace";
 import type { JmapEmailMessage } from "@/lib/mail/types";
@@ -17,7 +19,9 @@ import {
 } from "./message-list-utils";
 import type {
   MessageListRowInteraction,
+  MessageListRowMailboxActions,
   MessageListRowPresentation,
+  MessageListRowShortcuts,
 } from "./message-list-types";
 import { MessageListRowContextMenu } from "./message-list-row-context-menu";
 
@@ -72,6 +76,34 @@ export function MessageListDayHeader({
   );
 }
 
+type MessageListRowActionHandlers = {
+  archive?: () => void;
+  toggleRead?: () => void;
+  toggleStar?: () => void;
+  remove?: () => void;
+};
+
+/** The one-click actions a row offers, doing what its context menu does for the same conversation. */
+function resolveRowActions(
+  messageIds: string[],
+  messageId: string,
+  isRead: boolean,
+  mailboxActions: MessageListRowMailboxActions,
+  rowShortcuts: MessageListRowShortcuts,
+): MessageListRowActionHandlers {
+  const { onArchive, onMarkAsRead, onBulkMarkAsRead, onMarkAsUnread, onBulkMarkAsUnread, onToggleFlagged, onDelete, onBulkDelete } =
+    mailboxActions;
+  const bulk = messageIds.length > 1;
+  const pick = (forAll?: (ids: string[]) => void, forOne?: (id: string) => void) =>
+    bulk ? (forAll ? () => forAll(messageIds) : undefined) : forOne ? () => forOne(messageId) : undefined;
+  return {
+    archive: onArchive ? () => onArchive(messageIds) : undefined,
+    toggleRead: isRead ? pick(onBulkMarkAsUnread, onMarkAsUnread) : pick(onBulkMarkAsRead, onMarkAsRead),
+    toggleStar: onToggleFlagged ? () => onToggleFlagged(messageId) : undefined,
+    remove: rowShortcuts.deleteIsPermanent ? undefined : pick(onBulkDelete, onDelete),
+  };
+}
+
 function buildMessageListRowView({
   row,
   primaryIds,
@@ -85,6 +117,7 @@ function buildMessageListRowView({
     labels,
     moveTargets,
     spamActions,
+    rowShortcuts,
     display,
     threadUi,
     timeFormat,
@@ -108,6 +141,7 @@ function buildMessageListRowView({
     row.messages.length > 1
       ? formatThreadSenders(row.messages)
       : formatAddress(message.from);
+  const rowActions = resolveRowActions(row.messageIds, message.id, isRead, mailboxActions, rowShortcuts);
   return {
     row,
     message,
@@ -121,6 +155,8 @@ function buildMessageListRowView({
     timeFormat,
     timezone,
     mailboxActions,
+    rowActions,
+    hasRowActions: Object.values(rowActions).some(Boolean),
     selectedCount,
     dateLabel,
     isChecked: selectedCount === row.messageIds.length,
@@ -248,6 +284,53 @@ function MessageListRowSelect({ view }: { view: MessageListRowView }) {
   );
 }
 
+function RowActionButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <SimpleTooltip content={label}>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClick();
+        }}
+        className="relative z-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--icon-secondary)] transition-colors hover:bg-[var(--bg-overlay-tertiary)] hover:text-foreground"
+      >
+        {children}
+      </button>
+    </SimpleTooltip>
+  );
+}
+
+/** Archive, read, star and delete in the date's place on a hovered or keyboard-focused row; the context menu keeps the rest. */
+function MessageListRowActions({ view }: { view: MessageListRowView }) {
+  const { archive, toggleRead, toggleStar, remove } = view.rowActions;
+  return (
+    <span className="-my-[5px] ml-auto hidden shrink-0 items-center gap-0.5 self-center group-hover/row:flex group-has-[:focus-visible]/row:flex">
+      {archive ? (
+        <RowActionButton label="Archive" onClick={archive}>
+          <Archive aria-hidden className="size-[17px]" />
+        </RowActionButton>
+      ) : null}
+      {toggleRead ? (
+        <RowActionButton label={view.isRead ? "Mark as unread" : "Mark as read"} onClick={toggleRead}>
+          {view.isRead ? <Mail aria-hidden className="size-[17px]" /> : <MailOpen aria-hidden className="size-[17px]" />}
+        </RowActionButton>
+      ) : null}
+      {toggleStar ? (
+        <RowActionButton label={view.isFlagged ? "Remove star" : "Star"} onClick={toggleStar}>
+          <Star aria-hidden className={cn("size-[17px]", view.isFlagged && "fill-current text-accent")} />
+        </RowActionButton>
+      ) : null}
+      {remove ? (
+        <RowActionButton label="Delete" onClick={remove}>
+          <Trash2 aria-hidden className="size-[17px]" />
+        </RowActionButton>
+      ) : null}
+    </span>
+  );
+}
+
 /** Sender and date over the subject, whose end holds the star, label dots and paperclip. */
 function MessageListRowContent({ view }: { view: MessageListRowView }) {
   const { message, row } = view;
@@ -271,10 +354,12 @@ function MessageListRowContent({ view }: { view: MessageListRowView }) {
             className={cn(
               "ml-auto shrink-0 text-[13.5px] whitespace-nowrap tabular-nums max-md:text-sm",
               unread ? "font-semibold text-accent" : "text-muted-foreground",
+              view.hasRowActions && "group-hover/row:hidden group-has-[:focus-visible]/row:hidden",
             )}
           >
             {view.dateLabel}
           </span>
+          {view.hasRowActions ? <MessageListRowActions view={view} /> : null}
         </div>
         <div className="flex min-w-0 items-center gap-2.5 text-[14.5px] leading-[1.45] max-md:text-[15.5px]">
           <span

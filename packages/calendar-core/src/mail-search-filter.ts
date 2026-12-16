@@ -1,6 +1,6 @@
 import { getMailListAgeCutoff, type MailListFilters } from "./mail-list-view-filter";
 import { parseStalwartSizeBytes } from "./mail-server-limits";
-import { getZonedDayUtcBounds, resolveTimezone } from "./timezone";
+import { formatInstantCalendarDayKey, getZonedDayUtcBounds, resolveTimezone } from "./timezone";
 
 export type MailSearchFilterCondition = {
   from?: string;
@@ -367,4 +367,46 @@ export function buildMailboxFieldSearchFilter(
     operator: "OR", conditions: filters.labelIds.map((id) => ({ hasKeyword: `label:${id}` })),
   });
   return conditions.length === 1 ? conditions[0] ?? { inMailbox: mailboxId } : { operator: "AND", conditions };
+}
+
+export type MailSearchSuggestion = {
+  key: "isUnread" | "hasAttachment" | "isFlagged" | "after" | "from";
+  label: string;
+  condition: MailSearchFilterCondition;
+};
+
+/** One-tap ways to narrow a search; "Last 7 days" counts today, in the user's timezone. */
+export function getMailSearchSuggestions(options: {
+  accountEmail?: string | null;
+  now: Date;
+  timezone?: string | null;
+}): MailSearchSuggestion[] {
+  const timezone = resolveTimezone(options.timezone);
+  const weekStart = getMailListAgeCutoff("week", options.now, timezone);
+  const suggestions: MailSearchSuggestion[] = [
+    { key: "isUnread", label: "Unread", condition: { isUnread: true } },
+    { key: "hasAttachment", label: "Has attachment", condition: { hasAttachment: true } },
+    { key: "isFlagged", label: "Starred", condition: { isFlagged: true } },
+  ];
+  if (weekStart) {
+    suggestions.push({
+      key: "after",
+      label: "Last 7 days",
+      condition: { after: formatInstantCalendarDayKey(new Date(weekStart.instant), timezone) },
+    });
+  }
+  if (options.accountEmail) {
+    suggestions.push({ key: "from", label: "From me", condition: { from: options.accountEmail } });
+  }
+  return suggestions;
+}
+
+const RECENT_MAIL_SEARCH_LIMIT = 5;
+
+/** Puts a finished search first, dropping an earlier copy that differs only in case or spacing. */
+export function rememberRecentMailSearch(recent: readonly string[], query: string): string[] {
+  const trimmed = query.trim().replace(/\s+/g, " ");
+  if (!trimmed) return [...recent];
+  const key = trimmed.toLowerCase();
+  return [trimmed, ...recent.filter((entry) => entry.toLowerCase() !== key)].slice(0, RECENT_MAIL_SEARCH_LIMIT);
 }

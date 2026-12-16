@@ -7,7 +7,9 @@ import {
   mergeMailSearchFilters,
   parseMailSearchQuery,
   privateSearchCoverageText,
+  rememberRecentMailSearch,
   resolveMailAutoAdvanceTarget,
+  type MailSearchFilterCondition,
 } from "@workspace/calendar-core";
 
 import {
@@ -19,7 +21,7 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@workspace/ui/lib/toast";
-import { afterPaint, getErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useMailApp } from "@/hooks/use-mail-app";
@@ -37,7 +39,7 @@ import {
   useMailComposeChrome,
   useMailCompose,
 } from "./mail-compose-context";
-import type { JmapEmailMessage } from "@/lib/mail/types";
+import type { JmapEmailMessage, JmapMailbox } from "@/lib/mail/types";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 import { useRefreshGesture } from "@/hooks/use-refresh-gesture";
 import { getDraftsMailboxId, isDraftMessage } from "@/lib/mail/draft-utils";
@@ -52,6 +54,21 @@ import {
 } from "./mail-app-list-chrome-state";
 
 const log = createLogger("mail-app-content-controller");
+
+/** Archives the open message, offered only where archiving means something. */
+function resolveArchiveOpenMessage(
+  mailboxes: readonly JmapMailbox[] | undefined,
+  currentMailboxId: string | null,
+  messageId: string | null,
+  archive: (messageIds: string[]) => Promise<void>,
+) {
+  const role = mailboxes?.find((mailbox) => mailbox.id === currentMailboxId)?.role;
+  if (!messageId || !canArchiveFromMailboxRole(role)) return undefined;
+  return () =>
+    void archive([messageId]).catch((error: unknown) =>
+      log.error("Failed to archive message", error),
+    );
+}
 
 export type MailAppContentController = ReturnType<
   typeof useMailAppContentController
@@ -128,6 +145,7 @@ export function useMailAppContentController(
     handleMarkAsRead,
     handleBulkDelete: bulkDelete,
     handleBulkMove: bulkMove,
+    handleArchiveMessages: archiveMessages,
     handleBulkMarkAsUnread,
     handleBulkMarkAsRead,
     handleMarkMailboxAsRead,
@@ -172,14 +190,13 @@ export function useMailAppContentController(
     advancedFilters,
     filterPanelExpanded,
     emptyFolderOpen,
-    searchBarOpen,
+    recentSearches,
     listViewFilter,
     activeLabelId,
   } = listChrome;
   const isMobile = useIsMobile();
   const editingDraftIdRef = useRef<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const suppressSearchShortcutInputRef = useRef(false);
 
   const patchListChrome = (patch: Partial<MailAppListChromeState>) => {
     dispatchListChrome({ type: "patch", patch });
@@ -334,6 +351,10 @@ export function useMailAppContentController(
   };
 
   const handleSelectMessage = (id: string | null) => {
+    // Opening a result is what makes a typed search worth offering again.
+    if (id && trimmedMailListSearch) {
+      patchListChrome({ recentSearches: rememberRecentMailSearch(recentSearches, trimmedMailListSearch) });
+    }
     closeComposeThen(() => performSelectMessage(id));
   };
 
@@ -411,6 +432,8 @@ export function useMailAppContentController(
     bulkMove(messageIds, targetMailboxId, advanceAfter(messageIds));
   const handleBulkReportSpam = (messageIds: string[]) =>
     bulkReportSpam(messageIds, advanceAfter(messageIds));
+  const handleArchiveMessages = (messageIds: string[]) =>
+    archiveMessages(messageIds, advanceAfter(messageIds.length > 1 ? messageIds : []));
 
   const handleCloseMessage = () => {
     if (selectedIsDraft) {
@@ -440,15 +463,12 @@ export function useMailAppContentController(
     dispatchListChrome({ type: "resetMailboxFilters" });
   }, [currentMailboxId]);
 
-  const archiveMailbox = activeMailbox?.mailboxes.find(
-    (m) => m.role?.toLowerCase() === "archive",
+  const handleArchive = resolveArchiveOpenMessage(
+    activeMailbox?.mailboxes,
+    currentMailboxId,
+    selectedMessageId,
+    handleArchiveMessages,
   );
-  const handleArchive = archiveMailbox
-    ? () =>
-        void handleMoveMessage(archiveMailbox.id).catch((error) =>
-          log.error("Failed to move message", error),
-        )
-    : undefined;
 
   useMailKeyboardShortcuts(
     {
@@ -491,17 +511,9 @@ export function useMailAppContentController(
           toast.error(getErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
         ),
       closeMessage: handleCloseMessage,
+      // The shortcut's keydown is already prevented, so focusing now types no "/".
       focusSearch: () => {
-        if (!isMobile) {
-          patchListChrome({ searchBarOpen: true });
-          suppressSearchShortcutInputRef.current = true;
-          requestAnimationFrame(() => {
-            searchInputRef.current?.focus({ preventScroll: true });
-          });
-          afterPaint(() => {
-            suppressSearchShortcutInputRef.current = false;
-          });
-        }
+        if (!isMobile) searchInputRef.current?.focus({ preventScroll: true });
       },
     },
     Boolean(activeMailbox) && listSettings.keyboardShortcutsEnabled,
@@ -540,7 +552,6 @@ export function useMailAppContentController(
       debouncedMailListSearch: "",
       advancedFilters: { text: undefined, conditions: [] },
       filterPanelExpanded: false,
-      searchBarOpen: false,
     });
   };
 
@@ -573,11 +584,9 @@ export function useMailAppContentController(
   };
 
   const handleSearchEnter = () => {
+    const remembered = rememberRecentMailSearch(recentSearches, mailListSearch);
     if (!hasMailSearchConditions(parseMailSearchQuery(mailListSearch, searchContext))) {
-      dispatchListChrome({
-        type: "patch",
-        patch: { debouncedMailListSearch: mailListSearch },
-      });
+      patchListChrome({ debouncedMailListSearch: mailListSearch, recentSearches: remembered });
       return;
     }
     const lifted = liftMailSearchOperators(mailListSearch, advancedFilters, searchContext);
@@ -585,6 +594,17 @@ export function useMailAppContentController(
       mailListSearch: lifted.text,
       debouncedMailListSearch: lifted.text,
       advancedFilters: lifted.filters,
+      recentSearches: remembered,
+    });
+  };
+
+  const handleUseRecentSearch = (query: string) => {
+    patchListChrome({ mailListSearch: query, debouncedMailListSearch: query });
+  };
+
+  const handleAddSearchCondition = (condition: MailSearchFilterCondition) => {
+    patchListChrome({
+      advancedFilters: { ...advancedFilters, conditions: [...advancedFilters.conditions, condition] },
     });
   };
 
@@ -593,14 +613,10 @@ export function useMailAppContentController(
       mailListSearch: "",
       debouncedMailListSearch: "",
       advancedFilters: { conditions: [{ from: email }] },
-      searchBarOpen: true,
     });
   };
 
   const handleSearchInputChange = (value: string) => {
-    if (suppressSearchShortcutInputRef.current && value === "/") {
-      return;
-    }
     if (value.trim() === "") {
       patchListChrome({
         mailListSearch: "",
@@ -612,12 +628,10 @@ export function useMailAppContentController(
   };
 
   const handleSearchInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "/" && suppressSearchShortcutInputRef.current) {
-      event.preventDefault();
-      return;
-    }
     if (event.key === "Enter") {
       handleSearchEnter();
+    } else if (event.key === "Escape") {
+      event.currentTarget.blur();
     }
   };
 
@@ -693,7 +707,7 @@ export function useMailAppContentController(
     advancedFilters,
     filterPanelExpanded,
     emptyFolderOpen,
-    searchBarOpen,
+    recentSearches,
     listViewFilter,
     activeLabelId,
     searchInputRef: searchInputRef as RefObject<HTMLInputElement>,
@@ -724,6 +738,8 @@ export function useMailAppContentController(
     clearListSearch,
     handleSearchEnter,
     handleSearchAddress,
+    handleUseRecentSearch,
+    handleAddSearchCondition,
     handleSearchInputChange,
     handleSearchInputKeyDown,
     handleCloseMessage,
@@ -753,6 +769,7 @@ export function useMailAppContentController(
     handleNotSpam,
     handleBulkDelete,
     handleBulkMove,
+    handleArchiveMessages,
     handleBulkMarkAsUnread,
     handleBulkMarkAsRead,
     handleMarkMailboxAsRead,

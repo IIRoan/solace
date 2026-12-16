@@ -104,7 +104,7 @@ export function privateSearchCoverageText(
   value: PrivateSearchCoverage,
 ): string {
   if (value.titles.state === "unknown")
-    return "Search coverage is unknown. Rebuild the on-device index to update it.";
+    return "Mail is still indexing on this device. Results fill in as it finishes.";
   const titles =
     value.titles.state === "partial"
       ? "Searching recent indexed mail."

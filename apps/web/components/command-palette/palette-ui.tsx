@@ -51,7 +51,7 @@ export function PaletteViewHeader({
   const beside = usePaletteBesideSheet();
   if (beside) {
     return (
-      <div className="mx-auto w-full max-w-[760px] shrink-0">
+      <div className="w-full max-w-[760px] shrink-0">
         {/* Local editors do not enter navigation history, so their parent label also enables Back. */}
         {beside.nested || Boolean(backLabel) ? (
           <button
@@ -151,7 +151,7 @@ export function PaletteView({
     >
       {beside ? (
         <>
-          <div className="shrink-0 px-8 pt-7 pb-1 lg:px-14 lg:pt-[30px]">
+          <div className="shrink-0 px-8 pt-7 pb-1 lg:px-10 lg:pt-[30px]">
             <PaletteViewHeader
               title={title}
               subtitle={subtitle}
@@ -161,15 +161,15 @@ export function PaletteView({
             />
           </div>
           {toolbar ? (
-            <div className="shrink-0 px-8 pt-3 lg:px-14">
-              <div className="mx-auto w-full max-w-[760px]">{toolbar}</div>
+            <div className="shrink-0 px-8 pt-3 lg:px-10">
+              <div className="w-full max-w-[760px]">{toolbar}</div>
             </div>
           ) : null}
           <div
             data-slot="palette-body"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pt-1 pb-10 [scrollbar-width:thin] lg:px-14"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pt-1 pb-10 [scrollbar-width:thin] lg:px-10"
           >
-            <div className="mx-auto w-full max-w-[760px]">
+            <div className="w-full max-w-[760px]">
               {children}
               {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
             </div>
@@ -199,11 +199,11 @@ export function PaletteView({
           data-slot="palette-footer"
           className={
             beside
-              ? "shrink-0 px-8 pt-3 pb-6 lg:px-14"
+              ? "shrink-0 px-8 pt-3 pb-6 lg:px-10"
               : "shrink-0 bg-card px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           }
         >
-          <div className={beside ? "mx-auto w-full max-w-[760px]" : undefined}>
+          <div className={beside ? "w-full max-w-[760px]" : undefined}>
             {footer}
           </div>
         </div>

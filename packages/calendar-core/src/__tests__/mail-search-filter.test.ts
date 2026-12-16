@@ -2,8 +2,10 @@ import {
   buildJmapFilter,
   buildMailSearchFilters,
   countMailSearchFieldValues,
+  getMailSearchSuggestions,
   hasMailSearchFieldValues,
   isValidSearchDate,
+  rememberRecentMailSearch,
   toJmapUtcDate,
 } from "../mail-search-filter";
 
@@ -116,5 +118,29 @@ describe("mailbox field search", () => {
         },
       ],
     });
+  });
+});
+
+describe("getMailSearchSuggestions", () => {
+  it("starts Last 7 days six days back in the user's timezone and adds From me only with an address", () => {
+    const now = new Date("2026-12-16T00:30:00Z");
+    const amsterdam = getMailSearchSuggestions({ now, timezone: "Europe/Amsterdam", accountEmail: "me@solace.onl" });
+    expect(amsterdam.map((suggestion) => suggestion.key)).toEqual(["isUnread", "hasAttachment", "isFlagged", "after", "from"]);
+    expect(amsterdam.find((suggestion) => suggestion.key === "after")?.condition).toEqual({ after: "2026-12-10" });
+    expect(amsterdam.find((suggestion) => suggestion.key === "from")?.condition).toEqual({ from: "me@solace.onl" });
+
+    const newYork = getMailSearchSuggestions({ now, timezone: "America/New_York" });
+    expect(newYork.find((suggestion) => suggestion.key === "after")?.condition).toEqual({ after: "2026-12-09" });
+    expect(newYork.some((suggestion) => suggestion.key === "from")).toBe(false);
+  });
+});
+
+describe("rememberRecentMailSearch", () => {
+  it("keeps the newest five, moving a repeat to the front", () => {
+    let recent: string[] = [];
+    for (const query of ["one", "two", "three", "four", "five", "six"]) recent = rememberRecentMailSearch(recent, query);
+    expect(recent).toEqual(["six", "five", "four", "three", "two"]);
+    expect(rememberRecentMailSearch(recent, "  THREE ")).toEqual(["THREE", "six", "five", "four", "two"]);
+    expect(rememberRecentMailSearch(recent, "   ")).toEqual(recent);
   });
 });

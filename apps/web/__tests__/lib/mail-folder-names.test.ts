@@ -132,6 +132,43 @@ describe("encrypted folder names", () => {
     });
   });
 
+  it("archives into the existing Archive folder without asking the server", async () => {
+    const { client, fetcher } = createClient(() => ({}));
+
+    const archive = await client.ensureArchiveMailbox(session, [
+      { id: "inbox", name: "Inbox", role: "inbox" },
+      { id: "arc", name: "Archive", role: "Archive" },
+    ]);
+
+    expect(archive.id).toBe("arc");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("creates the Archive folder with its role the first time mail is archived", async () => {
+    const { client, calls } = createClient(() => ({
+      created: { new: { id: "arc", role: "archive" } },
+    }));
+
+    const archive = await client.ensureArchiveMailbox(session, [
+      { id: "inbox", name: "Inbox", role: "inbox" },
+    ]);
+
+    expect(archive).toMatchObject({ id: "arc", name: "Archive", role: "archive" });
+    expect(calls[0]?.args.create.new).toEqual({ name: "Archive", role: "archive" });
+  });
+
+  it("reuses the Archive folder another device made first", async () => {
+    const { client } = createClient((method) =>
+      method === "Mailbox/set"
+        ? { notCreated: { new: { type: "invalidProperties" } } }
+        : { list: [{ id: "arc", name: "Archive", role: "archive" }], state: "s1" },
+    );
+
+    const archive = await client.ensureArchiveMailbox(session, []);
+
+    expect(archive.id).toBe("arc");
+  });
+
   it("refuses to name a folder without an unlocked session", async () => {
     const { client, fetcher } = createClient(() => ({}), { withCipher: false });
 

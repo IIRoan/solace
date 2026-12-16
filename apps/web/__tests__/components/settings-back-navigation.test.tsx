@@ -72,9 +72,9 @@ describe("settings back navigation", () => {
     const bodyFrame = container.querySelector('[data-slot="palette-body"]');
     expect(toolbarContent?.className).toBe(bodyFrame?.firstElementChild?.className);
     expect(toolbarFrame?.classList.contains("px-8")).toBe(true);
-    expect(toolbarFrame?.classList.contains("lg:px-14")).toBe(true);
+    expect(toolbarFrame?.classList.contains("lg:px-10")).toBe(true);
     expect(toolbarContent?.classList.contains("px-8")).toBe(false);
-    expect(toolbarContent?.classList.contains("lg:px-14")).toBe(false);
+    expect(toolbarContent?.classList.contains("lg:px-10")).toBe(false);
   });
 
   it.each([null, { nested: false }, { nested: true }])(

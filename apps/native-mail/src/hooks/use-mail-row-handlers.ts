@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "expo-router";
-import { getErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { isDraftMessage } from "../lib/mail/mail-helpers";
 import { mailMessageRoute } from "../lib/mail-routes";
@@ -11,6 +11,7 @@ import type { MailThreadRowHandlers } from "../components/mail/MailThreadListRow
 import { useMailCompose } from "../providers/MailComposeProvider";
 import { useMailSelection } from "../providers/MailSelectionProvider";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
+import { useArchiveMailbox } from "./use-archive-mailbox";
 
 interface MailRowHandlersParams {
   mutations: ReturnType<typeof useMailMutations>;
@@ -37,6 +38,7 @@ export function useMailRowHandlers({
   const { openCompose } = useMailCompose();
   const { setReaderOrder } = useMailSelection();
   const { toast } = useToast();
+  const resolveArchiveMailboxId = useArchiveMailbox(runtime);
   // Read at tap time so the handlers keep their identity and memoized rows don't re-render.
   const orderedMessageIdsRef = useRef(orderedMessageIds);
   useEffect(() => {
@@ -85,14 +87,16 @@ export function useMailRowHandlers({
     });
   };
 
-  const archiveMailboxId =
-    runtime?.mailboxes.find((m) => m.role?.toLowerCase() === "archive")?.id ??
-    null;
-
-  const handleSwipeArchive = (ids: string[]) => {
-    if (ids.length === 0 || !archiveMailboxId) return;
-    const targetMailboxId = archiveMailboxId;
-    return new Promise<void>((resolve) => {
+  const handleSwipeArchive = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const targetMailboxId = await resolveArchiveMailboxId().catch(
+      (error: unknown) => {
+        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        return null;
+      },
+    );
+    if (!targetMailboxId) return;
+    await new Promise<void>((resolve) => {
       moveToMailboxMutate(
         { messageIds: ids, targetMailboxId },
         {
@@ -116,7 +120,9 @@ export function useMailRowHandlers({
     );
   };
 
-  const canArchive = Boolean(archiveMailboxId) && mailboxId !== archiveMailboxId;
+  const canArchive = canArchiveFromMailboxRole(
+    runtime?.mailboxes.find((m) => m.id === mailboxId)?.role,
+  );
 
   return ({
     onOpen: handleOpenMessage,

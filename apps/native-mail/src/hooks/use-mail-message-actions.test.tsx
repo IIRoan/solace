@@ -11,6 +11,8 @@ const mockBack = jest.fn();
 const mockReplace = jest.fn();
 const mockSetReaderOrder = jest.fn();
 const mockTrash = jest.fn();
+const mockMove = jest.fn();
+const mockResolveArchive = jest.fn<Promise<string>, []>();
 const mockSettings = { markAsReadDelay: "instant", autoAdvance: "next" };
 let mockReaderOrder: string[] = [];
 const runtime: Partial<MailRuntime> = { mailboxes: [] };
@@ -40,6 +42,9 @@ jest.mock("./use-mail-list-settings", () => ({
     isLoaded: true,
   }),
 }));
+jest.mock("./use-archive-mailbox", () => ({
+  useArchiveMailbox: () => mockResolveArchive,
+}));
 jest.mock("./use-mail-undo-toast", () => ({
   useMailUndoToast: () => jest.fn(),
 }));
@@ -51,7 +56,7 @@ jest.mock("../lib/mail/use-mail", () => ({
     toggleFlagged: {},
     moveToTrash: { mutate: mockTrash },
     deleteMessage: {},
-    moveToMailbox: {},
+    moveToMailbox: { mutate: mockMove },
     setMessageLabel: {},
   }),
   useSimpleLoginAliasAction: () => ({}),
@@ -157,5 +162,36 @@ describe("reader auto-advance", () => {
     await trashOpenMessage();
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+const inboxRuntime: Partial<MailRuntime> = {
+  mailboxes: [{ id: "inbox", name: "Inbox", role: "inbox" }],
+};
+
+function ArchiveButton() {
+  const { handleArchive, canArchive } = useMailMessageActions({
+    messageId: "a",
+    message: { id: "a", keywords: { $seen: true }, mailboxIds: { inbox: true } },
+    runtime: inboxRuntime as MailRuntime,
+  });
+  return canArchive ? <button type="button" onClick={handleArchive} /> : null;
+}
+
+describe("reader archive", () => {
+  it("moves the open message into the Archive folder the account resolves, even a new one", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockResolveArchive.mockResolvedValue("arc-new");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => root.render(<ArchiveButton />));
+    await act(async () => container.querySelector("button")?.click());
+
+    expect(mockMove).toHaveBeenCalledWith(
+      { messageId: "a", targetMailboxId: "arc-new" },
+      expect.anything(),
+    );
+    await act(async () => root.unmount());
   });
 });
