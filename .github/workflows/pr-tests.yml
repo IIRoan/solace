@@ -156,6 +156,9 @@ jobs:
               test --timeout 120000 ./tests/backend-gate.test.mts ./tests/postgres-tls.test.mts
           done < "$gateway/images"
 
+      - name: Install the pinned Rust toolchain for the mail readiness probe
+        run: rustup toolchain install --profile minimal
+
       - name: Check mail service helpers
         run: bun test ./apps/stalwart/tests/*.test.mts
       - name: Check iOS notification extension configuration
