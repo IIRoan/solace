@@ -58,3 +58,4 @@ export const QUERY_KEYS = {
   paletteMailSearch: (mailboxId: string | null, query: string) =>
     ["command-palette-search", "mail", mailboxId, query] as const,
 } as const;
+// Temporary probe for the E2E JavaScript-only refresh; reverted next.
