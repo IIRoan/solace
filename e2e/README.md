@@ -81,7 +81,7 @@ Current web/native builds always use mail-v3 signatures and `SR2` recovery; the 
 
 The helpers require `SOLACE_E2E=1` and an absolute `SOLACE_E2E_DIR` whose final directory is `solace-e2e`. Use a new temporary directory. Do not share it with another run. Ports 4001, 55432, 58080 and 59000 must be free; macOS also uses SMTP port 2525 and Android uses the isolated emulator port 5580. If another worktree uses the API or web port, set `SOLACE_E2E_API_PORT` / `SOLACE_E2E_APP_PORT` and start web with matching `SOLACE_API_URL` / `SOLACE_APP_URL`, which it reads at runtime (build native with the matching `EXPO_PUBLIC_*` values); use separate database/mail/storage services too.
 
-Use the repository's pinned Bun, Node and Rust. Linux needs Podman, Android SDK tools and Java 21. macOS needs Xcode 26.6 with iOS 26.5, CocoaPods, Java 21 and Homebrew `postgresql@18`. The workflow contains the reproducible setup sequence.
+Use the repository's pinned Bun, Node and Rust. Linux needs Podman, Android SDK tools and Java 21. macOS needs Xcode 26.6 with iOS 26.5, CocoaPods and Java 21; the services script runs a checksum-pinned PostgreSQL 18 from zonky's universal embedded binaries, because Homebrew builds `postgresql@18` from source on Intel. The workflow contains the reproducible setup sequence.
 
 ```sh
 export SOLACE_E2E=1 APP_VARIANT=preview EXPO_NO_DOTENV=1

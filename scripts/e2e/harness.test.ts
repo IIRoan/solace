@@ -635,6 +635,14 @@ it("macOS and container mail fixtures use the same Stalwart release", () => {
   }
 });
 
+it("macOS and container databases use the same PostgreSQL major version", () => {
+  const image = /POSTGRES_IMAGE: &str = "[^"]*:(\d+)"/.exec(readFileSync(join(REPO, "xtask/src/test_env.rs"), "utf8"))?.[1];
+  expect(image).toBeDefined();
+  const { url, sha256 } = read(join(REPO, "scripts/e2e/tools.json"))["postgres-macos"];
+  expect(url).toContain(`/embedded-postgres-binaries-darwin-amd64/${image}.`);
+  expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+});
+
 it("focused iOS diagnostic runs authentication and calendar in order and stops on failure", async () => {
   isolate();
   let calls = recordJourneys();
