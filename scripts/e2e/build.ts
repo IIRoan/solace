@@ -18,6 +18,7 @@ const XCODE_SETTINGS = [
   // The generic destination builds every simulator architecture, but the journeys run on this host's alone.
   `ARCHS=${process.arch === "arm64" ? "arm64" : "x86_64"}`,
 ];
+const ANDROID_RELEASE = ["assembleRelease", "-PreactNativeArchitectures=x86_64"];
 const GRADLE_OPTS = '-Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" -Dorg.gradle.daemon=false';
 const EMBED_OPTIONS = ["--dev", "false", "--reset-cache", "--minify", "false"];
 const ANDROID_BUNDLE = "assets/index.android.bundle";
@@ -37,6 +38,7 @@ function copyApp(from: string, to: string): void {
   cpSync(from, to, { recursive: true, verbatimSymlinks: true });
 }
 
+// Bump the native cache key's version in native-e2e-build.yml when what a layer holds changes.
 export function keepNativeLayer(project: string, built: string, app: AppName): void {
   // The bytecode must come from the hermesc this app's Hermes VM was built with, or launch fails.
   const [hermesc] = glob("**/destroot/bin/hermesc", join(project, "ios/Pods/hermes-engine"), false);
@@ -60,7 +62,7 @@ function buildIos(app: AppName, project: string, binaries: string): void {
 
 function buildAndroid(app: AppName, project: string, binaries: string): void {
   const cwd = join(project, "android");
-  const command = [join(cwd, "gradlew"), "assembleRelease", "-PreactNativeArchitectures=x86_64", "--max-workers=2"];
+  const command = [join(cwd, "gradlew"), ...ANDROID_RELEASE, "--max-workers=2"];
   host.run(command, { cwd, env: { ...process.env, GRADLE_OPTS } });
   const built = only("*.apk", join(cwd, "app/build/outputs/apk/release"), "release APK");
   copyFileSync(built, join(binaries, `${app}.apk`));
@@ -105,10 +107,14 @@ function build(platform: Platform, apps: readonly AppName[]): void {
   }
 }
 
+/** Expo's native fingerprint with the settings this script compiles with, so only native changes compile the app again. */
 function fingerprint(platform: Platform, app: AppName): string {
   const cwd = projectOf(app);
   const cli = require.resolve("expo-updates/bin/cli.js", { paths: [cwd] });
-  return JSON.parse(host.output([process.execPath, cli, "fingerprint:generate", "--platform", platform], { cwd })).hash;
+  const expo: unknown = JSON.parse(host.output([process.execPath, cli, "fingerprint:generate", "--platform", platform], { cwd })).hash;
+  if (typeof expo !== "string" || !/^[0-9a-f]{40}$/.test(expo)) throw new Error("Expo returned no native fingerprint");
+  const settings = platform === "ios" ? [...XCODE_RELEASE, ...XCODE_SETTINGS, process.env.DEVELOPER_DIR ?? ""] : ANDROID_RELEASE;
+  return createHash("sha1").update(JSON.stringify([expo, settings])).digest("hex");
 }
 
 /** Bundle the app's JavaScript into `bundle` and its assets into `assets` with the options the release build uses. */

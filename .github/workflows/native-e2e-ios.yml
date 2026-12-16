@@ -23,8 +23,9 @@ on:
       - ".node-version"
       - "babel.config.cts"
       - ".github/workflows/native-e2e*.yml"
+  # Master pushes only build the apps and test API, so pull requests start from master's caches.
   push:
-    branches: [testing]
+    branches: [testing, master]
     paths: *paths
   workflow_dispatch:
     inputs:
@@ -49,7 +50,8 @@ permissions:
 # iOS has its own run, so a failed iOS job can be re-run without waiting for the Android emulator.
 concurrency:
   group: native-e2e-ios-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}-${{ inputs.profile || 'auto' }}${{ inputs.diagnostic && '-diagnostic' || '' }}
-  cancel-in-progress: true
+  # A master build is left to finish, so its caches are saved.
+  cancel-in-progress: ${{ github.ref_name != 'master' }}
 
 jobs:
   profile:

@@ -15,7 +15,6 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'pull_request' || (github.ref_name != github.event.repository.default_branch && github.ref_name != 'master' && github.ref_name != 'main')
     name: Release app
     # iOS builds on the Intel image its journeys run on, whose runners are far more often free than xcode-27's.
     runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
@@ -49,7 +48,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "SOLACE_E2E_TOOLCHAIN=${ImageOS:-runner}-${ImageVersion:-current}" >> "$GITHUB_ENV"
+          # Weekly image updates keep the cached apps; the fingerprint names the Xcode and build settings they were compiled with.
+          echo "SOLACE_E2E_TOOLCHAIN=${ImageOS:-runner}" >> "$GITHUB_ENV"
           if [ "$E2E_PLATFORM" != ios ]; then
             sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           fi
@@ -73,7 +73,7 @@ jobs:
         if: steps.binary.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/solace-e2e/native
-          key: native-e2e-native-v1-${{ inputs.platform }}-${{ inputs.app }}-${{ runner.arch }}-${{ env.SOLACE_E2E_TOOLCHAIN }}-${{ steps.fingerprint.outputs.hash }}-${{ hashFiles('patches/**', 'scripts/e2e/build.ts', 'scripts/e2e/common.ts', '.github/workflows/native-e2e-build.yml') }}
+          key: native-e2e-native-v2-${{ inputs.platform }}-${{ inputs.app }}-${{ runner.arch }}-${{ env.SOLACE_E2E_TOOLCHAIN }}-${{ steps.fingerprint.outputs.hash }}-${{ hashFiles('patches/**') }}
       - name: Compile release app
         if: steps.binary.outputs.cache-hit != 'true' && steps.native.outputs.cache-hit != 'true'
         shell: bash
