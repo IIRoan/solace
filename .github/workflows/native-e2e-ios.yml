@@ -76,7 +76,8 @@ jobs:
 
   ios:
     name: ${{ inputs.diagnostic && 'iOS diagnostics' || format('iOS {0} {1}', needs.profile.outputs.profile, matrix.shard) }}
-    needs: [profile]
+    # Every macOS job shares the account's few macOS slots, so device jobs waiting there could starve the builds they wait for.
+    needs: [profile, build-ios, build-harness]
     strategy:
       fail-fast: false
       matrix:
