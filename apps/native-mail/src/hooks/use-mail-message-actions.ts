@@ -149,7 +149,6 @@ export function useMailMessageActions({
       : [];
   const isActionBusy =
     markAsUnread.isPending ||
-    toggleFlagged.isPending ||
     moveToTrash.isPending ||
     deleteMessage.isPending ||
     moveToMailbox.isPending;

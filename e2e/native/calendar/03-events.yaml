@@ -2,9 +2,10 @@ appId: ${APP_ID}
 ---
 - runFlow: ../common/retained-event.yaml
 - tapOn: Export .ics
+# The Intel iOS simulator can take over a minute to fill the system share sheet.
 - extendedWaitUntil:
     visible: ".*(Copy|Save to Files|Sharing|Bluetooth|Quick Share|Nearby Share).*"
-    timeout: 30000
+    timeout: 120000
 - waitForAnimationToEnd
 - runFlow:
     when:
@@ -25,7 +26,7 @@ appId: ${APP_ID}
                       retryTapIfNoChange: false
             - extendedWaitUntil:
                 notVisible: Save to Files
-                timeout: 15000
+                timeout: 60000
 - runFlow:
     when:
       platform: Android

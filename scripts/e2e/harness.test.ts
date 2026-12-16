@@ -27,6 +27,7 @@ import {
   agendaAnchorDate,
   awaitBuilds,
   agendaAnchorLabel,
+  apiProblems,
   CALENDAR_START,
   captureFailureHierarchy,
   captureMailHttpFailures,
@@ -1970,4 +1971,14 @@ it("an archive cannot write outside its destination", () => {
   rmSync(escaped);
   expect(() => extract(archive, join(root, "target"))).toThrow(/Unsafe archive path/);
   expect(existsSync(escaped)).toBe(false);
+});
+
+it("shows only the API warnings and errors written during the journey", () => {
+  const log = join(temp(), "backend.log");
+  write(log, "\x1b[31mERROR\x1b[0m earlier journey\n");
+  const start = statSync(log).size;
+  write(log, `${readFileSync(log, "utf8")}  INFO listening\n\x1b[33m WARN\x1b[0m Request failed code=UNAUTHENTICATED\n ERROR Request failed code=INTERNAL\n`);
+  expect(apiProblems(log, start)).toEqual([" WARN Request failed code=UNAUTHENTICATED", " ERROR Request failed code=INTERNAL"]);
+  expect(apiProblems(log, start, 1)).toEqual([" ERROR Request failed code=INTERNAL"]);
+  expect(apiProblems(join(temp(), "missing.log"), 0)).toEqual([]);
 });

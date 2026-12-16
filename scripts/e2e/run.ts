@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { APPS, type AppName, backendPid, directory, glob, host, isRecord, isWithinDirectory, REPO } from "./common.ts";
 import { adbTool, type ConnectivityStatus, observe, prepare, restoreForwarding } from "./connectivity.ts";
@@ -858,6 +859,13 @@ export function publish(results: JourneyResult[], summary = false): void {
   if (summary && process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, table);
 }
 
+/** The API's warnings and errors written after `from`; it logs only opaque ids and redacted messages. */
+export function apiProblems(path: string, from: number, limit = 40): string[] {
+  if (!existsSync(path)) return [];
+  const text = stripVTControlCharacters(readFileSync(path).subarray(from).toString("utf8"));
+  return text.split("\n").filter((line) => /\b(WARN|ERROR)\b/.test(line)).slice(-limit);
+}
+
 export async function runJourney(
   platform: string,
   app: AppName,
@@ -878,6 +886,8 @@ export async function runJourney(
   const report = privatePath(`${name}.xml`);
   const traces = privatePath(`maestro/${name}`);
   mkdirSync(traces, { recursive: true });
+  const apiLog = privatePath("backend.log");
+  const apiLogStart = existsSync(apiLog) ? statSync(apiLog).size : 0;
   const variables = {
     APP_ID: `onl.solace.${app}.e2e`,
     HOME_LABEL: app === "calendar" ? "Create new event" : "Compose message",
@@ -951,6 +961,7 @@ export async function runJourney(
     if (app === "mail") captureMailHttpFailures(platform, device, artifact(`failures/${name}-http.json`));
     // Read before any later capture starts another Maestro session in the same environment.
     if (state) writeJson(artifact(`progress/${name}.json`), maestroProgress(state, traces));
+    for (const line of apiProblems(apiLog, apiLogStart)) console.log(`API: ${line}`);
     if (!blocked) captureFailureScreenshot(platform, device, name);
     if (!blocked && !original && captureFailureHierarchy(tool, device, fixture, name, env)) {
       writeJson(artifact(`failures/${name}.json`), { ...details, hierarchySource: "post-failure" });
