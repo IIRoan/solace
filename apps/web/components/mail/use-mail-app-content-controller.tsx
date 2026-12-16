@@ -55,7 +55,6 @@ import {
 
 const log = createLogger("mail-app-content-controller");
 
-/** Archives the open message, offered only where archiving means something. */
 function resolveArchiveOpenMessage(
   mailboxes: readonly JmapMailbox[] | undefined,
   currentMailboxId: string | null,

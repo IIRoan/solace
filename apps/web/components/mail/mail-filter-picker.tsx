@@ -1,27 +1,13 @@
 "use client";
 
 import { useId, useRef, useState, type KeyboardEvent } from "react";
-import {
-  AtSign,
-  CalendarDays,
-  Folder,
-  HardDrive,
-  ListFilter,
-  Mail,
-  MailOpen,
-  Paperclip,
-  Star,
-  Tag,
-  TextSearch,
-  UserRound,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ListFilter, X } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   MAIL_FILTER_SECTION_TITLES,
   describeMailSearchFilters,
   getMailFilterOptions,
+  groupMailFilterOptions,
   removeMailActiveFilter,
   type MailActiveFilter,
   type MailFilterIcon,
@@ -31,21 +17,8 @@ import {
 } from "@workspace/calendar-core";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
 import { SenderAvatar } from "./mail-avatar";
+import { FILTER_ICONS } from "./mail-filter-icons";
 
-const FILTER_ICONS: Record<MailFilterIcon, LucideIcon> = {
-  person: UserRound,
-  recipient: AtSign,
-  words: TextSearch,
-  attachment: Paperclip,
-  unread: Mail,
-  read: MailOpen,
-  starred: Star,
-  date: CalendarDays,
-  folder: Folder,
-  label: Tag,
-  size: HardDrive,
-};
-const PEOPLE_LIMIT = 2;
 const ROW_CLASS = "flex h-9 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[14px] max-md:h-11";
 const HEADING_CLASS = "px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground";
 
@@ -75,17 +48,6 @@ function OptionLabel({ option }: { option: MailFilterOption }) {
   );
 }
 
-function groupBySection(options: MailFilterOption[]) {
-  const groups: { section: MailFilterOption["section"]; entries: { option: MailFilterOption; index: number }[] }[] = [];
-  options.forEach((option, index) => {
-    const last = groups[groups.length - 1];
-    if (last?.section === option.section) last.entries.push({ option, index });
-    else groups.push({ section: option.section, entries: [{ option, index }] });
-  });
-  return groups;
-}
-
-/** Filters that are on, then what can be added; typing finds the filter meant, and arrows with Enter add it without the mouse. */
 export function MailFilterPicker({
   filters,
   onFiltersChange,
@@ -101,16 +63,9 @@ export function MailFilterPicker({
   const listId = useId();
   const { suggestions: people, contacts } = useRecentContacts({
     query,
-    limit: PEOPLE_LIMIT,
     excludeEmails: accountEmail ? [accountEmail] : undefined,
   });
-  const names = new Map(contacts.map((contact) => [contact.email.toLowerCase(), contact.displayName?.trim()]));
-  const active = describeMailSearchFilters(filters, {
-    now: openedAt,
-    timezone,
-    accountEmail,
-    nameFor: (email) => names.get(email.toLowerCase()) || undefined,
-  });
+  const active = describeMailSearchFilters(filters, { now: openedAt, timezone, accountEmail, contacts });
   const options = getMailFilterOptions({
     query,
     filters,
@@ -198,7 +153,7 @@ export function MailFilterPicker({
           </section>
         ) : null}
         <div id={listId} role="listbox" aria-label="Filters to add">
-          {groupBySection(options).map((group) => (
+          {groupMailFilterOptions(options).map((group) => (
             <div key={group.section} role="group" aria-label={MAIL_FILTER_SECTION_TITLES[group.section]}>
               <div aria-hidden className={HEADING_CLASS}>
                 {MAIL_FILTER_SECTION_TITLES[group.section]}

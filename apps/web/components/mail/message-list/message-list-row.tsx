@@ -21,7 +21,6 @@ import type {
   MessageListRowInteraction,
   MessageListRowMailboxActions,
   MessageListRowPresentation,
-  MessageListRowShortcuts,
 } from "./message-list-types";
 import { MessageListRowContextMenu } from "./message-list-row-context-menu";
 
@@ -83,13 +82,12 @@ type MessageListRowActionHandlers = {
   remove?: () => void;
 };
 
-/** The one-click actions a row offers, doing what its context menu does for the same conversation. */
 function resolveRowActions(
   messageIds: string[],
   messageId: string,
   isRead: boolean,
   mailboxActions: MessageListRowMailboxActions,
-  rowShortcuts: MessageListRowShortcuts,
+  deleteIsPermanent: boolean,
 ): MessageListRowActionHandlers {
   const { onArchive, onMarkAsRead, onBulkMarkAsRead, onMarkAsUnread, onBulkMarkAsUnread, onToggleFlagged, onDelete, onBulkDelete } =
     mailboxActions;
@@ -100,7 +98,7 @@ function resolveRowActions(
     archive: onArchive ? () => onArchive(messageIds) : undefined,
     toggleRead: isRead ? pick(onBulkMarkAsUnread, onMarkAsUnread) : pick(onBulkMarkAsRead, onMarkAsRead),
     toggleStar: onToggleFlagged ? () => onToggleFlagged(messageId) : undefined,
-    remove: rowShortcuts.deleteIsPermanent ? undefined : pick(onBulkDelete, onDelete),
+    remove: deleteIsPermanent ? undefined : pick(onBulkDelete, onDelete),
   };
 }
 
@@ -117,7 +115,7 @@ function buildMessageListRowView({
     labels,
     moveTargets,
     spamActions,
-    rowShortcuts,
+    deleteIsPermanent,
     display,
     threadUi,
     timeFormat,
@@ -141,7 +139,7 @@ function buildMessageListRowView({
     row.messages.length > 1
       ? formatThreadSenders(row.messages)
       : formatAddress(message.from);
-  const rowActions = resolveRowActions(row.messageIds, message.id, isRead, mailboxActions, rowShortcuts);
+  const rowActions = resolveRowActions(row.messageIds, message.id, isRead, mailboxActions, deleteIsPermanent);
   return {
     row,
     message,
@@ -302,7 +300,6 @@ function RowActionButton({ label, onClick, children }: { label: string; onClick:
   );
 }
 
-/** Archive, read, star and delete in the date's place on a hovered or keyboard-focused row; the context menu keeps the rest. */
 function MessageListRowActions({ view }: { view: MessageListRowView }) {
   const { archive, toggleRead, toggleStar, remove } = view.rowActions;
   return (

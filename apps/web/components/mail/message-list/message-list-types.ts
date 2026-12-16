@@ -6,11 +6,6 @@ export type MessageListSpamActions = {
   canNotSpam: boolean;
 };
 
-export type MessageListRowShortcuts = {
-  /** In Trash, delete destroys the mail with no undo, so the row offers no one-click delete there. */
-  deleteIsPermanent: boolean;
-};
-
 export type MessageListDisplayOptions = {
   showLabelChips: boolean;
   threadExpandEnabled: boolean;
@@ -56,7 +51,8 @@ export type MessageListRowPresentation = {
   labels: LabelDef[];
   moveTargets: JmapMailbox[];
   spamActions: MessageListSpamActions;
-  rowShortcuts: MessageListRowShortcuts;
+  /** In Trash, delete destroys the mail with no undo, so the row offers no one-click delete there. */
+  deleteIsPermanent: boolean;
   display: MessageListDisplayOptions;
   threadUi: MessageListThreadUiState;
   timeFormat: TimeFormat;

@@ -1,24 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, History, MailOpen, Paperclip, Star, UserRound, type LucideIcon } from "lucide-react";
+import { History } from "lucide-react";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import {
-  getMailSearchSuggestions,
-  type MailSearchFilterCondition,
-  type MailSearchSuggestion,
-} from "@workspace/calendar-core";
+import { getMailQuickFilters, type MailSearchFilterCondition } from "@workspace/calendar-core";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
 import { SenderAvatar } from "./mail-avatar";
+import { FILTER_ICONS } from "./mail-filter-icons";
 
-const SUGGESTION_ICONS: Record<MailSearchSuggestion["key"], LucideIcon> = {
-  isUnread: MailOpen,
-  hasAttachment: Paperclip,
-  isFlagged: Star,
-  after: CalendarDays,
-  from: UserRound,
-};
 const PEOPLE_LIMIT = 4;
 const ROW_CLASS =
   "cursor-pointer rounded-[10px] text-[var(--text-secondary)] transition-colors hover:bg-hover hover:text-foreground";
@@ -45,7 +35,6 @@ function SuggestionSection({ title, children }: { title: string; children: React
   );
 }
 
-/** What an empty, focused search field offers: filters, recent correspondents and this session's searches. */
 export function MailSearchSuggestions({
   accountEmail,
   timezone,
@@ -60,7 +49,7 @@ export function MailSearchSuggestions({
     limit: PEOPLE_LIMIT,
     excludeEmails: accountEmail ? [accountEmail] : undefined,
   });
-  const narrowing = getMailSearchSuggestions({ accountEmail, now: openedAt, timezone });
+  const narrowing = getMailQuickFilters({ accountEmail, now: openedAt, timezone });
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -81,10 +70,10 @@ export function MailSearchSuggestions({
       <SuggestionSection title="Narrow to">
         <div className="flex flex-wrap gap-1.5">
           {narrowing.map((suggestion) => {
-            const SuggestionIcon = SUGGESTION_ICONS[suggestion.key];
+            const SuggestionIcon = FILTER_ICONS[suggestion.icon];
             return (
               <button
-                key={suggestion.key}
+                key={suggestion.id}
                 type="button"
                 onClick={() => onAddCondition(suggestion.condition)}
                 className={cn(ROW_CLASS, "inline-flex h-8 items-center gap-1.5 border border-border px-3 text-[13.5px] font-medium max-md:h-11")}

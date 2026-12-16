@@ -3,11 +3,9 @@ import { getMailListAgeCutoff, type MailListAge } from "./mail-list-view-filter"
 import {
   conditionToChip,
   formatSearchSize,
-  getMailSearchSuggestions,
   type MailSearchChip,
   type MailSearchFilterCondition,
   type MailSearchFilters,
-  type MailSearchSuggestion,
 } from "./mail-search-filter";
 import type { MailSearchContext } from "./mail-search-operators";
 import {
@@ -34,8 +32,7 @@ export type MailFilterLabelOptions = {
   now: Date;
   timezone?: string | null;
   accountEmail?: string | null;
-  /** A saved contact's name for an address, so a filter reads "From Roan" instead of the address. */
-  nameFor?: (email: string) => string | undefined;
+  contacts?: readonly { email: string; displayName?: string }[];
 };
 
 /** One filter that is on, in words; `conditionIndex` is null for the free text kept beside the conditions. */
@@ -62,7 +59,6 @@ export type MailFilterOption = {
   label: string;
   icon: MailFilterIcon;
   condition: MailSearchFilterCondition;
-  /** The address a person's avatar shows. */
   email?: string;
   /** Where the typed text sits in `label`, to highlight it. */
   match?: { start: number; end: number };
@@ -84,23 +80,17 @@ export type MailFilterOptionsInput = {
 const PEOPLE_LIMIT = 2;
 const NAMED_LIMIT = 3;
 
-const SUGGESTION_ICONS: Record<MailSearchSuggestion["key"], MailFilterIcon> = {
-  isUnread: "unread",
-  hasAttachment: "attachment",
-  isFlagged: "starred",
-  after: "date",
-  from: "person",
-};
+type QuickFilterInput = Pick<MailFilterOptionsInput, "accountEmail" | "now" | "timezone">;
 
 type KeywordFilter = {
   id: string;
   label: string;
   icon: MailFilterIcon;
   aliases: readonly string[];
-  condition: (input: MailFilterOptionsInput) => MailSearchFilterCondition | null;
+  condition: (input: QuickFilterInput) => MailSearchFilterCondition | null;
 };
 
-function sinceAge(age: MailListAge, input: MailFilterOptionsInput): MailSearchFilterCondition | null {
+function sinceAge(age: MailListAge, input: QuickFilterInput): MailSearchFilterCondition | null {
   const timezone = resolveTimezone(input.timezone);
   const cutoff = getMailListAgeCutoff(age, input.now, timezone);
   return cutoff ? { after: formatInstantCalendarDayKey(new Date(cutoff.instant), timezone) } : null;
@@ -109,8 +99,8 @@ function sinceAge(age: MailListAge, input: MailFilterOptionsInput): MailSearchFi
 const KEYWORD_FILTERS: readonly KeywordFilter[] = [
   { id: "isUnread", label: "Unread", icon: "unread", aliases: ["new"], condition: () => ({ isUnread: true }) },
   { id: "isRead", label: "Read", icon: "read", aliases: ["seen", "opened"], condition: () => ({ isRead: true }) },
-  { id: "isFlagged", label: "Starred", icon: "starred", aliases: ["flagged", "star"], condition: () => ({ isFlagged: true }) },
   { id: "hasAttachment", label: "Has attachment", icon: "attachment", aliases: ["files", "attachments"], condition: () => ({ hasAttachment: true }) },
+  { id: "isFlagged", label: "Starred", icon: "starred", aliases: ["flagged", "star"], condition: () => ({ isFlagged: true }) },
   { id: "today", label: "Today", icon: "date", aliases: [], condition: (input) => sinceAge("today", input) },
   { id: "week", label: "Last 7 days", icon: "date", aliases: ["week"], condition: (input) => sinceAge("week", input) },
   { id: "month", label: "Last 30 days", icon: "date", aliases: ["month"], condition: (input) => sinceAge("month", input) },
@@ -123,7 +113,27 @@ const KEYWORD_FILTERS: readonly KeywordFilter[] = [
   },
 ];
 
-/** Index where a word of `text` starts with `query`, or -1. */
+const QUICK_FILTER_IDS = new Set(["isUnread", "hasAttachment", "isFlagged", "week", "fromMe"]);
+
+/** One-tap ways to narrow a search, offered before anything is typed; "Last 7 days" counts today, in the user's timezone. */
+export function getMailQuickFilters(input: QuickFilterInput): MailFilterOption[] {
+  return KEYWORD_FILTERS.flatMap((filter) => {
+    const condition = QUICK_FILTER_IDS.has(filter.id) ? filter.condition(input) : null;
+    return condition ? [{ id: filter.id, section: "add" as const, label: filter.label, icon: filter.icon, condition }] : [];
+  });
+}
+
+/** Options in runs of one section each, keeping each option's place in the flat list for keyboard focus. */
+export function groupMailFilterOptions(options: readonly MailFilterOption[]) {
+  const groups: { section: MailFilterOptionSection; entries: { option: MailFilterOption; index: number }[] }[] = [];
+  options.forEach((option, index) => {
+    const last = groups[groups.length - 1];
+    if (last?.section === option.section) last.entries.push({ option, index });
+    else groups.push({ section: option.section, entries: [{ option, index }] });
+  });
+  return groups;
+}
+
 function wordStart(text: string, query: string): number {
   const lower = text.toLowerCase();
   if (lower.startsWith(query)) return 0;
@@ -205,8 +215,9 @@ function mailboxName(mailbox: { name?: string | null; role?: string | null }): s
 }
 
 function personLabel(value: string, options: MailFilterLabelOptions): string {
-  if (options.accountEmail && value.toLowerCase() === options.accountEmail.toLowerCase()) return "me";
-  return options.nameFor?.(value) ?? value;
+  const lower = value.toLowerCase();
+  if (options.accountEmail && lower === options.accountEmail.toLowerCase()) return "me";
+  return options.contacts?.find((contact) => contact.email.toLowerCase() === lower)?.displayName?.trim() || value;
 }
 
 function plainChipLabel(
@@ -267,7 +278,6 @@ function describeChip(
   return { ...plain, label: `Not ${plain.label.charAt(0).toLowerCase()}${plain.label.slice(1)}` };
 }
 
-/** Every filter that is on, each in words with its icon, in the order they were added. */
 export function describeMailSearchFilters(
   filters: MailSearchFilters,
   options: MailFilterLabelOptions,
@@ -360,30 +370,18 @@ function peopleOptions(query: string, typed: string, input: MailFilterOptionsInp
   });
 }
 
-/** What the filter picker offers: one-tap filters while empty, then what the typed words could mean, all worked out on this device. */
 export function getMailFilterOptions(input: MailFilterOptionsInput): MailFilterOption[] {
   const typed = input.query.trim().replace(/\s+/g, " ");
   const taken = new Set(input.filters.conditions.map((condition) => JSON.stringify(condition)));
-  const options: MailFilterOption[] = [];
-  if (!typed) {
-    for (const suggestion of getMailSearchSuggestions(input)) {
-      options.push({
-        id: suggestion.key,
-        section: "add",
-        label: suggestion.label,
-        icon: SUGGESTION_ICONS[suggestion.key],
-        condition: suggestion.condition,
-      });
-    }
-  } else {
-    const query = typed.toLowerCase();
-    const filters = [...keywordOptions(query, input), ...namedOptions(query, input), ...dateOptions(query, input)];
-    options.push(
-      ...filters,
-      ...peopleOptions(query, typed, input, filters.length > 0),
-      option("words", "subject", "Subject has ", `“${typed}”`, "words", { subject: typed }, query),
-      option("words", "body", "Body has ", `“${typed}”`, "words", { body: typed }, query),
-    );
-  }
+  const query = typed.toLowerCase();
+  const filters = typed ? [...keywordOptions(query, input), ...namedOptions(query, input), ...dateOptions(query, input)] : [];
+  const options = typed
+    ? [
+        ...filters,
+        ...peopleOptions(query, typed, input, filters.length > 0),
+        option("words", "subject", "Subject has ", `“${typed}”`, "words", { subject: typed }, query),
+        option("words", "body", "Body has ", `“${typed}”`, "words", { body: typed }, query),
+      ]
+    : getMailQuickFilters(input);
   return options.filter((entry) => !taken.has(JSON.stringify(entry.condition)));
 }

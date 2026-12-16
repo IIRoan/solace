@@ -2,7 +2,6 @@ import {
   buildJmapFilter,
   buildMailSearchFilters,
   countMailSearchFieldValues,
-  getMailSearchSuggestions,
   hasMailSearchFieldValues,
   isValidSearchDate,
   rememberRecentMailSearch,
@@ -118,20 +117,6 @@ describe("mailbox field search", () => {
         },
       ],
     });
-  });
-});
-
-describe("getMailSearchSuggestions", () => {
-  it("starts Last 7 days six days back in the user's timezone and adds From me only with an address", () => {
-    const now = new Date("2026-12-16T00:30:00Z");
-    const amsterdam = getMailSearchSuggestions({ now, timezone: "Europe/Amsterdam", accountEmail: "me@solace.onl" });
-    expect(amsterdam.map((suggestion) => suggestion.key)).toEqual(["isUnread", "hasAttachment", "isFlagged", "after", "from"]);
-    expect(amsterdam.find((suggestion) => suggestion.key === "after")?.condition).toEqual({ after: "2026-12-10" });
-    expect(amsterdam.find((suggestion) => suggestion.key === "from")?.condition).toEqual({ from: "me@solace.onl" });
-
-    const newYork = getMailSearchSuggestions({ now, timezone: "America/New_York" });
-    expect(newYork.find((suggestion) => suggestion.key === "after")?.condition).toEqual({ after: "2026-12-09" });
-    expect(newYork.some((suggestion) => suggestion.key === "from")).toBe(false);
   });
 });
 

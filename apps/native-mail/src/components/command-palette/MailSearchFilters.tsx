@@ -5,6 +5,7 @@ import {
   MAIL_FILTER_SECTION_TITLES,
   describeMailSearchFilters,
   getMailFilterOptions,
+  groupMailFilterOptions,
   removeMailActiveFilter,
   type MailActiveFilter,
   type MailFilterIcon,
@@ -36,7 +37,6 @@ const FILTER_ICONS: Record<MailFilterIcon, keyof typeof Feather.glyphMap> = {
   label: "tag",
   size: "hard-drive",
 };
-const PEOPLE_LIMIT = 2;
 const AVATAR_SIZE = 24;
 
 type FilterContext = {
@@ -48,13 +48,7 @@ type FilterContext = {
 
 function useActiveFilters({ filters, accountEmail, timezone }: FilterContext, now: Date): MailActiveFilter[] {
   const { contacts } = useRecentContacts();
-  const names = new Map(contacts.map((contact) => [contact.email.toLowerCase(), contact.displayName?.trim()]));
-  return describeMailSearchFilters(filters, {
-    now,
-    timezone,
-    accountEmail,
-    nameFor: (email) => names.get(email.toLowerCase()) || undefined,
-  });
+  return describeMailSearchFilters(filters, { now, timezone, accountEmail, contacts });
 }
 
 function ActiveFilterRows({ active, context }: { active: MailActiveFilter[]; context: FilterContext }) {
@@ -70,7 +64,6 @@ function ActiveFilterRows({ active, context }: { active: MailActiveFilter[]; con
   ));
 }
 
-/** The search drawer's filters in words, each removable, above the row that opens the filter picker. */
 export function MailSearchFilterSection({
   issues,
   onAddFilter,
@@ -88,17 +81,6 @@ export function MailSearchFilterSection({
   );
 }
 
-function groupBySection(options: MailFilterOption[]) {
-  const groups: { section: MailFilterOption["section"]; options: MailFilterOption[] }[] = [];
-  for (const option of options) {
-    const last = groups[groups.length - 1];
-    if (last?.section === option.section) last.options.push(option);
-    else groups.push({ section: option.section, options: [option] });
-  }
-  return groups;
-}
-
-/** Type to find a filter: a person, folder, label, day or word; picking one adds it and clears the field for the next. */
 export function MailFilterPage({
   inputRef,
   searchContext,
@@ -114,7 +96,6 @@ export function MailFilterPage({
   const active = useActiveFilters(context, now);
   const { suggestions: people } = useRecentContacts({
     query,
-    limit: PEOPLE_LIMIT,
     excludeEmails: context.accountEmail ? [context.accountEmail] : undefined,
   });
   const options = getMailFilterOptions({
@@ -151,10 +132,10 @@ export function MailFilterPage({
             </SheetGroup>
           </SheetSection>
         ) : null}
-        {groupBySection(options).map((group) => (
+        {groupMailFilterOptions(options).map((group) => (
           <SheetSection key={group.section} title={MAIL_FILTER_SECTION_TITLES[group.section]}>
             <SheetGroup>
-              {group.options.map((option) => (
+              {group.entries.map(({ option }) => (
                 <SheetItem
                   key={option.id}
                   icon={option.email ? undefined : FILTER_ICONS[option.icon]}

@@ -3052,7 +3052,6 @@ export function useMailApp() {
     }).finally(() => setIsBusy(false));
   };
 
-  /** Moves mail to Archive, creating the folder the first time anyone archives. */
   const handleArchiveMessages = async (
     messageIds: string[],
     options?: MailAdvanceOptions,

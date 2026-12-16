@@ -1,6 +1,8 @@
 import {
   describeMailSearchFilters,
   getMailFilterOptions,
+  getMailQuickFilters,
+  groupMailFilterOptions,
   parseTypedSearchDay,
   removeMailActiveFilter,
   type MailFilterOptionsInput,
@@ -12,7 +14,7 @@ const labelOptions = {
   now,
   timezone,
   accountEmail: "me@solace.test",
-  nameFor: (email: string) => (email === "roan@solace.test" ? "Roan" : undefined),
+  contacts: [{ email: "ruben@solace.test", displayName: "Ruben" }],
 };
 
 function input(query: string, overrides: Partial<MailFilterOptionsInput> = {}): MailFilterOptionsInput {
@@ -41,7 +43,7 @@ describe("describeMailSearchFilters", () => {
     const labels = describeMailSearchFilters(
       {
         conditions: [
-          { from: "roan@solace.test" },
+          { from: "ruben@solace.test" },
           { hasAttachment: true },
           { after: "2026-11-01" },
           { before: "2025-11-01" },
@@ -55,7 +57,7 @@ describe("describeMailSearchFilters", () => {
       labelOptions,
     ).map((filter) => filter.label);
     expect(labels).toEqual([
-      "From Roan",
+      "From Ruben",
       "Has attachment",
       "After 1 Nov",
       "Before 1 Nov 2025",
@@ -96,14 +98,14 @@ describe("getMailFilterOptions", () => {
   });
 
   it("matches saved people and highlights the typed part of their name", () => {
-    const options = getMailFilterOptions(input("ro", { people: [{ email: "roan@solace.test", displayName: "Roan" }] }));
+    const options = getMailFilterOptions(input("ru", { people: [{ email: "ruben@solace.test", displayName: "Ruben" }] }));
     expect(options.map((option) => [option.section, option.label])).toEqual([
-      ["people", "From Roan"],
-      ["people", "To Roan"],
-      ["words", "Subject has “ro”"],
-      ["words", "Body has “ro”"],
+      ["people", "From Ruben"],
+      ["people", "To Ruben"],
+      ["words", "Subject has “ru”"],
+      ["words", "Body has “ru”"],
     ]);
-    expect(options[0]).toMatchObject({ condition: { from: "roan@solace.test" }, match: { start: 5, end: 7 } });
+    expect(options[0]).toMatchObject({ condition: { from: "ruben@solace.test" }, match: { start: 5, end: 7 } });
   });
 
   it("reads typed words as filters, folders, labels and days", () => {
@@ -148,6 +150,29 @@ describe("parseTypedSearchDay", () => {
     expect(parseTypedSearchDay("31 feb", now, timezone)).toBeNull();
     expect(parseTypedSearchDay("2026-02-30", now, timezone)).toBeNull();
     expect(parseTypedSearchDay("1 no", now, timezone)).toBeNull();
-    expect(parseTypedSearchDay("roan", now, timezone)).toBeNull();
+    expect(parseTypedSearchDay("ruben", now, timezone)).toBeNull();
+  });
+});
+
+describe("getMailQuickFilters", () => {
+  it("starts Last 7 days six days back in the user's timezone and adds From me only with an address", () => {
+    const at = new Date("2026-12-16T00:30:00Z");
+    const amsterdam = getMailQuickFilters({ now: at, timezone: "Europe/Amsterdam", accountEmail: "me@solace.test" });
+    expect(amsterdam.map((filter) => filter.label)).toEqual(["Unread", "Has attachment", "Starred", "Last 7 days", "From me"]);
+    expect(amsterdam.find((filter) => filter.id === "week")?.condition).toEqual({ after: "2026-12-10" });
+    expect(amsterdam.find((filter) => filter.id === "fromMe")?.condition).toEqual({ from: "me@solace.test" });
+
+    const newYork = getMailQuickFilters({ now: at, timezone: "America/New_York" });
+    expect(newYork.find((filter) => filter.id === "week")?.condition).toEqual({ after: "2026-12-09" });
+    expect(newYork.some((filter) => filter.id === "fromMe")).toBe(false);
+  });
+});
+
+describe("groupMailFilterOptions", () => {
+  it("groups runs of one section and keeps each option's flat index", () => {
+    const options = getMailFilterOptions(input("rec"));
+    const groups = groupMailFilterOptions(options);
+    expect(groups.map((group) => group.section)).toEqual(["filters", "words"]);
+    expect(groups.flatMap((group) => group.entries.map((entry) => entry.index))).toEqual(options.map((_, index) => index));
   });
 });

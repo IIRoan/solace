@@ -35,7 +35,6 @@ export interface MailMailboxHeaderProps {
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
     onClear: () => void;
   };
-  /** The Filters button at the end of the field, and the picker it opens under the field. */
   filters: {
     count: number;
     open: boolean;
@@ -125,7 +124,6 @@ function MailboxTitle({
   );
 }
 
-/** Always under the title: the query, its progress, the filters, and a clear button once there is something to clear. */
 function MailboxSearchField({
   title,
   search,

@@ -10,8 +10,8 @@ type FieldProps = { value: string; onChangeText: (text: string) => void; accessi
 
 jest.mock("@workspace/native-core/hooks/use-recent-contacts", () => ({
   useRecentContacts: ({ query }: { query?: string } = {}) => {
-    const roan = { email: "roan@solace.test", displayName: "Roan" };
-    return { suggestions: query && "roan".startsWith(query) ? [roan] : [], contacts: [roan] };
+    const ruben = { email: "ruben@solace.test", displayName: "Ruben" };
+    return { suggestions: query && "ruben".startsWith(query) ? [ruben] : [], contacts: [ruben] };
   },
 }));
 jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({ IdentityAvatar: () => null }));
@@ -75,11 +75,11 @@ function press(label: string) {
 
 it("lists filters in words and removes one", () => {
   const onFiltersChange = jest.fn();
-  const filters: MailSearchFilters = { conditions: [{ from: "roan@solace.test" }, { hasAttachment: true }] };
+  const filters: MailSearchFilters = { conditions: [{ from: "ruben@solace.test" }, { hasAttachment: true }] };
   act(() => root.render(<MailSearchFilterSection filters={filters} onFiltersChange={onFiltersChange} issues={[]} onAddFilter={jest.fn()} />));
 
-  expect(labels()).toEqual(["Remove From Roan", "Remove Has attachment", "Add filter"]);
-  press("Remove From Roan");
+  expect(labels()).toEqual(["Remove From Ruben", "Remove Has attachment", "Add filter"]);
+  press("Remove From Ruben");
   expect(onFiltersChange).toHaveBeenCalledWith({ conditions: [{ hasAttachment: true }] });
 });
 
@@ -97,8 +97,8 @@ it("finds people and folders by what is typed and adds the one picked", () => {
     ),
   );
 
-  type("ro");
-  expect(labels()).toEqual(["Add From Roan", "Add To Roan", "Add Subject has “ro”", "Add Body has “ro”"]);
+  type("ru");
+  expect(labels()).toEqual(["Add From Ruben", "Add To Ruben", "Add Subject has “ru”", "Add Body has “ru”"]);
 
   type("arch");
   press("Add In Archive");

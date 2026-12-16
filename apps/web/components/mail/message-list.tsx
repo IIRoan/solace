@@ -30,7 +30,7 @@ const MOVE_EXCLUDED_ROLES = new Set(["sent", "drafts"]);
 const EMPTY_RELATED_MESSAGES: JmapEmailMessage[] = [];
 const EMPTY_LABELS: LabelDef[] = [];
 
-/** Where the current mailbox lets messages go, whether they can be archived, reported as spam or rescued from it, and what the row shortcuts do. */
+/** Where the current mailbox lets messages go, and whether they can be reported as spam or rescued from it. */
 function resolveMailboxActions(
   mailboxes: JmapMailbox[] | undefined,
   currentMailboxId: string | null | undefined,
@@ -50,7 +50,7 @@ function resolveMailboxActions(
     canReportSpam: canReport && !isInSpam && !isTrashMailboxRole(role) && hasSpamMailbox,
     canNotSpam: canRescue && isInSpam,
     canArchive: canArchiveFromMailboxRole(role),
-    rowShortcuts: { deleteIsPermanent: isTrashMailboxRole(role) },
+    deleteIsPermanent: isTrashMailboxRole(role),
   };
 }
 
@@ -95,7 +95,6 @@ export interface MessageListProps {
   currentMailboxId?: string | null;
   onDelete?: (id: string) => void;
   onMove?: (id: string, targetMailboxId: string) => void;
-  /** Archives these messages, creating the Archive folder if the account has none. */
   onArchive?: (ids: string[]) => void;
   onMarkAsUnread?: (id: string) => void;
   onMarkAsRead?: (id: string) => void;
@@ -169,7 +168,7 @@ export function MessageList({
   // Day headings are counted from when this mailbox opened; switching mailboxes remounts the list.
   const [openedAt] = useState(() => new Date());
 
-  const { moveTargets, canReportSpam, canNotSpam, canArchive, rowShortcuts } = resolveMailboxActions(
+  const { moveTargets, canReportSpam, canNotSpam, canArchive, deleteIsPermanent } = resolveMailboxActions(
     mailboxes,
     currentMailboxId,
     Boolean(onReportSpam),
@@ -234,7 +233,7 @@ export function MessageList({
     labels,
     moveTargets,
     spamActions: { canReportSpam, canNotSpam },
-    rowShortcuts,
+    deleteIsPermanent,
     display: { showLabelChips, threadExpandEnabled },
     threadUi: {
       expandedThreads: state.expandedThreads,

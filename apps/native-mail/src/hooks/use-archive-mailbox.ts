@@ -3,7 +3,6 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { sortMailboxes } from "../lib/mail/mail-helpers";
 import type { MailRuntime } from "../lib/mail/mail-runtime";
 
-/** Resolves the Archive folder's id, creating the folder the first time mail is archived. */
 export function useArchiveMailbox(runtime: MailRuntime | undefined) {
   const queryClient = useQueryClient();
   return async (): Promise<string> => {

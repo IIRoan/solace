@@ -154,7 +154,7 @@ export function AppPreview() {
     labels: [],
     moveTargets: [],
     spamActions: { canReportSpam: false, canNotSpam: false },
-    rowShortcuts: { deleteIsPermanent: false },
+    deleteIsPermanent: false,
     display: {
       showLabelChips: false,
       threadExpandEnabled: false,

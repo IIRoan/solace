@@ -10,11 +10,11 @@ import { MailFilterPicker } from "../../components/mail/mail-filter-picker";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock("@/hooks/use-recent-contacts", () => {
-  const roan = { email: "roan@solace.test", displayName: "Roan", lastUsedAt: "2026-12-01T10:00:00.000Z", useCount: 4, contexts: [] };
+  const ruben = { email: "ruben@solace.test", displayName: "Ruben", lastUsedAt: "2026-12-01T10:00:00.000Z", useCount: 4, contexts: [] };
   return {
     useRecentContacts: ({ query }: { query?: string }) => ({
-      suggestions: query && "roan".startsWith(query.toLowerCase()) ? [roan] : [],
-      contacts: [roan],
+      suggestions: query && "ruben".startsWith(query.toLowerCase()) ? [ruben] : [],
+      contacts: [ruben],
     }),
   };
 });
@@ -81,25 +81,25 @@ describe("MailFilterPicker", () => {
   });
 
   it("lists the filters that are on in words and removes one", () => {
-    renderPicker({ conditions: [{ from: "roan@solace.test" }, { hasAttachment: true }] });
-    expect(container.querySelector("[aria-label='Filters on']")?.textContent).toBe("OnFrom RoanHas attachment");
+    renderPicker({ conditions: [{ from: "ruben@solace.test" }, { hasAttachment: true }] });
+    expect(container.querySelector("[aria-label='Filters on']")?.textContent).toBe("OnFrom RubenHas attachment");
     act(() => container.querySelector<HTMLButtonElement>("[aria-label='Remove Has attachment']")?.click());
-    expect(onFiltersChange).toHaveBeenCalledWith({ conditions: [{ from: "roan@solace.test" }] });
+    expect(onFiltersChange).toHaveBeenCalledWith({ conditions: [{ from: "ruben@solace.test" }] });
   });
 
   it("finds a person as they are typed and adds them with the keyboard", () => {
     renderPicker({ conditions: [{ hasAttachment: true }] });
-    type("ro");
+    type("ru");
     expect(options().map((option) => option.textContent?.replace("↵", ""))).toEqual([
-      "From Roan",
-      "To Roan",
-      "Subject has “ro”",
-      "Body has “ro”",
+      "From Ruben",
+      "To Ruben",
+      "Subject has “ru”",
+      "Body has “ru”",
     ]);
     press("ArrowDown");
     expect(input().getAttribute("aria-activedescendant")).toBe(options()[1]?.id);
     press("Enter");
-    expect(onFiltersChange).toHaveBeenCalledWith({ conditions: [{ hasAttachment: true }, { to: "roan@solace.test" }] });
+    expect(onFiltersChange).toHaveBeenCalledWith({ conditions: [{ hasAttachment: true }, { to: "ruben@solace.test" }] });
     expect(input().value).toBe("");
   });
 

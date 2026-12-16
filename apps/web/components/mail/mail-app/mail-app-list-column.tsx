@@ -39,7 +39,6 @@ function useSearchNoticeToasts(coverageText: string | null, issues: string[], de
   }, [issuesText]);
 }
 
-/** Suggestions stay while focus moves among the field, its filters and the suggestions, and close once it leaves them. */
 function useSearchSuggestionsOpen(searching: boolean) {
   const [open, setOpen] = useState(false);
   const handleRegionBlur = (event: FocusEvent<HTMLDivElement>) => {
