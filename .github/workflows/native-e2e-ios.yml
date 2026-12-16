@@ -43,6 +43,7 @@ on:
         default: false
 
 permissions:
+  actions: read
   contents: read
 
 # iOS has its own run, so a failed iOS job can be re-run without waiting for the Android emulator.
@@ -75,7 +76,7 @@ jobs:
 
   ios:
     name: ${{ inputs.diagnostic && 'iOS diagnostics' || format('iOS {0} {1}', matrix.app, needs.profile.outputs.profile) }}
-    needs: [profile, build-ios, build-harness]
+    needs: [profile]
     strategy:
       fail-fast: false
       matrix:

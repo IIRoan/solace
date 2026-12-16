@@ -21,9 +21,10 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { keepNativeLayer, refreshJavascript, restoreBinaries } from "./build.ts";
 import { type AppName, directory, extract, glob, host, REPO } from "./common.ts";
-import { ios as bootIos } from "./device.ts";
+import { startIos as bootIos } from "./device.ts";
 import {
   agendaAnchorDate,
+  awaitBuilds,
   agendaAnchorLabel,
   CALENDAR_START,
   captureFailureHierarchy,
@@ -755,6 +756,20 @@ it("Android JavaScript refresh rebuilds the APK when its images changed", () => 
   expect(commands.some((command) => command.includes("expo prebuild --platform android"))).toBe(true);
   expect(commands.some((command) => command.includes("gradlew assembleRelease"))).toBe(true);
   expect(commands.some((command) => command.includes("apksigner"))).toBe(false);
+});
+
+it("journey jobs wait for every build job and stop when one fails", async () => {
+  const job = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
+  const done = (name: string) => job(name, "completed", "success");
+  const jobs = (...list: object[]) => JSON.stringify({ jobs: [job("Android mail smoke / Native E2E", "in_progress"), ...list] });
+  const output = spyOn(host, "output")
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app")))
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), job("Build mail (android) / Release app", "in_progress"), done("build-harness / Test API")))
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), done("Build mail (android) / Release app"), done("build-harness / Test API")));
+  await awaitBuilds(0);
+  expect(output).toHaveBeenCalledTimes(3);
+  output.mockReturnValueOnce(jobs(job("Build mail (android) / Release app", "completed", "failure")));
+  await expect(awaitBuilds(0)).rejects.toThrow("Build mail (android) / Release app did not succeed");
 });
 
 it("a native layer without its hermesc is not cached", () => {

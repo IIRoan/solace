@@ -1024,8 +1024,25 @@ function collect(): void {
   publish(saved ? JSON.parse(saved).results : unfinished, true);
 }
 
+type Job = { name: string; status: string; conclusion: string | null };
+
+/** Journey jobs boot their device while the apps build, then wait here for every build job in this run. */
+export async function awaitBuilds(pollMs = 10_000): Promise<void> {
+  const { GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+  const url = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100`;
+  for (;;) {
+    const { jobs }: { jobs: Job[] } = JSON.parse(host.output(["gh", "api", url]));
+    const builds = jobs.filter(({ name }) => / \/ (Release app|Test API)$/.test(name));
+    const failed = builds.find(({ status, conclusion }) => status === "completed" && conclusion !== "success");
+    if (failed) throw new Error(`${failed.name} did not succeed`);
+    if (builds.length > APPS.length && builds.every(({ status }) => status === "completed")) return;
+    await Bun.sleep(pollMs);
+  }
+}
+
 async function cli([platform, ...flags]: string[]): Promise<void> {
   if (platform === "collect") return collect();
+  if (platform === "await-builds") return awaitBuilds();
   switch (flags.join(" ")) {
     case "":
       return main(platform);
