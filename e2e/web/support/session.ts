@@ -32,7 +32,9 @@ export async function openSettingsPage(page: Page, name: RegExp) {
 
 export async function signOut(page: Page) {
   await page.goto("/home");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await waitForWorkspace(page);
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Sign out\b/ }).click();
   await page.waitForURL((url) => url.pathname === "/login");
   await waitForWorkspace(page);
 }
