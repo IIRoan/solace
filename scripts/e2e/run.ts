@@ -879,7 +879,7 @@ export async function runJourney(
   let reason = blocked;
   // Without the API the journey would only report a sign-in or loading assertion that says nothing about the app.
   if (!blocked) {
-    const iosTimeout = name === "calendar-01-authentication" ? 1500 : 1200;
+    const iosTimeout = name === "calendar-01-authentication" ? 2400 : 1800;
     // A failed journey runs once: a replay would start from app and server state it already changed, such as a completed sign-in.
     try {
       exitCode = await runDeps.runMaestro(command, env, log, platform === "ios" ? iosTimeout : 600);

@@ -1,6 +1,6 @@
 /** Boot an isolated iOS simulator or Android emulator and install both test apps. */
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 
@@ -19,8 +19,6 @@ function saveDevice(id: string, platform: "ios" | "android"): void {
 }
 
 export function ios(): void {
-  const developer = process.env.DEVELOPER_DIR || host.output(["xcode-select", "-p"]);
-  const simulator = join(developer, "Applications/Simulator.app");
   const available: { runtimes: Runtime[]; devicetypes: DeviceType[] } = JSON.parse(host.output(["xcrun", "simctl", "list", "-j"]));
   const requested = process.env.SOLACE_E2E_IOS_RUNTIME;
   const [runtime] = available.runtimes
@@ -35,13 +33,10 @@ export function ios(): void {
   console.log(`Creating ${model.identifier} on iOS ${runtime.version}`);
   const device = host.output(["xcrun", "simctl", "create", "Solace E2E", model.identifier, runtime.identifier]);
   saveDevice(device, "ios");
+  // Booted headless, the runner never draws its screen; the setting covers a Simulator opened by hand.
   host.run(["defaults", "write", "com.apple.iphonesimulator", "ConnectHardwareKeyboard", "-bool", "false"]);
   host.run(["xcrun", "simctl", "boot", device]);
   host.run(["xcrun", "simctl", "bootstatus", device, "-b"]);
-  // Xcode 27 replaced Simulator.app with Device Hub; a headless simulator has no host keyboard to disconnect.
-  if (existsSync(simulator)) {
-    host.run(["open", "-a", simulator, "--args", "-CurrentDeviceUDID", device, "-ConnectHardwareKeyboard", "NO"]);
-  }
   host.run(["xcrun", "simctl", "ui", device, "appearance", "light"]);
   for (const app of APPS) host.run(["xcrun", "simctl", "install", device, join(directory(), `binaries/${app}.app`)]);
 }

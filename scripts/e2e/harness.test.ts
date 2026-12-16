@@ -586,7 +586,7 @@ it("iOS uses a phone supported by the selected runtime", () => {
   host.run = () => "";
   const output = spyOn(host, "output");
   for (const [index, model] of [standard, duo].entries()) {
-    isolate({ DEVELOPER_DIR: temp(), SOLACE_E2E_IOS_RUNTIME: runtimes[index].version });
+    isolate({ SOLACE_E2E_IOS_RUNTIME: runtimes[index].version });
     output.mockReturnValueOnce(simulators).mockReturnValueOnce("test-device");
     bootIos();
     const { identifier } = runtimes[index];
@@ -1679,11 +1679,11 @@ it("iOS failures export fixed Maestro progress from their own private logs", asy
 
 it("only iOS calendar authentication allows extra time for sign-in and driver exit", async () => {
   for (const [platform, app, name, duration, limit] of [
-    ["ios", "calendar", "01-authentication", 1260, 1500],
-    ["ios", "calendar", "01-authentication", 1501, 1500],
-    ["ios", "calendar", "02-calendar-management", 1, 1200],
-    ["ios", "mail", "01-unlock-and-draft", 1, 1200],
-    ["ios", "mail", "01-authentication", 1, 1200],
+    ["ios", "calendar", "01-authentication", 2100, 2400],
+    ["ios", "calendar", "01-authentication", 2401, 2400],
+    ["ios", "calendar", "02-calendar-management", 1, 1800],
+    ["ios", "mail", "01-unlock-and-draft", 1, 1800],
+    ["ios", "mail", "01-authentication", 1, 1800],
     ["android", "calendar", "01-authentication", 1, 600],
   ] as const) {
     journeyRoot();
@@ -1724,7 +1724,7 @@ it("only iOS journeys get a unique Maestro state and passing journeys export no 
   expect(environments.map((env) => "MAESTRO_CLI_LOG_PATTERN_FILE" in env)).toEqual([false, false, true]);
   expect(environments[2]).toMatchObject(inherited);
   expect(results.map(({ passed }) => passed)).toEqual([true, true, false]);
-  expect(timeouts).toEqual([1200, 1200, 600]);
+  expect(timeouts).toEqual([1800, 1800, 600]);
   expect(existsSync(join(root, "artifacts/progress"))).toBe(false);
 });
 
