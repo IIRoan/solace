@@ -25,13 +25,22 @@ type FrameTypography = {
   lineHeight: string;
   linkColor: string;
   borderColor: string;
-  colorScheme: string;
+  colorScheme: "light" | "dark" | "light dark" | "dark light";
 };
 
 /** Computed styles go into the frame's stylesheet, so nothing that could close the style element survives. */
 function cssValue(value: string, fallback: string): string {
   const cleaned = value.replace(/[<>{};]/g, "").trim();
   return cleaned || fallback;
+}
+
+function quoteColorScheme(value: string | undefined): FrameTypography["colorScheme"] {
+  switch (value) {
+    case "light": return "light";
+    case "dark": return "dark";
+    case "dark light": return "dark light";
+    default: return "light dark";
+  }
 }
 
 function readTypography(editorDom: HTMLElement): FrameTypography {
@@ -45,7 +54,7 @@ function readTypography(editorDom: HTMLElement): FrameTypography {
     lineHeight: cssValue(style?.lineHeight ?? "", "1.6"),
     linkColor: cssValue(rootStyle?.getPropertyValue("--accent") ?? "", "currentColor"),
     borderColor: cssValue(rootStyle?.getPropertyValue("--border") ?? "", "rgba(128,128,128,.4)"),
-    colorScheme: cssValue(rootStyle?.colorScheme ?? "", "light dark"),
+    colorScheme: quoteColorScheme(rootStyle?.colorScheme),
   };
 }
 

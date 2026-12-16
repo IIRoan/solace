@@ -21,6 +21,27 @@ async function withEditor(content: string, run: (editor: Editor) => void) {
 const HOSTILE_QUOTE = '<div data-quoted-html><p>Quoted line</p><img src="x" onerror="window.alert(1)"><script>alert(2)</script></div>';
 
 describe("quoted mail", () => {
+  it.each([
+    ["light", "light"],
+    ["dark", "dark"],
+    ["light dark", "light dark"],
+    ["dark light", "dark light"],
+    ["custom-theme", "light dark"],
+  ])("uses a supported frame color scheme for %s", async (scheme, expected) => {
+    const root = document.documentElement.style;
+    const previous = root.colorScheme;
+    try {
+      root.colorScheme = scheme;
+      await withEditor(HOSTILE_QUOTE, (editor) => {
+        const frame = editor.view.dom.querySelector<HTMLIFrameElement>(".quoted-html-island iframe");
+        const doc = new DOMParser().parseFromString(frame?.srcdoc ?? "", "text/html");
+        expect(doc.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe(expected);
+      });
+    } finally {
+      root.colorScheme = previous;
+    }
+  });
+
   it("renders the quote in a script-less sandboxed frame and keeps hostile markup out of it and the outgoing body", async () => {
     await withEditor(`<p>Reply</p>${HOSTILE_QUOTE}`, (editor) => {
       const frame = editor.view.dom.querySelector<HTMLIFrameElement>(".quoted-html-island iframe");

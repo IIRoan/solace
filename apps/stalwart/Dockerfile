@@ -1,7 +1,7 @@
 FROM stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65
 
 ARG STALWART_CLI_VERSION=2.0.1
-ARG BUILD_TIMESTAMP=2026-12-14-v1.3.0
+ARG BUILD_TIMESTAMP=2026-12-16-v1.3.0
 
 USER root
 
@@ -12,6 +12,9 @@ RUN sh /tmp/install-stalwart.sh && rm /tmp/install-stalwart.sh
 RUN apt-get -o Acquire::Retries=0 update \
     && apt-get -o Acquire::Retries=0 upgrade -yq \
     && apt-get install -yq --no-install-recommends curl xz-utils \
+    && for package in passwd login.defs; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.17.5-0+deb13u1' || exit 1; \
+    done \
     && curl -fsSL "https://github.com/stalwartlabs/cli/releases/download/v${STALWART_CLI_VERSION}/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz" \
         | tar xJ -C /tmp \
     && mv /tmp/stalwart-cli-x86_64-unknown-linux-gnu/stalwart-cli /usr/local/bin/stalwart-cli \

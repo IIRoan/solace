@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -75,6 +75,40 @@ test("verify the Flux artifact digest before extracting its release request", as
   assert.deepEqual(await readRequests(api, download), { notifications: revision });
   artifact.digest = `sha256:${"0".repeat(64)}`;
   await assert.rejects(readRequests(api, download), /integrity check/);
+});
+
+test("the planner replaces a complete request once and preserves the previous revision on a retry", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "solace-release-planner-"));
+  const path = join(cwd, "requests.json");
+  const git = (...args: string[]) => execFileSync("git", [
+    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args,
+  ], { cwd, encoding: "utf8" }).trim();
+  const plan = (before: string, head: string) => execFileSync(process.execPath, [
+    "--no-env-file", join(import.meta.dir, "solace-release-request.mts"), before, head, path,
+  ], { cwd, stdio: "pipe" });
+  try {
+    git("init", "-q");
+    git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "initial");
+    const before = git("rev-parse", "HEAD");
+    plan(before, before);
+    const initial = statSync(path).ino;
+    mkdirSync(join(cwd, "apps/stalwart"), { recursive: true });
+    writeFileSync(join(cwd, "apps/stalwart/Dockerfile"), "FROM scratch\n");
+    git("add", "apps/stalwart/Dockerfile");
+    git("commit", "--no-gpg-sign", "-qm", "mail image");
+    const head = git("rev-parse", "HEAD");
+    plan(before, head);
+    const updated = statSync(path).ino;
+    assert.notEqual(updated, initial);
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).data, { sourceRevision: head, stalwart: head });
+    plan(before, head);
+    assert.equal(statSync(path).ino, updated);
+    writeFileSync(path, "invalid");
+    assert.throws(() => plan(before, head));
+    assert.equal(readFileSync(path, "utf8"), "invalid");
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
 });
 
 test("only changes in production build inputs request images", () => {
