@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     name: Test API
-    runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "3"

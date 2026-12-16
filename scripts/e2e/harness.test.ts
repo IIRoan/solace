@@ -1589,11 +1589,13 @@ it("iOS failures export fixed Maestro progress from their own private logs", asy
   }
 });
 
-it("iOS journeys get an hour on the Intel simulator and Android journeys ten minutes", async () => {
+it("only iOS calendar authentication allows extra time for sign-in and driver exit", async () => {
   for (const [platform, app, name, duration, limit] of [
-    ["ios", "calendar", "01-authentication", 3600, 3600],
-    ["ios", "calendar", "06-categories", 3601, 3600],
-    ["ios", "mail", "01-unlock-and-draft", 1, 3600],
+    ["ios", "calendar", "01-authentication", 1260, 1500],
+    ["ios", "calendar", "01-authentication", 1501, 1500],
+    ["ios", "calendar", "06-categories", 1201, 1200],
+    ["ios", "mail", "01-unlock-and-draft", 1, 1200],
+    ["ios", "mail", "01-authentication", 1, 1200],
     ["android", "calendar", "01-authentication", 1, 600],
   ] as const) {
     journeyRoot();
@@ -1634,7 +1636,7 @@ it("only iOS journeys get a unique Maestro state and passing journeys export no 
   expect(environments.map((env) => "MAESTRO_CLI_LOG_PATTERN_FILE" in env)).toEqual([false, false, true]);
   expect(environments[2]).toMatchObject(inherited);
   expect(results.map(({ passed }) => passed)).toEqual([true, true, false]);
-  expect(timeouts).toEqual([3600, 3600, 600]);
+  expect(timeouts).toEqual([1200, 1200, 600]);
   expect(existsSync(join(root, "artifacts/progress"))).toBe(false);
 });
 

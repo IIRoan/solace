@@ -1,11 +1,10 @@
 appId: ${APP_ID}
 ---
-# One screen query on the Intel simulator can take over a minute while it is busy.
 - extendedWaitUntil:
     visible:
       id: ${INPUT_ID}
       enabled: true
-    timeout: 180000
+    timeout: 30000
 - tapOn:
     id: ${INPUT_ID}
     enabled: true
@@ -15,11 +14,11 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
-      # The swipe-typing introduction can replace the keyboard when a second field takes focus; on Intel the first keyboard can take minutes.
+      # The swipe-typing introduction can replace the keyboard when a second field takes focus.
       - extendedWaitUntil:
           visible: "(q|Q|Speed up your typing.*)"
-          timeout: 180000
+          timeout: 60000
       - runFlow: dismiss-keyboard-tutorial.yaml
       - extendedWaitUntil:
           visible: "(q|Q)"
-          timeout: 180000
+          timeout: 60000

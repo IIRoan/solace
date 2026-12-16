@@ -25,7 +25,7 @@ jobs:
     if: github.event_name == 'pull_request' || (github.ref_name != github.event.repository.default_branch && github.ref_name != 'master' && github.ref_name != 'main')
     name: ${{ inputs.diagnostic && 'Native E2E diagnostics' || format('Native E2E {0} {1}', inputs.profile, inputs.shard) }} (${{ inputs.platform }})
     timeout-minutes: 240
-    runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
     env:
       SOLACE_E2E: "1"
       SOLACE_E2E_DIAGNOSTIC_TIMINGS: ${{ inputs.diagnostic && '1' || '' }}

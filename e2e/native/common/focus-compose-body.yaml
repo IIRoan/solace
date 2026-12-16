@@ -1,9 +1,8 @@
 appId: ${APP_ID}
 ---
-# The editor page loads in its own WebView, which the busy Intel simulator can take over a minute to start.
 - extendedWaitUntil:
     visible: Message body
-    timeout: 180000
+    timeout: 60000
 # The editor frame can extend behind the keyboard, so its center is not always tappable.
 - tapOn:
     text: Message body
