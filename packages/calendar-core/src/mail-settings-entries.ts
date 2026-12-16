@@ -1,4 +1,4 @@
-import type { z } from "./zod";
+import type * as z from "./zod";
 
 /** Invalid entries are dropped one at a time, so one bad entry never hides the rest. */
 export function normalizeEntries<T>(

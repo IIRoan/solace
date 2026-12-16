@@ -1,6 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import type { ListSection } from "./lists-sections";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export const LISTS_ACCESS_QUERY_KEY = ["lists", "access"] as const;
 export const LIST_IDEAS_QUERY_KEY = ["lists", "ideas"] as const;

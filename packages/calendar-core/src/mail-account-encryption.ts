@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 
 const enabledEncryptionSchema = z.strictObject({
   "@type": z.literal("Enabled"),

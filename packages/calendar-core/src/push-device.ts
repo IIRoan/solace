@@ -1,5 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
-import { z } from "./zod";
+import * as z from "./zod";
 
 /** Keep in sync with CALENDAR_BUNDLE_IDS and MAIL_BUNDLE_IDS in apps/backend/src/push_devices.rs. */
 export const SOLACE_CALENDAR_IOS_BUNDLE_ID = "onl.solace.calendar" as const;

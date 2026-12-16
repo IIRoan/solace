@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as openpgp from "openpgp";
 import { activateSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import {
   clearVaultCache,
   decryptMailMessage,

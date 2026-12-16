@@ -6,7 +6,7 @@ import {
   type SignatureSource,
 } from "./mail-signature";
 import { encodedSize, entryNameError, entryPreview, normalizeEntries } from "./mail-settings-entries";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export const MAIL_SIGNATURE_LIMITS = {
   count: 10,

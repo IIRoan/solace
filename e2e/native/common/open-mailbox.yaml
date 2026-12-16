@@ -8,9 +8,14 @@ appId: ${APP_ID}
           when:
             notVisible: "${MAILBOX}(, [0-9]+ unread)?[.] Switch mailbox"
           commands:
-            - tapOn:
-                text: ".*Switch mailbox"
-                retryTapIfNoChange: false
+            # A retry after a row tap that never landed finds the drawer still open over the header.
+            - runFlow:
+                when:
+                  notVisible: ${MAILBOX}
+                commands:
+                  - tapOn:
+                      text: ".*Switch mailbox"
+                      retryTapIfNoChange: false
             - extendedWaitUntil:
                 visible: ${MAILBOX}
                 timeout: 30000

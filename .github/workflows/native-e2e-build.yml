@@ -15,12 +15,12 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'pull_request' || (github.ref_name != github.event.repository.default_branch && github.ref_name != 'master' && github.ref_name != 'main')
     name: Release app
-    runs-on: ${{ inputs.platform == 'ios' && 'xcode-27' || 'ubuntu-latest' }}
-    timeout-minutes: 100
+    # iOS builds on the Intel image its journeys run on, whose runners are far more often free than xcode-27's.
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
+    timeout-minutes: 120
     env:
-      DEVELOPER_DIR: ${{ inputs.platform == 'ios' && '/Applications/Xcode_27.1.app/Contents/Developer' || '' }}
+      DEVELOPER_DIR: ${{ inputs.platform == 'ios' && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}
       SOLACE_E2E: "1"
       APP_VARIANT: preview
       # The test API advertises localhost, and Mail sends its session only to its own API origin.
@@ -48,31 +48,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "SOLACE_E2E_TOOLCHAIN=${ImageOS:-runner}-${ImageVersion:-current}" >> "$GITHUB_ENV"
+          # Weekly image updates keep the cached apps; the fingerprint names the Xcode and build settings they were compiled with.
+          echo "SOLACE_E2E_TOOLCHAIN=${ImageOS:-runner}" >> "$GITHUB_ENV"
           if [ "$E2E_PLATFORM" != ios ]; then
             sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           fi
-      - name: Fingerprint the native layer
-        id: fingerprint
-        if: inputs.platform == 'ios'
-        shell: bash
-        run: |
-          set -euo pipefail
-          hash="$(bun run scripts/e2e/build.ts fingerprint ios "$E2E_APP")"
-          [[ "$hash" =~ ^[0-9a-f]{40}$ ]]
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - uses: chainguard-actions/actions-cache/restore@46c2783c2418d3de33490be27a0d86c6268bc4fd # v6.1.0
         id: binary
         with:
           path: ${{ runner.temp }}/solace-e2e/binaries
           key: native-e2e-app-v2-${{ inputs.platform }}-${{ inputs.app }}-${{ runner.arch }}-${{ env.SOLACE_E2E_TOOLCHAIN }}-${{ hashFiles('bun.lock', 'package.json', '.bun-version', '.node-version', 'patches/**', 'packages/*/*.json', 'packages/*/*.ts', 'packages/*/*.cts', 'packages/*/*.mts', 'packages/*/src/**', 'packages/*/assets/**', 'packages/native-core/plugins/**', 'apps/native-*/app/**', 'apps/native-*/src/**', 'apps/native-*/assets/**', 'apps/native-*/*.json', 'apps/native-*/*.ts', 'apps/native-*/*.js', 'apps/native-*/*.cts', 'apps/native-*/*.mts', 'babel.config.cts', 'scripts/e2e/build.ts', 'scripts/e2e/common.ts', '.github/workflows/native-e2e-build.yml') }}
-      # JavaScript-only changes reuse the native iOS app and rebuild just its Hermes bundle.
+      - name: Fingerprint the native layer
+        id: fingerprint
+        if: steps.binary.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash="$(bun run scripts/e2e/build.ts fingerprint "$E2E_PLATFORM" "$E2E_APP")"
+          [[ "$hash" =~ ^[0-9a-f]{40}$ ]]
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      # JavaScript-only changes reuse the native app and rebuild just its Hermes bundle.
       - uses: chainguard-actions/actions-cache/restore@46c2783c2418d3de33490be27a0d86c6268bc4fd # v6.1.0
         id: native
-        if: inputs.platform == 'ios' && steps.binary.outputs.cache-hit != 'true'
+        if: steps.binary.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/solace-e2e/native
-          key: native-e2e-native-v1-ios-${{ inputs.app }}-${{ runner.arch }}-${{ env.SOLACE_E2E_TOOLCHAIN }}-${{ steps.fingerprint.outputs.hash }}-${{ hashFiles('patches/**', 'scripts/e2e/build.ts', 'scripts/e2e/common.ts', '.github/workflows/native-e2e-build.yml') }}
+          key: native-e2e-native-v2-${{ inputs.platform }}-${{ inputs.app }}-${{ runner.arch }}-${{ env.SOLACE_E2E_TOOLCHAIN }}-${{ steps.fingerprint.outputs.hash }}-${{ hashFiles('patches/**') }}
       - name: Compile release app
         if: steps.binary.outputs.cache-hit != 'true' && steps.native.outputs.cache-hit != 'true'
         shell: bash
@@ -80,9 +81,9 @@ jobs:
       - name: Refresh the JavaScript bundle in the cached native app
         if: steps.binary.outputs.cache-hit != 'true' && steps.native.outputs.cache-hit == 'true'
         shell: bash
-        run: bun run scripts/e2e/build.ts refresh "$E2E_APP"
+        run: bun run scripts/e2e/build.ts refresh "$E2E_PLATFORM" "$E2E_APP"
       - uses: chainguard-actions/actions-cache/save@46c2783c2418d3de33490be27a0d86c6268bc4fd # v6.1.0
-        if: inputs.platform == 'ios' && steps.binary.outputs.cache-hit != 'true' && steps.native.outputs.cache-hit != 'true'
+        if: steps.binary.outputs.cache-hit != 'true' && steps.native.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/solace-e2e/native
           key: ${{ steps.native.outputs.cache-primary-key }}
