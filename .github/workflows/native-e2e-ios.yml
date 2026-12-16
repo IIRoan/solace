@@ -43,6 +43,7 @@ on:
         default: false
 
 permissions:
+  actions: read
   contents: read
 
 # iOS has its own run, so a failed iOS job can be re-run without waiting for the Android emulator.
@@ -74,15 +75,16 @@ jobs:
       platform: ios
 
   ios:
-    name: ${{ inputs.diagnostic && 'iOS diagnostics' || format('iOS {0} {1}', matrix.app, needs.profile.outputs.profile) }}
+    name: ${{ inputs.diagnostic && 'iOS diagnostics' || format('iOS {0} {1}', needs.profile.outputs.profile, matrix.shard) }}
+    # Every macOS job shares the account's few macOS slots, so device jobs waiting there could starve the builds they wait for.
     needs: [profile, build-ios, build-harness]
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(inputs.diagnostic && '[""]' || '["calendar", "mail"]') }}
+        shard: ${{ fromJSON(inputs.diagnostic && '[""]' || needs.profile.outputs.shards) }}
     uses: ./.github/workflows/native-e2e-journeys.yml
     with:
       platform: ios
       diagnostic: ${{ inputs.diagnostic || false }}
-      smoke: ${{ needs.profile.outputs.profile == 'smoke' }}
-      app: ${{ matrix.app }}
+      profile: ${{ needs.profile.outputs.profile }}
+      shard: ${{ matrix.shard }}

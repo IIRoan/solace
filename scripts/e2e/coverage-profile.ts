@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
 import { host, REPO } from "./common.ts";
+import { SHARDS } from "./run.ts";
 
 const FULL_PATHS = [
   "{.cargo,apps/backend,apps/stalwart,crates,e2e,patches,scripts/e2e,xtask}/**",
@@ -50,7 +51,7 @@ if (import.meta.main) {
   const payload = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
   const profile = chooseProfile(GITHUB_EVENT_NAME, requested, changedPaths(GITHUB_EVENT_NAME, payload));
   console.log(`Native E2E coverage: ${profile}`);
-  appendFileSync(GITHUB_OUTPUT, `profile=${profile}\n`);
+  appendFileSync(GITHUB_OUTPUT, `profile=${profile}\nshards=${JSON.stringify(Object.keys(SHARDS[profile]))}\n`);
   appendFileSync(
     GITHUB_STEP_SUMMARY,
     `Native E2E profile: **${profile}**. Nightly runs, sensitive changes and unavailable diffs use full coverage.\n`,

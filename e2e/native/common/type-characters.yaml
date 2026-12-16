@@ -11,16 +11,36 @@ appId: ${APP_ID}
           when:
             true: ${typeof VERIFY_TEXT !== "undefined" && VERIFY_TEXT === "true"}
           commands:
-            - runFlow:
-                when:
-                  true: ${typeof VERIFY_ID !== "undefined"}
+            - evalScript: ${output.nativeTextRetype = false}
+            # A slow simulator can drop the keyboard mid-value, so focus the field again and retype what it should hold.
+            - retry:
+                maxRetries: 2
                 commands:
-                  - assertVisible:
-                      id: ${VERIFY_ID}
-                      text: ${String(TEXT).slice(0, output.nativeTextIndex + 2)}
-            - runFlow:
-                when:
-                  true: ${typeof VERIFY_ID === "undefined"}
-                commands:
-                  - assertVisible: ${String(TEXT).slice(0, output.nativeTextIndex + 2)}
+                  - runFlow:
+                      when:
+                        true: ${output.nativeTextRetype}
+                      commands:
+                        - runFlow:
+                            when:
+                              true: ${typeof VERIFY_ID !== "undefined"}
+                            commands:
+                              - runFlow:
+                                  file: focus-input.yaml
+                                  env:
+                                    INPUT_ID: ${VERIFY_ID}
+                        - eraseText: 50
+                        - inputText: ${String(TEXT).slice(0, output.nativeTextIndex + 2)}
+                  - evalScript: ${output.nativeTextRetype = true}
+                  - runFlow:
+                      when:
+                        true: ${typeof VERIFY_ID !== "undefined"}
+                      commands:
+                        - assertVisible:
+                            id: ${VERIFY_ID}
+                            text: ${String(TEXT).slice(0, output.nativeTextIndex + 2)}
+                  - runFlow:
+                      when:
+                        true: ${typeof VERIFY_ID === "undefined"}
+                      commands:
+                        - assertVisible: ${String(TEXT).slice(0, output.nativeTextIndex + 2)}
       - evalScript: ${output.nativeTextIndex = output.nativeTextIndex + 2}

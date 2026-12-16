@@ -34,6 +34,7 @@ on:
         default: full
 
 permissions:
+  actions: read
   contents: read
 
 # Android has its own run, so a failed Android job can be re-run without waiting for the iOS simulators.
@@ -64,9 +65,14 @@ jobs:
       platform: android
 
   android:
-    name: Android ${{ needs.profile.outputs.profile }}
-    needs: [profile, build-android, build-harness]
+    name: Android ${{ needs.profile.outputs.profile }} ${{ matrix.shard }}
+    needs: [profile]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.profile.outputs.shards) }}
     uses: ./.github/workflows/native-e2e-journeys.yml
     with:
       platform: android
-      smoke: ${{ needs.profile.outputs.profile == 'smoke' }}
+      profile: ${{ needs.profile.outputs.profile }}
+      shard: ${{ matrix.shard }}
