@@ -157,25 +157,6 @@ export function assertMailVaultGeneration(
     throw new Error("The stored mail vault does not match its version.");
 }
 
-/** What an opened vault still needs: a first rotation, finishing one the server did not complete, or nothing. */
-export function mailKeyRotationStep(input: {
-  vault: RotatableMailVault;
-  directoryFingerprint?: string | null;
-  accountKeyVersion: number;
-  canGenerate: boolean;
-}): "rotate" | "resume" | null {
-  if (input.accountKeyVersion < 2) return null;
-  if (
-    input.vault.vaultVersion >= MAIL_PQ_SIGNED_VAULT_VERSION &&
-    input.directoryFingerprint &&
-    input.directoryFingerprint.toUpperCase() !==
-      input.vault.publicKeyFingerprint.toUpperCase()
-  )
-    return "resume";
-  if (input.vault.vaultVersion >= MAIL_PQ_SIGNED_VAULT_VERSION) return null;
-  return input.canGenerate ? "rotate" : null;
-}
-
 type MailKeyGenerator = {
   enums: { publicKey: object };
   generateKey: (
@@ -327,7 +308,7 @@ export function mailKeyRotationRequest(
   };
 }
 
-/** Moves the vault to a new post-quantum key; the server stores the vault before it switches the mailbox, so a failed call resumes later. */
+/** A rotation keeps historical decryption keys and replaces only the vault that was opened. */
 export async function rotateMailVaultKey<
   Vault extends RotatableMailVault,
 >(input: {
@@ -384,20 +365,6 @@ export async function rotateMailVaultKey<
   );
   assertCurrent();
   return { vault, passphrase: secret, stored };
-}
-
-/** Finishes a rotation whose vault the server stored before it could switch the mailbox; it never makes another key. */
-export async function resumeMailKeyRotation(input: {
-  opened: OpenedMailVault<RotatableMailVault>;
-  isCurrent: () => boolean;
-  submit: (request: MailKeyRotationRequest) => Promise<unknown>;
-}): Promise<void> {
-  if (!input.isCurrent()) throw new Error("Mail encryption session changed.");
-  const { vault, stored } = input.opened;
-  await input.submit(
-    mailKeyRotationRequest(vault, stored, stored.encryptedVaultB64),
-  );
-  if (!input.isCurrent()) throw new Error("Mail encryption session changed.");
 }
 
 /** Writes a vault change over the vault it read; on a conflict it reopens the stored vault and applies the change again. */

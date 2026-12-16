@@ -1,3 +1,4 @@
+import { accountWithHistory } from "../../../../packages/e2ee/src/__tests__/account-key-fixture";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { webcrypto } from "node:crypto";
 import {
@@ -65,7 +66,7 @@ async function notificationFixture() {
   const crypto = webcrypto as unknown as CryptoProvider;
   const e2ee = createE2eeModule(crypto);
   const retired = await e2ee.generateAccountKey();
-  const accountKey = await e2ee.migrateAccountKey(retired);
+  const accountKey = await accountWithHistory(e2ee, retired);
   const oldKey = await importNotificationKey(
     crypto,
     await deriveNotificationKeyBytes(crypto, retired),

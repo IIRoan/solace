@@ -3,29 +3,26 @@
 use solace_api_types::SuccessMessage;
 use solace_api_types::e2ee::{
     E2eeAlgorithms, E2eeBootstrap, EncryptionCalendar, EncryptionCategory, EncryptionDevice,
-    EncryptionEvent, EncryptionMigrationStatus, PasswordEnvelope, PasswordEnvelopeRequest,
-    RegisterDeviceRequest, ResetSnapshot,
+    EncryptionEvent, PasswordEnvelope, PasswordEnvelopeRequest, RegisterDeviceRequest,
+    ResetSnapshot,
 };
 
 pub use super::queries::PasswordKeys;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
 };
 
 use super::queries::{self, DeviceKeys, EventRow};
 use crate::auth::guard::RouteUser;
 use crate::db::entities::{
-    calendar, event_category, mail_directory_entry, mail_vault_backup, user_encryption_device,
-    user_encryption_password,
+    calendar, event_category, user, user_encryption_device, user_encryption_password,
 };
 use crate::error::AppError;
 use crate::http::zod::js_trim;
 use crate::instant;
 use crate::state::AppState;
 
-const DEFAULT_PUBLIC_KEY_ALGORITHM: &str = "RSA-OAEP-256";
-const DEFAULT_WRAP_ALGORITHM: &str = "RSA-OAEP-256";
+const LOCAL_DEVICE_WRAP: &str = "AES-GCM-256-LOCAL-v2";
 const PBKDF2_ALGORITHM: &str = "PBKDF2-SHA-256";
 const ARGON2ID_ALGORITHM: &str = "Argon2id";
 const DEFAULT_PASSWORD_WRAP_ALGORITHM: &str = "AES-GCM-256";
@@ -37,64 +34,15 @@ const DEFAULT_PASSWORD_KDF_ITERATIONS: i32 = 310_000;
 const ARGON2ID_PASSES: std::ops::RangeInclusive<i32> =
     crate::crypto_policy::PASSWORD_PASSES_MIN..=crate::crypto_policy::PASSWORD_PASSES_MAX;
 
-pub async fn migration_status(
-    state: &AppState,
-    user: &RouteUser,
-) -> Result<EncryptionMigrationStatus, AppError> {
-    let account_key_version = account_key_version(&state.db, &user.id).await?;
-    let directory = mail_directory_entry::Entity::find()
-        .select_only()
-        .column(mail_directory_entry::Column::Id)
-        .column(mail_directory_entry::Column::KeyAlgorithm)
-        .filter(
-            Condition::any()
-                .add(mail_directory_entry::Column::UserId.eq(&user.id))
-                .add(
-                    Condition::all()
-                        .add(mail_directory_entry::Column::UserId.is_null())
-                        .add(
-                            mail_directory_entry::Column::Email
-                                .eq(user.email.trim().to_lowercase()),
-                        ),
-                ),
-        )
-        .order_by_asc(mail_directory_entry::Column::UserId)
-        .into_tuple::<(String, String)>()
-        .one(&state.db)
+pub(crate) async fn lock_account<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    user::Entity::find_by_id(user_id)
+        .lock_exclusive()
+        .one(db)
         .await?;
-    let mail_required = directory.is_some();
-    let mail_key_version = if let Some((directory_id, key_algorithm)) = directory {
-        let vault = mail_vault_backup::Entity::find()
-            .select_only()
-            .column(mail_vault_backup::Column::VaultVersion)
-            .column(mail_vault_backup::Column::WrapAlgorithm)
-            .filter(mail_vault_backup::Column::DirectoryEntryId.eq(directory_id))
-            .into_tuple::<(i32, Option<String>)>()
-            .one(&state.db)
-            .await?;
-        let key_version = match key_algorithm.as_str() {
-            "openpgp-mldsa65-ed25519-mlkem768-x25519" => 3,
-            "openpgp-mlkem768-x25519" => 2,
-            _ => 1,
-        };
-        if key_version >= 2
-            && vault.is_some_and(|(version, wrapping)| {
-                version >= key_version && wrapping.as_deref() == Some("e2ee-account-key-v2")
-            })
-        {
-            key_version
-        } else {
-            1
-        }
-    } else {
-        0
-    };
-    Ok(EncryptionMigrationStatus {
-        account_key_version,
-        mail_key_version,
-        mail_required,
-        migrated: account_key_version >= 2 && (!mail_required || mail_key_version >= 3),
-    })
+    Ok(())
 }
 
 pub async fn bootstrap(state: &AppState, user: &RouteUser) -> Result<E2eeBootstrap, AppError> {
@@ -103,14 +51,14 @@ pub async fn bootstrap(state: &AppState, user: &RouteUser) -> Result<E2eeBootstr
         queries::password_envelope(&state.db, &user.id),
         queries::calendars(&state.db, &user.id, false),
     )?;
-    let recovery_kit_required =
-        password_envelope.is_none() && super::recovery::has_legacy_kit(&state.db, &user.id).await?;
+    let recovery_kit_required = password_envelope.is_none()
+        && super::recovery::has_wrapped_kit(&state.db, &user.id).await?;
     Ok(E2eeBootstrap {
         enabled: true,
         algorithms: E2eeAlgorithms {
             content: "AES-GCM-256".into(),
             blind_index: "HMAC-SHA-256".into(),
-            wrapping: DEFAULT_WRAP_ALGORITHM.into(),
+            wrapping: LOCAL_DEVICE_WRAP.into(),
             password_wrapping: DEFAULT_PASSWORD_WRAP_ALGORITHM.into(),
         },
         devices: devices.into_iter().map(device_record).collect(),
@@ -151,35 +99,18 @@ fn required(value: &str, message: &str, field: &str) -> Result<String, AppError>
     Ok(value.to_owned())
 }
 
-/// A device's server copy of its wrapped keys: both or neither, and `""` in both when the device keeps them only on itself.
-fn device_wrapped_keys(
-    account: Option<&str>,
-    search: Option<&str>,
-) -> Result<(String, String), AppError> {
-    match (account, search) {
-        (None, None) => Ok((String::new(), String::new())),
-        (account, search) => Ok((
-            required(
-                account.unwrap_or_default(),
-                "Wrapped account key is required",
-                "wrappedAccountKey",
-            )?,
-            required(
-                search.unwrap_or_default(),
-                "Wrapped search key is required",
-                "wrappedSearchKey",
-            )?,
-        )),
-    }
-}
-
 /// The account and search keys wrapped for a password or recovery key, and their key version.
 pub(super) fn wrapped_keys(
     account: &str,
     search: &str,
     key_version: Option<i32>,
 ) -> Result<(String, String, i32), AppError> {
-    let (account, search) = device_wrapped_keys(Some(account), Some(search))?;
+    let account = required(
+        account,
+        "Wrapped account key is required",
+        "wrappedAccountKey",
+    )?;
+    let search = required(search, "Wrapped search key is required", "wrappedSearchKey")?;
     Ok((account, search, self::key_version(key_version)?))
 }
 
@@ -250,44 +181,32 @@ pub async fn register_device(
 ) -> Result<EncryptionDevice, AppError> {
     let device_id = required(&request.device_id, "Device ID is required", "deviceId")?;
     let public_key = required(&request.public_key, "Public key is required", "publicKey")?;
-    let (wrapped_account_key, wrapped_search_key) = device_wrapped_keys(
-        request.wrapped_account_key.as_deref(),
-        request.wrapped_search_key.as_deref(),
-    )?;
     let key_version = key_version(request.key_version)?;
+    if key_version != 2
+        || public_key != "local-device-key-v2"
+        || request.public_key_algorithm.as_deref() != Some(LOCAL_DEVICE_WRAP)
+        || request.wrap_algorithm.as_deref() != Some(LOCAL_DEVICE_WRAP)
+    {
+        return Err(AppError::Conflict(
+            "Update Solace to register this device's encryption keys.".into(),
+        ));
+    }
     let keys = DeviceKeys {
-        // Older clients still send a label such as "iPhone"; nothing shows it, so it is not kept.
         device_label: None,
         public_key,
-        public_key_algorithm: trimmed_or(
-            request.public_key_algorithm.as_deref(),
-            DEFAULT_PUBLIC_KEY_ALGORITHM,
-        ),
-        wrapped_account_key,
-        wrapped_search_key,
-        wrap_algorithm: trimmed_or(request.wrap_algorithm.as_deref(), DEFAULT_WRAP_ALGORITHM),
+        public_key_algorithm: LOCAL_DEVICE_WRAP.into(),
+        wrap_algorithm: LOCAL_DEVICE_WRAP.into(),
         key_version,
     };
     let transaction = state.db.begin().await?;
-    super::migration::lock_account(&transaction, &user.id).await?;
+    lock_account(&transaction, &user.id).await?;
     if requires_key_recovery(&transaction, &user.id).await? {
         return Err(AppError::Conflict(KEY_RECOVERY_REQUIRED.into()));
     }
-    if let Some(envelope) = queries::password_envelope(&transaction, &user.id).await? {
-        if keys.key_version != envelope.key_version {
-            return Err(AppError::Conflict(
-                "Sign in again to update this device's encryption keys.".into(),
-            ));
-        }
-        if envelope.key_version >= 2
-            && (keys.wrap_algorithm != "AES-GCM-256-LOCAL-v2"
-                || keys.public_key_algorithm != "AES-GCM-256-LOCAL-v2"
-                || keys.public_key != "local-device-key-v2")
-        {
-            return Err(AppError::Conflict(
-                "Update Solace to register this device's encryption keys.".into(),
-            ));
-        }
+    if let Some(envelope) = queries::password_envelope(&transaction, &user.id).await?
+        && keys.key_version != envelope.key_version
+    {
+        return Err(AppError::Conflict(KEY_RECOVERY_REQUIRED.into()));
     }
     let device = queries::upsert_device(&transaction, &user.id, device_id, keys).await?;
     transaction.commit().await?;
@@ -350,8 +269,13 @@ pub async fn store_password_envelope(
         request.expected_wrapped_account_key.clone(),
     );
     let keys = password_keys(request)?;
+    if keys.key_version != 2 {
+        return Err(AppError::Conflict(
+            "Enrollment requires account key version 2.".into(),
+        ));
+    }
     let transaction = state.db.begin().await?;
-    super::migration::lock_account(&transaction, &user.id).await?;
+    lock_account(&transaction, &user.id).await?;
     if let Some(current) = queries::password_envelope(&transaction, &user.id).await? {
         if create_only || was_initial || supplied_proof {
             return Ok(password_record(current));
@@ -365,7 +289,7 @@ pub async fn store_password_envelope(
         }
         if keys.key_version != current.key_version {
             return Err(AppError::Conflict(
-                "Use the encryption migration before changing key generations.".into(),
+                "Encryption key generation changed.".into(),
             ));
         }
     } else {
@@ -375,7 +299,7 @@ pub async fn store_password_envelope(
         let current = crate::auth::store::credential_account(&transaction, &user.id)
             .await?
             .and_then(|account| account.password);
-        if current != credential || ((keys.key_version >= 2 || supplied_proof) && !verified) {
+        if current != credential || !verified {
             return Err(AppError::Conflict(
                 "Sign in again before setting up encryption.".into(),
             ));
@@ -400,7 +324,7 @@ pub async fn requires_key_recovery<C: ConnectionTrait>(
     user_id: &str,
 ) -> Result<bool, sea_orm::DbErr> {
     Ok(!has_password_envelope(db, user_id).await?
-        && super::recovery::has_legacy_kit(db, user_id).await?)
+        && super::recovery::has_wrapped_kit(db, user_id).await?)
 }
 
 /// Stores `keys` on `db`, which a password change passes as the transaction that also writes the new hash.
@@ -409,7 +333,7 @@ pub async fn store_password_keys<C: ConnectionTrait>(
     user_id: &str,
     keys: PasswordKeys,
 ) -> Result<(), sea_orm::DbErr> {
-    super::migration::lock_account(db, user_id).await?;
+    lock_account(db, user_id).await?;
     if let Some(current) = queries::password_envelope(db, user_id).await?
         && current.key_version != keys.key_version
     {
@@ -560,14 +484,20 @@ pub async fn account_key_version<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<i32, sea_orm::DbErr> {
-    Ok(user_encryption_password::Entity::find()
+    Ok(envelope_key_version(db, user_id).await?.unwrap_or(1))
+}
+
+pub(crate) async fn envelope_key_version<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<Option<i32>, sea_orm::DbErr> {
+    user_encryption_password::Entity::find()
         .select_only()
         .column(user_encryption_password::Column::KeyVersion)
         .filter(user_encryption_password::Column::UserId.eq(user_id))
         .into_tuple::<i32>()
         .one(db)
-        .await?
-        .unwrap_or(1))
+        .await
 }
 
 #[cfg(test)]
@@ -677,28 +607,6 @@ mod tests {
             ),
         ] {
             let error = field_of(password_keys(request));
-            assert!(error.contains(field), "{field}: {error}");
-        }
-    }
-
-    #[test]
-    fn device_keys_are_both_or_neither() {
-        assert_eq!(
-            device_wrapped_keys(None, None).expect("no copy"),
-            (String::new(), String::new())
-        );
-        assert_eq!(
-            device_wrapped_keys(Some(" a "), Some("b")).expect("copy"),
-            ("a".to_owned(), "b".to_owned())
-        );
-        for (account, search, field) in [
-            (Some("a"), None, "wrappedSearchKey"),
-            (None, Some("b"), "wrappedAccountKey"),
-        ] {
-            let error = format!(
-                "{:?}",
-                device_wrapped_keys(account, search).expect_err("half a copy")
-            );
             assert!(error.contains(field), "{field}: {error}");
         }
     }

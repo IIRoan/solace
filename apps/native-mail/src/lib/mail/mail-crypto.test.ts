@@ -2,7 +2,6 @@ import {
   activateSessionData,
   closeSessionData,
 } from "@workspace/native-core/lib/session-data-lifecycle";
-import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-mail-migration";
 /**
  * Tests for mail-crypto.ts
  *
@@ -40,14 +39,6 @@ jest.mock("@workspace/logger", () => ({
     info: jest.fn(),
   }),
 }));
-
-jest.mock("@workspace/native-core/lib/account-mail-migration", () => ({
-  subscribeMailKeyMigration: jest.fn(),
-}));
-jest.mock("@workspace/native-core/lib/e2ee-session", () => ({
-  getActiveE2eeSession: () => ({ userId: "u1" }),
-}));
-const onMigration = jest.mocked(subscribeMailKeyMigration).mock.calls[0]?.[0];
 
 const mockGetVaultBackup = jest.fn();
 const mockUpsertAccountVaultBackup = jest.fn();
@@ -182,7 +173,6 @@ const MOCK_DECRYPTED_KEY = {
   getFingerprint: () => MOCK_VAULT.publicKeyFingerprint.toLowerCase(),
 } as any;
 
-
 const mockGetBlobAsText = jest.fn();
 
 function buildRuntime(overrides?: Partial<MailRuntime["config"]>): MailRuntime {
@@ -265,30 +255,6 @@ describe("mail-crypto", () => {
   // ── ensureVaultLoaded ──────────────────────────────────────────────────────
 
   describe("ensureVaultLoaded", () => {
-    it("reopens the activated vault when background migration finishes during an older load", async () => {
-      let finish: (vault: typeof MOCK_VAULT) => void = () => undefined;
-      let entered: () => void = () => undefined;
-      const loading = new Promise<void>((resolve) => { entered = resolve; });
-      mockSuccessfulVaultLoad();
-      mockUnlockVault.mockReset().mockImplementationOnce(() => {
-        entered();
-        return new Promise<typeof MOCK_VAULT>((resolve) => { finish = resolve; });
-      });
-      const runtime = buildRuntime();
-      const pending = ensureVaultLoaded(runtime);
-      await loading;
-      if (!onMigration) throw new Error("Migration listener was not registered.");
-      onMigration("u1");
-      mockSuccessfulVaultLoad(2);
-      const upgraded = { ...MOCK_VAULT, vaultVersion: 2, publicKeyFingerprint: "1122334455" };
-      mockUnlockVault.mockReset().mockResolvedValueOnce(upgraded);
-      finish(MOCK_VAULT);
-
-      const opened = await pending;
-      expect(opened.vault.publicKeyFingerprint).toBe(upgraded.publicKeyFingerprint);
-      expect(await ensureVaultLoaded(runtime)).toBe(opened);
-      expect(mockGetVaultBackup).toHaveBeenCalledTimes(2);
-    });
 
     it("opens a sealed vault with the unwrapped secret", async () => {
       mockSuccessfulVaultLoad();

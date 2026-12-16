@@ -13,6 +13,7 @@ async function envelopeFor(password: string) {
     e2ee.generateAccountKey(),
     e2ee.generateBlindIndexKey(),
   ]);
+  registerAccountKeyRing(accountKey, []);
   return {
     accountKey,
     envelope: await e2ee.createPasswordEnvelope(
@@ -112,22 +113,23 @@ describe("unwrapSignInPasswordEnvelope", () => {
     await expect(sameKey(accountKey, opened.accountKey)).resolves.toBe("probe");
   });
 
-  it("opens a version 1 envelope an earlier web client wrapped with the trimmed password", async () => {
-    const { accountKey, envelope } = await envelopeFor(SPACED.trim());
-    expect(envelope.keyVersion).toBe(1);
+  it("refuses a retired root even when the device remembers its salt", async () => {
+    const { accountKey, envelope } = await envelopeFor(SPACED);
+    const retired = { ...envelope, keyVersion: 1 };
+    const unwrapPasswordEnvelope =
+      jest.fn<typeof e2ee.unwrapPasswordEnvelope>();
     await expect(
-      e2ee.unwrapPasswordEnvelope(SPACED, envelope),
+      unwrapSignInPasswordEnvelope({ unwrapPasswordEnvelope }, SPACED, retired),
     ).rejects.toThrow();
-    const opened = await unwrapSignInPasswordEnvelope(e2ee, SPACED, envelope);
-    await expect(sameKey(accountKey, opened.accountKey)).resolves.toBe("probe");
+    expect(unwrapPasswordEnvelope).not.toHaveBeenCalled();
     await expect(
       resolveDeviceEnvelopeSalt(e2ee, {
-        storedSalt: null,
-        envelope,
-        password: SPACED,
         accountKey,
+        envelope: retired,
+        storedSalt: retired.kdfSalt,
+        password: SPACED,
       }),
-    ).resolves.toBe(envelope.kdfSalt);
+    ).resolves.toBeNull();
   });
 
   it("never retries a version 2 envelope with the trimmed password", async () => {
@@ -148,7 +150,7 @@ describe("unwrapSignInPasswordEnvelope", () => {
   });
 
   it.each(["   ", "no surrounding spaces"])(
-    "tries %j only once, since trimming leaves nothing new to try",
+    "tries the exact password %j only once",
     async (password) => {
       const { envelope } = await envelopeFor("other");
       const unwrapPasswordEnvelope = jest.fn(() =>

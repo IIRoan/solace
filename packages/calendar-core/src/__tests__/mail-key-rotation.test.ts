@@ -3,8 +3,7 @@ import {
   canOpenMailVaultSecret,
   isPostQuantumMailKey,
   hasPostQuantumMailSignatures,
-  mailKeyRotationStep,
-  resumeMailKeyRotation,
+  mailKeyRotationRequest,
   rotateMailVaultKey,
   supportsPostQuantumMailKeys,
   updateMailVault,
@@ -41,31 +40,6 @@ it("recognizes v6 hybrid signatures while preserving the previous confidentialit
       subkeys: [...signed.subkeys, { keyPacket: { algorithm: 25 } }],
     }),
   ).toBe(false);
-});
-
-it("upgrades an already encrypted mailbox to the current signing profile", () => {
-  const vault = { ...opened().vault, vaultVersion: 2 };
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: true }),
-  ).toBe("rotate");
-  expect(
-    mailKeyRotationStep({
-      vault,
-      accountKeyVersion: 2,
-      canGenerate: false,
-    }),
-  ).toBeNull();
-});
-
-it("replaces a pending older profile instead of resuming an unsupported writer", () => {
-  expect(
-    mailKeyRotationStep({
-      vault: { ...opened().vault, vaultVersion: 2 },
-      directoryFingerprint: "OLDER",
-      accountKeyVersion: 2,
-      canGenerate: true,
-    }),
-  ).toBe("rotate");
 });
 
 it("refuses a stored vault relabeled as another signing generation", () => {
@@ -133,17 +107,7 @@ function rotation() {
   };
 }
 
-it("waits for the fresh account root and a crypto engine that supports the standard algorithm", () => {
-  const vault = opened().vault;
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 1, canGenerate: true }),
-  ).toBeNull();
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: false }),
-  ).toBeNull();
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: true }),
-  ).toBe("rotate");
+it("requires a crypto engine that supports the standard algorithm", () => {
   expect(
     supportsPostQuantumMailKeys({ enums: { publicKey: { x25519: 25 } } }),
   ).toBe(false);
@@ -154,48 +118,15 @@ it("waits for the fresh account root and a crypto engine that supports the stand
   ).toBe(true);
 });
 
-it("keeps a pending key and resumes activation instead of generating another key", async () => {
-  const input = rotation();
-  const pending = await rotateMailVaultKey(input);
-  expect(
-    mailKeyRotationStep({
-      vault: pending.vault,
-      directoryFingerprint: "LEGACY",
-      accountKeyVersion: 2,
-      canGenerate: false,
-    }),
-  ).toBe("resume");
-  expect(
-    mailKeyRotationStep({
-      vault: pending.vault,
-      directoryFingerprint: "postquantum",
-      accountKeyVersion: 2,
-      canGenerate: true,
-    }),
-  ).toBeNull();
-  await resumeMailKeyRotation({
-    opened: pending,
-    isCurrent: () => true,
-    submit: input.submit,
-  });
-  expect(input.rekey).toHaveBeenCalledTimes(1);
-  expect(input.submit).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      fingerprint: "POSTQUANTUM",
-      expectedEncryptedVaultB64: "new-vault-ciphertext",
-    }),
-  );
-});
-
-it("refuses activation of a pending superseded profile", async () => {
-  const pending = opened();
-  pending.vault.vaultVersion = 2;
-  pending.stored.vaultVersion = 2;
-  const submit = jest.fn();
-  await expect(
-    resumeMailKeyRotation({ opened: pending, isCurrent: () => true, submit }),
-  ).rejects.toThrow("Upgrade the mail vault");
-  expect(submit).not.toHaveBeenCalled();
+it("rejects a superseded signing profile before submitting the vault", () => {
+  const { vault, stored } = opened();
+  expect(() =>
+    mailKeyRotationRequest(
+      { ...vault, vaultVersion: 2 },
+      { ...stored, vaultVersion: 2 },
+      stored.encryptedVaultB64,
+    ),
+  ).toThrow("Upgrade the mail vault");
 });
 
 it("seals the current and retired keys with a fresh secret before requesting activation", async () => {
@@ -337,20 +268,10 @@ it("bounds repeated label conflicts and immediately surfaces other failures", as
   }
 });
 
-it("rejects late save and activation results after the account changes", async () => {
+it("rejects late save results after the account changes", async () => {
   const input = rotation();
   const pending = await rotateMailVaultKey(input);
   let current = true;
-  await expect(
-    resumeMailKeyRotation({
-      opened: pending,
-      isCurrent: () => current,
-      submit: async () => {
-        current = false;
-      },
-    }),
-  ).rejects.toThrow("session changed");
-  current = true;
   await expect(
     updateMailVault({
       opened: pending,

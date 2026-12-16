@@ -42,7 +42,7 @@ import {
 } from "./notification-title-crypto";
 import { SECURE_STORE_KEYS } from "./constants";
 import { getE2eeApiUrl } from "./e2ee-api-url";
-import { getAuthHeaders, calendarApiService } from "./api";
+import { getAuthHeaders } from "./api";
 import {
   deleteChunkedSecureValue,
   readChunkedSecureValue,
@@ -203,7 +203,8 @@ export async function readStoredDevice(
   assertCurrent(isCurrent);
   if (
     envelopeSalt &&
-    (envelopeSalt !== bootstrapData.passwordEnvelope?.kdfSalt ||
+    (bootstrapData.passwordEnvelope?.keyVersion !== 2 ||
+      envelopeSalt !== bootstrapData.passwordEnvelope.kdfSalt ||
       !existingDevice ||
       existingDevice.keyVersion !== bootstrapData.passwordEnvelope?.keyVersion)
   ) {
@@ -424,63 +425,6 @@ export async function unwrapStoredDeviceKeys(
   return { accountKey, blindIndexKey };
 }
 
-// TODO(crypto-maintainers): Remove after the client and rollback retirement gates in docs/post-quantum-migration.md.
-export async function migratePasswordAccountKeys(
-  e2ee: E2eeModule,
-  apiBaseUrl: string,
-  password: string,
-  email: string | undefined,
-  envelope: NonNullable<E2eeBootstrapResponse["passwordEnvelope"]>,
-  suppliedKeys?: { accountKey: CryptoKey; blindIndexKey: CryptoKey },
-  isCurrent: () => boolean = () => true,
-): Promise<{
-  accountKey: CryptoKey;
-  blindIndexKey: CryptoKey;
-  envelope: typeof envelope;
-}> {
-  const opened =
-    suppliedKeys ??
-    (await unwrapSignInPasswordEnvelope(e2ee, password, envelope));
-  if (envelope.keyVersion >= 2) return { ...opened, envelope };
-  if (!email) throw new Error("Sign in again before migrating encryption.");
-  const enrollmentAuthKey = await e2ee.deriveAuthKey(password, email);
-  const next = await e2ee.migrateAccountKey(opened.accountKey);
-  const sealed = await e2ee.createPasswordEnvelope(
-    next,
-    opened.blindIndexKey,
-    password,
-  );
-  assertCurrent(isCurrent);
-  await calendarApiService
-    .migrateAccountKeys(
-      {
-        expectedKdfSalt: envelope.kdfSalt,
-        expectedWrappedAccountKey: envelope.wrappedAccountKey,
-        passwordEnvelope: { ...sealed, enrollmentAuthKey },
-      },
-      { isCurrent },
-    )
-    .catch(async (error: unknown) => {
-      assertCurrent(isCurrent);
-      const latest = await fetchE2eeBootstrap(apiBaseUrl);
-      assertCurrent(isCurrent);
-      if (!latest?.passwordEnvelope || latest.passwordEnvelope.keyVersion < 2)
-        throw error;
-    });
-  assertCurrent(isCurrent);
-  const latest = await fetchE2eeBootstrap(apiBaseUrl);
-  if (!latest?.passwordEnvelope || latest.passwordEnvelope.keyVersion < 2) {
-    throw new Error("Encryption migration was not confirmed.");
-  }
-  assertCurrent(isCurrent);
-  const keys = await unwrapSignInPasswordEnvelope(
-    e2ee,
-    password,
-    latest.passwordEnvelope,
-  );
-  return { ...keys, envelope: latest.passwordEnvelope };
-}
-
 export async function putPasswordEnvelope({
   e2ee,
   session,
@@ -500,11 +444,7 @@ export async function putPasswordEnvelope({
   /** The address the sign-in password belongs to, so a first envelope proves it is wrapped with that password. */
   enrollmentEmail?: string;
   expected?: { kdfSalt: string; wrappedAccountKey: string };
-}): Promise<{
-  accountKey: CryptoKey;
-  blindIndexKey: CryptoKey;
-  envelope: NonNullable<E2eeBootstrapResponse["passwordEnvelope"]>;
-}> {
+}): Promise<void> {
   await uploadPasswordEnvelope(
     apiBaseUrl,
     {
@@ -543,7 +483,6 @@ export async function putPasswordEnvelope({
   }
   assertCurrent(isCurrent);
   await rememberDeviceEnvelopeSalt(latest.passwordEnvelope.kdfSalt, isCurrent);
-  return { ...keys, envelope: latest.passwordEnvelope };
 }
 
 /** Stores an envelope already wrapped with the password, and remembers its salt as this device's. */

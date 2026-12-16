@@ -19,8 +19,6 @@ import {
 } from "@workspace/calendar-core/mail-mime-parser";
 import { createLogger } from "@workspace/logger";
 import { mailApiService } from "@workspace/native-core/lib/api";
-import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
-import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-mail-migration";
 import {
   assertMailVaultGeneration,
   hasPostQuantumMailSignatures,
@@ -105,18 +103,9 @@ type UnlockedVault = {
 let cachedVault: UnlockedVault | null = null;
 let vaultScope: SessionDataScope | null = null;
 let vaultGeneration = 0;
-let vaultRevision = 0;
 let vaultLoadingPromise: Promise<UnlockedVault> | null = null;
 let unlockGate: Promise<void> | null = null;
 let openUnlockGate: (() => void) | null = null;
-
-subscribeMailKeyMigration((userId) => {
-  if (getActiveE2eeSession()?.userId !== userId) return;
-  vaultRevision += 1;
-  cachedVault = null;
-  vaultLoadingPromise = null;
-  vaultScope = null;
-});
 
 export function isMailVaultCurrent(vault: UnlockedVault): boolean {
   return cachedVault === vault;
@@ -229,7 +218,6 @@ export async function ensureVaultLoaded(
 ): Promise<UnlockedVault> {
   const scope = captureSessionDataScope();
   const generation = vaultGeneration;
-  const revision = vaultRevision;
   const current = () =>
     isSessionDataScopeCurrent(scope) && generation === vaultGeneration;
   if (!current()) throw new Error("The mail session ended.");
@@ -241,7 +229,6 @@ export async function ensureVaultLoaded(
   vaultScope = scope;
   const load = doLoadVault(runtime, scope).then((vault) => {
     if (!current()) throw new Error("The mail session ended.");
-    if (revision !== vaultRevision) return ensureVaultLoaded(runtime);
     cachedVault = vault;
     return vault;
   });

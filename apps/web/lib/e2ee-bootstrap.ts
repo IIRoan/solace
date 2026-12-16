@@ -33,7 +33,6 @@ import {
   generateBlindIndexKey,
   generateDeviceId,
   generateDeviceWrappingKey,
-  migrateAccountKey,
   isWebCryptoAvailable,
   unwrapAccountKey,
   unwrapBlindIndexKey,
@@ -54,7 +53,6 @@ export interface E2eeBootstrapAttempt {
   bootstrap: E2eeBootstrapResponse | null;
   passwordUnlockFailed?: boolean;
   recoveryNeeded?: boolean;
-  upgradeRequired?: boolean;
 }
 
 const bootstrapPromises = new Map<string, Promise<E2eeBootstrapAttempt>>();
@@ -67,7 +65,6 @@ function createAttempt(
   extras?: {
     passwordUnlockFailed?: boolean;
     recoveryNeeded?: boolean;
-    upgradeRequired?: boolean;
   },
 ): E2eeBootstrapAttempt {
   return {
@@ -75,7 +72,6 @@ function createAttempt(
     bootstrap,
     ...(extras?.passwordUnlockFailed ? { passwordUnlockFailed: true } : {}),
     ...(extras?.recoveryNeeded ? { recoveryNeeded: true } : {}),
-    ...(extras?.upgradeRequired ? { upgradeRequired: true } : {}),
   };
 }
 
@@ -130,9 +126,16 @@ async function activateFromRemote(
     return createAttempt(false, bootstrap);
   }
 
+  if (getAccountKeyVersion(accountKey) !== 2) {
+    await rememberStoredDeviceEnvelopeSalt(userId, localRecord.deviceId, null);
+    if (!isBootstrapCurrent(userId, generation))
+      return createAttempt(false, bootstrap);
+    clearActiveE2eeSession();
+    return createAttempt(false, bootstrap, { recoveryNeeded: true });
+  }
   activateSession(userId, remoteRecord.deviceId, accountKey, blindIndexKey);
   // Keys minted while another key's envelope existed must survive sign-out, so a changed envelope is checked again.
-  const verifiedSalt = await resolveDeviceEnvelopeSalt(
+  await resolveDeviceEnvelopeSalt(
     { unwrapPasswordEnvelope, encryptJsonPayload, decryptJsonPayload },
     {
       storedSalt: localRecord.envelopeSalt,
@@ -141,14 +144,9 @@ async function activateFromRemote(
       accountKey,
     },
   )
-    .then(async (salt) => {
-      await rememberStoredDeviceEnvelopeSalt(
-        userId,
-        localRecord.deviceId,
-        salt,
-      );
-      return salt;
-    })
+    .then((salt) =>
+      rememberStoredDeviceEnvelopeSalt(userId, localRecord.deviceId, salt),
+    )
     .catch((error: unknown) => {
       log.warn("Failed to check the device key against the envelope", {
         userId,
@@ -157,26 +155,7 @@ async function activateFromRemote(
     });
   if (!isBootstrapCurrent(userId, generation))
     return createAttempt(false, bootstrap);
-  const password = peekPendingAuthPassword();
-  if (
-    password &&
-    bootstrap.passwordEnvelope?.keyVersion === 1 &&
-    verifiedSalt === bootstrap.passwordEnvelope.kdfSalt
-  ) {
-    return activateFromPasswordEnvelope(
-      userId,
-      generation,
-      bootstrap,
-      password,
-    );
-  }
-  // Signing in again upgrades the first account key only when the envelope is known to hold this browser's key.
-  return createAttempt(true, bootstrap, {
-    upgradeRequired:
-      !password &&
-      bootstrap.passwordEnvelope?.keyVersion === 1 &&
-      verifiedSalt === bootstrap.passwordEnvelope.kdfSalt,
-  });
+  return createAttempt(true, bootstrap);
 }
 
 /** The wrapped keys stay in this browser only; the server keeps no copy a key could be swapped into. */
@@ -188,10 +167,7 @@ async function uploadDevice(
     {
       deviceId: localRecord.deviceId,
       publicKey: localRecord.publicKey,
-      publicKeyAlgorithm:
-        localRecord.wrapAlgorithm === LOCAL_DEVICE_WRAP_ALGORITHM
-          ? LOCAL_DEVICE_WRAP_ALGORITHM
-          : "RSA-OAEP-256",
+      publicKeyAlgorithm: LOCAL_DEVICE_WRAP_ALGORITHM,
       wrapAlgorithm: localRecord.wrapAlgorithm,
       keyVersion: localRecord.keyVersion,
     },
@@ -284,6 +260,7 @@ async function retainUnverifiedDevice(
   if (!local?.envelopeSalt) return local;
   if (
     envelope &&
+    envelope.keyVersion === 2 &&
     local.envelopeSalt === envelope.kdfSalt &&
     local.keyVersion === envelope.keyVersion
   )
@@ -293,7 +270,7 @@ async function retainUnverifiedDevice(
   return { ...local, envelopeSalt: undefined };
 }
 
-/** Enrollment and migration prove the current sign-in password without sending or storing it. */
+/** Enrollment proves the current sign-in password without sending or storing it. */
 async function enrollmentProof(
   password: string,
 ): Promise<{ enrollmentAuthKey?: string }> {
@@ -356,7 +333,6 @@ async function createInitialDevice(
   });
 }
 
-// TODO(crypto-maintainers): Remove the v1 upgrade branch and API fallback after the retirement gates in docs/post-quantum-migration.md.
 async function activateFromPasswordEnvelope(
   userId: string,
   generation: number,
@@ -368,6 +344,9 @@ async function activateFromPasswordEnvelope(
   const envelope = bootstrap.passwordEnvelope;
   if (!envelope) {
     return createAttempt(false, bootstrap);
+  }
+  if (envelope.keyVersion !== 2) {
+    return createAttempt(false, bootstrap, { recoveryNeeded: true });
   }
   await retainUnverifiedDevice(
     userId,
@@ -393,8 +372,7 @@ async function activateFromPasswordEnvelope(
     clearActiveE2eeSession();
     return createAttempt(false, bootstrap, { passwordUnlockFailed: true });
   }
-  let { accountKey } = keys;
-  const { blindIndexKey } = keys;
+  const { accountKey, blindIndexKey } = keys;
   if (!(await canReplaceLocalDevice(userId, generation, accountKey)))
     return createAttempt(
       false,
@@ -403,55 +381,6 @@ async function activateFromPasswordEnvelope(
         ? { recoveryNeeded: true }
         : undefined,
     );
-  let activeEnvelope = envelope;
-  if (envelope.keyVersion < 2) {
-    accountKey = await migrateAccountKey(accountKey);
-    const nextEnvelope = await createPasswordEnvelope(
-      accountKey,
-      blindIndexKey,
-      password,
-    );
-    if (!isBootstrapCurrent(userId, generation))
-      return createAttempt(false, bootstrap);
-    const proof = await enrollmentProof(password);
-    if (!isBootstrapCurrent(userId, generation))
-      return createAttempt(false, bootstrap);
-    activeEnvelope = await e2eeApiService
-      .migrateAccountKeys(
-        {
-          expectedKdfSalt: envelope.kdfSalt,
-          expectedWrappedAccountKey: envelope.wrappedAccountKey,
-          passwordEnvelope: { ...nextEnvelope, ...proof },
-        },
-        { isCurrent: () => isBootstrapCurrent(userId, generation) },
-      )
-      .catch(async (error: unknown) => {
-        if (!isBootstrapCurrent(userId, generation)) throw error;
-        const latest = await e2eeApiService.getBootstrap({
-          isCurrent: () => isBootstrapCurrent(userId, generation),
-        });
-        if (!isBootstrapCurrent(userId, generation)) throw error;
-        if (!latest.passwordEnvelope || latest.passwordEnvelope.keyVersion < 2)
-          throw error;
-        return latest.passwordEnvelope;
-      });
-    accountKey = (
-      await unwrapSignInPasswordEnvelope(
-        { unwrapPasswordEnvelope },
-        password,
-        activeEnvelope,
-      )
-    ).accountKey;
-    if (!(await canReplaceLocalDevice(userId, generation, accountKey)))
-      return createAttempt(
-        false,
-        bootstrap,
-        isBootstrapCurrent(userId, generation)
-          ? { recoveryNeeded: true }
-          : undefined,
-      );
-  }
-
   if (!isBootstrapCurrent(userId, generation)) {
     return createAttempt(false, bootstrap);
   }
@@ -465,7 +394,7 @@ async function activateFromPasswordEnvelope(
 
   const deviceId =
     matchingRemote &&
-    localRecord?.keyVersion === activeEnvelope.keyVersion &&
+    localRecord?.keyVersion === envelope.keyVersion &&
     localRecord.wrapAlgorithm === LOCAL_DEVICE_WRAP_ALGORITHM
       ? matchingRemote.deviceId
       : (
@@ -473,7 +402,7 @@ async function activateFromPasswordEnvelope(
             userId,
             accountKey,
             blindIndexKey,
-            activeEnvelope.kdfSalt,
+            envelope.kdfSalt,
             () => isBootstrapCurrent(userId, generation),
           )
         ).deviceId;
@@ -484,10 +413,7 @@ async function activateFromPasswordEnvelope(
 
   activateSession(userId, deviceId, accountKey, blindIndexKey);
   clearPendingAuthPassword();
-  return createAttempt(true, {
-    ...bootstrap,
-    passwordEnvelope: activeEnvelope,
-  });
+  return createAttempt(true, bootstrap);
 }
 
 async function bootstrapUser(
@@ -526,6 +452,10 @@ async function bootstrapUser(
 
   const password = peekPendingAuthPassword();
   const envelope = remoteBootstrap.passwordEnvelope;
+  if (envelope && envelope.keyVersion !== 2) {
+    clearActiveE2eeSession();
+    return createAttempt(false, remoteBootstrap, { recoveryNeeded: true });
+  }
   if (
     envelope &&
     password &&
@@ -543,6 +473,14 @@ async function bootstrapUser(
     return createAttempt(false, remoteBootstrap);
   }
 
+  if (
+    localRecord &&
+    (localRecord.keyVersion !== 2 ||
+      localRecord.wrapAlgorithm !== LOCAL_DEVICE_WRAP_ALGORITHM)
+  ) {
+    clearActiveE2eeSession();
+    return createAttempt(false, remoteBootstrap, { recoveryNeeded: true });
+  }
   if (localRecord && matchingRemote) {
     return activateFromRemote(
       userId,
@@ -654,27 +592,6 @@ export async function storePasswordEnvelopeForActiveSession(
     throw new AccountKeyRecoveryError();
   }
   if (getActiveE2eeSession() !== session) return false;
-  if (
-    getAccountKeyVersion(keys.accountKey) >
-    getAccountKeyVersion(session.accountKey)
-  ) {
-    const device = await provisionLocalDevice(
-      userId,
-      keys.accountKey,
-      keys.blindIndexKey,
-      committed.kdfSalt,
-      () => getActiveE2eeSession() === session,
-    );
-    if (getActiveE2eeSession() !== session) return false;
-    activateSession(
-      userId,
-      device.deviceId,
-      keys.accountKey,
-      keys.blindIndexKey,
-    );
-    clearPendingAuthPassword();
-    return true;
-  }
   await rememberStoredDeviceEnvelopeSalt(
     userId,
     session.deviceId,
@@ -698,8 +615,7 @@ async function rewrapWithSignInPassword(
   });
 }
 
-/** Network errors reject; a wrong password resolves with `passwordUnlockFailed`. */
-/** Opens the envelope in `bootstrap`, which the caller already fetched, with a password that arrived after it ran. */
+/** Reuses the fetched envelope when a password arrives later. Network errors reject and wrong passwords resolve with `passwordUnlockFailed`. */
 export async function unlockE2eeWithPassword(
   userId: string,
   password: string,

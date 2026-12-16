@@ -90,15 +90,6 @@ function createSubtleCryptoProvider(subtle: SubtleCrypto): CryptoProvider {
       // Algorithm descriptor forwarded verbatim; the runtime rejects unknown algorithms inside subtle.decrypt.
       decrypt: (algorithm: any, key: CryptoKey, data: BufferSource) =>
         subtle.decrypt(algorithm, key, data),
-      wrapKey: (
-        format: string,
-        key: CryptoKey,
-        wrappingKey: CryptoKey,
-        // Algorithm descriptor forwarded verbatim; the runtime rejects unknown algorithms inside subtle.wrapKey.
-        algorithm: any,
-      ) =>
-        // Fixed WebCrypto key-format name from e2ee; quick-crypto's ImportFormat union is narrower than the provider's string.
-        subtle.wrapKey(format as any, key, wrappingKey, algorithm),
       unwrapKey: (
         format: string,
         wrappedKey: BufferSource,

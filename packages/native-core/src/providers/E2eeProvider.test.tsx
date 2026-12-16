@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { accountWithHistory } from "../../../e2ee/src/__tests__/account-key-fixture";
 import React, { act } from "react";
 import { webcrypto } from "node:crypto";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,7 +13,6 @@ import * as SecureStore from "expo-secure-store";
 import {
   createE2eeModule,
   getAccountKeyVersion,
-  type E2eeModule,
 } from "@workspace/e2ee";
 import { createNativeCryptoProvider } from "../lib/native-crypto-provider";
 import { useAuth } from "./AuthProvider";
@@ -57,28 +57,6 @@ jest.mock("../lib/api", () => ({
   },
 }));
 
-jest.mock("../lib/native-e2ee-provider", () => {
-  const actual = jest.requireActual<
-    typeof import("../lib/native-e2ee-provider")
-  >("../lib/native-e2ee-provider");
-  return {
-    ...actual,
-    migratePasswordAccountKeys: jest.fn(
-      async (
-        e2ee: E2eeModule,
-        _url: string,
-        password: string,
-        _email: string,
-        envelope: E2eePasswordRecord,
-        keys?: { accountKey: CryptoKey; blindIndexKey: CryptoKey },
-      ) => ({
-        ...(keys ?? (await e2ee.unwrapPasswordEnvelope(password, envelope))),
-        envelope: { ...envelope, keyVersion: 2 },
-      }),
-    ),
-  };
-});
-
 jest.mock("../lib/native-crypto-provider", () => ({
   createNativeCryptoProvider: jest.fn(),
 }));
@@ -100,7 +78,7 @@ jest.mock("@workspace/e2ee", () => {
     jest.requireActual<typeof import("@workspace/e2ee")>("@workspace/e2ee");
   return {
     ...actual,
-    getAccountKeyVersion: jest.fn(() => 1),
+    getAccountKeyVersion: jest.fn(() => 2),
     registerAccountKeyRing: jest.fn(),
     ENCRYPTED_EVENT_PLACEHOLDER_TITLE: "Encrypted event",
     createE2eeModule: jest.fn(),
@@ -140,10 +118,7 @@ const mockCryptoProvider = {
 };
 
 const mockE2eeModule = {
-  generateWrappingKeyPair: jest.fn(),
   generateDeviceWrappingKey: jest.fn(),
-  migrateAccountKey: jest.fn(),
-  exportWrappingPublicKey: jest.fn(),
   wrapSymmetricKey: jest.fn(),
   generateDeviceId: jest.fn(),
   unwrapAccountKey: jest.fn(),
@@ -241,7 +216,7 @@ const storedDeviceRecord = {
   wrappedAccountKey: "wrapped-account-key",
   wrappedSearchKey: "wrapped-search-key",
   wrapAlgorithm: "RSA-OAEP-4096",
-  keyVersion: 1,
+  keyVersion: 2,
   lastSeenAt: new Date(0),
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -268,7 +243,7 @@ function createPasswordRecord(
     wrappedAccountKey: "wrapped-account",
     wrappedSearchKey: "wrapped-search",
     wrapAlgorithm: "AES-GCM-256",
-    keyVersion: 1,
+    keyVersion: 2,
     createdAt: new Date("2025-01-01T00:00:00.000Z"),
     updatedAt: new Date("2025-01-01T00:00:00.000Z"),
     ...overrides,
@@ -344,7 +319,7 @@ describe("E2eeProvider", () => {
 
     peekPendingAuthPassword = jest.fn().mockReturnValue(null);
     consumePendingAuthPassword = jest.fn().mockReturnValue(null);
-    jest.mocked(getAccountKeyVersion).mockReturnValue(1);
+    jest.mocked(getAccountKeyVersion).mockReturnValue(2);
     clearPendingAuthPassword = jest.fn();
 
     mockGetItemAsync.mockReset();
@@ -357,8 +332,6 @@ describe("E2eeProvider", () => {
 
     mockCryptoProvider.subtle.exportKey.mockReset();
     mockCryptoProvider.subtle.importKey.mockReset();
-    mockE2eeModule.generateWrappingKeyPair.mockReset();
-    mockE2eeModule.exportWrappingPublicKey.mockReset();
     mockE2eeModule.wrapSymmetricKey.mockReset();
     mockE2eeModule.generateDeviceId.mockReset();
     mockE2eeModule.unwrapAccountKey.mockReset();
@@ -397,15 +370,9 @@ describe("E2eeProvider", () => {
       kty: "RSA",
       kid: "device-private-key",
     });
-    mockE2eeModule.generateWrappingKeyPair.mockResolvedValue({
-      publicKey: { kid: "public" },
-      privateKey: { kid: "private" },
-    });
-    mockE2eeModule.exportWrappingPublicKey.mockResolvedValue("public-key");
     mockE2eeModule.generateDeviceWrappingKey.mockResolvedValue({
       kid: "private",
     });
-    mockE2eeModule.migrateAccountKey.mockResolvedValue(accountKey);
     mockE2eeModule.wrapSymmetricKey
       .mockResolvedValueOnce("wrapped-account-key")
       .mockResolvedValueOnce("wrapped-search-key");
@@ -422,7 +389,7 @@ describe("E2eeProvider", () => {
       wrappedAccountKey: "wrapped-account",
       wrappedSearchKey: "wrapped-search",
       wrapAlgorithm: "AES-GCM-256",
-      keyVersion: 1,
+      keyVersion: 2,
     });
   });
 
@@ -738,42 +705,6 @@ describe("E2eeProvider", () => {
     expect(getE2ee().isEnabled).toBe(true);
   });
 
-  it("opens a version 1 envelope an earlier web client wrapped with the trimmed sign-in password", async () => {
-    const spaced = "  secret-password  ";
-    peekPendingAuthPassword.mockReturnValue(spaced);
-    mockE2eeModule.unwrapPasswordEnvelope.mockImplementation(
-      async (password: string) => {
-        if (password !== spaced.trim()) throw new Error("wrong password");
-        return { accountKey, blindIndexKey };
-      },
-    );
-    mockFetch.mockImplementation(async (url: string) =>
-      jsonResponse(
-        url.endsWith("/bootstrap")
-          ? createBootstrapResponse({ passwordEnvelope: createPasswordRecord() })
-          : {},
-      ),
-    );
-
-    await renderProvider();
-    await act(async () => {
-      await expect(
-        getE2ee().bootstrap("user-1", "https://api.solace.test"),
-      ).resolves.toBeNull();
-    });
-    await flushBootstrap();
-
-    expect(mockE2eeModule.unwrapPasswordEnvelope).toHaveBeenCalledWith(
-      spaced,
-      expect.anything(),
-    );
-    expect(mockE2eeModule.unwrapPasswordEnvelope).toHaveBeenCalledWith(
-      spaced.trim(),
-      expect.objectContaining({ keyVersion: 1 }),
-    );
-    expect(getE2ee().isReady).toBe(true);
-  });
-
   it("never opens a version 2 envelope with the trimmed sign-in password", async () => {
     const spaced = "  secret-password  ";
     peekPendingAuthPassword.mockReturnValue(spaced);
@@ -812,6 +743,7 @@ describe("E2eeProvider", () => {
   it.each([true, false])(
     "replaces a legacy device only when the remote ring retains its keys: %s",
     async (matches) => {
+      jest.mocked(getAccountKeyVersion).mockReturnValue(1);
       const stored = storeDevice("legacy-salt");
       mockDeleteItemAsync.mockImplementation(async (key: string) => {
         delete stored[key];
@@ -1008,6 +940,7 @@ describe("E2eeProvider", () => {
   ] as const)(
     "keeps real native ciphertext recoverable after a cold-start lock and sign-out: password=%s, claimed=%s, status=%s",
     async (password, claimed, status) => {
+      jest.mocked(getAccountKeyVersion).mockReturnValue(1);
       Object.defineProperty(globalThis, "crypto", {
         configurable: true,
         value: webcrypto,
@@ -1050,7 +983,8 @@ describe("E2eeProvider", () => {
         oldRoot,
         "synthetic-legacy-content",
       );
-      const otherRoot = await real.migrateAccountKey(
+      const otherRoot = await accountWithHistory(
+        real,
         await real.generateAccountKey(),
       );
       const envelope = await real.createPasswordEnvelope(
@@ -1333,7 +1267,7 @@ describe("E2eeProvider", () => {
         wrappedAccountKey: "rewrapped-account",
         wrappedSearchKey: "rewrapped-search",
         wrapAlgorithm: "AES-GCM-256",
-        keyVersion: 1,
+        keyVersion: 2,
       });
       mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
         if (url.endsWith("/api/e2ee/bootstrap")) {
@@ -1663,65 +1597,27 @@ describe("E2eeProvider", () => {
     );
   });
 
-  it("signs a restored session still on the first account key out, since only the sign-in password upgrades it", async () => {
+  it("refuses a legacy root without enrolling replacement keys or clearing the device", async () => {
     storeDevice("salt");
-    mockCryptoProvider.subtle.importKey.mockResolvedValue({ kid: "private" });
-    mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
-    mockE2eeModule.unwrapBlindIndexKey.mockResolvedValue(blindIndexKey);
-    mockFetch.mockImplementation(async (url: string) => {
-      if (url.endsWith("/api/e2ee/bootstrap")) {
-        return jsonResponse(
-          createBootstrapResponse({
-            devices: [storedDeviceRecord],
-            passwordEnvelope: createPasswordRecord(),
-          }),
-        );
-      }
-
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
+    mockFetch.mockResolvedValue(
+      jsonResponse(
+        createBootstrapResponse({
+          devices: [storedDeviceRecord],
+          passwordEnvelope: { ...createPasswordRecord(), keyVersion: 1 },
+        }),
+      ),
+    );
     await renderProvider();
     let lock: unknown;
     await act(async () => {
       lock = await getE2ee().bootstrap("user-1", "https://api.solace.test");
     });
-
-    expect(lock).toBe("upgrade-required");
+    expect(lock).toBe("recovery-needed");
     expect(getActiveE2eeSession()).toBeNull();
     expect(mockE2eeModule.generateAccountKey).not.toHaveBeenCalled();
-  });
-
-  it("keeps a restored session on the first account key when the envelope is not known to hold its key", async () => {
-    storeDevice("another-envelope-salt");
-    mockCryptoProvider.subtle.importKey.mockResolvedValue({ kid: "private" });
-    mockE2eeModule.unwrapAccountKey.mockResolvedValue(accountKey);
-    mockE2eeModule.unwrapBlindIndexKey.mockResolvedValue(blindIndexKey);
-    mockFetch.mockImplementation(async (url: string) => {
-      if (url.endsWith("/api/e2ee/bootstrap")) {
-        return jsonResponse(
-          createBootstrapResponse({
-            devices: [storedDeviceRecord],
-            passwordEnvelope: createPasswordRecord(),
-          }),
-        );
-      }
-
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    await renderProvider();
-    let lock: unknown;
-    await act(async () => {
-      lock = await getE2ee().bootstrap("user-1", "https://api.solace.test");
-    });
-    await flushBootstrap();
-
-    expect(lock).toBeNull();
-    expect(getActiveE2eeSession()).toMatchObject({
-      deviceId: "device-1",
-      accountKey,
-    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockDeleteItemAsync).not.toHaveBeenCalledWith("E2EE_PRIVATE_KEY");
+    expect(mockDeleteItemAsync).not.toHaveBeenCalledWith("E2EE_DEVICE_KEYS");
   });
 
   it("unwraps its own copy of the keys, never the server's", async () => {
@@ -1835,7 +1731,7 @@ describe("E2eeProvider", () => {
           publicKey: "local-device-key-v2",
           publicKeyAlgorithm: "AES-GCM-256-LOCAL-v2",
           wrapAlgorithm: "AES-GCM-256-LOCAL-v2",
-          keyVersion: 1,
+          keyVersion: 2,
         });
         const writes = mockSetItemAsync.mock.calls.map(([key]) => key);
         expect(writes.indexOf("E2EE_DEVICE_KEYS")).toBeLessThan(

@@ -92,16 +92,10 @@ import {
 import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
 import {
   loadMailVaultBackup,
-  ensureMailKeyUpgraded,
   openMailVaultBackup,
-  openNewerUpgradedVault,
   previousPrivateKeysArmored,
-  recheckMailKeyUpgrade,
   saveMailVaultLabels,
-  subscribeMailKeyUpgrade,
-  type OpenedWebMailVault,
 } from "@/lib/mail/mail-vault-session";
-import { MAIL_PQ_SIGNED_VAULT_VERSION } from "@workspace/calendar-core/mail-key-rotation";
 import {
   getPrimaryMailAccountId,
   StalwartJmapClient,
@@ -1458,9 +1452,6 @@ export function useMailApp() {
         openMailVaultBackup(backup, accountUserId),
       ]);
       if (!isCurrent()) return;
-      ensureMailKeyUpgraded().catch((error: unknown) => {
-        log.warn("Background mail key upgrade did not start", { error });
-      });
       const { vault: unlockedVault, passphrase: effectivePassphrase } = opened;
 
       const {
@@ -1588,75 +1579,6 @@ export function useMailApp() {
     mailboxOpenEpoch,
     session?.user,
   ]);
-
-  const applyUpgradedVault = useEffectEvent(
-    async (upgraded: OpenedWebMailVault) => {
-      const mailbox = activeMailbox;
-      const encryptionSession = getActiveE2eeSession();
-      // React may still hold the previous account's mailbox after the active encryption session switched.
-      if (
-        !mailbox ||
-        !encryptionSession ||
-        upgraded.vault.userId !== encryptionSession.userId ||
-        upgraded.vault.userId !== mailbox.unlockedVault.userId ||
-        upgraded.vault.publicKeyFingerprint ===
-          mailbox.unlockedVault.publicKeyFingerprint
-      )
-        return;
-      await mailCryptoWorkerClient.loadVault({
-        privateKeyArmored: upgraded.vault.encryptedPrivateKeyArmored,
-        privateKeyPassphrase: upgraded.passphrase,
-        publicKeyArmored: upgraded.vault.publicKeyArmored,
-        previousPrivateKeysArmored: previousPrivateKeysArmored(upgraded.vault),
-        ownerUserId: upgraded.vault.userId,
-        ownAddresses: collectOwnMailAddresses([
-          mailbox.email,
-          upgraded.vault.email,
-          mailbox.session.username,
-          ...mailbox.identities.map((identity) => identity.email),
-        ]),
-      });
-      // A sign-out or account switch during the reload must not hand this account's keys to the next mailbox.
-      if (getActiveE2eeSession() !== encryptionSession) return;
-      setActiveMailbox((current) =>
-        current?.unlockedVault.userId === upgraded.vault.userId &&
-        current.email === mailbox.email
-          ? {
-              ...current,
-              unlockedVault: upgraded.vault,
-              storedVault: upgraded.stored,
-            }
-          : current,
-      );
-      setLoginPassword(upgraded.passphrase);
-    },
-  );
-
-  const reopenUpgradedVault = useEffectEvent(async () => {
-    const mailbox = activeMailbox;
-    if (!mailbox) return;
-    const upgraded = await openNewerUpgradedVault(
-      mailbox.storedVault,
-      mailbox.unlockedVault.userId,
-    );
-    if (upgraded) await applyUpgradedVault(upgraded);
-  });
-
-  const hasActiveMailbox = activeMailbox !== null;
-  useEffect(() => {
-    if (!hasActiveMailbox) return;
-    const reportReloadFailure = (error: unknown) => {
-      log.warn("Could not load the upgraded mail keys", { error });
-    };
-    const unsubscribe = subscribeMailKeyUpgrade((upgraded) => {
-      (upgraded ? applyUpgradedVault(upgraded) : reopenUpgradedVault()).catch(
-        reportReloadFailure,
-      );
-    });
-    // An upgrade that finished before this subscription, here or on another device, is picked up from the stored vault.
-    recheckMailKeyUpgrade().catch(reportReloadFailure);
-    return unsubscribe;
-  }, [hasActiveMailbox]);
 
   const refreshActiveMailboxPolicy = async (
     mailbox: ActiveMailboxState,
@@ -3241,13 +3163,6 @@ export function useMailApp() {
 
   const handleRealtimeSync = (result: MailSyncResponse) => {
     const calendarImport = result.calendarImport;
-    if (
-      (activeMailboxRef.current?.storedVault.vaultVersion ??
-        MAIL_PQ_SIGNED_VAULT_VERSION) < MAIL_PQ_SIGNED_VAULT_VERSION
-    )
-      recheckMailKeyUpgrade().catch((error: unknown) => {
-        log.warn("Mail key upgrade recheck failed", { error });
-      });
     const keywordGuard = keywordReconciliation.guardSnapshot(
       result.accountId,
       result.email.records,

@@ -26,8 +26,6 @@ import type { MailDecryptResult, MailVaultKdfParams } from "../lib/mail/types";
 import {
   generatePostQuantumMailKey,
   mailVerificationKeys,
-  rekeyMailKeys,
-  supportsPostQuantumMailSignatures,
 } from "@workspace/calendar-core/mail-key-rotation";
 
 import {
@@ -220,12 +218,6 @@ type MailCryptoWorkerRequest =
       payload: Parameters<typeof signDetached>[0];
     }
   | { requestId: number; type: "CLEAR_ACTIVE_VAULT" }
-  | { requestId: number; type: "SUPPORTS_PQ_MAIL_SIGNATURES" }
-  | {
-      requestId: number;
-      type: "REKEY_MAIL_VAULT";
-      payload: Parameters<typeof rekeyMailKeys>[0];
-    }
   | {
       requestId: number;
       type: "DERIVE_VAULT_KEY";
@@ -266,12 +258,6 @@ self.onmessage = async (event: MessageEvent<MailCryptoWorkerRequest>) => {
         break;
       case "CLEAR_ACTIVE_VAULT":
         result = clearActiveMailVault();
-        break;
-      case "SUPPORTS_PQ_MAIL_SIGNATURES":
-        result = supportsPostQuantumMailSignatures(openpgp);
-        break;
-      case "REKEY_MAIL_VAULT":
-        result = await rekeyMailKeys(request.payload, openpgp);
         break;
       case "DERIVE_VAULT_KEY":
         result = await handleDeriveVaultKey(request.payload);

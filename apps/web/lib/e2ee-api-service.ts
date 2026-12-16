@@ -1,4 +1,3 @@
-import type { Schema } from "@workspace/api-contracts";
 import { HttpClient, type RequestOptions } from "@workspace/calendar-client";
 import { httpClient } from "./api-clients";
 import type {
@@ -15,17 +14,6 @@ export class E2eeApiService {
   async getBootstrap(options?: RequestOptions): Promise<E2eeBootstrapResponse> {
     return this.client.get<E2eeBootstrapResponse>(
       "/api/e2ee/bootstrap",
-      options,
-    );
-  }
-
-  async migrateAccountKeys(
-    request: Schema<"MigrateAccountKeysRequest">,
-    options?: RequestOptions,
-  ): Promise<E2eePasswordRecord> {
-    return this.client.put<E2eePasswordRecord>(
-      "/api/e2ee/migrate",
-      request,
       options,
     );
   }

@@ -1,3 +1,4 @@
+import { accountWithHistory } from "./account-key-fixture";
 import { describe, expect, it } from "@jest/globals";
 import { hkdfSync } from "node:crypto";
 
@@ -67,7 +68,7 @@ describe("recovery kit", () => {
 
   it("recovers both key generations with a new independent kit", async () => {
     const retired = await e2ee.generateAccountKey();
-    const current = await e2ee.migrateAccountKey(retired);
+    const current = await accountWithHistory(e2ee, retired);
     const search = await e2ee.generateBlindIndexKey();
     const oldContent = await e2ee.encryptJsonPayload(
       retired,

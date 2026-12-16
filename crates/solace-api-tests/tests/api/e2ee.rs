@@ -4,11 +4,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
+use solace_api_types::SuccessMessage;
 use solace_api_types::e2ee::{
     E2eeAlgorithms, E2eeBootstrap, EncryptionDevice, PasswordEnvelope, PasswordEnvelopeRequest,
     RegisterDeviceRequest, ResetSnapshot,
 };
-use solace_api_types::{SuccessMessage, Timestamp};
 
 use crate::helpers::{
     TestApp, TestUser, count, expect_field_error, expect_invalid, expect_unauthorized,
@@ -24,21 +24,10 @@ fn device(device_id: &str) -> RegisterDeviceRequest {
     RegisterDeviceRequest {
         device_id: device_id.into(),
         device_label: Some("Work laptop".into()),
-        public_key: blob(550),
-        public_key_algorithm: None,
-        wrapped_account_key: Some(blob(512)),
-        wrapped_search_key: Some(blob(512)),
-        wrap_algorithm: None,
-        key_version: None,
-    }
-}
-
-/// A registration as current clients send it: the wrapped keys stay on the device.
-fn keyless_device(device_id: &str) -> RegisterDeviceRequest {
-    RegisterDeviceRequest {
-        wrapped_account_key: None,
-        wrapped_search_key: None,
-        ..device(device_id)
+        public_key: "local-device-key-v2".into(),
+        public_key_algorithm: Some("AES-GCM-256-LOCAL-v2".into()),
+        wrap_algorithm: Some("AES-GCM-256-LOCAL-v2".into()),
+        key_version: Some(2),
     }
 }
 
@@ -56,7 +45,14 @@ fn envelope() -> PasswordEnvelopeRequest {
         wrapped_account_key: blob(60),
         wrapped_search_key: blob(60),
         wrap_algorithm: None,
-        key_version: None,
+        key_version: Some(2),
+    }
+}
+
+fn enrollment(user: &TestUser) -> PasswordEnvelopeRequest {
+    PasswordEnvelopeRequest {
+        enrollment_auth_key: Some(user.password.clone()),
+        ..envelope()
     }
 }
 
@@ -96,7 +92,6 @@ async fn anonymous_callers_are_refused() {
     let app = TestApp::spawn().await;
     let mut anon = app.anonymous();
     expect_unauthorized(&ok(anon.get("/api/e2ee/bootstrap").await));
-    expect_unauthorized(&ok(anon.get("/api/e2ee/migration").await));
     expect_unauthorized(&ok(anon.get("/api/e2ee/reset-snapshot").await));
     expect_unauthorized(&ok(anon
         .put("/api/e2ee/device", json_body(&device("anon-device")))
@@ -187,7 +182,7 @@ async fn a_new_account_has_no_key_material() {
             algorithms: E2eeAlgorithms {
                 content: "AES-GCM-256".into(),
                 blind_index: "HMAC-SHA-256".into(),
-                wrapping: "RSA-OAEP-256".into(),
+                wrapping: "AES-GCM-256-LOCAL-v2".into(),
                 password_wrapping: "AES-GCM-256".into(),
             },
             devices: vec![],
@@ -211,120 +206,35 @@ async fn a_new_account_has_no_key_material() {
 }
 
 #[tokio::test]
-async fn device_key_material_is_stored_byte_for_byte() {
+async fn device_registration_requires_local_wrapping_and_rejects_server_key_copies() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let mut body = device("phone-1");
-    body.public_key = format!("{}+/=", "A".repeat(32765));
-    body.public_key_algorithm = Some("RSA-OAEP-256".into());
-    body.wrap_algorithm = Some("RSA-OAEP-256".into());
-    body.key_version = Some(1);
-
+    let body = device("phone");
+    for field in ["wrappedAccountKey", "wrappedSearchKey"] {
+        let mut copy = json_body(&body);
+        copy[field] = json!(blob(512));
+        expect_unknown_field(&user.put("/api/e2ee/device", copy).await, field);
+    }
+    for field in ["publicKey", "publicKeyAlgorithm", "wrapAlgorithm"] {
+        let mut rsa = json_body(&body);
+        rsa[field] = json!("RSA-OAEP-256");
+        ok(user.put("/api/e2ee/device", rsa).await.expect_status(409));
+    }
+    assert!(bootstrap(&mut user).await.devices.is_empty());
     let stored = register(&mut user, &body).await;
-    assert_eq!(stored.user_id.0, user.id);
-    assert_eq!(stored.device_id, "phone-1");
-    assert_eq!(stored.public_key.len(), 32768);
+    assert_eq!(stored.key_version, 2);
+    assert_eq!(stored.device_label, None);
     assert_eq!(
-        (
-            &stored.public_key,
-            &stored.wrapped_account_key,
-            &stored.wrapped_search_key
-        ),
-        (
-            &body.public_key,
-            body.wrapped_account_key.as_ref().expect("account key"),
-            body.wrapped_search_key.as_ref().expect("search key")
-        )
-    );
-    assert_eq!(stored.key_version, 1);
-    assert_eq!(
-        device_row(&app, &user, "phone-1").await,
+        device_row(&app, &user, "phone").await,
         (
             None,
-            body.public_key.clone(),
-            "RSA-OAEP-256".into(),
-            body.wrapped_account_key.clone().expect("account key"),
-            body.wrapped_search_key.clone().expect("search key"),
-            "RSA-OAEP-256".into(),
-            1
+            body.public_key,
+            "AES-GCM-256-LOCAL-v2".into(),
+            String::new(),
+            String::new(),
+            "AES-GCM-256-LOCAL-v2".into(),
+            2
         )
-    );
-    let (created_at, last_seen_at): (String, String) = sqlx::query_as(
-        "SELECT to_char(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), to_char(last_seen_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-         FROM user_encryption_device WHERE id = $1",
-    )
-    .bind(&stored.id)
-    .fetch_one(&app.db)
-    .await
-    .expect("device times");
-    assert_eq!(
-        (stored.created_at.clone(), stored.last_seen_at.clone()),
-        (Timestamp(created_at), Timestamp(last_seen_at))
-    );
-    assert_eq!(bootstrap(&mut user).await.devices, [stored]);
-}
-
-#[tokio::test]
-async fn device_registration_trims_values_and_applies_defaults() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    // JavaScript's trim, which also strips U+FEFF, NBSP and line separators.
-    let stored = register(
-        &mut user,
-        &RegisterDeviceRequest {
-            device_id: "\u{feff}  device-1 \u{a0}".into(),
-            device_label: Some("\u{2028}  ".into()),
-            public_key: "\n public-key \r".into(),
-            public_key_algorithm: Some("   ".into()),
-            wrapped_account_key: Some("\t wrapped-account ".into()),
-            wrapped_search_key: Some(" wrapped-search\u{feff}".into()),
-            wrap_algorithm: Some(" RSA-OAEP-512 ".into()),
-            key_version: None,
-        },
-    )
-    .await;
-    assert_eq!(stored.device_id, "device-1");
-    assert_eq!(stored.device_label, None, "a blank label is stored as null");
-    assert_eq!(
-        (
-            stored.public_key.as_str(),
-            stored.wrapped_account_key.as_str(),
-            stored.wrapped_search_key.as_str()
-        ),
-        ("public-key", "wrapped-account", "wrapped-search")
-    );
-    assert_eq!(
-        (
-            stored.public_key_algorithm.as_str(),
-            stored.wrap_algorithm.as_str(),
-            stored.key_version
-        ),
-        ("RSA-OAEP-256", "RSA-OAEP-512", 1)
-    );
-    assert_eq!(
-        device_row(&app, &user, "device-1").await,
-        (
-            None,
-            "public-key".into(),
-            "RSA-OAEP-256".into(),
-            "wrapped-account".into(),
-            "wrapped-search".into(),
-            "RSA-OAEP-512".into(),
-            1
-        )
-    );
-
-    let labelled = register(
-        &mut user,
-        &RegisterDeviceRequest {
-            device_label: Some("\u{feff} Laptop\u{a0}".into()),
-            ..device("device-2")
-        },
-    )
-    .await;
-    assert_eq!(
-        labelled.device_label, None,
-        "a label sent by an older client is not kept"
     );
 }
 
@@ -335,9 +245,6 @@ async fn re_registering_a_device_updates_it_in_place() {
     let first = register(&mut user, &device("tablet")).await;
     let mut rotated = device("  tablet  ");
     rotated.device_label = None;
-    rotated.key_version = Some(2);
-    rotated.wrap_algorithm = Some("RSA-OAEP-384".into());
-
     let second = register(&mut user, &rotated).await;
     assert_eq!(second.id, first.id);
     assert_eq!(second.created_at, first.created_at);
@@ -353,7 +260,7 @@ async fn re_registering_a_device_updates_it_in_place() {
             second.key_version,
             second.wrap_algorithm.as_str()
         ),
-        (rotated.public_key.as_str(), 2, "RSA-OAEP-384")
+        (rotated.public_key.as_str(), 2, "AES-GCM-256-LOCAL-v2")
     );
     assert_eq!(
         count(
@@ -370,7 +277,7 @@ async fn re_registering_a_device_updates_it_in_place() {
 async fn a_device_registers_without_a_server_copy_of_its_keys() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let body = keyless_device("phone");
+    let body = device("phone");
     let request = json_body(&body);
     assert!(
         request.get("wrappedAccountKey").is_none() && request.get("wrappedSearchKey").is_none()
@@ -394,9 +301,10 @@ async fn re_registering_without_keys_keeps_no_copy() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let first = register(&mut user, &device("tablet")).await;
-    assert!(!first.wrapped_account_key.is_empty());
+    sqlx::query("UPDATE user_encryption_device SET wrapped_account_key=$1,wrapped_search_key=$2 WHERE id=$3")
+        .bind(blob(512)).bind(blob(512)).bind(&first.id).execute(&app.db).await.expect("seed historical registration");
 
-    let second = register(&mut user, &keyless_device("tablet")).await;
+    let second = register(&mut user, &device("tablet")).await;
     assert_eq!(second.id, first.id);
     assert_eq!(
         (
@@ -470,16 +378,6 @@ async fn device_fields_are_validated() {
             "publicKey",
         ),
         (
-            with("wrappedAccountKey", json!("")),
-            "String must contain at least 1 character(s)",
-            "wrappedAccountKey",
-        ),
-        (
-            with("wrappedSearchKey", json!("s".repeat(32769))),
-            "String must contain at most 32768 character(s)",
-            "wrappedSearchKey",
-        ),
-        (
             with("publicKeyAlgorithm", json!("a".repeat(65))),
             "String must contain at most 64 character(s)",
             "publicKeyAlgorithm",
@@ -544,8 +442,6 @@ async fn device_fields_are_validated() {
     for (field, message) in [
         ("deviceId", "Device ID is required"),
         ("publicKey", "Public key is required"),
-        ("wrappedAccountKey", "Wrapped account key is required"),
-        ("wrappedSearchKey", "Wrapped search key is required"),
     ] {
         expect_field_error(
             &user
@@ -554,22 +450,6 @@ async fn device_fields_are_validated() {
             message,
             field,
         );
-    }
-    for (sent, missing, message) in [
-        (
-            "wrappedAccountKey",
-            "wrappedSearchKey",
-            "Wrapped search key is required",
-        ),
-        (
-            "wrappedSearchKey",
-            "wrappedAccountKey",
-            "Wrapped account key is required",
-        ),
-    ] {
-        let mut half = json_body(&keyless_device("half"));
-        half[sent] = json!(blob(512));
-        expect_field_error(&user.put("/api/e2ee/device", half).await, message, missing);
     }
     assert_eq!(
         count(
@@ -601,7 +481,7 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
     let mut user = app.user().await;
     let first_body = PasswordEnvelopeRequest {
         kdf_salt: format!("  {}  ", blob(16)),
-        ..envelope()
+        ..enrollment(&user)
     };
     let first: PasswordEnvelope = ok(user
         .put("/api/e2ee/password", json_body(&first_body))
@@ -617,7 +497,7 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
             first.wrap_algorithm.as_str(),
             first.key_version
         ),
-        ("PBKDF2-SHA-256", 310_000, "AES-GCM-256", 1)
+        ("PBKDF2-SHA-256", 310_000, "AES-GCM-256", 2)
     );
     assert_eq!(
         (&first.wrapped_account_key, &first.wrapped_search_key),
@@ -633,7 +513,6 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
         kdf_algorithm: Some(" PBKDF2-SHA-256 ".into()),
         kdf_iterations: Some(600_000),
         wrap_algorithm: Some("AES-GCM-256".into()),
-        key_version: Some(1),
         ..envelope()
     };
     let rotated: PasswordEnvelope = ok(user
@@ -649,7 +528,7 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
             rotated.kdf_iterations,
             rotated.key_version
         ),
-        ("PBKDF2-SHA-256", 600_000, 1)
+        ("PBKDF2-SHA-256", 600_000, 2)
     );
     assert_eq!(rotated.kdf_salt, rotated_body.kdf_salt);
 
@@ -670,7 +549,7 @@ async fn the_password_envelope_is_created_then_rotated_in_place() {
             rotated_body.wrapped_account_key.clone(),
             rotated_body.wrapped_search_key.clone(),
             "AES-GCM-256".into(),
-            1
+            2
         )
     );
     assert_eq!(bootstrap(&mut user).await.password_envelope, Some(rotated));
@@ -925,7 +804,7 @@ async fn an_argon2id_envelope_keeps_its_parameters_and_a_pbkdf2_rotation_clears_
         kdf_iterations: Some(4),
         kdf_memory_kib: Some(131_072),
         kdf_parallelism: Some(2),
-        ..envelope()
+        ..enrollment(&user)
     };
     let argon: PasswordEnvelope = ok(user
         .put("/api/e2ee/password", json_body(&argon_body))
@@ -1184,7 +1063,7 @@ async fn key_material_is_scoped_to_its_owner() {
     let mut other = app.user().await;
     let owned = register(&mut owner, &device("shared-name")).await;
     ok(owner
-        .put("/api/e2ee/password", json_body(&envelope()))
+        .put("/api/e2ee/password", json_body(&enrollment(&owner)))
         .await
         .expect_status(200));
     let calendar = insert_calendar(&app, &owner, "Private", "owned", true, None).await;
@@ -1219,106 +1098,51 @@ async fn key_material_is_scoped_to_its_owner() {
 }
 
 #[tokio::test]
-async fn account_key_migration_is_owned_compare_and_replace_and_cannot_be_downgraded() {
+async fn retired_migration_routes_are_absent_and_legacy_enrollment_is_rejected() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    ok(owner.get("/api/e2ee/migration").await.expect_status(404));
+    ok(owner
+        .put("/api/e2ee/migrate", json!({}))
+        .await
+        .expect_status(404));
+    for version in [None, Some(1)] {
+        let old = PasswordEnvelopeRequest {
+            key_version: version,
+            enrollment_auth_key: Some(owner.password.clone()),
+            ..envelope()
+        };
+        ok(owner
+            .put("/api/e2ee/password", json_body(&old))
+            .await
+            .expect_status(409));
+        let old_device = RegisterDeviceRequest {
+            key_version: version,
+            ..device("old-phone")
+        };
+        ok(owner
+            .put("/api/e2ee/device", json_body(&old_device))
+            .await
+            .expect_status(409));
+    }
+    let state = bootstrap(&mut owner).await;
+    assert!(state.password_envelope.is_none());
+    assert!(state.devices.is_empty());
+}
+
+#[tokio::test]
+async fn current_enrollment_requires_current_protocol_and_prevents_downgrades() {
     use reqwest::Method;
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
-    let mut other = app.user().await;
-    let old = envelope();
-    ok(owner
-        .put("/api/e2ee/password", json_body(&old))
-        .await
-        .expect_status(200));
-    ok(other
-        .put("/api/e2ee/password", json_body(&envelope()))
-        .await
-        .expect_status(200));
-    let next = PasswordEnvelopeRequest {
-        key_version: Some(2),
-        enrollment_auth_key: Some(owner.password.clone()),
-        ..envelope()
-    };
-    let body = json!({
-        "expectedKdfSalt":old.kdf_salt,
-        "expectedWrappedAccountKey":old.wrapped_account_key,
-        "passwordEnvelope":next,
-    });
-    let headers = [
-        ("x-solace-encryption-version", "2"),
-        ("x-solace-account-key-version", "2"),
-    ];
-    ok(other
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/migrate",
-            Some(body.clone()),
-            &headers,
-        )
-        .await
-        .and_then(|r| r.expect_status(409)));
-    let mut stale = body.clone();
-    stale["expectedKdfSalt"] = json!("stale");
-    ok(owner
-        .put("/api/e2ee/migrate", stale)
-        .await
-        .expect_status(409));
-    assert_eq!(
-        bootstrap(&mut owner)
-            .await
-            .password_envelope
-            .unwrap()
-            .key_version,
-        1
-    );
-    let mut anon = app.anonymous();
-    expect_unauthorized(&ok(anon.put("/api/e2ee/migrate", body.clone()).await));
     let first: PasswordEnvelope = ok(owner
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/migrate",
-            Some(body.clone()),
-            &headers,
-        )
+        .put("/api/e2ee/password", json_body(&enrollment(&owner)))
         .await
-        .and_then(|r| r.expect_status(200))
-        .and_then(|r| r.dto()));
-    let retry: PasswordEnvelope = ok(owner
-        .agent
-        .send(Method::PUT, "/api/e2ee/migrate", Some(body), &headers)
-        .await
-        .and_then(|r| r.expect_status(200))
-        .and_then(|r| r.dto()));
-    assert_eq!(first, retry);
+        .dto());
     assert_eq!(first.key_version, 2);
     ok(owner
         .agent
         .send(Method::GET, "/api/e2ee/bootstrap", None, &[])
-        .await
-        .and_then(|r| r.expect_status(409)));
-    ok(owner
-        .put("/api/e2ee/password", json_body(&old))
-        .await
-        .expect_status(409));
-    ok(owner
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/password",
-            Some(json_body(&old)),
-            &headers,
-        )
-        .await
-        .and_then(|r| r.expect_status(409)));
-    ok(owner
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/device",
-            Some(json_body(&device("old-phone"))),
-            &headers,
-        )
         .await
         .and_then(|r| r.expect_status(409)));
     ok(owner
@@ -1331,102 +1155,24 @@ async fn account_key_migration_is_owned_compare_and_replace_and_cannot_be_downgr
         )
         .await
         .and_then(|r| r.expect_status(409)));
-    let mut modern_device = device("modern-phone");
-    modern_device.key_version = Some(2);
-    ok(owner
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/device",
-            Some(json_body(&modern_device)),
-            &headers,
-        )
-        .await
-        .and_then(|r| r.expect_status(409)));
-    modern_device.public_key = "local-device-key-v2".into();
-    modern_device.public_key_algorithm = Some("AES-GCM-256-LOCAL-v2".into());
-    modern_device.wrap_algorithm = Some("AES-GCM-256-LOCAL-v2".into());
-    ok(owner
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/device",
-            Some(json_body(&modern_device)),
-            &headers,
-        )
-        .await
-        .and_then(|r| r.expect_status(200)));
-    ok(owner
-        .agent
-        .send(
-            Method::POST,
-            "/api/auth/change-password",
-            Some(json!({
-                "email":owner.email,
-                "currentPassword":owner.password,
-                "newPassword":crate::helpers::auth_key(&solace_api_tests::seed::fake_token(), &owner.email),
-                "passwordEnvelope":old,
-            })),
-            &headers,
-        )
-        .await
-        .and_then(|r| r.expect_status(409)));
-    let current: E2eeBootstrap = ok(owner
-        .agent
-        .send(Method::GET, "/api/e2ee/bootstrap", None, &headers)
-        .await
-        .and_then(|r| r.expect_status(200))
-        .and_then(|r| r.dto()));
-    assert_eq!(current.password_envelope, Some(first));
-    assert_eq!(
-        bootstrap(&mut other)
-            .await
-            .password_envelope
-            .unwrap()
-            .key_version,
-        1
-    );
-}
-
-#[tokio::test]
-async fn account_key_migration_requires_the_current_password_proof() {
-    let app = TestApp::spawn().await;
-    let mut owner = app.user().await;
-    let old = envelope();
+    let old = PasswordEnvelopeRequest {
+        expected_kdf_salt: Some(first.kdf_salt.clone()),
+        expected_wrapped_account_key: Some(first.wrapped_account_key.clone()),
+        key_version: Some(1),
+        ..envelope()
+    };
     ok(owner
         .put("/api/e2ee/password", json_body(&old))
         .await
-        .expect_status(200));
-    let before = bootstrap(&mut owner).await.password_envelope;
-    for proof in [
-        None,
-        Some(crate::helpers::auth_key("wrong-password", &owner.email)),
-    ] {
-        let next = PasswordEnvelopeRequest {
-            key_version: Some(2),
-            enrollment_auth_key: proof,
-            ..envelope()
-        };
-        ok(owner
-            .put(
-                "/api/e2ee/migrate",
-                json!({
-                    "expectedKdfSalt": old.kdf_salt,
-                    "expectedWrappedAccountKey": old.wrapped_account_key,
-                    "passwordEnvelope": next,
-                }),
-            )
-            .await
-            .expect_status(409));
-        assert_eq!(bootstrap(&mut owner).await.password_envelope, before);
-    }
+        .expect_status(409));
+    assert_eq!(bootstrap(&mut owner).await.password_envelope, Some(first));
 }
 
 #[tokio::test]
 async fn encryption_writes_refuse_unsupported_and_mismatched_generations() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
-    let old = envelope();
+    let old = enrollment(&owner);
     ok(owner
         .put("/api/e2ee/password", json_body(&old))
         .await
@@ -1446,13 +1192,13 @@ async fn encryption_writes_refuse_unsupported_and_mismatched_generations() {
             .expect_status(400));
     }
     let mut next_device = device("future-device");
-    next_device.key_version = Some(2);
+    next_device.key_version = Some(1);
     ok(owner
         .put("/api/e2ee/device", json_body(&next_device))
         .await
         .expect_status(409));
     let mut next = old.clone();
-    next.key_version = Some(2);
+    next.key_version = Some(1);
     ok(owner
         .post(
             "/api/auth/change-password",

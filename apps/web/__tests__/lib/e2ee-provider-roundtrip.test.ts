@@ -1,3 +1,4 @@
+import { accountWithHistory } from "../../../../packages/e2ee/src/__tests__/account-key-fixture";
 import { afterEach, expect, it, jest } from "@jest/globals";
 import { eventContentAad, type CalendarEvent } from "@workspace/calendar-core";
 import { getAccountKeyVersion } from "@workspace/e2ee";
@@ -49,7 +50,7 @@ it.each(["web", "native"])(
   "keeps row binding and both root generations readable through the actual %s provider",
   async (platform) => {
     const retired = await e2ee.generateAccountKey();
-    const current = await e2ee.migrateAccountKey(retired);
+    const current = await accountWithHistory(e2ee, retired);
     const blindIndexKey = await e2ee.generateBlindIndexKey();
     const provider =
       platform === "web"
