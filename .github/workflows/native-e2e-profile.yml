@@ -3,6 +3,9 @@ name: Select native E2E coverage
 on:
   workflow_call:
     inputs:
+      platform:
+        required: true
+        type: string
       profile:
         type: string
         default: auto
@@ -37,5 +40,6 @@ jobs:
         id: coverage
         env:
           REQUESTED_PROFILE: ${{ inputs.profile }}
+          E2E_PLATFORM: ${{ inputs.platform }}
           FORCE_FULL: ${{ inputs.force_full }}
         run: bun run scripts/e2e/coverage-profile.ts

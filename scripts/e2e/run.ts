@@ -59,6 +59,23 @@ export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
     conversation: { steps: [...MAIL, ...mail(...CONVERSATION_JOURNEYS)], verify: "mail" },
   },
 };
+// macOS runs five jobs at once and each iOS shard spends minutes on setup, so full iOS runs in four longer shards that keep the old order.
+export const IOS_FULL: Record<string, Shard> = {
+  authentication: { steps: [...CALENDAR_START, "03-events", "04-views-and-drawers"].map((name) => ["calendar", name]), verify: "calendar" },
+  recurring: { steps: [...EVENTS, ...["05-recurring-events", "06-categories", "08-timed-event"].map((name): Step => ["calendar", name])], verify: "calendar" },
+  mailboxes: {
+    steps: [...MAIL, ...mail("02-delivery-and-reader", "03-mailboxes-and-settings", "04-mailboxes-and-labels", "05-attachments-and-filters", "06-message-actions")],
+    verify: "smoke",
+  },
+  conversation: {
+    steps: [...MAIL, ...mail("02-delivery-and-reader", "offline", "../common/online-recovery", ...CONVERSATION_JOURNEYS, "sign-out")],
+    verify: "mail",
+  },
+};
+
+export function shardsFor(platform: string, profile: "smoke" | "full"): Record<string, Shard> {
+  return platform === "ios" && profile === "full" ? IOS_FULL : SHARDS[profile];
+}
 // The first kind with a marker in the failure output decides.
 const FAILURE_MARKERS: [kind: string, ...markers: string[]][] = [
   ["app-crash", "AppCrash"],
@@ -1000,7 +1017,7 @@ async function runSteps(platform: string, shard: Shard): Promise<JourneyResult[]
 }
 
 export async function runShard(platform: string, profile: string, name: string): Promise<void> {
-  const shard = profile === "smoke" || profile === "full" ? SHARDS[profile][name] : undefined;
+  const shard = profile === "smoke" || profile === "full" ? shardsFor(platform, profile)[name] : undefined;
   if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
   let results = await runSteps(platform, shard);
   const failed = results.find(({ passed }) => !passed);

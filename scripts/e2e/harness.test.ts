@@ -48,6 +48,7 @@ import {
   runShard,
   sanitizedHierarchy,
   SHARDS,
+  IOS_FULL,
 } from "./run.ts";
 import { serveApi } from "./services.ts";
 
@@ -641,12 +642,20 @@ it("focused iOS diagnostic runs authentication and calendar in order and stops o
 });
 
 it("every shard signs in first and names journeys that exist", () => {
-  for (const shards of Object.values(SHARDS)) {
+  for (const shards of [...Object.values(SHARDS), IOS_FULL]) {
     for (const { steps } of Object.values(shards)) {
       expect([["calendar", "01-authentication"], ["calendar", "smoke/01-authentication"], ["mail", "01-unlock-and-draft"]]).toContainEqual(steps[0]);
       for (const [app, name] of steps) expect(existsSync(join(REPO, `e2e/native/${app}/${name}.yaml`))).toBe(true);
     }
   }
+});
+
+it("iOS full runs every full journey in fewer shards and keeps each check", () => {
+  const covered = (shards: typeof IOS_FULL) => new Set(Object.values(shards).flatMap(({ steps }) => steps.map((step) => step.join("/"))));
+  expect(covered(IOS_FULL)).toEqual(covered(SHARDS.full));
+  expect(Object.keys(IOS_FULL).length).toBeLessThanOrEqual(4);
+  const checks = (shards: typeof IOS_FULL) => new Set(Object.values(shards).map(({ verify }) => verify));
+  expect(checks(IOS_FULL)).toEqual(checks(SHARDS.full));
 });
 
 it("a shard stops at its first failure and checks persisted state only after every journey passed", async () => {
