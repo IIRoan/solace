@@ -184,13 +184,14 @@ function useScenarios(journeys: Partial<Record<AppName, string[]>>): void {
 }
 
 /** Replaces the journeys with a recorder of their app and path below that app's folder. */
-function recordJourneys(fails: (name: string, index: number) => boolean = () => false): string[][] {
+function recordJourneys(fails: (name: string, index: number) => boolean | string = () => false): string[][] {
   const calls: string[][] = [];
   runDeps.runJourney = async (_platform, app, flow, results) => {
     const name = relative(join(runDeps.scenarios, app), flow).replace(/\.yaml$/, "");
-    const passed = !fails(name, calls.length);
+    const failure = fails(name, calls.length);
+    const passed = !failure;
     calls.push([app, name]);
-    results.push({ app, name: basename(name), passed, seconds: 1 });
+    results.push({ app, name: basename(name), passed, seconds: 1, ...(typeof failure === "string" && { reason: failure }) });
     publish(results);
     return passed;
   };
@@ -665,6 +666,30 @@ it("a shard stops at its first failure and checks persisted state only after eve
     await expect(runShard("ios", profile, shard)).rejects.toThrow(/Choose a shard/);
   }
   expect(calls).toEqual([]);
+});
+
+it("a shard whose device, driver or API broke runs once more from nothing, and an app failure never does", async () => {
+  const { steps } = SHARDS.smoke.reader;
+  const cases: [failures: Record<number, string>, resets: number, passes: boolean][] = [
+    [{ 1: "driver-connection" }, 1, true],
+    [{ 1: "device-unavailable", 3: "backend-unavailable" }, 1, false],
+    [{ 1: "assertion" }, 0, false],
+  ];
+  for (const [failures, resets, passes] of cases) {
+    journeyRoot();
+    const run = spyOn(host, "run").mockReturnValue("");
+    let reset = 0;
+    runDeps.resetEnvironment = async () => void reset++;
+    const calls = recordJourneys((_name, index) => failures[index] ?? false);
+    expect(await aborts(runShard("android", "smoke", "reader"))).toBe(!passes);
+    expect(reset).toBe(resets);
+    const first = steps.slice(0, 2);
+    expect(calls).toEqual(resets === 0 ? first : passes ? [...first, ...steps] : [...first, ...first]);
+    expect(run.mock.calls).toEqual(passes ? [[[join(REPO, "target/debug/xtask"), "e2e", "verify", "smoke"]]] : []);
+    expect(printed.filter((line) => line.startsWith("::warning")).length).toBe(resets);
+    run.mockRestore();
+    printed.length = 0;
+  }
 });
 
 it("offline runs against the suspended backend, which resumes before the next journey", async () => {

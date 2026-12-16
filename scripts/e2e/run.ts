@@ -15,6 +15,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -24,10 +25,13 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { APPS, type AppName, backendPid, directory, glob, host, isRecord, isWithinDirectory, REPO } from "./common.ts";
 import { adbTool, type ConnectivityStatus, observe, prepare, restoreForwarding } from "./connectivity.ts";
-import { waitApi } from "./services.ts";
+import { finishDevice, startDevice } from "./device.ts";
+import { serveApi, startServices, stopServices, waitApi } from "./services.ts";
 
 export const CALENDAR_START = ["01-authentication", "02-calendar-management"];
 const CONVERSATION_JOURNEYS = ["07-conversation-first-message", "08-conversation-replies", "09-conversation-reader"];
+// These failures mean the device, its driver or the test API broke, which says nothing about the apps.
+const INFRASTRUCTURE_FAILURES = ["driver-connection", "driver-timeout", "device-unavailable", "device-forwarding-missing", "backend-unavailable"];
 type Step = [app: AppName, name: string];
 type Shard = { steps: Step[]; verify: "calendar" | "mail" | "smoke" };
 const SIGN_IN: Step = ["calendar", "smoke/01-authentication"];
@@ -125,6 +129,7 @@ export const runDeps = {
   runMaestro,
   runJourney,
   nativeTimings,
+  resetEnvironment,
 };
 
 /** Reads a nested property of JSON that cannot be trusted to have any shape. */
@@ -969,12 +974,42 @@ async function runStep(platform: string, [app, name]: Step, results: JourneyResu
   return passed;
 }
 
-export async function runShard(platform: string, profile: string, name: string): Promise<void> {
-  const shard = profile === "smoke" || profile === "full" ? SHARDS[profile][name] : undefined;
-  if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
+/** Replaces the device, services, API and accounts with new ones, keeping the first attempt's evidence beside the next. */
+async function resetEnvironment(platform: string): Promise<void> {
+  await stopServices();
+  const root = directory();
+  for (const path of ["private/postgres", "private/mail-store", "private/avatars", "private/maestro"]) {
+    rmSync(join(root, path), { recursive: true, force: true });
+  }
+  renameSync(join(root, "artifacts"), join(root, "private/first-attempt"));
+  mkdirSync(join(root, "artifacts"));
+  renameSync(join(root, "private/first-attempt"), join(root, "artifacts/first-attempt"));
+  await startDevice(platform);
+  await startServices();
+  await serveApi();
+  host.run([join(REPO, "target/debug/xtask"), "e2e", "seed"]);
+  await finishDevice(platform);
+}
+
+async function runSteps(platform: string, shard: Shard): Promise<JourneyResult[]> {
   const results: JourneyResult[] = [];
   for (const step of shard.steps) {
     if (!(await runStep(platform, step, results))) break;
+  }
+  return results;
+}
+
+export async function runShard(platform: string, profile: string, name: string): Promise<void> {
+  const shard = profile === "smoke" || profile === "full" ? SHARDS[profile][name] : undefined;
+  if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
+  let results = await runSteps(platform, shard);
+  const failed = results.find(({ passed }) => !passed);
+  // A journey cannot resume from state it already changed, so the whole shard runs once more from nothing.
+  if (failed && INFRASTRUCTURE_FAILURES.includes(failed.reason ?? "")) {
+    const message = `${failed.app}/${failed.name} failed with ${failed.reason}; running the ${name} journeys again on a new device`;
+    console.log(`::warning title=Native E2E retry::${message}`);
+    await runDeps.resetEnvironment(platform);
+    results = await runSteps(platform, shard);
   }
   abortUnless(results.length === shard.steps.length && allPassed(results), `The ${name} journeys failed`);
   host.run([join(REPO, "target/debug/xtask"), "e2e", "verify", shard.verify]);

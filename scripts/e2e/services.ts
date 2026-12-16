@@ -141,7 +141,7 @@ export async function serveApi(command = [join(REPO, "target/debug/xtask"), "e2e
   }
 }
 
-async function cleanup(): Promise<void> {
+export async function stopServices(): Promise<void> {
   const privateDir = join(directory(), "private");
   const pid = existsSync(join(privateDir, "backend.pid")) && backendPid();
   if (pid) {
@@ -164,12 +164,16 @@ async function cleanup(): Promise<void> {
   }
 }
 
+export async function startServices(): Promise<void> {
+  if (process.platform === "darwin") await startMacos();
+  else host.run([join(REPO, "target/debug/xtask"), "test-env", "up"]);
+}
+
 if (import.meta.main) {
   directory();
   const command = process.argv[2];
-  if (command === "start" && process.platform === "darwin") await startMacos();
-  else if (command === "start") host.run([join(REPO, "target/debug/xtask"), "test-env", "up"]);
+  if (command === "start") await startServices();
   else if (command === "serve") await serveApi();
-  else if (command === "stop") await cleanup();
+  else if (command === "stop") await stopServices();
   else throw new Error("Choose start, serve or stop");
 }
