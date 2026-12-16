@@ -38,9 +38,6 @@ export function ios(): void {
   host.run(["defaults", "write", "com.apple.iphonesimulator", "ConnectHardwareKeyboard", "-bool", "false"]);
   host.run(["xcrun", "simctl", "boot", device]);
   host.run(["xcrun", "simctl", "bootstatus", device, "-b"]);
-  // The swipe-typing introduction can cover the keyboard after the first key is already visible.
-  const introduction = ["com.apple.Preferences", "DidShowContinuousPathIntroduction", "-bool", "true"];
-  host.run(["xcrun", "simctl", "spawn", device, "defaults", "write", ...introduction]);
   // Xcode 27 replaced Simulator.app with Device Hub; a headless simulator has no host keyboard to disconnect.
   if (existsSync(simulator)) {
     host.run(["open", "-a", simulator, "--args", "-CurrentDeviceUDID", device, "-ConnectHardwareKeyboard", "NO"]);
