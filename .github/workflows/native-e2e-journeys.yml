@@ -55,7 +55,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          # Deleting takes half a minute, so it runs while the device boots.
+          sudo nohup rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
           sudo chmod 666 /dev/kvm
       # The device boots while the services start and the apps and test API build.
       - name: Start booting the device

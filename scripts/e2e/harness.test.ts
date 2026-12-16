@@ -639,7 +639,7 @@ it("focused iOS diagnostic runs authentication and calendar in order and stops o
 it("every shard signs in first and names journeys that exist", () => {
   for (const shards of Object.values(SHARDS)) {
     for (const { steps } of Object.values(shards)) {
-      expect(["01-authentication", "smoke/01-authentication"]).toContain(steps[0][1]);
+      expect([["calendar", "01-authentication"], ["calendar", "smoke/01-authentication"], ["mail", "01-unlock-and-draft"]]).toContainEqual(steps[0]);
       for (const [app, name] of steps) expect(existsSync(join(REPO, `e2e/native/${app}/${name}.yaml`))).toBe(true);
     }
   }

@@ -32,7 +32,7 @@ type Step = [app: AppName, name: string];
 type Shard = { steps: Step[]; verify: "calendar" | "mail" | "smoke" };
 const SIGN_IN: Step = ["calendar", "smoke/01-authentication"];
 const EVENTS: Step[] = [SIGN_IN, ["calendar", "03-events"]];
-const MAIL: Step[] = [SIGN_IN, ["mail", "01-unlock-and-draft"]];
+const MAIL: Step[] = [["mail", "01-unlock-and-draft"]];
 const mail = (...names: string[]): Step[] => names.map((name) => ["mail", name]);
 // Each shard runs in its own job against fresh accounts; every journey in it needs the state the ones before it left.
 export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
