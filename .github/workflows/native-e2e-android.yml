@@ -64,9 +64,14 @@ jobs:
       platform: android
 
   android:
-    name: Android ${{ needs.profile.outputs.profile }}
+    name: Android ${{ matrix.app }} ${{ needs.profile.outputs.profile }}
     needs: [profile, build-android, build-harness]
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [calendar, mail]
     uses: ./.github/workflows/native-e2e-journeys.yml
     with:
       platform: android
       smoke: ${{ needs.profile.outputs.profile == 'smoke' }}
+      app: ${{ matrix.app }}
