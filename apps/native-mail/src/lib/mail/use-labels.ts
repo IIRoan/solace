@@ -67,7 +67,6 @@ function mergeLabelsById(...groups: LabelDef[][]): LabelDef[] {
 }
 
 async function migrateLegacyLabelsIntoVault(
-  runtime: MailRuntime,
   vaultLabels: LabelDef[],
 ): Promise<LabelDef[]> {
   const legacy = await loadLegacyLocalLabels();
@@ -82,10 +81,10 @@ async function migrateLegacyLabelsIntoVault(
   return saved;
 }
 
-async function loadLabelsFromVault(runtime: MailRuntime): Promise<LabelDef[]> {
+async function loadLabelsFromVault(): Promise<LabelDef[]> {
   if (!isVaultLoaded()) {
     try {
-      await ensureVaultLoaded(runtime);
+      await ensureVaultLoaded();
     } catch {
       // Vault unlock is optional for listing mail — label names may be missing until the user opens an encrypted message or creates a label.
       return [];
@@ -93,7 +92,7 @@ async function loadLabelsFromVault(runtime: MailRuntime): Promise<LabelDef[]> {
   }
 
   const vaultLabels = getVaultLabels();
-  return migrateLegacyLabelsIntoVault(runtime, vaultLabels);
+  return migrateLegacyLabelsIntoVault(vaultLabels);
 }
 
 type UseLabelsOptions = {
@@ -114,7 +113,7 @@ export function useLabels(options: UseLabelsOptions = {}) {
       if (!runtime) {
         throw new Error("Mail is not ready yet.");
       }
-      return loadLabelsFromVault(runtime);
+      return loadLabelsFromVault();
     },
     enabled: canLoad,
     staleTime: Infinity,
@@ -127,7 +126,7 @@ export function useLabels(options: UseLabelsOptions = {}) {
     if (!runtime) {
       throw new Error("Mail is not ready yet.");
     }
-    await ensureVaultLoaded(runtime);
+    await ensureVaultLoaded();
     queryClient.setQueryData(QUERY_KEYS.mailLabels(), await saveVaultLabels(change));
   };
 

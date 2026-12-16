@@ -121,7 +121,7 @@ async function loadKey(key: TestKey): Promise<void> {
     createdAt: "2026-11-10T00:00:00.000Z",
   };
   mockCachedPrivateKey = key.privateKey.armor();
-  await ensureVaultLoaded({} as MailRuntime); // The encryption adapter does not use runtime transport fields.
+  await ensureVaultLoaded();
 }
 
 async function assertPrivateCiphertext(
@@ -394,7 +394,6 @@ it("rejects native verification that completes after the vault is cleared and re
       : actualOpenPgp.readKey(input);
   });
   const result = decryptMailMessage(
-    {} as MailRuntime,
     "synthetic-message",
     armoredMessage,
     getKey(0).publicKey.armor(),

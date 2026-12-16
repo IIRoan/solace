@@ -1,5 +1,6 @@
 import { getAccountKeyVersion } from "@workspace/e2ee";
 import {
+  assertMailSetupKey,
   MAIL_PQ_VAULT_WRAP_ALGORITHM,
   MAIL_PQ_SIGNED_VAULT_VERSION,
 } from "@workspace/calendar-core/mail-key-rotation";
@@ -111,10 +112,7 @@ export async function bootstrapMailboxForAccount(input: {
     if (getActiveE2eeSession() !== encryptionSession)
       throw new Error("Your account changed during mailbox setup. Try again.");
   };
-  if (getAccountKeyVersion(encryptionSession.accountKey) !== 2)
-    throw new Error(
-      "Sign in again to upgrade your account encryption before setting up Mail.",
-    );
+  assertMailSetupKey(getAccountKeyVersion(encryptionSession.accountKey));
   const vaultVersion = MAIL_PQ_SIGNED_VAULT_VERSION;
   const vaultSecret = generateVaultSecret();
   const wrappedSecret = await wrapVaultSecret(vaultSecret);

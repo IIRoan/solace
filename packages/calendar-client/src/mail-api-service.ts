@@ -207,19 +207,6 @@ export class MailApiService {
     ) as Schema<"SuccessMessage">;
   }
 
-  async rotateMailKey(
-    request: Schema<"MailKeyRotationRequest">,
-    options?: { isCurrent?: () => boolean },
-  ) {
-    return parse(
-      mailSignupSchema,
-      await this.client.post<unknown>("/api/mail/account/key-rotation", request, {
-        ...SLOW,
-        ...options,
-      }),
-    ) as Schema<"MailSignup">;
-  }
-
   /** Stalwart's changes since the stored state; records are JMAP objects the caller validates. */
   async syncAccount(accountId: string) {
     return parse(

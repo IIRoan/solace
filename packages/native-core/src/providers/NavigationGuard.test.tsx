@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AppState } from "react-native";
 import {

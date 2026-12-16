@@ -138,7 +138,7 @@ describe("restoreMailSession", () => {
     await prepareMailSession({ ...input, email: status.email });
     expect(getMailAccountStatus).toHaveBeenCalledTimes(1);
     expect(bootstrapMailboxForAccount).not.toHaveBeenCalled();
-    expect(ensureVaultLoaded).toHaveBeenCalledWith(runtime);
+    expect(ensureVaultLoaded).toHaveBeenCalledTimes(1);
   });
 
   it.each([false, true])(

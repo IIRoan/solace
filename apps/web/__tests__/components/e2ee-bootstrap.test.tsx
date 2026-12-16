@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import { act } from "react";
 import {
   afterEach,
   beforeEach,

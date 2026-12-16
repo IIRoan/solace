@@ -24,7 +24,7 @@ import {
   holdVaultUnlock,
   releaseVaultUnlock,
   isVaultLoaded,
-  getLoadedVaultFingerprint,
+  isMailVaultCurrent,
   type MailDecryptResult,
 } from "./mail-crypto";
 import type { MailRuntime } from "./mail-runtime";
@@ -60,18 +60,12 @@ jest.mock("@workspace/native-core/lib/constants", () => ({
 
 // Mock vault crypto with a fast in-memory implementation
 const mockUnlockVault = jest.fn();
-const mockCreateEncryptedMailVault = jest.fn();
-const mockWrapVaultSecret = jest.fn(
-  async (secret: string): Promise<string | null> => `wrapped:${secret}`,
-);
 const mockUnwrapVaultSecret = jest.fn(
   async (wrapped: string): Promise<string | null> =>
     wrapped.replace(/^wrapped:/, ""),
 );
 
 jest.mock("./vault-secret", () => ({
-  generateVaultSecret: () => "sealed-secret",
-  wrapVaultSecret: (secret: string) => mockWrapVaultSecret(secret),
   unwrapVaultSecret: (wrapped: string) => mockUnwrapVaultSecret(wrapped),
 }));
 
@@ -80,8 +74,6 @@ jest.mock("./native-vault-crypto", () => {
   return {
     ...actual,
     unlockEncryptedMailVault: (...args: unknown[]) => mockUnlockVault(...args),
-    createEncryptedMailVault: (...args: unknown[]) =>
-      mockCreateEncryptedMailVault(...args),
   };
 });
 
@@ -100,14 +92,12 @@ jest.mock("./mail-password-cache", () => ({
 const mockReadMessage = jest.fn();
 const mockReadPrivateKey = jest.fn();
 const mockDecryptKey = jest.fn();
-const mockEncryptKey = jest.fn();
 const mockDecrypt = jest.fn();
 const mockReadKey = jest.fn();
 jest.mock("openpgp", () => ({
   readMessage: (...args: unknown[]) => mockReadMessage(...args),
   readPrivateKey: (...args: unknown[]) => mockReadPrivateKey(...args),
   decryptKey: (...args: unknown[]) => mockDecryptKey(...args),
-  encryptKey: (...args: unknown[]) => mockEncryptKey(...args),
   decrypt: (...args: unknown[]) => mockDecrypt(...args),
   readKey: (...args: unknown[]) => mockReadKey(...args),
 }));
@@ -226,28 +216,11 @@ describe("mail-crypto", () => {
     clearVaultCache();
     // resetAllMocks clears mock implementations AND the once-queue
     jest.resetAllMocks();
-    mockWrapVaultSecret.mockImplementation(
-      async (secret) => `wrapped:${secret}`,
-    );
     mockUnwrapVaultSecret.mockImplementation(async (wrapped) =>
       wrapped.replace(/^wrapped:/, ""),
     );
     mockLoadCachedPrivateKey.mockResolvedValue(null);
     mockSaveCachedPrivateKey.mockResolvedValue(undefined);
-    mockUpsertAccountVaultBackup.mockResolvedValue(undefined);
-    mockCreateEncryptedMailVault.mockResolvedValue({
-      encryptedVaultB64: "migrated-vault-b64",
-      kdf: "argon2id",
-      kdfParams: {
-        saltB64: "migrated-salt",
-        memoryKiB: 8192,
-        iterations: 1,
-        parallelism: 1,
-      },
-    });
-    mockEncryptKey.mockResolvedValue({
-      armor: () => "-----BEGIN PGP PRIVATE KEY BLOCK-----\nReEncrypted\n-----END PGP PRIVATE KEY BLOCK-----",
-    });
     mockExtractBlobId.mockReturnValue(null);
     mockParseMimeBody.mockReturnValue({ text: null, html: null, attachments: [], truncated: false });
   });
@@ -259,8 +232,7 @@ describe("mail-crypto", () => {
     it("opens a sealed vault with the unwrapped secret", async () => {
       mockSuccessfulVaultLoad();
 
-      const runtime = buildRuntime();
-      await ensureVaultLoaded(runtime);
+      await ensureVaultLoaded();
 
       expect(mockUnwrapVaultSecret).toHaveBeenCalledWith(
         "wrapped:sealed-secret",
@@ -277,8 +249,7 @@ describe("mail-crypto", () => {
     it("refuses a vault without the account-key seal", async () => {
       mockGetVaultBackup.mockResolvedValueOnce(MOCK_VAULT_BACKUP);
 
-      const runtime = buildRuntime();
-      await expect(ensureVaultLoaded(runtime)).rejects.toThrow(
+      await expect(ensureVaultLoaded()).rejects.toThrow(
         "not sealed to your encryption key",
       );
       expect(mockUnlockVault).not.toHaveBeenCalled();
@@ -291,8 +262,7 @@ describe("mail-crypto", () => {
       });
       mockUnwrapVaultSecret.mockResolvedValueOnce(null);
 
-      const runtime = buildRuntime();
-      await expect(ensureVaultLoaded(runtime)).rejects.toThrow(
+      await expect(ensureVaultLoaded()).rejects.toThrow(
         "could not be unlocked",
       );
       expect(mockUnlockVault).not.toHaveBeenCalled();
@@ -305,8 +275,7 @@ describe("mail-crypto", () => {
       );
       mockReadPrivateKey.mockResolvedValueOnce(MOCK_DECRYPTED_KEY);
 
-      const runtime = buildRuntime();
-      await ensureVaultLoaded(runtime);
+      await ensureVaultLoaded();
 
       expect(mockDecryptKey).not.toHaveBeenCalled();
     });
@@ -318,15 +287,14 @@ describe("mail-crypto", () => {
         statusCode: 404,
       });
 
-      const runtime = buildRuntime();
-      await expect(ensureVaultLoaded(runtime)).rejects.toThrow(/vault backup/i);
+      await expect(ensureVaultLoaded()).rejects.toThrow(/vault backup/i);
     });
 
     it("waits for a held unlock instead of failing before the E2EE session exists", async () => {
       mockSuccessfulVaultLoad();
       holdVaultUnlock();
 
-      const pending = ensureVaultLoaded(buildRuntime());
+      const pending = ensureVaultLoaded();
       await Promise.resolve();
       expect(mockGetVaultBackup).not.toHaveBeenCalled();
 
@@ -336,7 +304,6 @@ describe("mail-crypto", () => {
     });
 
     it("rejects a vault unlock completed after close and same-account sign-in", async () => {
-      const runtime = buildRuntime();
       mockGetVaultBackup.mockResolvedValueOnce({ ...MOCK_VAULT_BACKUP, wrappedSecret: "wrapped:sealed-secret", wrapAlgorithm: "e2ee-account-key-v1" });
       mockReadPrivateKey.mockResolvedValueOnce(MOCK_PRIVATE_KEY);
       mockDecryptKey.mockResolvedValueOnce(MOCK_DECRYPTED_KEY);
@@ -353,7 +320,7 @@ describe("mail-crypto", () => {
             finish = () => resolve(MOCK_VAULT);
           }),
       );
-      const loading = ensureVaultLoaded(runtime);
+      const loading = ensureVaultLoaded();
       const result = expect(loading).rejects.toThrow("session ended");
       await entered;
       await closeSessionData();
@@ -372,7 +339,7 @@ describe("mail-crypto", () => {
       });
       holdVaultUnlock();
 
-      const pending = ensureVaultLoaded(buildRuntime());
+      const pending = ensureVaultLoaded();
       clearVaultCache();
 
       await expect(pending).rejects.toThrow(/session ended/i);
@@ -380,10 +347,9 @@ describe("mail-crypto", () => {
 
     it("returns the cached vault on repeated calls (does not re-fetch)", async () => {
       mockSuccessfulVaultLoad();
-      const runtime = buildRuntime();
 
-      const v1 = await ensureVaultLoaded(runtime);
-      const v2 = await ensureVaultLoaded(runtime);
+      const v1 = await ensureVaultLoaded();
+      const v2 = await ensureVaultLoaded();
 
       expect(v1).toBe(v2);
       // Only the vault backup is fetched; no server key material exists.
@@ -400,8 +366,7 @@ describe("mail-crypto", () => {
       mockReadPrivateKey.mockResolvedValueOnce(MOCK_PRIVATE_KEY);
       mockDecryptKey.mockResolvedValueOnce(MOCK_DECRYPTED_KEY);
 
-      const runtime = buildRuntime();
-      await ensureVaultLoaded(runtime);
+      await ensureVaultLoaded();
 
       expect(mockUnwrapVaultSecret).toHaveBeenCalledWith(
         "wrapped:sealed-secret",
@@ -433,9 +398,7 @@ describe("mail-crypto", () => {
         signatures: [],
       });
 
-      const runtime = buildRuntime();
       const result: MailDecryptResult = await decryptMailMessage(
-        runtime,
         "msg-001",
         "-----BEGIN PGP MESSAGE-----\n...",
       );
@@ -459,9 +422,7 @@ describe("mail-crypto", () => {
         jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent,
       );
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-inline-html",
         "-----BEGIN PGP MESSAGE-----",
       );
@@ -475,7 +436,7 @@ describe("mail-crypto", () => {
       mockReadMessage.mockResolvedValueOnce({});
       mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
       mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
-      const result = await decryptMailMessage(buildRuntime(), "inline-html-only", "-----BEGIN PGP MESSAGE-----");
+      const result = await decryptMailMessage("inline-html-only", "-----BEGIN PGP MESSAGE-----");
       expect(result.plaintext).toBe(mime);
       expect(result.html).toBe("<p>HTML only</p>");
       expect(result.rawMimeFallback).toBe(true);
@@ -488,9 +449,7 @@ describe("mail-crypto", () => {
         signatures: [{ verified: Promise.resolve(true) }],
       });
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-002",
         "-----BEGIN PGP MESSAGE-----",
       );
@@ -506,9 +465,7 @@ describe("mail-crypto", () => {
         signatures: [{ verified: Promise.resolve(true) }],
       });
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-003",
         "-----BEGIN PGP MESSAGE-----",
         "-----BEGIN PGP PUBLIC KEY BLOCK-----",
@@ -526,9 +483,7 @@ describe("mail-crypto", () => {
         signatures: [{ verified: rejectedSignature("sig invalid") }],
       });
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-004",
         "-----BEGIN PGP MESSAGE-----",
         "-----BEGIN PGP PUBLIC KEY BLOCK-----",
@@ -558,9 +513,7 @@ describe("mail-crypto", () => {
           signatures: [],
         });
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-nested-sig",
         "-----BEGIN PGP MESSAGE-----",
         "-----BEGIN PGP PUBLIC KEY BLOCK-----",
@@ -580,9 +533,7 @@ describe("mail-crypto", () => {
         signatures: [],
       });
 
-      const runtime = buildRuntime();
       const result = await decryptMailMessage(
-        runtime,
         "msg-005",
         "-----BEGIN PGP MESSAGE-----",
       );
@@ -592,51 +543,41 @@ describe("mail-crypto", () => {
     it("throws and propagates errors from ensureVaultLoaded", async () => {
       // Override beforeEach setup — test a failure path
       jest.resetAllMocks();
-      mockWrapVaultSecret.mockImplementation(
-        async (secret) => `wrapped:${secret}`,
-      );
-      mockUnwrapVaultSecret.mockImplementation(async (wrapped) =>
-        wrapped.replace(/^wrapped:/, ""),
-      );
-
       mockGetVaultBackup.mockRejectedValueOnce({
         error: "Service Unavailable",
         message: "Service unavailable",
         statusCode: 503,
       });
 
-      const runtime = buildRuntime();
       await expect(
-        decryptMailMessage(runtime, "msg-006", "-----BEGIN PGP MESSAGE-----"),
+        decryptMailMessage("msg-006", "-----BEGIN PGP MESSAGE-----"),
       ).rejects.toThrow(/vault backup/i);
     });
   });
 
-  // ── isVaultLoaded / getLoadedVaultFingerprint ──────────────────────────────
-
-  describe("isVaultLoaded / getLoadedVaultFingerprint", () => {
-    it("returns false and null before loading", () => {
+  describe("vault cache", () => {
+    it("starts locked", () => {
       expect(isVaultLoaded()).toBe(false);
-      expect(getLoadedVaultFingerprint()).toBeNull();
     });
 
-    it("returns true and the fingerprint after loading", async () => {
+    it("keeps the opened vault and its fingerprint current", async () => {
       mockSuccessfulVaultLoad();
-      const runtime = buildRuntime();
-      await ensureVaultLoaded(runtime);
+      const opened = await ensureVaultLoaded();
 
       expect(isVaultLoaded()).toBe(true);
-      expect(getLoadedVaultFingerprint()).toBe(MOCK_VAULT.publicKeyFingerprint);
+      expect(isMailVaultCurrent(opened)).toBe(true);
+      expect(opened.vault.publicKeyFingerprint).toBe(
+        MOCK_VAULT.publicKeyFingerprint,
+      );
     });
 
-    it("returns false and null after clearVaultCache", async () => {
+    it("invalidates the opened vault when the cache is cleared", async () => {
       mockSuccessfulVaultLoad();
-      const runtime = buildRuntime();
-      await ensureVaultLoaded(runtime);
+      const opened = await ensureVaultLoaded();
 
       clearVaultCache();
       expect(isVaultLoaded()).toBe(false);
-      expect(getLoadedVaultFingerprint()).toBeNull();
+      expect(isMailVaultCurrent(opened)).toBe(false);
     });
   });
 

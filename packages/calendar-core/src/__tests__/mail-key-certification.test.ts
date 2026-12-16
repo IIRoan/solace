@@ -1,9 +1,9 @@
+import { rekeyMailKeys } from "../../test-fixtures/mail-key-history";
 import { describe, expect, it } from "@jest/globals";
 import * as openpgp from "openpgp";
 import {
   isPostQuantumMailKey,
   mailVerificationKeys,
-  rekeyMailKeys,
   supportsPostQuantumMailKeys,
 } from "../mail-key-rotation";
 import {

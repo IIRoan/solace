@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as openpgp from "openpgp";
 import { activateSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
-import { resolveMailServerPolicy } from "@workspace/calendar-core";
 import { z } from "@workspace/calendar-core/zod";
 import {
   clearVaultCache,
@@ -11,8 +10,6 @@ import {
   ensureVaultLoaded,
 } from "./mail-crypto";
 import type { UserKeyVault } from "./native-vault-crypto";
-import type { MailRuntime } from "./mail-runtime";
-import { StalwartJmapClient } from "./jmap-client";
 import { loadStalwart110MailFixtures } from "../../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
 const fixtureDir = join(
@@ -86,33 +83,6 @@ jest.mock("./mail-password-cache", () => ({
   saveCachedPrivateKey: async () => undefined,
 }));
 
-const runtime: MailRuntime = {
-  config: {
-    defaultDomain: "solace.test",
-    discoveryBaseUrl: "https://mail.example.test",
-    signupEnabled: true,
-    oauth: { mailTokenEndpoint: "/synthetic-mail-token" },
-  },
-  client: new StalwartJmapClient({
-    baseUrl: "https://mail.example.test",
-    accessToken: "SYNTHETIC-NOT-A-TOKEN",
-    fetcher: async () => {
-      throw new Error("These tests never use network transport");
-    },
-  }),
-  session: {
-    accounts: {},
-    primaryAccounts: {},
-    apiUrl: "https://mail.example.test/jmap/",
-  },
-  accountId: "synthetic-account",
-  mailboxes: [],
-  identities: [],
-  pickerIdentities: [],
-  encryptedAtRest: true,
-  mailServerPolicy: resolveMailServerPolicy({}),
-};
-
 beforeEach(() => {
   activateSessionData("synthetic-user");
   clearVaultCache();
@@ -148,9 +118,9 @@ it("reads Stalwart 1.1.0 mail sealed to the post-quantum key and older mail thro
       },
     ],
   };
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
 
-  const current = await decryptMailMessage(runtime, "pq-delivery", pqMessage);
+  const current = await decryptMailMessage("pq-delivery", pqMessage);
   expect(current.plaintext).toBe(fixture.expected.text);
   expect(current.html).toBe(fixture.expected.html);
   const attachment = current.attachments?.[0];
@@ -166,7 +136,6 @@ it("reads Stalwart 1.1.0 mail sealed to the post-quantum key and older mail thro
   );
   if (!record) throw new Error("Legacy inbound fixture missing");
   const older = await decryptMailMessage(
-    runtime,
     "legacy-delivery",
     legacyCorpus.readCiphertext(record),
   );

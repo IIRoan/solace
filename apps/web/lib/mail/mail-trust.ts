@@ -143,19 +143,6 @@ export async function resolveTrustedMailRecipient(
   });
 }
 
-export async function lookupPinnedMailSender(
-  email: string,
-  context: MailVaultVerificationContext,
-): Promise<string | undefined> {
-  return (
-    await clientFor(context).verifySender(
-      email,
-      async () =>
-        (await mailDemoApiService.getRecipientKey(email)).publicKeyArmored,
-    )
-  ).senderPublicKeyArmored;
-}
-
 /** Whether this device saved a key for any of these recipients, which then never get unencrypted mail. */
 export async function hasSavedMailKey(
   emails: string[],

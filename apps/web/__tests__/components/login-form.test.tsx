@@ -136,12 +136,6 @@ jest.mock("@/lib/auth-navigation", () => ({
   isAuthNavigationPending: () => mockAuthNavigationPending,
 }));
 
-jest.mock("@/lib/calendar-api-service", () => ({
-  calendarApiService: {
-    updateUserSettings: jest.fn(),
-  },
-}));
-
 jest.mock("@/lib/api-clients", () => ({
   accountApiService: {
     getSignupConfig: jest.fn(),
@@ -196,7 +190,6 @@ import { LoginForm } from "../../app/(app)/login/login-form-entry";
 import { accountApiService, inviteApiService } from "@/lib/api-clients";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
 import { authSessionDataFixture } from "../mocks/auth-session";
-import { calendarApiService } from "@/lib/calendar-api-service";
 import {
   clearAuthPasswords,
   clearPendingAuthPassword,
@@ -223,9 +216,6 @@ const mockValidateInviteToken = jest.mocked(
   inviteApiService.validateInviteToken,
 );
 const mockClaimInviteToken = jest.mocked(inviteApiService.claimInviteToken);
-const mockUpdateUserSettings = jest.mocked(
-  calendarApiService.updateUserSettings,
-);
 const mockStorePendingAuthPassword = jest.mocked(storePendingAuthPassword);
 const mockClearAuthPasswords = jest.mocked(clearAuthPasswords);
 const mockClearPendingAuthPassword = jest.mocked(clearPendingAuthPassword);

@@ -160,8 +160,6 @@ import type {
   MailDemoConfig,
   MailSignatureVerificationState,
   MailSyncResponse,
-  MailVaultBackupRecord,
-  UserKeyVault,
 } from "@/lib/mail/types";
 import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
@@ -1376,7 +1374,7 @@ export function useMailApp() {
     }).finally(() => setIsLoadingMore(false));
   };
 
-  const handleSignIn = async (passwordOverride?: string) => {
+  const handleSignIn = async () => {
     const openingSession = getActiveE2eeSession();
     if (!openingSession || openingSession.userId !== accountUserId) return;
     if (!config || !mailboxStatus || !mailboxEmail) return;
@@ -2081,9 +2079,6 @@ export function useMailApp() {
     }
 
     const targetMessage = activeMailbox.messages.find((m) => m.id === targetId);
-    const originalMailboxId = targetMessage?.mailboxIds
-      ? Object.entries(targetMessage.mailboxIds).find(([_, v]) => v)?.[0]
-      : activeMailbox.selectedMailboxId;
     const remaining = activeMailbox.messages.filter((m) => m.id !== targetId);
 
     setActiveMailbox((cur) => (cur ? { ...cur, messages: remaining } : cur));
@@ -2616,9 +2611,6 @@ export function useMailApp() {
     const targetId = messageId ?? selectedMessageId;
     if (!activeMailbox || !targetId) return;
     const targetMessage = activeMailbox.messages.find((m) => m.id === targetId);
-    const originalMailboxId = targetMessage?.mailboxIds
-      ? Object.entries(targetMessage.mailboxIds).find(([_, v]) => v)?.[0]
-      : activeMailbox.selectedMailboxId;
     const targetMailbox = activeMailbox.mailboxes.find(
       (m) => m.id === targetMailboxId,
     );

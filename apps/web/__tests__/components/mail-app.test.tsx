@@ -187,11 +187,8 @@ jest.mock("../../lib/mail/api-service", () => ({
     getAccountStatus: jest.fn(),
     bootstrapAccountMailbox: jest.fn(),
     getAccountVaultBackup: jest.fn(),
-    getVaultBackup: jest.fn(),
     getRecipientKey: jest.fn(),
-    upsertVaultBackup: jest.fn(),
     upsertAccountVaultBackup: jest.fn(),
-    rotateMailKey: jest.fn(),
     syncAccount: jest.fn(),
   },
 }));
@@ -346,7 +343,6 @@ jest.mock("../../lib/mail/mail-trust", () => {
     cancelMailTrustReview: lifecycle.cancelMailTrustReview,
     configureMailTrustQueryClient: () => () => undefined,
     resolveTrustedMailRecipient: published,
-    lookupPinnedMailSender: published,
     hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
       ? { senderPublicKeyArmored: "approved", senderKeyTrustState: { kind: "pinned" } }
@@ -540,7 +536,6 @@ jest.mock("../../components/mail/attachment-preview-dialog", () => ({
 }));
 
 jest.mock("../../components/mail/compose-dialog", () => {
-  const React = require("react");
   const {
     useMailCompose,
     useMailComposeChrome,
@@ -2112,7 +2107,7 @@ describe("MailApp", () => {
     expect(container.querySelector('button[aria-label="Reply"]')).toBeNull();
   });
 
-  it("shows the loading skeleton instead of the migration prompt while auto-opening with the cached auth password", async () => {
+  it("shows the loading skeleton until the stored mail vault opens", async () => {
     let resolveUnlock: ((value: any) => void) | null = null;
     mockUnlockEncryptedMailVault.mockImplementation(
       () =>

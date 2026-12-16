@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import { accountWithHistory } from "../../../e2ee/src/__tests__/account-key-fixture";
-import React, { act } from "react";
+import { act } from "react";
 import { webcrypto } from "node:crypto";
 import { createRoot, type Root } from "react-dom/client";
 

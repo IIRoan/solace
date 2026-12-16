@@ -21,7 +21,7 @@ export const RECOVERY_KIT_NOTICE =
   "Keep this key somewhere safe. Anyone with it and your email can reset your password.";
 
 export const RECOVERY_KIT_RENEWAL_NOTICE =
-  "Your encryption keys were upgraded. Create a new recovery kit; the previous kit no longer works.";
+  "Your previous recovery kit no longer works. Create a new kit and save it somewhere safe.";
 
 /** After a recovery the used kit is gone, so the next sign-in asks for a new one. */
 export const RECOVERY_KIT_USED_NOTICE =

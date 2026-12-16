@@ -18,7 +18,7 @@ import {
 import { unwrapVaultSecret } from "./vault-secret";
 import { getStoredMailVault, putStoredMailVault } from "./vault-storage";
 
-export type OpenedWebMailVault = OpenedMailVault<UserKeyVault>;
+type OpenedWebMailVault = OpenedMailVault<UserKeyVault>;
 
 /** The account's vault backup, preferring the server copy and caching it on this device. */
 export async function loadMailVaultBackup(

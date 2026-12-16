@@ -1,9 +1,9 @@
+import { rekeyMailKeys } from "../../../../../packages/calendar-core/test-fixtures/mail-key-history";
 import * as openpgp from "openpgp";
 import { MAIL_PGP_KEY_GENERATION_PROFILE } from "@workspace/calendar-core";
 import {
   isPostQuantumMailKey,
   mailVerificationKeys,
-  rekeyMailKeys,
   supportsPostQuantumMailKeys,
 } from "@workspace/calendar-core/mail-key-rotation";
 import {

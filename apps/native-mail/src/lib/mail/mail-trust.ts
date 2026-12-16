@@ -44,11 +44,11 @@ if (MAIL_KEY_CONTINUITY_ENABLED)
     mailTrustReviewBridge.cancel();
   });
 
-async function clientFor(runtime: MailRuntime): Promise<MailTrustClient> {
+async function clientFor(): Promise<MailTrustClient> {
   const scope = captureSessionDataScope();
   if (!scope || !isSessionDataScopeCurrent(scope))
     throw new MailTrustBlockedError({ kind: "unavailable" });
-  const vault = await ensureVaultLoaded(runtime);
+  const vault = await ensureVaultLoaded();
   const session = getActiveE2eeSession();
   if (
     !session ||
@@ -118,7 +118,7 @@ export async function resolveTrustedMailRecipient(
 ): Promise<string> {
   const email = normalizeMailTrustAddress(emailInput);
   if (!isCurrent()) throw new Error("Mail encryption session changed.");
-  const vault = await ensureVaultLoaded(runtime);
+  const vault = await ensureVaultLoaded();
   if (!isCurrent()) throw new Error("Mail encryption session changed.");
   if (
     resolveMailSenderKeySource({
@@ -135,7 +135,7 @@ export async function resolveTrustedMailRecipient(
   const lookup = async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored;
   if (!MAIL_KEY_CONTINUITY_ENABLED) return lookup();
   return resolveMailTrustRecipient({
-    client: await clientFor(runtime),
+    client: await clientFor(),
     email,
     lookup,
     review: mailTrustReviewBridge.request,
@@ -145,50 +145,33 @@ export async function resolveTrustedMailRecipient(
 
 /** Whether this device saved a key for any of these recipients, which then never get unencrypted mail. */
 export async function hasSavedMailKey(
-  runtime: MailRuntime,
   emails: string[],
 ): Promise<boolean> {
-  return (await clientFor(runtime)).hasSavedKey(emails);
+  return (await clientFor()).hasSavedKey(emails);
 }
 
-export async function lookupPinnedMailSender(
-  runtime: MailRuntime,
-  email: string,
-): Promise<string | undefined> {
-  return (
-    await (
-      await clientFor(runtime)
-    ).verifySender(
-      email,
-      async () => (await mailApiService.getRecipientKey(email)).publicKeyArmored,
-    )
-  ).senderPublicKeyArmored;
+export async function hasExternalMailSigner(email: string) {
+  return (await clientFor()).hasExternalSigner(email);
 }
 
-export async function hasExternalMailSigner(email: string, runtime: MailRuntime) {
-  return (await clientFor(runtime)).hasExternalSigner(email);
-}
-
-export async function inspectExternalMailSender(email: string, runtime: MailRuntime) {
-  return (await clientFor(runtime)).verifyExternalSender(email, mailTrustReviewBridge.request);
+export async function inspectExternalMailSender(email: string) {
+  return (await clientFor()).verifyExternalSender(email, mailTrustReviewBridge.request);
 }
 
 export async function inspectPinnedMailSender(
-  runtime: MailRuntime,
   email: string,
   lookup: () => Promise<string> = async () =>
     (await mailApiService.getRecipientKey(email)).publicKeyArmored,
 ) {
-  return (await clientFor(runtime)).verifySender(email, lookup);
+  return (await clientFor()).verifySender(email, lookup);
 }
 
 export async function reviewMailSenderKey(
-  runtime: MailRuntime,
   email: string,
 ): Promise<void> {
   if (!MAIL_KEY_CONTINUITY_ENABLED) return;
   const scope = captureSessionDataScope();
-  const client = await clientFor(runtime);
+  const client = await clientFor();
   return reviewMailTrustSender({
     client,
     email,
