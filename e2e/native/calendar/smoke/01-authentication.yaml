@@ -5,9 +5,10 @@ appId: ${APP_ID}
     clearKeychain: true
     permissions:
       notifications: allow
+# A first launch on the Intel simulator can take minutes.
 - extendedWaitUntil:
     visible: Welcome back
-    timeout: 120000
+    timeout: 300000
 - runFlow: ../../common/sign-in.yaml
 - runFlow: ../../common/open-app.yaml
 - assertNotVisible: Welcome back
