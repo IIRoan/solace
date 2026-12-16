@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import type { Schema } from "@workspace/api-contracts";
 import { formatReminderShort } from "./event-editor-options";
 

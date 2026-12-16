@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import {
   MAIL_BODY_EXCERPT_MAX_CHARS,
   MAIL_BODY_MAX_INDEXED,
@@ -104,7 +104,7 @@ export function privateSearchCoverageText(
   value: PrivateSearchCoverage,
 ): string {
   if (value.titles.state === "unknown")
-    return "Search coverage is unknown. Rebuild the on-device index to update it.";
+    return "Mail is still indexing on this device. Results fill in as it finishes.";
   const titles =
     value.titles.state === "partial"
       ? "Searching recent indexed mail."

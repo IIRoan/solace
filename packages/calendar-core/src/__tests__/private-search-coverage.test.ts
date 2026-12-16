@@ -82,4 +82,9 @@ describe("private search coverage", () => {
       "5000 characters each",
     );
   });
+  it("says an index without coverage is still indexing instead of asking for a rebuild", () => {
+    const text = privateSearchCoverageText(unknownPrivateSearchCoverage());
+    expect(text).toBe("Mail is still indexing on this device. Results fill in as it finishes.");
+    expect(text).not.toMatch(/rebuild/i);
+  });
 });

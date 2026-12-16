@@ -8,7 +8,8 @@ export type MailAppListChromeState = {
   advancedFilters: MailSearchFilters;
   filterPanelExpanded: boolean;
   emptyFolderOpen: boolean;
-  searchBarOpen: boolean;
+  /** Searches finished this session, newest first; kept only in memory. */
+  recentSearches: string[];
   listViewFilter: MailListViewFilter;
   activeLabelId: string | null;
 };
@@ -20,7 +21,7 @@ export const initialMailAppListChromeState: MailAppListChromeState = {
   advancedFilters: { text: undefined, conditions: [] },
   filterPanelExpanded: false,
   emptyFolderOpen: false,
-  searchBarOpen: false,
+  recentSearches: [],
   listViewFilter: "all",
   activeLabelId: null,
 };
@@ -43,7 +44,6 @@ export function mailAppListChromeReducer(
         debouncedMailListSearch: "",
         advancedFilters: { text: undefined, conditions: [] },
         filterPanelExpanded: false,
-        searchBarOpen: false,
         listViewFilter: "all",
         activeLabelId: null,
       };

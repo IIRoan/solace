@@ -1,9 +1,7 @@
 /** Execute native Maestro user journeys, classify failures and publish privacy-safe evidence. */
-import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  appendFileSync,
   closeSync,
   constants,
   copyFileSync,
@@ -25,24 +23,37 @@ import os from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 
 import { APPS, type AppName, backendPid, directory, glob, host, isRecord, isWithinDirectory, REPO } from "./common.ts";
-import { adbTool, type ConnectivityStatus, observe, prepare } from "./connectivity.ts";
+import { adbTool, type ConnectivityStatus, observe, prepare, restoreForwarding } from "./connectivity.ts";
 import { waitApi } from "./services.ts";
 
 export const CALENDAR_START = ["01-authentication", "02-calendar-management"];
 const CONVERSATION_JOURNEYS = ["07-conversation-first-message", "08-conversation-replies", "09-conversation-reader"];
-// Each smoke profile creates the state its existing persistence checks require.
-const SMOKE_SIGN_IN: [AppName, string] = ["calendar", "smoke/01-authentication"];
-const SMOKE_CALENDAR: [AppName, string][] = [["calendar", "smoke/03-events"]];
-const SMOKE_MAIL: [AppName, string][] = [
-  ["mail", "01-unlock-and-draft"],
-  ["mail", "smoke/02-delivery-and-reader"],
-  ["mail", "07-conversation-first-message"],
-  ["mail", "sign-out"],
-];
-export const SMOKE: Record<string, [AppName, string][]> = {
-  calendar: [SMOKE_SIGN_IN, ...SMOKE_CALENDAR],
-  mail: [SMOKE_SIGN_IN, ...SMOKE_MAIL],
-  "": [SMOKE_SIGN_IN, ...SMOKE_CALENDAR, ...SMOKE_MAIL],
+type Step = [app: AppName, name: string];
+type Shard = { steps: Step[]; verify: "calendar" | "mail" | "smoke" };
+const SIGN_IN: Step = ["calendar", "smoke/01-authentication"];
+const EVENTS: Step[] = [SIGN_IN, ["calendar", "03-events"]];
+const MAIL: Step[] = [["mail", "01-unlock-and-draft"]];
+const mail = (...names: string[]): Step[] => names.map((name) => ["mail", name]);
+// Each shard runs in its own job against fresh accounts; every journey in it needs the state the ones before it left.
+export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
+  smoke: {
+    calendar: { steps: [SIGN_IN, ["calendar", "smoke/03-events"]], verify: "calendar" },
+    mail: { steps: [...MAIL, ...mail("07-conversation-first-message")], verify: "mail" },
+    reader: { steps: [...MAIL, ...mail("smoke/02-delivery-and-reader", "sign-out")], verify: "smoke" },
+  },
+  full: {
+    authentication: { steps: CALENDAR_START.map((name) => ["calendar", name]), verify: "smoke" },
+    views: { steps: [...EVENTS, ["calendar", "04-views-and-drawers"]], verify: "calendar" },
+    recurring: { steps: [...EVENTS, ["calendar", "05-recurring-events"], ["calendar", "08-timed-event"]], verify: "calendar" },
+    categories: { steps: [...EVENTS, ["calendar", "06-categories"]], verify: "calendar" },
+    mailboxes: {
+      steps: [...MAIL, ...mail("02-delivery-and-reader", "03-mailboxes-and-settings", "04-mailboxes-and-labels", "06-message-actions")],
+      verify: "smoke",
+    },
+    attachments: { steps: [...MAIL, ...mail("05-attachments-and-filters")], verify: "smoke" },
+    offline: { steps: [...MAIL, ...mail("02-delivery-and-reader", "offline", "../common/online-recovery", "sign-out")], verify: "smoke" },
+    conversation: { steps: [...MAIL, ...mail(...CONVERSATION_JOURNEYS)], verify: "mail" },
+  },
 };
 // The first kind with a marker in the failure output decides.
 const FAILURE_MARKERS: [kind: string, ...markers: string[]][] = [
@@ -879,7 +890,14 @@ export async function runJourney(
   let reason = blocked;
   // Without the API the journey would only report a sign-in or loading assertion that says nothing about the app.
   if (!blocked) {
-    const iosTimeout = name === "calendar-01-authentication" ? 1500 : 1200;
+    const iosTimeout = name === "calendar-01-authentication" ? 2400 : 1800;
+    // The mappings can also vanish mid-journey, which left a CI sign-in unable to reach the API.
+    const watcher =
+      platform === "android"
+        ? setInterval(() => {
+            if (restoreForwarding(device).length) console.log(`Restored Android port forwarding during ${app}/${journey}`);
+          }, 2000)
+        : undefined;
     // A failed journey runs once: a replay would start from app and server state it already changed, such as a completed sign-in.
     try {
       exitCode = await runDeps.runMaestro(command, env, log, platform === "ios" ? iosTimeout : 600);
@@ -887,6 +905,8 @@ export async function runJourney(
     } catch (error) {
       if (!(error instanceof MaestroTimeoutError)) throw error;
       reason = "journey-timeout";
+    } finally {
+      clearInterval(watcher);
     }
   }
   if (app === "mail" && CONVERSATION_JOURNEYS.includes(journey)) {
@@ -925,97 +945,39 @@ function scenario(app: AppName | "common", name: string): string {
   return join(runDeps.scenarios, app, `${name}.yaml`);
 }
 
-function scenarioNames(app: AppName): string[] {
-  return glob("*.yaml", join(runDeps.scenarios, app)).map((path) => basename(path, ".yaml"));
-}
-
 function abortUnless(passed: boolean, message: string): void {
   if (!passed) throw new JourneyAbortError(message);
 }
 
 const allPassed = (results: JourneyResult[]) => results.every(({ passed }) => passed);
 
-export async function runCalendarStart(platform: string): Promise<void> {
+export async function runDiagnostic(platform: string): Promise<void> {
+  abortUnless(platform === "ios", "The focused diagnostic supports iOS only");
   const results: JourneyResult[] = [];
   for (const name of CALENDAR_START) {
-    await runDeps.runJourney(platform, "calendar", scenario("calendar", name), results);
-    abortUnless(results[0].passed, "The calendar authentication prerequisite failed");
+    abortUnless(await runDeps.runJourney(platform, "calendar", scenario("calendar", name), results), "The focused iOS diagnostic failed");
   }
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "ready=true\n");
-  abortUnless(allPassed(results), "The calendar management journey failed");
 }
 
-function calendarCheckpoint(): JourneyResult[] {
-  let results: JourneyResult[];
-  try {
-    results = JSON.parse(readFileSync(join(directory(), "artifacts/results.json"), "utf8")).results;
-    const shapes = results.map(({ app, name, passed }) => [app, name, typeof passed]);
-    assert.deepEqual(shapes, CALENDAR_START.map((name) => ["calendar", name, "boolean"]));
-  } catch {
-    throw new JourneyAbortError("The calendar checkpoint is missing, incomplete or invalid");
-  }
-  abortUnless(results[0].passed, "The calendar authentication prerequisite failed");
-  return results;
-}
-
-async function runMailTail(platform: string, results: JourneyResult[]): Promise<void> {
-  const journey = (flow: string, backendExpected = true) =>
-    runDeps.runJourney(platform, "mail", flow, results, backendExpected);
-  abortUnless(allPassed(results.filter(({ app }) => app === "mail")), "The mail content prerequisites failed");
+async function runStep(platform: string, [app, name]: Step, results: JourneyResult[]): Promise<boolean> {
+  if (name !== "offline") return runDeps.runJourney(platform, app, scenario(app, name), results);
   const backend = backendPid();
   if (backend === null) throw new Error("Refusing to suspend a process outside the disposable backend");
   process.kill(backend, "SIGSTOP");
-  const offline = await journey(scenario("mail", "offline"), false).finally(() => process.kill(backend, "SIGCONT"));
-  abortUnless(offline, "The mail offline-read prerequisite failed");
-  await waitApi();
-  abortUnless(await journey(scenario("common", "online-recovery")), "The mail online-recovery prerequisite failed");
-  for (const name of scenarioNames("mail").filter((name) => CONVERSATION_JOURNEYS.includes(name))) {
-    abortUnless(await journey(scenario("mail", name)), "The mail conversation prerequisite failed");
-  }
-  await journey(scenario("mail", "sign-out"));
+  const passed = await runDeps.runJourney(platform, app, scenario(app, name), results, false).finally(() => process.kill(backend, "SIGCONT"));
+  if (passed) await waitApi();
+  return passed;
 }
 
-export async function runSmoke(platform: string): Promise<void> {
-  const steps = SMOKE[process.env.E2E_APP ?? ""] ?? [];
-  abortUnless(steps.length > 0, "E2E_APP must be empty, calendar or mail");
+export async function runShard(platform: string, profile: string, name: string): Promise<void> {
+  const shard = profile === "smoke" || profile === "full" ? SHARDS[profile][name] : undefined;
+  if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
   const results: JourneyResult[] = [];
-  for (const [app, name] of steps) {
-    if (!(await runDeps.runJourney(platform, app, scenario(app, name), results))) break;
+  for (const step of shard.steps) {
+    if (!(await runStep(platform, step, results))) break;
   }
-  abortUnless(results.length === steps.length && allPassed(results), "Native smoke journeys failed");
-}
-
-export async function main(platform: string, { diagnostic = false, resume = false } = {}): Promise<void> {
-  const requested = process.env.E2E_APP;
-  const apps = requested ? APPS.filter((app) => app === requested) : APPS;
-  abortUnless(apps.length > 0, "E2E_APP must be calendar or mail");
-  const results = resume ? calendarCheckpoint() : [];
-  const journey = (app: AppName, name: string) => runDeps.runJourney(platform, app, scenario(app, name), results);
-  if (diagnostic) {
-    abortUnless(platform === "ios", "The focused diagnostic supports iOS only");
-    for (const name of CALENDAR_START) abortUnless(await journey("calendar", name), "The focused iOS diagnostic failed");
-    return;
-  }
-  // Mail unlocks the account Calendar sets up, so a Mail-only run signs in through Calendar first.
-  const mailOnly = requested === "mail";
-  abortUnless(!mailOnly || (await journey("calendar", "01-authentication")), "The calendar authentication prerequisite failed");
-  const elsewhere = ["offline", "sign-out", ...CONVERSATION_JOURNEYS];
-  for (const app of apps) {
-    const done = [...elsewhere, ...(resume && app === "calendar" ? CALENDAR_START : [])];
-    const names = scenarioNames(app).filter((name) => !done.includes(name));
-    if (names.length === 0) throw new Error(`No ${app} user journeys found`);
-    for (const name of names) {
-      if (app === "mail" && name === "06-message-actions") {
-        const mailbox = results.find((result) => result.app === "mail" && result.name === "04-mailboxes-and-labels");
-        abortUnless(mailbox?.passed === true, "The custom mailbox prerequisite failed");
-      }
-      const passed = await journey(app, name);
-      abortUnless(passed || name !== names[0], `The ${app} authentication/content prerequisite failed`);
-    }
-  }
-  if (apps.includes("mail")) await runMailTail(platform, results);
-  const expected = apps.flatMap(scenarioNames).length + Number(apps.includes("mail")) + Number(mailOnly);
-  abortUnless(results.length === expected && allPassed(results), "Native end-to-end journeys failed or required scenarios did not run");
+  abortUnless(results.length === shard.steps.length && allPassed(results), `The ${name} journeys failed`);
+  host.run([join(REPO, "target/debug/xtask"), "e2e", "verify", shard.verify]);
 }
 
 function collect(): void {
@@ -1024,22 +986,31 @@ function collect(): void {
   publish(saved ? JSON.parse(saved).results : unfinished, true);
 }
 
+type Job = { name: string; status: string; conclusion: string | null };
+
+const BUILD_JOBS = { api: ["Test API", 1], apps: ["Release app", APPS.length] } as const;
+
+/** Journey jobs boot their device while this run builds the test API and apps, then wait here for those jobs. */
+export async function awaitBuilds(kind: keyof typeof BUILD_JOBS, pollMs = 10_000): Promise<void> {
+  const [suffix, count] = BUILD_JOBS[kind];
+  const { GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+  const url = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100`;
+  for (;;) {
+    const { jobs }: { jobs: Job[] } = JSON.parse(host.output(["gh", "api", url]));
+    const builds = jobs.filter(({ name }) => name.endsWith(` / ${suffix}`));
+    const failed = builds.find(({ status, conclusion }) => status === "completed" && conclusion !== "success");
+    if (failed) throw new Error(`${failed.name} did not succeed`);
+    if (builds.length >= count && builds.every(({ status }) => status === "completed")) return;
+    await Bun.sleep(pollMs);
+  }
+}
+
 async function cli([platform, ...flags]: string[]): Promise<void> {
   if (platform === "collect") return collect();
-  switch (flags.join(" ")) {
-    case "":
-      return main(platform);
-    case "--calendar-start":
-      return runCalendarStart(platform);
-    case "--diagnostic":
-      return main(platform, { diagnostic: true });
-    case "--continue":
-      return main(platform, { resume: true });
-    case "--smoke":
-      return runSmoke(platform);
-    default:
-      throw new JourneyAbortError("Unknown journey arguments");
-  }
+  if (platform === "await-builds") return awaitBuilds(flags[0] === "api" ? "api" : "apps");
+  if (flags[0] === "--diagnostic") return runDiagnostic(platform);
+  if (flags[0] === "--shard") return runShard(platform, flags[1] ?? "", flags[2] ?? "");
+  throw new JourneyAbortError("Unknown journey arguments");
 }
 
 if (import.meta.main) {

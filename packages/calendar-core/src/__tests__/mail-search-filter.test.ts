@@ -4,6 +4,7 @@ import {
   countMailSearchFieldValues,
   hasMailSearchFieldValues,
   isValidSearchDate,
+  rememberRecentMailSearch,
   toJmapUtcDate,
 } from "../mail-search-filter";
 
@@ -116,5 +117,15 @@ describe("mailbox field search", () => {
         },
       ],
     });
+  });
+});
+
+describe("rememberRecentMailSearch", () => {
+  it("keeps the newest five, moving a repeat to the front", () => {
+    let recent: string[] = [];
+    for (const query of ["one", "two", "three", "four", "five", "six"]) recent = rememberRecentMailSearch(recent, query);
+    expect(recent).toEqual(["six", "five", "four", "three", "two"]);
+    expect(rememberRecentMailSearch(recent, "  THREE ")).toEqual(["THREE", "six", "five", "four", "two"]);
+    expect(rememberRecentMailSearch(recent, "   ")).toEqual(recent);
   });
 });

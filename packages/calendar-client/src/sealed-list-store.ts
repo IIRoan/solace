@@ -1,5 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import type { ApiResponse } from "./http-client";
 
 /** Where a device keeps the board's ideas between launches, sealed exactly as the server sent them. */

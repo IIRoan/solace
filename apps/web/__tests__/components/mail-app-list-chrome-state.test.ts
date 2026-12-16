@@ -16,7 +16,7 @@ function message(
 }
 
 describe("mailAppListChromeReducer", () => {
-  it("resetMailboxFilters clears search, view filter, and active label", () => {
+  it("resetMailboxFilters clears search, view filter, and active label but keeps recent searches", () => {
     const state = {
       ...initialMailAppListChromeState,
       mailListSearch: "test",
@@ -26,7 +26,7 @@ describe("mailAppListChromeReducer", () => {
         conditions: [{ from: "alice@example.com" }],
       },
       filterPanelExpanded: true,
-      searchBarOpen: true,
+      recentSearches: ["invoice"],
       listViewFilter: "unread" as const,
       activeLabelId: "work",
     };
@@ -36,7 +36,7 @@ describe("mailAppListChromeReducer", () => {
       debouncedMailListSearch: "",
       advancedFilters: { text: undefined, conditions: [] },
       filterPanelExpanded: false,
-      searchBarOpen: false,
+      recentSearches: ["invoice"],
       listViewFilter: "all",
       activeLabelId: null,
     });

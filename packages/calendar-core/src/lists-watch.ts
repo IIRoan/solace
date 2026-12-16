@@ -1,6 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import { LIST_STAGES, type ListItemContent, type ListStage } from "./lists";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export type ListStreamingService = Schema<"ListStreamingService">;
 export type ListWhereToWatchRequest = Schema<"ListWhereToWatchRequest">;

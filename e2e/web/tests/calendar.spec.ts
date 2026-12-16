@@ -117,7 +117,7 @@ test("create, edit and delete events; the edit survives a reload; deletes undo a
   trash = await openTrash(page);
   await trashRow(trash, "Playwright deleted event").getByRole("button", { name: "Delete forever" }).click();
   await page
-    .getByRole("dialog", { name: "Delete “Playwright deleted event” forever?" })
+    .getByRole("alertdialog", { name: "Delete “Playwright deleted event” forever?" })
     .getByRole("button", { name: "Delete forever" })
     .click();
   await expect(trashRow(trash, "Playwright deleted event")).toHaveCount(0);

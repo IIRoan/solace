@@ -290,6 +290,18 @@ describe("mail-crypto", () => {
       expect(mockGetVaultBackup).toHaveBeenCalledTimes(2);
     });
 
+    it("keeps a current vault when the launch's migration check finds nothing to do", async () => {
+      mockSuccessfulVaultLoad(3);
+      mockUnlockVault.mockReset().mockResolvedValueOnce({ ...MOCK_VAULT, vaultVersion: 3 });
+      const runtime = buildRuntime();
+      const opened = await ensureVaultLoaded(runtime);
+      if (!onMigration) throw new Error("Migration listener was not registered.");
+      onMigration("u1");
+
+      expect(await ensureVaultLoaded(runtime)).toBe(opened);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
+    });
+
     it("opens a sealed vault with the unwrapped secret", async () => {
       mockSuccessfulVaultLoad();
 

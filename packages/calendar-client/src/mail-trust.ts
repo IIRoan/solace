@@ -23,7 +23,7 @@ import {
   type MailTrustState,
   type MailTrustPin,
 } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import type { Schema } from "@workspace/api-contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import type { HttpClient } from "./http-client";

@@ -26,6 +26,7 @@ export type MessageListThreadUiState = {
 export type MessageListRowMailboxActions = {
   onDelete?: (id: string) => void;
   onMove?: (id: string, targetMailboxId: string) => void;
+  onArchive?: (ids: string[]) => void;
   onMarkAsUnread?: (id: string) => void;
   onMarkAsRead?: (id: string) => void;
   onBulkDelete?: (ids: string[]) => void;
@@ -50,6 +51,8 @@ export type MessageListRowPresentation = {
   labels: LabelDef[];
   moveTargets: JmapMailbox[];
   spamActions: MessageListSpamActions;
+  /** In Trash, delete destroys the mail with no undo, so the row offers no one-click delete there. */
+  deleteIsPermanent: boolean;
   display: MessageListDisplayOptions;
   threadUi: MessageListThreadUiState;
   timeFormat: TimeFormat;

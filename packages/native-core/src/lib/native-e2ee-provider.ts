@@ -34,7 +34,7 @@ import type {
 } from "@workspace/calendar-core";
 import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
 import { createLogger } from "@workspace/logger";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import { createNativeCryptoProvider } from "./native-crypto-provider";
 import {
   encryptReminderLead,

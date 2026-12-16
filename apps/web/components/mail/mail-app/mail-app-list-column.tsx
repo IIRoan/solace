@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { cn } from "@workspace/ui/lib/utils";
 import { MOTION_EASING, moveFrom, slideFadeIn } from "@workspace/ui/lib/motion";
 import { toast } from "@workspace/ui/lib/toast";
 import { WorkspaceHeader } from "@workspace/ui/components/layout";
 import { SquarePen } from "lucide-react";
-import { getErrorMessage } from "@workspace/calendar-core";
+import { filtersToChips, getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { MAIL_LIST_WIDTH_CLASS } from "./mail-reader-transition";
 import { MessageList } from "../message-list";
 import { MailMailboxHeader } from "../mail-mailbox-header";
 import { MailboxMenu } from "../mailbox-menu";
+import { MailFilterPicker } from "../mail-filter-picker";
+import { MailSearchSuggestions } from "../mail-search-suggestions";
 import { NextEventCard } from "@/components/workspace/next-event-card";
 import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "../mail-app-list-chrome-state";
@@ -37,6 +39,16 @@ function useSearchNoticeToasts(coverageText: string | null, issues: string[], de
   }, [issuesText]);
 }
 
+function useSearchSuggestionsOpen(searching: boolean) {
+  const [open, setOpen] = useState(false);
+  const handleRegionBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setOpen(false);
+  };
+  return { shown: open && !searching, open: () => setOpen(true), close: () => setOpen(false), handleRegionBlur };
+}
+
 function MailSearchState({ loading, query, mailbox }: { loading: boolean; query: string; mailbox: string }) {
   if (loading) {
     return <div className="flex flex-1 items-center justify-center p-8"><p className="text-sm text-muted-foreground">Searching…</p></div>;
@@ -54,11 +66,15 @@ function MailAppListHeader({
   activeMailbox,
   title,
   unreadCount,
+  openSuggestions,
+  closeSuggestions,
 }: {
   controller: MailAppContentController;
   activeMailbox: NonNullable<MailAppContentController["activeMailbox"]>;
   title: string;
   unreadCount: number;
+  openSuggestions: () => void;
+  closeSuggestions: () => void;
 }) {
   const {
     activeLabelId,
@@ -80,8 +96,8 @@ function MailAppListHeader({
     mailListSearch,
     advancedFilters,
     filterPanelExpanded,
-    searchBarOpen,
     listViewFilter,
+    listSettings,
     isSearching,
     isSearchDebouncing,
     searchInputRef,
@@ -89,7 +105,10 @@ function MailAppListHeader({
     handleSearchInputChange,
     handleSearchInputKeyDown,
     handleManualRefresh,
+    accountEmail,
+    timezone,
   } = controller;
+  const setAdvancedFilters = (filters: typeof advancedFilters) => patchListChrome({ advancedFilters: filters });
 
   return (
     <MailMailboxHeader
@@ -122,23 +141,38 @@ function MailAppListHeader({
       }}
       searchInputRef={searchInputRef}
       search={{
-        open: searchBarOpen,
         value: mailListSearch,
         busy: Boolean(
           (isSearching || isSearchDebouncing) && mailListSearch.trim(),
         ),
-        onOpenChange: (open) => patchListChrome({ searchBarOpen: open }),
-        onChange: handleSearchInputChange,
+        shortcutHint: listSettings.keyboardShortcutsEnabled,
+        onFocus: openSuggestions,
+        onChange: (value) => {
+          handleSearchInputChange(value);
+          openSuggestions();
+        },
         onKeyDown: handleSearchInputKeyDown,
-        onClear: clearListSearch,
+        // Clearing ends the search: the caret stays in the field, but the suggestions its focus opens close until the next keystroke.
+        onClear: () => {
+          clearListSearch();
+          searchInputRef.current?.focus();
+          closeSuggestions();
+        },
       }}
-      advanced={{
-        filters: advancedFilters,
-        expanded: filterPanelExpanded,
-        onFiltersChange: (filters) =>
-          patchListChrome({ advancedFilters: filters }),
-        onExpandedChange: (expanded) =>
-          patchListChrome({ filterPanelExpanded: expanded }),
+      filters={{
+        count: filtersToChips(advancedFilters).length,
+        open: filterPanelExpanded,
+        onOpenChange: (open) => patchListChrome({ filterPanelExpanded: open }),
+        picker: (
+          <MailFilterPicker
+            filters={advancedFilters}
+            onFiltersChange={setAdvancedFilters}
+            context={{ mailboxes: activeMailbox.mailboxes, labels }}
+            currentMailboxId={activeMailbox.selectedMailboxId}
+            accountEmail={accountEmail}
+            timezone={timezone}
+          />
+        ),
       }}
       refresh={{
         spinning: isRefreshing,
@@ -168,6 +202,41 @@ function MailAppListHeader({
   );
 }
 
+function describeListStatus(searching: boolean, narrowed: boolean, shownCount: number): string {
+  if (searching) return "Searching…";
+  if (!narrowed) return "";
+  return shownCount === 1 ? "1 message" : `${shownCount} messages`;
+}
+
+/** Picking a suggestion hands focus back to the field, so a keyboard user can keep typing. */
+function MailAppListSearchSuggestions({ controller }: { controller: MailAppContentController }) {
+  const {
+    accountEmail,
+    timezone,
+    recentSearches,
+    searchInputRef,
+    handleAddSearchCondition,
+    handleSearchAddress,
+    handleUseRecentSearch,
+  } = controller;
+  const thenRefocus =
+    <T,>(action: (value: T) => void) =>
+    (value: T) => {
+      action(value);
+      searchInputRef.current?.focus();
+    };
+  return (
+    <MailSearchSuggestions
+      accountEmail={accountEmail}
+      timezone={timezone}
+      recentSearches={recentSearches}
+      onAddCondition={thenRefocus(handleAddSearchCondition)}
+      onSearchPerson={thenRefocus(handleSearchAddress)}
+      onUseRecent={thenRefocus(handleUseRecentSearch)}
+    />
+  );
+}
+
 export function MailAppListColumn({
   controller,
 }: {
@@ -185,6 +254,7 @@ export function MailAppListColumn({
     listViewFilter,
     activeLabelId,
     searchActive,
+    searchUiActive,
     searchCoverageText,
     searchIssues,
     isSearchDebouncing,
@@ -198,6 +268,7 @@ export function MailAppListColumn({
     handleSelectMessage,
     handleDeleteMessage,
     handleMoveMessage,
+    handleArchiveMessages,
     handleMarkAsUnread,
     handleMarkAsRead,
     handleBulkDelete,
@@ -223,6 +294,7 @@ export function MailAppListColumn({
   const headerRef = useRef<HTMLDivElement>(null);
   const hasMailbox = Boolean(activeMailbox);
   const listsHref = useListsHref();
+  const suggestions = useSearchSuggestionsOpen(searchUiActive);
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
 
   // When the header grows or shrinks, as search filters open or chips appear, the list glides to its new place instead of jumping.
@@ -265,13 +337,6 @@ export function MailAppListColumn({
   const listNarrowed =
     searchActive || listViewFilter !== "all" || Boolean(activeLabelId);
   const shownCount = filteredListMessages.length;
-  const listStatus = showSearchLoadingState
-    ? "Searching…"
-    : !listNarrowed
-      ? ""
-      : shownCount === 1
-        ? "1 message"
-        : `${shownCount} messages`;
 
   return (
     <div
@@ -296,117 +361,127 @@ export function MailAppListColumn({
         }}
         className="pr-1 pl-3.5 md:h-[74px] md:pt-1 max-md:h-[60px] max-md:px-4"
       />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div ref={headerRef} className="max-md:px-1.5">
+      <div className="flex min-h-0 flex-1 flex-col" onBlur={suggestions.handleRegionBlur}>
+        <div ref={headerRef} className="relative z-20 max-md:px-1.5">
           <MailAppListHeader
             controller={controller}
             activeMailbox={activeMailbox}
             title={listTitle}
             unreadCount={unreadCount}
+            openSuggestions={suggestions.open}
+            closeSuggestions={suggestions.close}
           />
         </div>
         <p role="status" className="sr-only">
-          {listStatus}
+          {describeListStatus(showSearchLoadingState, listNarrowed, shownCount)}
         </p>
-        <div ref={listBodyRef} className="flex min-h-0 flex-1 flex-col">
-          {showSearchLoadingState || (searchActive && shownCount === 0) ? (
-            <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} />
-          ) : (
-            <MessageList
-              key={activeMailbox.selectedMailboxId ?? "mailbox-list"}
-              messages={filteredListMessages}
-              relatedMessages={listThreadRelatedMessages}
-              selectedMessageId={selectedMessageId}
-              onSelect={handleSelectMessage}
-              mailboxes={activeMailbox.mailboxes}
-              currentMailboxId={activeMailbox.selectedMailboxId}
-              onDelete={(id) =>
-                void handleDeleteMessage(id).catch((error) =>
-                  log.error("Failed to delete message", error),
-                )
-              }
-              onMove={(id, targetId) =>
-                void handleMoveMessage(targetId, id).catch((error) =>
-                  log.error("Failed to move message", error),
-                )
-              }
-              onMarkAsUnread={(id) =>
-                void handleMarkAsUnread(id).catch((error) =>
-                  log.error("Failed to mark message as unread", error),
-                )
-              }
-              onMarkAsRead={(id) =>
-                void handleMarkAsRead(id).catch((error) =>
-                  log.error("Failed to mark message as read", error),
-                )
-              }
-              onBulkDelete={(ids) =>
-                void handleBulkDelete(ids).catch((error) =>
-                  log.error("Failed to delete messages", error),
-                )
-              }
-              onBulkMove={(ids, targetId) =>
-                void handleBulkMove(ids, targetId).catch((error) =>
-                  log.error("Failed to move messages", error),
-                )
-              }
-              onBulkMarkAsUnread={(ids) =>
-                void handleBulkMarkAsUnread(ids).catch((error) =>
-                  log.error("Failed to mark messages as unread", error),
-                )
-              }
-              onBulkMarkAsRead={(ids) =>
-                void handleBulkMarkAsRead(ids).catch((error) =>
-                  log.error("Failed to mark messages as read", error),
-                )
-              }
-              onToggleFlagged={(id) =>
-                void handleToggleFlagged(id).catch((error) =>
-                  log.error("Failed to toggle flagged", error),
-                )
-              }
-              onReportSpam={(id) =>
-                void handleReportSpam(id).catch((error) =>
-                  log.error("Failed to report spam", error),
-                )
-              }
-              onNotSpam={(id) =>
-                void handleNotSpam(id).catch((error) =>
-                  log.error("Failed to move out of spam", error),
-                )
-              }
-              onBulkReportSpam={(ids) =>
-                void handleBulkReportSpam(ids).catch((error) =>
-                  log.error("Failed to report messages as spam", error),
-                )
-              }
-              onSetLabel={(messageId, labelId, assigned) =>
-                void handleSetMessageLabel(messageId, labelId, assigned).catch(
-                  (error) => log.error("Failed to set message label", error),
-                )
-              }
-              labels={labels}
-              timeFormat={timeFormat}
-              timezone={timezone}
-              weekStartsOn={composeScheduling.weekStartsOn}
-              scheduledSendAtById={scheduledSendAtById}
-              onLoadMore={
-                searchActive
-                  ? undefined
-                  : () =>
-                      void loadMoreMessages().catch((error) =>
-                        log.error("Failed to load more messages", error),
-                      )
-              }
-              hasMore={searchActive ? false : hasMoreMessages}
-              isLoadingMore={isLoadingMore}
-              showLabelChips={listSettings.showLabelChipsInList}
-              threadExpandEnabled={listSettings.threadExpandInList}
-              preserveMessageOrder={searchActive}
-              cachedThreadMessages={cachedThreadMessages}
-              onExpandThread={activeMailbox ? loadThreadMessages : undefined}
-            />
-          )}
+        <div ref={listBodyRef} className="relative flex min-h-0 flex-1 flex-col">
+          {suggestions.shown ? <MailAppListSearchSuggestions controller={controller} /> : null}
+          <div className="flex min-h-0 flex-1 flex-col" inert={suggestions.shown}>
+            {showSearchLoadingState || (searchActive && shownCount === 0) ? (
+              <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} />
+            ) : (
+              <MessageList
+                key={activeMailbox.selectedMailboxId ?? "mailbox-list"}
+                messages={filteredListMessages}
+                relatedMessages={listThreadRelatedMessages}
+                selectedMessageId={selectedMessageId}
+                onSelect={handleSelectMessage}
+                mailboxes={activeMailbox.mailboxes}
+                currentMailboxId={activeMailbox.selectedMailboxId}
+                onDelete={(id) =>
+                  void handleDeleteMessage(id).catch((error) =>
+                    log.error("Failed to delete message", error),
+                  )
+                }
+                onMove={(id, targetId) =>
+                  void handleMoveMessage(targetId, id).catch((error) =>
+                    log.error("Failed to move message", error),
+                  )
+                }
+                onArchive={(ids) =>
+                  void handleArchiveMessages(ids).catch((error) =>
+                    log.error("Failed to archive messages", error),
+                  )
+                }
+                onMarkAsUnread={(id) =>
+                  void handleMarkAsUnread(id).catch((error) =>
+                    log.error("Failed to mark message as unread", error),
+                  )
+                }
+                onMarkAsRead={(id) =>
+                  void handleMarkAsRead(id).catch((error) =>
+                    log.error("Failed to mark message as read", error),
+                  )
+                }
+                onBulkDelete={(ids) =>
+                  void handleBulkDelete(ids).catch((error) =>
+                    log.error("Failed to delete messages", error),
+                  )
+                }
+                onBulkMove={(ids, targetId) =>
+                  void handleBulkMove(ids, targetId).catch((error) =>
+                    log.error("Failed to move messages", error),
+                  )
+                }
+                onBulkMarkAsUnread={(ids) =>
+                  void handleBulkMarkAsUnread(ids).catch((error) =>
+                    log.error("Failed to mark messages as unread", error),
+                  )
+                }
+                onBulkMarkAsRead={(ids) =>
+                  void handleBulkMarkAsRead(ids).catch((error) =>
+                    log.error("Failed to mark messages as read", error),
+                  )
+                }
+                onToggleFlagged={(id) =>
+                  void handleToggleFlagged(id).catch((error) =>
+                    log.error("Failed to toggle flagged", error),
+                  )
+                }
+                onReportSpam={(id) =>
+                  void handleReportSpam(id).catch((error) =>
+                    log.error("Failed to report spam", error),
+                  )
+                }
+                onNotSpam={(id) =>
+                  void handleNotSpam(id).catch((error) =>
+                    log.error("Failed to move out of spam", error),
+                  )
+                }
+                onBulkReportSpam={(ids) =>
+                  void handleBulkReportSpam(ids).catch((error) =>
+                    log.error("Failed to report messages as spam", error),
+                  )
+                }
+                onSetLabel={(messageId, labelId, assigned) =>
+                  void handleSetMessageLabel(messageId, labelId, assigned).catch(
+                    (error) => log.error("Failed to set message label", error),
+                  )
+                }
+                labels={labels}
+                timeFormat={timeFormat}
+                timezone={timezone}
+                weekStartsOn={composeScheduling.weekStartsOn}
+                scheduledSendAtById={scheduledSendAtById}
+                onLoadMore={
+                  searchActive
+                    ? undefined
+                    : () =>
+                        void loadMoreMessages().catch((error) =>
+                          log.error("Failed to load more messages", error),
+                        )
+                }
+                hasMore={searchActive ? false : hasMoreMessages}
+                isLoadingMore={isLoadingMore}
+                showLabelChips={listSettings.showLabelChipsInList}
+                threadExpandEnabled={listSettings.threadExpandInList}
+                preserveMessageOrder={searchActive}
+                cachedThreadMessages={cachedThreadMessages}
+                onExpandThread={loadThreadMessages}
+              />
+            )}
+          </div>
         </div>
       </div>
       <NextEventCard className="mt-2 max-md:mx-3.5 max-md:mb-[max(12px,env(safe-area-inset-bottom))] max-md:bg-muted" />

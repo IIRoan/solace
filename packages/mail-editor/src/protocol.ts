@@ -1,4 +1,4 @@
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import {
   MAIL_EDITOR_COMMAND_FUNCTION,
   type MailEditorCommand,

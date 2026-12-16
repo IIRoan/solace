@@ -4,10 +4,12 @@ import { useMailPalette } from "@workspace/native-core/components/mail/mail-ui";
 import { SheetRow } from "@workspace/native-core/components/sheet";
 
 interface MailBulkMoreSheetProps {
+  showArchive: boolean;
   showStar: boolean;
   showUnstar: boolean;
   showMove: boolean;
   showDeleteForever: boolean;
+  onArchive: () => void;
   onStar: () => void;
   onUnstar: () => void;
   onLabels: () => void;
@@ -16,6 +18,7 @@ interface MailBulkMoreSheetProps {
 }
 
 export function MailBulkMoreSheet({
+  showArchive,
   showStar,
   showUnstar,
   showMove,
@@ -25,13 +28,23 @@ export function MailBulkMoreSheet({
   onLabels,
   onMove,
   onDeleteForever,
+  onArchive,
 }: MailBulkMoreSheetProps) {
   const palette = useMailPalette();
 
   return (
     <MailSheetList>
+      {showArchive ? (
+        <SheetRow variant="mail" icon="archive" label="Archive" onPress={onArchive} />
+      ) : null}
       {showStar ? (
-        <SheetRow variant="mail" icon="star" label="Star" onPress={onStar} />
+        <SheetRow
+          variant="mail"
+          icon="star"
+          label="Star"
+          onPress={onStar}
+          showDivider={showArchive}
+        />
       ) : null}
       {showUnstar ? (
         <SheetRow
@@ -40,7 +53,7 @@ export function MailBulkMoreSheet({
           label="Unstar"
           iconColor={palette.star}
           onPress={onUnstar}
-          showDivider={showStar}
+          showDivider={showArchive || showStar}
         />
       ) : null}
       <SheetRow
@@ -49,7 +62,7 @@ export function MailBulkMoreSheet({
         label="Labels"
         accessory="chevron-right"
         onPress={onLabels}
-        showDivider={showStar || showUnstar}
+        showDivider={showArchive || showStar || showUnstar}
       />
       {showMove ? (
         <SheetRow

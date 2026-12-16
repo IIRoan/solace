@@ -7,7 +7,7 @@ import {
   subscriptionUrlAad,
   UNBOUND_SUBSCRIPTION_URL_AAD,
 } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import { parseEncryptedJsonPayload, type E2eeProvider } from "@workspace/e2ee";
 import type { HttpClient } from "./http-client";
 

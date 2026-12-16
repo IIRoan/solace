@@ -168,4 +168,21 @@ export const repositoryRules: Rule[] = [
       good: ["const jmap = await stalwartUserJmap(userId);"],
     },
   },
+  {
+    id: "zod-namespace-import",
+    summary: "Zod is imported as a namespace, so bundlers drop the locales and JSON Schema code a page never uses.",
+    files: sourceUnder(["apps/", "packages/", "e2e/"]),
+    check(file) {
+      return matchLines(
+        file,
+        /import\s+(?:type\s+)?\{[^}]*\bz\b[^}]*\}\s+from\s+["'][^"']*zod["']/,
+        () => 'import Zod as `import * as z from "@workspace/calendar-core/zod"`; a named `z` ships all of Zod to every page',
+      );
+    },
+    examples: {
+      path: "apps/web/lib/example.ts",
+      bad: ['import { z } from "@workspace/calendar-core/zod";', 'import type { z } from "./zod";'],
+      good: ['import * as z from "@workspace/calendar-core/zod";', 'import { config } from "zod";'],
+    },
+  },
 ];

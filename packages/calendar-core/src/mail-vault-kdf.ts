@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import { CRYPTO_POLICY } from "./crypto-policy";
 
 const limits = CRYPTO_POLICY.mailVault;

@@ -6,7 +6,7 @@ import {
   generateRecoverySecret,
   parseRecoveryKey,
 } from "./recovery-kit";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import {
   AES_GCM_ALGORITHM,
   AES_GCM_KEY_BYTES,

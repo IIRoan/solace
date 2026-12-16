@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "../../src/zod";
+import * as z from "../../src/zod";
 
 type FixtureBodyStructure = {
   type?: string;

@@ -1,15 +1,19 @@
 appId: ${APP_ID}
 ---
-- waitForAnimationToEnd
-- runFlow:
-    when:
-      notVisible:
-        id: settings-page-${PAGE}
+# A sheet still rising when the row is checked makes the scroll hunt for a row already in view.
+- retry:
+    maxRetries: 1
     commands:
-      - scrollUntilVisible:
-          element:
-            id: settings-page-${PAGE}
-          direction: DOWN
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            notVisible:
+              id: settings-page-${PAGE}
+          commands:
+            - scrollUntilVisible:
+                element:
+                  id: settings-page-${PAGE}
+                direction: DOWN
 - tapOn:
     id: settings-page-${PAGE}
     retryTapIfNoChange: false

@@ -43,7 +43,7 @@ function readIndexFlags() {
   };
 }
 
-export function usePrivateTitleIndex() {
+export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<unknown> } = {}) {
   const { data: session } = useSession();
   const accountId = session?.user?.id ?? null;
   const encryptionSession = useSyncExternalStore(
@@ -102,6 +102,7 @@ export function usePrivateTitleIndex() {
       if (!current()) return;
       setSnapshot({ session: guard.session, value });
       setPendingBodies(value.loadedBodies > 0 ? value.pendingBodies : 0);
+      await onIndexed?.();
     };
     await indexTitles().catch(() => undefined);
     if (inFlightRef.current === request) {

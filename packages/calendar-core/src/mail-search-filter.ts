@@ -368,3 +368,13 @@ export function buildMailboxFieldSearchFilter(
   });
   return conditions.length === 1 ? conditions[0] ?? { inMailbox: mailboxId } : { operator: "AND", conditions };
 }
+
+const RECENT_MAIL_SEARCH_LIMIT = 5;
+
+/** Puts a finished search first, dropping an earlier copy that differs only in case or spacing. */
+export function rememberRecentMailSearch(recent: readonly string[], query: string): string[] {
+  const trimmed = query.trim().replace(/\s+/g, " ");
+  if (!trimmed) return [...recent];
+  const key = trimmed.toLowerCase();
+  return [trimmed, ...recent.filter((entry) => entry.toLowerCase() !== key)].slice(0, RECENT_MAIL_SEARCH_LIMIT);
+}
