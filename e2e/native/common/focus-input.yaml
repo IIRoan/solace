@@ -14,11 +14,11 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
-      # The swipe-typing introduction can replace the keyboard when a second field takes focus.
+      # The swipe-typing introduction can replace the keyboard when a second field takes focus; on Intel the first keyboard can take minutes.
       - extendedWaitUntil:
           visible: "(q|Q|Speed up your typing.*)"
-          timeout: 60000
+          timeout: 180000
       - runFlow: dismiss-keyboard-tutorial.yaml
       - extendedWaitUntil:
           visible: "(q|Q)"
-          timeout: 60000
+          timeout: 180000
