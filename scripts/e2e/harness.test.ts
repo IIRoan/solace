@@ -21,6 +21,7 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { keepNativeLayer, refreshJavascript, restoreBinaries } from "./build.ts";
 import { type AppName, directory, extract, glob, host, REPO } from "./common.ts";
+import { forwardingRetry } from "./connectivity.ts";
 import { startIos as bootIos } from "./device.ts";
 import {
   agendaAnchorDate,
@@ -94,6 +95,7 @@ beforeEach(() => {
   spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
   host.processArguments = () => "xtask e2e serve";
   host.waitUrl = async () => {};
+  forwardingRetry.pauseMs = 0;
   stubDevice();
 });
 
@@ -155,7 +157,7 @@ function evidence(root: string): string {
 }
 
 /** Answers connectivity checks, fails every other device command, and records them all. */
-function stubDevice({ mapped = [4001, 59000], mappable = true, state = "device" } = {}) {
+function stubDevice({ mapped = [4001, 59000], refusals = 0, state = "device" } = {}) {
   const commands: string[][] = [];
   const ports = new Set(mapped);
   host.attempt = (command) => {
@@ -166,7 +168,7 @@ function stubDevice({ mapped = [4001, 59000], mappable = true, state = "device" 
       const listed = [...ports].map((port) => `synthetic-device tcp:${port} tcp:${port}\n`).join("");
       return { status: 0, stdout: `${listed}synthetic-device tcp:7001 tcp:private-adb-sentinel\n` };
     }
-    const restored = action === "reverse" && mappable;
+    const restored = action === "reverse" && refusals-- <= 0;
     if (restored) ports.add(Number(argument.replace("tcp:", "")));
     return { status: restored ? 0 : 1, stdout: "private-adb-sentinel" };
   };
@@ -1678,7 +1680,8 @@ it("a failed journey never replays and keeps its first-attempt evidence", async 
 it("Android journeys start only when the API and both port mappings are reachable", async () => {
   type Case = {
     mapped?: number[];
-    mappable?: boolean;
+    refusals?: number;
+    rounds?: number;
     backend?: boolean;
     healthy?: boolean;
     state?: string;
@@ -1689,9 +1692,11 @@ it("Android journeys start only when the API and both port mappings are reachabl
   const cases: Record<string, Case> = {
     ready: {},
     "API mapping restored": { mapped: [59000] },
+    "mappings restored on a later try": { mapped: [], refusals: 2, rounds: 2 },
     "mapping cannot be restored": {
       mapped: [],
-      mappable: false,
+      refusals: Infinity,
+      rounds: 5,
       reason: "device-forwarding-missing",
       connectivity: { reverse: { "4001": false, "59000": false } },
     },
@@ -1706,7 +1711,7 @@ it("Android journeys start only when the API and both port mappings are reachabl
     "backend suspended on purpose": { healthy: false, backendExpected: false },
   };
   for (const testCase of Object.values(cases)) {
-    const { mapped = [4001, 59000], backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
+    const { mapped = [4001, 59000], rounds = 1, backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
     const root = journeyRoot();
     const { commands } = stubDevice({ ...testCase, mapped });
     host.processArguments = () => (backend ? "xtask e2e serve" : "private-adb-sentinel");
@@ -1727,7 +1732,8 @@ it("Android journeys start only when the API and both port mappings are reachabl
     expect(commands.findIndex(([tool]) => tool === "synthetic-maestro")).toBe(reason ? -1 : commands.length - 1);
     const missing = [4001, 59000].filter((port) => !mapped.includes(port));
     const repairs = commands.filter(([, , , action, argument]) => action === "reverse" && argument !== "--list");
-    expect(repairs.map((command) => command.slice(4))).toEqual(missing.map((port) => [`tcp:${port}`, `tcp:${port}`]));
+    const round = missing.map((port) => [`tcp:${port}`, `tcp:${port}`]);
+    expect(repairs.map((command) => command.slice(4))).toEqual(Array.from({ length: rounds }, () => round).flat());
     expect(results[0].deviceForwardingRestored).toBe(missing.length > 0 && !reason ? true : undefined);
     const failure = join(root, "artifacts/failures/calendar-synthetic.json");
     if (reason) {
