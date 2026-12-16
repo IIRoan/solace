@@ -15,6 +15,8 @@ const XCODE_SETTINGS = [
   "DEVELOPMENT_TEAM=",
   "PROVISIONING_PROFILE_SPECIFIER=",
   "ONLY_ACTIVE_ARCH=YES",
+  // The generic destination builds every simulator architecture, but the journeys run on this host's alone.
+  `ARCHS=${process.arch === "arm64" ? "arm64" : "x86_64"}`,
 ];
 const GRADLE_OPTS = '-Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" -Dorg.gradle.daemon=false';
 const EMBED_OPTIONS = ["--dev", "false", "--reset-cache", "--minify", "false"];
