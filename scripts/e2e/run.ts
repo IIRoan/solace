@@ -926,7 +926,6 @@ export async function runJourney(
   let reason = blocked;
   // Without the API the journey would only report a sign-in or loading assertion that says nothing about the app.
   if (!blocked) {
-    const iosTimeout = name === "calendar-01-authentication" ? 2400 : 1800;
     // The mappings can also vanish mid-journey, which left a CI sign-in unable to reach the API.
     const watcher =
       platform === "android"
@@ -936,7 +935,8 @@ export async function runJourney(
         : undefined;
     // A failed journey runs once: a replay would start from app and server state it already changed, such as a completed sign-in.
     try {
-      exitCode = await runDeps.runMaestro(command, env, log, platform === "ios" ? iosTimeout : 600);
+      // A journey on the Intel iOS simulator takes up to three times as long as on Apple silicon.
+      exitCode = await runDeps.runMaestro(command, env, log, platform === "ios" ? 3600 : 600);
       if (exitCode !== 0) reason = failureKind(log, report);
     } catch (error) {
       if (!(error instanceof MaestroTimeoutError)) throw error;
