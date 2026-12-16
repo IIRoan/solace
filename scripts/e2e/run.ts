@@ -861,8 +861,12 @@ export function publish(results: JourneyResult[], summary = false): void {
 
 /** The API's warnings and errors written after `from`; it logs only opaque ids and redacted messages. */
 export function apiProblems(path: string, from: number, limit = 40): string[] {
-  if (!existsSync(path)) return [];
-  const text = stripVTControlCharacters(readFileSync(path).subarray(from).toString("utf8"));
+  let text: string;
+  try {
+    text = stripVTControlCharacters(readFileSync(path).subarray(from).toString("utf8"));
+  } catch {
+    return [];
+  }
   return text.split("\n").filter((line) => /\b(WARN|ERROR)\b/.test(line)).slice(-limit);
 }
 
@@ -887,7 +891,7 @@ export async function runJourney(
   const traces = privatePath(`maestro/${name}`);
   mkdirSync(traces, { recursive: true });
   const apiLog = privatePath("backend.log");
-  const apiLogStart = existsSync(apiLog) ? statSync(apiLog).size : 0;
+  const apiLogStart = statSync(apiLog, { throwIfNoEntry: false })?.size ?? 0;
   const variables = {
     APP_ID: `onl.solace.${app}.e2e`,
     HOME_LABEL: app === "calendar" ? "Create new event" : "Compose message",

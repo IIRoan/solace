@@ -116,7 +116,7 @@ export async function withTarget<T>(image: string, use: (target: Target) => Prom
       database,
       { POSTGRES_USER: "solace_probe", POSTGRES_PASSWORD: PASSWORD, POSTGRES_DB: "stalwart_probe" },
       "--memory=512m",
-      "docker.io/library/postgres:18",
+      "mirror.gcr.io/library/postgres:18",
     );
     await waitUntil(() => podman("exec", database, "pg_isready", "-h", "127.0.0.1", "-U", "solace_probe", "-d", "stalwart_probe"));
     run(
