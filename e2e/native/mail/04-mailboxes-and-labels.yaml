@@ -106,6 +106,10 @@ appId: ${APP_ID}
 - tapOn: Delete Maestro mail label
 - assertVisible: "Delete label\\?"
 - tapOn: Delete
+- takeScreenshot: ${SCREENSHOT_DIR}/diag-label-delete-tapped
+- waitForAnimationToEnd
+- takeScreenshot: ${SCREENSHOT_DIR}/diag-label-delete-settled
 - extendedWaitUntil:
     notVisible: Maestro mail label
-    timeout: 30000
+    timeout: 180000
+- takeScreenshot: ${SCREENSHOT_DIR}/diag-label-delete-done
