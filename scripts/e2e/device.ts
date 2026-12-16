@@ -53,7 +53,13 @@ async function startAndroid(): Promise<void> {
   }
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? "";
   const tools = join(sdk, "cmdline-tools/latest/bin");
-  host.run([join(tools, "sdkmanager"), ANDROID_IMAGE, "platform-tools", "emulator"], { stdout: "ignore" });
+  const install = [join(tools, "sdkmanager"), ANDROID_IMAGE, "platform-tools", "emulator"];
+  try {
+    host.run(install, { stdout: "ignore" });
+  } catch {
+    // A download cut short leaves an unreadable system image zip, which a second run fetches again.
+    host.run(install, { stdout: "ignore" });
+  }
   const home = join(directory(), "private/android");
   const env = { ...process.env, ANDROID_AVD_HOME: join(home, "avd"), ANDROID_USER_HOME: home };
   mkdirSync(env.ANDROID_AVD_HOME, { recursive: true });
