@@ -766,10 +766,12 @@ it("journey jobs wait for every build job and stop when one fails", async () => 
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app")))
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), job("Build mail (android) / Release app", "in_progress"), done("build-harness / Test API")))
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), done("Build mail (android) / Release app"), done("build-harness / Test API")));
-  await awaitBuilds(0);
+  await awaitBuilds("apps", 0);
   expect(output).toHaveBeenCalledTimes(3);
+  output.mockReturnValueOnce(jobs(done("build-harness / Test API"), job("Build calendar (android) / Release app", "queued")));
+  await awaitBuilds("api", 0);
   output.mockReturnValueOnce(jobs(job("Build mail (android) / Release app", "completed", "failure")));
-  await expect(awaitBuilds(0)).rejects.toThrow("Build mail (android) / Release app did not succeed");
+  await expect(awaitBuilds("apps", 0)).rejects.toThrow("Build mail (android) / Release app did not succeed");
 });
 
 it("a native layer without its hermesc is not cached", () => {
