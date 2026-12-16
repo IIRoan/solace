@@ -65,14 +65,14 @@ jobs:
       platform: android
 
   android:
-    name: Android ${{ matrix.app }} ${{ needs.profile.outputs.profile }}
+    name: Android ${{ needs.profile.outputs.profile }} ${{ matrix.shard }}
     needs: [profile]
     strategy:
       fail-fast: false
       matrix:
-        app: [calendar, mail]
+        shard: ${{ fromJSON(needs.profile.outputs.shards) }}
     uses: ./.github/workflows/native-e2e-journeys.yml
     with:
       platform: android
-      smoke: ${{ needs.profile.outputs.profile == 'smoke' }}
-      app: ${{ matrix.app }}
+      profile: ${{ needs.profile.outputs.profile }}
+      shard: ${{ matrix.shard }}

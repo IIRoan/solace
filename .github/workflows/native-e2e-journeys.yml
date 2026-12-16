@@ -9,10 +9,10 @@ on:
       diagnostic:
         type: boolean
         default: false
-      smoke:
-        type: boolean
-        default: false
-      app:
+      profile:
+        type: string
+        default: smoke
+      shard:
         type: string
         default: ""
 
@@ -23,14 +23,15 @@ permissions:
 jobs:
   journeys:
     if: github.event_name == 'pull_request' || (github.ref_name != github.event.repository.default_branch && github.ref_name != 'master' && github.ref_name != 'main')
-    name: ${{ inputs.diagnostic && 'Native E2E diagnostics' || format('Native E2E {0}', inputs.smoke && 'smoke' || 'full') }} (${{ inputs.platform }}${{ inputs.app && format(' {0}', inputs.app) || '' }})
+    name: ${{ inputs.diagnostic && 'Native E2E diagnostics' || format('Native E2E {0} {1}', inputs.profile, inputs.shard) }} (${{ inputs.platform }})
     timeout-minutes: 240
     runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
     env:
       SOLACE_E2E: "1"
       SOLACE_E2E_DIAGNOSTIC_TIMINGS: ${{ inputs.diagnostic && '1' || '' }}
       E2E_PLATFORM: ${{ inputs.platform }}
-      E2E_APP: ${{ inputs.app }}
+      E2E_PROFILE: ${{ inputs.profile }}
+      E2E_SHARD: ${{ inputs.shard }}
       CI: "1"
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000"
       DEVELOPER_DIR: ${{ inputs.platform == 'ios' && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}
@@ -107,44 +108,14 @@ jobs:
         timeout-minutes: 30
         shell: bash
         run: bun run scripts/e2e/device.ts "$E2E_PLATFORM"
-      - name: Exercise Calendar authentication and management
-        id: calendar
-        if: ${{ !inputs.diagnostic && !inputs.smoke && inputs.app != 'mail' }}
+      - name: Exercise the ${{ inputs.shard }} journeys
+        if: ${{ !inputs.diagnostic }}
         shell: bash
-        run: bun run scripts/e2e/run.ts "$E2E_PLATFORM" --calendar-start
-      - name: Upload initial Calendar evidence
-        if: ${{ !cancelled() && !inputs.diagnostic && !inputs.smoke && (steps.calendar.outcome == 'success' || steps.calendar.outcome == 'failure') }}
-        uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
-        with:
-          name: native-e2e-${{ inputs.platform }}-calendar-start
-          path: ${{ runner.temp }}/solace-e2e/artifacts
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-      - name: Exercise remaining Calendar and Mail journeys
-        if: ${{ !cancelled() && !inputs.diagnostic && steps.calendar.outputs.ready == 'true' }}
-        shell: bash
-        run: bun run scripts/e2e/run.ts "$E2E_PLATFORM" --continue
-      - name: Exercise Mail journeys
-        if: ${{ !inputs.diagnostic && !inputs.smoke && inputs.app == 'mail' }}
-        shell: bash
-        run: bun run scripts/e2e/run.ts "$E2E_PLATFORM"
-      - name: Exercise smoke journeys
-        if: ${{ !inputs.diagnostic && inputs.smoke }}
-        shell: bash
-        run: bun run scripts/e2e/run.ts "$E2E_PLATFORM" --smoke
+        run: bun run scripts/e2e/run.ts "$E2E_PLATFORM" --shard "$E2E_PROFILE" "$E2E_SHARD"
       - name: Exercise focused iOS journeys
         if: ${{ inputs.diagnostic }}
         shell: bash
         run: bun run scripts/e2e/run.ts "$E2E_PLATFORM" --diagnostic
-      - name: Check persisted encryption and account state
-        if: ${{ !inputs.diagnostic }}
-        run: |
-          if [ -n "$E2E_APP" ]; then
-            ./target/debug/xtask e2e verify "$E2E_APP"
-          else
-            ./target/debug/xtask e2e verify
-          fi
       - name: Publish test evidence
         if: always()
         shell: bash
@@ -153,7 +124,7 @@ jobs:
         if: always()
         uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
         with:
-          name: native-e2e-${{ inputs.platform }}${{ inputs.app && format('-{0}', inputs.app) || '' }}${{ inputs.diagnostic && '-diagnostics' || '' }}${{ inputs.smoke && '-smoke' || '' }}
+          name: native-e2e-${{ inputs.platform }}-${{ inputs.diagnostic && 'diagnostics' || format('{0}-{1}', inputs.profile, inputs.shard) }}
           path: ${{ runner.temp }}/solace-e2e/artifacts
           if-no-files-found: error
           overwrite: true

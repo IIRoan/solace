@@ -1,10 +1,10 @@
 # Native end-to-end tests
 
-`Native end-to-end (Android)` and `Native end-to-end (iOS)` build **both native apps in Release mode** and drive them with the pinned Maestro CLI on an Android emulator and an iOS Simulator. Each platform restores the test API from an exact-input binary cache or builds it once without debug symbols, in parallel with the two app builds; device jobs download that run's API binary. The cache includes Rust sources, embedded timezone data, the pinned toolchain and the runner/checkout location. Each platform runs Calendar and Mail in parallel jobs (`E2E_APP`) with independent services, accounts and devices. This supplements the workspace unit tests and black-box API suite.
+`Native end-to-end (Android)` and `Native end-to-end (iOS)` build **both native apps in Release mode** and drive them with the pinned Maestro CLI on an Android emulator and an iOS Simulator. Each platform restores the test API from an exact-input binary cache or builds it once without debug symbols, in parallel with the two app builds; device jobs download that run's API binary. The cache includes Rust sources, embedded timezone data, the pinned toolchain and the runner/checkout location. Each platform splits the journeys into shards (`SHARDS` in `scripts/e2e/run.ts`), one parallel job each with its own services, accounts and device; a shard signs in, replays only the journeys whose state it needs, runs its own and then checks persisted encryption (`xtask e2e verify calendar|mail|smoke`). Journey jobs boot their device and start services while the run builds the test API and apps, then wait for those builds. This supplements the workspace unit tests and black-box API suite.
 
 Routine relevant pull requests and testing pushes use **smoke** coverage. **Full** coverage runs for changes to authentication, encryption, backend/API code, native runtime and dependency configuration, or the E2E harness/journeys. `scripts/e2e/coverage-profile.ts` owns selection; missing change history selects full coverage. Manual dispatch defaults to full and accepts `-f profile=smoke|full|auto`; `auto` without a change diff selects full. The legacy iOS `-f ios_full=true` also forces full coverage. Job names and the selector's Actions summary show the chosen profile.
 
-Smoke runs one successful Calendar sign-in and process restart, then event create/edit/reopen checks, Mail encrypted draft/send/read, first two-user encrypted delivery, and sign-out/sign-in recovery. Calendar runs its two journeys; Mail first authenticates through Calendar, then runs its four Mail journeys. The smaller definitions live in each app's `smoke/` directory and share retained-event and received-message steps with the full journeys. These profiles initialize both independent mail accounts when exercising Mail and use the same positive persisted-encryption checks as full runs (`xtask e2e verify`, or `verify calendar|mail`), including absence of readable journey content. Full coverage retains wrong-password and additional sign-in checks, ICS sharing and deletion variations, star/reply/Sent reader actions, calendar/category management, settings, recurrence, filters, attachments, offline recovery and repeated conversation switching. A failed journey is never retried from its beginning.
+Smoke runs one successful Calendar sign-in and process restart, then event create/edit/reopen checks, Mail encrypted draft/send/read, first two-user encrypted delivery, and sign-out/sign-in recovery. Its three shards cover Calendar events, Mail's first two-user conversation and the delivery, reader and sign-out round trip; each Mail shard first signs in through Calendar and unlocks Mail. The smaller definitions live in each app's `smoke/` directory and share retained-event and received-message steps with the full journeys. Every shard checks the absence of readable journey content; shards that write calendar data or seal both mail accounts also check that they are encrypted. Full coverage retains wrong-password and additional sign-in checks, ICS sharing and deletion variations, star/reply/Sent reader actions, calendar/category management, settings, recurrence, filters, attachments, offline recovery and repeated conversation switching. A failed journey is never retried from its beginning.
 
 Each device job owns a disposable `solace_test_e2e` database, the real Rust API, Stalwart 1.0.0 and the same avatar S3 mock used by the API suite. Linux uses the existing Podman test services. macOS runs PostgreSQL, checksum-pinned Stalwart/CLI binaries and the checksum-pinned S3Mock JAR directly. Mail delivery stays within `solace.test`; the test mail plan blackholes external delivery. No EAS, Apple signing, App Review or production-service secrets are used.
 
@@ -94,14 +94,14 @@ bun run scripts/e2e/services.ts start
 echo "$!" > "$SOLACE_E2E_DIR/private/backend.pid"
 bun run scripts/e2e/services.ts wait-api
 ./target/debug/xtask e2e seed
+bun run scripts/e2e/device.ts start android
 bun run scripts/e2e/build.ts android
 bun run scripts/e2e/device.ts android
-bun run scripts/e2e/run.ts android
-./target/debug/xtask e2e verify
+bun run scripts/e2e/run.ts android --shard smoke calendar
 bun run scripts/e2e/services.ts stop
 ```
 
-Use `ios` for the three platform arguments on macOS. The server refuses non-loopback services and reads no developer `.env` overrides. Starting it recreates only `solace_test_e2e`. Cleanup stops owned API/device processes; local Linux shared test containers are retained. CI always cleans up, including after failures.
+Use `ios` for the platform arguments on macOS. The shard run ends with its persisted-encryption check; recreate the services before running another shard. The server refuses non-loopback services and reads no developer `.env` overrides. Starting it recreates only `solace_test_e2e`. Cleanup stops owned API/device processes; local Linux shared test containers are retained. CI always cleans up, including after failures.
 
 # Web end-to-end tests
 
