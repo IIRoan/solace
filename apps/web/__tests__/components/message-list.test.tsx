@@ -457,4 +457,111 @@ describe("MessageList", () => {
     expect(renderedContainer.textContent).toContain("Earlier note");
     expect(renderedContainer.querySelector(".animate-spin")).toBeNull();
   });
+
+  it("archives, marks, stars and deletes from the row without opening it, for the whole conversation", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const renderedContainer = container;
+    const renderedRoot = root;
+    const mailboxes = [
+      { id: "inbox-1", name: "Inbox", role: "inbox" },
+      { id: "archive-1", name: "Archive", role: "archive" },
+      { id: "trash-1", name: "Trash", role: "trash" },
+    ];
+    const handlers = {
+      onSelect: jest.fn(),
+      onArchive: jest.fn(),
+      onMarkAsRead: jest.fn(),
+      onMarkAsUnread: jest.fn(),
+      onToggleFlagged: jest.fn(),
+      onDelete: jest.fn(),
+      onBulkDelete: jest.fn(),
+    };
+    const lone: JmapEmailMessage = { ...message, id: "message-9", threadId: "thread-9", subject: "Alone" };
+    const reply: JmapEmailMessage = { ...message, id: "message-2", subject: "Re: Hello", receivedAt: "2026-05-21T10:00:00.000Z" };
+    const render = (currentMailboxId: string) =>
+      act(() => {
+        renderedRoot.render(
+          <MessageList
+            messages={[lone, message, reply]}
+            mailboxes={mailboxes}
+            currentMailboxId={currentMailboxId}
+            selectedMessageId={null}
+            timeFormat="24h"
+            {...handlers}
+          />,
+        );
+      });
+    const rowControl = (subject: string, label: string) => {
+      const rowElement = renderedContainer.querySelector(`button[aria-label*="${subject}"]`)?.parentElement;
+      return rowElement?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? null;
+    };
+
+    render("inbox-1");
+    act(() => rowControl("Alone", "Archive")?.click());
+    act(() => rowControl("Alone", "Mark as read")?.click());
+    act(() => rowControl("Alone", "Star")?.click());
+    act(() => rowControl("Alone", "Delete")?.click());
+    act(() => rowControl("Re: Hello", "Archive")?.click());
+    act(() => rowControl("Re: Hello", "Delete")?.click());
+
+    expect(handlers.onArchive).toHaveBeenCalledWith(["message-9"]);
+    expect(handlers.onMarkAsRead).toHaveBeenCalledWith("message-9");
+    expect(handlers.onToggleFlagged).toHaveBeenCalledWith("message-9");
+    expect(handlers.onDelete).toHaveBeenCalledWith("message-9");
+    expect(handlers.onArchive).toHaveBeenCalledWith(["message-1", "message-2"]);
+    expect(handlers.onBulkDelete).toHaveBeenCalledWith(["message-1", "message-2"]);
+    expect(handlers.onSelect).not.toHaveBeenCalled();
+
+    render("archive-1");
+    expect(rowControl("Alone", "Archive")).toBeNull();
+    expect(rowControl("Alone", "Delete")).not.toBeNull();
+
+    render("trash-1");
+    expect(rowControl("Alone", "Archive")).toBeNull();
+    expect(rowControl("Alone", "Delete")).toBeNull();
+  });
+
+  it("offers Archive in the right-click menu and the selection bar before the account has an Archive folder", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const renderedContainer = container;
+    const renderedRoot = root;
+    const onArchive = jest.fn();
+    act(() => {
+      renderedRoot.render(
+        <MessageList
+          messages={[message]}
+          mailboxes={[{ id: "inbox-1", name: "Inbox", role: "inbox" }]}
+          currentMailboxId="inbox-1"
+          selectedMessageId={null}
+          timeFormat="24h"
+          onSelect={jest.fn()}
+          onArchive={onArchive}
+        />,
+      );
+    });
+    const row = renderedContainer.querySelector('button[aria-label^="Ada, Hello, "]')?.parentElement;
+
+    act(() => {
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }));
+    });
+    const menuArchive = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (item) => item.textContent === "Archive",
+    );
+    act(() => menuArchive?.click());
+    expect(onArchive).toHaveBeenCalledWith(["message-1"]);
+
+    act(() => {
+      renderedContainer.querySelector<HTMLButtonElement>('button[aria-label="Select message"]')?.click();
+    });
+    const barArchive = Array.from(renderedContainer.querySelectorAll<HTMLButtonElement>('button[aria-label="Archive"]')).find(
+      (button) => !row?.contains(button),
+    );
+    act(() => barArchive?.click());
+    expect(onArchive).toHaveBeenCalledTimes(2);
+    expect(onArchive).toHaveBeenLastCalledWith(["message-1"]);
+  });
 });

@@ -15,14 +15,14 @@ export const mailQueryKeys = {
     [...mailQueryKeys.threads(), threadId] as const,
   inlineSearch: (mailboxId: string | null, query: string) =>
     [...mailQueryKeys.all, "inline-search", mailboxId, query] as const,
+  inlineSearches: () => [...mailQueryKeys.all, "inline-search"] as const,
   inlineSearchWithFilters: (
     mailboxId: string | null,
     query: string,
     filters: MailSearchFilters,
   ) =>
     [
-      ...mailQueryKeys.all,
-      "inline-search",
+      ...mailQueryKeys.inlineSearches(),
       mailboxId,
       query,
       filters,

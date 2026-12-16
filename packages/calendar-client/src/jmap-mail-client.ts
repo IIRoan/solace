@@ -546,6 +546,24 @@ export abstract class JmapMailClient {
     return { ...created, name, role: role ?? created.role ?? null };
   }
 
+  /** Returns the Archive folder, creating it the first time mail is archived; one another device just made is reused. */
+  async ensureArchiveMailbox(
+    session: JmapSession,
+    mailboxes: readonly JmapMailbox[],
+  ): Promise<JmapMailbox> {
+    const isArchive = (mailbox: JmapMailbox) =>
+      mailbox.role?.toLowerCase() === "archive";
+    const known = mailboxes.find(isArchive);
+    if (known) return known;
+    try {
+      return await this.createMailbox(session, "Archive", "archive");
+    } catch (error) {
+      const made = (await this.getMailboxes(session)).find(isArchive);
+      if (made) return made;
+      throw error;
+    }
+  }
+
   async renameMailbox(
     session: JmapSession,
     mailboxId: string,

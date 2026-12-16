@@ -49,6 +49,13 @@ export function Harness() {
   );
 }
 
+const onIndexed = jest.fn(async () => undefined);
+
+function IndexedHarness() {
+  usePrivateTitleIndex({ onIndexed });
+  return null;
+}
+
 function unlock() {
   setActiveE2eeSession({
     userId: "u1",
@@ -152,5 +159,15 @@ describe("usePrivateTitleIndex", () => {
     await act(async () => setEnabled(true));
     await act(async () => finish());
     expect(container.textContent).toBe("");
+  });
+
+  it("tells its owner each time a rebuild lands, so an open search reads the new index", async () => {
+    unlock();
+    await act(async () => root.render(<IndexedHarness />));
+    expect(onIndexed).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      jest.advanceTimersByTime(15 * 60 * 1000);
+    });
+    expect(onIndexed).toHaveBeenCalledTimes(2);
   });
 });
