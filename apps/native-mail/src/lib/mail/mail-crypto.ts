@@ -24,6 +24,7 @@ import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-ma
 import {
   assertMailVaultGeneration,
   hasPostQuantumMailSignatures,
+  MAIL_PQ_SIGNED_VAULT_VERSION,
   mailVerificationKeys,
   updateMailVault,
 } from "@workspace/calendar-core/mail-key-rotation";
@@ -112,6 +113,8 @@ let openUnlockGate: (() => void) | null = null;
 
 subscribeMailKeyMigration((userId) => {
   if (getActiveE2eeSession()?.userId !== userId) return;
+  // Every launch reports an already-current account; dropping its vault would fail a label save or decrypt in flight.
+  if (cachedVault && cachedVault.vault.vaultVersion >= MAIL_PQ_SIGNED_VAULT_VERSION) return;
   vaultRevision += 1;
   cachedVault = null;
   vaultLoadingPromise = null;
