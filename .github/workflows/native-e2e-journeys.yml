@@ -87,9 +87,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./target/debug/xtask e2e serve > "$SOLACE_E2E_DIR/private/backend.log" 2>&1 &
-          echo "$!" > "$SOLACE_E2E_DIR/private/backend.pid"
-          bun run scripts/e2e/services.ts wait-api
+          bun run scripts/e2e/services.ts serve
           ./target/debug/xtask e2e seed
       - name: Wait for the release apps to build
         timeout-minutes: 110

@@ -48,6 +48,7 @@ import {
   sanitizedHierarchy,
   SHARDS,
 } from "./run.ts";
+import { serveApi } from "./services.ts";
 
 const FIXTURE = { email: "journey@solace.test", password: "fixture-password-sentinel" };
 const NO_DETAILS = {
@@ -1765,6 +1766,18 @@ it("failed Android journey records connectivity without repairing it and iOS is 
       expect(commands.some(([, , , action, argument]) => action === "reverse" && argument !== "--list")).toBe(false);
     }
   }
+});
+
+it("the disposable API starts again when it exits before answering, at most the given times", async () => {
+  const root = journeyRoot();
+  const starts = join(root, "starts");
+  const exits = [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(starts)}, "x"); process.exit(1)`];
+  host.waitUrl = () => new Promise(() => undefined);
+  await expect(serveApi(exits, 2, 0)).rejects.toThrow("The disposable API did not become ready");
+  expect(readFileSync(starts, "utf8")).toBe("xx");
+  host.waitUrl = async () => undefined;
+  await serveApi([process.execPath, "-e", "setTimeout(() => undefined, 30000)"], 2, 0);
+  process.kill(Number(readFileSync(join(root, "private/backend.pid"), "utf8")), "SIGKILL");
 });
 
 it("an Android mapping that vanishes while a journey runs is restored before it ends", async () => {

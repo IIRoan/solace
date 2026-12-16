@@ -90,9 +90,7 @@ export EXPO_PUBLIC_APP_URL=http://localhost:4100
 export SOLACE_E2E_DIR="$(mktemp -d)/solace-e2e"
 cargo build -p xtask
 bun run scripts/e2e/services.ts start
-./target/debug/xtask e2e serve > "$SOLACE_E2E_DIR/private/backend.log" 2>&1 &
-echo "$!" > "$SOLACE_E2E_DIR/private/backend.pid"
-bun run scripts/e2e/services.ts wait-api
+bun run scripts/e2e/services.ts serve
 ./target/debug/xtask e2e seed
 bun run scripts/e2e/device.ts start android
 bun run scripts/e2e/build.ts android
@@ -133,9 +131,7 @@ Build the web app first; the suite starts it with the loopback API's URLs and re
 export SOLACE_E2E=1 SOLACE_E2E_DIR="$(mktemp -d)/solace-e2e"
 cargo build -p xtask
 bun run scripts/e2e/services.ts start
-./target/debug/xtask e2e serve > "$SOLACE_E2E_DIR/private/backend.log" 2>&1 &
-echo "$!" > "$SOLACE_E2E_DIR/private/backend.pid"
-bun run scripts/e2e/services.ts wait-api
+bun run scripts/e2e/services.ts serve
 ./target/debug/xtask e2e seed
 NEXT_TELEMETRY_DISABLED=1 bun run build:web
 bunx playwright install --only-shell chromium

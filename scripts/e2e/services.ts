@@ -119,9 +119,26 @@ async function startMacos(): Promise<void> {
   await startS3(privateDir);
 }
 
+const API_HEALTH = `http://127.0.0.1:${process.env.SOLACE_E2E_API_PORT || "4001"}/api/health`;
+
 export async function waitApi(): Promise<void> {
   if (backendPid() === null) throw new Error("The disposable backend did not start");
-  await host.waitUrl(`http://127.0.0.1:${process.env.SOLACE_E2E_API_PORT || "4001"}/api/health`);
+  await host.waitUrl(API_HEALTH);
+}
+
+/** Starts the disposable API, again if it exits or stays unready while the services it connects to settle beside a booting device. */
+export async function serveApi(command = [join(REPO, "target/debug/xtask"), "e2e", "serve"], attempts = 3, pauseMs = 5000) {
+  for (let attempt = 1; ; attempt++) {
+    const child = spawnManaged("backend", command, process.env);
+    writeFileSync(join(directory(), "private/backend.pid"), String(child.pid));
+    const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(false)));
+    const ready = await Promise.race([host.waitUrl(API_HEALTH, {}, 60).then(() => true, () => false), exited]);
+    if (ready) return;
+    if (child.exitCode === null) child.kill("SIGKILL");
+    if (attempt === attempts) throw new Error("The disposable API did not become ready");
+    console.log(`The disposable API was not ready; starting it again (attempt ${attempt + 1} of ${attempts})`);
+    await Bun.sleep(pauseMs);
+  }
 }
 
 async function cleanup(): Promise<void> {
@@ -152,7 +169,7 @@ if (import.meta.main) {
   const command = process.argv[2];
   if (command === "start" && process.platform === "darwin") await startMacos();
   else if (command === "start") host.run([join(REPO, "target/debug/xtask"), "test-env", "up"]);
-  else if (command === "wait-api") await waitApi();
+  else if (command === "serve") await serveApi();
   else if (command === "stop") await cleanup();
-  else throw new Error("Choose start, wait-api or stop");
+  else throw new Error("Choose start, serve or stop");
 }
