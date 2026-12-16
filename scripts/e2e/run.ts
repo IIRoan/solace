@@ -1062,8 +1062,17 @@ export async function awaitBuilds(kind: keyof typeof BUILD_JOBS, pollMs = 10_000
   const [suffix, count] = BUILD_JOBS[kind];
   const { GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
   const url = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100`;
-  for (;;) {
-    const { jobs }: { jobs: Job[] } = JSON.parse(host.output(["gh", "api", url]));
+  for (let misses = 0; ; ) {
+    let jobs: Job[];
+    try {
+      ({ jobs } = JSON.parse(host.output(["gh", "api", url])));
+      misses = 0;
+    } catch (error) {
+      // A runner sometimes cannot reach api.github.com for a moment; only a lasting outage ends the wait.
+      if (++misses >= 6) throw error;
+      await Bun.sleep(pollMs);
+      continue;
+    }
     const builds = jobs.filter(({ name }) => name.endsWith(` / ${suffix}`));
     const failed = builds.find(({ status, conclusion }) => status === "completed" && conclusion !== "success");
     if (failed) throw new Error(`${failed.name} did not succeed`);

@@ -796,20 +796,26 @@ it("Android JavaScript refresh rebuilds the APK when its images changed", () => 
   expect(commands.some((command) => command.includes("apksigner"))).toBe(false);
 });
 
-it("journey jobs wait for every build job and stop when one fails", async () => {
+it("journey jobs wait for every build job through a brief API outage and stop when one fails", async () => {
   const job = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
   const done = (name: string) => job(name, "completed", "success");
   const jobs = (...list: object[]) => JSON.stringify({ jobs: [job("Android mail smoke / Native E2E", "in_progress"), ...list] });
+  const unreachable = () => {
+    throw new Error("Command failed (1): gh");
+  };
   const output = spyOn(host, "output")
+    .mockImplementationOnce(unreachable)
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app")))
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), job("Build mail (android) / Release app", "in_progress"), done("build-harness / Test API")))
     .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), done("Build mail (android) / Release app"), done("build-harness / Test API")));
   await awaitBuilds("apps", 0);
-  expect(output).toHaveBeenCalledTimes(3);
+  expect(output).toHaveBeenCalledTimes(4);
   output.mockReturnValueOnce(jobs(done("build-harness / Test API"), job("Build calendar (android) / Release app", "queued")));
   await awaitBuilds("api", 0);
   output.mockReturnValueOnce(jobs(job("Build mail (android) / Release app", "completed", "failure")));
   await expect(awaitBuilds("apps", 0)).rejects.toThrow("Build mail (android) / Release app did not succeed");
+  output.mockImplementation(unreachable);
+  await expect(awaitBuilds("apps", 0)).rejects.toThrow("Command failed (1): gh");
 });
 
 it("a native layer without its hermesc is not cached", () => {
