@@ -10,7 +10,7 @@ Each device job owns a disposable `solace_test_e2e` database, the real Rust API,
 
 The apps use separate `.e2e` bundle IDs, App Groups and keychains. `SOLACE_E2E=1` is accepted only for a locally configured preview build pointing at a loopback HTTP API; remote updates are disabled. The test-only transport settings cannot be enabled for an EAS or production build. Android Release builds exercise minification as well as the real native modules.
 
-iOS release binaries are built with Xcode 27.1 on GitHub's `xcode-27` image. The Maestro journeys install those binaries on the iOS 26.5 simulator using Xcode 26.6. CI keeps this simulator toolchain while Maestro has intermittent driver startup failures on Xcode 27. Setup selects an iPhone that supports the configured runtime and opens Simulator with hardware-keyboard input disabled. Local Xcode installations without Simulator.app boot headless. Text entry waits for the software keyboard.
+iOS release binaries are built with Xcode 27.1 on GitHub's `xcode-27` image. The Maestro journeys install those binaries on the iOS 26.5 simulator using Xcode 26.6, on GitHub's Intel `macos-26-intel` image because hosted arm64 macOS runners are often unavailable; the simulator builds are universal, and the test API runs on the same image. CI keeps this simulator toolchain while Maestro has intermittent driver startup failures on Xcode 27. Setup selects an iPhone that supports the configured runtime and opens Simulator with hardware-keyboard input disabled. Local Xcode installations without Simulator.app boot headless. Text entry waits for the software keyboard.
 
 ## Coverage
 
@@ -81,7 +81,7 @@ Current web/native builds always use mail-v3 signatures and `SR2` recovery; the 
 
 The helpers require `SOLACE_E2E=1` and an absolute `SOLACE_E2E_DIR` whose final directory is `solace-e2e`. Use a new temporary directory. Do not share it with another run. Ports 4001, 55432, 58080 and 59000 must be free; macOS also uses SMTP port 2525 and Android uses the isolated emulator port 5580. If another worktree uses the API or web port, set `SOLACE_E2E_API_PORT` / `SOLACE_E2E_APP_PORT` and start web with matching `SOLACE_API_URL` / `SOLACE_APP_URL`, which it reads at runtime (build native with the matching `EXPO_PUBLIC_*` values); use separate database/mail/storage services too.
 
-Use the repository's pinned Bun, Node and Rust. Linux needs Podman, Android SDK tools and Java 21. macOS needs Xcode 26.6 with iOS 26.5, CocoaPods, Java 21 and Homebrew `postgresql@18`. The workflow contains the reproducible setup sequence.
+Use the repository's pinned Bun, Node and Rust. Linux needs Podman, Android SDK tools and Java 21. macOS needs Xcode 26.6 with iOS 26.5, CocoaPods and Java 21; the services script runs a checksum-pinned PostgreSQL 18 from zonky's universal embedded binaries, because Homebrew builds `postgresql@18` from source on Intel. The workflow contains the reproducible setup sequence.
 
 ```sh
 export SOLACE_E2E=1 APP_VARIANT=preview EXPO_NO_DOTENV=1

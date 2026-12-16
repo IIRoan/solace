@@ -116,7 +116,7 @@ export function download(name: Tool): string {
 
 /** Extracts an archive whose entries all stay inside the destination. */
 export function extract(archive: string, destination: string): void {
-  const zip = archive.endsWith(".zip");
+  const zip = /\.(zip|jar)$/.test(archive);
   const entries = output(zip ? ["unzip", "-Z1", archive] : ["tar", "-tf", archive]).split("\n");
   if (!entries.every((entry) => isWithinDirectory(destination, resolve(destination, entry)))) {
     throw new Error("Unsafe archive path");
