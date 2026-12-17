@@ -48,7 +48,7 @@ export function useMailMessageContent(messageId: string) {
     enabled: Boolean(runtime && unsignedSender),
     retry: false,
     staleTime: 60_000,
-    queryFn: async () => runtime && unsignedSender ? hasSavedExternalSigner(runtime, unsignedSender) : false,
+    queryFn: async () => runtime && unsignedSender ? hasSavedExternalSigner(unsignedSender) : false,
   });
 
   const {

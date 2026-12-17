@@ -35,20 +35,14 @@ export async function accountKeyRingCovers(
   return true;
 }
 
-/** Opens an envelope with the password the server just accepted; only a version 1 envelope may hold it trimmed, as earlier web clients wrapped it. */
+/** A retired root must never become the active key for new writes. */
 export async function unwrapSignInPasswordEnvelope(
   e2ee: Pick<E2eeModule, "unwrapPasswordEnvelope">,
   password: string,
   envelope: PasswordEnvelopeInput,
 ): Promise<{ accountKey: CryptoKey; blindIndexKey: CryptoKey }> {
-  try {
-    return await e2ee.unwrapPasswordEnvelope(password, envelope);
-  } catch (error) {
-    const trimmed = password.trim();
-    if (envelope.keyVersion !== 1 || !trimmed || trimmed === password)
-      throw error;
-    return e2ee.unwrapPasswordEnvelope(trimmed, envelope);
-  }
+  if (envelope.keyVersion !== 2) throw new AccountKeyRecoveryError();
+  return e2ee.unwrapPasswordEnvelope(password, envelope);
 }
 
 /** The salt of the envelope known to hold this device's account key; sign-out may delete a device key only while one is known. */
@@ -65,7 +59,7 @@ export async function resolveDeviceEnvelopeSalt(
   },
 ): Promise<string | null> {
   const { storedSalt, envelope, password, accountKey } = input;
-  if (!envelope) return null;
+  if (envelope?.keyVersion !== 2) return null;
   if (storedSalt === envelope.kdfSalt) return storedSalt;
   if (!password) return null;
   const opened = await unwrapSignInPasswordEnvelope(
@@ -89,12 +83,11 @@ export function shouldUpgradePasswordEnvelope(input: {
   return envelope.kdfAlgorithm !== PASSWORD_ARGON2ID_ALGORITHM;
 }
 
-/** Why a signed-in device cannot open the account key, or still holds a key only the sign-in password can upgrade; the session then ends. */
+/** Why a signed-in device cannot open the account key; the session then ends. */
 export type E2eeLock =
   | "sign-in-again"
   | "cannot-open"
-  | "recovery-needed"
-  | "upgrade-required";
+  | "recovery-needed";
 
 /** Whether the server just accepted a password tried on the envelope; only that one shows the envelope is stale. */
 export type UnlockPassword = "sign-in" | "none";

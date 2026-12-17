@@ -32,12 +32,6 @@ export interface CryptoProvider {
       key: CryptoKey,
       data: BufferSource,
     ): Promise<ArrayBuffer>;
-    wrapKey(
-      format: string,
-      key: CryptoKey,
-      wrappingKey: CryptoKey,
-      algorithm: CryptoAlgorithm,
-    ): Promise<ArrayBuffer>;
     unwrapKey(
       format: string,
       wrappedKey: BufferSource,

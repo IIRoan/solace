@@ -1,3 +1,4 @@
+import { accountWithHistory } from "../../../../packages/e2ee/src/__tests__/account-key-fixture";
 import { afterEach, expect, it, jest } from "@jest/globals";
 import {
   LOCAL_DEVICE_PUBLIC_KEY,
@@ -56,7 +57,8 @@ afterEach(() => {
 
 async function setup(matching: boolean, localExists = true) {
   const local = await crypto.generateAccountKey();
-  const remote = await crypto.migrateAccountKey(
+  const remote = await accountWithHistory(
+    crypto,
     matching ? local : await crypto.generateAccountKey(),
   );
   const search = await crypto.generateBlindIndexKey();

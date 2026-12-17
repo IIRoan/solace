@@ -29,9 +29,6 @@ import {
   storePendingAuthPassword,
 } from "@/lib/e2ee-password-cache";
 import { unlockWithSignInPassword } from "@/lib/e2ee-bootstrap";
-import { getActiveE2eeSession } from "@/lib/e2ee-session";
-import { calendarApiService } from "@/lib/calendar-api-service";
-import { finishEncryptionMigration } from "@workspace/calendar-client";
 import {
   clearOrphanedClientAuthArtifacts,
   endLockedSession,
@@ -100,21 +97,6 @@ async function unlockBeforeLeaving() {
   });
   const userId = session?.data?.user?.id;
   return userId ? unlockWithSignInPassword(userId) : null;
-}
-
-/** A fresh sign-in waits under the overlay until its mail key is current too, so the first send never meets an older key. */
-async function finishMigrationBeforeLeaving(onUpgrading: () => void) {
-  const session = getActiveE2eeSession();
-  if (!session) return;
-  const { ensureMailKeyUpgraded } = await import("@/lib/mail/mail-vault-session");
-  const finished = await finishEncryptionMigration(
-    calendarApiService,
-    ensureMailKeyUpgraded,
-    () => getActiveE2eeSession() === session,
-    onUpgrading,
-  );
-  // The app's own background upgrade keeps retrying after this.
-  if (!finished) log.warn("The encryption upgrade did not finish during sign-in");
 }
 
 type AuthStatusResult = Awaited<
@@ -480,19 +462,12 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
         });
         return null;
       })
-      .then(async (lock) => {
+      .then((lock) => {
         clearPendingAuthPassword();
         if (lock) {
           endLockedSession(lock);
           return;
         }
-        await finishMigrationBeforeLeaving(() =>
-          router.startRouteTransition({ messageContext: "ENCRYPTION_UPGRADE" }),
-        ).catch((error: unknown) =>
-          log.warn("The encryption upgrade could not run during sign-in", {
-            error,
-          }),
-        );
         completeAuthNavigation(target.href);
       })
       .catch((error: unknown) => {

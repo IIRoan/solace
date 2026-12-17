@@ -1,3 +1,4 @@
+import { accountWithHistory } from "./account-key-fixture";
 import { describe, it, expect } from "@jest/globals";
 import fc from "fast-check";
 
@@ -21,7 +22,7 @@ describe("Password envelope round-trip - Property Tests", () => {
             const retired = await e2eeModule.generateAccountKey();
             const accountKey =
               keyVersion === 2
-                ? await e2eeModule.migrateAccountKey(retired)
+                ? await accountWithHistory(e2eeModule, retired)
                 : retired;
             const blindIndexKey = await e2eeModule.generateBlindIndexKey();
 
@@ -124,7 +125,7 @@ describe("Password envelope round-trip - Property Tests", () => {
             const retired = await e2eeModule.generateAccountKey();
             const accountKey =
               keyVersion === 2
-                ? await e2eeModule.migrateAccountKey(retired)
+                ? await accountWithHistory(e2eeModule, retired)
                 : retired;
             const blindIndexKey = await e2eeModule.generateBlindIndexKey();
 

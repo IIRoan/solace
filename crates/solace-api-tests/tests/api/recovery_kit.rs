@@ -1,6 +1,5 @@
 //! Recovery kits: storing one behind the current password and step-up, and the reset that consumes it.
 
-use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_tests::seed::{fake_envelope, fake_token, passkey_sign_in};
@@ -24,10 +23,22 @@ fn recovery_auth_key() -> String {
 fn kit_request(user: &TestUser, recovery_key: &str) -> Value {
     json!({
         "currentPassword": user.password,
+        "keyVersion": 2,
         "recoveryAuthKey": recovery_key,
         "wrappedAccountKey": fake_envelope(),
         "wrappedSearchKey": fake_envelope(),
     })
+}
+
+async fn enrolled_user(app: &TestApp) -> TestUser {
+    let mut user = app.user().await;
+    let mut enrollment = password_envelope();
+    enrollment["enrollmentAuthKey"] = json!(user.password);
+    ok(user
+        .put("/api/e2ee/password", enrollment)
+        .await
+        .expect_status(200));
+    user
 }
 
 async fn create_kit(user: &mut TestUser) -> String {
@@ -42,6 +53,7 @@ async fn create_kit(user: &mut TestUser) -> String {
 
 fn password_envelope() -> Value {
     json!({
+        "keyVersion": 2,
         "kdfAlgorithm": "Argon2id",
         "kdfSalt": fake_token(),
         "kdfIterations": 3,
@@ -83,9 +95,25 @@ async fn start(agent: &mut Agent, email: &str, key: &str) -> solace_api_tests::c
 }
 
 #[tokio::test]
+async fn retired_kit_writes_cannot_replace_the_current_recovery_copy() {
+    let app = TestApp::spawn().await;
+    let mut user = enrolled_user(&app).await;
+    let key = create_kit(&mut user).await;
+    let mut old = kit_request(&user, &recovery_auth_key());
+    old["keyVersion"] = json!(1);
+    ok(user
+        .put("/api/e2ee/recovery-kit", old)
+        .await
+        .expect_status(409));
+    ok(start(&mut app.anonymous(), &user.email, &key)
+        .await
+        .expect_status(200));
+}
+
+#[tokio::test]
 async fn obsolete_kit_verifiers_require_renewal_and_cannot_recover() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     for prefix in ["", "rk2:"] {
         let proof = create_kit(&mut user).await;
         let obsolete = format!("{prefix}{}", "0".repeat(64));
@@ -115,134 +143,6 @@ async fn obsolete_kit_verifiers_require_renewal_and_cannot_recover() {
     }
 }
 
-#[tokio::test]
-async fn migrating_keys_retires_the_old_kit_and_a_retry_keeps_its_replacement() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let new_password = fake_token();
-    let old = password_envelope();
-    ok(user
-        .put("/api/e2ee/password", old.clone())
-        .await
-        .expect_status(200));
-    let (_, _) = register(&app, &mut user, "Synthetic device").await;
-    let key = create_kit(&mut user).await;
-    let mut recovery = app.anonymous();
-    ok(start(&mut recovery, &user.email, &key)
-        .await
-        .expect_status(200));
-    let before: (String, i64, i64) = sqlx::query_as(
-        "SELECT password, (SELECT count(*) FROM session WHERE user_id = $1), (SELECT count(*) FROM passkey WHERE user_id = $1) FROM account WHERE user_id = $1 AND provider_id = 'credential'",
-    ).bind(&user.id).fetch_one(&app.db).await.expect("account snapshot");
-    let mut next = password_envelope();
-    next["keyVersion"] = json!(2);
-    next["enrollmentAuthKey"] = json!(user.password);
-    let migration = json!({
-        "expectedKdfSalt": old["kdfSalt"],
-        "expectedWrappedAccountKey": old["wrappedAccountKey"],
-        "passwordEnvelope": next,
-    });
-    let headers = [
-        ("x-solace-encryption-version", "2"),
-        ("x-solace-account-key-version", "2"),
-    ];
-    ok(user
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/migrate",
-            Some(migration.clone()),
-            &headers,
-        )
-        .await
-        .expect_status(200));
-    let mut stale_reset = complete_body(&user, &key, &new_password);
-    stale_reset["removePasskeys"] = json!(true);
-    auth_error(
-        &ok(recovery
-            .post("/api/auth/recovery/complete", stale_reset)
-            .await),
-        401,
-        INVALID_KIT.0,
-        INVALID_KIT.1,
-    );
-    let after: (String, i64, i64) = sqlx::query_as(
-        "SELECT password, (SELECT count(*) FROM session WHERE user_id = $1), (SELECT count(*) FROM passkey WHERE user_id = $1) FROM account WHERE user_id = $1 AND provider_id = 'credential'",
-    ).bind(&user.id).fetch_one(&app.db).await.expect("unchanged account");
-    assert_eq!(before, after);
-    let status = ok(user
-        .agent
-        .send(Method::GET, "/api/e2ee/recovery-kit", None, &headers)
-        .await
-        .expect_status(200)
-        .and_then(|response| response.value()));
-    assert_eq!(status["exists"], false);
-    assert_eq!(status["requiresRenewal"], true);
-    ok(user
-        .agent
-        .send(Method::DELETE, "/api/e2ee/recovery-kit", None, &headers)
-        .await
-        .expect_status(404));
-    let retained = ok(user
-        .agent
-        .send(Method::GET, "/api/e2ee/recovery-kit", None, &headers)
-        .await
-        .value());
-    assert_eq!(retained["requiresRenewal"], true);
-    let replacement_key = recovery_auth_key();
-    let mut replacement = kit_request(&user, &replacement_key);
-    ok(user
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/recovery-kit",
-            Some(replacement.clone()),
-            &headers,
-        )
-        .await
-        .expect_status(409));
-    replacement["keyVersion"] = json!(2);
-    ok(user
-        .agent
-        .send(
-            Method::PUT,
-            "/api/e2ee/recovery-kit",
-            Some(replacement),
-            &headers,
-        )
-        .await
-        .expect_status(200));
-    ok(user
-        .agent
-        .send(Method::PUT, "/api/e2ee/migrate", Some(migration), &headers)
-        .await
-        .expect_status(200));
-    ok(start(&mut recovery, &user.email, &replacement_key)
-        .await
-        .expect_status(200));
-    let mut fresh_reset = complete_body(&user, &replacement_key, &new_password);
-    auth_error(
-        &ok(recovery
-            .post("/api/auth/recovery/complete", fresh_reset.clone())
-            .await),
-        401,
-        INVALID_KIT.0,
-        INVALID_KIT.1,
-    );
-    fresh_reset["passwordEnvelope"]["keyVersion"] = json!(2);
-    ok(recovery
-        .post("/api/auth/recovery/complete", fresh_reset)
-        .await
-        .expect_status(200));
-    let generation: i32 =
-        sqlx::query_scalar("SELECT key_version FROM user_encryption_password WHERE user_id = $1")
-            .bind(&user.id)
-            .fetch_one(&app.db)
-            .await
-            .expect("root generation");
-    assert_eq!(generation, 2);
-}
-
 async fn wait_for_database_waiters(app: &TestApp, expected: i64) {
     tokio::time::timeout(std::time::Duration::from_secs(8), async {
         loop {
@@ -255,93 +155,11 @@ async fn wait_for_database_waiters(app: &TestApp, expected: i64) {
 }
 
 #[tokio::test]
-async fn key_migration_and_recovery_cannot_commit_over_each_other() {
-    for recovery_first in [true, false] {
-        let app = TestApp::spawn().await;
-        let mut user = app.user().await;
-        let old = password_envelope();
-        ok(user
-            .put("/api/e2ee/password", old.clone())
-            .await
-            .expect_status(200));
-        let key = create_kit(&mut user).await;
-        let mut next = password_envelope();
-        next["keyVersion"] = json!(2);
-        next["enrollmentAuthKey"] = json!(user.password);
-        let migration = json!({"expectedKdfSalt":old["kdfSalt"], "expectedWrappedAccountKey":old["wrappedAccountKey"], "passwordEnvelope":next});
-        let reset = complete_body(&user, &key, &fake_token());
-        let mut owner = user.agent.clone();
-        let mut anonymous = app.anonymous();
-        let mut lock = app.db.begin().await.expect("transaction");
-        sqlx::query("SELECT id FROM \"user\" WHERE id = $1 FOR UPDATE")
-            .bind(&user.id)
-            .execute(&mut *lock)
-            .await
-            .expect("owner lock");
-        let migrate = async move {
-            owner
-                .send(
-                    Method::PUT,
-                    "/api/e2ee/migrate",
-                    Some(migration),
-                    &[
-                        ("x-solace-encryption-version", "2"),
-                        ("x-solace-account-key-version", "2"),
-                    ],
-                )
-                .await
-                .expect("migration request")
-        };
-        let recover = async move {
-            anonymous
-                .post("/api/auth/recovery/complete", reset)
-                .await
-                .expect("recovery request")
-        };
-        let (recovered, migrated) = if recovery_first {
-            let recovered = tokio::spawn(recover);
-            wait_for_database_waiters(&app, 1).await;
-            let migrated = tokio::spawn(migrate);
-            (recovered, migrated)
-        } else {
-            let migrated = tokio::spawn(migrate);
-            wait_for_database_waiters(&app, 1).await;
-            let recovered = tokio::spawn(recover);
-            (recovered, migrated)
-        };
-        wait_for_database_waiters(&app, 2).await;
-        lock.rollback().await.expect("release owner");
-        let recovered = recovered.await.expect("recovery completed");
-        let migrated = migrated.await.expect("migration completed");
-        let generation: i32 = sqlx::query_scalar(
-            "SELECT key_version FROM user_encryption_password WHERE user_id = $1",
-        )
-        .bind(&user.id)
-        .fetch_one(&app.db)
-        .await
-        .expect("generation");
-        if recovery_first {
-            ok(recovered.expect_status(200));
-            ok(migrated.expect_status(409));
-            assert_eq!(generation, 1);
-        } else {
-            ok(migrated.expect_status(200));
-            auth_error(&recovered, 401, INVALID_KIT.0, INVALID_KIT.1);
-            assert_eq!(generation, 2);
-        }
-    }
-}
-
-#[tokio::test]
 async fn a_password_change_cannot_overwrite_a_recovery_after_verifying_the_old_password() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let recovered_password = fake_token();
     let stale_password = fake_token();
-    ok(user
-        .put("/api/e2ee/password", password_envelope())
-        .await
-        .expect_status(200));
     let key = create_kit(&mut user).await;
     let reset = complete_body(&user, &key, &recovered_password);
     let change = json!({
@@ -401,7 +219,6 @@ async fn first_enrollment_and_an_envelopeless_password_change_cannot_leave_an_ol
         let user = app.user().await;
         let changed_password = fake_token();
         let mut enrollment = password_envelope();
-        enrollment["keyVersion"] = json!(2);
         enrollment["createOnly"] = json!(true);
         enrollment["enrollmentAuthKey"] = json!(user.password);
         let change = json!({"email":user.email,"currentPassword":user.password,"newPassword":auth_key(&changed_password,&user.email)});
@@ -493,7 +310,6 @@ async fn a_late_old_password_session_cannot_enroll_a_backup_under_that_old_passw
     let (mut late, response) = pending.await.expect("sign in finished");
     ok(response.expect_status(200));
     let mut envelope = password_envelope();
-    envelope["keyVersion"] = json!(2);
     envelope["enrollmentAuthKey"] = json!(user.password);
     ok(late
         .put("/api/e2ee/password", envelope.clone())
@@ -519,8 +335,24 @@ async fn a_late_old_password_session_cannot_enroll_a_backup_under_that_old_passw
 #[tokio::test]
 async fn a_kit_only_account_keeps_its_original_keys_until_recovery() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let key = create_kit(&mut user).await;
+    sqlx::query("DELETE FROM user_encryption_password WHERE user_id = $1")
+        .bind(&user.id)
+        .execute(&app.db)
+        .await
+        .expect("simulate kit-only storage");
+    let status: RecoveryKitStatus = ok(user.get("/api/e2ee/recovery-kit").await.dto());
+    assert!(status.exists);
+    ok(user
+        .delete("/api/e2ee/recovery-kit")
+        .await
+        .expect_status(409));
+    let other_kit = kit_request(&user, &recovery_auth_key());
+    ok(user
+        .put("/api/e2ee/recovery-kit", other_kit)
+        .await
+        .expect_status(409));
     let before: String = sqlx::query_scalar(
         "SELECT password FROM account WHERE user_id = $1 AND provider_id = 'credential'",
     )
@@ -533,7 +365,6 @@ async fn a_kit_only_account_keeps_its_original_keys_until_recovery() {
         true
     );
     let mut envelope = password_envelope();
-    envelope["keyVersion"] = json!(2);
     envelope["enrollmentAuthKey"] = json!(user.password);
     ok(user
         .put("/api/e2ee/password", envelope.clone())
@@ -600,7 +431,7 @@ async fn a_kit_only_account_keeps_its_original_keys_until_recovery() {
             .fetch_one(&app.db)
             .await
             .expect("recovered root");
-    assert_eq!(generation, 1);
+    assert_eq!(generation, 2);
 }
 
 #[tokio::test]
@@ -608,7 +439,6 @@ async fn initial_v2_enrollment_requires_a_derived_proof_even_without_create_only
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let mut envelope = password_envelope();
-    envelope["keyVersion"] = json!(2);
     ok(user
         .put("/api/e2ee/password", envelope.clone())
         .await
@@ -645,7 +475,6 @@ async fn enrollment_proofs_share_the_credential_hashing_rate_budget() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let mut envelope = password_envelope();
-    envelope["keyVersion"] = json!(2);
     envelope["enrollmentAuthKey"] = json!("synthetic-raw-input");
     for _ in 0..5 {
         ok(user
@@ -662,7 +491,7 @@ async fn enrollment_proofs_share_the_credential_hashing_rate_budget() {
 #[tokio::test]
 async fn a_kit_is_stored_behind_the_current_password_and_reported_by_status() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let status: RecoveryKitStatus = ok(user.get("/api/e2ee/recovery-kit").await.dto());
     assert_eq!(
         status,
@@ -765,7 +594,7 @@ async fn a_kit_is_stored_behind_the_current_password_and_reported_by_status() {
 #[tokio::test]
 async fn a_new_kit_replaces_the_old_one_and_tells_the_owner() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     app.plain_mailbox(user.local_part()).await;
     let first = create_kit(&mut user).await;
     let second = create_kit(&mut user).await;
@@ -785,7 +614,7 @@ async fn a_new_kit_replaces_the_old_one_and_tells_the_owner() {
 #[tokio::test]
 async fn storing_a_kit_needs_step_up_once_the_account_has_a_passkey() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let (mut passkey, _) = register(&app, &mut user, "Laptop").await;
     let mut password_only = app.anonymous();
     ok(password_only
@@ -817,7 +646,7 @@ async fn storing_a_kit_needs_step_up_once_the_account_has_a_passkey() {
 #[tokio::test]
 async fn start_answers_one_way_for_an_unknown_email_no_kit_and_a_wrong_key() {
     let app = TestApp::spawn().await;
-    let mut with_kit = app.user().await;
+    let mut with_kit = enrolled_user(&app).await;
     let without_kit = app.user().await;
     let key = create_kit(&mut with_kit).await;
     let mut agent = app.anonymous();
@@ -851,7 +680,7 @@ async fn start_answers_one_way_for_an_unknown_email_no_kit_and_a_wrong_key() {
     .expect("kit");
     assert_eq!(
         envelope,
-        json!({"wrappedAccountKey": stored.0, "wrappedSearchKey": stored.1, "keyVersion": 1})
+        json!({"wrappedAccountKey": stored.0, "wrappedSearchKey": stored.1, "keyVersion": 2})
     );
 }
 
@@ -881,7 +710,7 @@ async fn start_reads_the_kit_table_even_for_an_unknown_email() {
 #[tokio::test]
 async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_the_kit() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     app.plain_mailbox(user.local_part()).await;
     let key = create_kit(&mut user).await;
     let mut other_device = app.anonymous();
@@ -976,7 +805,7 @@ async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_th
 #[tokio::test]
 async fn a_recovery_can_remove_lost_passkeys() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let key = create_kit(&mut user).await;
     register(&app, &mut user, "Lost phone").await;
     let new_password = format!("solace-test-{}", hex(8));
@@ -1010,7 +839,7 @@ async fn a_recovery_can_remove_lost_passkeys() {
 #[tokio::test]
 async fn a_recovery_keeps_passkeys_unless_asked() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let mut user = enrolled_user(&app).await;
     let key = create_kit(&mut user).await;
     register(&app, &mut user, "Laptop").await;
     let new_password = format!("solace-test-{}", hex(8));

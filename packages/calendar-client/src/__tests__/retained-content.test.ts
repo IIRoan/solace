@@ -1,3 +1,4 @@
+import { accountWithHistory } from "../../../e2ee/src/__tests__/account-key-fixture";
 import { describe, expect, it, jest } from "@jest/globals";
 import { webcrypto } from "node:crypto";
 import type { Schema } from "@workspace/api-contracts";
@@ -43,7 +44,7 @@ const contexts = [
 
 async function setup() {
   const oldKey = await crypto.generateAccountKey();
-  const currentKey = await crypto.migrateAccountKey(oldKey);
+  const currentKey = await accountWithHistory(crypto, oldKey);
   let active = true;
   let unlock = {};
   let storedProgress: string | null = null;

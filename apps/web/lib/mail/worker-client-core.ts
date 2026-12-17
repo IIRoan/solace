@@ -1,7 +1,3 @@
-import type {
-  RekeyedMailKeys,
-  RotatableMailVault,
-} from "@workspace/calendar-core/mail-key-rotation";
 import type { MailTrustInspectedKey } from "@workspace/calendar-core";
 import type { GenerateKeyPairResult, MailDecryptResult } from "./types";
 
@@ -277,18 +273,5 @@ export class MailCryptoWorkerClient {
     kdfParams: import("./types").MailVaultKdfParams;
   }): Promise<{ keyB64: string }> {
     return this.call<{ keyB64: string }>("DERIVE_VAULT_KEY", input);
-  }
-
-  supportsPostQuantumMailSignatures(): Promise<boolean> {
-    return this.call<boolean>("SUPPORTS_PQ_MAIL_SIGNATURES");
-  }
-
-  rekeyMailVault(input: {
-    vault: RotatableMailVault;
-    passphrase: string;
-    newPassphrase: string;
-    userIDs: { name: string; email: string }[];
-  }): Promise<RekeyedMailKeys> {
-    return this.call<RekeyedMailKeys>("REKEY_MAIL_VAULT", input);
   }
 }

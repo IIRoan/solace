@@ -136,29 +136,6 @@ jest.mock("@/lib/auth-navigation", () => ({
   isAuthNavigationPending: () => mockAuthNavigationPending,
 }));
 
-const mockMigrationStatus = jest.fn(async () => ({
-  accountKeyVersion: 2,
-  mailKeyVersion: 3,
-  mailRequired: true,
-  migrated: true,
-}));
-jest.mock("@/lib/calendar-api-service", () => ({
-  calendarApiService: {
-    updateUserSettings: jest.fn(),
-    getEncryptionMigrationStatus: () => mockMigrationStatus(),
-  },
-}));
-
-const mockActiveE2eeSession: { current: object | null } = { current: null };
-jest.mock("@/lib/e2ee-session", () => ({
-  getActiveE2eeSession: () => mockActiveE2eeSession.current,
-}));
-
-const mockEnsureMailKeyUpgraded = jest.fn(async () => null);
-jest.mock("@/lib/mail/mail-vault-session", () => ({
-  ensureMailKeyUpgraded: () => mockEnsureMailKeyUpgraded(),
-}));
-
 jest.mock("@/lib/api-clients", () => ({
   accountApiService: {
     getSignupConfig: jest.fn(),
@@ -213,7 +190,6 @@ import { LoginForm } from "../../app/(app)/login/login-form-entry";
 import { accountApiService, inviteApiService } from "@/lib/api-clients";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
 import { authSessionDataFixture } from "../mocks/auth-session";
-import { calendarApiService } from "@/lib/calendar-api-service";
 import {
   clearAuthPasswords,
   clearPendingAuthPassword,
@@ -240,9 +216,6 @@ const mockValidateInviteToken = jest.mocked(
   inviteApiService.validateInviteToken,
 );
 const mockClaimInviteToken = jest.mocked(inviteApiService.claimInviteToken);
-const mockUpdateUserSettings = jest.mocked(
-  calendarApiService.updateUserSettings,
-);
 const mockStorePendingAuthPassword = jest.mocked(storePendingAuthPassword);
 const mockClearAuthPasswords = jest.mocked(clearAuthPasswords);
 const mockClearPendingAuthPassword = jest.mocked(clearPendingAuthPassword);
@@ -485,54 +458,6 @@ describe("LoginForm", () => {
       mockUnlockWithSignInPassword.mock.invocationCallOrder[0],
     ).toBeLessThan(mockCompleteAuthNavigation.mock.invocationCallOrder[0] ?? 0);
     expect(mockPendingPassword.current).toBeNull();
-  });
-
-  it("holds the sign-in overlay until the account's mail key upgrade lands", async () => {
-    mockGetSession.mockResolvedValue({ data: authSessionDataFixture, error: null });
-    mockActiveE2eeSession.current = { userId: authSessionDataFixture.user.id };
-    const pending = {
-      accountKeyVersion: 2,
-      mailKeyVersion: 1,
-      mailRequired: true,
-      migrated: false,
-    };
-    mockMigrationStatus.mockResolvedValueOnce(pending);
-    let finishUpgrade = () => {};
-    mockEnsureMailKeyUpgraded.mockImplementationOnce(
-      () => new Promise((resolve) => (finishUpgrade = () => resolve(null))),
-    );
-    await renderForm();
-
-    const emailInput = container.querySelector("#email") as HTMLInputElement | null;
-    const passwordInput = container.querySelector("#password") as HTMLInputElement | null;
-    const submitButton = Array.from(container.querySelectorAll("button")).find(
-      (element) => element.textContent?.includes("Sign in"),
-    );
-
-    try {
-      await act(async () => {
-        setInputValue(emailInput as HTMLInputElement, "avery@solace.onl");
-        setInputValue(passwordInput as HTMLInputElement, "secret-password");
-        submitButton?.click();
-        await Promise.resolve();
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-
-      expect(mockStartRouteTransition).toHaveBeenCalledWith({
-        messageContext: "ENCRYPTION_UPGRADE",
-      });
-      expect(mockCompleteAuthNavigation).not.toHaveBeenCalled();
-
-      await act(async () => {
-        finishUpgrade();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
-    } finally {
-      mockActiveE2eeSession.current = null;
-    }
   });
 
   it("ends the session with the notice instead of continuing when the sign-in password cannot open the keys", async () => {

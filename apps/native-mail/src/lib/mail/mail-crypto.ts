@@ -19,12 +19,10 @@ import {
 } from "@workspace/calendar-core/mail-mime-parser";
 import { createLogger } from "@workspace/logger";
 import { mailApiService } from "@workspace/native-core/lib/api";
-import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
-import { subscribeMailKeyMigration } from "@workspace/native-core/lib/account-mail-migration";
 import {
+  CURRENT_MAIL_KEY_REQUIRED,
   assertMailVaultGeneration,
   hasPostQuantumMailSignatures,
-  MAIL_PQ_SIGNED_VAULT_VERSION,
   mailVerificationKeys,
   updateMailVault,
 } from "@workspace/calendar-core/mail-key-rotation";
@@ -106,20 +104,9 @@ type UnlockedVault = {
 let cachedVault: UnlockedVault | null = null;
 let vaultScope: SessionDataScope | null = null;
 let vaultGeneration = 0;
-let vaultRevision = 0;
 let vaultLoadingPromise: Promise<UnlockedVault> | null = null;
 let unlockGate: Promise<void> | null = null;
 let openUnlockGate: (() => void) | null = null;
-
-subscribeMailKeyMigration((userId) => {
-  if (getActiveE2eeSession()?.userId !== userId) return;
-  // Every launch reports an already-current account; dropping its vault would fail a label save or decrypt in flight.
-  if (cachedVault && cachedVault.vault.vaultVersion >= MAIL_PQ_SIGNED_VAULT_VERSION) return;
-  vaultRevision += 1;
-  cachedVault = null;
-  vaultLoadingPromise = null;
-  vaultScope = null;
-});
 
 export function isMailVaultCurrent(vault: UnlockedVault): boolean {
   return cachedVault === vault;
@@ -227,12 +214,9 @@ async function loadCachedPrivateKeyForVault(
 // ---------------------------------------------------------------------------
 
 /** Loads and caches the vault for the session; the passphrase is sealed to the E2EE key, so it only works signed in. */
-export async function ensureVaultLoaded(
-  runtime: MailRuntime,
-): Promise<UnlockedVault> {
+export async function ensureVaultLoaded(): Promise<UnlockedVault> {
   const scope = captureSessionDataScope();
   const generation = vaultGeneration;
-  const revision = vaultRevision;
   const current = () =>
     isSessionDataScopeCurrent(scope) && generation === vaultGeneration;
   if (!current()) throw new Error("The mail session ended.");
@@ -242,9 +226,8 @@ export async function ensureVaultLoaded(
   if (cachedVault && vaultScope === scope) return cachedVault;
   if (vaultLoadingPromise && vaultScope === scope) return vaultLoadingPromise;
   vaultScope = scope;
-  const load = doLoadVault(runtime, scope).then((vault) => {
+  const load = doLoadVault(scope).then((vault) => {
     if (!current()) throw new Error("The mail session ended.");
-    if (revision !== vaultRevision) return ensureVaultLoaded(runtime);
     cachedVault = vault;
     return vault;
   });
@@ -256,7 +239,6 @@ export async function ensureVaultLoaded(
 }
 
 async function doLoadVault(
-  runtime: MailRuntime,
   scope: SessionDataScope | null,
 ): Promise<UnlockedVault> {
   log.debug(
@@ -368,7 +350,6 @@ function decryptedContentFields(
 
 /** Decrypts an armored PGP mail body with the vault key; throws when no passphrase can unlock the vault. */
 export async function decryptMailMessage(
-  runtime: MailRuntime,
   messageId: string,
   armoredMessage: string,
   senderPublicKeyArmored?: string,
@@ -377,7 +358,7 @@ export async function decryptMailMessage(
   senderIsSelf = false,
 ): Promise<MailDecryptResult> {
   log.debug("[mail-crypto] decryptMailMessage: start id=%s armoredLength=%d", messageId, armoredMessage.length);
-  const result = await decryptArmoredMessage(runtime, messageId, armoredMessage, senderPublicKeyArmored, senderEmail, senderIsSelf);
+  const result = await decryptArmoredMessage(messageId, armoredMessage, senderPublicKeyArmored, senderEmail, senderIsSelf);
   if (!looksLikeMimeMessage(result.plaintext)) {
     log.debug(
       "[mail-crypto] decryptMailMessage: SUCCESS id=%s plaintext=%db sigState=%s",
@@ -413,7 +394,7 @@ export async function encryptForRecipients(
     throw new Error("Mail vault is not loaded on this device.");
   }
   if (!hasPostQuantumMailSignatures(vault.privateKey))
-    throw new Error("Upgrade your mail encryption before sending.");
+    throw new Error(CURRENT_MAIL_KEY_REQUIRED);
   return encryptMailForRecipients(
     { ...input, requirePostQuantum: true },
     { signingKey: vault.privateKey, isCurrent: () => cachedVault === vault },
@@ -428,7 +409,7 @@ export function signDetached(input: { data: string }): Promise<{ armoredSignatur
     return Promise.reject(new Error("Mail vault is not loaded on this device."));
   }
   if (!hasPostQuantumMailSignatures(vault.privateKey))
-    return Promise.reject(new Error("Upgrade your mail encryption before signing."));
+    return Promise.reject(new Error(CURRENT_MAIL_KEY_REQUIRED));
   return signMailDetached(
     input,
     { signingKey: vault.privateKey, isCurrent: () => cachedVault === vault },
@@ -438,13 +419,12 @@ export function signDetached(input: { data: string }): Promise<{ armoredSignatur
 
 /** Verify a readable JMAP message over its original MIME entity and display only the part that was checked. */
 export async function readSignedMessage(
-  runtime: MailRuntime,
   rawMime: string,
   senderEmail: string | undefined,
   senderPublicKeyArmored: string | undefined,
   senderIsSelf: boolean,
 ): Promise<MailDecryptResult> {
-  const vault = senderIsSelf ? await ensureVaultLoaded(runtime) : null;
+  const vault = senderIsSelf ? await ensureVaultLoaded() : null;
   const signed = await resolveSignedMailContent<openpgp.Key, openpgp.Message<Uint8Array>, openpgp.Signature>({
     plaintext: rawMime,
     signatureVerificationState: "not_signed",
@@ -497,7 +477,7 @@ export async function decryptPgpMimeMessage(
   }
 
   // Steps 3–4: decrypt PGP + check signatures (shared with inline path)
-  const pgpResult = await decryptArmoredMessage(runtime, messageId, armoredMessage, senderPublicKeyArmored, senderEmail, senderIsSelf);
+  const pgpResult = await decryptArmoredMessage(messageId, armoredMessage, senderPublicKeyArmored, senderEmail, senderIsSelf);
 
   // Step 5: parse decrypted MIME body with the native MIME parser
   log.debug(
@@ -540,7 +520,6 @@ export async function decryptPgpMimeMessage(
 
 /** Decrypts an armored PGP message with the vault key and returns raw plaintext, shared by the inline and PGP/MIME paths. */
 async function decryptArmoredMessage(
-  runtime: MailRuntime,
   messageId: string,
   armoredMessage: string,
   senderPublicKeyArmored?: string,
@@ -550,7 +529,7 @@ async function decryptArmoredMessage(
 ): Promise<MailDecryptResult> {
   let unlockedVault: UnlockedVault;
   try {
-    unlockedVault = await ensureVaultLoaded(runtime);
+    unlockedVault = await ensureVaultLoaded();
   } catch (err) {
     log.error("[mail-crypto] decryptArmoredMessage: vault unlock failed");
     throw err;
@@ -604,11 +583,6 @@ async function decryptArmoredMessage(
 /** True while the vault is unlocked in memory; drives lock indicators in the UI. */
 export function isVaultLoaded(): boolean {
   return cachedVault !== null;
-}
-
-/** Fingerprint of the loaded vault's public key, or `null` while the vault is locked. */
-export function getLoadedVaultFingerprint(): string | null {
-  return cachedVault?.vault.publicKeyFingerprint ?? null;
 }
 
 /** Returns label definitions from the in-memory vault, or `[]` if not loaded. */

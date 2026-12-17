@@ -293,40 +293,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/e2ee/migrate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Commits a new account-key generation over the legacy envelope the client opened. */
-        put: operations["migrateE2eeAccountKeys"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/e2ee/migration": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The caller's completed migration state; no account identifiers or content are returned. */
-        get: operations["getEncryptionMigrationStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/e2ee/password": {
         parameters: {
             query?: never;
@@ -2018,7 +1984,7 @@ export interface components {
             name: string;
             updatedAt: components["schemas"]["Timestamp"];
         };
-        /** @description A device's public key and the account keys wrapped to it, stored as the client sent them (trimmed). */
+        /** @description Current device rows contain local wrapping markers and empty wrapped-key fields. */
         EncryptionDevice: {
             createdAt: components["schemas"]["Timestamp"];
             /** @description Client-chosen device identifier. */
@@ -2061,15 +2027,6 @@ export interface components {
             timezone: string | null;
             title: string;
             updatedAt: components["schemas"]["Timestamp"];
-        };
-        /** @description Migration progress derived from committed key generations and activated mailbox encryption. */
-        EncryptionMigrationStatus: {
-            /** Format: int32 */
-            accountKeyVersion: number;
-            /** Format: int32 */
-            mailKeyVersion: number;
-            mailRequired: boolean;
-            migrated: boolean;
         };
         /** @description What the caller's account still stores in an older form, which the client re-seals in the background after unlock. */
         EncryptionUpgrades: {
@@ -2857,12 +2814,6 @@ export interface components {
         MeResponse: {
             user: components["schemas"]["AuthUser"] | null;
         };
-        /** @description An unlocked client replaces a legacy root only over the password envelope it actually opened. */
-        MigrateAccountKeysRequest: {
-            expectedKdfSalt: string;
-            expectedWrappedAccountKey: string;
-            passwordEnvelope: components["schemas"]["PasswordEnvelopeRequest"];
-        };
         NotificationDeleteData: {
             /** Format: int64 */
             deletedCount: number;
@@ -2980,7 +2931,7 @@ export interface components {
         };
         PasswordEnvelopeRequest: {
             createOnly?: boolean;
-            /** @description The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned. */
+            /** @description The current derived ak1 auth key for initial enrollment; never persisted or returned. */
             enrollmentAuthKey?: string;
             expectedKdfSalt?: string;
             expectedWrappedAccountKey?: string;
@@ -3189,9 +3140,6 @@ export interface components {
             publicKey: string;
             publicKeyAlgorithm?: string;
             wrapAlgorithm?: string;
-            /** @description Both or neither; current clients keep their wrapped keys only on the device. */
-            wrappedAccountKey?: string;
-            wrappedSearchKey?: string;
         };
         RegisterPushDeviceRequest: {
             bundleId: string;
@@ -4127,48 +4075,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    migrateE2eeAccountKeys: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MigrateAccountKeysRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PasswordEnvelope"];
-                };
-            };
-        };
-    };
-    getEncryptionMigrationStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EncryptionMigrationStatus"];
-                };
             };
         };
     };

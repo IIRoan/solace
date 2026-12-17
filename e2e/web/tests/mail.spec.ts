@@ -52,18 +52,23 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
       .getByText("Playwright body text"),
   ).toBeVisible();
   await expectNoSeriousViolations(page, "mail-reader");
-  const migration = await page.request.get(`${API_URL}/api/e2ee/migration`, {
-    headers: {
-      "x-solace-encryption-version": "2",
-      "x-solace-account-key-version": "2",
-    },
+  const headers = {
+    "x-solace-encryption-version": "2",
+    "x-solace-account-key-version": "2",
+  };
+  const bootstrap = await page.request.get(`${API_URL}/api/e2ee/bootstrap`, {
+    headers,
   });
-  expect(migration.ok()).toBe(true);
-  expect(await migration.json()).toMatchObject({
-    accountKeyVersion: 2,
-    mailKeyVersion: 3,
-    migrated: true,
-  });
+  expect(bootstrap.ok()).toBe(true);
+  expect((await bootstrap.json()).passwordEnvelope.keyVersion).toBe(2);
+  const backup = await page.request.get(
+    `${API_URL}/api/mail/account/vault-backup`,
+    { headers },
+  );
+  expect(backup.ok()).toBe(true);
+  const { vaultVersion, wrapAlgorithm } = await backup.json();
+  expect(vaultVersion).toBe(3);
+  expect(wrapAlgorithm).toBe("e2ee-account-key-v2");
 
   // A fresh load of a mail link opens its message, as Calendar's "Open mail" relies on.
   await expect(page).toHaveURL(/[?&]msg=/);

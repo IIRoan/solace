@@ -56,7 +56,7 @@ export function MailReaderPage({
   const reviewSenderKey = () => {
     const email = message.from?.[0]?.email;
     if (!runtime || !email) return;
-    void reviewMailSenderKey(runtime, email).then(
+    void reviewMailSenderKey(email).then(
       () => toast("Reopen this message to check its sender key again.", "success"),
       () => toast("The sender key could not be reviewed. Saved keys were kept.", "error"),
     );

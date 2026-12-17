@@ -278,14 +278,14 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
     ok(user
         .put(
             "/api/e2ee/device",
-            json!({"deviceId": format!("device-{}", hex(4)), "publicKey": fake_token(), "wrappedAccountKey": fake_token(), "wrappedSearchKey": fake_token()}),
+            json!({"deviceId": format!("device-{}", hex(4)), "publicKey":"local-device-key-v2","publicKeyAlgorithm":"AES-GCM-256-LOCAL-v2","wrapAlgorithm":"AES-GCM-256-LOCAL-v2","keyVersion":2}),
         )
         .await
         .expect_status(200));
     ok(user
         .put(
             "/api/e2ee/password",
-            json!({"kdfSalt": fake_token(), "wrappedAccountKey": fake_token(), "wrappedSearchKey": fake_token()}),
+            json!({"keyVersion":2,"enrollmentAuthKey":user.password,"kdfSalt": fake_token(), "wrappedAccountKey": fake_token(), "wrappedSearchKey": fake_token()}),
         )
         .await
         .expect_status(200));
@@ -322,6 +322,7 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
             json!({
                 "currentPassword": user.password,
                 "recoveryAuthKey": format!("rk2:{}", fake_token()),
+                "keyVersion":2,
                 "wrappedAccountKey": fake_envelope(),
                 "wrappedSearchKey": fake_envelope(),
             }),

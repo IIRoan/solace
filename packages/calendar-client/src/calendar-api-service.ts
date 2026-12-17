@@ -1902,26 +1902,6 @@ export class CalendarApiService {
     }
   }
 
-  async migrateAccountKeys(
-    request: Schema<"MigrateAccountKeysRequest">,
-    options?: RequestOptions,
-  ): Promise<ApiResponse<"PasswordEnvelope">> {
-    return this.client.put<Schema<"PasswordEnvelope">>(
-      "/api/e2ee/migrate",
-      request,
-      options,
-    );
-  }
-
-  async getEncryptionMigrationStatus(
-    options?: RequestOptions,
-  ): Promise<Schema<"EncryptionMigrationStatus">> {
-    return this.client.get<Schema<"EncryptionMigrationStatus">>(
-      "/api/e2ee/migration",
-      options,
-    );
-  }
-
   /** Removes this device's E2EE row once sign-out has deleted its private key. */
   async deleteE2eeDevice(
     deviceId: string,

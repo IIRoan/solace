@@ -39,7 +39,6 @@ import {
 import {
   clearSenderKeyCache,
   resolveSenderVerification,
-  resolveSenderVerificationKey,
   decryptEncryptedMessage,
 } from "./mail-sender-key";
 import {
@@ -217,7 +216,7 @@ beforeEach(async () => {
     accountKey,
     blindIndexKey: accountKey,
   });
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
   mockDirectory.mockResolvedValue({
     publicKeyArmored: fixtures.keyFor("sender").publicKeyArmored,
     fingerprint: fixtures.keyFor("unrelated").fingerprint,
@@ -239,7 +238,10 @@ it("commits an opaque native pin derived from the actual key rather than the dir
 });
 it("native reading never establishes trust and verifies from the existing pin despite a substituted directory", async () => {
   const sender = fixtures.keyFor("sender");
-  const unseen = await resolveSenderVerificationKey(runtime, sender.email);
+  const { senderPublicKeyArmored: unseen } = await resolveSenderVerification(
+    runtime,
+    sender.email,
+  );
   expect(
     unseen && (await openpgp.readKey({ armoredKey: unseen })).getFingerprint(),
   ).toBe(sender.fingerprint.toLowerCase());
@@ -370,7 +372,7 @@ it("the production native sealer waits for continuity before real anonymous encr
   };
   mockCachedPrivateKey = writer.privateKey.armor();
   clearVaultCache();
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
   mockDirectory.mockResolvedValue({
     publicKeyArmored: recipient.publicKey,
     fingerprint: recipient.privateKey.getFingerprint(),

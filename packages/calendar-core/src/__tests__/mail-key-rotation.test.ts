@@ -3,18 +3,14 @@ import {
   canOpenMailVaultSecret,
   isPostQuantumMailKey,
   hasPostQuantumMailSignatures,
-  mailKeyRotationStep,
-  resumeMailKeyRotation,
-  rotateMailVaultKey,
   supportsPostQuantumMailKeys,
   updateMailVault,
-  type MailKeyRotationRequest,
   type OpenedMailVault,
-  type RotatableMailVault,
   type SealedMailVault,
 } from "../mail-key-rotation";
+import type { MailVaultFixture } from "../../test-fixtures/mail-key-history";
 
-type Vault = RotatableMailVault & { labels: string[] };
+type Vault = MailVaultFixture & { labels: string[] };
 
 it("recognizes v6 hybrid signatures while preserving the previous confidentiality profile", () => {
   const signed = {
@@ -43,31 +39,6 @@ it("recognizes v6 hybrid signatures while preserving the previous confidentialit
   ).toBe(false);
 });
 
-it("upgrades an already encrypted mailbox to the current signing profile", () => {
-  const vault = { ...opened().vault, vaultVersion: 2 };
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: true }),
-  ).toBe("rotate");
-  expect(
-    mailKeyRotationStep({
-      vault,
-      accountKeyVersion: 2,
-      canGenerate: false,
-    }),
-  ).toBeNull();
-});
-
-it("replaces a pending older profile instead of resuming an unsupported writer", () => {
-  expect(
-    mailKeyRotationStep({
-      vault: { ...opened().vault, vaultVersion: 2 },
-      directoryFingerprint: "OLDER",
-      accountKeyVersion: 2,
-      canGenerate: true,
-    }),
-  ).toBe("rotate");
-});
-
 it("refuses a stored vault relabeled as another signing generation", () => {
   expect(() => assertMailVaultGeneration(2, { vaultVersion: 3 })).toThrow();
   expect(() => assertMailVaultGeneration(3, { vaultVersion: 2 })).toThrow();
@@ -77,17 +48,17 @@ it("refuses a stored vault relabeled as another signing generation", () => {
 function opened(): OpenedMailVault<Vault> {
   return {
     vault: {
-      publicKeyArmored: "legacy-public-key",
-      publicKeyFingerprint: "LEGACY",
-      encryptedPrivateKeyArmored: "legacy-private-key",
-      vaultVersion: 1,
+      publicKeyArmored: "current-public-key",
+      publicKeyFingerprint: "CURRENT",
+      encryptedPrivateKeyArmored: "current-private-key",
+      vaultVersion: 3,
       createdAt: "2026-01-01T00:00:00.000Z",
       labels: ["existing-label"],
     },
-    passphrase: "old-test-secret",
+    passphrase: "test-secret",
     stored: {
-      vaultVersion: 1,
-      encryptedVaultB64: "old-vault-ciphertext",
+      vaultVersion: 3,
+      encryptedVaultB64: "vault-ciphertext",
       kdf: "argon2id",
       kdfParams: {
         saltB64: "test-salt",
@@ -95,55 +66,18 @@ function opened(): OpenedMailVault<Vault> {
         iterations: 3,
         parallelism: 4,
       },
-      wrappedSecret: "old-secret-seal",
-      wrapAlgorithm: "e2ee-account-key-v1",
+      wrappedSecret: "current-secret-seal",
+      wrapAlgorithm: "e2ee-account-key-v2",
     },
   };
 }
 
-function rotation() {
-  const base = opened();
-  const submit = jest.fn(async (_request: MailKeyRotationRequest) => undefined);
-  const seal = jest.fn(
-    async (_vault: Vault, _secret: string): Promise<SealedMailVault> => ({
-      encryptedVaultB64: "new-vault-ciphertext",
-      kdf: base.stored.kdf,
-      kdfParams: base.stored.kdfParams,
-    }),
-  );
-  const rekey = jest.fn(async () => ({
-    publicKeyArmored: "pq-public-key",
-    privateKeyArmored: "pq-private-key",
-    fingerprint: "POSTQUANTUM",
-    previousKeys: [
-      {
-        publicKeyFingerprint: "LEGACY",
-        privateKeyArmored: "reprotected-legacy-key",
-      },
-    ],
-  }));
-  return {
-    opened: base,
-    isCurrent: () => true,
-    generateSecret: () => "fresh-test-secret",
-    sealSecret: jest.fn(async () => "new-root-secret-seal"),
-    rekey,
-    seal,
-    submit,
-  };
+async function seal(): Promise<SealedMailVault> {
+  const { kdf, kdfParams } = opened().stored;
+  return { encryptedVaultB64: "changed-vault-ciphertext", kdf, kdfParams };
 }
 
-it("waits for the fresh account root and a crypto engine that supports the standard algorithm", () => {
-  const vault = opened().vault;
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 1, canGenerate: true }),
-  ).toBeNull();
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: false }),
-  ).toBeNull();
-  expect(
-    mailKeyRotationStep({ vault, accountKeyVersion: 2, canGenerate: true }),
-  ).toBe("rotate");
+it("requires a crypto engine that supports the standard algorithm", () => {
   expect(
     supportsPostQuantumMailKeys({ enums: { publicKey: { x25519: 25 } } }),
   ).toBe(false);
@@ -154,113 +88,40 @@ it("waits for the fresh account root and a crypto engine that supports the stand
   ).toBe(true);
 });
 
-it("keeps a pending key and resumes activation instead of generating another key", async () => {
-  const input = rotation();
-  const pending = await rotateMailVaultKey(input);
-  expect(
-    mailKeyRotationStep({
-      vault: pending.vault,
-      directoryFingerprint: "LEGACY",
-      accountKeyVersion: 2,
-      canGenerate: false,
-    }),
-  ).toBe("resume");
-  expect(
-    mailKeyRotationStep({
-      vault: pending.vault,
-      directoryFingerprint: "postquantum",
-      accountKeyVersion: 2,
-      canGenerate: true,
-    }),
-  ).toBeNull();
-  await resumeMailKeyRotation({
-    opened: pending,
-    isCurrent: () => true,
-    submit: input.submit,
-  });
-  expect(input.rekey).toHaveBeenCalledTimes(1);
-  expect(input.submit).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      fingerprint: "POSTQUANTUM",
-      expectedEncryptedVaultB64: "new-vault-ciphertext",
-    }),
-  );
-});
-
-it("refuses activation of a pending superseded profile", async () => {
-  const pending = opened();
-  pending.vault.vaultVersion = 2;
-  pending.stored.vaultVersion = 2;
-  const submit = jest.fn();
-  await expect(
-    resumeMailKeyRotation({ opened: pending, isCurrent: () => true, submit }),
-  ).rejects.toThrow("Upgrade the mail vault");
-  expect(submit).not.toHaveBeenCalled();
-});
-
-it("seals the current and retired keys with a fresh secret before requesting activation", async () => {
-  const input = rotation();
-  const migrated = await rotateMailVaultKey(input);
-  expect(input.rekey).toHaveBeenCalledWith(
-    expect.objectContaining({
-      passphrase: "old-test-secret",
-      newPassphrase: "fresh-test-secret",
-    }),
-  );
-  expect(input.seal).toHaveBeenCalledWith(
-    expect.objectContaining({
-      vaultVersion: 3,
-      labels: ["existing-label"],
-      previousKeys: [
-        {
-          publicKeyFingerprint: "LEGACY",
-          privateKeyArmored: "reprotected-legacy-key",
+it.each([1, 2])(
+  "never rewrites an older vault v%i on a label change",
+  async (version) => {
+    const base = opened();
+    const seal = jest.fn(async () => base.stored);
+    const write = jest.fn(async () => undefined);
+    await expect(
+      updateMailVault({
+        opened: {
+          ...base,
+          stored: { ...base.stored, vaultVersion: version },
+          vault: { ...base.vault, vaultVersion: version },
         },
-      ],
-    }),
-    "fresh-test-secret",
-  );
-  expect(input.submit).toHaveBeenCalledWith(
-    expect.objectContaining({
-      vaultVersion: 3,
-      encryptedVaultB64: "new-vault-ciphertext",
-      wrappedSecret: "new-root-secret-seal",
-      wrapAlgorithm: "e2ee-account-key-v2",
-      expectedEncryptedVaultB64: "old-vault-ciphertext",
-    }),
-  );
-  expect(input.seal.mock.invocationCallOrder[0]).toBeLessThan(
-    input.submit.mock.invocationCallOrder[0] ?? 0,
-  );
-  expect(migrated.passphrase).toBe("fresh-test-secret");
-});
-
-it("never submits a vault whose secret could not be sealed", async () => {
-  const input = rotation();
-  await expect(
-    rotateMailVaultKey({ ...input, sealSecret: async () => null }),
-  ).rejects.toThrow("not unlocked");
-  expect(input.rekey).not.toHaveBeenCalled();
-  expect(input.submit).not.toHaveBeenCalled();
-});
-
-it("does not activate a key after the user changes accounts during key generation", async () => {
-  const input = rotation();
-  let current = true;
-  const rekey = async () => {
-    current = false;
-    return input.rekey();
-  };
-  await expect(
-    rotateMailVaultKey({ ...input, rekey, isCurrent: () => current }),
-  ).rejects.toThrow("session changed");
-  expect(input.seal).not.toHaveBeenCalled();
-  expect(input.submit).not.toHaveBeenCalled();
-});
+        update: (vault) => ({ ...vault, labels: ["changed"] }),
+        seal,
+        write,
+        reopen: async () => base,
+        isConflict: () => false,
+        isCurrent: () => true,
+      }),
+    ).rejects.toThrow("current mail vault");
+    expect(seal).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  },
+);
 
 it("refetches on a label-save conflict and preserves a key rotated by another device", async () => {
   const stale = opened();
-  const current = await rotateMailVaultKey(rotation());
+  const current = opened();
+  current.vault.publicKeyFingerprint = "NEW";
+  current.vault.previousKeys = [
+    { publicKeyFingerprint: "CURRENT", privateKeyArmored: "retained-key" },
+  ];
+  current.stored.encryptedVaultB64 = "new-vault-ciphertext";
   const conflict = new Error("vault changed");
   const write = jest
     .fn(
@@ -276,7 +137,7 @@ it("refetches on a label-save conflict and preserves a key rotated by another de
   const updated = await updateMailVault({
     opened: stale,
     update: (vault) => ({ ...vault, labels: [...vault.labels, "new-label"] }),
-    seal: rotation().seal,
+    seal,
     write,
     reopen,
     isConflict: (error) => error === conflict,
@@ -289,25 +150,47 @@ it("refetches on a label-save conflict and preserves a key rotated by another de
       expectedEncryptedVaultB64: "new-vault-ciphertext",
     }),
   );
-  expect(updated.vault.publicKeyFingerprint).toBe("POSTQUANTUM");
+  expect(updated.vault.publicKeyFingerprint).toBe("NEW");
   expect(updated.vault.previousKeys).toEqual(current.vault.previousKeys);
   expect(updated.vault.labels).toEqual(["existing-label", "new-label"]);
 });
 
+it("checks the vault generation again after a label conflict", async () => {
+  const previous = opened();
+  previous.vault.vaultVersion = 2;
+  previous.stored.vaultVersion = 2;
+  const conflict = new Error("vault changed");
+  const write = jest.fn(async () => {
+    throw conflict;
+  });
+  await expect(
+    updateMailVault({
+      opened: opened(),
+      update: (vault) => ({ ...vault, labels: ["changed"] }),
+      seal,
+      write,
+      reopen: async () => previous,
+      isConflict: (error) => error === conflict,
+      isCurrent: () => true,
+    }),
+  ).rejects.toThrow("current mail vault");
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
 it("stops a label save after sign-out without replacing the stored vault", async () => {
-  const input = rotation();
+  const original = opened();
   const write = jest.fn(async () => undefined);
   let current = true;
   await expect(
     updateMailVault({
-      opened: input.opened,
+      opened: original,
       update: (vault) => ({ ...vault, labels: ["changed"] }),
-      seal: async (vault, secret) => {
+      seal: async () => {
         current = false;
-        return input.seal(vault, secret);
+        return seal();
       },
       write,
-      reopen: async () => input.opened,
+      reopen: async () => original,
       isConflict: () => false,
       isCurrent: () => current,
     }),
@@ -316,7 +199,7 @@ it("stops a label save after sign-out without replacing the stored vault", async
 });
 
 it("bounds repeated label conflicts and immediately surfaces other failures", async () => {
-  const input = rotation();
+  const original = opened();
   const failure = new Error("storage unavailable");
   for (const conflict of [false, true]) {
     const write = jest.fn(async () => {
@@ -324,11 +207,11 @@ it("bounds repeated label conflicts and immediately surfaces other failures", as
     });
     await expect(
       updateMailVault({
-        opened: input.opened,
+        opened: original,
         update: (vault) => ({ ...vault, labels: ["changed"] }),
-        seal: input.seal,
+        seal,
         write,
-        reopen: async () => input.opened,
+        reopen: async () => original,
         isConflict: () => conflict,
         isCurrent: () => true,
       }),
@@ -337,25 +220,14 @@ it("bounds repeated label conflicts and immediately surfaces other failures", as
   }
 });
 
-it("rejects late save and activation results after the account changes", async () => {
-  const input = rotation();
-  const pending = await rotateMailVaultKey(input);
+it("rejects late save results after the account changes", async () => {
+  const pending = opened();
   let current = true;
-  await expect(
-    resumeMailKeyRotation({
-      opened: pending,
-      isCurrent: () => current,
-      submit: async () => {
-        current = false;
-      },
-    }),
-  ).rejects.toThrow("session changed");
-  current = true;
   await expect(
     updateMailVault({
       opened: pending,
       update: (vault) => ({ ...vault, labels: ["changed"] }),
-      seal: input.seal,
+      seal,
       write: async () => {
         current = false;
       },

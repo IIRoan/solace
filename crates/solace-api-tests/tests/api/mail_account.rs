@@ -2043,12 +2043,6 @@ async fn mailbox_creation_rejects_replaced_crypto_profiles() {
             .await
             .and_then(|response| response.expect_status(400)));
     }
-    let status = ok(user
-        .agent
-        .send(Method::GET, "/api/e2ee/migration", None, &CURRENT_CLIENT)
-        .await
-        .and_then(|response| response.value()));
-    assert!(status.get("postQuantumWritersEnabled").is_none());
     assert_eq!(count(&app.db, ENTRY_COUNT, &user.id).await, 0);
 }
 
@@ -2072,20 +2066,6 @@ async fn hybrid_signing_keys_activate_on_stalwart_and_cannot_downgrade_their_vau
     assert!(signup.encryption_at_rest_enabled);
     let before = stored_vault(&mut user).await;
     assert_eq!(before.vault_version, 3);
-    let status = ok(user
-        .agent
-        .send(Method::GET, "/api/e2ee/migration", None, &CURRENT_CLIENT)
-        .await
-        .and_then(|response| response.value()));
-    assert_eq!(status["mailKeyVersion"], 3);
-    assert_eq!(status["migrated"], true);
-    let counts = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64)>(include_str!(
-        "../../../../scripts/post-quantum-status.sql"
-    ))
-    .fetch_one(&app.db)
-    .await
-    .expect("aggregate migration report");
-    assert_eq!((counts.1, counts.3, counts.5, counts.6), (1, 0, 1, 0));
     let downgraded = json!({
         "vaultVersion": 2, "encryptedVaultB64": "c3ludGhldGlj", "kdf": "argon2id", "kdfParams": kdf_params(),
         "wrappedSecret": request.wrapped_secret, "wrapAlgorithm": "e2ee-account-key-v2", "expectedEncryptedVaultB64": before.encrypted_vault_b64,
@@ -2258,85 +2238,6 @@ async fn rotate(user: &mut TestUser, body: Value) -> ApiResponse {
             &CURRENT_CLIENT,
         )
         .await)
-}
-
-#[tokio::test]
-async fn migration_completion_is_scoped_and_only_follows_activated_keys() {
-    let app = TestApp::spawn().await;
-    let mut owner = rotation_mailbox(&app).await;
-    sqlx::query("UPDATE user_encryption_password SET key_version=1 WHERE user_id=$1")
-        .bind(&owner.user.id)
-        .execute(&app.db)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE mail_directory_entry SET key_algorithm='openpgp' WHERE user_id=$1")
-        .bind(&owner.user.id)
-        .execute(&app.db)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE mail_vault_backup SET vault_version=1,wrap_algorithm='e2ee-account-key-v1' WHERE directory_entry_id IN (SELECT id FROM mail_directory_entry WHERE user_id=$1)").bind(&owner.user.id).execute(&app.db).await.unwrap();
-    let mut other = app.user().await;
-    let status = |account, mail, required, migrated| {
-        json!({
-            "accountKeyVersion": account, "mailKeyVersion": mail,
-            "mailRequired": required, "migrated": migrated,
-        })
-    };
-    async fn report(user: &mut TestUser) -> Value {
-        let response = ok(user
-            .agent
-            .send(Method::GET, "/api/e2ee/migration", None, &CURRENT_CLIENT)
-            .await);
-        ok(response
-            .expect_status(200)
-            .and_then(|response| response.value()))
-    }
-    assert_eq!(report(&mut owner.user).await, status(1, 1, true, false));
-    assert_eq!(report(&mut other).await, status(1, 0, false, false));
-    upgrade_account_key(&app, &owner.user.id).await;
-    assert_eq!(report(&mut owner.user).await, status(2, 1, true, false));
-    let counts = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64)>(include_str!(
-        "../../../../scripts/post-quantum-status.sql"
-    ))
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE mail_directory_entry SET user_id=NULL WHERE user_id=$1")
-        .bind(&owner.user.id)
-        .execute(&app.db)
-        .await
-        .unwrap();
-    assert_eq!(report(&mut owner.user).await, status(2, 1, true, false));
-    assert_eq!(
-        count(&app.db, ENTRY_COUNT, &owner.user.id).await,
-        0,
-        "status is read-only before Mail opens"
-    );
-    let unlinked_counts = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64)>(include_str!(
-        "../../../../scripts/post-quantum-status.sql"
-    ))
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    assert_eq!(unlinked_counts, counts);
-    let before = stored_vault(&mut owner.user).await;
-    sqlx::query("UPDATE mail_vault_backup SET vault_version=2, wrap_algorithm='e2ee-account-key-v2' WHERE directory_entry_id IN (SELECT id FROM mail_directory_entry WHERE user_id=$1)")
-        .bind(&owner.user.id).execute(&app.db).await.unwrap();
-    assert_eq!(report(&mut owner.user).await, status(2, 1, true, false));
-    ok(rotate(
-        &mut owner.user,
-        json_body(&rotation_request(
-            &owner.signup.email,
-            0,
-            &before.encrypted_vault_b64,
-        )),
-    )
-    .await
-    .expect_status(200));
-    assert_eq!(report(&mut owner.user).await, status(2, 3, true, true));
-    assert_eq!(report(&mut other).await, status(1, 0, false, false));
-    upgrade_account_key(&app, &other.id).await;
-    assert_eq!(report(&mut other).await, status(2, 0, false, true));
 }
 
 /// The public-key algorithm of every recipient packet in the first armored OpenPGP message of a raw mail.

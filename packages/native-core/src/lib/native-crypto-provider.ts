@@ -57,7 +57,7 @@ function createSubtleCryptoProvider(subtle: SubtleCrypto): CryptoProvider {
         _extractable: boolean,
         keyUsages: string[],
       ) =>
-        // Always generate extractable keys on native. The e2ee module creates RSA wrapping keys with extractable:false, but we must persist them to SecureStore (the secure enclave IS the key store here). The native WebCrypto runtime enforces the flag strictly, so without this override exportKey("jwk", privateKey) throws InvalidAccessError.
+        // Native persists the local AES wrapping key as a JWK in SecureStore.
         subtle.generateKey(
           algorithm,
           true,
@@ -90,15 +90,6 @@ function createSubtleCryptoProvider(subtle: SubtleCrypto): CryptoProvider {
       // Algorithm descriptor forwarded verbatim; the runtime rejects unknown algorithms inside subtle.decrypt.
       decrypt: (algorithm: any, key: CryptoKey, data: BufferSource) =>
         subtle.decrypt(algorithm, key, data),
-      wrapKey: (
-        format: string,
-        key: CryptoKey,
-        wrappingKey: CryptoKey,
-        // Algorithm descriptor forwarded verbatim; the runtime rejects unknown algorithms inside subtle.wrapKey.
-        algorithm: any,
-      ) =>
-        // Fixed WebCrypto key-format name from e2ee; quick-crypto's ImportFormat union is narrower than the provider's string.
-        subtle.wrapKey(format as any, key, wrappingKey, algorithm),
       unwrapKey: (
         format: string,
         wrappedKey: BufferSource,

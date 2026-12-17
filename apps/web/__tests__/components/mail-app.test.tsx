@@ -186,20 +186,9 @@ jest.mock("../../lib/mail/api-service", () => ({
     getAccountStatus: jest.fn(),
     bootstrapAccountMailbox: jest.fn(),
     getAccountVaultBackup: jest.fn(),
-    getVaultBackup: jest.fn(),
     getRecipientKey: jest.fn(),
-    upsertVaultBackup: jest.fn(),
     upsertAccountVaultBackup: jest.fn(),
-    rotateMailKey: jest.fn(),
     syncAccount: jest.fn(),
-  },
-}));
-
-jest.mock("../../lib/calendar-api-service", () => ({
-  calendarApiService: {
-    getEncryptionMigrationStatus: jest.fn(async () => ({
-      accountKeyVersion: 2, mailKeyVersion: 3, mailRequired: true, migrated: true,
-    })),
   },
 }));
 
@@ -249,45 +238,6 @@ jest.mock("../../lib/mail/vault-secret", () => ({
     mockE2eeSession.unlocked && typeof wrapped === "string"
       ? wrapped.replace(/^wrapped:/, "")
       : null,
-}));
-
-const mockUpgradedVault = {
-  vault: {
-    userId: "user-1",
-    email: "alice@solace.onl",
-    publicKeyArmored: "pq-public",
-    publicKeyFingerprint: "PQ-FINGERPRINT",
-    encryptedPrivateKeyArmored: "pq-private",
-    kdf: "argon2id" as const,
-    kdfParams: { saltB64: "salt-v2", memoryKiB: 65536, iterations: 3, parallelism: 4 },
-    vaultVersion: 2,
-    createdAt: "2026-11-30T12:00:00.000Z",
-    previousKeys: [{ publicKeyFingerprint: "ABCD1234EF567890", privateKeyArmored: "old-protected" }],
-  },
-  passphrase: "new-secret",
-  stored: {
-    vaultVersion: 2,
-    encryptedVaultB64: "vault-v2",
-    kdf: "argon2id",
-    kdfParams: { saltB64: "salt-v2", memoryKiB: 65536, iterations: 3, parallelism: 4 },
-  },
-};
-const mockMailKeyUpgradeListeners = new Set<(opened: unknown) => void>();
-const mockEnsureMailKeyUpgraded = jest.fn(async () => null);
-const mockRecheckMailKeyUpgrade = async () => {
-  await mockEnsureMailKeyUpgraded();
-  for (const listener of mockMailKeyUpgradeListeners) listener(null);
-};
-jest.mock("../../lib/mail/mail-vault-session", () => ({
-  ...jest.requireActual<typeof import("../../lib/mail/mail-vault-session")>(
-    "../../lib/mail/mail-vault-session",
-  ),
-  ensureMailKeyUpgraded: () => mockEnsureMailKeyUpgraded(),
-  recheckMailKeyUpgrade: () => mockRecheckMailKeyUpgrade(),
-  subscribeMailKeyUpgrade: (listener: (opened: unknown) => void) => {
-    mockMailKeyUpgradeListeners.add(listener);
-    return () => mockMailKeyUpgradeListeners.delete(listener);
-  },
 }));
 
 jest.mock("../../lib/mail/vault-crypto", () => ({
@@ -395,7 +345,6 @@ jest.mock("../../lib/mail/mail-trust", () => {
     cancelMailTrustReview: lifecycle.cancelMailTrustReview,
     configureMailTrustQueryClient: () => () => undefined,
     resolveTrustedMailRecipient: published,
-    lookupPinnedMailSender: published,
     hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
       ? { senderPublicKeyArmored: "approved", senderKeyTrustState: { kind: "pinned" } }
@@ -589,7 +538,6 @@ jest.mock("../../components/mail/attachment-preview-dialog", () => ({
 }));
 
 jest.mock("../../components/mail/compose-dialog", () => {
-  const React = require("react");
   const {
     useMailCompose,
     useMailComposeChrome,
@@ -1402,7 +1350,6 @@ describe("MailApp", () => {
         email: "alice@solace.onl",
         privateKeyPassphrase: "sealed-secret",
 
-
       });
     });
     expect(mockCreateEncryptedMailVault).toHaveBeenCalledWith(
@@ -1542,85 +1489,6 @@ describe("MailApp", () => {
     });
     expect(container.textContent).toContain("Encrypted hello");
     expect(container.textContent).toContain("Inbox");
-  });
-
-  it("opens the inbox without waiting for the mail key upgrade, then loads the upgraded keys when it lands", async () => {
-    let finishUpgrade = () => {};
-    mockEnsureMailKeyUpgraded.mockImplementationOnce(
-      () => new Promise((resolve) => (finishUpgrade = () => resolve(null))),
-    );
-    await renderApp();
-    await waitForExpectation(() => {
-      expect(container.textContent).toContain("Encrypted hello");
-    });
-    expect(mockEnsureMailKeyUpgraded).toHaveBeenCalled();
-    expect(mockApi.rotateMailKey).not.toHaveBeenCalled();
-    expect(mockWorkerClient.loadVault).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      for (const listener of mockMailKeyUpgradeListeners)
-        listener(mockUpgradedVault);
-      await Promise.resolve();
-    });
-
-    await waitForExpectation(() => {
-      expect(mockWorkerClient.loadVault).toHaveBeenLastCalledWith({
-        privateKeyArmored: "pq-private",
-        privateKeyPassphrase: "new-secret",
-        publicKeyArmored: "pq-public",
-        previousPrivateKeysArmored: ["old-protected"],
-        ownerUserId: "user-1",
-        ownAddresses: ["alice@solace.onl"],
-      });
-    });
-    finishUpgrade();
-  });
-
-  it("rereads the stored vault when another device finished the upgrade and loads its keys", async () => {
-    const accountKey = {};
-    registerAccountKeyRing(accountKey as CryptoKey, []);
-    mockActiveE2eeSession.accountKey = accountKey;
-    await renderApp();
-    await waitForExpectation(() => {
-      expect(container.textContent).toContain("Encrypted hello");
-    });
-    expect(mockWorkerClient.loadVault).toHaveBeenCalledTimes(1);
-
-    mockApi.getAccountVaultBackup.mockResolvedValue({
-      email: "alice@solace.onl",
-      ...mockUpgradedVault.stored,
-      wrappedSecret: "wrapped:new-secret",
-      wrapAlgorithm: "e2ee-account-key-v2",
-    });
-    mockUnlockEncryptedMailVault.mockResolvedValue(mockUpgradedVault.vault);
-    await act(async () => {
-      for (const listener of mockMailKeyUpgradeListeners) listener(null);
-      await Promise.resolve();
-    });
-
-    await waitForExpectation(() => {
-      expect(mockWorkerClient.loadVault).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          privateKeyArmored: "pq-private",
-          privateKeyPassphrase: "new-secret",
-          previousPrivateKeysArmored: ["old-protected"],
-        }),
-      );
-    });
-  });
-
-  it("does not load an upgraded vault once the encryption session belongs to another account", async () => {
-    await renderApp();
-    await waitForExpectation(() => {
-      expect(container.textContent).toContain("Encrypted hello");
-    });
-    mockActiveE2eeSession.userId = "user-2";
-    await act(async () => {
-      for (const listener of mockMailKeyUpgradeListeners)
-        listener(mockUpgradedVault);
-      await Promise.resolve();
-    });
-    expect(mockWorkerClient.loadVault).toHaveBeenCalledTimes(1);
   });
 
   it("automatically opens a provisioned mailbox when the auth password is still cached", async () => {
@@ -2304,7 +2172,7 @@ describe("MailApp", () => {
     expect(container.querySelector('button[aria-label="Reply"]')).toBeNull();
   });
 
-  it("shows the loading skeleton instead of the migration prompt while auto-opening with the cached auth password", async () => {
+  it("shows the loading skeleton until the stored mail vault opens", async () => {
     let resolveUnlock: ((value: any) => void) | null = null;
     mockUnlockEncryptedMailVault.mockImplementation(
       () =>

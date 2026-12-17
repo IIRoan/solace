@@ -1,9 +1,9 @@
+import { rekeyMailKeys } from "./mail-key-history";
 import { beforeAll, expect, it } from "@jest/globals";
 import {
   generatePostQuantumMailKey,
   hasPostQuantumMailSignatures,
   isPostQuantumMailKey,
-  rekeyMailKeys,
 } from "../src/mail-key-rotation";
 import { inspectMailPublicKey } from "../src/mail-pgp-key-inspection";
 import { encryptMailForRecipients } from "../src/mail-pgp-encryption";

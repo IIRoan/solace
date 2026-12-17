@@ -51,7 +51,6 @@ describe("createNativeCryptoProvider", () => {
       decrypt: jest.fn(),
       importKey: jest.fn(),
       exportKey: jest.fn(),
-      wrapKey: jest.fn(),
       unwrapKey: jest.fn(),
       sign: jest.fn(),
       deriveKey: jest.fn(),

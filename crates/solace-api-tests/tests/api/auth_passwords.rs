@@ -278,17 +278,7 @@ async fn raw_passwords_are_refused_wherever_a_password_is_taken() {
     let mut enrollment = envelope(&fake_token());
     enrollment["enrollmentAuthKey"] = json!(RAW);
     expect_field_error(
-        &user.put("/api/e2ee/password", enrollment.clone()).await,
-        "Only a derived auth key is accepted",
-        "enrollmentAuthKey",
-    );
-    expect_field_error(
-        &user
-            .put(
-                "/api/e2ee/migrate",
-                json!({"expectedKdfSalt": fake_token(), "expectedWrappedAccountKey": fake_token(), "passwordEnvelope": enrollment}),
-            )
-            .await,
+        &user.put("/api/e2ee/password", enrollment).await,
         "Only a derived auth key is accepted",
         "enrollmentAuthKey",
     );
@@ -382,8 +372,14 @@ async fn envelope_salt(app: &TestApp, user: &TestUser) -> Option<String> {
         .expect("password envelope")
 }
 
+fn enrollment(user: &TestUser, salt: &str) -> Value {
+    let mut body = envelope(salt);
+    body["enrollmentAuthKey"] = json!(user.password);
+    body
+}
+
 fn envelope(salt: &str) -> Value {
-    json!({"kdfSalt": salt, "wrappedAccountKey": fake_token(), "wrappedSearchKey": fake_token()})
+    json!({"keyVersion": 2, "kdfSalt": salt, "wrappedAccountKey": fake_token(), "wrappedSearchKey": fake_token()})
 }
 
 #[tokio::test]
@@ -391,7 +387,7 @@ async fn change_password_stores_the_envelope_for_the_new_password_with_it() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     ok(user
-        .put("/api/e2ee/password", envelope(&fake_token()))
+        .put("/api/e2ee/password", enrollment(&user, &fake_token()))
         .await
         .expect_status(200));
     let current = user.password.clone();
@@ -474,7 +470,7 @@ async fn a_refused_password_change_keeps_the_previous_password_and_envelope() {
     let mut user = app.user().await;
     let old_salt = fake_token();
     ok(user
-        .put("/api/e2ee/password", envelope(&old_salt))
+        .put("/api/e2ee/password", enrollment(&user, &old_salt))
         .await
         .expect_status(200));
     let before = password_hash(&app, &user).await;
@@ -523,7 +519,7 @@ async fn an_account_with_an_envelope_needs_it_rewrapped_with_the_new_password() 
     let mut user = app.user().await;
     let salt = fake_token();
     ok(user
-        .put("/api/e2ee/password", envelope(&salt))
+        .put("/api/e2ee/password", enrollment(&user, &salt))
         .await
         .expect_status(200));
     let before = password_hash(&app, &user).await;
@@ -669,7 +665,7 @@ async fn set_password_reset_and_delete_user_are_not_exposed() {
 async fn stale_automatic_rewrap_cannot_replace_a_changed_password_envelope() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let first = envelope(&fake_token());
+    let first = enrollment(&user, &fake_token());
     ok(user
         .put("/api/e2ee/password", first.clone())
         .await
@@ -706,7 +702,7 @@ async fn password_and_envelope_roll_back_when_session_revocation_fails() {
         )
         .await
         .expect_status(200));
-    let initial = envelope(&fake_token());
+    let initial = enrollment(&user, &fake_token());
     ok(user
         .put("/api/e2ee/password", initial.clone())
         .await

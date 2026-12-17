@@ -4,13 +4,10 @@ import { useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { createLogger } from "@workspace/logger";
 import {
-  finishEncryptionMigration,
   upgradeStoredEncryption,
 } from "@workspace/calendar-client";
 import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import {
-  ENCRYPTION_UPGRADE_NOTICE,
-  ENCRYPTION_UPGRADE_PHASE,
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
@@ -58,8 +55,6 @@ export interface NavigationGuardProps {
   ) => Promise<boolean>;
   pushTapHandler: PushTapHandler;
   notificationExtensionSecrets: NotificationExtensionSecrets;
-  /** Only Mail upgrades mailbox keys; Calendar never touches mail. */
-  migrateMailKeys?: boolean;
 }
 
 interface StartupState {
@@ -137,10 +132,8 @@ export function NavigationGuard({
   restoreSession,
   pushTapHandler,
   notificationExtensionSecrets,
-  migrateMailKeys = false,
 }: NavigationGuardProps) {
-  const { isAuthenticated, isLoading, user, signOut, peekPendingAuthPassword } =
-    useAuth();
+  const { isAuthenticated, isLoading, user, signOut } = useAuth();
   const { isReady: isE2eeReady, bootstrap, clearSession, provider } = useE2ee();
   useNotificationExtensionSync(notificationExtensionSecrets);
   useAccountTimezoneSeed(isAuthenticated && Boolean(user));
@@ -198,8 +191,6 @@ export function NavigationGuard({
     let restoreAttempted = false;
     let encryptionReady = false;
     let restoreRetired = false;
-    let freshSignIn = false;
-    let stopMigration: (() => void) | null = null;
 
     const initializeSession = async () => {
       dispatchStartup({ type: "started" });
@@ -230,7 +221,6 @@ export function NavigationGuard({
       }
 
       if (!encryptionReady) {
-        freshSignIn = Boolean(peekPendingAuthPassword());
         const lock = await bootstrap(user.id, API_BASE_URL, user.email);
         if (cancelled) return;
         // An authoritative lock ends the session; an unavailable API keeps the password for the next attempt.
@@ -241,42 +231,11 @@ export function NavigationGuard({
               ? KEY_RECOVERY_NOTICE
               : lock === "cannot-open"
                 ? UNLOCK_FAILED_NOTICE
-                : lock === "upgrade-required"
-                  ? ENCRYPTION_UPGRADE_NOTICE
-                  : SIGN_IN_TO_UNLOCK_NOTICE,
+                : SIGN_IN_TO_UNLOCK_NOTICE,
           );
           return;
         }
         encryptionReady = true;
-      }
-
-      // A fresh sign-in waits until its mail key is current too, so the first send never meets an older key.
-      if (migrateMailKeys && freshSignIn) {
-        freshSignIn = false;
-        const { migrateMailAccountInBackground } = await import(
-          "../lib/account-mail-migration"
-        );
-        const finished = await finishEncryptionMigration(
-          calendarApiService,
-          migrateMailAccountInBackground,
-          () => !cancelled,
-          () => dispatchStartup({ type: "phase", message: ENCRYPTION_UPGRADE_PHASE }),
-        );
-        if (cancelled) return;
-        // The background upgrade below keeps retrying after this.
-        if (!finished) log.warn("The encryption upgrade did not finish during sign-in");
-      }
-
-      if (migrateMailKeys && !stopMigration) {
-        stopMigration = retrySessionStartup(
-          () =>
-            import("../lib/account-mail-migration").then((migration) =>
-              cancelled
-                ? undefined
-                : migration.migrateMailAccountInBackground(),
-            ),
-          () => undefined,
-        );
       }
 
       restoreRetired = true;
@@ -338,15 +297,12 @@ export function NavigationGuard({
     return () => {
       cancelled = true;
       stopRetry();
-      stopMigration?.();
     };
   }, [
     isAuthenticated,
     user,
     bootstrap,
     clearSession,
-    migrateMailKeys,
-    peekPendingAuthPassword,
     prepareSession,
     provider,
     queryClient,

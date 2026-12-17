@@ -471,7 +471,7 @@ async function sealAtRest(plaintext: string) {
 it("refuses new signatures from a superseded app key", async () => {
   await expect(
     mockClient.signDetached({ data: "Synthetic old writer" }),
-  ).rejects.toThrow("Upgrade your mail encryption");
+  ).rejects.toThrow("Signing and sending require a current mail key");
 });
 
 it("signs outside mail with the worker's vault key and verifies it against the sender's own key", async () => {

@@ -1,5 +1,3 @@
-import { ENCRYPTION_UPGRADE_PHASE } from "@workspace/calendar-core/product-info";
-
 // Loading messages for different contexts
 export const LOADING_MESSAGES = {
   // Authentication related
@@ -112,7 +110,6 @@ export const COMBINED_MESSAGES = {
   SETTINGS_LOAD: [...LOADING_MESSAGES.SETTINGS, ...LOADING_MESSAGES.GENERAL],
   DATA_SYNC: [...LOADING_MESSAGES.SYNC, ...LOADING_MESSAGES.CALENDAR],
   LISTS_LOAD: LOADING_MESSAGES.LISTS,
-  ENCRYPTION_UPGRADE: [ENCRYPTION_UPGRADE_PHASE],
   ENGAGING_MIX: [
     ...LOADING_MESSAGES.ENGAGING,
     ...LOADING_MESSAGES.GENERAL.slice(0, 3),

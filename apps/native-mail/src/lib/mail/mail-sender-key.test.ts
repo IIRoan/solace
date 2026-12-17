@@ -8,7 +8,7 @@ import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   clearSenderKeyCache,
   decryptEncryptedMessage,
-  resolveSenderVerificationKey,
+  resolveSenderVerification,
 } from "./mail-sender-key";
 import {
   classifyMessageEncryption,
@@ -27,7 +27,6 @@ jest.mock("./mail-crypto", () => ({
 jest.mock("./mail-trust", () => ({
   inspectExternalMailSender: async () => ({ senderKeyTrustState: { kind: "not_applicable" } }),
   inspectPinnedMailSender: async (
-    _runtime: unknown,
     _email: string,
     lookup: () => Promise<string>,
   ) => ({
@@ -69,7 +68,7 @@ function createRuntime(
   };
 }
 
-describe("resolveSenderVerificationKey", () => {
+describe("resolveSenderVerification", () => {
   beforeEach(() => {
     activateSessionData("synthetic-user");
     jest.clearAllMocks();
@@ -83,7 +82,7 @@ describe("resolveSenderVerificationKey", () => {
   });
 
   it("returns the vault public key for the current user", async () => {
-    const key = await resolveSenderVerificationKey(
+    const { senderPublicKeyArmored: key } = await resolveSenderVerification(
       createRuntime(),
       "Alice@Solace.Onl",
     );
@@ -94,7 +93,7 @@ describe("resolveSenderVerificationKey", () => {
   });
 
   it("looks up the directory key for another internal sender", async () => {
-    const key = await resolveSenderVerificationKey(
+    const { senderPublicKeyArmored: key } = await resolveSenderVerification(
       createRuntime(),
       "bob@solace.onl",
     );
@@ -104,8 +103,8 @@ describe("resolveSenderVerificationKey", () => {
     expect(ensureVaultLoaded).not.toHaveBeenCalled();
   });
 
-  it("returns undefined for external senders", async () => {
-    const key = await resolveSenderVerificationKey(
+  it("returns no key for external senders", async () => {
+    const { senderPublicKeyArmored: key } = await resolveSenderVerification(
       createRuntime(),
       "friend@example.com",
     );
@@ -115,30 +114,35 @@ describe("resolveSenderVerificationKey", () => {
     expect(ensureVaultLoaded).not.toHaveBeenCalled();
   });
 
-  it("returns undefined when the sender address is missing", async () => {
-    await expect(
-      resolveSenderVerificationKey(createRuntime(), undefined),
-    ).resolves.toBeUndefined();
+  it("returns no key when the sender address is missing", async () => {
+    expect(
+      (await resolveSenderVerification(createRuntime(), undefined))
+        .senderPublicKeyArmored,
+    ).toBeUndefined();
   });
 
-  it("returns undefined when the directory lookup fails", async () => {
+  it("returns no key when the directory lookup fails", async () => {
     (getRecipientKey as jest.Mock).mockRejectedValue(new Error("not found"));
 
-    await expect(
-      resolveSenderVerificationKey(createRuntime(), "bob@solace.onl"),
-    ).resolves.toBeUndefined();
+    expect(
+      (await resolveSenderVerification(createRuntime(), "bob@solace.onl"))
+        .senderPublicKeyArmored,
+    ).toBeUndefined();
   });
 
   it("looks a sender up once however many messages they sent", async () => {
     const runtime = createRuntime();
 
     const keys = await Promise.all([
-      resolveSenderVerificationKey(runtime, "bob@solace.onl"),
-      resolveSenderVerificationKey(runtime, "Bob@Solace.Onl"),
+      resolveSenderVerification(runtime, "bob@solace.onl"),
+      resolveSenderVerification(runtime, "Bob@Solace.Onl"),
     ]);
-    await resolveSenderVerificationKey(runtime, "bob@solace.onl");
+    await resolveSenderVerification(runtime, "bob@solace.onl");
 
-    expect(keys).toEqual(["bob-public-key", "bob-public-key"]);
+    expect(keys.map((result) => result.senderPublicKeyArmored)).toEqual([
+      "bob-public-key",
+      "bob-public-key",
+    ]);
     expect(getRecipientKey).toHaveBeenCalledTimes(1);
   });
 
@@ -146,12 +150,14 @@ describe("resolveSenderVerificationKey", () => {
     (getRecipientKey as jest.Mock).mockRejectedValueOnce(new Error("offline"));
     const runtime = createRuntime();
 
-    await expect(
-      resolveSenderVerificationKey(runtime, "bob@solace.onl"),
-    ).resolves.toBeUndefined();
-    await expect(
-      resolveSenderVerificationKey(runtime, "bob@solace.onl"),
-    ).resolves.toBe("bob-public-key");
+    expect(
+      (await resolveSenderVerification(runtime, "bob@solace.onl"))
+        .senderPublicKeyArmored,
+    ).toBeUndefined();
+    expect(
+      (await resolveSenderVerification(runtime, "bob@solace.onl"))
+        .senderPublicKeyArmored,
+    ).toBe("bob-public-key");
     expect(getRecipientKey).toHaveBeenCalledTimes(2);
   });
 });
@@ -188,7 +194,6 @@ describe("decryptEncryptedMessage", () => {
     await decryptEncryptedMessage(runtime, message);
 
     expect(decryptMailMessage).toHaveBeenCalledWith(
-      runtime,
       "msg-1",
       "-----BEGIN PGP MESSAGE-----",
       "bob-public-key",
@@ -240,10 +245,10 @@ describe("decryptEncryptedMessage", () => {
     } as JmapEmailMessage);
 
     expect(decryptMailMessage).toHaveBeenNthCalledWith(
-      1, runtime, "own", "-----BEGIN PGP MESSAGE-----", "self-public-key", undefined, "alice@solace.onl", true,
+      1, "own", "-----BEGIN PGP MESSAGE-----", "self-public-key", undefined, "alice@solace.onl", true,
     );
     expect(decryptMailMessage).toHaveBeenNthCalledWith(
-      2, runtime, "other", "-----BEGIN PGP MESSAGE-----", "self-public-key", undefined, "bob@solace.onl", false,
+      2, "other", "-----BEGIN PGP MESSAGE-----", "self-public-key", undefined, "bob@solace.onl", false,
     );
   });
 });

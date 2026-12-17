@@ -171,10 +171,8 @@ pub async fn encryption_protocol(
             "Update Solace to open this account's encryption format.".into(),
         ));
     }
-    let unlocking = matches!(
-        path,
-        "/api/e2ee/password" | "/api/e2ee/device" | "/api/e2ee/migrate"
-    ) || path.starts_with("/api/e2ee/devices/");
+    let unlocking = matches!(path, "/api/e2ee/password" | "/api/e2ee/device")
+        || path.starts_with("/api/e2ee/devices/");
     if (writing || issuing_mail_token)
         && !unlocking
         && header_version("x-solace-account-key-version") < version
