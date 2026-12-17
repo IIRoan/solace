@@ -9,7 +9,7 @@ metadata:
 spec:
   progressDeadlineSeconds: 600
   replicas: 2
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: notifications
@@ -162,7 +162,7 @@ spec:
   minReadySeconds: 8
   progressDeadlineSeconds: 600
   replicas: 2
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: solace-api
@@ -354,7 +354,7 @@ metadata:
 spec:
   progressDeadlineSeconds: 600
   replicas: 0
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: solace-api-jobs

@@ -15,7 +15,7 @@ Use the manifests to determine configuration dependencies. Keep installation-spe
 
 The [application prerequisites](prerequisites/README.md) are administrator-applied separately from workload releases. The private infrastructure repository owns Flux installation and access, shared Helm settings, storage classes, cluster admission policies, shared ingress controllers, tunnels, namespace-wide network isolation and routing for other projects. Solace keeps only its application Ingresses and ingress-access rules; the shared proxy and its supporting resources are reconciled from the private repository. It configures Flux to read this repository's protected default branch. Changes to host networking or database recovery remain separate operations.
 
-Application data runs on the two-replica CloudNativePG cluster. The older standalone application PostgreSQL stays scaled to zero with its encrypted volume retained for recovery. Each Stalwart log retention schedule removes successful Jobs automatically and keeps up to two failed Jobs for up to seven days. Migration Jobs expire five minutes after completion or final failure.
+Application data runs on the two-replica CloudNativePG cluster. The retired standalone PostgreSQL volume `data-app-postgres-0` is retained for recovery. Deployments keep up to five previous revisions for rollback. Each Stalwart log retention schedule removes successful Jobs automatically and keeps up to two failed Jobs for up to seven days. Migration Jobs expire five minutes after completion or final failure.
 
 ## Releases
 

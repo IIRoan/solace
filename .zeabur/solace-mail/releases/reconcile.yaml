@@ -4,6 +4,7 @@ metadata:
   name: solace-release-controller
   namespace: solace-mail
 spec:
+  revisionHistoryLimit: 5
   strategy:
     type: Recreate
   selector:

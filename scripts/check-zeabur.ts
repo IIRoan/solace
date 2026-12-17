@@ -117,6 +117,7 @@ function check(flux: string, gatewayDir?: string): void {
       seen.add(identity(doc));
     }
     const deployments = docs.filter((doc) => doc.kind === "Deployment");
+    for (const deployment of deployments) assert.equal(deployment.spec.revisionHistoryLimit, 5, identity(deployment));
     for (const [name, container] of Object.entries(RELEASE_CONTAINERS)) {
       const deployment = deployments.find((doc) => doc.metadata.name === name);
       if (deployment) assert.match(findContainer(deployment, container).image, PINNED_IMAGE, name);
