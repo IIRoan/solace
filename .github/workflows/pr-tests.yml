@@ -166,6 +166,8 @@ jobs:
         run: bun test scripts/tests/easignore.test.ts
       - name: Check App Store release automation
         run: bun test scripts/tests/app-store-release.test.ts
+      - name: Check the CI heal decisions
+        run: bun test scripts/tests/ci-heal.test.ts
       - name: Check security.txt copies match and are not about to expire
         run: bun test scripts/tests/security-txt.test.ts
 
