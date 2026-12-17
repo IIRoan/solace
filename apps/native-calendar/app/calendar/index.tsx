@@ -33,10 +33,8 @@ import { useListsPage } from "../../src/hooks/use-lists-page";
 import { CalendarDrawerSheet } from "../../src/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "../../src/components/CalendarAccountSheet";
 import { CalendarsSheet } from "../../src/components/calendars/CalendarsSheet";
-import {
-  CalendarBottomChrome,
-  calendarBottomChromeHeight,
-} from "../../src/components/calendar/CalendarBottomChrome";
+import { CalendarBottomChrome } from "../../src/components/calendar/CalendarBottomChrome";
+import { calendarBottomChromeHeight } from "../../src/components/calendar/calendar-bottom-chrome-layout";
 import {
   API_REACHABILITY_PROBES,
   ConnectionStatusCard,

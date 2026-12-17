@@ -17,6 +17,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ListsPageState } from "../../hooks/use-lists-page";
 import { ListsAddInput } from "../lists/ListsAddInput";
+import { CALENDAR_BAR_HEIGHT } from "./calendar-bottom-chrome-layout";
 
 export type CalendarScreenMode = "calendar" | "lists";
 
@@ -79,13 +80,6 @@ function ModeSwitch({
       })}
     </View>
   );
-}
-
-const BAR_HEIGHT = 64;
-
-/** Height of the docked bar with its padding and the bottom safe area, so overlays can sit above it. */
-export function calendarBottomChromeHeight(theme: ThemeTokens, bottomInset: number): number {
-  return theme.spacing["2"] + BAR_HEIGHT + Math.max(bottomInset, 14);
 }
 
 export function CalendarBottomChrome({
@@ -202,7 +196,7 @@ function createStyles(theme: ThemeTokens, bottomPadding: number) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 14,
-      minHeight: BAR_HEIGHT,
+      minHeight: CALENDAR_BAR_HEIGHT,
       paddingHorizontal: theme.spacing["2"],
       borderRadius: 24,
       backgroundColor: theme.colors.muted,
