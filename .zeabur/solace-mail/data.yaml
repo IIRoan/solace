@@ -605,8 +605,18 @@ spec:
             - mountPath: /data
               name: state
       dnsPolicy: ClusterFirst
+      # Beside sentinel-a, so losing webdock-1, where the Redis master runs, still leaves two votes to promote the replica.
       nodeSelector:
-        kubernetes.io/hostname: roan-server
+        kubernetes.io/hostname: webdock-mail
+      tolerations:
+        - effect: NoSchedule
+          key: roan.dev/apps-only
+          operator: Equal
+          value: 'true'
+        - effect: NoSchedule
+          key: roan.dev/mail-only
+          operator: Equal
+          value: 'true'
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:

@@ -18,6 +18,17 @@ spec:
         app.kubernetes.io/name: stalwart-config
     spec:
       automountServiceAccountToken: false
+      nodeSelector:
+        roan.dev/provider: webdock
+      tolerations:
+        - effect: NoSchedule
+          key: roan.dev/apps-only
+          operator: Equal
+          value: 'true'
+        - effect: NoSchedule
+          key: roan.dev/mail-only
+          operator: Equal
+          value: 'true'
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

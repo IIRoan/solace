@@ -7,6 +7,14 @@ This directory contains Solace's Kubernetes configuration for Zeabur OSS. It inc
 | [solace-mail/](solace-mail/) | Application workloads, databases, mail gateways, Stalwart settings and storage |
 | [prerequisites/](prerequisites/) | Solace namespace, networking, Build definitions and application RBAC |
 
+## Placement
+
+Solace runs only on the two Webdock VPSs, `webdock-1` and `webdock-mail`, with no exceptions: never on `roan-server` (a home machine) or `oracle-monitor`. Every workload selects `roan.dev/provider: webdock` or one of the two hostnames and tolerates `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
+
+The Redis Sentinel witness runs on `webdock-mail` beside `sentinel-a`. With the master on `webdock-1`, losing that node still leaves two of three votes to promote the replica; after such a failover, fail the master back to `webdock-1`.
+
+Only deployment tooling stays on `roan-server`: the K3s control plane, the zot registry and the Builder with its 8 GiB builds. While it is down, nothing new deploys; running Solace pods keep serving mail, but scheduling changes, database failover decisions and new image pulls wait for it.
+
 ## Configuration and recovery
 
 Credential values, private keys, tunnel credentials and backup encryption keys belong in external operational storage and Kubernetes Secrets. The manifests reference them; they do not supply their contents. CA certificates in ConfigMaps are public trust anchors.
