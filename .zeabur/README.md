@@ -37,6 +37,10 @@ Third-party images are pinned in the manifests. Changes require compatibility ch
 
 The production Stalwart image has its own Docker healthcheck against data-store readiness, including the PROXY header required by its loopback listener. Kubernetes uses the separately declared readiness probes to control routing. The gateway CI image runs a finite test suite and explicitly disables a periodic Docker healthcheck.
 
+During termination the `database-ca` container uses its existing HAProxy socket to stop the rollout and MX health listeners. Stalwart waits 24 seconds in parallel, allowing six seconds for the hook and 18 for MX failover. The gateway stays up through mail shutdown. Both the old and new server images work with these hooks, so keep the hooks when rolling back an image pin.
+
+If you also need to revert the hooks, first restore the previous Debian image on one replica at a time and verify readiness on both. The old hook requires `/bin/sh` and `curl`, which the minimal runtime omits.
+
 ## Validate changes
 
 Review the selected Git revision and server-side diff using the live Flux substitutions before applying changes. Check the current cluster context and preserve existing field ownership.

@@ -3,7 +3,7 @@ import { closeSync, constants, mkdtempSync, openSync, readFileSync, renameSync, 
 import { dirname, join } from "node:path";
 
 export const stalwartFiles = new Set([
-  ".dockerignore", "Dockerfile", "scripts/install-stalwart.sh", "scripts/healthcheck.sh",
+  ".dockerignore", "Dockerfile", "scripts/install-stalwart.sh", "scripts/healthcheck.rs",
 ]);
 
 export function affected(paths: Iterable<string>) {

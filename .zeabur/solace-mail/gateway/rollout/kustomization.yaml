@@ -10,24 +10,21 @@ patches:
         minReadySeconds: 60
         template:
           spec:
-            terminationGracePeriodSeconds: 50
+            terminationGracePeriodSeconds: 60
             containers:
               - name: stalwart
                 readinessProbe:
                   initialDelaySeconds: 8
-                volumeMounts:
-                  - name: gateway-tmp
-                    mountPath: /run/solace-gateway
+                # Budget six seconds for watcher startup and socket I/O before the 18-second MX drain.
+                lifecycle:
+                  preStop:
+                    sleep:
+                      seconds: 24
+              - name: database-ca
                 lifecycle:
                   preStop:
                     exec:
-                      command:
-                        - /bin/sh
-                        - -c
-                        - |
-                          printf 'shutdown frontend ft_rollout_ready; shutdown frontend ft_edge_admin\n' |
-                            curl --silent --show-error --max-time 2 --unix-socket /run/solace-gateway/solace-haproxy.sock telnet://localhost
-                          sleep 18
+                      command: [node, /opt/mail/database-ca.mts, --drain]
             initContainers:
               - name: gateway
                 ports:

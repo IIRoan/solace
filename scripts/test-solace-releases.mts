@@ -120,6 +120,14 @@ test("the planner replaces the complete request atomically and leaves it untouch
   }
 });
 
+test("the Stalwart installer and test image target the same upstream release", () => {
+  const read = (path: string) => readFileSync(new URL(`../apps/stalwart/${path}`, import.meta.url), "utf8");
+  const reference = /^FROM (stalwartlabs\/stalwart:v(\d+\.\d+\.\d+)@sha256:[a-f0-9]{64}) AS installer$/m.exec(read("Dockerfile"));
+  assert.ok(reference, "pin the official Stalwart installer by version and digest");
+  assert.ok(read("test-env/Dockerfile").split("\n").includes(`FROM ${reference[1]}`));
+  assert.ok(read("scripts/install-stalwart.sh").includes(`/stalwart-v${reference[2]}-solace.`));
+});
+
 test("only changes in production build inputs request images", () => {
   for (const path of stalwartFiles) assert.ok(existsSync(new URL(`../apps/stalwart/${path}`, import.meta.url)), path);
   for (const [paths, expected] of [
@@ -128,11 +136,14 @@ test("only changes in production build inputs request images", () => {
     [["apps/notifications/src/event_reminder.html"], []],
     [["apps/backend/src/integrations/stalwart/mailer.rs"], []],
     [["Cargo.lock"], []],
-    [["apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
+    [["apps/stalwart/scripts/install-stalwart.sh"], ["stalwart"]],
+    [["apps/stalwart/.dockerignore"], ["stalwart"]],
+    [["apps/stalwart/Dockerfile.binary", "apps/stalwart/scripts/build-stalwart.sh", "apps/stalwart/stalwart-subject-search.patch"], []],
+    [["apps/stalwart/scripts/healthcheck.rs"], ["stalwart"]],
     [["apps/stalwart/test-env/Dockerfile.gateway", "apps/stalwart/tests/healthcheck.test.mts", "apps/stalwart/backend-gate.cfg", "apps/stalwart/admin-gate.lua"], []],
     [[".zeabur/solace-mail/data.yaml", "apps/stalwart/README.md", "apps/web/app/page.tsx"], []],
     [[".zeabur/solace-mail/stalwart-config/plan.ndjson", "apps/stalwart/stalwart/provisioner-role.ndjson"], []],
-    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
+    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.rs"], ["stalwart"]],
   ]) {
     assert.deepEqual(affected(paths), new Set(expected), paths.join(", "));
   }

@@ -26,13 +26,21 @@ A separate run of the release's whatlang 0.18.0 dependency detects this exact su
 
 Both consumer Dockerfiles install the same binary from the [stalwart-v1.3.0-solace.1 release](https://github.com/IIRoan/solace/releases/tag/stalwart-v1.3.0-solace.1) using `scripts/install-stalwart.sh`. The installer verifies the SHA-256 before executing the binary and rejects a version mismatch with the pinned official base image. Only the test image restores its network capability; production pods drop capabilities. The release includes the patched source tarball, patch, build script, `Dockerfile.binary`, license and `SHA256SUMS`. The source is distributed under AGPL-3.0-only; the root README links this release from the existing web and native source-code entry point. Deleting an asset breaks future builds; the pinned checksum rejects replacement bytes.
 
-The producer builds official 1.3.0 source at commit `0457bd74453630e61a9ade49e5587e3aa889119c`, using locked dependencies, the existing feature set, and the upstream target CPU and release profile. It fails if the patch no longer applies. The final binary disables SLP vectorization because Rust 1.99.1 stalls in that LLVM pass during fat LTO; the release profile and dependency optimizations stay unchanged. Build once when updating the binary; normal test and production image builds only download it:
+## Updating Stalwart
+
+The producer builds official 1.3.0 source at commit `0457bd74453630e61a9ade49e5587e3aa889119c`, using locked dependencies, the existing feature set, and the upstream target CPU and release profile. It fails if the patch no longer applies. The final binary disables SLP vectorization because Rust 1.99.1 stalls in that LLVM pass during fat LTO. Build once when updating the binary. Normal test and production image builds only download it.
 
 ```sh
 podman build -f apps/stalwart/Dockerfile.binary -o type=local,dest=stalwart-build apps/stalwart
 ```
 
 The export contains `stalwart` and its patched `source` tree. Package the source without `.git` or `target`, together with the patch, build script, producer Dockerfile and source license. Record the upstream commit, recipe commit, build settings and binary checksum in the release notes and `SHA256SUMS`. Publish the binary and corresponding source together under a new release tag before updating the installer URL and checksum; then rebuild both consumer images and run the probe and allocator smoke. Update the upstream commit and base-image pin together for an upstream upgrade, and retire the patch once an official release preserves literal subject matches. Keep old release assets available for rebuilds and rollback.
+
+Use the same official Stalwart tag and digest for the `installer` stage of [Dockerfile](../Dockerfile) and the [test image](../test-env/Dockerfile). The Chainguard runtime pin is independent. A change to the installer script alone also requests a production build. Check the upstream release notes for migration steps and compatibility between mixed versions before a rolling update.
+
+Rehearse the update with disposable PostgreSQL data. Import a synthetic draft with the old image, stop it, back up the database, then start the candidate against the same database. Verify the draft ID, mailbox, message bytes, readiness, subject search and local delivery. Test recovery using the old image with a restored backup. An image rollback alone requires a compatible data format. Follow the [rollout instructions](../../../.zeabur/README.md) when reverting the runtime.
+
+## Reindexing existing mail
 
 Literal subject matches no longer depend on a guessed language. The deliberate tradeoff is that searching `report` does not expand to a subject containing only `reports`; searching `reports` or `report*` still finds it. Retaining both language-based expansion and literal matching would require a separate unstemmed vector with its own predicate, rather than concatenating duplicate vectors and introducing false phrase matches.
 
