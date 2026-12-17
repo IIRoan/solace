@@ -48,6 +48,7 @@ jobs:
   profile:
     uses: ./.github/workflows/native-e2e-profile.yml
     with:
+      platform: android
       profile: ${{ inputs.profile || 'auto' }}
 
   build-android:

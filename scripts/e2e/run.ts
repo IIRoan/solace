@@ -15,19 +15,24 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { APPS, type AppName, backendPid, directory, glob, host, isRecord, isWithinDirectory, REPO } from "./common.ts";
 import { adbTool, type ConnectivityStatus, observe, prepare, restoreForwarding } from "./connectivity.ts";
-import { waitApi } from "./services.ts";
+import { finishDevice, startDevice } from "./device.ts";
+import { serveApi, startServices, stopServices, waitApi } from "./services.ts";
 
 export const CALENDAR_START = ["01-authentication", "02-calendar-management"];
 const CONVERSATION_JOURNEYS = ["07-conversation-first-message", "08-conversation-replies", "09-conversation-reader"];
+// These failures mean the device, its driver or the test API broke, which says nothing about the apps.
+const INFRASTRUCTURE_FAILURES = ["driver-connection", "driver-timeout", "device-unavailable", "device-forwarding-missing", "backend-unavailable"];
 type Step = [app: AppName, name: string];
 type Shard = { steps: Step[]; verify: "calendar" | "mail" | "smoke" };
 const SIGN_IN: Step = ["calendar", "smoke/01-authentication"];
@@ -55,6 +60,23 @@ export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
     conversation: { steps: [...MAIL, ...mail(...CONVERSATION_JOURNEYS)], verify: "mail" },
   },
 };
+// macOS runs five jobs at once and each iOS shard spends minutes on setup, so full iOS runs in four longer shards that keep the old order.
+export const IOS_FULL: Record<string, Shard> = {
+  authentication: { steps: [...CALENDAR_START, "03-events", "04-views-and-drawers"].map((name) => ["calendar", name]), verify: "calendar" },
+  recurring: { steps: [...EVENTS, ...["05-recurring-events", "06-categories", "08-timed-event"].map((name): Step => ["calendar", name])], verify: "calendar" },
+  mailboxes: {
+    steps: [...MAIL, ...mail("02-delivery-and-reader", "03-mailboxes-and-settings", "04-mailboxes-and-labels", "05-attachments-and-filters", "06-message-actions")],
+    verify: "smoke",
+  },
+  conversation: {
+    steps: [...MAIL, ...mail("02-delivery-and-reader", "offline", "../common/online-recovery", ...CONVERSATION_JOURNEYS, "sign-out")],
+    verify: "mail",
+  },
+};
+
+export function shardsFor(platform: string, profile: "smoke" | "full"): Record<string, Shard> {
+  return platform === "ios" && profile === "full" ? IOS_FULL : SHARDS[profile];
+}
 // The first kind with a marker in the failure output decides.
 const FAILURE_MARKERS: [kind: string, ...markers: string[]][] = [
   ["app-crash", "AppCrash"],
@@ -125,6 +147,7 @@ export const runDeps = {
   runMaestro,
   runJourney,
   nativeTimings,
+  resetEnvironment,
 };
 
 /** Reads a nested property of JSON that cannot be trusted to have any shape. */
@@ -836,6 +859,17 @@ export function publish(results: JourneyResult[], summary = false): void {
   if (summary && process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, table);
 }
 
+/** The API's warnings and errors written after `from`; it logs only opaque ids and redacted messages. */
+export function apiProblems(path: string, from: number, limit = 40): string[] {
+  let text: string;
+  try {
+    text = stripVTControlCharacters(readFileSync(path).subarray(from).toString("utf8"));
+  } catch {
+    return [];
+  }
+  return text.split("\n").filter((line) => /\b(WARN|ERROR)\b/.test(line)).slice(-limit);
+}
+
 export async function runJourney(
   platform: string,
   app: AppName,
@@ -856,6 +890,8 @@ export async function runJourney(
   const report = privatePath(`${name}.xml`);
   const traces = privatePath(`maestro/${name}`);
   mkdirSync(traces, { recursive: true });
+  const apiLog = privatePath("backend.log");
+  const apiLogStart = statSync(apiLog, { throwIfNoEntry: false })?.size ?? 0;
   const variables = {
     APP_ID: `onl.solace.${app}.e2e`,
     HOME_LABEL: app === "calendar" ? "Create new event" : "Compose message",
@@ -890,7 +926,7 @@ export async function runJourney(
   let reason = blocked;
   // Without the API the journey would only report a sign-in or loading assertion that says nothing about the app.
   if (!blocked) {
-    const iosTimeout = name === "calendar-01-authentication" ? 2400 : 1800;
+    const iosTimeout = name === "calendar-01-authentication" ? 1500 : 1200;
     // The mappings can also vanish mid-journey, which left a CI sign-in unable to reach the API.
     const watcher =
       platform === "android"
@@ -929,6 +965,7 @@ export async function runJourney(
     if (app === "mail") captureMailHttpFailures(platform, device, artifact(`failures/${name}-http.json`));
     // Read before any later capture starts another Maestro session in the same environment.
     if (state) writeJson(artifact(`progress/${name}.json`), maestroProgress(state, traces));
+    for (const line of apiProblems(apiLog, apiLogStart)) console.log(`API: ${line}`);
     if (!blocked) captureFailureScreenshot(platform, device, name);
     if (!blocked && !original && captureFailureHierarchy(tool, device, fixture, name, env)) {
       writeJson(artifact(`failures/${name}.json`), { ...details, hierarchySource: "post-failure" });
@@ -969,12 +1006,42 @@ async function runStep(platform: string, [app, name]: Step, results: JourneyResu
   return passed;
 }
 
-export async function runShard(platform: string, profile: string, name: string): Promise<void> {
-  const shard = profile === "smoke" || profile === "full" ? SHARDS[profile][name] : undefined;
-  if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
+/** Replaces the device, services, API and accounts with new ones, keeping the first attempt's evidence beside the next. */
+async function resetEnvironment(platform: string): Promise<void> {
+  await stopServices();
+  const root = directory();
+  for (const path of ["private/postgres", "private/mail-store", "private/avatars", "private/maestro"]) {
+    rmSync(join(root, path), { recursive: true, force: true });
+  }
+  renameSync(join(root, "artifacts"), join(root, "private/first-attempt"));
+  mkdirSync(join(root, "artifacts"));
+  renameSync(join(root, "private/first-attempt"), join(root, "artifacts/first-attempt"));
+  await startDevice(platform);
+  await startServices();
+  await serveApi();
+  host.run([join(REPO, "target/debug/xtask"), "e2e", "seed"]);
+  await finishDevice(platform);
+}
+
+async function runSteps(platform: string, shard: Shard): Promise<JourneyResult[]> {
   const results: JourneyResult[] = [];
   for (const step of shard.steps) {
     if (!(await runStep(platform, step, results))) break;
+  }
+  return results;
+}
+
+export async function runShard(platform: string, profile: string, name: string): Promise<void> {
+  const shard = profile === "smoke" || profile === "full" ? shardsFor(platform, profile)[name] : undefined;
+  if (!shard) throw new JourneyAbortError("Choose a shard of the smoke or full profile");
+  let results = await runSteps(platform, shard);
+  const failed = results.find(({ passed }) => !passed);
+  // A journey cannot resume from state it already changed, so the whole shard runs once more from nothing.
+  if (failed && INFRASTRUCTURE_FAILURES.includes(failed.reason ?? "")) {
+    const message = `${failed.app}/${failed.name} failed with ${failed.reason}; running the ${name} journeys again on a new device`;
+    console.log(`::warning title=Native E2E retry::${message}`);
+    await runDeps.resetEnvironment(platform);
+    results = await runSteps(platform, shard);
   }
   abortUnless(results.length === shard.steps.length && allPassed(results), `The ${name} journeys failed`);
   host.run([join(REPO, "target/debug/xtask"), "e2e", "verify", shard.verify]);
@@ -995,8 +1062,17 @@ export async function awaitBuilds(kind: keyof typeof BUILD_JOBS, pollMs = 10_000
   const [suffix, count] = BUILD_JOBS[kind];
   const { GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
   const url = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100`;
-  for (;;) {
-    const { jobs }: { jobs: Job[] } = JSON.parse(host.output(["gh", "api", url]));
+  for (let misses = 0; ; ) {
+    let jobs: Job[];
+    try {
+      ({ jobs } = JSON.parse(host.output(["gh", "api", url])));
+      misses = 0;
+    } catch (error) {
+      // A runner sometimes cannot reach api.github.com for a moment; only a lasting outage ends the wait.
+      if (++misses >= 6) throw error;
+      await Bun.sleep(pollMs);
+      continue;
+    }
     const builds = jobs.filter(({ name }) => name.endsWith(` / ${suffix}`));
     const failed = builds.find(({ status, conclusion }) => status === "completed" && conclusion !== "success");
     if (failed) throw new Error(`${failed.name} did not succeed`);

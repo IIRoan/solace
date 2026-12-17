@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -75,6 +75,49 @@ test("verify the Flux artifact digest before extracting its release request", as
   assert.deepEqual(await readRequests(api, download), { notifications: revision });
   artifact.digest = `sha256:${"0".repeat(64)}`;
   await assert.rejects(readRequests(api, download), /integrity check/);
+});
+
+test("the planner replaces the complete request atomically and leaves it untouched on retry", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "solace-release-planner-"));
+  const path = join(cwd, "requests.json");
+  const snapshot = () => {
+    const file = openSync(path, "r");
+    try {
+      return { contents: readFileSync(file, "utf8"), inode: fstatSync(file).ino };
+    } finally {
+      closeSync(file);
+    }
+  };
+  const git = (...args: string[]) => execFileSync("git", [
+    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args,
+  ], { cwd, encoding: "utf8" }).trim();
+  const plan = (before: string, head: string) => execFileSync(process.execPath, [
+    "--no-env-file", join(import.meta.dir, "solace-release-request.mts"), before, head, path,
+  ], { cwd, stdio: "pipe" });
+  try {
+    git("init", "-q");
+    git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "initial");
+    const before = git("rev-parse", "HEAD");
+    plan(before, before);
+    const initial = snapshot();
+    assert.deepEqual(JSON.parse(initial.contents).data, { sourceRevision: before });
+    mkdirSync(join(cwd, "apps/stalwart"), { recursive: true });
+    writeFileSync(join(cwd, "apps/stalwart/Dockerfile"), "FROM scratch\n");
+    git("add", "apps/stalwart/Dockerfile");
+    git("commit", "--no-gpg-sign", "-qm", "mail image");
+    const head = git("rev-parse", "HEAD");
+    plan(before, head);
+    const updated = snapshot();
+    assert.notEqual(updated.inode, initial.inode);
+    assert.deepEqual(JSON.parse(updated.contents).data, { sourceRevision: head, stalwart: head });
+    plan(before, head);
+    assert.deepEqual(snapshot(), updated);
+    writeFileSync(path, "invalid");
+    assert.throws(() => plan(before, head));
+    assert.equal(snapshot().contents, "invalid");
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
 });
 
 test("only changes in production build inputs request images", () => {

@@ -13,6 +13,7 @@ const mockSetReaderOrder = jest.fn();
 const mockTrash = jest.fn();
 const mockMove = jest.fn();
 const mockResolveArchive = jest.fn<Promise<string>, []>();
+const mockToggleFlagged = { isPending: false };
 const mockSettings = { markAsReadDelay: "instant", autoAdvance: "next" };
 let mockReaderOrder: string[] = [];
 const runtime: Partial<MailRuntime> = { mailboxes: [] };
@@ -53,7 +54,7 @@ jest.mock("../lib/mail/use-mail", () => ({
   useMailMutations: () => ({
     markAsRead: { mutate: mockMarkRead },
     markAsUnread: {},
-    toggleFlagged: {},
+    toggleFlagged: mockToggleFlagged,
     moveToTrash: { mutate: mockTrash },
     deleteMessage: {},
     moveToMailbox: { mutate: mockMove },
@@ -193,5 +194,31 @@ describe("reader archive", () => {
       expect.anything(),
     );
     await act(async () => root.unmount());
+  });
+});
+
+function BusyState({ onRender }: { onRender: (state: { busy: boolean; starPending: boolean }) => void }) {
+  const { isActionBusy, isStarPending } = useMailMessageActions({
+    messageId: "a",
+    message: { id: "a", keywords: { $seen: true } },
+    runtime: runtime as MailRuntime,
+  });
+  onRender({ busy: isActionBusy, starPending: isStarPending });
+  return null;
+}
+
+describe("reader busy state", () => {
+  it("keeps Reply and the other actions available while a star saves", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockToggleFlagged.isPending = true;
+    const onRender = jest.fn();
+    const root = createRoot(document.createElement("div"));
+
+    await act(async () => root.render(<BusyState onRender={onRender} />));
+
+    expect(onRender.mock.lastCall?.[0]).toMatchObject({ starPending: true });
+    expect(onRender.mock.lastCall?.[0].busy).toBeFalsy();
+    await act(async () => root.unmount());
+    mockToggleFlagged.isPending = false;
   });
 });

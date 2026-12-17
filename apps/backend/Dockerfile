@@ -18,7 +18,7 @@ ENV RUSTFLAGS="-C target-cpu=x86-64-v3"
 RUN cargo build --release --locked -p solace-server \
  && cp target/release/solace-server /solace-server
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:5bb932663cff4fb276186720e0357af55c5e47f12e4d9f44ea0060fa3e7bca88
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763
 COPY --from=build /solace-server /usr/local/bin/solace-server
 # jemalloc purges freed pages only on allocation unless a background thread does it, so an idle server would keep its last peak.
 ENV _RJEM_MALLOC_CONF=background_thread:true

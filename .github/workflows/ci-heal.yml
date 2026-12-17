@@ -1,0 +1,47 @@
+name: CI heal
+
+on:
+  workflow_run:
+    workflows:
+      - PR Tests
+      - Web and UI tests
+      - Native tests
+      - Shared package tests
+      - Native end-to-end (iOS)
+      - Native end-to-end (Android)
+      - Web end-to-end
+      - CodeQL
+      - Security
+      - Native release checks
+    types: [completed]
+  # Hourly recovery for missed completion events and jobs no runner picked up.
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-heal-${{ github.event.workflow_run.id || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  heal:
+    name: Re-run jobs GitHub's runners broke
+    # A passing first attempt needs nothing; a passing re-run may still have to refresh PR Tests.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success' || github.event.workflow_run.run_attempt > 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - name: Heal the finished run, or sweep recent runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAL_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bun run scripts/ci-heal.ts

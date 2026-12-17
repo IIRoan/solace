@@ -10,7 +10,7 @@ const ANDROID_IMAGE = "system-images;android-36;google_apis;x86_64";
 const ANDROID_DEVICE = "emulator-5580";
 const EMULATOR_OPTIONS =
   "-avd solace-e2e -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader " +
-  "-memory 2048 -cores 2 -camera-back none -camera-front none";
+  "-memory 4096 -cores 2 -camera-back none -camera-front none";
 
 type DeviceType = { name: string; identifier: string };
 type Runtime = { version: string; identifier: string; isAvailable?: boolean; supportedDeviceTypes?: DeviceType[] };
@@ -47,9 +47,18 @@ function finishIos(device: string): void {
 
 async function startAndroid(): Promise<void> {
   for (const port of [5580, 5581]) {
-    const probe = net.createServer().listen(port, "127.0.0.1");
-    await once(probe, "listening");
-    probe.close();
+    // An emulator replaced after a broken shard can hold its ports for a few seconds after it is told to stop.
+    for (let attempt = 1; ; attempt++) {
+      const probe = net.createServer().listen(port, "127.0.0.1");
+      try {
+        await once(probe, "listening");
+        probe.close();
+        break;
+      } catch (error) {
+        if (attempt === 30) throw error;
+        await Bun.sleep(1000);
+      }
+    }
   }
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? "";
   const tools = join(sdk, "cmdline-tools/latest/bin");
@@ -92,15 +101,19 @@ async function finishAndroid(): Promise<void> {
   for (const app of APPS) host.run(adb("install", "-r", join(directory(), `binaries/${app}.apk`)));
 }
 
+export async function startDevice(platform: string): Promise<void> {
+  mkdirSync(join(directory(), "private"), { recursive: true });
+  if (platform === "ios") startIos();
+  else await startAndroid();
+}
+
+export async function finishDevice(platform: string): Promise<void> {
+  writeFileSync(join(directory(), "private/maestro-path"), unpack("maestro", "maestro"));
+  if (platform === "ios") finishIos(JSON.parse(readFileSync(join(directory(), "private/device.json"), "utf8")).id);
+  else await finishAndroid();
+}
+
 if (import.meta.main) {
   const [command, platform = command] = process.argv.slice(2);
-  if (command === "start") {
-    mkdirSync(join(directory(), "private"), { recursive: true });
-    if (platform === "ios") startIos();
-    else await startAndroid();
-  } else {
-    writeFileSync(join(directory(), "private/maestro-path"), unpack("maestro", "maestro"));
-    if (platform === "ios") finishIos(JSON.parse(readFileSync(join(directory(), "private/device.json"), "utf8")).id);
-    else await finishAndroid();
-  }
+  await (command === "start" ? startDevice(platform) : finishDevice(platform));
 }

@@ -65,6 +65,8 @@ async fn database(env: &TestEnv) -> anyhow::Result<PgConnection> {
 }
 
 async fn serve(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
+    // The harness shows these redacted warnings and errors beside a failed journey.
+    solace_server::telemetry::init(false);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let mut admin = PgConnection::connect(&env.database_url).await?;
     crate::test_env::recreate_database(&mut admin, DATABASE, None).await?;

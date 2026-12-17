@@ -16,8 +16,8 @@ permissions:
 jobs:
   build:
     name: Release app
-    # iOS builds on the Intel image its journeys run on, whose runners are far more often free than xcode-27's.
-    runs-on: ${{ inputs.platform == 'ios' && 'macos-26-intel' || 'ubuntu-latest' }}
+    # iOS builds with the Xcode its journeys run, on their image.
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: ${{ inputs.platform == 'ios' && '/Applications/Xcode_26.6.app/Contents/Developer' || '' }}

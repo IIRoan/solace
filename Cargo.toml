@@ -63,7 +63,7 @@ hmac = "0.13"
 icu_collator = "2"
 p256 = { version = "0.14", features = ["ecdsa"] }
 # RS256 passkeys in the API suite's software authenticator; the version webauthn-rs-core already pulls in.
-rsa = "0.10.0-rc.19"
+rsa = "0.10.0"
 percent-encoding = "2"
 # PQ certificate verification and continuity proofs require rPGP's standard ML-DSA/ML-KEM implementations.
 pgp = { version = "0.21.1", default-features = false, features = ["pqc"] }

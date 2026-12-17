@@ -57,6 +57,7 @@ jobs:
   profile:
     uses: ./.github/workflows/native-e2e-profile.yml
     with:
+      platform: ios
       profile: ${{ inputs.profile || 'auto' }}
       force_full: ${{ inputs.ios_full || false }}
 
