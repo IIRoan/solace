@@ -2,7 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: solace-public
-  namespace: solace-mail
+  namespace: public-edge
   annotations:
     kubernetes.io/ingress.class: solace-public
     traefik.ingress.kubernetes.io/router.entrypoints: tunnel
@@ -105,3 +105,49 @@ spec:
         - mta-sts.solace.onl
         - mail.solace.onl
       secretName: solace-public-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: solace-api-direct
+  namespace: public-edge
+spec:
+  type: ExternalName
+  externalName: solace-api-direct.solace-mail.svc.cluster.local
+  ports:
+    - name: http
+      port: 8085
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mail-public-direct
+  namespace: public-edge
+spec:
+  type: ExternalName
+  externalName: mail-public-direct.solace-mail.svc.cluster.local
+  ports:
+    - name: http
+      port: 8085
+      protocol: TCP
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: solace-public
+  namespace: public-edge
+spec:
+  secretName: solace-public-tls
+  issuerRef:
+    name: solace-public
+    kind: ClusterIssuer
+  privateKey:
+    rotationPolicy: Always
+  dnsNames:
+    - api.solace.onl
+    - autodiscover.solace.onl
+    - autoconfig.solace.onl
+    - ua-auto-config.solace.onl
+    - mta-sts.solace.onl
+    - mail.solace.onl
