@@ -116,6 +116,7 @@ function check(flux: string, gatewayDir?: string): void {
       assert.equal(doc.metadata.namespace, NAMESPACE, identity(doc));
       seen.add(identity(doc));
     }
+    checkPlacement(docs);
     const deployments = docs.filter((doc) => doc.kind === "Deployment");
     for (const deployment of deployments) assert.equal(deployment.spec.revisionHistoryLimit, 5, identity(deployment));
     for (const [name, container] of Object.entries(RELEASE_CONTAINERS)) {
@@ -335,6 +336,33 @@ function checkStalwartSecurity(workload: Manifest): void {
     assert.equal(securityContext.readOnlyRootFilesystem, true, label);
     assert.ok(securityContext.capabilities.drop.includes("ALL"), label);
     for (const budget of [resources.requests, resources.limits]) assert.ok("cpu" in budget && "memory" in budget, label);
+  }
+}
+
+/** Solace runs only on the two Webdock VPSs; roan-server is a home machine whose outage must never stop mail. */
+function checkPlacement(docs: Manifest[]): void {
+  const nodes = new Set(["webdock-1", "webdock-mail"]);
+  const providers = new Set(["webdock"]);
+  const onVps = (key: string, values: string[]): boolean =>
+    values.length > 0 &&
+    ((key === "kubernetes.io/hostname" && values.every((value) => nodes.has(value))) ||
+      (key === "roan.dev/provider" && values.every((value) => providers.has(value))));
+  for (const doc of docs) {
+    const pod =
+      doc.kind === "Cluster" ? doc.spec.affinity
+      : doc.kind === "CronJob" ? doc.spec.jobTemplate.spec.template.spec
+      : ["Deployment", "StatefulSet", "DaemonSet", "Job"].includes(doc.kind) ? doc.spec.template.spec
+      : undefined;
+    if (!pod) continue;
+    const selected = Object.entries(pod.nodeSelector ?? {}).some(([key, value]) => onVps(key, [String(value)]));
+    const nodeAffinity = doc.kind === "Cluster" ? pod.nodeAffinity : pod.affinity?.nodeAffinity;
+    const terms = nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms ?? [];
+    const required =
+      terms.length > 0 &&
+      terms.every((term: Manifest) =>
+        (term.matchExpressions ?? []).some((rule: Manifest) => rule.operator === "In" && onVps(rule.key, rule.values ?? [])),
+      );
+    assert.ok(selected || required, `${identity(doc)} must be placed on webdock-1 or webdock-mail`);
   }
 }
 
