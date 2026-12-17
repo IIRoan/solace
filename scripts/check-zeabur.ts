@@ -8,6 +8,8 @@ import { parseArgs } from "node:util";
 
 const ROOT = ".zeabur";
 const NAMESPACE = "solace-mail";
+// The shared Traefik may read Secrets only in this namespace, so it holds public routes and their certificates alone.
+const PUBLIC_EDGE = "public-edge";
 const PINNED_IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 const CLUSTER_KINDS = [
   "Node",
@@ -63,8 +65,8 @@ function identity({ kind, metadata }: Manifest): string {
   return [kind, metadata.namespace, metadata.name].join("/");
 }
 
-function findResource(docs: Manifest[], kind: string, name: string): Manifest {
-  const id = `${kind}/${NAMESPACE}/${name}`;
+function findResource(docs: Manifest[], kind: string, name: string, namespace = NAMESPACE): Manifest {
+  const id = `${kind}/${namespace}/${name}`;
   const found = docs.find((doc) => identity(doc) === id);
   assert.ok(found, `${id} missing`);
   return found;
@@ -86,7 +88,8 @@ function checkApplicationScope(): void {
         namespace === "builder-system" &&
         name === "solace-production-status" &&
         ["ServiceAccount", "Deployment", "NetworkPolicy"].includes(kind);
-      assert.ok([undefined, NAMESPACE, "solace-gitops"].includes(namespace) || reporterUsesBuilderSecret, path);
+      const publicRoute = namespace === PUBLIC_EDGE && (["Ingress", "Certificate"].includes(kind) || spec?.type === "ExternalName");
+      assert.ok([undefined, NAMESPACE, "solace-gitops"].includes(namespace) || reporterUsesBuilderSecret || publicRoute, path);
       if (kind === "Namespace") assert.equal(name, NAMESPACE, path);
       if (kind === "NetworkPolicy") {
         const { matchLabels = {}, matchExpressions = [] } = spec.podSelector;
@@ -146,7 +149,7 @@ function check(flux: string, gatewayDir?: string): void {
         assert.equal(parameters.ssl_min_protocol_version, "TLSv1.3", name);
         assert.equal(parameters.ssl_groups, "X25519MLKEM768:X25519:prime256v1", name);
       }
-      checkIngressRoutes(network, docs);
+      checkIngressRoutes(network);
       checkStalwartConfig(network, docs);
     } else {
       const replica = stage.replace("solace-", "");
@@ -267,8 +270,8 @@ function checkServiceTargets(network: Manifest[], workload: Manifest, ...service
   }
 }
 
-function checkIngressRoutes(network: Manifest[], workloads: Manifest[]): void {
-  const { rules, tls } = findResource(network, "Ingress", "solace-public").spec;
+function checkIngressRoutes(network: Manifest[]): void {
+  const { rules, tls } = findResource(network, "Ingress", "solace-public", PUBLIC_EDGE).spec;
   const expectedPaths = {
     "api.solace.onl": [["/", "Prefix"]],
     "autodiscover.solace.onl": [
@@ -293,8 +296,14 @@ function checkIngressRoutes(network: Manifest[], workloads: Manifest[]): void {
   for (const { host, http } of rules) {
     const name = host === "api.solace.onl" ? "solace-api-direct" : "mail-public-direct";
     for (const { backend } of http.paths) assert.deepEqual(backend, { service: { name, port: { number: 8085 } } });
+    const { spec } = findResource(network, "Service", name, PUBLIC_EDGE);
+    assert.equal(spec.externalName, `${findResource(network, "Service", name).metadata.name}.${NAMESPACE}.svc.cluster.local`, name);
   }
-  const { dnsNames, secretName } = findResource(workloads, "Certificate", "solace-public").spec;
+  const { dnsNames, secretName, issuerRef } = findResource(network, "Certificate", "solace-public", PUBLIC_EDGE).spec;
+  assert.equal(issuerRef.kind, "ClusterIssuer");
+  for (const doc of network.filter(({ metadata }) => metadata.namespace === PUBLIC_EDGE)) {
+    assert.ok(["Ingress", "Certificate"].includes(doc.kind) || doc.spec?.type === "ExternalName", identity(doc));
+  }
   assert.deepEqual(tls, [{ hosts: dnsNames, secretName }]);
   assert.deepEqual(dnsNames, rules.map((rule: Manifest) => rule.host));
 }

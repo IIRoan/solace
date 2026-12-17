@@ -2,7 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: solace-status
-  namespace: solace-mail
+  namespace: public-edge
   annotations:
     kubernetes.io/ingress.class: solace-public
     traefik.ingress.kubernetes.io/router.entrypoints: tunnel
@@ -33,3 +33,16 @@ spec:
       secretName: solace-status-tls
     - hosts: [monitoring-solace.roan.dev]
       secretName: solace-status-alias-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: solace-status
+  namespace: public-edge
+spec:
+  type: ExternalName
+  externalName: solace-status.solace-mail.svc.cluster.local
+  ports:
+    - name: http
+      port: 8080
+      protocol: TCP
