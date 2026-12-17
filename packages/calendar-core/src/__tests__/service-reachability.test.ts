@@ -54,9 +54,10 @@ describe("service reachability", () => {
   });
 
   it("checks an unreachable service again every 10 s through its registered probe, or at once on request", async () => {
+    reportReachability("api", false);
+    expect(getReachability().retryAt).toBeNull();
     const probe = jest.fn(async () => undefined);
     const unregister = registerReachabilityProbe("api", probe);
-    reportReachability("api", false);
     const { retryAt } = getReachability();
     expect(retryAt).toBe(Math.ceil((Date.now() + REACHABILITY_RETRY_MS) / 1000) * 1000);
     jest.advanceTimersByTime((retryAt ?? 0) - Date.now());

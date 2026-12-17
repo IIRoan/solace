@@ -40,9 +40,10 @@ function update(next: Partial<ReachabilityState>): void {
   for (const listener of listeners) listener();
 }
 
+/** Only a screen that can check a server retries it, so tests, workers and background code never keep a timer running. */
 function scheduleRetry(): void {
   clearTimeout(retryTimer);
-  if (state.unreachable.length === 0) {
+  if (!state.unreachable.some((service) => probes.get(service)?.size)) {
     if (state.retryAt !== null) update({ retryAt: null });
     return;
   }
@@ -89,8 +90,10 @@ export function registerReachabilityProbe(service: ReachabilityService, probe: (
   const registered = probes.get(service) ?? new Set();
   registered.add(probe);
   probes.set(service, registered);
+  if (!state.checking && state.retryAt === null) scheduleRetry();
   return () => {
     registered.delete(probe);
+    if (!state.checking) scheduleRetry();
   };
 }
 
