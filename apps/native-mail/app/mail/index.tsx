@@ -28,7 +28,11 @@ import { MailFilterSheet } from "../../src/components/mail/MailFilterSheet";
 import { MailAccountSheet } from "../../src/components/MailAccountSheet";
 import { MailListHeader } from "../../src/components/mail/MailListHeader";
 import { MailListBottomChrome } from "../../src/components/mail/MailListBottomChrome";
-import { MAIL_BAR_TOAST_OFFSET } from "../../src/components/mail/mail-bottom-action-bar-layout";
+import {
+  MAIL_BAR_TOAST_OFFSET,
+  mailBottomBarTotalHeight,
+} from "../../src/components/mail/mail-bottom-action-bar-layout";
+import { ConnectionStatusCard } from "@workspace/native-core/components/ConnectionStatusCard";
 import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
 import { MailSelectionAnimProvider } from "../../src/components/mail/mail-selection-anim";
 import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
@@ -89,6 +93,10 @@ export default function MailScreen() {
           }
         />
         <MailBulkActionSheet controller={controller} />
+        <ConnectionStatusCard
+          probes={controller.connectionProbes}
+          bottom={mailBottomBarTotalHeight(controller.insetsBottom) + 8}
+        />
       </AppScreen>
 
       <MailboxDrawerSheet

@@ -3,6 +3,7 @@ import { API_BASE_URL } from "@workspace/native-core/lib/constants";
 import { getAuthHeaders, mailApiService } from "@workspace/native-core/lib/api";
 import { persistRenewedSessionCookie } from "@workspace/native-core/lib/session-cookie";
 import { createLogger } from "@workspace/logger";
+import { trackUnreachable } from "@workspace/calendar-core";
 import {
   createMailAccessTokenManager,
   type MailAccessToken,
@@ -42,11 +43,8 @@ export async function mailFetch(
     headers.delete("cookie");
   }
   // repo-rules-allow client-api-boundary: JMAP transport and the mail token endpoint, which need the raw response.
-  const response = await fetch(input, {
-    ...init,
-    headers,
-    credentials: "omit",
-  });
+  const request = fetch(input, { ...init, headers, credentials: "omit" });
+  const response = await trackUnreachable("mail", request, init?.signal);
   if (sameOrigin) await persistRenewedSessionCookie(response.headers, headers);
   return response;
 }

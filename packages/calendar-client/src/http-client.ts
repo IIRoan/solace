@@ -2,6 +2,9 @@ import type { components, Schema } from "@workspace/api-contracts";
 import {
   isPasskeyStepUpRequiredError,
   encryptionProtocolHeaders,
+  isUnreachableError,
+  isUnreachableStatus,
+  reportReachability,
   type ApiError,
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
@@ -272,6 +275,8 @@ export class HttpClient {
           abortListener = null;
         }
 
+        if (!isUnreachableStatus(response.status))
+          reportReachability("api", true);
         await this.onResponseHeaders?.(
           response.headers,
           new Headers(requestOptions.headers),
@@ -347,6 +352,8 @@ export class HttpClient {
           continue;
         }
 
+        if (isUnreachableError(error, externalSignal?.aborted ?? false))
+          reportReachability("api", false);
         throw error;
       }
     }

@@ -81,6 +81,13 @@ function ModeSwitch({
   );
 }
 
+const BAR_HEIGHT = 64;
+
+/** Height of the docked bar with its padding and the bottom safe area, so overlays can sit above it. */
+export function calendarBottomChromeHeight(theme: ThemeTokens, bottomInset: number): number {
+  return theme.spacing["2"] + BAR_HEIGHT + Math.max(bottomInset, 14);
+}
+
 export function CalendarBottomChrome({
   onTodayPress,
   onSearchPress,
@@ -195,7 +202,7 @@ function createStyles(theme: ThemeTokens, bottomPadding: number) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 14,
-      minHeight: 64,
+      minHeight: BAR_HEIGHT,
       paddingHorizontal: theme.spacing["2"],
       borderRadius: 24,
       backgroundColor: theme.colors.muted,

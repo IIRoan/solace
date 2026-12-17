@@ -33,7 +33,15 @@ import { useListsPage } from "../../src/hooks/use-lists-page";
 import { CalendarDrawerSheet } from "../../src/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "../../src/components/CalendarAccountSheet";
 import { CalendarsSheet } from "../../src/components/calendars/CalendarsSheet";
-import { CalendarBottomChrome } from "../../src/components/calendar/CalendarBottomChrome";
+import {
+  CalendarBottomChrome,
+  calendarBottomChromeHeight,
+} from "../../src/components/calendar/CalendarBottomChrome";
+import {
+  API_REACHABILITY_PROBES,
+  ConnectionStatusCard,
+} from "@workspace/native-core/components/ConnectionStatusCard";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { resolveCalendarSwitcherDate } from "../../src/components/calendar/view-switcher-utils";
 import { NativeTimelineCalendar } from "../../src/components/calendar/NativeTimelineCalendar";
 import { NativeMonthCalendar } from "../../src/components/calendar/NativeMonthCalendar";
@@ -47,6 +55,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 export default function CalendarScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { openEventSheet } = useSheet();
   const { open: openSearch } = useCommandPalette();
@@ -306,6 +315,10 @@ export default function CalendarScreen() {
           )}
         </ListsCard>
       </AppScreen>
+      <ConnectionStatusCard
+        probes={API_REACHABILITY_PROBES}
+        bottom={calendarBottomChromeHeight(theme, insets.bottom) + 8}
+      />
       <CalendarDrawerSheet
         visible={drawerOpen}
         onDismiss={closeDrawer}
