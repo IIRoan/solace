@@ -16,8 +16,8 @@ export const HEALED_WORKFLOWS = [
 ];
 const COVERAGE_WORKFLOWS = HEALED_WORKFLOWS.filter((path) => /pr-tests-\w+\.yml$/.test(path));
 const PR_TESTS = ".github/workflows/pr-tests.yml";
-/** The first run plus two re-runs. */
-export const MAX_ATTEMPTS = 3;
+/** The first run plus four re-runs, since short macOS arm64 capacity can leave a job unacquired several times in a row. */
+export const MAX_ATTEMPTS = 5;
 /** A job queued this long while nothing with its runner labels runs in the repository was never picked up. */
 export const STUCK_AFTER_MS = 60 * 60 * 1000;
 const SWEEP_WINDOW_MS = 6 * 60 * 60 * 1000;

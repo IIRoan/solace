@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 
-import { brokenByRunner, createHealer, type Job, type Run, STUCK_AFTER_MS, stuckJobs, superseded } from "../ci-heal.ts";
+import { brokenByRunner, createHealer, type Job, MAX_ATTEMPTS, type Run, STUCK_AFTER_MS, stuckJobs, superseded } from "../ci-heal.ts";
 
 const REPO = "example/solace";
 const run = (overrides: Partial<Run> = {}): Run => ({
@@ -74,7 +74,7 @@ it("re-runs a run that lost its runner, but not a superseded, exhausted or genui
   expect(await createHealer(newer.api, REPO, () => {}).heal(run())).toBe(false);
 
   const exhausted = fakeGitHub({});
-  expect(await createHealer(exhausted.api, REPO, () => {}).heal(run({ run_attempt: 3 }))).toBe(false);
+  expect(await createHealer(exhausted.api, REPO, () => {}).heal(run({ run_attempt: MAX_ATTEMPTS }))).toBe(false);
   expect(exhausted.calls).toEqual([]);
 
   const genuine = fakeGitHub({
