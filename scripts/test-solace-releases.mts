@@ -196,7 +196,7 @@ test("advance Stalwart replica A first and wait for its readiness before B", asy
   }
 });
 
-function frontendFixture() {
+function frontendFixture(annotations: Record<string, string> = {}) {
   const builds = Object.fromEntries(["api", "notifications", "frontend"].map((component) => {
     const current = build(component);
     current.spec.source.git.ref = "refs/heads/master";
@@ -213,12 +213,14 @@ function frontendFixture() {
       ...Object.fromEntries(Object.entries(builds).map(([name, current]) => [`${BUILDS}${name}`, current])),
       ...Object.fromEntries(Object.entries(backends).map(([name, current]) => [`${DEPLOYMENTS}${name}`, current])),
       [FRONTEND]: frontend,
+      [pinsPath]: { metadata: { resourceVersion: "4", annotations }, data: pins },
     }),
   };
 }
 
 function migrationFixture(status = 201) {
-  const { api, builds, backends } = frontendFixture();
+  const annotations: Record<string, string> = {};
+  const { api, builds, backends, writes } = frontendFixture(annotations);
   const server: Workload = backends["solace-api"];
   const env = [{ name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "app-postgres-url", key: "DATABASE_URL" } } }];
   const envFrom = [{ secretRef: { name: "api-runtime" } }];
@@ -226,12 +228,12 @@ function migrationFixture(status = 201) {
     containers: [{ name: "edge", image: "haproxy" }, { ...server.spec.template.spec.containers[0], env, envFrom, readinessProbe: {} }],
     affinity: { podAntiAffinity: {} }, nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Always",
   };
-  const created: [string, { metadata: { name: string }; spec: { template: { spec: Record<string, unknown> } } }][] = [];
+  const created: [string, { metadata: { name: string }; spec: { ttlSecondsAfterFinished: number; backoffLimit: number; template: { spec: Record<string, unknown> } } }][] = [];
   const create = async (path: string, body: object) => {
     created.push([path, body as (typeof created)[number][1]]);
     return status;
   };
-  return { api, builds, created, create, env, envFrom };
+  return { api, builds, created, create, env, envFrom, writes, annotations };
 }
 
 test("run each API revision's migrations as a Job in the API's environment", async () => {
@@ -241,11 +243,29 @@ test("run each API revision's migrations as a Job in the API's environment", asy
   const [path, job] = created[0];
   assert.equal(path, JOBS);
   assert.equal(job.metadata.name, `solace-migrate-${revision.slice(0, 12)}`);
+  assert.equal(job.spec.ttlSecondsAfterFinished, 300);
+  assert.equal(job.spec.backoffLimit, 10);
   const pod = JSON.parse(JSON.stringify(job.spec.template.spec));
   assert.deepEqual(pod, {
     nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Never",
     containers: [{ name: "migrate", image: builds.api.status.latestImage, args: ["migrate"], env, envFrom }],
   });
+});
+
+test("remember a submitted migration after Job cleanup and still submit the next release", async () => {
+  for (const status of [201, 409]) {
+    const { api, builds, created, create, writes, annotations } = migrationFixture(status);
+    await releaseMigrations(api, create);
+    const marker = { "solace.onl/migration-submitted": revision };
+    assert.deepEqual(writes, [[pinsPath, { metadata: { resourceVersion: "4", annotations: marker } }]]);
+    Object.assign(annotations, marker);
+    await releaseMigrations(api, create);
+    assert.equal(created.length, 1);
+    const next = "b".repeat(40);
+    Object.assign(builds.api.status, { latestRevision: next, remoteRevision: next, latestImage: image("api", "2") });
+    await releaseMigrations(api, create);
+    assert.equal(created[1][1].metadata.name, "solace-migrate-bbbbbbbbbbbb");
+  }
 });
 
 test("start no migrations for an unfinished build and tolerate missing Job permissions", async () => {
@@ -255,10 +275,9 @@ test("start no migrations for an unfinished build and tolerate missing Job permi
     await releaseMigrations(api, create);
     assert.deepEqual(created, []);
   }
-  for (const status of [403, 409]) {
-    const { api, create } = migrationFixture(status);
-    await releaseMigrations(api, create);
-  }
+  const denied = migrationFixture(403);
+  await releaseMigrations(denied.api, denied.create);
+  assert.deepEqual(denied.writes, []);
   const { api, create } = migrationFixture(500);
   await assert.rejects(releaseMigrations(api, create), /Migration Job request failed/);
 });
