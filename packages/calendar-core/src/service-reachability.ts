@@ -149,6 +149,11 @@ export function reachabilityNotice(services: readonly ReachabilityService[]): Re
   return { label: LABEL, description: [...effects, RECOVERY].join(" ") };
 }
 
+/** What the status card shows: a server down with its retry countdown, or briefly that it answers again. */
+export type ConnectionStatus =
+  | (ReachabilityNotice & { kind: "down"; retryText: string; checking: boolean; retryNow: () => void })
+  | (ReachabilityNotice & { kind: "recovered" });
+
 export const RECOVERED_NOTICE: ReachabilityNotice = { label: "Back online", description: "Solace answers again." };
 
 /** The card's second line: the countdown to the next automatic check, or that one is running. */

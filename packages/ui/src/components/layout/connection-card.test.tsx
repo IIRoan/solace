@@ -4,7 +4,9 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-import { ConnectionCard, type ConnectionCardStatus } from "./connection-card";
+import type { ConnectionStatus } from "@workspace/calendar-core";
+
+import { ConnectionCard } from "./connection-card";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,7 +24,7 @@ afterEach(() => {
   container.remove();
 });
 
-const render = (status: ConnectionCardStatus | null) => act(() => root.render(<ConnectionCard status={status} />));
+const render = (status: ConnectionStatus | null) => act(() => root.render(<ConnectionCard status={status} />));
 const button = (name: string) =>
   [...container.querySelectorAll("button")].find((element) => element.textContent === name);
 

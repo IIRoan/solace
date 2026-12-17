@@ -6,8 +6,8 @@ import { afterEach, expect, it, jest } from "@jest/globals";
 // The package root pulls in mail crypto, which needs a TextEncoder jsdom lacks.
 jest.mock("@workspace/calendar-core", () => jest.requireActual<object>("@workspace/calendar-core/service-reachability"));
 
-import { reportReachability } from "@workspace/calendar-core";
-import { useConnectionStatus, type ConnectionStatus, type ReachabilityProbes } from "../use-connection-status";
+import { reportReachability, type ConnectionStatus } from "@workspace/calendar-core";
+import { useConnectionStatus, type ReachabilityProbes } from "../use-connection-status";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

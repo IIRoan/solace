@@ -7,15 +7,12 @@ import {
   registerReachabilityProbe,
   retryReachabilityNow,
   subscribeReachability,
+  type ConnectionStatus,
   type ReachabilityService,
 } from "@workspace/calendar-core";
 import type { HttpClient } from "./http-client";
 
 export type ReachabilityProbes = Partial<Record<ReachabilityService, () => Promise<unknown>>>;
-
-export type ConnectionStatus =
-  | { kind: "down"; label: string; description: string; retryText: string; checking: boolean; retryNow: () => void }
-  | { kind: "recovered"; label: string; description: string };
 
 /** Session lookup reads the database, so it fails exactly while the API cannot serve the account. */
 export function apiReachabilityProbe(httpClient: HttpClient): () => Promise<unknown> {

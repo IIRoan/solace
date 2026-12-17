@@ -2,17 +2,14 @@
 
 import * as React from "react";
 import { Check, CloudOff } from "lucide-react";
+import type { ConnectionStatus } from "@workspace/calendar-core";
 
 import { MOTION_EASING, slideFadeIn } from "../../lib/motion";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 
-export type ConnectionCardStatus =
-  | { kind: "down"; label: string; description: string; retryText: string; checking: boolean; retryNow: () => void }
-  | { kind: "recovered"; label: string; description: string };
-
 /** The one persistent notice: at the foot of a column while a Solace server cannot be reached, and briefly once it answers again. */
-export function ConnectionCard({ status, className }: { status: ConnectionCardStatus | null; className?: string }) {
+export function ConnectionCard({ status, className }: { status: ConnectionStatus | null; className?: string }) {
   const [expanded, setExpanded] = React.useState(false);
   const cardRef = React.useRef<HTMLDivElement>(null);
   const shown = status !== null;
