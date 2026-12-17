@@ -4,7 +4,7 @@ import { isMailInvitationStagingCalendar } from "./mail-invitation-staging";
 import { formatClockTimeRange, type TimeFormat } from "./time-format";
 import { formatInUserTimezone, formatWallClockTime, pickerDateAndTimeToUtc, utcToPickerDate } from "./timezone";
 import type { Calendar, CreateEventRequest } from "./types";
-import { z } from "./zod";
+import * as z from "./zod";
 
 /** A date idea's day as picked, in the account's time zone, with its times as "19:00". */
 export type ListPlanDraft = { day: Date; start: string; end: string };

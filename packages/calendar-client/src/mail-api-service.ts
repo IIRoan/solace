@@ -4,7 +4,7 @@ import {
   type MailBootstrapRequest,
   type MailDemoConfig,
 } from "@workspace/calendar-core";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import type { HttpClient, RequestOptions } from "./http-client";
 
 // A write may already be applied when its answer is lost, so it is never repeated.

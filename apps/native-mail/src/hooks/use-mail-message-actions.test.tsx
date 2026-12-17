@@ -11,6 +11,9 @@ const mockBack = jest.fn();
 const mockReplace = jest.fn();
 const mockSetReaderOrder = jest.fn();
 const mockTrash = jest.fn();
+const mockMove = jest.fn();
+const mockResolveArchive = jest.fn<Promise<string>, []>();
+const mockToggleFlagged = { isPending: false };
 const mockSettings = { markAsReadDelay: "instant", autoAdvance: "next" };
 let mockReaderOrder: string[] = [];
 const runtime: Partial<MailRuntime> = { mailboxes: [] };
@@ -40,6 +43,9 @@ jest.mock("./use-mail-list-settings", () => ({
     isLoaded: true,
   }),
 }));
+jest.mock("./use-archive-mailbox", () => ({
+  useArchiveMailbox: () => mockResolveArchive,
+}));
 jest.mock("./use-mail-undo-toast", () => ({
   useMailUndoToast: () => jest.fn(),
 }));
@@ -48,10 +54,10 @@ jest.mock("../lib/mail/use-mail", () => ({
   useMailMutations: () => ({
     markAsRead: { mutate: mockMarkRead },
     markAsUnread: {},
-    toggleFlagged: {},
+    toggleFlagged: mockToggleFlagged,
     moveToTrash: { mutate: mockTrash },
     deleteMessage: {},
-    moveToMailbox: {},
+    moveToMailbox: { mutate: mockMove },
     setMessageLabel: {},
   }),
   useSimpleLoginAliasAction: () => ({}),
@@ -157,5 +163,62 @@ describe("reader auto-advance", () => {
     await trashOpenMessage();
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+const inboxRuntime: Partial<MailRuntime> = {
+  mailboxes: [{ id: "inbox", name: "Inbox", role: "inbox" }],
+};
+
+function ArchiveButton() {
+  const { handleArchive, canArchive } = useMailMessageActions({
+    messageId: "a",
+    message: { id: "a", keywords: { $seen: true }, mailboxIds: { inbox: true } },
+    runtime: inboxRuntime as MailRuntime,
+  });
+  return canArchive ? <button type="button" onClick={handleArchive} /> : null;
+}
+
+describe("reader archive", () => {
+  it("moves the open message into the Archive folder the account resolves, even a new one", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockResolveArchive.mockResolvedValue("arc-new");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => root.render(<ArchiveButton />));
+    await act(async () => container.querySelector("button")?.click());
+
+    expect(mockMove).toHaveBeenCalledWith(
+      { messageId: "a", targetMailboxId: "arc-new" },
+      expect.anything(),
+    );
+    await act(async () => root.unmount());
+  });
+});
+
+function BusyState({ onRender }: { onRender: (state: { busy: boolean; starPending: boolean }) => void }) {
+  const { isActionBusy, isStarPending } = useMailMessageActions({
+    messageId: "a",
+    message: { id: "a", keywords: { $seen: true } },
+    runtime: runtime as MailRuntime,
+  });
+  onRender({ busy: isActionBusy, starPending: isStarPending });
+  return null;
+}
+
+describe("reader busy state", () => {
+  it("keeps Reply and the other actions available while a star saves", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockToggleFlagged.isPending = true;
+    const onRender = jest.fn();
+    const root = createRoot(document.createElement("div"));
+
+    await act(async () => root.render(<BusyState onRender={onRender} />));
+
+    expect(onRender.mock.lastCall?.[0]).toMatchObject({ starPending: true });
+    expect(onRender.mock.lastCall?.[0].busy).toBeFalsy();
+    await act(async () => root.unmount());
+    mockToggleFlagged.isPending = false;
   });
 });

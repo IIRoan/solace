@@ -29,6 +29,7 @@ type MessageListBulkBarProps = {
   onBulkDelete?: (ids: string[]) => void;
   onBulkReportSpam?: (ids: string[]) => void;
   onBulkMove?: (ids: string[], targetMailboxId: string) => void;
+  onBulkArchive?: (ids: string[]) => void;
 };
 
 const ICON_BUTTON = {
@@ -87,6 +88,7 @@ export function MessageListBulkBar({
   onBulkDelete,
   onBulkReportSpam,
   onBulkMove,
+  onBulkArchive,
 }: MessageListBulkBarProps) {
   const checked = new Set(messageIds);
   const allSelected = allMessageIds.every((id) => checked.has(id));
@@ -110,9 +112,14 @@ export function MessageListBulkBar({
             onClick={allSelected ? onClearSelection : onSelectAll}
             tooltip={allSelected ? "Clear selection" : "Select all"}
           />
-          <span className="mr-1.5 ml-0.5 min-w-0 truncate text-[14px] font-medium whitespace-nowrap text-foreground tabular-nums">
-            {messageIds.length} selected
+          {/* A narrow list has room for the count only; the word stays for screen readers. */}
+          <span className="mr-1.5 ml-0.5 shrink-0 text-[14px] font-medium whitespace-nowrap text-foreground tabular-nums">
+            {messageIds.length}
+            <span className="@max-[440px]/list:sr-only"> selected</span>
           </span>
+          {onBulkArchive ? (
+            <IconButton {...ICON_BUTTON} icon={Icon.Archive} onClick={() => finish(onBulkArchive)} tooltip="Archive" />
+          ) : null}
           <IconButton {...ICON_BUTTON} icon={Icon.EnvelopeRead} onClick={() => finish(onBulkMarkAsRead)} tooltip="Mark as read" />
           <IconButton
             {...ICON_BUTTON}

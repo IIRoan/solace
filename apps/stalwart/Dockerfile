@@ -1,36 +1,28 @@
-FROM stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65
-
-ARG STALWART_CLI_VERSION=2.0.1
-ARG BUILD_TIMESTAMP=2026-12-14-v1.3.0
-
+# The installer uses the official binary as the version reference for our patched release.
+FROM stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65 AS installer
 USER root
-
 COPY scripts/install-stalwart.sh /tmp/install-stalwart.sh
 # No file capabilities: the pods drop every capability and forbid privilege escalation, so the kernel would refuse to exec it.
-RUN sh /tmp/install-stalwart.sh && rm /tmp/install-stalwart.sh
+RUN sh /tmp/install-stalwart.sh
+# Keep the eight jemalloc arenas independent of the host CPU count.
+RUN mkdir -p /runtime/etc/stalwart /runtime/var/lib/stalwart /runtime/var/log/stalwart \
+    && chown 10001:10001 /runtime/etc/stalwart /runtime/var/lib/stalwart /runtime/var/log/stalwart \
+    && ln -s 'background_thread:true,narenas:8' /runtime/etc/malloc.conf
 
-RUN apt-get -o Acquire::Retries=0 update \
-    && apt-get -o Acquire::Retries=0 upgrade -yq \
-    && apt-get install -yq --no-install-recommends curl xz-utils \
-    && curl -fsSL "https://github.com/stalwartlabs/cli/releases/download/v${STALWART_CLI_VERSION}/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz" \
-        | tar xJ -C /tmp \
-    && mv /tmp/stalwart-cli-x86_64-unknown-linux-gnu/stalwart-cli /usr/local/bin/stalwart-cli \
-    && rm -rf /tmp/stalwart-cli-x86_64-unknown-linux-gnu \
-    && chmod 755 /usr/local/bin/stalwart-cli \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /var/log/stalwart /etc/stalwart
+FROM cgr.dev/chainguard/rust:latest-dev@sha256:8cf1eaaf47b69b860f7497252b0446551375cdb850d3dd8b75708a10af457081 AS probe
+WORKDIR /work
+COPY --chmod=644 scripts/healthcheck.rs .
+RUN rustc --edition=2024 -Dwarnings -O -C strip=symbols healthcheck.rs -o stalwart-healthcheck
 
-COPY --chmod=755 scripts/healthcheck.sh /usr/local/bin/stalwart-healthcheck
-RUN chown -R stalwart:stalwart /var/log/stalwart /etc/stalwart
-
-# Eight jemalloc arenas match the CPU quota, not the 48 host CPUs.
-RUN ln -sfn 'background_thread:true,narenas:8' /etc/malloc.conf
-
-USER stalwart
-
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763
+COPY --from=installer /runtime/ /
+COPY --from=installer /usr/local/bin/stalwart /usr/local/bin/stalwart
+COPY --from=probe /work/stalwart-healthcheck /usr/local/bin/stalwart-healthcheck
+USER 10001:10001
+WORKDIR /var/lib/stalwart
+RUN ["/usr/local/bin/stalwart", "--version"]
+VOLUME ["/etc/stalwart", "/var/lib/stalwart"]
 EXPOSE 25 8080
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["/usr/local/bin/stalwart-healthcheck"]
-
 ENTRYPOINT ["/usr/local/bin/stalwart"]

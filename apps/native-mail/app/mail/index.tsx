@@ -330,6 +330,8 @@ function MailBulkActionSheet({
       {controller.activeSheetView === "bulkMore" ? (
         <MailSheetPanel bottomInset={controller.insetsBottom}>
           <MailBulkMoreSheet
+            showArchive={controller.canArchive}
+            onArchive={controller.handleBulkArchive}
             showStar={controller.unflaggedSelectedIds.length > 0}
             showUnstar={controller.flaggedSelectedIds.length > 0}
             showMove={controller.bulkMoveTargets.length > 0}

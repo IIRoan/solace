@@ -65,11 +65,25 @@ function failureReason(status: ConnectivityStatus, backendExpected: boolean): st
   return Object.values(status.reverse).every(Boolean) ? null : "device-forwarding-missing";
 }
 
-/** Re-issues a required mapping that is gone, then reports what is true now and why a journey cannot start. */
-export async function prepare(device: string, backendExpected = true): Promise<[ConnectivityStatus, string | null]> {
+/** Re-issues each required mapping that is gone and returns those ports. */
+export function restoreForwarding(device: string): number[] {
   const mapped = mappedPorts(device);
   const missing = REQUIRED_PORTS.filter((port) => !mapped.includes(port));
   for (const port of missing) adb(device, "reverse", `tcp:${port}`, `tcp:${port}`);
+  return missing;
+}
+
+// A mapping re-issued while adb reconnects to the emulator can be dropped again, so it is re-issued until it holds.
+export const forwardingRetry = { attempts: 5, pauseMs: 2000 };
+
+/** Re-issues a required mapping that is gone, then reports what is true now and why a journey cannot start. */
+export async function prepare(device: string, backendExpected = true): Promise<[ConnectivityStatus, string | null]> {
+  const missing = restoreForwarding(device);
+  const held = () => mappedPorts(device).length === REQUIRED_PORTS.length;
+  for (let attempt = 1; missing.length && attempt < forwardingRetry.attempts && !held(); attempt++) {
+    await Bun.sleep(forwardingRetry.pauseMs);
+    restoreForwarding(device);
+  }
   const status = await observe(device, backendExpected);
   status.reverseRestored = missing.length > 0 && missing.every((port) => status.reverse[port]);
   return [status, failureReason(status, backendExpected)];

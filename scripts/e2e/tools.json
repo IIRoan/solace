@@ -7,6 +7,10 @@
     "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
     "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
   },
+  "postgres-macos": {
+    "url": "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-amd64/18.7.0/embedded-postgres-binaries-darwin-amd64-18.7.0.jar",
+    "sha256": "b30057b89dcf6d9c45b22d1f9acddd1a0c8999193d00e7fad8058b6863c6620b"
+  },
   "s3mock": {
     "url": "https://repo.maven.apache.org/maven2/com/adobe/testing/s3mock/4.10.0/s3mock-4.10.0-exec.jar",
     "sha256": "91b4acb30e46884f46cffd69e283c33081e8cea13d0bf901c448dbf0eb50b710"

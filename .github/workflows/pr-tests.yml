@@ -156,6 +156,9 @@ jobs:
               test --timeout 120000 ./tests/backend-gate.test.mts ./tests/postgres-tls.test.mts
           done < "$gateway/images"
 
+      - name: Install the pinned Rust toolchain for the mail readiness probe
+        run: rustup toolchain install --profile minimal
+
       - name: Check mail service helpers
         run: bun test ./apps/stalwart/tests/*.test.mts
       - name: Check iOS notification extension configuration
@@ -166,6 +169,8 @@ jobs:
         run: bun test scripts/tests/easignore.test.ts
       - name: Check App Store release automation
         run: bun test scripts/tests/app-store-release.test.ts
+      - name: Check the CI heal decisions
+        run: bun test scripts/tests/ci-heal.test.ts
       - name: Check security.txt copies match and are not about to expire
         run: bun test scripts/tests/security-txt.test.ts
 

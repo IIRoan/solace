@@ -193,9 +193,9 @@ function mockSuccessfulVaultLoad(vaultVersion = 1) {
     ...MOCK_VAULT_BACKUP,
     vaultVersion,
     wrappedSecret: "wrapped:sealed-secret",
-    wrapAlgorithm: "e2ee-account-key-v1",
+    wrapAlgorithm: vaultVersion === 1 ? "e2ee-account-key-v1" : "e2ee-account-key-v2",
   });
-  mockUnlockVault.mockResolvedValueOnce(MOCK_VAULT);
+  mockUnlockVault.mockResolvedValueOnce({ ...MOCK_VAULT, vaultVersion });
   // PGP private key
   mockReadPrivateKey.mockResolvedValueOnce(MOCK_PRIVATE_KEY);
   mockDecryptKey.mockResolvedValueOnce(MOCK_DECRYPTED_KEY);
@@ -228,6 +228,19 @@ describe("mail-crypto", () => {
   // ── ensureVaultLoaded ──────────────────────────────────────────────────────
 
   describe("ensureVaultLoaded", () => {
+
+    it("shares the current vault between a waiting reader and warm-start session setup", async () => {
+      mockSuccessfulVaultLoad(3);
+      holdVaultUnlock();
+      const reader = ensureVaultLoaded();
+      releaseVaultUnlock();
+      const opened = await ensureVaultLoaded();
+
+      expect(await reader).toBe(opened);
+      expect(isMailVaultCurrent(opened)).toBe(true);
+      expect(mockGetVaultBackup).toHaveBeenCalledTimes(1);
+      expect(mockUnlockVault).toHaveBeenCalledTimes(1);
+    });
 
     it("opens a sealed vault with the unwrapped secret", async () => {
       mockSuccessfulVaultLoad();

@@ -22,8 +22,9 @@ on:
       - ".node-version"
       - "babel.config.cts"
       - ".github/workflows/native-e2e*.yml"
+  # Master pushes only build the apps and test API, so pull requests start from master's caches.
   push:
-    branches: [testing]
+    branches: [testing, master]
     paths: *paths
   workflow_dispatch:
     inputs:
@@ -34,17 +35,20 @@ on:
         default: full
 
 permissions:
+  actions: read
   contents: read
 
 # Android has its own run, so a failed Android job can be re-run without waiting for the iOS simulators.
 concurrency:
   group: native-e2e-android-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}-${{ inputs.profile || 'auto' }}
-  cancel-in-progress: true
+  # A master build is left to finish, so its caches are saved.
+  cancel-in-progress: ${{ github.ref_name != 'master' }}
 
 jobs:
   profile:
     uses: ./.github/workflows/native-e2e-profile.yml
     with:
+      platform: android
       profile: ${{ inputs.profile || 'auto' }}
 
   build-android:
@@ -64,9 +68,14 @@ jobs:
       platform: android
 
   android:
-    name: Android ${{ needs.profile.outputs.profile }}
-    needs: [profile, build-android, build-harness]
+    name: Android ${{ needs.profile.outputs.profile }} ${{ matrix.shard }}
+    needs: [profile]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.profile.outputs.shards) }}
     uses: ./.github/workflows/native-e2e-journeys.yml
     with:
       platform: android
-      smoke: ${{ needs.profile.outputs.profile == 'smoke' }}
+      profile: ${{ needs.profile.outputs.profile }}
+      shard: ${{ matrix.shard }}

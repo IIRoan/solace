@@ -1,5 +1,5 @@
 import { buildIcsCalendar } from "@workspace/calendar-ics";
-import { z } from "./zod";
+import * as z from "./zod";
 
 const RIFTBOUND_ORIGIN = "https://playriftbound.com";
 const riftboundEventIdSchema = z.string().regex(/^\d{1,30}$/);

@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import { REMINDER_MINUTE_OPTIONS } from "./event-editor-options";
 import { listDateEventsSchema } from "./lists-plan";
 import { listSectionsSchema } from "./lists-sections";

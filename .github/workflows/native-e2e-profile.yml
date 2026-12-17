@@ -3,6 +3,9 @@ name: Select native E2E coverage
 on:
   workflow_call:
     inputs:
+      platform:
+        required: true
+        type: string
       profile:
         type: string
         default: auto
@@ -12,6 +15,8 @@ on:
     outputs:
       profile:
         value: ${{ jobs.select.outputs.profile }}
+      shards:
+        value: ${{ jobs.select.outputs.shards }}
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       profile: ${{ steps.coverage.outputs.profile }}
+      shards: ${{ steps.coverage.outputs.shards }}
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
@@ -34,5 +40,6 @@ jobs:
         id: coverage
         env:
           REQUESTED_PROFILE: ${{ inputs.profile }}
+          E2E_PLATFORM: ${{ inputs.platform }}
           FORCE_FULL: ${{ inputs.force_full }}
         run: bun run scripts/e2e/coverage-profile.ts

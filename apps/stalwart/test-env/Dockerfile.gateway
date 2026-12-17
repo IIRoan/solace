@@ -4,9 +4,9 @@ FROM ${GATEWAY_IMAGE} AS gateway
 FROM cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps-dev@sha256:bac5e6d333b501d8e48d9637b180027d8d8efabfa0b614ddfb1d2ec93b633cf9
 
 USER root
-RUN apk add --no-cache curl openssl \
-    && mkdir -p /run/solace-gateway \
-    && ln -s /tmp/solace-haproxy.sock /run/solace-gateway/solace-haproxy.sock
+# Run the rendered watcher hook at the same path and Node major as the production pod.
+RUN apk add --no-cache nodejs-26 openssl \
+    && mkdir -p /opt && ln -s /gateway /opt/mail
 COPY --from=gateway /usr/bin/haproxy /tmp/production-haproxy
 RUN cmp /tmp/production-haproxy /usr/bin/haproxy && rm /tmp/production-haproxy
 

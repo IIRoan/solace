@@ -7,7 +7,7 @@ import {
   resolveTimezone,
   utcToPickerDate,
 } from "./timezone";
-import { z } from "./zod";
+import * as z from "./zod";
 
 export const VACATION_RESPONSE_CAPABILITY = "urn:ietf:params:jmap:vacationresponse";
 export const VACATION_RESPONSE_USING = ["urn:ietf:params:jmap:core", VACATION_RESPONSE_CAPABILITY];

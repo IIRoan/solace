@@ -19,6 +19,21 @@ appId: ${APP_ID}
       - tapOn:
           text: "(?i)Save Draft"
           retryTapIfNoChange: false
-- extendedWaitUntil:
-    notVisible: Send
-    timeout: 60000
+- evalScript: ${output.closeComposeAgain = false}
+# A Close tap that lands while the rising keyboard extends the sheet is lost, so a clean composer still open is closed once more.
+- retry:
+    maxRetries: 1
+    commands:
+      - runFlow:
+          when:
+            true: ${output.closeComposeAgain && (typeof EXPECT_DRAFT_PROMPT === "undefined" || EXPECT_DRAFT_PROMPT !== "true")}
+            visible: Send
+            notVisible: "(?i)Save Draft"
+          commands:
+            - tapOn:
+                text: Close
+                retryTapIfNoChange: false
+      - evalScript: ${output.closeComposeAgain = true}
+      - extendedWaitUntil:
+          notVisible: Send
+          timeout: 30000

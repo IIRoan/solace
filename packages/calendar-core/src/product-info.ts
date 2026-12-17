@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import product from "./product-info.json";
 
 import { PRODUCT_ROUTES } from "./product-routes";

@@ -4,7 +4,7 @@ import {
   useUpdateSubscriptionMutation,
 } from "@/hooks/use-subscriptions";
 import type { Calendar, CalendarSubscription } from "@/lib/types/calendar";
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import {
   NATIONAL_HOLIDAY_CALENDARS,
   isLikelyIcsFeedUrl,

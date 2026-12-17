@@ -1,6 +1,6 @@
 import { CLIENT_ENTITY_ID_PATTERN } from "./content-encryption";
 import { isApiError } from "./types";
-import { z } from "./zod";
+import * as z from "./zod";
 import { CRYPTO_POLICY } from "./crypto-policy";
 import {
   isValidEmailAddress,

@@ -7,11 +7,14 @@ import {
   deleteForeverPrompt,
   messageCountLabel,
 } from "../lib/mail/mail-action-messages";
+import type { MailRuntime } from "../lib/mail/mail-runtime";
 import type { JmapMailbox, LabelDef } from "../lib/mail/types";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
+import { useArchiveMailbox } from "./use-archive-mailbox";
 
 interface MailBulkActionsParams {
   mutations: ReturnType<typeof useMailMutations>;
+  runtime: MailRuntime | undefined;
   mailboxes: JmapMailbox[];
   labels: LabelDef[];
   isInTrash: boolean;
@@ -27,6 +30,7 @@ interface MailBulkActionsParams {
 
 export function useMailBulkActions({
   mutations,
+  runtime,
   mailboxes,
   labels,
   isInTrash,
@@ -49,6 +53,7 @@ export function useMailBulkActions({
     bulkDestroyMessages,
   } = mutations;
   const { toast } = useToast();
+  const resolveArchiveMailboxId = useArchiveMailbox(runtime);
   const [bulkActionPending, setBulkActionPending] = useState(false);
 
   const isActionBusy = [
@@ -140,22 +145,39 @@ export function useMailBulkActions({
     });
   };
 
-  const handleBulkMove = (targetMailboxId: string) => {
-    if (bulkIds.length === 0) return;
-    const targetName =
-      mailboxes.find((m) => m.id === targetMailboxId)?.name ?? "mailbox";
+  const moveSelection = (targetMailboxId: string, successMessage: string) => {
     bulkMoveToMailbox.mutate(
       { messageIds: bulkIds, targetMailboxId },
       {
         onSuccess: (_data, _input, snapshot) => {
           clearSelection();
           closeSheet();
-          showMoveToast(`Moved ${bulkIds.length} to ${targetName}`, snapshot);
+          showMoveToast(successMessage, snapshot);
         },
         onError: (error) =>
           toast(getErrorMessage(error, "Failed to move messages."), "error"),
       },
     );
+  };
+
+  const handleBulkMove = (targetMailboxId: string) => {
+    if (bulkIds.length === 0) return;
+    const targetName =
+      mailboxes.find((m) => m.id === targetMailboxId)?.name ?? "mailbox";
+    moveSelection(targetMailboxId, `Moved ${bulkIds.length} to ${targetName}`);
+  };
+
+  const handleBulkArchive = async () => {
+    if (bulkIds.length === 0) return;
+    const archiveMailboxId = await resolveArchiveMailboxId().catch(
+      (error: unknown) => {
+        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        return null;
+      },
+    );
+    if (archiveMailboxId) {
+      moveSelection(archiveMailboxId, `Archived ${messageCountLabel(bulkIds.length)}`);
+    }
   };
 
   const runBulkFlagUpdate = async (
@@ -236,5 +258,6 @@ export function useMailBulkActions({
     handleBulkUnstar,
     handleBulkApplyLabel,
     handleBulkMove,
+    handleBulkArchive,
   };
 }

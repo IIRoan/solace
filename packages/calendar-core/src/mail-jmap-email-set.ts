@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import { buildPgpMimeMessage, buildSignedMailMessage, createMailMessageId } from "./mail-pgp-mime";
 import {
   getEmailDomain,

@@ -5,11 +5,11 @@ import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
 
-function runtimeCommand(socketPath: string, command: string): Promise<string> {
+function runtimeCommand(socketPath: string, command: string, timeoutMs = 10000): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
     let reply = "";
-    socket.setTimeout(10000, () =>
+    socket.setTimeout(timeoutMs, () =>
       socket.destroy(new Error("runtime timeout")),
     );
     socket.on("connect", () => socket.end(`${command}\n`));
@@ -105,14 +105,24 @@ export async function watchDatabaseCa(
   return { stop, server };
 }
 
+async function main() {
+  if (process.argv[2] === "--drain") {
+    const reply = await runtimeCommand(
+      "/tmp/solace-haproxy.sock",
+      "shutdown frontend ft_rollout_ready; shutdown frontend ft_edge_admin",
+      2000,
+    );
+    if (reply.trim()) throw new Error("gateway drain rejected");
+    return;
+  }
+  const { stop } = await watchDatabaseCa("/etc/mail-database-ca/ca.crt", "/tmp/solace-haproxy-master.sock", 8087);
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}
+
 if ((import.meta as ImportMeta & { main: boolean }).main) {
-  watchDatabaseCa("/etc/mail-database-ca/ca.crt", "/tmp/solace-haproxy-master.sock", 8087)
-    .then(({ stop }) => {
-      process.once("SIGTERM", stop);
-      process.once("SIGINT", stop);
-    })
-    .catch(() => {
-      console.error("Database CA watcher could not start");
-      process.exitCode = 1;
-    });
+  main().catch(() => {
+    console.error(process.argv[2] === "--drain" ? "Gateway drain failed" : "Database CA watcher could not start");
+    process.exitCode = 1;
+  });
 }

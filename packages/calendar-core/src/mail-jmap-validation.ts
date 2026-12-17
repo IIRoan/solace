@@ -1,4 +1,4 @@
-import { z } from "./zod";
+import * as z from "./zod";
 import { nonEmptyTrimmedString, throwFirstZodIssue } from "./mail-zod-utils";
 
 export const jmapBlobUploadResponseSchema = z.object({

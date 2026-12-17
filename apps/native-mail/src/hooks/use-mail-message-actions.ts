@@ -4,6 +4,7 @@ import { Alert } from "react-native";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import {
+  canArchiveFromMailboxRole,
   getErrorMessage,
   getMailUnsubscribePage,
   resolveAttachmentPreviewKind,
@@ -27,6 +28,7 @@ import {
 import { isSpamMailboxRole } from "../lib/mail/mail-helpers";
 import { useMailListSettings } from "./use-mail-list-settings";
 import { useMailUndoToast } from "./use-mail-undo-toast";
+import { useArchiveMailbox } from "./use-archive-mailbox";
 import {
   shareCachedAttachment,
   releaseCachedAttachment,
@@ -134,9 +136,8 @@ export function useMailMessageActions({
   const currentMailboxRole = currentMailbox?.role ?? null;
   const inboxMailboxId =
     runtime?.mailboxes.find((mailbox) => mailbox.role === "inbox")?.id ?? null;
-  const archiveMailboxId =
-    runtime?.mailboxes.find((mailbox) => mailbox.role === "archive")?.id ??
-    null;
+  const canArchive = canArchiveFromMailboxRole(currentMailboxRole);
+  const resolveArchiveMailboxId = useArchiveMailbox(runtime);
   const spamMailboxId =
     runtime?.mailboxes.find((mailbox) => isSpamMailboxRole(mailbox.role))?.id ??
     null;
@@ -148,7 +149,6 @@ export function useMailMessageActions({
       : [];
   const isActionBusy =
     markAsUnread.isPending ||
-    toggleFlagged.isPending ||
     moveToTrash.isPending ||
     deleteMessage.isPending ||
     moveToMailbox.isPending;
@@ -321,12 +321,16 @@ export function useMailMessageActions({
       "Failed to move the message.",
     );
 
-  const handleArchive = () => {
-    if (!archiveMailboxId) {
-      toast("No archive mailbox is configured", "info");
-      return;
+  const handleArchive = async () => {
+    const archiveMailboxId = await resolveArchiveMailboxId().catch(
+      (error: unknown) => {
+        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        return null;
+      },
+    );
+    if (archiveMailboxId) {
+      moveMessage(archiveMailboxId, "Archived", "Failed to archive.");
     }
-    handleMoveToMailbox(archiveMailboxId);
   };
 
   const handleRestoreToInbox = () => {
@@ -403,7 +407,7 @@ export function useMailMessageActions({
     currentMailbox,
     currentMailboxRole,
     inboxMailboxId,
-    archiveMailboxId,
+    canArchive,
     spamMailboxId,
     moveTargets,
     handleOpenAttachment,

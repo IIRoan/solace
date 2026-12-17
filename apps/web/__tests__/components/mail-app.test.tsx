@@ -176,9 +176,8 @@ jest.mock("@workspace/ui/components/ui/tooltip", () => ({
   ),
 }));
 
-jest.mock("../../components/mail/advanced-search-panel", () => ({
-  AdvancedSearchPanel: () => null,
-  AdvancedSearchToggle: () => null,
+jest.mock("../../components/mail/mail-filter-picker", () => ({
+  MailFilterPicker: () => null,
 }));
 
 jest.mock("../../lib/mail/api-service", () => ({
@@ -211,6 +210,9 @@ jest.mock("@/lib/e2ee-session", () => ({
 jest.mock("@/hooks/use-recent-contacts", () => ({
   useRecentContacts: () => ({
     recentContacts: { version: 1 as const, contacts: [] },
+    suggestions: [
+      { email: "carol@solace.onl", displayName: "Carol Diaz", lastUsedAt: "2026-05-06T21:10:00.000Z", useCount: 3, contexts: [] },
+    ],
     recordUsage: jest.fn(),
     isLoading: false,
   }),
@@ -661,17 +663,13 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 async function openMailboxSearch() {
-  const trigger = container.querySelector<HTMLElement>(
-    '[data-test="mailbox-search"]',
-  );
-  expect(trigger).not.toBeNull();
-  await act(async () => {
-    trigger!.click();
-  });
   const searchInput = container.querySelector<HTMLInputElement>(
     'input[aria-label="Search messages"]',
   );
   expect(searchInput).not.toBeNull();
+  await act(async () => {
+    searchInput!.focus();
+  });
   return searchInput!;
 }
 
@@ -1896,6 +1894,73 @@ describe("MailApp", () => {
     expect(container.textContent).toContain("Encrypted hello");
   });
 
+  it("offers filters, people and this session's searches while the empty search field is focused", async () => {
+    // The one-time on-device search question would take focus from the field on the first search.
+    localStorage.setItem("search:private-content-index-consent", "declined");
+    mockJmapClient.searchMailboxMessages.mockResolvedValue({ messages: [], total: 0 });
+    mockJmapClient.searchMailboxMessagesWithFilter.mockResolvedValue({ messages: [], total: 0 });
+
+    await renderApp();
+    await waitForExpectation(() => {
+      expect(container.textContent).toContain("Encrypted hello");
+    });
+
+    const suggestions = () =>
+      container.querySelector<HTMLElement>('[role="region"][aria-label="Search suggestions"]');
+    const suggestion = (name: string) =>
+      Array.from(suggestions()?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === name || button.getAttribute("aria-label") === name,
+      );
+    expect(suggestions()).toBeNull();
+
+    const searchInput = await openMailboxSearch();
+    expect(suggestions()?.textContent).toContain("Narrow to");
+    expect(suggestion("Mail from Carol Diaz")?.textContent).toBe("Carol");
+    expect(suggestions()?.textContent).not.toContain("Recent");
+
+    await act(async () => {
+      suggestion("Unread")?.click();
+    });
+    await waitForExpectation(() => {
+      expect(mockJmapClient.searchMailboxMessagesWithFilter).toHaveBeenCalled();
+      expect(suggestions()).toBeNull();
+    });
+    expect(document.activeElement).toBe(searchInput);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')?.click();
+    });
+    expect(suggestions()).toBeNull();
+    expect(document.activeElement).toBe(searchInput);
+
+    setInputValue(searchInput, "invoice");
+    expect(suggestions()).toBeNull();
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    setInputValue(searchInput, "");
+    await waitForExpectation(() => {
+      expect(suggestion("invoice")).toBeDefined();
+    });
+
+    await act(async () => {
+      suggestion("invoice")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(searchInput.value).toBe("invoice");
+    await waitForExpectation(() => {
+      expect(mockJmapClient.searchMailboxMessages).toHaveBeenCalledWith(expect.anything(), "inbox-1", "invoice", 40);
+    });
+
+    setInputValue(searchInput, "");
+    expect(suggestions()).not.toBeNull();
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(suggestions()).toBeNull();
+    localStorage.removeItem("search:private-content-index-consent");
+  });
+
   it("clears inline search before another mailbox is opened", async () => {
     mockJmapClient.getMailboxMessages.mockImplementation(
       async (...args: unknown[]) => {
@@ -1947,7 +2012,7 @@ describe("MailApp", () => {
     });
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="Close search"]')?.click();
+      container.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')?.click();
     });
 
     const sentMailboxButton = Array.from(
@@ -1963,8 +2028,8 @@ describe("MailApp", () => {
 
     await waitForExpectation(() => {
       expect(
-        container.querySelector('input[aria-label="Search messages"]'),
-      ).toBeNull();
+        container.querySelector<HTMLInputElement>('input[aria-label="Search messages"]')?.value,
+      ).toBe("");
       expect(container.textContent).toContain("Sent item");
       expect(container.textContent).not.toContain("Encrypted hello");
     });
@@ -3081,12 +3146,12 @@ describe("MailApp", () => {
       expect(isStarred()).toBe(true);
     });
 
-    it("refreshes from the button before Search and disables it until the mailbox sync finishes", async () => {
+    it("refreshes from the button before the filter menu and disables it until the mailbox sync finishes", async () => {
       await openInbox([row("mail-1")]);
       const refreshButton = container.querySelector<HTMLButtonElement>('[data-test="mailbox-refresh"]');
       if (!refreshButton) throw new Error("Missing mailbox refresh button");
       const buttons = Array.from(container.querySelectorAll("[data-test^=mailbox-]"));
-      expect(buttons[buttons.indexOf(refreshButton) + 1]?.getAttribute("data-test")).toBe("mailbox-search");
+      expect(buttons[buttons.indexOf(refreshButton) + 1]?.getAttribute("data-test")).toBe("mailbox-filter");
       const policy = deferred<null>();
       const sync = deferred<ReturnType<typeof snapshot>>();
       mockJmapClient.syncMailServerPolicy.mockReturnValueOnce(policy.promise);

@@ -19,7 +19,7 @@ await withTarget(values.image, async ({ base, network, server }) => {
     const env = Object.entries(variables).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
     const sandbox = ["--rm", "-i", "--network", network, "--read-only", "--tmpfs=/tmp:mode=1777", "--cap-drop=all"];
     const result = spawnSync("podman", ["run", ...sandbox, ...env, CLI_IMAGE, ...args], { input, encoding: "utf8", timeout: 120_000 });
-    assert.equal(result.status, 0, `${args[0]}: ${result.error?.message ?? result.stderr + result.stdout}`);
+    assert.equal(result.status, 0, `Stalwart CLI ${args[0]} failed`);
     return result.stdout;
   };
   const apply = (login: Record<string, string>, plan: unknown[]) => {
@@ -44,6 +44,12 @@ await withTarget(values.image, async ({ base, network, server }) => {
   // The pod network in the key's definition is not the one podman uses.
   const key = JSON.stringify({ ...readApiKey(), allowedIps: {} });
   const administrator = { STALWART_USER: "operator@solace.test", STALWART_PASSWORD: PASSWORD };
+  const runbook = readFileSync(join(CONFIG_DIR, "../../prerequisites/README.md"), "utf8");
+  const unresolved = runbook.match(/solace_stalwart_cli snapshot --allow-unresolved ([A-Za-z,]+)/)?.[1];
+  assert.ok(unresolved, "missing operator snapshot command");
+  const objects = [...new Set(readPlan().map(({ object }) => object))].sort();
+  const snapshot = cli(administrator, ["snapshot", "--allow-unresolved", unresolved, ...objects]);
+  assert.ok(snapshot.includes('"SystemSettings"'), "operator snapshot omitted system settings");
   const [STALWART_TOKEN] = cli(administrator, ["create", "ApiKey", "--stdin"], key).match(/(?<=Secret: )\S+/) ?? [""];
 
   // Creating an ACME provider contacts Let's Encrypt.

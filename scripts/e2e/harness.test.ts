@@ -21,10 +21,13 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { keepNativeLayer, refreshJavascript, restoreBinaries } from "./build.ts";
 import { type AppName, directory, extract, glob, host, REPO } from "./common.ts";
-import { ios as bootIos } from "./device.ts";
+import { forwardingRetry } from "./connectivity.ts";
+import { startIos as bootIos } from "./device.ts";
 import {
   agendaAnchorDate,
+  awaitBuilds,
   agendaAnchorLabel,
+  apiProblems,
   CALENDAR_START,
   captureFailureHierarchy,
   captureMailHttpFailures,
@@ -37,17 +40,18 @@ import {
   MaestroInterruptedError,
   MaestroTimeoutError,
   mailHttpFailures,
-  main,
   nativeTimings,
   publish,
-  runCalendarStart,
+  runDiagnostic,
   runDeps,
   runJourney,
   runMaestro,
-  runSmoke,
+  runShard,
   sanitizedHierarchy,
-  SMOKE,
+  SHARDS,
+  IOS_FULL,
 } from "./run.ts";
+import { serveApi } from "./services.ts";
 
 const FIXTURE = { email: "journey@solace.test", password: "fixture-password-sentinel" };
 const NO_DETAILS = {
@@ -93,6 +97,7 @@ beforeEach(() => {
   spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
   host.processArguments = () => "xtask e2e serve";
   host.waitUrl = async () => {};
+  forwardingRetry.pauseMs = 0;
   stubDevice();
 });
 
@@ -154,7 +159,7 @@ function evidence(root: string): string {
 }
 
 /** Answers connectivity checks, fails every other device command, and records them all. */
-function stubDevice({ mapped = [4001, 59000], mappable = true, state = "device" } = {}) {
+function stubDevice({ mapped = [4001, 59000], refusals = 0, state = "device" } = {}) {
   const commands: string[][] = [];
   const ports = new Set(mapped);
   host.attempt = (command) => {
@@ -165,7 +170,7 @@ function stubDevice({ mapped = [4001, 59000], mappable = true, state = "device" 
       const listed = [...ports].map((port) => `synthetic-device tcp:${port} tcp:${port}\n`).join("");
       return { status: 0, stdout: `${listed}synthetic-device tcp:7001 tcp:private-adb-sentinel\n` };
     }
-    const restored = action === "reverse" && mappable;
+    const restored = action === "reverse" && refusals-- <= 0;
     if (restored) ports.add(Number(argument.replace("tcp:", "")));
     return { status: restored ? 0 : 1, stdout: "private-adb-sentinel" };
   };
@@ -181,13 +186,14 @@ function useScenarios(journeys: Partial<Record<AppName, string[]>>): void {
 }
 
 /** Replaces the journeys with a recorder of their app and path below that app's folder. */
-function recordJourneys(fails: (name: string, index: number) => boolean = () => false): string[][] {
+function recordJourneys(fails: (name: string, index: number) => boolean | string = () => false): string[][] {
   const calls: string[][] = [];
   runDeps.runJourney = async (_platform, app, flow, results) => {
     const name = relative(join(runDeps.scenarios, app), flow).replace(/\.yaml$/, "");
-    const passed = !fails(name, calls.length);
+    const failure = fails(name, calls.length);
+    const passed = !failure;
     calls.push([app, name]);
-    results.push({ app, name: basename(name), passed, seconds: 1 });
+    results.push({ app, name: basename(name), passed, seconds: 1, ...(typeof failure === "string" && { reason: failure }) });
     publish(results);
     return passed;
   };
@@ -515,28 +521,6 @@ it("native API cache tracks shared timezone data", () => {
   }
 });
 
-it("persistence scope is a literal argument and empty scope checks both apps", () => {
-  const workflow = readFileSync(join(REPO, ".github/workflows/native-e2e-journeys.yml"), "utf8");
-  const step = workflow.split("- name: Check persisted encryption and account state\n")[1].split("- name:")[0];
-  const script = step.split("        run: ")[1].replace(/^\|\n/, "").replace(/^ {10}/gm, "");
-  const root = temp();
-  const executable = join(root, "target/debug/xtask");
-  write(
-    executable,
-    `#!${process.execPath}\nrequire("node:fs").writeFileSync(process.env.CAPTURE, JSON.stringify(process.argv.slice(2)));\n`,
-  );
-  chmodSync(executable, 0o755);
-  const captured = join(root, "arguments.json");
-  const sentinel = join(root, "must-not-execute");
-  for (const app of ["", "calendar", "mail", `calendar; touch ${sentinel}`]) {
-    const env = { ...process.env, E2E_APP: app, CAPTURE: captured };
-    const { status } = spawnSync("bash", ["-e", "-c", script.replace("${{ inputs.app }}", app)], { cwd: root, env });
-    expect(status).toBe(0);
-    expect(read(captured)).toEqual(app ? ["e2e", "verify", app] : ["e2e", "verify"]);
-    expect(existsSync(sentinel)).toBe(false);
-  }
-});
-
 it("mail HTTP diagnostics keep only fixed operations and statuses", () => {
   const content = `private-token-sentinel recipient@example.com
 Mail API request failed { operation: 'bootstrap', statusCode: 503, body: 'private-response-sentinel' }
@@ -586,7 +570,7 @@ it("iOS uses a phone supported by the selected runtime", () => {
   host.run = () => "";
   const output = spyOn(host, "output");
   for (const [index, model] of [standard, duo].entries()) {
-    isolate({ DEVELOPER_DIR: temp(), SOLACE_E2E_IOS_RUNTIME: runtimes[index].version });
+    isolate({ SOLACE_E2E_IOS_RUNTIME: runtimes[index].version });
     output.mockReturnValueOnce(simulators).mockReturnValueOnce("test-device");
     bootIos();
     const { identifier } = runtimes[index];
@@ -625,7 +609,7 @@ it("an interrupted Maestro run does not orphan its new session", async () => {
 
 it("macOS and container mail fixtures use the same Stalwart release", () => {
   const dockerfile = readFileSync(join(REPO, "apps/stalwart/test-env/Dockerfile"), "utf8");
-  const release = /FROM stalwartlabs\/stalwart:v([^@\s]+)@sha256:/.exec(dockerfile)?.[1];
+  const release = /FROM ghcr\.io\/stalwartlabs\/stalwart:v([^@\s]+)@sha256:/.exec(dockerfile)?.[1];
   expect(release).toBeDefined();
   const tools = read(join(REPO, "scripts/e2e/tools.json"));
   for (const architecture of ["arm64", "x86_64"]) {
@@ -635,55 +619,118 @@ it("macOS and container mail fixtures use the same Stalwart release", () => {
   }
 });
 
+it("macOS and container databases use the same PostgreSQL major version", () => {
+  const image = /POSTGRES_IMAGE: &str = "[^"]*:(\d+)"/.exec(readFileSync(join(REPO, "xtask/src/test_env.rs"), "utf8"))?.[1];
+  expect(image).toBeDefined();
+  const { url, sha256 } = read(join(REPO, "scripts/e2e/tools.json"))["postgres-macos"];
+  expect(url).toContain(`/embedded-postgres-binaries-darwin-amd64/${image}.`);
+  expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+});
+
 it("focused iOS diagnostic runs authentication and calendar in order and stops on failure", async () => {
   isolate();
   let calls = recordJourneys();
-  await main("ios", { diagnostic: true });
+  await runDiagnostic("ios");
   expect(calls).toEqual(CALENDAR_START.map((name) => ["calendar", name]));
 
   calls = recordJourneys(() => true);
-  await expect(main("ios", { diagnostic: true })).rejects.toThrow(/failed/);
+  await expect(runDiagnostic("ios")).rejects.toThrow(/failed/);
   expect(calls).toEqual([["calendar", CALENDAR_START[0]]]);
 
   calls = recordJourneys();
-  await expect(main("android", { diagnostic: true })).rejects.toThrow(/iOS only/);
+  await expect(runDiagnostic("android")).rejects.toThrow(/iOS only/);
   expect(calls).toEqual([]);
 });
 
-it("smoke profiles keep content and account prerequisites and stop at the first failure", async () => {
-  for (const [app, name] of Object.values(SMOKE).flat()) {
-    expect(existsSync(join(REPO, `e2e/native/${app}/${name}.yaml`))).toBe(true);
-  }
-  const signIn = ["calendar", "smoke/01-authentication"];
-  const mail = [
-    ["mail", "01-unlock-and-draft"],
-    ["mail", "smoke/02-delivery-and-reader"],
-    ["mail", "07-conversation-first-message"],
-    ["mail", "sign-out"],
-  ];
-  const profiles: Record<string, string[][]> = {
-    mail: [signIn, ...mail],
-    "": [signIn, ["calendar", "smoke/03-events"], ...mail],
-  };
-  for (const [app, expected] of Object.entries(profiles)) {
-    isolate({ E2E_APP: app });
-    const calls = recordJourneys();
-    await runSmoke("ios");
-    expect(calls).toEqual(expected);
-  }
-  isolate({ E2E_APP: "unknown" });
-  await expect(runSmoke("ios")).rejects.toThrow(/calendar or mail/);
-});
-
-it("smoke never continues after a failed content or account prerequisite", async () => {
-  for (const [app, steps] of Object.entries(SMOKE)) {
-    for (const failing of steps.keys()) {
-      isolate({ E2E_APP: app });
-      const calls = recordJourneys((_name, index) => index === failing);
-      await expect(runSmoke("android")).rejects.toThrow(/smoke journeys failed/);
-      expect(calls).toEqual(steps.slice(0, failing + 1));
+it("every shard signs in first and names journeys that exist", () => {
+  for (const shards of [...Object.values(SHARDS), IOS_FULL]) {
+    for (const { steps } of Object.values(shards)) {
+      expect([["calendar", "01-authentication"], ["calendar", "smoke/01-authentication"], ["mail", "01-unlock-and-draft"]]).toContainEqual(steps[0]);
+      for (const [app, name] of steps) expect(existsSync(join(REPO, `e2e/native/${app}/${name}.yaml`))).toBe(true);
     }
   }
+});
+
+it("iOS full runs every full journey in fewer shards and keeps each check", () => {
+  const covered = (shards: typeof IOS_FULL) => new Set(Object.values(shards).flatMap(({ steps }) => steps.map((step) => step.join("/"))));
+  expect(covered(IOS_FULL)).toEqual(covered(SHARDS.full));
+  expect(Object.keys(IOS_FULL).length).toBeLessThanOrEqual(4);
+  const checks = (shards: typeof IOS_FULL) => new Set(Object.values(shards).map(({ verify }) => verify));
+  expect(checks(IOS_FULL)).toEqual(checks(SHARDS.full));
+});
+
+it("a shard stops at its first failure and checks persisted state only after every journey passed", async () => {
+  const { steps } = SHARDS.smoke.reader;
+  for (const failing of [null, ...steps.keys()]) {
+    journeyRoot();
+    const run = spyOn(host, "run").mockReturnValue("");
+    const calls = recordJourneys((_name, index) => index === failing);
+    expect(await aborts(runShard("android", "smoke", "reader"))).toBe(failing !== null);
+    expect(calls).toEqual(failing === null ? steps : steps.slice(0, failing + 1));
+    expect(run.mock.calls).toEqual(failing === null ? [[[join(REPO, "target/debug/xtask"), "e2e", "verify", "smoke"]]] : []);
+    run.mockRestore();
+  }
+  journeyRoot();
+  const calls = recordJourneys();
+  for (const [profile, shard] of [["smoke", "authentication"], ["nightly", "calendar"]]) {
+    await expect(runShard("ios", profile, shard)).rejects.toThrow(/Choose a shard/);
+  }
+  expect(calls).toEqual([]);
+});
+
+it("a shard whose device, driver or API broke runs once more from nothing, and an app failure never does", async () => {
+  const { steps } = SHARDS.smoke.reader;
+  const cases: [failures: Record<number, string>, resets: number, passes: boolean][] = [
+    [{ 1: "driver-connection" }, 1, true],
+    [{ 1: "device-unavailable", 3: "backend-unavailable" }, 1, false],
+    [{ 1: "assertion" }, 0, false],
+  ];
+  for (const [failures, resets, passes] of cases) {
+    journeyRoot();
+    const run = spyOn(host, "run").mockReturnValue("");
+    let reset = 0;
+    runDeps.resetEnvironment = async () => void reset++;
+    const calls = recordJourneys((_name, index) => failures[index] ?? false);
+    expect(await aborts(runShard("android", "smoke", "reader"))).toBe(!passes);
+    expect(reset).toBe(resets);
+    const first = steps.slice(0, 2);
+    expect(calls).toEqual(resets === 0 ? first : passes ? [...first, ...steps] : [...first, ...first]);
+    expect(run.mock.calls).toEqual(passes ? [[[join(REPO, "target/debug/xtask"), "e2e", "verify", "smoke"]]] : []);
+    expect(printed.filter((line) => line.startsWith("::warning")).length).toBe(resets);
+    run.mockRestore();
+    printed.length = 0;
+  }
+});
+
+it("offline runs against the suspended backend, which resumes before the next journey", async () => {
+  const { steps } = SHARDS.full.offline;
+  const offline = steps.findIndex(([, name]) => name === "offline");
+  for (const failing of [null, offline]) {
+    journeyRoot();
+    spyOn(host, "run").mockReturnValue("");
+    const calls = recordJourneys((name) => name === steps[failing ?? -1]?.[1]);
+    const suspended: string[] = [];
+    const journey = runDeps.runJourney;
+    runDeps.runJourney = (platform, app, flow, results, backendExpected = true) => {
+      if (!backendExpected) suspended.push(basename(flow));
+      return journey(platform, app, flow, results, backendExpected);
+    };
+    spyOn(process, "kill").mockImplementation((pid, signal) => {
+      calls.push([String(pid), String(signal)]);
+      return true;
+    });
+    expect(await aborts(runShard("android", "full", "offline"))).toBe(failing !== null);
+    const signals = [...steps.slice(0, offline), ["4242", "SIGSTOP"], steps[offline], ["4242", "SIGCONT"]];
+    expect(calls).toEqual(failing === null ? [...signals, ...steps.slice(offline + 1)] : signals);
+    expect(suspended).toEqual(["offline.yaml"]);
+  }
+  journeyRoot();
+  host.processArguments = () => "another process";
+  const kill = spyOn(process, "kill").mockReturnValue(true);
+  kill.mockClear();
+  recordJourneys();
+  await expect(runShard("android", "full", "offline")).rejects.toThrow(/outside the disposable backend/);
+  expect(kill).not.toHaveBeenCalled();
 });
 
 it("JavaScript refresh reuses the cached native app and its own hermesc", () => {
@@ -695,7 +742,7 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   write(join(root, "binaries/mail.app/Stale"), "");
   spyOn(host, "output").mockReturnValueOnce("warning\n/repo/apps/native-mail/index.ts");
   const run = spyOn(host, "run").mockReturnValue("");
-  refreshJavascript("mail");
+  refreshJavascript("ios", "mail");
   const target = join(root, "binaries/mail.app");
   expect(readdirSync(target).sort()).toEqual(["Alias", "Solace"]);
   expect(readFileSync(join(target, "Solace"), "utf8")).toBe("native");
@@ -710,86 +757,71 @@ it("JavaScript refresh reuses the cached native app and its own hermesc", () => 
   expect(sign.at(-1)).toBe(target);
 });
 
+/** A cached Android layer whose Metro images hashed to `resources`, and an SDK with two build-tools versions. */
+function androidLayer(resources: Record<string, string>): string {
+  const sdk = temp();
+  mkdirSync(join(sdk, "build-tools/36.1.0"), { recursive: true });
+  mkdirSync(join(sdk, "build-tools/37.0.0"), { recursive: true });
+  const root = isolate({ ANDROID_HOME: sdk });
+  for (const file of ["mail.apk", "hermesc", "debug.keystore"]) write(join(root, "native/mail", file), "");
+  write(join(root, "native/mail/resources.json"), resources);
+  spyOn(host, "output").mockReturnValueOnce("/repo/apps/native-mail/index.ts");
+  return sdk;
+}
+
+it("Android JavaScript refresh swaps the bundle into the cached APK and signs it again", () => {
+  const sdk = androidLayer({});
+  const run = spyOn(host, "run").mockReturnValue("");
+  refreshJavascript("android", "mail");
+  const root = directory();
+  const staging = join(root, "private/bundle-mail");
+  const [embed, compile, remove, add, align, sign] = run.mock.calls.map(([command]) => command);
+  expect(embed.slice(embed.indexOf("--platform"), embed.indexOf("--platform") + 2)).toEqual(["--platform", "android"]);
+  expect(compile.slice(0, 5)).toEqual([join(root, "native/mail/hermesc"), "-w", "-emit-binary", "-max-diagnostic-width=80", "-O"]);
+  expect(remove).toEqual(["zip", "-q", "-d", join(staging, "unsigned.apk"), "assets/index.android.bundle"]);
+  expect(add).toEqual(["zip", "-q", "-0", join(staging, "unsigned.apk"), "assets/index.android.bundle"]);
+  expect(run.mock.calls[3][1]).toEqual({ cwd: join(staging, "apk") });
+  expect(align[0]).toBe(join(sdk, "build-tools/37.0.0/zipalign"));
+  expect(sign.slice(0, 4)).toEqual([join(sdk, "build-tools/37.0.0/apksigner"), "sign", "--ks", join(root, "native/mail/debug.keystore")]);
+  expect(sign.slice(-3)).toEqual(["--out", join(root, "binaries/mail.apk"), join(staging, "aligned.apk")]);
+});
+
+it("Android JavaScript refresh rebuilds the APK when its images changed", () => {
+  androidLayer({ "drawable-mdpi/icon.png": "0".repeat(64) });
+  const run = spyOn(host, "run").mockReturnValue("");
+  expect(() => refreshJavascript("android", "mail")).toThrow(/release APK/);
+  const commands = run.mock.calls.map(([command]) => command.join(" "));
+  expect(commands.some((command) => command.includes("expo prebuild --platform android"))).toBe(true);
+  expect(commands.some((command) => command.includes("gradlew assembleRelease"))).toBe(true);
+  expect(commands.some((command) => command.includes("apksigner"))).toBe(false);
+});
+
+it("journey jobs wait for every build job through a brief API outage and stop when one fails", async () => {
+  const job = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
+  const done = (name: string) => job(name, "completed", "success");
+  const jobs = (...list: object[]) => JSON.stringify({ jobs: [job("Android mail smoke / Native E2E", "in_progress"), ...list] });
+  const unreachable = () => {
+    throw new Error("Command failed (1): gh");
+  };
+  const output = spyOn(host, "output")
+    .mockImplementationOnce(unreachable)
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app")))
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), job("Build mail (android) / Release app", "in_progress"), done("build-harness / Test API")))
+    .mockReturnValueOnce(jobs(done("Build calendar (android) / Release app"), done("Build mail (android) / Release app"), done("build-harness / Test API")));
+  await awaitBuilds("apps", 0);
+  expect(output).toHaveBeenCalledTimes(4);
+  output.mockReturnValueOnce(jobs(done("build-harness / Test API"), job("Build calendar (android) / Release app", "queued")));
+  await awaitBuilds("api", 0);
+  output.mockReturnValueOnce(jobs(job("Build mail (android) / Release app", "completed", "failure")));
+  await expect(awaitBuilds("apps", 0)).rejects.toThrow("Build mail (android) / Release app did not succeed");
+  output.mockImplementation(unreachable);
+  await expect(awaitBuilds("apps", 0)).rejects.toThrow("Command failed (1): gh");
+});
+
 it("a native layer without its hermesc is not cached", () => {
   const project = join(isolate(), "project");
   mkdirSync(join(project, "ios/Pods/hermes-engine"), { recursive: true });
   expect(() => keepNativeLayer(project, join(project, "built.app"), "mail")).toThrow(/no hermesc/);
-});
-
-it("staged calendar failures stay visible and continue the remaining suite", async () => {
-  const calendar = ["01-authentication", "02-calendar-management", "03-content", "04-dependent"];
-  useScenarios({ calendar, mail: ["01-unlock", "offline", "sign-out"] });
-  const mail = ["01-unlock", "offline", "../common/online-recovery", "sign-out"];
-  const all = [...calendar.map((name) => ["calendar", name]), ...mail.map((name) => ["mail", name])];
-  for (const [failing, stages, total] of [
-    [null, 2, all.length],
-    [0, 1, 1],
-    [1, 2, all.length],
-    [2, 2, 3],
-    [3, 2, all.length],
-  ] as const) {
-    const output = join(temp(), "output");
-    const root = journeyRoot(FIXTURE, { GITHUB_OUTPUT: output });
-    const kill = spyOn(process, "kill").mockReturnValue(true);
-    kill.mockClear();
-    const calls = recordJourneys((_name, index) => index === failing);
-    expect(await aborts(runCalendarStart("ios"))).toBe(failing === 0 || failing === 1);
-    expect(calls).toEqual(all.slice(0, stages));
-    if (failing === 0) expect(existsSync(output)).toBe(false);
-    else expect(readFileSync(output, "utf8")).toBe("ready=true\n");
-    expect(await aborts(main("ios", { resume: true }))).toBe(failing !== null);
-    expect(calls).toEqual(all.slice(0, total));
-    expect(kill).toHaveBeenCalledTimes(total === all.length ? 2 : 0);
-    const rows: JourneyResult[] = read(join(root, "artifacts/results.json")).results;
-    expect(rows.length).toBe(calls.length);
-    expect(rows.filter(({ passed }) => !passed).map(({ name }) => name)).toEqual(failing === null ? [] : [calendar[failing]]);
-  }
-});
-
-it("split iOS jobs run only their app and mail signs in through calendar first", async () => {
-  const calendar = ["01-authentication", "02-calendar-management", "03-content"];
-  useScenarios({ calendar, mail: ["01-unlock", "offline", "sign-out"] });
-  const calendarRun = calendar.map((name) => ["calendar", name]);
-  const mailSteps = ["01-unlock", "offline", "../common/online-recovery", "sign-out"];
-  const mailRun = [calendarRun[0], ...mailSteps.map((name) => ["mail", name])];
-  const cases: [app: string, fails: boolean, resume: boolean, expected: string[][]][] = [
-    ["calendar", false, true, calendarRun],
-    ["mail", false, false, mailRun],
-    ["mail", true, false, mailRun.slice(0, 1)],
-    ["contacts", false, false, []],
-  ];
-  for (const [app, fails, resume, expected] of cases) {
-    journeyRoot(FIXTURE, { E2E_APP: app });
-    const kill = spyOn(process, "kill").mockReturnValue(true);
-    kill.mockClear();
-    const calls = recordJourneys(() => fails);
-    if (resume) await runCalendarStart("ios");
-    expect(await aborts(main("ios", { resume }))).toBe(fails || app === "contacts");
-    expect(calls).toEqual(expected);
-    expect(kill).toHaveBeenCalledTimes(expected === mailRun ? 2 : 0);
-  }
-});
-
-it("calendar continuation rejects missing, reordered, duplicate, and invalid results", async () => {
-  const target = join(isolate(), "artifacts/results.json");
-  const [first, second] = CALENDAR_START.map((name) => ({ app: "calendar", name, passed: true, seconds: 1 }));
-  const calls = recordJourneys();
-  for (const results of [
-    null,
-    {},
-    [],
-    [first],
-    [second, first],
-    [first, first],
-    [{ ...first, passed: false }, second],
-    [first, { ...second, passed: "true" }],
-  ]) {
-    write(target, { results });
-    expect(await aborts(main("ios", { resume: true }))).toBe(true);
-  }
-  rmSync(target);
-  expect(await aborts(main("ios", { resume: true }))).toBe(true);
-  expect(calls).toEqual([]);
 });
 
 it("failure assertion target exports only known labels without credentials", () => {
@@ -978,79 +1010,6 @@ it("hierarchy failures report only fixed categories", () => {
     expect(captureFailureHierarchy("test-maestro", "test-device", {}, "test-flow", {})).toBe(false);
     expect(printed.at(-1)).toBe(`Failure hierarchy unavailable (${reason}): test-flow`);
   }
-});
-
-it("a failed mailbox setup keeps the independent picker check but blocks message moves", async () => {
-  const setup = "04-mailboxes-and-labels";
-  const picker = "05-attachments-and-filters";
-  const moves = "06-message-actions";
-  useScenarios({ mail: ["01-unlock-and-draft", setup, picker, moves, "offline", "sign-out"] });
-  const root = journeyRoot(FIXTURE, { E2E_APP: "mail" });
-  const calls = recordJourneys((name) => name === setup);
-  expect(await aborts(main("ios"))).toBe(true);
-  expect(calls).toEqual([
-    ["calendar", "01-authentication"],
-    ["mail", "01-unlock-and-draft"],
-    ["mail", setup],
-    ["mail", picker],
-  ]);
-  const results: JourneyResult[] = read(join(root, "artifacts/results.json")).results;
-  expect(results.filter(({ passed }) => !passed).map(({ name }) => name)).toEqual([setup]);
-});
-
-it("mail recovery order and prerequisite failures", async () => {
-  const conversation = ["07-conversation-first-message", "08-conversation-replies", "09-conversation-reader"];
-  const content = ["01-unlock-and-draft", "04-mailboxes-and-labels", "06-message-actions"];
-  useScenarios({ calendar: ["01-authentication"], mail: [...content, ...conversation, "offline", "sign-out"] });
-  const expected = [
-    ["calendar", "01-authentication"],
-    ...content.map((name) => ["mail", name]),
-    ["4242", "SIGSTOP"],
-    ["mail", "offline"],
-    ["4242", "SIGCONT"],
-    ["mail", "../common/online-recovery"],
-    ...conversation.map((name) => ["mail", name]),
-    ["mail", "sign-out"],
-  ];
-  for (const failing of [null, content[1], "offline", "../common/online-recovery", ...conversation]) {
-    journeyRoot();
-    const calls = recordJourneys((name) => name === failing);
-    const suspended: string[] = [];
-    const journey = runDeps.runJourney;
-    runDeps.runJourney = (platform, app, flow, results, backendExpected = true) => {
-      if (!backendExpected) suspended.push(basename(flow));
-      return journey(platform, app, flow, results, backendExpected);
-    };
-    spyOn(process, "kill").mockImplementation((pid, signal) => {
-      calls.push([String(pid), String(signal)]);
-      return true;
-    });
-    expect(await aborts(main("android"))).toBe(failing !== null);
-    const last = expected.findIndex(([, name]) => name === failing);
-    const steps = failing === null ? expected : expected.slice(0, failing === "offline" ? last + 2 : last + 1);
-    expect(calls).toEqual(steps);
-    // Only the journey that runs against the suspended backend may skip the API health check.
-    expect(suspended).toEqual(failing === content[1] ? [] : ["offline.yaml"]);
-  }
-});
-
-it("a process outside the disposable backend is never suspended", async () => {
-  useScenarios({ calendar: ["01-authentication"], mail: ["01-unlock", "offline"] });
-  journeyRoot();
-  host.processArguments = () => "another process";
-  const kill = spyOn(process, "kill").mockReturnValue(true);
-  const calls = recordJourneys();
-  await expect(main("android")).rejects.toThrow(/outside the disposable backend/);
-  expect(calls).toEqual([["calendar", "01-authentication"], ["mail", "01-unlock"]]);
-  expect(kill).not.toHaveBeenCalled();
-});
-
-it("a missing required journey fails an otherwise passing run", async () => {
-  useScenarios({ calendar: ["01-authentication"], mail: ["01-unlock", "offline"] });
-  journeyRoot();
-  spyOn(process, "kill").mockReturnValue(true);
-  recordJourneys();
-  expect(await aborts(main("android"))).toBe(true);
 });
 
 it("reader timings export only numeric observations from the expanded body", () => {
@@ -1634,7 +1593,7 @@ it("only iOS calendar authentication allows extra time for sign-in and driver ex
   for (const [platform, app, name, duration, limit] of [
     ["ios", "calendar", "01-authentication", 1260, 1500],
     ["ios", "calendar", "01-authentication", 1501, 1500],
-    ["ios", "calendar", "02-calendar-management", 1, 1200],
+    ["ios", "calendar", "06-categories", 1201, 1200],
     ["ios", "mail", "01-unlock-and-draft", 1, 1200],
     ["ios", "mail", "01-authentication", 1, 1200],
     ["android", "calendar", "01-authentication", 1, 600],
@@ -1762,7 +1721,8 @@ it("a failed journey never replays and keeps its first-attempt evidence", async 
 it("Android journeys start only when the API and both port mappings are reachable", async () => {
   type Case = {
     mapped?: number[];
-    mappable?: boolean;
+    refusals?: number;
+    rounds?: number;
     backend?: boolean;
     healthy?: boolean;
     state?: string;
@@ -1773,9 +1733,11 @@ it("Android journeys start only when the API and both port mappings are reachabl
   const cases: Record<string, Case> = {
     ready: {},
     "API mapping restored": { mapped: [59000] },
+    "mappings restored on a later try": { mapped: [], refusals: 2, rounds: 2 },
     "mapping cannot be restored": {
       mapped: [],
-      mappable: false,
+      refusals: Infinity,
+      rounds: 5,
       reason: "device-forwarding-missing",
       connectivity: { reverse: { "4001": false, "59000": false } },
     },
@@ -1790,7 +1752,7 @@ it("Android journeys start only when the API and both port mappings are reachabl
     "backend suspended on purpose": { healthy: false, backendExpected: false },
   };
   for (const testCase of Object.values(cases)) {
-    const { mapped = [4001, 59000], backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
+    const { mapped = [4001, 59000], rounds = 1, backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
     const root = journeyRoot();
     const { commands } = stubDevice({ ...testCase, mapped });
     host.processArguments = () => (backend ? "xtask e2e serve" : "private-adb-sentinel");
@@ -1811,7 +1773,8 @@ it("Android journeys start only when the API and both port mappings are reachabl
     expect(commands.findIndex(([tool]) => tool === "synthetic-maestro")).toBe(reason ? -1 : commands.length - 1);
     const missing = [4001, 59000].filter((port) => !mapped.includes(port));
     const repairs = commands.filter(([, , , action, argument]) => action === "reverse" && argument !== "--list");
-    expect(repairs.map((command) => command.slice(4))).toEqual(missing.map((port) => [`tcp:${port}`, `tcp:${port}`]));
+    const round = missing.map((port) => [`tcp:${port}`, `tcp:${port}`]);
+    expect(repairs.map((command) => command.slice(4))).toEqual(Array.from({ length: rounds }, () => round).flat());
     expect(results[0].deviceForwardingRestored).toBe(missing.length > 0 && !reason ? true : undefined);
     const failure = join(root, "artifacts/failures/calendar-synthetic.json");
     if (reason) {
@@ -1850,6 +1813,34 @@ it("failed Android journey records connectivity without repairing it and iOS is 
       expect(commands.some(([, , , action, argument]) => action === "reverse" && argument !== "--list")).toBe(false);
     }
   }
+});
+
+it("the disposable API starts again when it exits before answering, at most the given times", async () => {
+  const root = journeyRoot();
+  const starts = join(root, "starts");
+  const exits = [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(starts)}, "x"); process.exit(1)`];
+  host.waitUrl = () => new Promise(() => undefined);
+  await expect(serveApi(exits, 2, 0)).rejects.toThrow("The disposable API did not become ready");
+  expect(readFileSync(starts, "utf8")).toBe("xx");
+  host.waitUrl = async () => undefined;
+  await serveApi([process.execPath, "-e", "setTimeout(() => undefined, 30000)"], 2, 0);
+  process.kill(Number(readFileSync(join(root, "private/backend.pid"), "utf8")), "SIGKILL");
+});
+
+it("an Android mapping that vanishes while a journey runs is restored before it ends", async () => {
+  journeyRoot();
+  const { commands, ports } = stubDevice();
+  host.processArguments = () => "xtask e2e serve";
+  host.waitUrl = async () => undefined;
+  runDeps.runMaestro = async (_command, _env, log) => {
+    ports.delete(4001);
+    await Bun.sleep(2500);
+    write(log, "1/1 Flow Passed");
+    return ports.has(4001) ? 0 : 1;
+  };
+  expect(await runJourney("android", "calendar", "synthetic.yaml", [])).toBe(true);
+  const repairs = commands.filter(([, , , action, argument]) => action === "reverse" && argument !== "--list");
+  expect(repairs.map((command) => command.slice(4))).toEqual([["tcp:4001", "tcp:4001"]]);
 });
 
 it("failure hierarchies preserve selectors and states without credentials", () => {
@@ -1986,4 +1977,14 @@ it("an archive cannot write outside its destination", () => {
   rmSync(escaped);
   expect(() => extract(archive, join(root, "target"))).toThrow(/Unsafe archive path/);
   expect(existsSync(escaped)).toBe(false);
+});
+
+it("shows only the API warnings and errors written during the journey", () => {
+  const log = join(temp(), "backend.log");
+  const earlier = "\x1b[31mERROR\x1b[0m earlier journey\n";
+  const start = Buffer.byteLength(earlier);
+  write(log, `${earlier}  INFO listening\n\x1b[33m WARN\x1b[0m Request failed code=UNAUTHENTICATED\n ERROR Request failed code=INTERNAL\n`);
+  expect(apiProblems(log, start)).toEqual([" WARN Request failed code=UNAUTHENTICATED", " ERROR Request failed code=INTERNAL"]);
+  expect(apiProblems(log, start, 1)).toEqual([" ERROR Request failed code=INTERNAL"]);
+  expect(apiProblems(join(temp(), "missing.log"), 0)).toEqual([]);
 });

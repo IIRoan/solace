@@ -36,6 +36,7 @@ export function MessageListRowContextMenu({
   const { canReportSpam, canNotSpam } = spamActions;
   const isBulk = messageIds.length > 1;
   const {
+    onArchive,
     onMarkAsUnread,
     onMarkAsRead,
     onBulkMarkAsUnread,
@@ -52,6 +53,9 @@ export function MessageListRowContextMenu({
 
   return (
     <>
+      {onArchive ? (
+        <DropdownItem icon={Icon.Archive} label="Archive" onSelect={() => onArchive(messageIds)} />
+      ) : null}
       {isRead ? (
         <DropdownItem
           icon={Icon.EnvelopeUnread}

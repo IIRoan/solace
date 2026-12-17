@@ -1,4 +1,4 @@
-import { z } from "@workspace/calendar-core/zod";
+import * as z from "@workspace/calendar-core/zod";
 import type { authClient } from "./auth-client";
 
 const cachedDate = z.union([z.iso.datetime(), z.date()]).transform((value) =>

@@ -3,5 +3,5 @@ import { join } from "node:path";
 
 import { glob, host, REPO, unpack } from "./common.ts";
 
-const workflows = glob("{native-e2e*,web-e2e}.yml", join(REPO, ".github/workflows"));
+const workflows = glob("{native-e2e*,web-e2e,ci-heal}.yml", join(REPO, ".github/workflows"));
 host.run([unpack("actionlint", "actionlint"), ...workflows]);

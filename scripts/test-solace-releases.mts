@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -77,6 +77,57 @@ test("verify the Flux artifact digest before extracting its release request", as
   await assert.rejects(readRequests(api, download), /integrity check/);
 });
 
+test("the planner replaces the complete request atomically and leaves it untouched on retry", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "solace-release-planner-"));
+  const path = join(cwd, "requests.json");
+  const snapshot = () => {
+    const file = openSync(path, "r");
+    try {
+      return { contents: readFileSync(file, "utf8"), inode: fstatSync(file).ino };
+    } finally {
+      closeSync(file);
+    }
+  };
+  const git = (...args: string[]) => execFileSync("git", [
+    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args,
+  ], { cwd, encoding: "utf8" }).trim();
+  const plan = (before: string, head: string) => execFileSync(process.execPath, [
+    "--no-env-file", join(import.meta.dir, "solace-release-request.mts"), before, head, path,
+  ], { cwd, stdio: "pipe" });
+  try {
+    git("init", "-q");
+    git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "initial");
+    const before = git("rev-parse", "HEAD");
+    plan(before, before);
+    const initial = snapshot();
+    assert.deepEqual(JSON.parse(initial.contents).data, { sourceRevision: before });
+    mkdirSync(join(cwd, "apps/stalwart"), { recursive: true });
+    writeFileSync(join(cwd, "apps/stalwart/Dockerfile"), "FROM scratch\n");
+    git("add", "apps/stalwart/Dockerfile");
+    git("commit", "--no-gpg-sign", "-qm", "mail image");
+    const head = git("rev-parse", "HEAD");
+    plan(before, head);
+    const updated = snapshot();
+    assert.notEqual(updated.inode, initial.inode);
+    assert.deepEqual(JSON.parse(updated.contents).data, { sourceRevision: head, stalwart: head });
+    plan(before, head);
+    assert.deepEqual(snapshot(), updated);
+    writeFileSync(path, "invalid");
+    assert.throws(() => plan(before, head));
+    assert.equal(snapshot().contents, "invalid");
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
+});
+
+test("the Stalwart installer and test image target the same upstream release", () => {
+  const read = (path: string) => readFileSync(new URL(`../apps/stalwart/${path}`, import.meta.url), "utf8");
+  const reference = /^FROM (stalwartlabs\/stalwart:v(\d+\.\d+\.\d+)@sha256:[a-f0-9]{64}) AS installer$/m.exec(read("Dockerfile"));
+  assert.ok(reference, "pin the official Stalwart installer by version and digest");
+  assert.ok(read("test-env/Dockerfile").split("\n").includes(`FROM ghcr.io/${reference[1]}`));
+  assert.ok(read("scripts/install-stalwart.sh").includes(`/stalwart-v${reference[2]}-solace.`));
+});
+
 test("only changes in production build inputs request images", () => {
   for (const path of stalwartFiles) assert.ok(existsSync(new URL(`../apps/stalwart/${path}`, import.meta.url)), path);
   for (const [paths, expected] of [
@@ -85,11 +136,14 @@ test("only changes in production build inputs request images", () => {
     [["apps/notifications/src/event_reminder.html"], []],
     [["apps/backend/src/integrations/stalwart/mailer.rs"], []],
     [["Cargo.lock"], []],
-    [["apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
+    [["apps/stalwart/scripts/install-stalwart.sh"], ["stalwart"]],
+    [["apps/stalwart/.dockerignore"], ["stalwart"]],
+    [["apps/stalwart/Dockerfile.binary", "apps/stalwart/scripts/build-stalwart.sh", "apps/stalwart/stalwart-subject-search.patch"], []],
+    [["apps/stalwart/scripts/healthcheck.rs"], ["stalwart"]],
     [["apps/stalwart/test-env/Dockerfile.gateway", "apps/stalwart/tests/healthcheck.test.mts", "apps/stalwart/backend-gate.cfg", "apps/stalwart/admin-gate.lua"], []],
     [[".zeabur/solace-mail/data.yaml", "apps/stalwart/README.md", "apps/web/app/page.tsx"], []],
     [[".zeabur/solace-mail/stalwart-config/plan.ndjson", "apps/stalwart/stalwart/provisioner-role.ndjson"], []],
-    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.sh"], ["stalwart"]],
+    [["apps/backend/Dockerfile", "apps/stalwart/scripts/healthcheck.rs"], ["stalwart"]],
   ]) {
     assert.deepEqual(affected(paths), new Set(expected), paths.join(", "));
   }

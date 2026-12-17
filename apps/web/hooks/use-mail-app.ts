@@ -189,6 +189,8 @@ export type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
 
 /** The message the reader opens when a remove takes away the open one; absent or `null` closes it. */
 type MailAdvanceOptions = { advanceTo?: string | null };
+/** A folder created this turn is not in the state the move reads yet, so its name travels along. */
+type MailMoveOptions = MailAdvanceOptions & { targetName?: string };
 
 const log = createLogger("mail-app");
 
@@ -2606,7 +2608,7 @@ export function useMailApp() {
   const handleMoveMessage = async (
     targetMailboxId: string,
     messageId?: string,
-    options?: MailAdvanceOptions,
+    options?: MailMoveOptions,
   ) => {
     const targetId = messageId ?? selectedMessageId;
     if (!activeMailbox || !targetId) return;
@@ -2625,7 +2627,7 @@ export function useMailApp() {
     const undoMs = listSettings.undoToastDurationMs;
 
     let undone = false;
-    toast(`Moved to ${targetMailbox?.name ?? "mailbox"}.`, {
+    toast(`Moved to ${targetMailbox?.name ?? options?.targetName ?? "mailbox"}.`, {
       duration: undoMs,
       action: {
         label: "Undo",
@@ -2933,7 +2935,7 @@ export function useMailApp() {
   const handleBulkMove = async (
     messageIds: string[],
     targetMailboxId: string,
-    options?: MailAdvanceOptions,
+    options?: MailMoveOptions,
   ) => {
     if (!activeMailbox || messageIds.length === 0) return;
     const idSet = new Set(messageIds);
@@ -2953,7 +2955,7 @@ export function useMailApp() {
         (m) => m.id === targetMailboxId,
       );
       toast(
-        `Moved ${messageIds.length} to ${targetMailbox?.name ?? "mailbox"}.`,
+        `Moved ${messageIds.length} to ${targetMailbox?.name ?? options?.targetName ?? "mailbox"}.`,
       );
     };
     await moveMessages().catch((error: unknown) => {
@@ -2962,6 +2964,33 @@ export function useMailApp() {
         error instanceof Error ? error.message : "Could not move the messages.",
       );
     }).finally(() => setIsBusy(false));
+  };
+
+  const handleArchiveMessages = async (
+    messageIds: string[],
+    options?: MailAdvanceOptions,
+  ) => {
+    if (!activeMailbox || messageIds.length === 0) return;
+    const archive = await activeMailbox.client
+      .ensureArchiveMailbox(activeMailbox.session, activeMailbox.mailboxes)
+      .catch((error: unknown) => {
+        log.error("Failed to create the Archive folder", error);
+        toast.error("Could not create the Archive folder.");
+        return null;
+      });
+    if (!archive) return;
+    if (!activeMailbox.mailboxes.some((m) => m.id === archive.id)) {
+      setActiveMailbox((cur) =>
+        cur ? { ...cur, mailboxes: [...cur.mailboxes, archive] } : cur,
+      );
+    }
+    const moveOptions = { ...options, targetName: archive.name };
+    const [onlyId] = messageIds;
+    if (messageIds.length === 1 && onlyId) {
+      await handleMoveMessage(archive.id, onlyId, moveOptions);
+    } else {
+      await handleBulkMove(messageIds, archive.id, moveOptions);
+    }
   };
 
   const handleBulkMarkAsUnread = async (messageIds: string[]) => {
@@ -3668,6 +3697,7 @@ export function useMailApp() {
     handleMarkAsRead,
     handleBulkDelete,
     handleBulkMove,
+    handleArchiveMessages,
     handleBulkMarkAsUnread,
     handleBulkMarkAsRead,
     handleMarkMailboxAsRead,

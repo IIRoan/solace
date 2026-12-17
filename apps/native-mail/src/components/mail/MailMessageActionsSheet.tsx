@@ -193,7 +193,6 @@ function MessageMenuContent({
   const role = actions.currentMailboxRole;
   const isTrash = role === "trash";
   const isSpam = isSpamMailboxRole(role);
-  const isArchive = role === "archive";
 
   return (
     <>
@@ -217,7 +216,7 @@ function MessageMenuContent({
             label="Forward"
             onPress={actions.handleForward}
           />
-          {actions.archiveMailboxId && !isArchive ? (
+          {actions.canArchive ? (
             <SheetRow
               variant="mail"
               icon="archive"

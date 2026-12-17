@@ -13,11 +13,12 @@ use solace_api_tests::stalwart::{provision_key, url_host_port};
 use sqlx::{Connection, Executor, PgConnection};
 
 const POSTGRES_CONTAINER: &str = "solace-test-pg";
-const POSTGRES_IMAGE: &str = "docker.io/library/postgres:18";
+// Docker Hub limits anonymous pulls per runner IP, so CI pulls the same images through Google's mirror.
+const POSTGRES_IMAGE: &str = "mirror.gcr.io/library/postgres:18";
 const STALWART_CONTAINER: &str = "solace-test-stalwart";
 const STALWART_IMAGE: &str = "localhost/solace-test-stalwart";
 const S3_CONTAINER: &str = "solace-test-s3";
-const S3_IMAGE: &str = "docker.io/adobe/s3mock:4.10.0";
+const S3_IMAGE: &str = "mirror.gcr.io/adobe/s3mock:4.10.0";
 
 pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
