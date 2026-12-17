@@ -106,7 +106,7 @@ export function createHealer(api: Api, repo: string, log: (line: string) => void
     if (target.run_attempt >= MAX_ATTEMPTS || (await isSuperseded(target))) return false;
     for (const job of (await jobs(target)).filter((candidate) => failed(candidate.conclusion))) {
       if (brokenByRunner(job, await annotations(job))) {
-        await rerunFailed(target, `"${job.name}" lost its runner`);
+        await rerunFailed(target, `GitHub's runner failed "${job.name}"`);
         return true;
       }
     }
