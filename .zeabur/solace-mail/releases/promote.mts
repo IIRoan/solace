@@ -22,6 +22,8 @@ export const IMAGES = {
   api: ["SOLACE_API_IMAGE", "solace-api", "api"],
   notifications: ["SOLACE_NOTIFICATIONS_IMAGE", "notifications", "worker"],
 } as const;
+const RELEASE_IMAGES = `${GITOPS}solace-release-images`;
+const MIGRATION_SUBMITTED = "solace.onl/migration-submitted";
 const A = "SOLACE_STALWART_A_IMAGE";
 const B = "SOLACE_STALWART_B_IMAGE";
 
@@ -236,6 +238,9 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
   if (!REVISION.test(revision)) return;
   const image = nativeImage(build, "api", revision);
   if (!image) return;
+  // A finished Job expires before the next build, so its name alone cannot deduplicate later watch events.
+  const { metadata } = await api<{ metadata: Metadata }>(RELEASE_IMAGES);
+  if (metadata.annotations?.[MIGRATION_SUBMITTED] === revision) return;
   const { spec: { template } } = await api<Workload>(`${DEPLOYMENTS}solace-api`);
   const server = template.spec.containers.find(({ name }) => name === "api");
   if (!server) throw Error("Release workload has no api container");
@@ -248,7 +253,7 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
     spec: {
       // Kubernetes' doubling retry delays spread ten attempts over about 35 minutes, enough to outlast a database failover.
       backoffLimit: 10,
-      ttlSecondsAfterFinished: 7 * 24 * 3600,
+      ttlSecondsAfterFinished: 300,
       template: {
         metadata: { labels },
         spec: {
@@ -264,15 +269,17 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
     return;
   }
   if (status !== 201 && status !== 409) throw Error(`Migration Job request failed (${status})`);
+  await api(RELEASE_IMAGES, {
+    metadata: { resourceVersion: metadata.resourceVersion, annotations: { [MIGRATION_SUBMITTED]: revision } },
+  });
   if (status === 201) console.info(`Started migrations for ${revision.slice(0, 12)}`);
 }
 
 export async function promote(api: Kubernetes, getRequests = readRequests) {
   const requests = await getRequests(api);
-  const path = `${GITOPS}solace-release-images`;
-  const current = await api<{ metadata: Metadata; data?: Record<string, string> }>(path);
+  const current = await api<{ metadata: Metadata; data?: Record<string, string> }>(RELEASE_IMAGES);
   const pins = current.data ?? {};
-  const write = (data: Record<string, string>) => api(path, {
+  const write = (data: Record<string, string>) => api(RELEASE_IMAGES, {
     metadata: { resourceVersion: current.metadata.resourceVersion }, data,
   });
   if (!Object.keys(pins).length) {

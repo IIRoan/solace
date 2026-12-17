@@ -4,6 +4,7 @@ metadata:
   name: stalwart-config
   namespace: solace-mail
 spec:
+  revisionHistoryLimit: 5
   # A plan that keeps failing is reported as a failed deployment after three minutes.
   progressDeadlineSeconds: 180
   strategy:
