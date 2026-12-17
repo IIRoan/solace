@@ -132,6 +132,12 @@ function check(flux: string, gatewayDir?: string): void {
       for (const [name, container, command] of PROCESS_TYPES) {
         assert.deepEqual(findContainer(findResource(docs, "Deployment", name), container).args, [command], name);
       }
+      for (const name of ["stalwart-a-log-retention", "stalwart-b-log-retention"]) {
+        const { spec } = findResource(docs, "CronJob", name);
+        assert.equal(spec.successfulJobsHistoryLimit, 0, name);
+        assert.equal(spec.failedJobsHistoryLimit, 2, name);
+        assert.equal(spec.concurrencyPolicy, "Forbid", name);
+      }
       checkRedis(docs, network);
       for (const name of ["app-database", "mail-database"]) {
         const { parameters } = findResource(docs, "Cluster", name).spec.postgresql;

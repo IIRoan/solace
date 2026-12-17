@@ -553,7 +553,7 @@ spec:
                 claimName: stalwart-a-logs
   schedule: 37 2 * * *
   startingDeadlineSeconds: 1800
-  successfulJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 0
   suspend: false
   timeZone: Etc/UTC
 ---
@@ -634,6 +634,6 @@ spec:
                 claimName: stalwart-b-logs
   schedule: 37 2 * * *
   startingDeadlineSeconds: 1800
-  successfulJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 0
   suspend: false
   timeZone: Etc/UTC
