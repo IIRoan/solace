@@ -124,7 +124,7 @@ test("the Stalwart installer and test image target the same upstream release", (
   const read = (path: string) => readFileSync(new URL(`../apps/stalwart/${path}`, import.meta.url), "utf8");
   const reference = /^FROM (stalwartlabs\/stalwart:v(\d+\.\d+\.\d+)@sha256:[a-f0-9]{64}) AS installer$/m.exec(read("Dockerfile"));
   assert.ok(reference, "pin the official Stalwart installer by version and digest");
-  assert.ok(read("test-env/Dockerfile").split("\n").includes(`FROM ${reference[1]}`));
+  assert.ok(read("test-env/Dockerfile").split("\n").includes(`FROM ghcr.io/${reference[1]}`));
   assert.ok(read("scripts/install-stalwart.sh").includes(`/stalwart-v${reference[2]}-solace.`));
 });
 
