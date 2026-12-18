@@ -930,6 +930,12 @@ spec:
       method: any
       number: 1
   primaryUpdateMethod: switchover
+  plugins:
+    - enabled: true
+      isWALArchiver: true
+      name: barman-cloud.cloudnative-pg.io
+      parameters:
+        barmanObjectName: mail-database-backups
   primaryUpdateStrategy: unsupervised
   primaryLease:
     leaseDurationSeconds: 10
