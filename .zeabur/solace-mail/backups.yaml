@@ -1,0 +1,68 @@
+# Zeabur's CloudNativePG backups: barman-cloud sends base backups and WAL through the Storj gateway, which encrypts them before upload.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  labels:
+    zeabur.com/database: app-database
+  name: app-database-backups
+  namespace: solace-mail
+spec:
+  configuration:
+    data:
+      compression: gzip
+    destinationPath: s3://zeabur-backups/cnpg/solace
+    endpointURL: http://storj-gateway-solace-db.velero.svc:7777
+    s3Credentials:
+      accessKeyId:
+        key: ACCESS_KEY_ID
+        name: app-database-backups-s3
+      region:
+        key: REGION
+        name: app-database-backups-s3
+      secretAccessKey:
+        key: ACCESS_SECRET_KEY
+        name: app-database-backups-s3
+    wal:
+      compression: gzip
+  instanceSidecarConfiguration:
+    resources:
+      limits:
+        memory: 256Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+  retentionPolicy: 14d
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  labels:
+    zeabur.com/database: mail-database
+  name: mail-database-backups
+  namespace: solace-mail
+spec:
+  configuration:
+    data:
+      compression: gzip
+    destinationPath: s3://zeabur-backups/cnpg/solace
+    endpointURL: http://storj-gateway-solace-db.velero.svc:7777
+    s3Credentials:
+      accessKeyId:
+        key: ACCESS_KEY_ID
+        name: mail-database-backups-s3
+      region:
+        key: REGION
+        name: mail-database-backups-s3
+      secretAccessKey:
+        key: ACCESS_SECRET_KEY
+        name: mail-database-backups-s3
+    wal:
+      compression: gzip
+  instanceSidecarConfiguration:
+    resources:
+      limits:
+        memory: 256Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+  retentionPolicy: 14d

@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database-backups
+  namespace: solace-mail
+spec:
+  podSelector:
+    matchExpressions:
+      - key: cnpg.io/cluster
+        operator: In
+        values: [app-database, mail-database]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: velero
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: storj-gateway-solace-db
+      ports:
+        - port: 7777
+          protocol: TCP
