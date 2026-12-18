@@ -37,10 +37,12 @@ it("keeps database plaintext on loopback and authenticates the primary service o
     "sni str(mail-database-rw)",
     'ca-file "${STALWART_DATABASE_CA_PATH}"',
     "resolvers default init-addr libc,none",
+    "check no-check-ssl inter 2s fall 2 rise 1 on-marked-down shutdown-sessions",
+    "srvtcpka-idle 10s",
   ]) {
     assert.ok(DATABASE.includes(option), option);
   }
-  assert.doesNotMatch(DATABASE, /verify none|\bbackup\b|\bcheck\b/);
+  assert.doesNotMatch(DATABASE, /verify none|\bbackup\b|(?<!no-)check-ssl/);
 });
 
 describe("PostgreSQL TLS gateway", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY", timeout: 30_000 }, () => {
@@ -285,6 +287,38 @@ describe("PostgreSQL TLS gateway", { skip: HAPROXY ? false : "set HAPROXY_TEST_B
     assert.equal(await probe(), "synthetic-rotation-probe");
     assert.equal(gate.exitCode, null);
     await assert.rejects(watchDatabaseCa(join(directory, "missing/ca.crt"), socketPath, 0), { code: "ENOENT" });
+  });
+
+  it("cuts sessions to a primary that stops answering instead of leaving them hanging", async (t) => {
+    const held: tls.TLSSocket[] = [];
+    let answering = true;
+    const upstream = tls.createServer({ key, cert, ALPNProtocols: ["postgresql"] }, (socket) => {
+      held.push(socket);
+      socket.on("error", () => {});
+      socket.on("data", (data) => {
+        if (answering) socket.write(data);
+      });
+    });
+    t.after(() => {
+      for (const socket of held) socket.destroy();
+      upstream.close();
+    });
+    const upstreamPort = await listen(upstream);
+    const port = await freePort();
+    const config = join(directory, "failover.cfg");
+    writeFileSync(config, `global\n    nbthread 1\ndefaults\n    timeout connect 1s\n    timeout client 2s\n    timeout server 2s\nresolvers default\n    nameserver unused 127.0.0.1:53\n${DATABASE.replace("127.0.0.1:15432", `127.0.0.1:${port}`).replace(UPSTREAM, `127.0.0.1:${upstreamPort}`)}`);
+    const gate = await startGate(config, { STALWART_DATABASE_CA_PATH: join(directory, "ca.crt") }, port);
+    t.after(() => stopGate(gate));
+    const pooled = net.connect(port, "127.0.0.1");
+    pooled.on("error", () => {});
+    t.after(() => pooled.destroy());
+    const reply = once(pooled, "data");
+    pooled.write("before-failure");
+    assert.equal((await reply)[0].toString(), "before-failure");
+    answering = false;
+    upstream.close();
+    pooled.write("during-failure");
+    await once(pooled, "close", { signal: AbortSignal.timeout(10_000) });
   });
 
 });

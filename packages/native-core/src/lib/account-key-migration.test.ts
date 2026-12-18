@@ -1,3 +1,4 @@
+import { accountWithHistory } from "../../../e2ee/src/__tests__/account-key-fixture";
 import { webcrypto } from "node:crypto";
 import { stubArgon2id } from "../../../e2ee/src/__tests__/envelope-fixtures";
 import {
@@ -11,7 +12,6 @@ import {
 import { createNativeCryptoProvider } from "./native-crypto-provider";
 import {
   registerDeviceForSession,
-  migratePasswordAccountKeys,
   unwrapStoredDeviceKeys,
 } from "./native-e2ee-provider";
 import {
@@ -20,7 +20,6 @@ import {
 } from "./secure-store-chunked";
 import { SECURE_STORE_KEYS } from "./constants";
 import * as SecureStore from "expo-secure-store";
-import { calendarApiService } from "./api";
 
 jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 jest.mock("expo-crypto", () => {
@@ -34,7 +33,6 @@ jest.mock("expo-crypto", () => {
 });
 jest.mock("./api", () => ({
   getAuthHeaders: () => ({}),
-  calendarApiService: { migrateAccountKeys: jest.fn() },
 }));
 jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async () => undefined),
@@ -63,7 +61,7 @@ it("restores a migrated native device from secure local storage and ignores subs
     argon2id: stubArgon2id,
   });
   const old = await e2ee.generateAccountKey();
-  const account = await e2ee.migrateAccountKey(old);
+  const account = await accountWithHistory(e2ee, old);
   const search = await e2ee.generateBlindIndexKey();
   const originalFetch = globalThis.fetch;
   const fetchMock = jest.fn(
@@ -121,7 +119,8 @@ it("stops a late device registration before persisting keys after the account ch
   const e2ee = createE2eeModule(createNativeCryptoProvider(), {
     argon2id: stubArgon2id,
   });
-  const accountKey = await e2ee.migrateAccountKey(
+  const accountKey = await accountWithHistory(
+    e2ee,
     await e2ee.generateAccountKey(),
   );
   const blindIndexKey = await e2ee.generateBlindIndexKey();
@@ -195,60 +194,6 @@ it("keeps the active device snapshot when an older restore finishes after an acc
   );
 });
 
-it.each([false, true])(
-  "does not activate native legacy writers after migration fails: changed=%s",
-  async (changed) => {
-    const e2ee = createE2eeModule(createNativeCryptoProvider(), {
-      argon2id: stubArgon2id,
-    });
-    const accountKey = await e2ee.generateAccountKey();
-    const blindIndexKey = await e2ee.generateBlindIndexKey();
-    const envelope = await e2ee.createPasswordEnvelope(
-      accountKey,
-      blindIndexKey,
-      "existing-password",
-    );
-    jest
-      .mocked(calendarApiService.migrateAccountKeys)
-      .mockRejectedValueOnce({ statusCode: 503 });
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = jest.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            devices: [],
-            passwordEnvelope: changed
-              ? { ...envelope, wrappedAccountKey: "changed-elsewhere" }
-              : envelope,
-          }),
-          { status: 200 },
-        ),
-    );
-    const stored = {
-      ...envelope,
-      kdfMemoryKiB: envelope.kdfMemoryKiB ?? null,
-      kdfParallelism: envelope.kdfParallelism ?? null,
-      id: "envelope",
-      userId: "user-test",
-      createdAt: new Date("2026-11-30T00:00:00.000Z"),
-      updatedAt: new Date("2026-11-30T00:00:00.000Z"),
-    };
-    try {
-      const migration = migratePasswordAccountKeys(
-        e2ee,
-        "https://api.solace.test",
-        "existing-password",
-        "owner@example.test",
-        stored,
-        { accountKey, blindIndexKey },
-      );
-      await expect(migration).rejects.toEqual({ statusCode: 503 });
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  },
-);
-
 it("binds background writes to one native unlock instance", async () => {
   const { createNativeE2eeProvider } = await import("./native-e2ee-provider");
   const e2ee = createE2eeModule(createNativeCryptoProvider());
@@ -285,7 +230,7 @@ async function notificationFixture() {
   const crypto = createNativeCryptoProvider();
   const e2ee = createE2eeModule(crypto);
   const retired = await e2ee.generateAccountKey();
-  const accountKey = await e2ee.migrateAccountKey(retired);
+  const accountKey = await accountWithHistory(e2ee, retired);
   const oldKey = await importNotificationKey(
     crypto,
     await deriveNotificationKeyBytes(crypto, retired),
@@ -384,7 +329,7 @@ async function progressFixture() {
     userId: "synthetic-user",
     deviceId: "synthetic-device",
     apiBaseUrl: "http://api.test",
-    accountKey: await e2ee.migrateAccountKey(await e2ee.generateAccountKey()),
+    accountKey: await accountWithHistory(e2ee, await e2ee.generateAccountKey()),
     blindIndexKey: await e2ee.generateBlindIndexKey(),
   };
   const { createNativeE2eeProvider } = await import("./native-e2ee-provider");

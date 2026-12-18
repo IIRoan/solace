@@ -39,6 +39,9 @@ pub enum AppError {
     RateLimited { message: String, retry_after: u64 },
     #[error("{message}")]
     Upstream { status: StatusCode, message: String },
+    /// The database is unreachable or switching primaries; clients retry and tell the user.
+    #[error("Solace is briefly unavailable. Try again in a moment.")]
+    Unavailable,
     /// Anything unexpected; the client only sees the generic 500.
     #[error("{0}")]
     Internal(String),
@@ -78,6 +81,7 @@ impl AppError {
             Self::Conflict(_) => "CONFLICT",
             Self::RateLimited { .. } => "RATE_LIMIT",
             Self::Upstream { .. } => "UPSTREAM_SERVICE",
+            Self::Unavailable => "SERVICE_UNAVAILABLE",
             Self::Internal(_) => "UNKNOWN",
         }
     }
@@ -93,6 +97,7 @@ impl AppError {
             Self::Conflict(_) => (StatusCode::CONFLICT, "Conflict"),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests"),
             Self::Upstream { status, .. } => (*status, "Upstream Service Error"),
+            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"),
         }
     }
@@ -126,7 +131,38 @@ impl From<sea_orm::DbErr> for AppError {
         ) {
             return Self::Conflict("Resource already exists".into());
         }
+        if database_unavailable(&error) {
+            tracing::warn!(error = %telemetry::redact_pii(&error.to_string()), "Database unavailable");
+            return Self::Unavailable;
+        }
         Self::internal(error)
+    }
+}
+
+/// Seconds a client waits before retrying a 503; a primary switchover takes about a minute.
+const UNAVAILABLE_RETRY_AFTER: u64 = 5;
+
+/// Lost connections, an exhausted pool, and a server shutting down, starting up or demoted to a read-only standby.
+pub fn database_unavailable(error: &sea_orm::DbErr) -> bool {
+    use sea_orm::sqlx::Error;
+    use sea_orm::{DbErr, RuntimeErr};
+    match error {
+        DbErr::ConnectionAcquire(_) | DbErr::Conn(_) => true,
+        DbErr::Exec(RuntimeErr::SqlxError(error)) | DbErr::Query(RuntimeErr::SqlxError(error)) => {
+            match error.as_ref() {
+                Error::Io(_)
+                | Error::Tls(_)
+                | Error::PoolTimedOut
+                | Error::PoolClosed
+                | Error::WorkerCrashed => true,
+                Error::Database(error) => error.code().is_some_and(|code| {
+                    code.starts_with("08")
+                        || matches!(code.as_ref(), "57P01" | "57P02" | "57P03" | "25006")
+                }),
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 
@@ -156,10 +192,15 @@ impl IntoResponse for AppError {
         if let Ok(value) = HeaderValue::from_str(&request_id) {
             response.headers_mut().insert("x-request-id", value);
         }
-        if let Self::RateLimited { retry_after, .. } = &self {
+        let retry_after = match &self {
+            Self::RateLimited { retry_after, .. } => Some(*retry_after),
+            Self::Unavailable => Some(UNAVAILABLE_RETRY_AFTER),
+            _ => None,
+        };
+        if let Some(retry_after) = retry_after {
             response
                 .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(*retry_after));
+                .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
         }
         response
     }
@@ -258,6 +299,20 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body["message"], json!(GENERIC_SERVER_ERROR));
         assert!(!body.to_string().contains("relation"));
+    }
+
+    #[tokio::test]
+    async fn lost_database_connections_are_retryable_503s() {
+        use sea_orm::{ConnAcquireErr, DbErr, RuntimeErr, sqlx};
+        let reset = DbErr::Query(RuntimeErr::SqlxError(std::sync::Arc::new(sqlx::Error::Io(
+            std::io::Error::other("connection reset"),
+        ))));
+        for error in [DbErr::ConnectionAcquire(ConnAcquireErr::Timeout), reset] {
+            let (status, _, retry_after, body) = render(AppError::from(error)).await;
+            assert_eq!((status.as_u16(), retry_after.as_deref()), (503, Some("5")));
+            assert_eq!(body["error"], json!("Service Unavailable"));
+            assert!(!body.to_string().contains("reset"));
+        }
     }
 
     #[tokio::test]

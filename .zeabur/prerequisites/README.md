@@ -2,6 +2,8 @@
 
 These manifests define Solace's namespace, services, network policies, application Ingresses, native Builds and release-controller permissions. Administrators apply them separately from the workload stages. Global Helm configuration, Flux controllers/access, storage classes, shared ingress controllers, tunnel services and cluster admission policies are owned by the private [IIRoan/zeabur](https://github.com/IIRoan/zeabur) repository.
 
+Solace's public Ingress, its certificate and the ExternalName Services it routes to live in the `public-edge` namespace, because the shared proxy may read Secrets only there; keep every other Secret out of `public-edge`. The certificate's `solace-public` ClusterIssuer and its Cloudflare token in `cert-manager` belong to the private repository.
+
 The frontend build reads Chainguard pull credentials from the existing `chainguard-registry` Secret through `spec.output.pushSecretRef`. Label that Secret `builder.zeabur.com/push-credentials=true` so the builder can read it. Its job combines those credentials with the scoped Zot push token.
 
 Review server-side diffs and preserve the existing field owners, Secret references, volume bindings and resource names. Apply only the resources changed by the deployment. Never reinitialize the live release-image ConfigMap or retarget Stalwart's active Build while applying unrelated prerequisites.

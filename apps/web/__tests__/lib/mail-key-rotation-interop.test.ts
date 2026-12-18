@@ -1,3 +1,4 @@
+import { rekeyMailKeys } from "../../../../packages/calendar-core/test-fixtures/mail-key-history";
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import * as openpgp from "openpgp";
 import { registerAccountKeyRing } from "@workspace/e2ee";
@@ -5,10 +6,7 @@ import { MAIL_PGP_KEY_GENERATION_PROFILE } from "@workspace/calendar-core/mail-p
 import {
   isPostQuantumMailKey,
   mailVerificationKeys,
-  rekeyMailKeys,
-  rotateMailVaultKey,
   supportsPostQuantumMailKeys,
-  type MailKeyRotationRequest,
 } from "@workspace/calendar-core/mail-key-rotation";
 import { mailVaultFixtures } from "../../../../packages/calendar-core/src/__tests__/fixtures/mail-vault-fixtures";
 import {
@@ -77,7 +75,7 @@ describe("post-quantum mail key rotation with the shipped OpenPGP build", () => 
     expect(supportsPostQuantumMailKeys(openpgp)).toBe(true);
   });
 
-  it("rotates the committed version 1 vault without losing its mail, under a secret only the version 2 account key opens", async () => {
+  it("opens mail from the historical vault with a current keyring and keeps its new secret bound to the current root", async () => {
     const oldRoot = await crypto.subtle.importKey(
       "raw",
       new Uint8Array(Buffer.from(mailVaultFixtures.accountKeyB64, "base64")),
@@ -102,61 +100,48 @@ describe("post-quantum mail key rotation with the shipped OpenPGP build", () => 
       passphrase,
       fixture.kdfParams,
     );
-    const submitted: MailKeyRotationRequest[] = [];
-
-    const rotated = await rotateMailVaultKey({
-      opened: {
+    const nextSecret = generateVaultSecret();
+    const wrappedSecret = await wrapVaultSecret(nextSecret);
+    if (!wrappedSecret)
+      throw new Error("The vault secret could not be sealed.");
+    const keys = await rekeyMailKeys(
+      {
         vault,
         passphrase,
-        stored: {
-          vaultVersion: 1,
-          encryptedVaultB64: fixture.encryptedVaultB64,
-          kdf: "argon2id",
-          kdfParams: fixture.kdfParams,
-          wrappedSecret: fixture.wrappedSecret,
-        },
+        newPassphrase: nextSecret,
+        userIDs: [{ name: "Rotation", email: vault.email }],
       },
-      isCurrent: () => true,
-      generateSecret: generateVaultSecret,
-      sealSecret: wrapVaultSecret,
-      rekey: (keys) =>
-        rekeyMailKeys(
-          { ...keys, userIDs: [{ name: "Rotation", email: vault.email }] },
-          openpgp,
-        ),
-      seal: (next, secret) => createEncryptedMailVault(next, secret),
-      submit: async (request) => {
-        submitted.push(request);
-      },
-    });
-
-    const [request] = submitted;
-    expect(request).toMatchObject({
+      openpgp,
+    );
+    const currentVault = {
+      ...vault,
+      publicKeyArmored: keys.publicKeyArmored,
+      publicKeyFingerprint: keys.fingerprint,
+      encryptedPrivateKeyArmored: keys.privateKeyArmored,
+      previousKeys: keys.previousKeys,
       vaultVersion: 3,
-      wrapAlgorithm: "e2ee-account-key-v2",
-      expectedEncryptedVaultB64: fixture.encryptedVaultB64,
-      fingerprint: rotated.vault.publicKeyFingerprint,
-    });
-    expect(rotated.passphrase).not.toBe(passphrase);
+    };
+    const sealed = await createEncryptedMailVault(currentVault, nextSecret);
+    expect(nextSecret).not.toBe(passphrase);
     expect(
-      rotated.vault.previousKeys?.map((key) => key.publicKeyFingerprint),
+      currentVault.previousKeys?.map((key) => key.publicKeyFingerprint),
     ).toEqual([vault.publicKeyFingerprint.toUpperCase()]);
     expect(
       isPostQuantumMailKey(
-        await openpgp.readKey({ armoredKey: rotated.vault.publicKeyArmored }),
+        await openpgp.readKey({ armoredKey: currentVault.publicKeyArmored }),
       ),
     ).toBe(true);
 
-    const newSecret = await unwrapVaultSecret(request.wrappedSecret, 2);
-    expect(newSecret).toBe(rotated.passphrase);
+    const newSecret = await unwrapVaultSecret(wrappedSecret, 2);
+    expect(newSecret).toBe(nextSecret);
     const reopened = await unlockEncryptedMailVault(
-      request.encryptedVaultB64,
-      rotated.passphrase,
-      request.kdfParams,
+      sealed.encryptedVaultB64,
+      nextSecret,
+      sealed.kdfParams,
     );
-    expect(reopened.kdfParams).toEqual(request.kdfParams);
-    expect({ ...reopened, kdfParams: rotated.vault.kdfParams }).toEqual(
-      rotated.vault,
+    expect(reopened.kdfParams).toEqual(sealed.kdfParams);
+    expect({ ...reopened, kdfParams: currentVault.kdfParams }).toEqual(
+      currentVault,
     );
     await expect(
       openpgp.decryptKey({
@@ -168,13 +153,11 @@ describe("post-quantum mail key rotation with the shipped OpenPGP build", () => 
     ).rejects.toThrow();
 
     await startSession(oldRoot);
-    await expect(
-      unwrapVaultSecret(request.wrappedSecret, 2),
-    ).resolves.toBeNull();
+    await expect(unwrapVaultSecret(wrappedSecret, 2)).resolves.toBeNull();
 
     await loadActiveMailVault({
       privateKeyArmored: reopened.encryptedPrivateKeyArmored,
-      privateKeyPassphrase: rotated.passphrase,
+      privateKeyPassphrase: nextSecret,
       publicKeyArmored: reopened.publicKeyArmored,
       previousPrivateKeysArmored: reopened.previousKeys?.map(
         (key) => key.privateKeyArmored,

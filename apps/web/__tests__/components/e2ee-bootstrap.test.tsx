@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import { act } from "react";
 import {
   afterEach,
   beforeEach,
@@ -27,11 +27,6 @@ jest.mock("@/lib/auth-client", () => ({
 const mockUpgradeStoredEncryption = jest.fn(async () => false);
 jest.mock("@workspace/calendar-client", () => ({
   upgradeStoredEncryption: () => mockUpgradeStoredEncryption(),
-}));
-
-const mockEnsureMailKeyUpgraded = jest.fn(async () => null);
-jest.mock("@/lib/mail/mail-vault-session", () => ({
-  ensureMailKeyUpgraded: () => mockEnsureMailKeyUpgraded(),
 }));
 
 jest.mock("@/lib/calendar-api-service", () => ({
@@ -282,32 +277,6 @@ describe("E2eeBootstrap component", () => {
     expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
   });
 
-  it("signs a restored session still on the first account key out, since only the sign-in password upgrades it", async () => {
-    mockEnsureE2eeBootstrap.mockResolvedValue({
-      activated: true,
-      bootstrap: createBootstrap({ passwordEnvelope: createPasswordEnvelope() }),
-      upgradeRequired: true,
-    });
-
-    await renderComponent();
-
-    expectSignedOutWith("upgrade-required");
-    expect(mockUpgradeStoredEncryption).not.toHaveBeenCalled();
-    expect(mockEnsureMailKeyUpgraded).not.toHaveBeenCalled();
-  });
-
-  it("keeps a restored session on the first account key when signing in again could not upgrade it", async () => {
-    mockEnsureE2eeBootstrap.mockResolvedValue({
-      activated: true,
-      bootstrap: createBootstrap({ passwordEnvelope: createPasswordEnvelope() }),
-    });
-
-    await renderComponent();
-
-    expect(mockEndLockedSession).not.toHaveBeenCalled();
-    expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
-  });
-
   it("keeps a restored session whose account key is current", async () => {
     mockEnsureE2eeBootstrap.mockResolvedValue({
       activated: true,
@@ -331,26 +300,6 @@ describe("E2eeBootstrap component", () => {
     await renderComponent();
 
     expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
-  });
-
-  it("starts the mail key upgrade in the background once this browser unlocks, on any page", async () => {
-    mockEnsureE2eeBootstrap.mockResolvedValue({
-      activated: true,
-      bootstrap: createBootstrap(),
-    });
-    let finish = () => {};
-    mockEnsureMailKeyUpgraded.mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve(null))),
-    );
-
-    await renderComponent();
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    expect(mockEnsureMailKeyUpgraded).toHaveBeenCalledTimes(1);
-    expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
-    finish();
   });
 
   it("removes the password copy earlier builds kept before running the bootstrap", async () => {

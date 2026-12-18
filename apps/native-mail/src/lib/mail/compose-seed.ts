@@ -244,7 +244,6 @@ async function decryptMessageContent(
   const decrypted =
     classifyMessageEncryption(message) === "inline_pgp"
       ? await decryptMailMessage(
-          runtime,
           message.id,
           await resolveInlinePgpArmoredCiphertext({
             message,

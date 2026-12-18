@@ -622,56 +622,6 @@
         }
       }
     },
-    "/api/e2ee/migrate": {
-      "put": {
-        "tags": [
-          "E2EE"
-        ],
-        "summary": "Commits a new account-key generation over the legacy envelope the client opened.",
-        "operationId": "migrateE2eeAccountKeys",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MigrateAccountKeysRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PasswordEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/e2ee/migration": {
-      "get": {
-        "tags": [
-          "E2EE"
-        ],
-        "summary": "The caller's completed migration state; no account identifiers or content are returned.",
-        "operationId": "getEncryptionMigrationStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EncryptionMigrationStatus"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/e2ee/password": {
       "put": {
         "tags": [
@@ -5033,7 +4983,7 @@
       },
       "EncryptionDevice": {
         "type": "object",
-        "description": "A device's public key and the account keys wrapped to it, stored as the client sent them (trimmed).",
+        "description": "Current device rows contain local wrapping markers and empty wrapped-key fields.",
         "required": [
           "id",
           "userId",
@@ -5222,32 +5172,6 @@
           },
           "updatedAt": {
             "$ref": "#/components/schemas/Timestamp"
-          }
-        }
-      },
-      "EncryptionMigrationStatus": {
-        "type": "object",
-        "description": "Migration progress derived from committed key generations and activated mailbox encryption.",
-        "required": [
-          "accountKeyVersion",
-          "mailKeyVersion",
-          "mailRequired",
-          "migrated"
-        ],
-        "properties": {
-          "accountKeyVersion": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "mailKeyVersion": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "mailRequired": {
-            "type": "boolean"
-          },
-          "migrated": {
-            "type": "boolean"
           }
         }
       },
@@ -8169,27 +8093,6 @@
           }
         }
       },
-      "MigrateAccountKeysRequest": {
-        "type": "object",
-        "description": "An unlocked client replaces a legacy root only over the password envelope it actually opened.",
-        "required": [
-          "expectedKdfSalt",
-          "expectedWrappedAccountKey",
-          "passwordEnvelope"
-        ],
-        "properties": {
-          "expectedKdfSalt": {
-            "type": "string"
-          },
-          "expectedWrappedAccountKey": {
-            "type": "string"
-          },
-          "passwordEnvelope": {
-            "$ref": "#/components/schemas/PasswordEnvelopeRequest"
-          }
-        },
-        "additionalProperties": false
-      },
       "NotificationDeleteData": {
         "type": "object",
         "required": [
@@ -8593,7 +8496,7 @@
           },
           "enrollmentAuthKey": {
             "type": "string",
-            "description": "The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned."
+            "description": "The current derived ak1 auth key for initial enrollment; never persisted or returned."
           },
           "expectedKdfSalt": {
             "type": "string"
@@ -9250,13 +9153,6 @@
             "type": "string"
           },
           "wrapAlgorithm": {
-            "type": "string"
-          },
-          "wrappedAccountKey": {
-            "type": "string",
-            "description": "Both or neither; current clients keep their wrapped keys only on the device."
-          },
-          "wrappedSearchKey": {
             "type": "string"
           }
         },

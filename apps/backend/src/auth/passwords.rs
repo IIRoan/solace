@@ -124,10 +124,8 @@ pub async fn change_password(
                 ApiError::message(StatusCode::BAD_REQUEST, "Invalid encryption envelope")
             })?;
         if let Some(keys) = &envelope {
-            let version = e2ee::service::account_key_version(&state.db, &active.user.id).await?;
-            if e2ee::service::has_password_envelope(&state.db, &active.user.id).await?
-                && keys.key_version != version
-            {
+            let version = e2ee::service::envelope_key_version(&state.db, &active.user.id).await?;
+            if keys.key_version != 2 || version.is_some_and(|version| keys.key_version != version) {
                 return Err(ApiError::message(
                     StatusCode::CONFLICT,
                     "Sign in again to update this device's encryption keys.",

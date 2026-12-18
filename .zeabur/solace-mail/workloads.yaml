@@ -9,7 +9,7 @@ metadata:
 spec:
   progressDeadlineSeconds: 600
   replicas: 2
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: notifications
@@ -162,7 +162,7 @@ spec:
   minReadySeconds: 8
   progressDeadlineSeconds: 600
   replicas: 2
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: solace-api
@@ -354,7 +354,7 @@ metadata:
 spec:
   progressDeadlineSeconds: 600
   replicas: 0
-  revisionHistoryLimit: 10
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: solace-api-jobs
@@ -553,7 +553,7 @@ spec:
                 claimName: stalwart-a-logs
   schedule: 37 2 * * *
   startingDeadlineSeconds: 1800
-  successfulJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 0
   suspend: false
   timeZone: Etc/UTC
 ---
@@ -634,6 +634,6 @@ spec:
                 claimName: stalwart-b-logs
   schedule: 37 2 * * *
   startingDeadlineSeconds: 1800
-  successfulJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 0
   suspend: false
   timeZone: Etc/UTC

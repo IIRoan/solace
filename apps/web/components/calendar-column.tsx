@@ -8,6 +8,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { useCommandPalette } from "@/components/command-palette-context";
 import { UpcomingAgenda } from "@/components/upcoming-agenda";
+import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { NextMailCard } from "@/components/workspace/next-mail-card";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useInboxSummary } from "@/hooks/use-inbox-summary";
@@ -74,6 +75,7 @@ export function CalendarColumn({ className }: { className?: string }) {
         <UpcomingAgenda />
         <CalendarList className="pt-2" calendars={calendars} onManage={openCalendarManagement} />
       </div>
+      <ConnectionStatusCard className="mt-2" />
       <NextMailCard className="mt-2" />
     </div>
   );

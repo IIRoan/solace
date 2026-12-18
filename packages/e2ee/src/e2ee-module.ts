@@ -23,13 +23,6 @@ import {
 // Constants
 // ---------------------------------------------------------------------------
 
-const RSA_WRAP_ALGORITHM: RsaHashedKeyGenParams = {
-  name: "RSA-OAEP",
-  modulusLength: 4096,
-  publicExponent: new Uint8Array([1, 0, 1]),
-  hash: "SHA-256",
-};
-
 const PBKDF2_ALGORITHM = { name: "PBKDF2" } as const;
 const HMAC_ALGORITHM = {
   name: "HMAC",
@@ -299,13 +292,10 @@ function normalizeBlindIndexText(value: string): string[] {
 // ---------------------------------------------------------------------------
 
 export interface E2eeModule {
-  generateWrappingKeyPair(): Promise<CryptoKeyPair>;
   generateDeviceWrappingKey(): Promise<CryptoKey>;
-  migrateAccountKey(accountKey: CryptoKey): Promise<CryptoKey>;
-  exportWrappingPublicKey(publicKey: CryptoKey): Promise<string>;
   generateAccountKey(): Promise<CryptoKey>;
   generateBlindIndexKey(): Promise<CryptoKey>;
-  wrapSymmetricKey(key: CryptoKey, publicKey: CryptoKey): Promise<string>;
+  wrapSymmetricKey(key: CryptoKey, wrappingKey: CryptoKey): Promise<string>;
   unwrapAccountKey(
     wrappedKey: string,
     privateKey: CryptoKey,
@@ -475,29 +465,7 @@ export function createE2eeModule(
     ]);
   }
 
-  async function migrateAccountKey(accountKey: CryptoKey): Promise<CryptoKey> {
-    if (getAccountKeyVersion(accountKey) >= 2) return accountKey;
-    const next = await generateAccountKey();
-    registerAccountKeyRing(next, [accountKey]);
-    return next;
-  }
-
   // -- public API -----------------------------------------------------------
-
-  async function generateWrappingKeyPair(): Promise<CryptoKeyPair> {
-    // The provider interface types only the single-key case; RSA key generation returns a pair.
-    return (await crypto.subtle.generateKey(RSA_WRAP_ALGORITHM, false, [
-      "wrapKey",
-      "unwrapKey",
-    ])) as unknown as CryptoKeyPair;
-  }
-
-  async function exportWrappingPublicKey(
-    publicKey: CryptoKey,
-  ): Promise<string> {
-    const spki = await crypto.subtle.exportKey("spki", publicKey);
-    return bytesToBase64Url(new Uint8Array(spki));
-  }
 
   async function generateAccountKey(): Promise<CryptoKey> {
     return crypto.subtle.generateKey(AES_GCM_ALGORITHM, true, [
@@ -512,30 +480,21 @@ export function createE2eeModule(
 
   async function wrapSymmetricKey(
     key: CryptoKey,
-    publicKey: CryptoKey,
+    wrappingKey: CryptoKey,
   ): Promise<string> {
-    if (publicKey.algorithm.name === "AES-GCM") {
-      const account = key.algorithm.name === "AES-GCM";
-      const raw = account
-        ? await encodeAccountKey(key)
-        : await crypto.subtle.exportKey("raw", key);
-      return JSON.stringify(
-        await encryptBytes(
-          publicKey,
-          raw,
-          account ? "device-account-key:v2" : "device-search-key:v2",
-        ),
-      );
-    }
-    if (getAccountKeyVersion(key) >= 2) {
-      throw new Error(
-        "Version 2 account keys require local AES device wrapping.",
-      );
-    }
-    const wrapped = await crypto.subtle.wrapKey("raw", key, publicKey, {
-      name: "RSA-OAEP",
-    });
-    return bytesToBase64Url(new Uint8Array(wrapped));
+    if (wrappingKey.algorithm.name !== "AES-GCM")
+      throw new Error("Device keys require local AES wrapping.");
+    const account = key.algorithm.name === "AES-GCM";
+    const raw = account
+      ? await encodeAccountKey(key)
+      : await crypto.subtle.exportKey("raw", key);
+    return JSON.stringify(
+      await encryptBytes(
+        wrappingKey,
+        raw,
+        account ? "device-account-key:v2" : "device-search-key:v2",
+      ),
+    );
   }
 
   function generatePasswordSalt(): string {
@@ -919,10 +878,7 @@ export function createE2eeModule(
   }
 
   return {
-    generateWrappingKeyPair,
     generateDeviceWrappingKey,
-    migrateAccountKey,
-    exportWrappingPublicKey,
     generateAccountKey,
     generateBlindIndexKey,
     wrapSymmetricKey,

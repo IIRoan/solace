@@ -50,11 +50,11 @@ function lookupDirectoryKey(email: string): Promise<string | undefined> {
   return lookup;
 }
 
-export async function hasSavedExternalSigner(runtime: MailRuntime, email: string): Promise<boolean> {
+export async function hasSavedExternalSigner(email: string): Promise<boolean> {
   const scope = captureSessionDataScope();
   const trust = await import("./mail-trust");
   if (!isSessionDataScopeCurrent(scope)) return false;
-  const saved = await trust.hasExternalMailSigner(email, runtime);
+  const saved = await trust.hasExternalMailSigner(email);
   return isSessionDataScopeCurrent(scope) && saved;
 }
 
@@ -79,7 +79,7 @@ export async function resolveSenderVerification(
 
   if (source === "self") {
     try {
-      const unlocked = await ensureVaultLoaded(runtime);
+      const unlocked = await ensureVaultLoaded();
       return {
         senderPublicKeyArmored: unlocked.vault.publicKeyArmored,
         senderKeyTrustState: { kind: "self" },
@@ -100,8 +100,8 @@ export async function resolveSenderVerification(
     if (!isSessionDataScopeCurrent(scope))
       throw new Error("Mail encryption session changed.");
     const inspection = source === "external"
-      ? trust.inspectExternalMailSender(email, runtime)
-      : trust.inspectPinnedMailSender(runtime, email, async () => {
+      ? trust.inspectExternalMailSender(email)
+      : trust.inspectPinnedMailSender(email, async () => {
           const key = await lookupDirectoryKey(email);
           if (!key) throw new Error("Sender key is unavailable.");
           return key;
@@ -115,14 +115,6 @@ export async function resolveSenderVerification(
     return result;
   }
   return { senderPublicKeyArmored: await lookupDirectoryKey(email) };
-}
-
-export async function resolveSenderVerificationKey(
-  runtime: MailRuntime,
-  senderEmail: string | undefined,
-): Promise<string | undefined> {
-  return (await resolveSenderVerification(runtime, senderEmail))
-    .senderPublicKeyArmored;
 }
 
 /** Decrypt an encrypted JMAP message and verify the sender signature when possible. */
@@ -164,7 +156,6 @@ export async function decryptEncryptedMessage(
     });
     assertCurrent();
     const result = await decryptMailMessage(
-      runtime,
       message.id,
       armoredMessage,
       senderPublicKeyArmored,
@@ -192,7 +183,7 @@ export async function decryptEncryptedMessage(
   if (blobId) {
     const rawMime = await runtime.client.getBlobAsText(runtime.session, blobId);
     assertCurrent();
-    return finish(await readSignedMessage(runtime, rawMime, senderEmail, senderPublicKeyArmored, senderIsSelf));
+    return finish(await readSignedMessage(rawMime, senderEmail, senderPublicKeyArmored, senderIsSelf));
   }
 
   throw new Error(`Unsupported encryption type: ${encryption}`);

@@ -4,6 +4,7 @@ metadata:
   name: solace-release-controller
   namespace: solace-mail
 spec:
+  revisionHistoryLimit: 5
   strategy:
     type: Recreate
   selector:
@@ -15,6 +16,17 @@ spec:
         app.kubernetes.io/name: solace-release-controller
     spec:
       serviceAccountName: solace-release-controller
+      nodeSelector:
+        roan.dev/provider: webdock
+      tolerations:
+        - effect: NoSchedule
+          key: roan.dev/apps-only
+          operator: Equal
+          value: 'true'
+        - effect: NoSchedule
+          key: roan.dev/mail-only
+          operator: Equal
+          value: 'true'
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

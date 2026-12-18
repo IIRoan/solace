@@ -17,7 +17,7 @@ import type { MailRuntime } from "./mail-runtime";
 
 /** Seals mail with the vault unlocked on this device. */
 export async function createMailSealer(runtime: MailRuntime): Promise<MailSealer> {
-  const context = await ensureVaultLoaded(runtime);
+  const context = await ensureVaultLoaded();
   const assertCurrent = () => {
     if (!isMailVaultCurrent(context)) throw new Error("Mail encryption session changed.");
   };
@@ -81,7 +81,7 @@ export async function resolveOutgoingMessageBody(input: {
     },
     hasSavedRecipientKey: async (recipients) => {
       const { hasSavedMailKey } = await import("./mail-trust");
-      return hasSavedMailKey(input.runtime, recipients);
+      return hasSavedMailKey(recipients);
     },
   });
 }

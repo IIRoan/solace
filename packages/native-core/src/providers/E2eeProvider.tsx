@@ -29,7 +29,6 @@ import {
 import {
   createNativeE2eeProvider,
   fetchE2eeBootstrap,
-  migratePasswordAccountKeys,
   putPasswordEnvelope,
   readStoredDevice,
   registerDeviceForSession,
@@ -153,7 +152,7 @@ export function E2eeProvider({
       expected?: { kdfSalt: string; wrappedAccountKey: string };
     }) => {
       if (isStale() || sessionRef.current !== session) return;
-      const stored = await putPasswordEnvelope({
+      await putPasswordEnvelope({
         e2ee,
         session,
         apiBaseUrl: session.apiBaseUrl,
@@ -164,23 +163,6 @@ export function E2eeProvider({
         isCurrent: () => sessionRef.current === session,
       });
       if (sessionRef.current !== session) return;
-      if (
-        getAccountKeyVersion(stored.accountKey) >
-        getAccountKeyVersion(session.accountKey)
-      ) {
-        const next = await registerDeviceForSession({
-          e2ee,
-          userId: session.userId,
-          apiBaseUrl: session.apiBaseUrl,
-          ...stored,
-          envelopeSalt: stored.envelope.kdfSalt,
-          isCurrent: () => sessionRef.current === session,
-        });
-        if (sessionRef.current !== session) return;
-        sessionRef.current = next;
-        setActiveE2eeSession(next);
-      }
-
       clearPendingAuthPassword();
       log.info("Stored native E2EE password envelope for active session");
     },
@@ -231,32 +213,12 @@ export function E2eeProvider({
           return isStale() ? null : "recovery-needed";
         }
 
-        let envelope = bootstrapData.passwordEnvelope;
+        const envelope = bootstrapData.passwordEnvelope;
+        if (envelope && envelope.keyVersion !== 2)
+          return isStale() ? null : "recovery-needed";
         const signInPassword = peekPendingAuthPassword();
-        const passwordKeys =
-          !existingDevice && !localDeviceKeys && envelope && signInPassword
-            ? await unwrapSignInPasswordEnvelope(
-                e2ee,
-                signInPassword,
-                envelope,
-              ).catch(() => null)
-            : null;
-        const migrated =
-          passwordKeys && envelope && signInPassword && envelope.keyVersion < 2
-            ? await migratePasswordAccountKeys(
-                e2ee,
-                apiBaseUrl,
-                signInPassword,
-                email,
-                envelope,
-                passwordKeys,
-                () => !isStale(),
-              )
-            : null;
-        if (migrated) envelope = migrated.envelope;
-
         const deviceKeys =
-          !migrated && deviceRecord && privateKeyJwk
+          deviceRecord && privateKeyJwk
             ? await unwrapStoredDeviceKeys(
                 e2ee,
                 privateKeyJwk,
@@ -312,16 +274,8 @@ export function E2eeProvider({
         if (
           existingDevice &&
           deviceKeys &&
-          getAccountKeyVersion(deviceKeys.accountKey) >=
-            (envelope?.keyVersion ?? 1)
+          getAccountKeyVersion(deviceKeys.accountKey) === 2
         ) {
-          // Only the sign-in password moves an account off its first key, and only when the envelope is known to hold this device's key.
-          if (
-            envelope?.keyVersion === 1 &&
-            !signInPassword &&
-            envelopeSalt === envelope.kdfSalt
-          )
-            return isStale() ? null : "upgrade-required";
           const { accountKey, blindIndexKey } = deviceKeys;
 
           if (isStale()) {
@@ -339,7 +293,7 @@ export function E2eeProvider({
           setActiveE2eeSession(session);
           const pendingPassword = signInPassword;
           // Keys minted while another key's envelope existed must survive sign-out, so a changed envelope is checked again.
-          let verifiedSalt = await resolveDeviceEnvelopeSalt(e2ee, {
+          const verifiedSalt = await resolveDeviceEnvelopeSalt(e2ee, {
             storedSalt:
               getAccountKeyVersion(accountKey) === envelope?.keyVersion
                 ? envelopeSalt
@@ -360,45 +314,6 @@ export function E2eeProvider({
               return null;
             });
           if (isStale()) return null;
-          if (
-            envelope?.keyVersion === 1 &&
-            pendingPassword &&
-            verifiedSalt === envelope.kdfSalt
-          ) {
-            const upgraded = await migratePasswordAccountKeys(
-              e2ee,
-              apiBaseUrl,
-              pendingPassword,
-              email,
-              envelope,
-              undefined,
-              () => !isStale(),
-            );
-            if (!(await retainsDeviceKeys(upgraded.accountKey)))
-              return isStale() ? null : "recovery-needed";
-            if (
-              getAccountKeyVersion(upgraded.accountKey) >
-              getAccountKeyVersion(accountKey)
-            ) {
-              const upgradedSession = await registerDeviceForSession({
-                isCurrent: () => !isStale(),
-                e2ee,
-                userId,
-                apiBaseUrl,
-                accountKey: upgraded.accountKey,
-                blindIndexKey: upgraded.blindIndexKey,
-                envelopeSalt: upgraded.envelope.kdfSalt,
-              });
-              if (isStale()) return null;
-              sessionRef.current = upgradedSession;
-              setActiveE2eeSession(upgradedSession);
-            }
-            envelope = upgraded.envelope;
-            verifiedSalt = upgraded.envelope.kdfSalt;
-          }
-          if (isStale()) {
-            return null;
-          }
           await upgradePasswordEnvelope({
             envelope,
             deviceEnvelopeSalt: verifiedSalt,
@@ -444,16 +359,14 @@ export function E2eeProvider({
         }
 
         // The envelope holds the real account key and only the sign-in password opens it, so nothing here mints keys.
-        let keys =
-          migrated ??
-          passwordKeys ??
-          (envelope && pendingPassword
+        const keys =
+          envelope && pendingPassword
             ? await unwrapSignInPasswordEnvelope(
                 e2ee,
                 pendingPassword,
                 envelope,
               ).catch(() => null)
-            : null);
+            : null;
         // Without usable keys here, a recovery kit holding the account's keys is the way back; no device may mint replacements first.
         if (bootstrapData.recoveryKitRequired)
           return isStale() ? null : "recovery-needed";
@@ -471,21 +384,6 @@ export function E2eeProvider({
         if (envelope && keys) {
           if (!(await retainsDeviceKeys(keys.accountKey)))
             return isStale() ? null : "recovery-needed";
-          if (envelope.keyVersion < 2 && pendingPassword) {
-            const upgraded = await migratePasswordAccountKeys(
-              e2ee,
-              apiBaseUrl,
-              pendingPassword,
-              email,
-              envelope,
-              keys,
-              () => !isStale(),
-            );
-            if (!(await retainsDeviceKeys(upgraded.accountKey)))
-              return isStale() ? null : "recovery-needed";
-            keys = upgraded;
-            envelope = upgraded.envelope;
-          }
           const nextSession = await registerDeviceForSession({
             isCurrent: () => !isStale(),
             e2ee,
@@ -562,18 +460,17 @@ export function E2eeProvider({
           if (isStale()) return null;
           if (!committed?.passwordEnvelope || !pendingPassword)
             throw new Error("Encryption enrollment was not confirmed.");
-          const committedKeys = await migratePasswordAccountKeys(
+          const { passwordEnvelope } = committed;
+          if (passwordEnvelope.keyVersion !== 2) return "recovery-needed";
+          const committedKeys = await unwrapSignInPasswordEnvelope(
             e2ee,
-            apiBaseUrl,
             pendingPassword,
-            email,
-            committed.passwordEnvelope,
-            undefined,
-            () => !isStale(),
+            passwordEnvelope,
           );
+          if (isStale()) return null;
           accountKey = committedKeys.accountKey;
           blindIndexKey = committedKeys.blindIndexKey;
-          enrollmentSalt = committedKeys.envelope.kdfSalt;
+          enrollmentSalt = passwordEnvelope.kdfSalt;
         }
         const nextSession = await registerDeviceForSession({
           isCurrent: () => !isStale(),

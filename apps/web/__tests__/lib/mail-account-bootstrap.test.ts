@@ -31,7 +31,6 @@ jest.mock("../../lib/mail/vault-storage", () => ({
 jest.mock("../../lib/mail/worker-client", () => ({
   mailCryptoWorkerClient: {
     generateKeyPair: jest.fn(),
-    supportsPostQuantumMailKeys: jest.fn(async () => true),
   },
 }));
 
@@ -353,6 +352,26 @@ describe("bootstrapMailboxForAccount", () => {
         wrapAlgorithm: "e2ee-account-key-v2",
       }),
     );
+  });
+
+  it("stops setup before generating mail keys for a retired account root", async () => {
+    mockEncryptionSession = {
+      userId: "user-1",
+      accountKey: await crypto.subtle.generateKey(
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt"],
+      ),
+    };
+    await expect(
+      bootstrapMailboxForAccount({
+        userId: "user-1",
+        email: "alice@example.com",
+      }),
+    ).rejects.toThrow("Mailbox setup requires the current account key");
+    expect(mockWrapVaultSecret).not.toHaveBeenCalled();
+    expect(mailCryptoWorkerClient.generateKeyPair).not.toHaveBeenCalled();
+    expect(mockBootstrapAccountMailbox).not.toHaveBeenCalled();
   });
 
   it("never provisions with a secret sealed under another account's key", async () => {

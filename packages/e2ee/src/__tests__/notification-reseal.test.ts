@@ -1,3 +1,4 @@
+import { accountWithHistory } from "./account-key-fixture";
 import { webcrypto } from "node:crypto";
 import { createE2eeModule } from "../e2ee-module";
 import type { CryptoProvider } from "../crypto-provider";
@@ -17,7 +18,7 @@ const e2ee = createE2eeModule(crypto);
 
 async function setup() {
   const retired = await e2ee.generateAccountKey();
-  const current = await e2ee.migrateAccountKey(retired);
+  const current = await accountWithHistory(e2ee, retired);
   const notificationKey = async (account: CryptoKey) =>
     importNotificationKey(
       crypto,
@@ -83,7 +84,8 @@ it("authenticates current values without rewriting them", async () => {
 it("refuses wrong account, event, purpose, tampering, malformed and noncanonical wires", async () => {
   const { current, oldKey } = await setup();
   const value = await encryptNotificationLead(crypto, oldKey, "event", 4);
-  const unrelated = await e2ee.migrateAccountKey(
+  const unrelated = await accountWithHistory(
+    e2ee,
     await e2ee.generateAccountKey(),
   );
   await expect(

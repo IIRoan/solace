@@ -55,7 +55,6 @@ function RootLayout() {
                         prepareSession={prepareMailSession}
                         restoreSession={restoreMailSession}
                         pushTapHandler={MAIL_PUSH_TAP_HANDLER}
-                        migrateMailKeys
                         notificationExtensionSecrets={
                           NOTIFICATION_EXTENSION_SECRETS
                         }

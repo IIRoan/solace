@@ -60,7 +60,7 @@ async function messageBodyExcerpt(
       fetchBlob: (blobId) =>
         runtime.client.getBlobAsText(runtime.session, blobId),
     });
-    decrypted = await decryptMailMessage(runtime, message.id, armored);
+    decrypted = await decryptMailMessage(message.id, armored);
   } else {
     return "";
   }

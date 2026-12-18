@@ -7,6 +7,7 @@ import { WorkspaceHeader } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 
+import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { handleLogout } from "@/hooks/use-dashboard-user-actions";
 import { LISTS_PATH, type useListIdeas } from "@/hooks/use-lists";
 import { SETTINGS_PATH } from "@/lib/app-routes";
@@ -69,6 +70,7 @@ export function ListsColumn({
         <KindSwitch kind={kind} total={ideas.length} counts={counts} sections={sections} onChange={onKindChange} />
         {lists.state === "ready" ? <DoingList ideas={ideas} kind={kind} sections={sections} onOpen={onOpen} onStep={step} /> : null}
       </div>
+      <ConnectionStatusCard className="mx-3.5 mt-2 max-md:mx-4" />
       <div className="shrink-0 px-4 pt-2 max-md:px-[18px] max-md:pb-2">
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onOpenSettings} disabled={!lists.enabled}>
           <Settings2 aria-hidden />

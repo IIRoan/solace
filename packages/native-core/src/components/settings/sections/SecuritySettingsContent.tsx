@@ -1,5 +1,5 @@
 import { APP_SCHEME, CALENDAR_SCHEME } from "../../../lib/constants";
-import React, {
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -50,7 +50,7 @@ import { useTheme } from "../../../providers/ThemeProvider";
 import { useToast } from "../../../providers/ToastProvider";
 
 function recoveryKitDetail(status: ApiResponse<"RecoveryKitStatus"> | undefined) {
-  if (status?.requiresRenewal) return "Create a new kit after upgrading encryption";
+  if (status?.requiresRenewal) return "Create a new recovery kit";
   if (status?.exists && status.createdAt) {
     return `Created ${format(new Date(status.createdAt), "MMM d, yyyy")}`;
   }

@@ -21,7 +21,7 @@ export const RECOVERY_KIT_NOTICE =
   "Keep this key somewhere safe. Anyone with it and your email can reset your password.";
 
 export const RECOVERY_KIT_RENEWAL_NOTICE =
-  "Your encryption keys were upgraded. Create a new recovery kit; the previous kit no longer works.";
+  "Your previous recovery kit no longer works. Create a new kit and save it somewhere safe.";
 
 /** After a recovery the used kit is gone, so the next sign-in asks for a new one. */
 export const RECOVERY_KIT_USED_NOTICE =
@@ -30,13 +30,6 @@ export const RECOVERY_KIT_USED_NOTICE =
 /** A session that cannot open the account key ends; signing in with the password opens it again. */
 export const SIGN_IN_TO_UNLOCK_NOTICE =
   "Sign in again to open your encrypted data on this device.";
-
-/** Only the sign-in password can move an account onto its current encryption keys, so a session still on older keys signs in again. */
-export const ENCRYPTION_UPGRADE_NOTICE =
-  "Sign in again to finish upgrading your encryption.";
-
-/** Shown while a fresh sign-in waits for the account and mail keys to reach their current versions. */
-export const ENCRYPTION_UPGRADE_PHASE = "Upgrading your encryption…";
 
 /** A device still signed in elsewhere repairs the envelope by changing the password, which rewraps it in the same step. */
 export const UNLOCK_FAILED_NOTICE = `This device could not open your encrypted data with your password. If Solace is still open on another device, change your password there, then sign in here with the new one. Otherwise email ${product.supportEmail} from a different email address.`;

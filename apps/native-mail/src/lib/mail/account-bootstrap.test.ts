@@ -142,6 +142,19 @@ describe("bootstrapMailboxForAccount", () => {
     expect(mockBootstrapAccountMailbox).not.toHaveBeenCalled();
   });
 
+  it("stops setup before generating mail keys for a retired account root", async () => {
+    mockSession = { userId: "user-1", accountKey: {} };
+    await expect(
+      bootstrapMailboxForAccount({
+        userId: "user-1",
+        email: "alice@example.com",
+      }),
+    ).rejects.toThrow("Mailbox setup requires the current account key");
+    expect(mockWrapVaultSecret).not.toHaveBeenCalled();
+    expect(mockGenerateKey).not.toHaveBeenCalled();
+    expect(mockBootstrapAccountMailbox).not.toHaveBeenCalled();
+  });
+
   it("never provisions with a secret sealed under another account's key", async () => {
     mockSession = { userId: "someone-else", accountKey: {} };
     await expect(

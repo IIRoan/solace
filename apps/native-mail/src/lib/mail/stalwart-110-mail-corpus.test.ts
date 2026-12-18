@@ -18,7 +18,7 @@ import type { UserKeyVault } from "./native-vault-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import {
   decryptEncryptedMessage,
-  resolveSenderVerificationKey,
+  resolveSenderVerification,
   clearSenderKeyCache,
 } from "./mail-sender-key";
 import { StalwartJmapClient } from "./jmap-client";
@@ -57,7 +57,6 @@ jest.mock("@workspace/native-core/lib/constants", () => ({
 jest.mock("./mail-trust", () => ({
   inspectExternalMailSender: async () => ({ senderKeyTrustState: { kind: "not_applicable" } }),
   inspectPinnedMailSender: async (
-    _runtime: unknown,
     _email: string,
     lookup: () => Promise<string>,
   ) => ({
@@ -160,7 +159,7 @@ async function loadKey(name: string) {
     createdAt: "2026-11-10T00:00:00.000Z",
   };
   mockCachedPrivateKey = key.privateKeyArmored;
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
 }
 
 beforeEach(() => {
@@ -190,7 +189,6 @@ it.each(fixtures.records)(
           senderKey,
         )
       : await decryptMailMessage(
-          runtime,
           record.message.id,
           mockCiphertext,
           senderKey,
@@ -288,7 +286,7 @@ it("keeps old encrypted mail readable and distinguishes current, previous, revok
     signingKeys: current.privateKey,
   });
   expect(
-    await decryptMailMessage(runtime, "current-synthetic", fresh, history),
+    await decryptMailMessage("current-synthetic", fresh, history),
   ).toMatchObject({
     signatureVerificationState: "verified",
     hasVerifiedSignature: true,
@@ -364,7 +362,7 @@ it("verifies own rotated mail with earlier vault keys as verified_previous witho
       defaultDomain: "mime-probe-6e3bc9.solace.test",
     },
   };
-  await ensureVaultLoaded(ownRuntime);
+  await ensureVaultLoaded();
   mockRecipientLookup
     .mockReset()
     .mockResolvedValue({ publicKeyArmored: rotated.publicKey.armor() });
@@ -438,7 +436,10 @@ it("verifies own primary and alias signatures locally despite a foreign director
   if (!record) throw new Error("Own-message fixture missing");
   mockCiphertext = fixtures.readCiphertext(record);
   for (const email of [sender.email, " Alias@Custom.Test "]) {
-    const key = await resolveSenderVerificationKey(ownRuntime, email);
+    const { senderPublicKeyArmored: key } = await resolveSenderVerification(
+      ownRuntime,
+      email,
+    );
     const result = await decryptPgpMimeMessage(
       ownRuntime,
       record.message.id,
@@ -455,7 +456,7 @@ it("verifies own primary and alias signatures locally despite a foreign director
       defaultDomain: "mime-probe-6e3bc9.solace.test",
     },
   };
-  const foreignKey = await resolveSenderVerificationKey(
+  const { senderPublicKeyArmored: foreignKey } = await resolveSenderVerification(
     foreignRuntime,
     fixtures.keyFor("unrelated").email,
   );
@@ -478,7 +479,7 @@ it("signs outside mail with the native vault key and verifies it after at-rest e
       { text: "Old writer" },
       await createMailSealer(runtime),
     ),
-  ).rejects.toThrow("Upgrade your mail encryption before signing");
+  ).rejects.toThrow("Signing and sending require a current mail key");
   const current = await generatePostQuantumMailKey(
     {
       userIDs: [{ name: "Synthetic current signer", email: sender.email }],
@@ -514,7 +515,7 @@ it("signs outside mail with the native vault key and verifies it after at-rest e
   };
   mockCachedPrivateKey = privateKey.armor();
   clearVaultCache();
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
   const entity = await signOutgoingMailContent(
     { text: "Signed body" },
     await createMailSealer(runtime),
@@ -533,7 +534,6 @@ it("signs outside mail with the native vault key and verifies it after at-rest e
     senderEmail: string,
   ) =>
     decryptMailMessage(
-      runtime,
       "signed",
       await sealAtRest(plaintext),
       senderKey,

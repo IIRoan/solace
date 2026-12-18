@@ -317,7 +317,7 @@ async fn a_migrated_account_can_unregister_push_without_unlocked_keys() {
     let mut owner = app.user().await;
     let token = hex(32);
     register(&mut owner, &token, "onl.solace.mail").await;
-    ok(owner.put("/api/e2ee/password", json!({"kdfSalt":"AAAAAAAAAAAAAAAAAAAAAA==","wrappedAccountKey":solace_api_tests::seed::fake_envelope(),"wrappedSearchKey":solace_api_tests::seed::fake_envelope()})).await.expect_status(200));
+    ok(owner.put("/api/e2ee/password", json!({"keyVersion":2,"enrollmentAuthKey":owner.password,"kdfSalt":"AAAAAAAAAAAAAAAAAAAAAA==","wrappedAccountKey":solace_api_tests::seed::fake_envelope(),"wrappedSearchKey":solace_api_tests::seed::fake_envelope()})).await.expect_status(200));
     sqlx::query("UPDATE user_encryption_password SET key_version=2 WHERE user_id=$1")
         .bind(&owner.id)
         .execute(&app.db)

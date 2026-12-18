@@ -29,16 +29,6 @@ pub struct EncryptionUpgrades {
     pub subscriptions_with_readable_urls: Vec<SubscriptionId>,
 }
 
-/// Migration progress derived from committed key generations and activated mailbox encryption.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct EncryptionMigrationStatus {
-    pub account_key_version: i32,
-    pub mail_key_version: i32,
-    pub mail_required: bool,
-    pub migrated: bool,
-}
-
 /// Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -170,7 +160,7 @@ pub struct E2eeAlgorithms {
     pub password_wrapping: String,
 }
 
-/// A device's public key and the account keys wrapped to it, stored as the client sent them (trimmed).
+/// Current device rows contain local wrapping markers and empty wrapped-key fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionDevice {
@@ -306,13 +296,6 @@ pub struct RegisterDeviceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub public_key_algorithm: Option<String>,
-    /// Both or neither; current clients keep their wrapped keys only on the device.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub wrapped_account_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub wrapped_search_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wrap_algorithm: Option<String>,
@@ -333,7 +316,7 @@ pub struct PasswordEnvelopeRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub create_only: Option<bool>,
-    /// The current derived ak1 auth key for initial enrollment or key migration; never persisted or returned.
+    /// The current derived ak1 auth key for initial enrollment; never persisted or returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub enrollment_auth_key: Option<String>,
@@ -392,13 +375,4 @@ pub struct RecoveryKitRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub key_version: Option<i32>,
-}
-
-/// An unlocked client replaces a legacy root only over the password envelope it actually opened.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MigrateAccountKeysRequest {
-    pub expected_kdf_salt: String,
-    pub expected_wrapped_account_key: String,
-    pub password_envelope: PasswordEnvelopeRequest,
 }

@@ -4,10 +4,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use solace_api_types::SuccessMessage;
 use solace_api_types::e2ee::{
-    E2eeBootstrap, EncryptionDevice, EncryptionMigrationStatus, EncryptionUpgrades,
-    MigrateAccountKeysRequest, PasswordEnvelope, PasswordEnvelopeRequest, RecoveryKitRequest,
-    RecoveryKitStatus, RegisterDeviceRequest, ResealRetainedContentRequest, ResetSnapshot,
-    RetainedContentEnvelope, RetainedContentInventory, RetainedContentKind, RetainedContentQuery,
+    E2eeBootstrap, EncryptionDevice, EncryptionUpgrades, PasswordEnvelope, PasswordEnvelopeRequest,
+    RecoveryKitRequest, RecoveryKitStatus, RegisterDeviceRequest, ResealRetainedContentRequest,
+    ResetSnapshot, RetainedContentEnvelope, RetainedContentInventory, RetainedContentKind,
+    RetainedContentQuery,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -30,8 +30,6 @@ request_schema!(RegisterDeviceRequest => zod::object([
     ("deviceLabel", zod::string().max(120).optional()),
     ("publicKey", zod::string().min(1).max(32768)),
     ("publicKeyAlgorithm", zod::string().max(64).optional()),
-    ("wrappedAccountKey", zod::string().min(1).max(32768).optional()),
-    ("wrappedSearchKey", zod::string().min(1).max(32768).optional()),
     ("wrapAlgorithm", zod::string().max(64).optional()),
     ("keyVersion", zod::number().int().min(1).max(2).optional()),
 ]).strict());
@@ -60,12 +58,6 @@ request_schema!(RecoveryKitRequest => zod::object([
     ("keyVersion", zod::number().int().min(1).max(2).optional()),
 ]).strict());
 
-request_schema!(MigrateAccountKeysRequest => zod::object([
-    ("expectedKdfSalt", zod::string().min(1).max(512)),
-    ("expectedWrappedAccountKey", zod::string().min(1).max(32768)),
-    ("passwordEnvelope", PasswordEnvelopeRequest::schema().clone()),
-]).strict());
-
 request_schema!(RetainedContentEnvelope => zod::object([
     ("version", zod::number().int().min(2).max(2)),
     ("algorithm", zod::enumeration(&["AES-GCM"])),
@@ -89,8 +81,6 @@ request_schema!(ResealRetainedContentRequest => zod::object([
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(bootstrap))
-        .routes(routes!(migrate_account_keys))
-        .routes(routes!(migration_status))
         .routes(routes!(reset_snapshot))
         .routes(routes!(encryption_upgrades))
         .routes(routes!(retained_content, reseal_retained_content))
@@ -136,16 +126,6 @@ pub async fn bootstrap(
     user: RouteUser,
 ) -> Result<Json<E2eeBootstrap>, AppError> {
     Ok(Json(service::bootstrap(&state, &user).await?))
-}
-
-/// The caller's completed migration state; no account identifiers or content are returned.
-#[utoipa::path(get, path = "/api/e2ee/migration", operation_id = "getEncryptionMigrationStatus", tag = "E2EE", responses((status = 200, body = EncryptionMigrationStatus)))]
-#[tracing::instrument(skip_all)]
-pub async fn migration_status(
-    user: RouteUser,
-    State(state): State<AppState>,
-) -> Result<Json<EncryptionMigrationStatus>, AppError> {
-    Ok(Json(service::migration_status(&state, &user).await?))
 }
 
 /// Opaque ids of what the caller still stores in an older form, which the client re-seals in the background after unlock.
@@ -245,22 +225,4 @@ pub async fn delete_recovery_kit(
     user: RouteUser,
 ) -> Result<Json<SuccessMessage>, AppError> {
     Ok(Json(recovery::remove(&state, &user).await?))
-}
-
-/// Commits a new account-key generation over the legacy envelope the client opened.
-#[utoipa::path(put, path = "/api/e2ee/migrate", operation_id = "migrateE2eeAccountKeys", tag = "E2EE", request_body = MigrateAccountKeysRequest, responses((status = 200, body = PasswordEnvelope)))]
-#[tracing::instrument(skip_all)]
-pub async fn migrate_account_keys(
-    user: RouteUser,
-    State(state): State<AppState>,
-    ValidJson(body): ValidJson<MigrateAccountKeysRequest>,
-) -> Result<Json<PasswordEnvelope>, AppError> {
-    rate_limit::enforce(
-        &state,
-        "encryption-migration",
-        &user.id,
-        CREDENTIAL_PROOF_LIMIT,
-    )
-    .await?;
-    Ok(Json(super::migration::migrate(&state, &user, body).await?))
 }

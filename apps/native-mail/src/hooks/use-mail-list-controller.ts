@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
+import type { ReachabilityProbes } from "@workspace/calendar-client/use-connection-status";
+import { API_REACHABILITY_PROBES } from "@workspace/native-core/components/ConnectionStatusCard";
 import { useCommandPalette } from "@workspace/native-core/providers/CommandPaletteProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
@@ -246,6 +248,10 @@ export function useMailListController() {
     setDrawerOpen,
     setFilterOpen,
     setAccountOpen,
+    connectionProbes: {
+      api: API_REACHABILITY_PROBES.api,
+      mail: runtime ? () => runtime.client.probeReachability() : undefined,
+    } satisfies ReachabilityProbes,
 
     // Account / setup / runtime states
     ...account.gate,

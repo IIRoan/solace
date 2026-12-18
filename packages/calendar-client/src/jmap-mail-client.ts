@@ -2,6 +2,8 @@ import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import type { WorkspaceLogger } from "@workspace/logger";
 import {
   assertMailSendCurrent,
+  isJmapServerUnavailable,
+  reportReachability,
   assertSuccessfulJmapResponses,
   assertVacationResponseSet,
   buildBearerAuthHeader,
@@ -77,6 +79,11 @@ type MailboxQuery = {
 };
 
 const MAIL_SERVER_POLICY_REFRESH_TTL_MS = 60_000;
+function reportStoreReachability(envelope: JmapEnvelope): JmapEnvelope {
+  reportReachability("mail", !isJmapServerUnavailable(envelope.methodResponses));
+  return envelope;
+}
+
 const MAIL_CAPABILITIES = [
   "urn:ietf:params:jmap:core",
   "urn:ietf:params:jmap:mail",
@@ -135,6 +142,17 @@ export abstract class JmapMailClient {
   ): Promise<JmapEnvelope>;
 
   protected abstract getDefaultMailboxPageSize(): number;
+
+  abstract discoverSession(): Promise<JmapSession>;
+
+  /** One small read of the mail store, which answers `serverUnavailable` while it is down; `call` reports the outcome. */
+  async probeReachability(): Promise<void> {
+    const session = await this.discoverSession();
+    const accountId = this.requirePrimaryAccountId(session);
+    await this.call(session, MAIL_CAPABILITIES, [
+      ["Mailbox/get", { accountId, ids: null, properties: ["id"] }, "reachability"],
+    ]);
+  }
 
   protected async getAuthorizationHeader(): Promise<string> {
     const accessToken = await this.accessTokenProvider();
@@ -200,7 +218,9 @@ export abstract class JmapMailClient {
       methodCalls.length <= maxMethodCalls ||
       jmapMethodCallsHaveDependencies(methodCalls)
     ) {
-      return this.executeCall(session, capabilities, methodCalls, isCurrent);
+      return reportStoreReachability(
+        await this.executeCall(session, capabilities, methodCalls, isCurrent),
+      );
     }
 
     // Chunks only run when no call references another's result, so the requests are independent.
@@ -209,11 +229,11 @@ export abstract class JmapMailClient {
         this.executeCall(session, capabilities, chunk, isCurrent),
       ),
     );
-    return {
+    return reportStoreReachability({
       methodResponses: envelopes.flatMap(
         (envelope) => envelope.methodResponses ?? [],
       ),
-    };
+    });
   }
 
   protected async postJmapRequest(

@@ -63,7 +63,7 @@ pub async fn change_password(
 ) -> Result<PasswordChange, sea_orm::DbErr> {
     let user_id = credential.user_id.clone();
     let transaction = db.begin().await?;
-    e2ee::migration::lock_account(&transaction, &user_id).await?;
+    e2ee::service::lock_account(&transaction, &user_id).await?;
     if credential_account(&transaction, &user_id)
         .await?
         .and_then(|current| current.password)
@@ -78,8 +78,9 @@ pub async fn change_password(
         return Ok(PasswordChange::RecoveryRequired);
     }
     if let Some(keys) = &envelope
-        && e2ee::service::has_password_envelope(&transaction, &user_id).await?
-        && e2ee::service::account_key_version(&transaction, &user_id).await? != keys.key_version
+        && e2ee::service::envelope_key_version(&transaction, &user_id)
+            .await?
+            .is_some_and(|version| version != keys.key_version)
     {
         return Ok(PasswordChange::KeyVersionMismatch);
     }

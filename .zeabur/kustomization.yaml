@@ -6,7 +6,6 @@ resources:
   - solace-mail/frontend.yaml
   - solace-mail/data.yaml
   - solace-mail/workloads.yaml
-  - solace-mail/public-certificate.yaml
   - solace-mail/app-database.yaml
   - solace-mail/releases
   - solace-mail/stalwart-config

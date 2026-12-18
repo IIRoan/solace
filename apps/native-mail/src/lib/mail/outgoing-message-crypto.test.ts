@@ -122,7 +122,7 @@ describe("resolveOutgoingMessageBody", () => {
         plaintext: "Hello",
       }),
     ).rejects.toThrow("Someone on this message has a saved encryption key");
-    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), [
+    expect(hasSavedMailKey).toHaveBeenCalledWith([
       "pinned@elsewhere.example",
       "friend@example.com",
     ]);
@@ -133,14 +133,14 @@ describe("resolveOutgoingMessageBody", () => {
   it("still sends mixed mail when only a Solace recipient's key is saved", async () => {
     jest
       .mocked(hasSavedMailKey)
-      .mockImplementation(async (_runtime, recipients) => recipients.includes("bob@solace.onl"));
+      .mockImplementation(async (recipients) => recipients.includes("bob@solace.onl"));
     const result = await resolveOutgoingMessageBody({
       runtime: createRuntime(),
       recipients: ["bob@solace.onl", "friend@example.com"],
       plaintext: "Hello",
     });
     expect(result.kind).toBe("plaintext");
-    expect(hasSavedMailKey).toHaveBeenCalledWith(expect.anything(), ["friend@example.com"]);
+    expect(hasSavedMailKey).toHaveBeenCalledWith(["friend@example.com"]);
   });
 
   it("carries sealed internal attachment MIME through raw import", async () => {

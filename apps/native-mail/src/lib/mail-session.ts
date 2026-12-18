@@ -95,7 +95,7 @@ async function finishRestoredMailSession(
       staleTime: 0,
     }),
     restoredRuntime
-      ? ensureVaultLoaded(restoredRuntime).then(() =>
+      ? ensureVaultLoaded().then(() =>
           queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailLabels() }),
         )
       : Promise.resolve(),
@@ -180,7 +180,7 @@ export async function prepareMailSession(
   setMailSyncState(emailState);
 
   setPhase("Unlocking encrypted mail…");
-  await ensureVaultLoaded(runtime);
+  await ensureVaultLoaded();
 }
 
 /** Wipes every vault secret and decrypted copy on sign-out. */

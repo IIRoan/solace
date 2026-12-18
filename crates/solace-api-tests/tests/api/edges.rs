@@ -499,3 +499,46 @@ async fn only_the_auth_error_page_may_use_inline_styles() {
     );
     assert!(response.text().starts_with("<!DOCTYPE html>"));
 }
+
+/// A database the API cannot reach is a retryable 503, never a 401 that would sign clients out, until it returns.
+#[tokio::test]
+async fn an_unreachable_database_is_a_retryable_503_not_a_sign_out() {
+    use sqlx::{Connection, Executor};
+    let app = TestApp::spawn_with_config(|_| {}).await;
+    let mut user = app.user().await;
+    ok(user.agent.get("/api/settings").await.expect_status(200));
+
+    let database = url::Url::parse(&app.database_url).expect("database url");
+    let name = database.path().trim_start_matches('/').to_owned();
+    let mut admin = sqlx::PgConnection::connect(&app.env.database_url)
+        .await
+        .expect("admin connection");
+    let allow = |on: bool| format!("ALTER DATABASE {name} ALLOW_CONNECTIONS {on}");
+    admin
+        .execute(allow(false).as_str())
+        .await
+        .expect("refuse connections");
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1")
+        .bind(&name)
+        .execute(&mut admin)
+        .await
+        .expect("drop the API's connections");
+
+    for path in ["/api/settings", "/api/auth/get-session"] {
+        let response = ok(user.agent.get(path).await);
+        assert_eq!(response.status.as_u16(), 503, "{path}: {}", response.text());
+        assert_eq!(header(&response, "retry-after"), Some("5"), "{path}");
+    }
+    let body = ok(ok(user.agent.get("/api/settings").await).expect_error(
+        503,
+        "Service Unavailable",
+        "Solace is briefly unavailable. Try again in a moment.",
+    ));
+    assert_eq!(body["statusCode"], json!(503));
+
+    admin
+        .execute(allow(true).as_str())
+        .await
+        .expect("accept connections");
+    ok(user.agent.get("/api/settings").await.expect_status(200));
+}
