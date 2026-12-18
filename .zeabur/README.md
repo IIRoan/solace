@@ -19,7 +19,7 @@ Only deployment tooling stays on `roan-server`: the K3s control plane, the zot r
 
 Credential values, private keys, tunnel credentials and backup encryption keys belong in external operational storage and Kubernetes Secrets. The manifests reference them; they do not supply their contents. CA certificates in ConfigMaps are public trust anchors.
 
-Backups use only Zeabur's catalog components and reach Storj encrypted by the Solace database backup gateway before upload. CloudNativePG's barman-cloud plugin archives WAL continuously and takes a nightly base backup of both databases ([solace-mail/backups.yaml](solace-mail/backups.yaml), 14 days). Longhorn backs up the `mail-objects` volume nightly through the label on its claim. Velero saves every Kubernetes object, Secrets included. The private repository owns the gateway, Velero, the Longhorn target and the alerts.
+Backups use only Zeabur's catalog components and reach Storj encrypted by the Solace database backup gateway before upload. CloudNativePG's barman-cloud plugin archives WAL continuously and takes a nightly base backup of both databases ([solace-mail/backups.yaml](solace-mail/backups.yaml), 14 days). Longhorn backs up the `mail-objects` volume nightly through the label on its claim. Velero saves the objects of every namespace, Secrets included. The private repository owns the gateway, Velero, the Longhorn target and the alerts.
 
 Use the manifests to determine configuration dependencies. Keep installation-specific credential inventories, host setup and recovery procedures in the private operator runbook. Restore persistent data and its required keys before directing traffic to a replacement installation. Preserve existing volume bindings and retained recovery resources.
 
