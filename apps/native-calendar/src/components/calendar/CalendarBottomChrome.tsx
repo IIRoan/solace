@@ -17,6 +17,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ListsPageState } from "../../hooks/use-lists-page";
 import { ListsAddInput } from "../lists/ListsAddInput";
+import { CALENDAR_BAR_HEIGHT } from "./calendar-bottom-chrome-layout";
 
 export type CalendarScreenMode = "calendar" | "lists";
 
@@ -195,7 +196,7 @@ function createStyles(theme: ThemeTokens, bottomPadding: number) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 14,
-      minHeight: 64,
+      minHeight: CALENDAR_BAR_HEIGHT,
       paddingHorizontal: theme.spacing["2"],
       borderRadius: 24,
       backgroundColor: theme.colors.muted,

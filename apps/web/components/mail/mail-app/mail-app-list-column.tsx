@@ -15,6 +15,7 @@ import { MailboxMenu } from "../mailbox-menu";
 import { MailFilterPicker } from "../mail-filter-picker";
 import { MailSearchSuggestions } from "../mail-search-suggestions";
 import { NextEventCard } from "@/components/workspace/next-event-card";
+import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "../mail-app-list-chrome-state";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
@@ -484,6 +485,7 @@ export function MailAppListColumn({
           </div>
         </div>
       </div>
+      <ConnectionStatusCard mailClient={activeMailbox.client} className="mt-2 max-md:mx-3.5" />
       <NextEventCard className="mt-2 max-md:mx-3.5 max-md:mb-[max(12px,env(safe-area-inset-bottom))] max-md:bg-muted" />
     </div>
   );

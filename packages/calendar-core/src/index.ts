@@ -77,6 +77,7 @@ export * from "./event-duplicate";
 export * from "./event-reminder-mail";
 export * from "./notification-settings";
 export * from "./encryption-notices";
+export * from "./service-reachability";
 export * from "./settings-navigation";
 export * from "./push-device";
 export * from "./subscription-feed";

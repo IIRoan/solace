@@ -58,6 +58,7 @@ import {
 } from "react";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useCalendarUrlSync } from "@/hooks/use-calendar-url-sync";
+import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { NextMailCard } from "@/components/workspace/next-mail-card";
 import { CalendarSearchDrawer } from "@/components/calendar-search";
 
@@ -245,7 +246,12 @@ function MobileLayoutContent() {
     <>
       <MobileCalendarWrapper
         header={<CalendarHeader className="h-[60px] px-4" />}
-        footer={<NextMailCard className="bg-muted" />}
+        footer={
+          <>
+            <ConnectionStatusCard className="mb-2" />
+            <NextMailCard className="bg-muted" />
+          </>
+        }
         onOpenCalendarManagement={openCalendarManagement}
         onOpenSearch={() => setSearchOpen(true)}
         initialView={initialView}

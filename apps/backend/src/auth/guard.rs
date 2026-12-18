@@ -28,14 +28,16 @@ impl FromRequestParts<AppState> for RouteUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        // A failed lookup is no session here, as `resolveAuthenticatedSession` treats it.
-        let active = lookup(parts, state)
-            .await
-            .unwrap_or_else(|error| {
+        // A failed lookup is no session, except an unreachable database: a 401 there would sign clients out during a failover.
+        let active = match lookup(parts, state).await {
+            Ok(active) => active,
+            Err(AppError::Unavailable) => return Err(AppError::Unavailable),
+            Err(error) => {
                 tracing::debug!(error = %crate::telemetry::redact_pii(&error.to_string()), "Session resolution failed");
                 None
-            })
-            .ok_or(AppError::Unauthenticated)?;
+            }
+        }
+        .ok_or(AppError::Unauthenticated)?;
         step_up(state, &parts.headers, &active).await?;
         if !(parts.method == axum::http::Method::DELETE && parts.uri.path() == "/api/account")
             && crate::account::service::deletion_pending(&state.db, &active.user.id).await?

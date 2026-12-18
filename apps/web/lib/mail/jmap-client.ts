@@ -37,6 +37,7 @@ import {
   SIMPLELOGIN_JMAP_PROPERTIES,
   SENDER_LOGO_JMAP_PROPERTIES,
   encryptionProtocolHeaders,
+  trackUnreachable,
   type MailboxNameCipher,
 } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
@@ -85,11 +86,12 @@ function defaultFetcher(input: string, init?: RequestInit): Promise<Response> {
   for (const [name, value] of Object.entries(encryptionProtocolHeaders()))
     headers.set(name, value);
   // repo-rules-allow client-api-boundary: JMAP protocol transport to the mail server, not a Solace API route.
-  return globalThis.fetch(input, {
+  const request = globalThis.fetch(input, {
     ...init,
     headers,
     credentials: init?.credentials ?? "include",
   });
+  return trackUnreachable("mail", request, init?.signal);
 }
 
 async function readHttpErrorDetail(response: Response): Promise<string> {

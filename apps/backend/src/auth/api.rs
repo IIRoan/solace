@@ -69,6 +69,13 @@ impl IntoResponse for ApiError {
 impl From<sea_orm::DbErr> for ApiError {
     fn from(error: sea_orm::DbErr) -> Self {
         tracing::error!(error = %crate::telemetry::redact_pii(&error.to_string()), "Auth database error");
+        if crate::error::database_unavailable(&error) {
+            return Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SERVICE_UNAVAILABLE",
+                crate::error::AppError::Unavailable.to_string(),
+            );
+        }
         Self::internal()
     }
 }
