@@ -7,5 +7,6 @@ resources:
   - solace-mail/data.yaml
   - solace-mail/workloads.yaml
   - solace-mail/app-database.yaml
+  - solace-mail/backups.yaml
   - solace-mail/releases
   - solace-mail/stalwart-config

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - solace-frontend.yaml
   - app-database.yaml
+  - database-backups.yaml
   - solace-mail.yaml
   - solace-public.yaml
   - solace-public-services.yaml

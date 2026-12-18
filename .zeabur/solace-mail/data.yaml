@@ -781,6 +781,9 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  labels:
+    recurring-job-group.longhorn.io/solace-backup: enabled
+    recurring-job.longhorn.io/source: enabled
   name: mail-objects
   namespace: solace-mail
 spec:
@@ -926,7 +929,7 @@ spec:
       failoverQuorum: true
       method: any
       number: 1
-  primaryUpdateMethod: restart
+  primaryUpdateMethod: switchover
   primaryUpdateStrategy: unsupervised
   primaryLease:
     leaseDurationSeconds: 10
