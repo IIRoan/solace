@@ -10,7 +10,7 @@ spec:
   configuration:
     data:
       compression: gzip
-    destinationPath: s3://zeabur-backups/cnpg/solace-mail
+    destinationPath: s3://zeabur-backups/cnpg/solace
     endpointURL: http://storj-gateway-solace-db.velero.svc:7777
     s3Credentials:
       accessKeyId:
@@ -44,7 +44,7 @@ spec:
   configuration:
     data:
       compression: gzip
-    destinationPath: s3://zeabur-backups/cnpg/solace-mail
+    destinationPath: s3://zeabur-backups/cnpg/solace
     endpointURL: http://storj-gateway-solace-db.velero.svc:7777
     s3Credentials:
       accessKeyId:
