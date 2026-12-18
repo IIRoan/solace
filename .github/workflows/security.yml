@@ -119,7 +119,7 @@ jobs:
         run: trivy convert --format sarif --output "$RUNNER_TEMP/repository.sarif" "$RUNNER_TEMP/repository.json"
 
       - name: Publish findings
-        uses: chainguard-actions/github-codeql-action/upload-sarif@dac3722852ba9a9395423095c80007f1be2964f8 # v4.39.5
+        uses: chainguard-actions/github-codeql-action/upload-sarif@d8b537b4b733107fe7c8667c9d46da136393a955 # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/repository.sarif
           category: /trivy/repository
@@ -187,7 +187,7 @@ jobs:
         run: trivy convert --format sarif --output "$RUNNER_TEMP/runtime.sarif" "$RUNNER_TEMP/runtime.json"
 
       - name: Publish application image findings
-        uses: chainguard-actions/github-codeql-action/upload-sarif@dac3722852ba9a9395423095c80007f1be2964f8 # v4.39.5
+        uses: chainguard-actions/github-codeql-action/upload-sarif@d8b537b4b733107fe7c8667c9d46da136393a955 # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/runtime.sarif
           category: /trivy/container/${{ matrix.image }}/runtime
