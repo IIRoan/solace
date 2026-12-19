@@ -135,7 +135,7 @@ function parseTag(html: string, start: number): ParsedTag | "eof" | null {
 
 /** CSS needs no raw `<`, so escaping it means every `<` in sanitized output starts a real tag; CDO/CDC become spaces so no tokens join. */
 function escapeStyleMarkup(css: string): string {
-  return css.replace(/<!--|-->/g, " ").replace(/</g, "\\3c ");
+  return css.replace(/<!--|--!?>/g, " ").replace(/</g, "\\3c ");
 }
 
 const closingTagPatterns = new Map<string, RegExp>();

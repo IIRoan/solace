@@ -8,10 +8,14 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: Lists settings
 - extendedWaitUntil:
-    visible: Watch
+    visible:
+      id: list-section-edit
+      text: Watch
     timeout: 30000
 - waitForAnimationToEnd
-- tapOn: Watch
+- tapOn:
+    id: list-section-edit
+    text: Watch
 - waitForAnimationToEnd
 - retry:
     maxRetries: 1
@@ -30,8 +34,12 @@ appId: ${APP_ID}
     visible: New section
     timeout: 30000
 - waitForAnimationToEnd
-- assertVisible: Maestro films
-- assertNotVisible: Watch
+- assertVisible:
+    id: list-section-edit
+    text: Maestro films
+- assertNotVisible:
+    id: list-section-edit
+    text: Watch
 - runFlow:
     file: ../common/close-sheet.yaml
     env:
@@ -47,6 +55,10 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: Lists settings
 - extendedWaitUntil:
-    visible: Maestro films
+    visible:
+      id: list-section-edit
+      text: Maestro films
     timeout: 30000
-- assertNotVisible: Watch
+- assertNotVisible:
+    id: list-section-edit
+    text: Watch

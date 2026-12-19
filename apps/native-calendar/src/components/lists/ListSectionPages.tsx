@@ -66,6 +66,7 @@ function SectionPill({
     <Pressable
       onPress={onPress}
       disabled={!onPress}
+      testID={onPress ? "list-section-edit" : undefined}
       style={({ pressed }) => [styles.pill, { backgroundColor: block.bg }, pressed && styles.pressed]}
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={label}

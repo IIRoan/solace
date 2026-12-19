@@ -65,7 +65,17 @@ test("shared section edits merge after a conflict without downloading unchanged 
   const other = await browser.newContext({ baseURL: APP_URL });
   try {
     await independentClient(page.context(), "192.0.2.210");
-    await independentClient(other, "192.0.2.211");
+    let holdNextEdit = false;
+    await independentClient(other, "192.0.2.211", async (request) => {
+      if (!holdNextEdit || request.url() !== settings || request.method() !== "PUT") return;
+      // Let the owner commit against the peer's revision before forwarding the peer's first edit.
+      holdNextEdit = false;
+      const committed = page.waitForResponse((response) =>
+        response.url() === settings && response.request().method() === "PUT",
+      );
+      await rename(page, "Watch", "Playwright films");
+      expect((await committed).status()).toBe(204);
+    });
     const peer = await other.newPage();
     await signIn(page, email, password, "/lists");
     await signIn(peer, peerEmail, peerPassword, "/lists");
@@ -73,16 +83,7 @@ test("shared section edits merge after a conflict without downloading unchanged 
     await openPopulatedBoard(page);
     await openPopulatedBoard(peer);
 
-    // Hold the peer's first sealed write until the owner commits against the same revision.
-    await peer.route(settings, async (route) => {
-      const committed = page.waitForResponse((response) =>
-        response.url() === settings && response.request().method() === "PUT",
-      );
-      await rename(page, "Watch", "Playwright films");
-      expect((await committed).status()).toBe(204);
-      await route.fallback();
-    }, { times: 1 });
-
+    holdNextEdit = true;
     const responses: Response[] = [];
     peer.on("response", (response) => {
       if ([settings, sync].includes(response.url()) && response.request().method() !== "OPTIONS") responses.push(response);
