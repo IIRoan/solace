@@ -771,6 +771,29 @@ async fn participant_pictures_never_expose_remote_urls() {
 }
 
 #[tokio::test]
+async fn concurrent_imports_of_one_invitation_keep_separate_copies() {
+    let app = TestApp::spawn().await;
+    let mut first = app.user().await;
+    let mut second = app.user().await;
+    let organizer = guest();
+    let uid = hex(16);
+    let request =
+        |email: &str| import_request(request_ics(&uid, "REQUEST", &organizer, email), None);
+    let first_request = request(&first.email);
+    let second_request = request(&second.email);
+    let (a, b) = tokio::join!(
+        import(&mut first, &first_request),
+        import(&mut second, &second_request)
+    );
+    assert_eq!(a, summary(1, 0, &[]));
+    assert_eq!(b, summary(1, 0, &[]));
+    for user in [&mut first, &mut second] {
+        let copy = lookup(user, &uid).await.expect("staged invitation");
+        assert_eq!(copy.user_id.0, user.id);
+    }
+}
+
+#[tokio::test]
 async fn staged_invitations_land_in_the_hidden_invitations_calendar() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

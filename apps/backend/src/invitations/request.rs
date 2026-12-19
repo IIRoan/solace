@@ -6,10 +6,9 @@ use crate::addresses::is_reserved_system_email;
 use crate::auth::cookies::encode_uri_component;
 use crate::email::{self, InvitedEvent, Message};
 use crate::events::participants::Synced;
+use crate::instant::resolve_timezone;
 use crate::integrations::ics::build::{self, Calendar};
-use crate::integrations::ics::{
-    Participant, ParticipantRole, ParticipantStatus, normalize_email, resolve_timezone,
-};
+use crate::integrations::ics::{Participant, ParticipantRole, ParticipantStatus, normalize_email};
 use crate::integrations::stalwart::mailer::Attachment;
 use crate::state::AppState;
 use crate::telemetry::log_ref;

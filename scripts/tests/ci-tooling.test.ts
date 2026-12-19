@@ -42,6 +42,9 @@ const job = z.object({
   steps: z.array(
     z.object({
       uses: z.string().optional(),
+      id: z.string().optional(),
+      if: z.string().optional(),
+      run: z.string().optional(),
       with: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
@@ -58,12 +61,22 @@ function cache(workflow: string, name: string) {
     s.uses?.includes("Swatinem-rust-cache@"),
   );
   expect(step?.with?.["save-if"]).toContain("refs/heads/master");
+  if (name === "warm-cache" || workflow === "rust-cache") {
+    expect(step?.id).toBe("rust-cache");
+    const build = config.steps.find((s) => s.run?.includes("cargo build"));
+    expect(build?.if).toBe(
+      name === "warm-cache"
+        ? "github.ref != 'refs/heads/master' || steps.rust-cache.outputs.cache-hit != 'true'"
+        : "steps.rust-cache.outputs.cache-hit != 'true'",
+    );
+  }
   return {
     runner: config["runs-on"],
     cargo: Object.entries(config.env).filter(([key]) =>
       key.startsWith("CARGO_"),
     ),
-    step,
+    uses: step?.uses,
+    with: step?.with,
   };
 }
 

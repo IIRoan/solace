@@ -206,9 +206,7 @@ pub async fn set(
     let transaction = state.db.begin().await?;
     queries::set_event_reminder(&transaction, &user.id, &event.id, reminder_minutes).await?;
     queries::delete_for_event(&transaction, event_id).await?;
-    if !rows.is_empty() {
-        queries::insert(&transaction, rows).await?;
-    }
+    queries::insert(&transaction, rows).await?;
     transaction.commit().await?;
     let message = if in_past {
         "Event is in the past; notifications skipped"

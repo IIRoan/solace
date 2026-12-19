@@ -69,6 +69,9 @@ pub async fn insert(
     db: &DatabaseTransaction,
     rows: Vec<event_notification::ActiveModel>,
 ) -> Result<(), sea_orm::DbErr> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     event_notification::Entity::insert_many(rows)
         .exec_without_returning(db)
         .await

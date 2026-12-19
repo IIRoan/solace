@@ -51,12 +51,14 @@ jobs:
         run: rustup toolchain install
 
       - name: Cache Rust builds
+        id: rust-cache
         uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
         with:
           shared-key: pr-rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Compile test dependencies
+        if: steps.rust-cache.outputs.cache-hit != 'true'
         run: |
           cargo install sea-orm-cli@2.0.4 --locked
           cargo build --locked -p xtask

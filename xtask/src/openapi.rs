@@ -1,6 +1,6 @@
 //! Writes `packages/api-contracts/openapi.json` from the server's routes (no database) and regenerates the TypeScript types.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, bail, ensure};
@@ -42,34 +42,24 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     )
 }
 
-fn scratch_dir() -> PathBuf {
-    crate::target_dir().join(format!("openapi-{}", std::process::id()))
-}
-
 fn generate(package: &Path, json: &str, check: bool) -> anyhow::Result<()> {
     let schema = package.join("openapi.json");
     let mut bun = Command::new("bun");
-    bun.current_dir(package).arg("--no-env-file");
+    bun.current_dir(package)
+        .args(["--no-env-file", "run", "generate"]);
     if check {
         check_file(&schema, json.as_bytes())?;
-        let scratch = scratch_dir();
-        std::fs::create_dir_all(&scratch)?;
-        let output = scratch.canonicalize()?.join("schema.ts");
-        let status = bun
-            .args(["--bun", "openapi-typescript", "openapi.json", "--output"])
-            .arg(&output)
-            .status()
-            .context("bun")?;
-        ensure!(status.success(), "openapi-typescript failed");
-        let generated = std::fs::read(&output)?;
-        std::fs::remove_file(output)?;
-        std::fs::remove_dir(scratch)?;
-        check_file(&package.join("src/generated/schema.ts"), &generated)?;
-        println!("packages/api-contracts matches the server's routes");
+        bun.arg("--check");
     } else {
         std::fs::write(schema, json)?;
-        let status = bun.args(["run", "generate"]).status().context("bun")?;
-        ensure!(status.success(), "openapi-typescript failed");
+    }
+    let status = bun.status().context("bun")?;
+    ensure!(
+        status.success(),
+        "openapi-typescript failed; run `cargo xtask openapi` to regenerate the contract"
+    );
+    if check {
+        println!("packages/api-contracts matches the server's routes");
     }
     Ok(())
 }
@@ -87,7 +77,7 @@ fn check_file(path: &Path, expected: &[u8]) -> anyhow::Result<()> {
 mod tests {
     #[test]
     fn stale_contract_checks_leave_the_working_copy_intact() -> anyhow::Result<()> {
-        let package = super::scratch_dir().join("stale-contract");
+        let package = crate::target_dir().join(format!("stale-contract-{}", std::process::id()));
         std::fs::create_dir_all(&package)?;
         let path = package.join("openapi.json");
         std::fs::write(&path, "local edits")?;
@@ -95,7 +85,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path)?, "local edits");
         std::fs::remove_file(path)?;
         std::fs::remove_dir(package)?;
-        std::fs::remove_dir(super::scratch_dir())?;
         Ok(())
     }
 }

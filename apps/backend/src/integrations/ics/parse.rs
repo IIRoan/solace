@@ -5,11 +5,12 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 use time::PrimitiveDateTime;
+use tokio::sync::Semaphore;
 
 use super::reader::{self, Obj, Val};
 use super::{
     Frequency, Participant, ParticipantRole, ParticipantStatus, RecurrenceRule, external_id, js,
-    normalize_email, normalize_timezone, pattern, resolve_timezone, trimmed_text, zones,
+    normalize_email, normalize_timezone, pattern, trimmed_text, zones,
 };
 use crate::http::zod::js_trim;
 use crate::instant;
@@ -62,13 +63,30 @@ pub struct ParsedEvent {
     pub excluded_dates: Vec<PrimitiveDateTime>,
 }
 
-/// Feed and invitation parsing can occupy an HTTP worker for an entire large calendar.
-pub async fn parse_async(
+// A pair of large subscription feeds must not block smaller invitation imports or declines.
+static FEED_SLOTS: Semaphore = Semaphore::const_new(2);
+static INVITATION_SLOTS: Semaphore = Semaphore::const_new(2);
+
+pub async fn subscription(
     content: String,
     timezone: String,
 ) -> Result<ParseResult, crate::error::AppError> {
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let permit = SLOTS
+    parse_async(content, timezone, &FEED_SLOTS).await
+}
+
+pub async fn invitation(
+    content: String,
+    timezone: String,
+) -> Result<ParseResult, crate::error::AppError> {
+    parse_async(content, timezone, &INVITATION_SLOTS).await
+}
+
+async fn parse_async(
+    content: String,
+    timezone: String,
+    slots: &'static Semaphore,
+) -> Result<ParseResult, crate::error::AppError> {
+    let permit = slots
         .acquire()
         .await
         .map_err(|_| crate::error::AppError::Unavailable)?;
@@ -567,7 +585,7 @@ pub fn to_new_event(
             .recurrence
             .as_ref()
             .and_then(RecurrenceRule::stored_json),
-        timezone: resolve_timezone(parsed.timezone.as_deref()),
+        timezone: instant::resolve_timezone(parsed.timezone.as_deref()),
         is_synced: subscription_id.is_some(),
         external_id: parsed.uid.clone(),
         subscription_id: subscription_id.map(str::to_owned),
@@ -607,7 +625,7 @@ pub fn is_modified(existing: &StoredEvent<'_>, parsed: &ParsedEvent) -> bool {
         || existing.location != non_empty(parsed.location.as_deref())
         || existing.recurrence != recurrence.as_deref()
         || parsed.timezone.as_deref().is_some_and(|tz| {
-            !js_trim(tz).is_empty() && existing.timezone != resolve_timezone(Some(tz))
+            !js_trim(tz).is_empty() && existing.timezone != instant::resolve_timezone(Some(tz))
         })
 }
 
@@ -899,6 +917,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invitations_can_parse_while_both_feed_slots_are_busy() {
+        let _busy = FEED_SLOTS.acquire_many(2).await.unwrap();
+        let content = feed(&[
+            "BEGIN:VEVENT",
+            "UID:invite",
+            "SUMMARY:Planning",
+            "DTSTART:20240715T090000Z",
+            "END:VEVENT",
+        ]);
+        let parsed = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            invitation(content, "UTC".into()),
+        )
+        .await
+        .expect("an invitation should not queue behind feeds")
+        .unwrap();
+        assert_eq!(parsed.events[0].uid, "invite");
+    }
+
+    #[tokio::test]
     async fn folded_attendees_merge_in_first_seen_order_with_organizer_priority() {
         let content = feed(&[
             "BEGIN:VEVENT",
@@ -911,7 +949,7 @@ mod tests {
             " example.org",
             "END:VEVENT",
         ]);
-        let parsed = parse_async(content, "UTC".into()).await.unwrap();
+        let parsed = invitation(content, "UTC".into()).await.unwrap();
         let people = event(&parsed, "merged").participants.as_ref().unwrap();
         assert_eq!(people.len(), 2);
         assert_eq!(people[0].email, "first@example.org");

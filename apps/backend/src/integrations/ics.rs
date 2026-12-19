@@ -267,8 +267,6 @@ pub fn external_id(uid: &str, recurrence_id: Option<&str>) -> String {
     }
 }
 
-pub use crate::instant::resolve_timezone;
-
 #[cfg(test)]
 mod tests {
     use super::*;

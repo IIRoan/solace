@@ -353,7 +353,7 @@ async fn snapshot(
     response: SafeResponse,
 ) -> Result<Snapshot, AppError> {
     let timezone = queries::user_timezone(&state.db, user_id).await?;
-    let mut parsed = parse::parse_async(text(response.body), timezone).await?;
+    let mut parsed = parse::subscription(text(response.body), timezone).await?;
     if !parsed.complete || !parsed.errors.is_empty() {
         return Err(AppError::field("The calendar feed is invalid", "url"));
     }

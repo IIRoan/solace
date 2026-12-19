@@ -364,19 +364,24 @@ pub async fn verify_registration(
         if challenge.user_data.id != active.user.id {
             return Err(not_allowed());
         }
-        let registered =
-            verify_attestation(&state.config.passkey_origin, &body.response, &challenge.expected_challenge).map_err(
-                |error| {
-                    tracing::error!(error, "Failed to verify registration");
-                    registration_failed()
-                },
-            )?;
-        let row = store::insert_passkey(&state.db,  &active.user.id, body.name, registered)
-        .await
+        let registered = verify_attestation(
+            &state.config.passkey_origin,
+            &body.response,
+            &challenge.expected_challenge,
+        )
         .map_err(|error| {
-            tracing::error!(error = %crate::telemetry::redact_pii(&error.to_string()), "Failed to store a passkey");
+            tracing::error!(error, "Failed to verify registration");
             registration_failed()
         })?;
+        let row = store::insert_passkey(&state.db, &active.user.id, body.name, registered)
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    error = %crate::telemetry::redact_pii(&error.to_string()),
+                    "Failed to store a passkey"
+                );
+                registration_failed()
+            })?;
         let created = passkey_dto(&row);
         if body.create_session != Some(true) {
             return Ok(Reply::new(json(&created), vec![step_up(&state, &active)]));
@@ -385,8 +390,8 @@ pub async fn verify_registration(
         let fresh = new_session(&state, &headers, active.user, &mut set).await?;
         set.push(step_up(&state, &fresh));
         let mut body = serde_json::to_value(&created).map_err(|_| ApiError::internal())?;
-        let with_user = serde_json::to_value(session::session_dto(&fresh))
-            .map_err(|_| ApiError::internal())?;
+        let with_user =
+            serde_json::to_value(session::session_dto(&fresh)).map_err(|_| ApiError::internal())?;
         if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), with_user) {
             body.extend(extra);
         }

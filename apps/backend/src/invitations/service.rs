@@ -22,7 +22,7 @@ use crate::http::schemas::is_client_entity_id;
 use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::ics::parse::{self, ParsedEvent};
-use crate::integrations::ics::{ParticipantRole, RecurrenceRule, array_index, resolve_timezone};
+use crate::integrations::ics::{ParticipantRole, RecurrenceRule, array_index};
 use crate::settings::queries as settings;
 use crate::state::AppState;
 use crate::subscriptions::service::{
@@ -261,7 +261,7 @@ fn ics_payloads(email: &MailEmail) -> Vec<String> {
 }
 
 fn timezone_of(settings: Option<&user_settings::Model>) -> String {
-    resolve_timezone(settings.map(|settings| settings.timezone.as_str()))
+    instant::resolve_timezone(settings.map(|settings| settings.timezone.as_str()))
 }
 
 /// The caller's address as attendee rows are matched against it.
@@ -321,7 +321,7 @@ async fn ingest(
             ));
             continue;
         }
-        let parsed = parse::parse_async(source.ics, timezone.clone()).await?;
+        let parsed = parse::invitation(source.ics, timezone.clone()).await?;
         summary.errors.extend(
             parsed
                 .errors
@@ -434,7 +434,7 @@ fn local_data(
             .recurrence
             .as_ref()
             .and_then(RecurrenceRule::stored_json),
-        timezone: resolve_timezone(parsed.timezone.as_deref()),
+        timezone: instant::resolve_timezone(parsed.timezone.as_deref()),
         synced_at: instant::now(),
         content: Some((
             parsed.title.clone(),
@@ -631,7 +631,7 @@ pub async fn decline_ics(
         ));
     }
     let timezone = timezone_of(settings::find(&state.db, &user.id).await?.as_ref());
-    let parsed = parse::parse_async(ics_content.to_owned(), timezone).await?;
+    let parsed = parse::invitation(ics_content.to_owned(), timezone).await?;
     let Some(event) = parsed.events.first() else {
         return Ok(declined);
     };

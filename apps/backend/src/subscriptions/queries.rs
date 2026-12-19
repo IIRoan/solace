@@ -16,8 +16,8 @@ use crate::db::entities::{
 use crate::entity_metadata::{EncryptedName, apply_name};
 use crate::events::queries as events;
 use crate::instant;
+use crate::integrations::ics::RecurrenceRule;
 use crate::integrations::ics::parse::{NewEvent, ParsedEvent};
-use crate::integrations::ics::{RecurrenceRule, resolve_timezone};
 use crate::settings::queries as settings;
 
 pub async fn owned_with_calendars<C: ConnectionTrait>(
@@ -458,7 +458,7 @@ pub async fn update_feed_event<C: ConnectionTrait>(
         .recurrence
         .as_ref()
         .and_then(RecurrenceRule::stored_json));
-    row.timezone = Set(resolve_timezone(parsed.timezone.as_deref()));
+    row.timezone = Set(instant::resolve_timezone(parsed.timezone.as_deref()));
     row.synced_at = Set(Some(instant::now()));
     row.update(db).await.map(|_| ())
 }
