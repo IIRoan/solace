@@ -24,7 +24,7 @@ const mockSeal = jest.fn((event: CalendarEvent) =>
   event.id === "a" ? mockFirstResolution : Promise.resolve(event),
 );
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     sealImportedInvitationIfNeeded: (event: CalendarEvent) => mockSeal(event),
     getInvitationByExternalId: (uid: string) => uid === "a" ? Promise.resolve(mockEvent("a")) : mockLookup(),
@@ -42,7 +42,7 @@ jest.mock("@workspace/calendar-core", () => ({
   listCalendarAttachmentCandidates: () => [],
 }));
 jest.mock("@workspace/ui/lib/toast", () => ({ toast: {} }));
-import { useMailCalendarInvitation } from "../../hooks/use-mail-calendar-invitation";
+import { useMailCalendarInvitation } from "@/hooks/use-mail-calendar-invitation";
 
 function mockEvent(id: string): CalendarEvent {
   const date = new Date("2026-11-11T12:00:00Z");

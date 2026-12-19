@@ -16,14 +16,14 @@ import {
   wallClockToUtc,
 } from "@workspace/calendar-core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCalendarContext } from "../calendar/calendar-context";
-import { CalendarEvent } from "../calendar/types";
-import { resolveInlineColorValue } from "../calendar/utils";
-import { cn } from "../../lib/utils";
-import { useHorizontalSwipeGesture } from "../../hooks/use-horizontal-swipe-gesture";
-import { useMiniCalendarMonthData } from "../../hooks/use-mini-calendar-month-data";
-import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
-import { MOTION_EASING, slideFadeIn } from "../../lib/motion";
+import { useCalendarContext } from "@workspace/ui/components/calendar/calendar-context";
+import { CalendarEvent } from "@workspace/ui/components/calendar/types";
+import { resolveInlineColorValue } from "@workspace/ui/components/calendar/utils";
+import { cn } from "@workspace/ui/lib/utils";
+import { useHorizontalSwipeGesture } from "@workspace/ui/hooks/use-horizontal-swipe-gesture";
+import { useMiniCalendarMonthData } from "@workspace/ui/hooks/use-mini-calendar-month-data";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
+import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 
 interface SidebarCalendarProps {
   subscribeToCachedEvents?: (onChange: () => void) => () => void;

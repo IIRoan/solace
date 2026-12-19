@@ -1,4 +1,4 @@
-import { createIdbStore } from "../idb-store";
+import { createIdbStore } from "@/lib/idb-store";
 import type { MailVaultBackupRecord } from "./types";
 
 export const MAIL_VAULT_DATABASE_NAME = "solace-mail";

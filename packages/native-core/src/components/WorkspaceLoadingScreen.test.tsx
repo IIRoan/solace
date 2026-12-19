@@ -74,18 +74,18 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }),
 }));
 
-jest.mock("../providers/ThemeProvider", () => {
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => {
   const { nativeDarkTheme } = jest.requireActual<
     typeof import("@workspace/design-tokens")
   >("@workspace/design-tokens");
   return { useTheme: () => ({ theme: nativeDarkTheme }) };
 });
 
-jest.mock("../lib/use-reduce-motion", () => ({
+jest.mock("@workspace/native-core/lib/use-reduce-motion", () => ({
   useReduceMotion: () => mockReduceMotion,
 }));
 
-jest.mock("../hooks/use-painted-value", () => ({
+jest.mock("@workspace/native-core/hooks/use-painted-value", () => ({
   usePaintedValue: (value: boolean) => value,
 }));
 

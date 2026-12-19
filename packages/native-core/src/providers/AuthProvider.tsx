@@ -15,21 +15,21 @@ import {
   AUTH_SESSION_REFRESH_INTERVAL_SECONDS,
   getSignInErrorMessage,
 } from "@workspace/calendar-core";
-import { authClient, clearAuthSessionCache, readAuthSessionCache } from "../lib/auth-client";
-import { parseCachedAuthSession } from "../lib/cached-auth-session";
-import { getAuthCapabilities } from "../lib/auth-capabilities";
-import { API_BASE_URL } from "../lib/constants";
-import { calendarApiService, getAuthHeaders } from "../lib/api";
+import { authClient, clearAuthSessionCache, readAuthSessionCache } from "@workspace/native-core/lib/auth-client";
+import { parseCachedAuthSession } from "@workspace/native-core/lib/cached-auth-session";
+import { getAuthCapabilities } from "@workspace/native-core/lib/auth-capabilities";
+import { API_BASE_URL } from "@workspace/native-core/lib/constants";
+import { calendarApiService, getAuthHeaders } from "@workspace/native-core/lib/api";
 import {
   deleteStoredPasskey,
   getDefaultPasskeyName,
-} from "../lib/passkey-auth";
+} from "@workspace/native-core/lib/passkey-auth";
 import {
   isPasskeyBridgeOriginSecure,
   registerBrowserPasskey,
   resolvePasskeyBridgeBaseUrl,
   signInWithBrowserPasskey,
-} from "../lib/passkey-browser-bridge";
+} from "@workspace/native-core/lib/passkey-browser-bridge";
 import {
   ensureSessionTokenCookie,
   getSessionCookie,
@@ -38,26 +38,26 @@ import {
   readSessionTokenFromJar,
   persistRenewedSessionCookie,
   waitForSessionCookie,
-} from "../lib/session-cookie";
+} from "@workspace/native-core/lib/session-cookie";
 import {
   getFallbackSessionToken,
   setFallbackSessionToken,
-} from "../lib/session-token-fallback";
-import { registerClearSession } from "../lib/session-clear";
-import { registerPasskeyStepUpRequired } from "../lib/passkey-step-up-required";
-import { unregisterNativePushDevice } from "../lib/push-notifications";
-import { clearNotificationExtensionSecrets } from "../lib/notification-extension-store";
+} from "@workspace/native-core/lib/session-token-fallback";
+import { registerClearSession } from "@workspace/native-core/lib/session-clear";
+import { registerPasskeyStepUpRequired } from "@workspace/native-core/lib/passkey-step-up-required";
+import { unregisterNativePushDevice } from "@workspace/native-core/lib/push-notifications";
+import { clearNotificationExtensionSecrets } from "@workspace/native-core/lib/notification-extension-store";
 import {
   clearRecoverableStoredDevice,
   recoverableStoredDeviceId,
-} from "../lib/native-e2ee-provider";
-import "../lib/search/title-index-store";
+} from "@workspace/native-core/lib/native-e2ee-provider";
+import "@workspace/native-core/lib/search/title-index-store";
 import {
   activateSessionData,
   closeSessionData,
   captureSessionDataScope,
   suspendSessionData,
-} from "../lib/session-data-lifecycle";
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import { createLogger } from "@workspace/logger";
 
 import { queryClient } from "./QueryProvider";

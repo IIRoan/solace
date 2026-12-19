@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
-import type { MessageReaderController, MessageReaderViewModel } from "../use-message-reader-controller";
+import type { MessageReaderController, MessageReaderViewModel } from "@/components/mail/use-message-reader-controller";
 import { READER_COLUMN_CLASS } from "./constants";
 import { MessageReaderToolbar } from "./message-reader-toolbar";
 import { MessageReaderTitle } from "./message-reader-title";

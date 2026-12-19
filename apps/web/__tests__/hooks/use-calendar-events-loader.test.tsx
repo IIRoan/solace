@@ -19,15 +19,15 @@ import {
   type CalendarEvent,
 } from "@workspace/calendar-core";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: { getEvents: jest.fn() },
 }));
 
-import { calendarApiService } from "../../lib/calendar-api-service";
+import { calendarApiService } from "@/lib/calendar-api-service";
 import {
   useCalendarEventsLoader,
-} from "../../hooks/use-calendar-events-loader";
-import { webQueryKeys } from "../../lib/query-keys";
+} from "@/hooks/use-calendar-events-loader";
+import { webQueryKeys } from "@/lib/query-keys";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

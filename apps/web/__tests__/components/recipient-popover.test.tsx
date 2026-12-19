@@ -20,7 +20,7 @@ jest.mock("lucide-react", () =>
   new Proxy({}, { get: () => () => null }),
 );
 
-jest.mock("../../components/mail/mail-compose-bridge", () => ({
+jest.mock("@/components/mail/mail-compose-bridge", () => ({
   getMailComposeBridge: jest.fn(),
 }));
 
@@ -31,7 +31,7 @@ jest.mock("sonner", () => ({
   },
 }));
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: () => <span>avatar</span>,
 }));
 
@@ -39,8 +39,8 @@ jest.mock("@workspace/ui/lib/utils", () => ({
   cn: (...args: string[]) => args.filter(Boolean).join(" "),
 }));
 
-import { RecipientPopover } from "../../components/mail/recipient-popover";
-import { getMailComposeBridge } from "../../components/mail/mail-compose-bridge";
+import { RecipientPopover } from "@/components/mail/recipient-popover";
+import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
 
 const mockGetMailComposeBridge = getMailComposeBridge as jest.MockedFunction<
   typeof getMailComposeBridge

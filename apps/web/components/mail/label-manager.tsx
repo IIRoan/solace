@@ -15,10 +15,10 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import { LabelColorPicker } from "./label-color-picker";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 export type LabelManagerView = "labels" | "label-create" | "label-edit";
 

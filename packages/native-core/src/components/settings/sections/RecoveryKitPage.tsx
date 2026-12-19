@@ -15,16 +15,16 @@ import {
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useRecoveryKit } from "../../../hooks/use-recovery-kit";
-import { useTheme } from "../../../providers/ThemeProvider";
-import { useToast } from "../../../providers/ToastProvider";
+import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
   SheetButton,
   SheetGroup,
   SheetMessage,
   SheetSection,
   SheetTextField,
-} from "../../sheet/SheetSections";
+} from "@workspace/native-core/components/sheet/SheetSections";
 
 /** Creates a recovery kit behind the current password and shows its key once; the key is never written anywhere. */
 export function RecoveryKitPage({ onClose }: { onClose: () => void }) {

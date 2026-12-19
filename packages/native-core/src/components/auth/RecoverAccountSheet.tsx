@@ -8,17 +8,17 @@ import {
 } from "@workspace/calendar-core/product-info";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { createE2eeModule } from "@workspace/e2ee";
-import { authClient } from "../../lib/auth-client";
-import { createNativeCryptoProvider, nativeArgon2id } from "../../lib/native-crypto-provider";
-import { useAuth } from "../../providers/AuthProvider";
-import { useTheme } from "../../providers/ThemeProvider";
+import { authClient } from "@workspace/native-core/lib/auth-client";
+import { createNativeCryptoProvider, nativeArgon2id } from "@workspace/native-core/lib/native-crypto-provider";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   BottomSheet,
   BottomSheetFooter,
   BottomSheetHeader,
   BottomSheetScrollView,
   BottomSheetTitle,
-} from "../BottomSheet";
+} from "@workspace/native-core/components/BottomSheet";
 import {
   SheetButton,
   SheetGroup,
@@ -26,7 +26,7 @@ import {
   SheetSection,
   SheetSwitchItem,
   SheetTextField,
-} from "../sheet/SheetSections";
+} from "@workspace/native-core/components/sheet/SheetSections";
 
 type Field = "email" | "recoveryKey" | "newPassword" | "confirmPassword";
 

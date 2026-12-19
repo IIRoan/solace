@@ -14,7 +14,7 @@ import { getTimedTimelineEventsForDay } from "./utils";
 import { StartHour, WeekCellsHeight } from "./constants";
 import { useTimelineStartScroll } from "./use-timeline-start-scroll";
 import { CalendarEvent } from "./types";
-import { useCurrentTimeIndicator } from "../../hooks/use-current-time-indicator";
+import { useCurrentTimeIndicator } from "@workspace/ui/hooks/use-current-time-indicator";
 import { layoutTimelineEvents } from "./timeline-layout";
 
 interface WeekViewProps {

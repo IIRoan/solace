@@ -1,12 +1,12 @@
 import { Check, Settings2 } from "lucide-react";
 import { partitionCalendarsByKind } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
-import { useCalendarContext } from "../calendar/calendar-context";
-import type { Calendar } from "../calendar/types";
-import { getColorSwatchBorderValue, getEventColorStyles } from "../calendar/utils";
-import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { cn } from "@workspace/ui/lib/utils";
+import { useCalendarContext } from "@workspace/ui/components/calendar/calendar-context";
+import type { Calendar } from "@workspace/ui/components/calendar/types";
+import { getColorSwatchBorderValue, getEventColorStyles } from "@workspace/ui/components/calendar/utils";
+import { Button } from "@workspace/ui/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@workspace/ui/components/ui/tooltip";
 
 function CalendarToggle({ calendar }: { calendar: Calendar }) {
   const { isCalendarVisible, toggleCalendarVisibility } = useCalendarContext();

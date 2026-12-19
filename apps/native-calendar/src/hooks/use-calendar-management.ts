@@ -15,7 +15,7 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { calendarsQueryOptions } from "../lib/calendar-query-options";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 
 export type DeleteCalendarAction = "delete_events" | "move_events";
 

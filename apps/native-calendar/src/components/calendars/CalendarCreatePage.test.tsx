@@ -14,10 +14,10 @@ let mockSelectColor: ((color: EventColor) => void) | undefined;
 let mockSetDefault: ((value: boolean) => void) | undefined;
 let mockFieldRenders = 0;
 
-jest.mock("../../hooks/use-calendar-management", () => ({
+jest.mock("@/hooks/use-calendar-management", () => ({
   useCreateCalendar: () => ({ mutate: mockMutate, isPending: false }),
 }));
-jest.mock("../event/ColorPicker", () => ({
+jest.mock("@/components/event/ColorPicker", () => ({
   ColorPicker: ({ onColorSelect }: { onColorSelect: (color: EventColor) => void }) => {
     mockSelectColor = onColorSelect;
     return null;

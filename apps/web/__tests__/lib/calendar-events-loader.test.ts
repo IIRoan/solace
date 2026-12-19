@@ -12,7 +12,7 @@ import {
   monthKey,
   buildViewPrefetchRanges,
   type DateRange,
-} from "../../hooks/use-calendar-events-loader";
+} from "@/hooks/use-calendar-events-loader";
 
 import { getDefaultCalendarDateRange } from "@workspace/calendar-core";
 

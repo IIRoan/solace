@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals
 import { createRoot, type Root } from "react-dom/client";
 
 import { MobileTopNav } from "./mobile-top-nav";
-import type { CalendarView } from "../calendar/types";
+import type { CalendarView } from "@workspace/ui/components/calendar/types";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

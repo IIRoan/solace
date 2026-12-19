@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { accountApiService, inviteApiService } from "../lib/api";
+import { accountApiService, inviteApiService } from "@workspace/native-core/lib/api";
 import {
   toInviteValidationState,
   validateInviteTokenSafely,
   type InviteValidationState,
-} from "../lib/invite-signup";
-import { QUERY_KEYS } from "../lib/query-keys";
+} from "@workspace/native-core/lib/invite-signup";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 const DEFAULT_SIGNUP_DOMAIN = "solace.onl";
 const INVITE_VALIDATION_DEBOUNCE_MS = 500;

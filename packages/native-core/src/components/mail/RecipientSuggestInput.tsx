@@ -24,8 +24,8 @@ import {
   type RecentContactEntry,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { useRecentContacts } from "../../hooks/use-recent-contacts";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { RecipientSuggestionList } from "./RecipientSuggestionList";
 
 const SUGGESTION_LIST_MAX_HEIGHT = 280;

@@ -1,4 +1,4 @@
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import mark from "./solace-mark.png";
 
 const maskStyle = { maskImage: `url(${mark.src})` };

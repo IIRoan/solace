@@ -10,8 +10,8 @@ import {
 } from "@workspace/calendar-core/product-info";
 import { UntrustedMailDomainError } from "@workspace/calendar-core";
 import { NavigationGuard } from "./NavigationGuard";
-import { QUERY_KEYS } from "../lib/query-keys";
-import type { AuthenticatedSessionInput } from "../lib/startup-crypto";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import type { AuthenticatedSessionInput } from "@workspace/native-core/lib/startup-crypto";
 
 const mockQueryClient = { invalidateQueries: jest.fn(async () => undefined) };
 const mockSignOut = jest.fn(async (_notice?: string) => undefined);
@@ -88,7 +88,7 @@ jest.mock("./PushNotificationNavigation", () => ({
   PushNotificationNavigation: () => null,
 }));
 
-jest.mock("../components/WorkspaceLoadingScreen", () => ({
+jest.mock("@workspace/native-core/components/WorkspaceLoadingScreen", () => ({
   WorkspaceLoadingScreen: ({
     active,
     message,
@@ -103,28 +103,28 @@ jest.mock("@workspace/calendar-client", () => ({
   upgradeStoredEncryption: () => mockUpgradeStoredEncryption(),
 }));
 
-jest.mock("../lib/api", () => ({
+jest.mock("@workspace/native-core/lib/api", () => ({
   calendarApiService: {
     setE2eeProvider: () => undefined,
     ensureDefaultCalendars: () => Promise.resolve(false),
   },
 }));
-jest.mock("../lib/session-query-reset", () => ({
+jest.mock("@workspace/native-core/lib/session-query-reset", () => ({
   resetPreSessionQueries: () => Promise.resolve(),
 }));
 
-jest.mock("../lib/auth-routing", () => ({
+jest.mock("@workspace/native-core/lib/auth-routing", () => ({
   getAuthRedirectPath: () => null,
 }));
 
-jest.mock("../lib/constants", () => ({ API_BASE_URL: "https://api.test" }));
-jest.mock("../lib/launch-splash", () => ({
+jest.mock("@workspace/native-core/lib/constants", () => ({ API_BASE_URL: "https://api.test" }));
+jest.mock("@workspace/native-core/lib/launch-splash", () => ({
   hideLaunchSplash: () => undefined,
 }));
-jest.mock("../hooks/use-notification-extension-sync", () => ({
+jest.mock("@workspace/native-core/hooks/use-notification-extension-sync", () => ({
   useNotificationExtensionSync: () => undefined,
 }));
-jest.mock("../hooks/use-account-timezone-seed", () => ({
+jest.mock("@workspace/native-core/hooks/use-account-timezone-seed", () => ({
   useAccountTimezoneSeed: () => undefined,
 }));
 

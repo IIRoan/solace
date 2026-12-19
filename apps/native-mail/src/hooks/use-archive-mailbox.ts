@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { sortMailboxes } from "../lib/mail/mail-helpers";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import { sortMailboxes } from "@/lib/mail/mail-helpers";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 
 export function useArchiveMailbox(runtime: MailRuntime | undefined) {
   const queryClient = useQueryClient();

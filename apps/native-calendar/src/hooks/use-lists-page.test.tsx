@@ -2,20 +2,20 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ListsCard } from "../components/lists/ListsPage";
+import { ListsCard } from "@/components/lists/ListsPage";
 import { useListsPage } from "./use-lists-page";
 
 jest.mock("./use-lists", () => ({ useNativeListsEnabled: () => true }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const mockRenderBoard = jest.fn();
-jest.mock("../components/lists/ListsBoardPage", () => ({
+jest.mock("@/components/lists/ListsBoardPage", () => ({
   ListsBoardPage: (props: object) => {
     mockRenderBoard(props);
     return null;
   },
 }));
-jest.mock("../components/calendar/CalendarTopToolbar", () => ({}));
+jest.mock("@/components/calendar/CalendarTopToolbar", () => ({}));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ theme: { colors: { card: "#fff" } } }),
 }));

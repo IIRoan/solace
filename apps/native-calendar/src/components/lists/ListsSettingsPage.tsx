@@ -28,8 +28,8 @@ import {
   useNativeListShareInvite,
   useNativeListSharing,
   useNativeListsPreferences,
-} from "../../hooks/use-lists";
-import { LISTS_COUNTRY_PAGE } from "../../lib/lists-sheet";
+} from "@/hooks/use-lists";
+import { LISTS_COUNTRY_PAGE } from "@/lib/lists-sheet";
 import { ListSectionsSection } from "./ListSectionPages";
 
 type SiteField = "animeSite" | "watchSite";

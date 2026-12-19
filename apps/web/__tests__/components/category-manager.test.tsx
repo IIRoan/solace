@@ -12,7 +12,7 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import type { EventCategory } from "@workspace/calendar-core";
 
-jest.mock("../../hooks/use-categories", () => ({
+jest.mock("@/hooks/use-categories", () => ({
   useCategories: jest.fn(),
   useCategoryDeletePending: jest.fn(() => false),
   useCategoryUsageCounts: jest.fn(),
@@ -27,7 +27,7 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
@@ -39,8 +39,8 @@ import {
   useCreateCategory,
   useDeleteCategory,
   useUpdateCategory,
-} from "../../hooks/use-categories";
-import { CategoryManager } from "../../components/category-manager";
+} from "@/hooks/use-categories";
+import { CategoryManager } from "@/components/category-manager";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

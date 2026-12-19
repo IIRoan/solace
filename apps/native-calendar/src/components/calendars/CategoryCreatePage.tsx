@@ -11,8 +11,8 @@ import {
   SheetSection,
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useCategories, useCreateCategory } from "../../hooks/use-categories";
-import { ColorPicker } from "../event/ColorPicker";
+import { useCategories, useCreateCategory } from "@/hooks/use-categories";
+import { ColorPicker } from "@/components/event/ColorPicker";
 
 export function CategoryCreatePage() {
   const { back } = useSheetPageNavigator();

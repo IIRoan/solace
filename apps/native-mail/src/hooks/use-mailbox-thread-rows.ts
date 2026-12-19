@@ -6,13 +6,13 @@ import {
 import {
   getPrimaryMailboxId,
   uniqueMessagesById,
-} from "../lib/mail/mail-helpers";
-import { buildMailboxThreadRows } from "../lib/mail/conversation-thread";
-import { useConversationListExtras } from "../lib/mail/use-conversation-thread";
-import { useConversationDecryptedPreviews } from "../lib/mail/use-conversation-decrypted-previews";
-import { useMailboxMessages } from "../lib/mail/use-mail";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../lib/mail/types";
+} from "@/lib/mail/mail-helpers";
+import { buildMailboxThreadRows } from "@/lib/mail/conversation-thread";
+import { useConversationListExtras } from "@/lib/mail/use-conversation-thread";
+import { useConversationDecryptedPreviews } from "@/lib/mail/use-conversation-decrypted-previews";
+import { useMailboxMessages } from "@/lib/mail/use-mail";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { useMailboxPagePrefetch } from "./use-mailbox-page-prefetch";
 import { useMailReaderPrefetch } from "./use-mail-reader-prefetch";
 import { zonedDayKeyInstant } from "./use-zoned-day-key";

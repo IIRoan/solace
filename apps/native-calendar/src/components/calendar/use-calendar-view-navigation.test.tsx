@@ -7,13 +7,13 @@ import { formatCalendarDayKey } from "@workspace/calendar-core";
 import {
   CalendarViewProvider,
   useCalendarView,
-} from "../../providers/CalendarViewProvider";
+} from "@/providers/CalendarViewProvider";
 import type { NativeTimelineCalendarHandle } from "./NativeTimelineCalendar";
 import { useCalendarViewNavigation } from "./use-calendar-view-navigation";
 
 jest.mock("@workspace/native-core/lib/api", () => ({ calendarApiService: {} }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({}));
-jest.mock("../../providers/SheetProvider", () => ({
+jest.mock("@/providers/SheetProvider", () => ({
   useSheet: () => ({ openEventSheet: () => undefined }),
 }));
 

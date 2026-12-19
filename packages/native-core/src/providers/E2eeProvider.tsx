@@ -25,7 +25,7 @@ import {
 import {
   createNativeCryptoProvider,
   nativeArgon2id,
-} from "../lib/native-crypto-provider";
+} from "@workspace/native-core/lib/native-crypto-provider";
 import {
   createNativeE2eeProvider,
   fetchE2eeBootstrap,
@@ -36,12 +36,12 @@ import {
   unwrapStoredDeviceKeys,
   uploadPasswordEnvelope as uploadPasswordEnvelopeToApi,
   type E2eeSession,
-} from "../lib/native-e2ee-provider";
-import { calendarApiService } from "../lib/api";
+} from "@workspace/native-core/lib/native-e2ee-provider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
 import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "./AuthProvider";
-import { setActiveE2eeSession } from "../lib/e2ee-session";
+import { setActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 
 const log = createLogger("native:e2ee");
 

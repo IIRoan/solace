@@ -10,8 +10,8 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_ROW_CLASS } from "@/components/command-palette/palette-styles";
 
 function ownedCalendarSubtitle(calendar: Calendar) {
   if (calendar.isSyncOnly) return "Synced (read-only)";

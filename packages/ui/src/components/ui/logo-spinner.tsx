@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { loopMotion } from "../../lib/motion";
+import { loopMotion } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import { LogoMark } from "../layout/logo-mark";
-import { useCyclingMessage } from "../../hooks/use-cycling-message";
-import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
-import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
+import { LogoMark } from "@workspace/ui/components/layout/logo-mark";
+import { useCyclingMessage } from "@workspace/ui/hooks/use-cycling-message";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
+import type { COMBINED_MESSAGES } from "@workspace/ui/constants/loading-messages";
 import { LOADING_SPLIT_INK_DURATION_MS } from "@workspace/calendar-core";
 
 export const FORCE_LOADING_DESIGN_PREVIEW = false;

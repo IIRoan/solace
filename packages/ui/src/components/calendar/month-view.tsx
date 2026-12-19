@@ -13,7 +13,7 @@ import { MonthDayCell } from "./month-day-cell";
 import { getMonthDayBuckets } from "./utils";
 import { EventGap, EventHeight } from "./constants";
 import { CalendarEvent } from "./types";
-import { useEventVisibility } from "../../hooks/use-event-visibility";
+import { useEventVisibility } from "@workspace/ui/hooks/use-event-visibility";
 
 interface MonthViewProps {
   currentDate: Date;

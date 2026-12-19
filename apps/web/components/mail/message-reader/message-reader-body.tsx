@@ -15,9 +15,9 @@ import { EventReminderSection } from "./event-reminder-section";
 import {
   EventReminderMessageBody,
   EventReminderMessageBodyLoading,
-} from "../event-reminder-message-body";
-import { fadeInMailReaderContent } from "../mail-app/mail-reader-transition";
-import { MessageBodyPending } from "../message-body-pending";
+} from "@/components/mail/event-reminder-message-body";
+import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-transition";
+import { MessageBodyPending } from "@/components/mail/message-body-pending";
 import { HtmlEmailRenderer } from "./html-email-renderer";
 import { MailPage } from "./mail-page";
 import { MessageReaderCalendarCards } from "./message-reader-calendar-cards";
@@ -26,7 +26,7 @@ import { MessageReaderTrackerLine } from "./message-reader-trackers";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   mailBodySurfaceClassName,

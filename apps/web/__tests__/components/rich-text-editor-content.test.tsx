@@ -4,7 +4,7 @@ import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, jest } from "@jest/globals";
 import type { Editor } from "@tiptap/react";
-import { RichTextEditor } from "../../components/mail/rich-text-editor";
+import { RichTextEditor } from "@/components/mail/rich-text-editor";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

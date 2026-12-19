@@ -1,7 +1,7 @@
 "use client";
 
 import { senderLogoDomainFor, type SenderLogoFields } from "@workspace/calendar-core";
-import { SolaceAvatar } from "../solace-avatar";
+import { SolaceAvatar } from "@/components/solace-avatar";
 
 export function SenderAvatar({
   email,

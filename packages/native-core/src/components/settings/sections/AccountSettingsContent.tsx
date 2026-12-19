@@ -7,28 +7,28 @@ import {
   solaceProfileImageQueryKey,
   summarizeLinkedAuthAccounts,
 } from "@workspace/calendar-core";
-import { SettingsPage } from "../SettingsPage";
-import { SettingsPasswordForm } from "../SettingsAccountForms";
-import { IdentityAvatar } from "../../IdentityAvatar";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
+import { SettingsPasswordForm } from "@workspace/native-core/components/settings/SettingsAccountForms";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
   SheetGroup,
   SheetItem,
   SheetScroll,
   SheetSection,
-} from "../../sheet/SheetSections";
-import { authClient } from "../../../lib/auth-client";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { authClient } from "@workspace/native-core/lib/auth-client";
 import {
   getSettingsAccountActions,
   type SettingsAccountActionKey,
-} from "../../../lib/settings-screen-utils";
-import { useAuth } from "../../../providers/AuthProvider";
-import { useE2ee } from "../../../providers/E2eeProvider";
-import { useNativeUserSettings } from "../../../hooks/use-native-user-settings";
-import { useLinkedAuthAccounts } from "../../../hooks/use-linked-auth-accounts";
-import { calendarApiService } from "../../../lib/api";
-import { pickProfilePicture } from "../../../lib/profile-picture";
-import { rememberDeviceEnvelopeSalt } from "../../../lib/native-e2ee-provider";
-import { useToast } from "../../../providers/ToastProvider";
+} from "@workspace/native-core/lib/settings-screen-utils";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
+import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
+import { useLinkedAuthAccounts } from "@workspace/native-core/hooks/use-linked-auth-accounts";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { pickProfilePicture } from "@workspace/native-core/lib/profile-picture";
+import { rememberDeviceEnvelopeSalt } from "@workspace/native-core/lib/native-e2ee-provider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 const PROFILE_ACTION_KEYS: SettingsAccountActionKey[] = [
   "change-password",

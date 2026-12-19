@@ -1,6 +1,6 @@
 import { getPrimaryMailboxId } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { useMailAccount, useMailRuntime } from "../lib/mail/use-mail";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
 
 import { useScheduledMailSends as useSends } from "@workspace/calendar-client/use-scheduled-mail-sends";
 

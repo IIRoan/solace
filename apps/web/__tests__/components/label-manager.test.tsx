@@ -16,7 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
@@ -27,8 +27,8 @@ jest.mock("lucide-react", () =>
 import {
   LabelManager,
   type LabelManagerView,
-} from "../../components/mail/label-manager";
-import type { LabelDef } from "../../lib/mail/types";
+} from "@/components/mail/label-manager";
+import type { LabelDef } from "@/lib/mail/types";
 
 const labels = [{ id: "l1", name: "Work", color: "#3b82f6" }] as LabelDef[];
 

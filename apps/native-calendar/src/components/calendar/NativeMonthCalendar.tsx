@@ -41,9 +41,9 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { rubberBandPagerPosition } from "../sidebar-mini-calendar-pager";
-import { getMiniCalendarSwipeTarget } from "../sidebar-mini-calendar-utils";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { rubberBandPagerPosition } from "@/components/sidebar-mini-calendar-pager";
+import { getMiniCalendarSwipeTarget } from "@/components/sidebar-mini-calendar-utils";
 import {
   buildMonthPages,
   formatMonthChipTime,

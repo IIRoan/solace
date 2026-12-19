@@ -9,7 +9,7 @@ import {
 } from "@workspace/ui/lib/motion";
 import { toast } from "@workspace/ui/lib/toast";
 import { cn } from "@workspace/ui/lib/utils";
-import { PaletteButton } from "../command-palette/palette-ui";
+import { PaletteButton } from "@/components/command-palette/palette-ui";
 
 const ENTER_MS = 240;
 const EXIT_MS = 170;

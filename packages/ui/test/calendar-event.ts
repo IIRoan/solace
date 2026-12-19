@@ -1,5 +1,5 @@
 import type { EventDateInput } from "@workspace/calendar-core";
-import type { CalendarEvent } from "../src/components/calendar/types";
+import type { CalendarEvent } from "@workspace/ui/components/calendar/types";
 
 export function createEvent({
   start,

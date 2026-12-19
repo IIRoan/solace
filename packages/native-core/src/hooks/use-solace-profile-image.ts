@@ -4,7 +4,7 @@ import {
   normalizeParticipantEmail,
   solaceProfileImageQueryKey,
 } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/api";
+import { calendarApiService } from "@workspace/native-core/lib/api";
 
 const profileLookupBatcher = createSolaceProfileLookupBatcher((emails) =>
   calendarApiService.lookupSolaceProfiles({ emails }),

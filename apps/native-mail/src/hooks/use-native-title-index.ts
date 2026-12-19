@@ -3,8 +3,8 @@ import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import {
   readNativeTitleIndexSnapshot,
   rebuildNativeTitleIndex,
-} from "../lib/search/private-title-index";
-import { useMailAccount, useMailRuntime } from "../lib/mail/use-mail";
+} from "@/lib/search/private-title-index";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
 
 export function useNativeTitleIndex() {
   const { user } = useAuth();

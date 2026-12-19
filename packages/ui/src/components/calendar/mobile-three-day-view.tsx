@@ -10,7 +10,7 @@ import {
 
 import { AllDayEventRow } from "./all-day-event-row";
 import { CalendarEvent } from "./types";
-import { useCurrentTimeIndicator } from "../../hooks/use-current-time-indicator";
+import { useCurrentTimeIndicator } from "@workspace/ui/hooks/use-current-time-indicator";
 import { layoutTimelineEvents } from "./timeline-layout";
 import type { PositionedTimelineEvent } from "./timeline-layout";
 import { StartHour, WeekCellsHeight } from "./constants";

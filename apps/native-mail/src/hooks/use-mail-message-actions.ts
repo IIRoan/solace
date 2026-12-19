@@ -15,17 +15,17 @@ import {
   type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useMailCompose } from "../providers/MailComposeProvider";
-import { useMailSelection } from "../providers/MailSelectionProvider";
-import { mailMessageRoute } from "../lib/mail-routes";
+import { useMailCompose } from "@/providers/MailComposeProvider";
+import { useMailSelection } from "@/providers/MailSelectionProvider";
+import { mailMessageRoute } from "@/lib/mail-routes";
 import {
   releaseMarkAsReadSuppression,
   suppressMarkAsRead,
   useMailMutations,
   useMailUnsubscribeAction,
   useSimpleLoginAliasAction,
-} from "../lib/mail/use-mail";
-import { getPrimaryMailboxId, isSpamMailboxRole } from "../lib/mail/mail-helpers";
+} from "@/lib/mail/use-mail";
+import { getPrimaryMailboxId, isSpamMailboxRole } from "@/lib/mail/mail-helpers";
 import { useMailListSettings } from "./use-mail-list-settings";
 import { useMailUndoToast } from "./use-mail-undo-toast";
 import { useArchiveMailbox } from "./use-archive-mailbox";
@@ -33,9 +33,9 @@ import {
   shareCachedAttachment,
   releaseCachedAttachment,
   writeAttachmentToCache,
-} from "../lib/mail/attachment-cache";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapAttachment, JmapEmailMessage } from "../lib/mail/types";
+} from "@/lib/mail/attachment-cache";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapAttachment, JmapEmailMessage } from "@/lib/mail/types";
 
 export type MessageSheetView = "menu" | "move" | "label" | "html" | null;
 

@@ -20,9 +20,9 @@ import {
   readRecentContacts,
   writeRecentContacts,
 } from "@workspace/calendar-client";
-import { calendarApiService } from "../lib/api";
-import { useAuth } from "../providers/AuthProvider";
-import { useE2ee } from "../providers/E2eeProvider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 
 const RECORD_DEBOUNCE_MS = 500;
 

@@ -24,7 +24,7 @@ jest.mock("react-native", () => ({
 jest.mock("expo-clipboard", () => ({
   setStringAsync: (value: string) => mockCopy(value),
 }));
-jest.mock("../../../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({
     theme: {
       spacing: { "2": 8, "3": 12 },
@@ -36,10 +36,10 @@ jest.mock("../../../providers/ThemeProvider", () => ({
     },
   }),
 }));
-jest.mock("../../../providers/ToastProvider", () => ({
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: jest.fn() }),
 }));
-jest.mock("../../../hooks/use-recovery-kit", () => ({
+jest.mock("@workspace/native-core/hooks/use-recovery-kit", () => ({
   useRecoveryKit: () => ({
     statusQuery: {
       data: {
@@ -57,7 +57,7 @@ jest.mock("../../../hooks/use-recovery-kit", () => ({
     deleteMutation: { isPending: false, mutate: jest.fn() },
   }),
 }));
-jest.mock("../../sheet/SheetSections", () => {
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => {
   const Pass = ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
   );

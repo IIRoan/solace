@@ -15,28 +15,28 @@ import {
 import { useAuth } from "./AuthProvider";
 import { useE2ee } from "./E2eeProvider";
 import { PushNotificationNavigation } from "./PushNotificationNavigation";
-import { WorkspaceLoadingScreen } from "../components/WorkspaceLoadingScreen";
-import { calendarApiService } from "../lib/api";
-import { QUERY_KEYS } from "../lib/query-keys";
+import { WorkspaceLoadingScreen } from "@workspace/native-core/components/WorkspaceLoadingScreen";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
   getAuthRedirectPath,
   shouldRenderAuthenticatedChrome,
-} from "../lib/auth-routing";
-import { API_BASE_URL } from "../lib/constants";
-import { hideLaunchSplash } from "../lib/launch-splash";
-import { resetPreSessionQueries } from "../lib/session-query-reset";
-import { restoreWithTimeout } from "../lib/session-restore";
+} from "@workspace/native-core/lib/auth-routing";
+import { API_BASE_URL } from "@workspace/native-core/lib/constants";
+import { hideLaunchSplash } from "@workspace/native-core/lib/launch-splash";
+import { resetPreSessionQueries } from "@workspace/native-core/lib/session-query-reset";
+import { restoreWithTimeout } from "@workspace/native-core/lib/session-restore";
 import {
   useNotificationExtensionSync,
   type NotificationExtensionSecrets,
-} from "../hooks/use-notification-extension-sync";
-import { useAccountTimezoneSeed } from "../hooks/use-account-timezone-seed";
+} from "@workspace/native-core/hooks/use-notification-extension-sync";
+import { useAccountTimezoneSeed } from "@workspace/native-core/hooks/use-account-timezone-seed";
 import {
   STARTUP_CRYPTO_INITIAL_PHASE,
   retrySessionStartup,
   type AuthenticatedSessionInput,
-} from "../lib/startup-crypto";
-import type { PushTapHandler } from "../lib/push-notifications";
+} from "@workspace/native-core/lib/startup-crypto";
+import type { PushTapHandler } from "@workspace/native-core/lib/push-notifications";
 
 const log = createLogger("native:navigation-guard");
 

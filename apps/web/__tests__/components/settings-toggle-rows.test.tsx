@@ -31,7 +31,7 @@ jest.mock("lucide-react", () => {
   };
 });
 
-jest.mock("../../hooks/use-private-search-index-controls", () => ({
+jest.mock("@/hooks/use-private-search-index-controls", () => ({
   usePrivateSearchIndexControls: () => ({
     enabled: false,
     paused: false,
@@ -55,7 +55,7 @@ jest.mock("sonner", () => ({
   },
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     sendTestPushNotification: jest.fn(async () => ({
       success: true,
@@ -65,7 +65,7 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
-jest.mock("../../components/calendar-data-provider", () => ({
+jest.mock("@/components/calendar-data-provider", () => ({
   useSharedCalendarData: () => ({
     calendars: [],
     updateCalendar: jest.fn(),
@@ -78,8 +78,8 @@ import {
   SOLACE_CALENDAR_IOS_BUNDLE_ID,
 } from "@workspace/calendar-core";
 import type { UserSettings } from "@workspace/calendar-core";
-import { CalendarDefaultsSettings } from "../../components/command-palette/calendar-defaults-settings";
-import { NotificationSettingsView } from "../../components/command-palette/notification-settings";
+import { CalendarDefaultsSettings } from "@/components/command-palette/calendar-defaults-settings";
+import { NotificationSettingsView } from "@/components/command-palette/notification-settings";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

@@ -14,17 +14,17 @@ import {
   createE2eeModule,
   getAccountKeyVersion,
 } from "@workspace/e2ee";
-import { createNativeCryptoProvider } from "../lib/native-crypto-provider";
+import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
 import { useAuth } from "./AuthProvider";
 import { E2eeProvider, useE2ee } from "./E2eeProvider";
-import { getActiveE2eeSession } from "../lib/e2ee-session";
+import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import {
   clearRecoverableStoredDevice,
   registerDeviceForSession,
   readOwnDeviceKeys,
   unwrapStoredDeviceKeys,
-} from "../lib/native-e2ee-provider";
-import { readChunkedSecureValue } from "../lib/secure-store-chunked";
+} from "@workspace/native-core/lib/native-e2ee-provider";
+import { readChunkedSecureValue } from "@workspace/native-core/lib/secure-store-chunked";
 
 jest.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -51,14 +51,14 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 const mockDeleteE2eeDevice = jest.fn(async (_deviceId: string) => undefined);
-jest.mock("../lib/api", () => ({
+jest.mock("@workspace/native-core/lib/api", () => ({
   getAuthHeaders: jest.fn(() => ({})),
   calendarApiService: {
     deleteE2eeDevice: (deviceId: string) => mockDeleteE2eeDevice(deviceId),
   },
 }));
 
-jest.mock("../lib/native-crypto-provider", () => ({
+jest.mock("@workspace/native-core/lib/native-crypto-provider", () => ({
   createNativeCryptoProvider: jest.fn(),
 }));
 
@@ -947,8 +947,8 @@ describe("E2eeProvider", () => {
         value: webcrypto,
       });
       const native = jest
-        .requireActual<typeof import("../lib/native-crypto-provider")>(
-          "../lib/native-crypto-provider",
+        .requireActual<typeof import("@workspace/native-core/lib/native-crypto-provider")>(
+          "@workspace/native-core/lib/native-crypto-provider",
         )
         .createNativeCryptoProvider();
       const real = jest

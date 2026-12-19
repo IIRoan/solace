@@ -21,7 +21,7 @@ import {
 import {
   releaseCachedAttachment,
   type CachedAttachment,
-} from "../../lib/mail/attachment-cache";
+} from "@/lib/mail/attachment-cache";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
 
 const SHEET_HEIGHT_FRACTION = 0.8;

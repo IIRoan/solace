@@ -1,5 +1,5 @@
 import { nativeDarkTheme, nativeLightTheme } from "@workspace/design-tokens";
-import { CALENDAR_COLORS } from "../components/event/color-picker-utils";
+import { CALENDAR_COLORS } from "@/components/event/color-picker-utils";
 import {
   isNamedCalendarColor,
   isValidCalendarColorValue,

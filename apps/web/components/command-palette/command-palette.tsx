@@ -1,7 +1,7 @@
 "use client";
 
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
-import { EventEditor } from "../event-editor";
+import { EventEditor } from "@/components/event-editor";
 import { TransitionContainer } from "./transition-container";
 import { CommandPaletteViewContent } from "./command-palette-view-content";
 import { CommandPaletteDesktopDialog } from "./command-palette-desktop-dialog";
@@ -22,7 +22,7 @@ import {
 } from "@workspace/ui/components/ui/drawer";
 import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { Loader2 } from "lucide-react";
-import type { EventEditorMode } from "../command-palette-context";
+import type { EventEditorMode } from "@/components/command-palette-context";
 
 export type CommandPaletteProps = {
   open: boolean;

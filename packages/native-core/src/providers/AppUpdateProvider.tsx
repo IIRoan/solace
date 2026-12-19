@@ -20,7 +20,7 @@ import {
   type AppUpdateCheckStatus,
   type AppUpdatePhase,
   type AppUpdateRuntimeInfo,
-} from "../lib/app-update";
+} from "@workspace/native-core/lib/app-update";
 
 export type AppUpdateCheckOrigin = "silent" | "user";
 

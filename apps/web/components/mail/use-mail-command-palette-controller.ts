@@ -14,7 +14,7 @@ import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import {
   initialBusyState,
   paletteBusyReducer,
-} from "../command-palette/command-palette-ui-state";
+} from "@/components/command-palette/command-palette-ui-state";
 import {
   runMailAccountDeletion,
   runMailPasswordChange,

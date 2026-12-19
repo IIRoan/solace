@@ -11,14 +11,14 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { useAppUpdate } from "../../providers/AppUpdateProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useAppUpdate } from "@workspace/native-core/providers/AppUpdateProvider";
 import {
   copyForPhase,
   visibleChannelLabel,
   formatDownloadPercent,
   type AppUpdatePhase,
-} from "../../lib/app-update";
+} from "@workspace/native-core/lib/app-update";
 
 const logoSource = require("../../assets/logo.png");
 

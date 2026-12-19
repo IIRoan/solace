@@ -26,7 +26,7 @@ import {
 } from "@workspace/ui/components/ui/popover";
 import { cn } from "@workspace/ui/lib/utils";
 import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import { COMPOSE_MENU_CLASS, ComposeMenuHeading } from "./compose-menu";
 
 export type ComposeScheduling = {

@@ -7,23 +7,23 @@ import { unknownPrivateSearchCoverage } from "@workspace/calendar-core";
 
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useNativeTitleIndex } from "./use-native-title-index";
 import {
   readNativeTitleIndexSnapshot,
   rebuildNativeTitleIndex,
-} from "../lib/search/private-title-index";
+} from "@/lib/search/private-title-index";
 
 let mockRuntime = { accountId: "account", mailboxes: [] as MailRuntime["mailboxes"] } as MailRuntime;
 let mockEnabledListener: (enabled: boolean) => void;
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "u1" }, isAuthenticated: true }),
 }));
-jest.mock("../lib/mail/use-mail", () => ({
+jest.mock("@/lib/mail/use-mail", () => ({
   useMailAccount: () => ({ data: { provisioned: true } }),
   useMailRuntime: () => ({ data: mockRuntime }),
 }));
-jest.mock("../lib/search/private-title-index", () => ({
+jest.mock("@/lib/search/private-title-index", () => ({
   readNativeTitleIndexSnapshot: jest.fn(),
   rebuildNativeTitleIndex: jest.fn(),
 }));

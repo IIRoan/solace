@@ -238,7 +238,7 @@ import { HomeAppClient } from "@/app/(app)/home/home-client";
 import { HomePageClient } from "@/app/home-page-client";
 import { LandingSessionRedirect } from "@/components/landing/landing-session-redirect";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 
 const mockUseSession = jest.mocked(useSession);
 const mockCompleteAuthNavigation = jest.mocked(completeAuthNavigation);

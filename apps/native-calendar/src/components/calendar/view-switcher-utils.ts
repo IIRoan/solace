@@ -6,7 +6,7 @@ import {
   getWeekCalendarRange,
   resolveTimezone,
 } from "@workspace/calendar-core";
-import { isTimelineCalendarView } from "../../lib/calendar-views";
+import { isTimelineCalendarView } from "@/lib/calendar-views";
 
 /** Timelines preview the swiped page via `currentDate`; month and agenda only move on commit, so they follow `selectedDate`. */
 export function resolveCalendarSwitcherDate({

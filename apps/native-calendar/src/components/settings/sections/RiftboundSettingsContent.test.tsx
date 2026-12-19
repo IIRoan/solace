@@ -50,10 +50,10 @@ jest.mock("@workspace/native-core/hooks/use-native-user-settings", () => ({
     saveSetting: jest.fn(),
   }),
 }));
-jest.mock("../../../hooks/use-calendar-settings", () => ({
+jest.mock("@/hooks/use-calendar-settings", () => ({
   useSettingsCalendars: () => ({ data: [] }),
 }));
-jest.mock("../../../hooks/use-riftbound", () => ({
+jest.mock("@/hooks/use-riftbound", () => ({
   useNativeRiftboundForm: () => ({
     draft: mockDraft,
     setDraft: mockSetDraft,

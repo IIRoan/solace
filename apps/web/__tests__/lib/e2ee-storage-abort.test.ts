@@ -1,7 +1,7 @@
 import { afterEach, expect, it, jest } from "@jest/globals";
-import { deleteStoredE2eeDevice } from "../../lib/e2ee-storage";
-import { putStoredMailVault } from "../../lib/mail/vault-storage";
-import { deleteStoredDerivedVaultKey } from "../../lib/mail/derived-vault-key-storage";
+import { deleteStoredE2eeDevice } from "@/lib/e2ee-storage";
+import { putStoredMailVault } from "@/lib/mail/vault-storage";
+import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
 
 const stores = [
   ["device key", deleteStoredE2eeDevice],

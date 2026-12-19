@@ -3,7 +3,7 @@ import { getErrorMessage, type Calendar } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { calendarsQueryOptions } from "../lib/calendar-query-options";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 
 /** Calendars for the settings list; the longer stale time keeps the list stable while editing. */
 export function useSettingsCalendars() {

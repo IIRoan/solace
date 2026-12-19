@@ -12,9 +12,9 @@ import {
   useListSections,
   useListsPreferences,
 } from "@/hooks/use-lists";
-import { ListSectionsSettings } from "../lists/list-sections-settings";
-import { ListsSharing, ListsWhereToWatch } from "../lists/lists-settings";
-import { PaletteEmptyState, PaletteView } from "../command-palette/palette-ui";
+import { ListSectionsSettings } from "@/components/lists/list-sections-settings";
+import { ListsSharing, ListsWhereToWatch } from "@/components/lists/lists-settings";
+import { PaletteEmptyState, PaletteView } from "@/components/command-palette/palette-ui";
 
 export function ListsPreferencesSettingsView({ goBack }: { goBack: () => void }) {
   const lists = useListIdeas();

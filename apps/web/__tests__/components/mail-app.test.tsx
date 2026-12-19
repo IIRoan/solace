@@ -12,14 +12,14 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { UntrustedMailDomainError } from "@workspace/calendar-core";
-import type { StalwartJmapClient } from "../../lib/mail/jmap-client";
+import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
 let mockQuickReplyFiles: File[] = [];
 let mockAuthNavigationPending = false;
 const mockUseIsMobile = jest.fn(() => false);
 const mockUseSmoothRouter =
-  jest.fn<typeof import("../../hooks/use-smooth-router").useSmoothRouter>();
+  jest.fn<typeof import("@/hooks/use-smooth-router").useSmoothRouter>();
 const mockNextRouter = {
   push: jest.fn(),
   replace: jest.fn(),
@@ -176,11 +176,11 @@ jest.mock("@workspace/ui/components/ui/tooltip", () => ({
   ),
 }));
 
-jest.mock("../../components/mail/mail-filter-picker", () => ({
+jest.mock("@/components/mail/mail-filter-picker", () => ({
   MailFilterPicker: () => null,
 }));
 
-jest.mock("../../lib/mail/api-service", () => ({
+jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
     getConfig: jest.fn(),
     getAccountStatus: jest.fn(),
@@ -226,12 +226,12 @@ jest.mock("@/hooks/use-compose-draft-autosave", () => ({
   useComposeDraftAutosave: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-password-cache", () => ({
+jest.mock("@/lib/e2ee-password-cache", () => ({
   clearAuthPasswords: jest.fn(),
   clearLegacyRememberedPassword: jest.fn(),
 }));
 
-jest.mock("../../lib/mail/vault-secret", () => ({
+jest.mock("@/lib/mail/vault-secret", () => ({
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: async (secret: string) => `wrapped:${secret}`,
   unwrapVaultSecret: async (wrapped: string) =>
@@ -240,7 +240,7 @@ jest.mock("../../lib/mail/vault-secret", () => ({
       : null,
 }));
 
-jest.mock("../../lib/mail/vault-crypto", () => ({
+jest.mock("@/lib/mail/vault-crypto", () => ({
   createEncryptedMailVault: jest.fn(),
   unlockEncryptedMailVault: jest.fn(),
   unlockEncryptedMailVaultWithDerivedKey: jest.fn(),
@@ -318,7 +318,7 @@ const mockJmapClient = {
     }),
 };
 
-jest.mock("../../lib/mail/jmap-client", () => ({
+jest.mock("@/lib/mail/jmap-client", () => ({
   StalwartJmapClient: jest.fn(() => mockJmapClient),
   getPrimaryMailAccountId: jest.fn(
     (session: {
@@ -334,9 +334,9 @@ jest.mock("../../lib/mail/jmap-client", () => ({
 const mockReviewSigner = jest.fn<() => Promise<boolean>>();
 const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"] };
 // Key continuity is covered by __tests__/lib/mail-trust.test.ts; here every directory key is the saved one.
-jest.mock("../../lib/mail/mail-trust", () => {
-  const { mailDemoApiService } = jest.requireMock<typeof import("../../lib/mail/api-service")>("../../lib/mail/api-service");
-  const lifecycle = jest.requireActual<typeof import("../../lib/mail/mail-trust-lifecycle")>("../../lib/mail/mail-trust-lifecycle");
+jest.mock("@/lib/mail/mail-trust", () => {
+  const { mailDemoApiService } = jest.requireMock<typeof import("@/lib/mail/api-service")>("@/lib/mail/api-service");
+  const lifecycle = jest.requireActual<typeof import("@/lib/mail/mail-trust-lifecycle")>("@/lib/mail/mail-trust-lifecycle");
   const published = async (email: string) => (await mailDemoApiService.getRecipientKey(email)).publicKeyArmored;
   return {
     mailTrustReviewBridge: lifecycle.mailTrustReviewBridge,
@@ -352,7 +352,7 @@ jest.mock("../../lib/mail/mail-trust", () => {
     hasSavedMailKey: async () => false,
   };
 });
-jest.mock("../../lib/mail/worker-client", () => ({
+jest.mock("@/lib/mail/worker-client", () => ({
   mailCryptoWorkerClient: {
     getVerificationContext: jest.fn(),
     isVerificationContextCurrent: jest.fn(),
@@ -364,11 +364,11 @@ jest.mock("../../lib/mail/worker-client", () => ({
   },
 }));
 
-jest.mock("../../components/mail/mail-command-palette", () => ({
+jest.mock("@/components/mail/mail-command-palette", () => ({
   MailCommandPalette: () => null,
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({
     settings: { timeFormat: "24h" },
     updateSettings: jest.fn(),
@@ -399,7 +399,7 @@ jest.mock("@/components/workspace/next-event-card", () => ({
   NextEventCard: () => null,
 }));
 
-jest.mock("../../components/mail/mailbox-menu", () => ({
+jest.mock("@/components/mail/mailbox-menu", () => ({
   MailboxMenu: ({
     trigger,
     mailboxes,
@@ -420,7 +420,7 @@ jest.mock("../../components/mail/mailbox-menu", () => ({
   ),
 }));
 
-jest.mock("../../components/mail/message-list", () => ({
+jest.mock("@/components/mail/message-list", () => ({
   MessageList: ({
     messages,
     onSelect,
@@ -480,7 +480,7 @@ jest.mock("../../components/mail/message-list", () => ({
     ),
 }));
 
-jest.mock("../../components/mail/message-reader", () => ({
+jest.mock("@/components/mail/message-reader", () => ({
   MessageReader: ({
     message,
     readState,
@@ -529,18 +529,18 @@ jest.mock("../../components/mail/message-reader", () => ({
     ) : null,
 }));
 
-jest.mock("../../components/mail/attachment-preview-dialog", () => ({
+jest.mock("@/components/mail/attachment-preview-dialog", () => ({
   AttachmentPreviewDialog: ({ preview, onOpenChange }: {
     preview: { name: string } | null;
     onOpenChange: (open: boolean) => void;
   }) => preview ? <div data-testid="attachment-preview">{preview.name}<button type="button" aria-label="Close attachment preview" onClick={() => onOpenChange(false)} /></div> : null,
 }));
 
-jest.mock("../../components/mail/compose-dialog", () => {
+jest.mock("@/components/mail/compose-dialog", () => {
   const {
     useMailCompose,
     useMailComposeChrome,
-  } = require("../../components/mail/mail-compose-context");
+  } = require("@/components/mail/mail-compose-context");
 
   function ComposeFields({
     onSend,
@@ -600,27 +600,27 @@ jest.mock("../../components/mail/compose-dialog", () => {
   };
 });
 
-jest.mock("../../hooks/use-smooth-router", () => ({
+jest.mock("@/hooks/use-smooth-router", () => ({
   useSmoothRouter: () => mockUseSmoothRouter(),
 }));
 
 import { registerAccountKeyRing } from "@workspace/e2ee";
-import { MailApp } from "../../components/mail/mail-app";
+import { MailApp } from "@/components/mail/mail-app";
 import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
 import { completeAuthNavigation } from "@/lib/auth-navigation";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import { authClient, useSession } from "@/lib/auth-client";
-import { clearAuthPasswords } from "../../lib/e2ee-password-cache";
-import { mailDemoApiService } from "../../lib/mail/api-service";
-import { mailQueryKeys } from "../../lib/mail/mail-query-keys";
-import { createAttachmentBlobLoader } from "../../lib/mail/mail-app-helpers";
-import { clearMailOpenPrefetch } from "../../lib/mail/mail-open-prefetch";
+import { clearAuthPasswords } from "@/lib/e2ee-password-cache";
+import { mailDemoApiService } from "@/lib/mail/api-service";
+import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+import { createAttachmentBlobLoader } from "@/lib/mail/mail-app-helpers";
+import { clearMailOpenPrefetch } from "@/lib/mail/mail-open-prefetch";
 import {
   createEncryptedMailVault,
   unlockEncryptedMailVault,
-} from "../../lib/mail/vault-crypto";
-import { mailCryptoWorkerClient } from "../../lib/mail/worker-client";
+} from "@/lib/mail/vault-crypto";
+import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import { toast } from "sonner";
 
 const mockToast = jest.mocked(toast);
@@ -1082,8 +1082,8 @@ describe("MailApp", () => {
 
   function enableRealRouteTransitions() {
     const { useSmoothRouter } = jest.requireActual<
-      typeof import("../../hooks/use-smooth-router")
-    >("../../hooks/use-smooth-router");
+      typeof import("@/hooks/use-smooth-router")
+    >("@/hooks/use-smooth-router");
     mockUseSmoothRouter.mockImplementation(useSmoothRouter);
   }
 
@@ -3013,7 +3013,7 @@ describe("MailApp", () => {
       destroyed: string[] = [],
     ) {
       const { useMailRealtime } = jest.requireMock<
-        typeof import("../../hooks/use-mail-realtime")
+        typeof import("@/hooks/use-mail-realtime")
       >("@/hooks/use-mail-realtime");
       const input = jest.mocked(useMailRealtime).mock.calls.at(-1)?.[0];
       if (!input) throw new Error("The realtime hook was not mounted");

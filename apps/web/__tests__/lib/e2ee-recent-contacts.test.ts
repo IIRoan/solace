@@ -1,17 +1,17 @@
 import type { RecentContactsPayload } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-bootstrap", () => ({
+jest.mock("@/lib/e2ee-bootstrap", () => ({
   waitForPendingE2eeBootstrap: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-crypto", () => ({
-  ...jest.requireActual<typeof import("../../lib/e2ee-crypto")>(
-    "../../lib/e2ee-crypto",
+jest.mock("@/lib/e2ee-crypto", () => ({
+  ...jest.requireActual<typeof import("@/lib/e2ee-crypto")>(
+    "@/lib/e2ee-crypto",
   ),
   e2eeModule: {
     decryptJsonPayload: jest.fn(),
@@ -19,21 +19,21 @@ jest.mock("../../lib/e2ee-crypto", () => ({
   },
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getRecentContacts: jest.fn(),
     putRecentContacts: jest.fn(),
   },
 }));
 
-import { waitForPendingE2eeBootstrap } from "../../lib/e2ee-bootstrap";
-import { e2eeModule } from "../../lib/e2ee-crypto";
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { getActiveE2eeSession } from "../../lib/e2ee-session";
+import { waitForPendingE2eeBootstrap } from "@/lib/e2ee-bootstrap";
+import { e2eeModule } from "@/lib/e2ee-crypto";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
 import {
   loadRecentContacts,
   saveRecentContacts,
-} from "../../lib/e2ee-recent-contacts";
+} from "@/lib/e2ee-recent-contacts";
 
 const mockGetActiveE2eeSession = getActiveE2eeSession as jest.MockedFunction<
   typeof getActiveE2eeSession

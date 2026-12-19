@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import type { PushTapHandler } from "../lib/push-notifications";
+import type { PushTapHandler } from "@workspace/native-core/lib/push-notifications";
 let PushNotificationNavigation: typeof import("./PushNotificationNavigation").PushNotificationNavigation;
 
 const mockRouter = { replace: jest.fn() };
@@ -28,7 +28,7 @@ jest.mock("./AuthProvider", () => ({
   useAuth: () => ({ isAuthenticated: mockAuthenticated }),
 }));
 jest.mock("./QueryProvider", () => ({ queryClient: {} }));
-jest.mock("../lib/push-notifications", () => ({
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   extractPushTapData: () => ({ eventId: "event" }),
 }));
 jest.mock("expo-notifications", () => ({

@@ -13,7 +13,7 @@ import {
   jest,
 } from "@jest/globals";
 import { useSession } from "@/lib/auth-client";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import {
   clearActiveE2eeSession,
   setActiveE2eeSession,

@@ -48,8 +48,8 @@ import {
   resolveEventDotColor,
 } from "./calendar/month-grid-utils";
 import { useCurrentDateTime } from "./calendar/useCurrentDateTime";
-import { useCalendars } from "../hooks/use-calendar-management";
-import { useMiniCalendarPages } from "../hooks/use-mini-calendar-pages";
+import { useCalendars } from "@/hooks/use-calendar-management";
+import { useMiniCalendarPages } from "@/hooks/use-mini-calendar-pages";
 import {
   rubberBandPagerPosition,
   MINI_CALENDAR_WINDOW_RADIUS,

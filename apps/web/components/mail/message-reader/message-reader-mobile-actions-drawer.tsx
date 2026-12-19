@@ -23,13 +23,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@workspace/ui/components/ui/popover";
-import { LabelPickerPanel } from "../label-picker-panel";
+import { LabelPickerPanel } from "@/components/mail/label-picker-panel";
 import { MessageReaderReplyActions } from "./message-reader-reply-actions";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 export function MessageReaderMobileActionsDrawer({
   controller,

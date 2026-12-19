@@ -1,6 +1,6 @@
 import { INLINE_IMAGE_PLACEHOLDER } from "@workspace/calendar-core";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../lib/mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { finalizeQuotedImages, loadQuotedImages } from "./use-compose-quoted-images";
 
 const downloadBlob = jest.fn(async (_session: unknown, blobId: string) => {

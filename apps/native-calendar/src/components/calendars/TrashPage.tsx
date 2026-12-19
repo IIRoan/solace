@@ -15,7 +15,7 @@ import {
   SheetScroll,
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useEventTrash } from "../../hooks/use-event-trash";
+import { useEventTrash } from "@/hooks/use-event-trash";
 
 /** Deleted events of the last 30 days, with titles opened on this device. */
 export function TrashPage() {

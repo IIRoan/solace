@@ -13,12 +13,12 @@ import {
   groupEventsByCalendarDay,
   type Calendar,
 } from "@workspace/calendar-core";
-import { eventsRangeQueryOptions } from "../lib/calendar-query-options";
+import { eventsRangeQueryOptions } from "@/lib/calendar-query-options";
 import {
   getMiniCalendarPagerWindow,
   MINI_CALENDAR_WINDOW_RADIUS,
-} from "../components/sidebar-mini-calendar-pager";
-import { decorateMiniCalendarEvents } from "../components/sidebar-mini-calendar-utils";
+} from "@/components/sidebar-mini-calendar-pager";
+import { decorateMiniCalendarEvents } from "@/components/sidebar-mini-calendar-utils";
 
 const MINI_CALENDAR_STALE_TIME = 1000 * 60 * 2;
 

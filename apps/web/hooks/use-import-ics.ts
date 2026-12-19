@@ -8,7 +8,7 @@ import {
 } from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
 
-import { calendarApiService } from "../lib/calendar-api-service";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 export function useImportIcs() {
   const queryClient = useQueryClient();

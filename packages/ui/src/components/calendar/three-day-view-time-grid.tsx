@@ -8,7 +8,7 @@ import {
 } from "@workspace/calendar-core";
 
 import type { RefObject } from "react";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { CurrentTimeIndicator } from "./current-time-indicator";
 import { DraggableEvent } from "./draggable-event";
 import { DroppableCell } from "./droppable-cell";

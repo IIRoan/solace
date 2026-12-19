@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import * as Updates from "expo-updates";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   BottomSheet,
   BottomSheetBody,

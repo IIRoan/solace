@@ -6,8 +6,8 @@ import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { cn } from "@workspace/ui/lib/utils";
 import { ContextDropdown, Icon, Icons, Size } from "@workspace/ui/solace";
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import { formatAddress, formatMessageDate } from "../mail-helpers";
-import { SenderAvatar } from "../mail-avatar";
+import { formatAddress, formatMessageDate } from "@/components/mail/mail-helpers";
+import { SenderAvatar } from "@/components/mail/mail-avatar";
 import { getAllMessageLabels } from "@workspace/calendar-core";
 import { messageHasVisibleAttachments, resolveLabelDisplayColor, type TimeFormat } from "@workspace/calendar-core";
 import {

@@ -9,10 +9,10 @@ import {
   SheetScroll,
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useCategories, useCategoryDeletePending, useCategoryUsageCounts } from "../../hooks/use-categories";
-import { isOptimisticId } from "../../lib/optimistic-events";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
-import { CATEGORY_CREATE_PAGE, categoryEditPage } from "../../lib/calendars-sheet-pages";
+import { useCategories, useCategoryDeletePending, useCategoryUsageCounts } from "@/hooks/use-categories";
+import { isOptimisticId } from "@/lib/optimistic-events";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
+import { CATEGORY_CREATE_PAGE, categoryEditPage } from "@/lib/calendars-sheet-pages";
 
 /** Categories label events across calendars; names are end-to-end encrypted like calendar names. */
 export function CategoriesListPage() {

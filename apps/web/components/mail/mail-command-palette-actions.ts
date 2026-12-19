@@ -5,7 +5,7 @@ import {
   persistPasswordChange,
   persistProfileUpdate,
   persistSettingsUpdate,
-} from "../command-palette/command-palette-actions";
+} from "@/components/command-palette/command-palette-actions";
 
 export async function runMailSettingUpdate<K extends keyof UserSettings>(input: {
   localSettings: UserSettings | null;

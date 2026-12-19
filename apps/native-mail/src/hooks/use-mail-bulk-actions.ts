@@ -2,13 +2,13 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { useMailMutations } from "../lib/mail/use-mail";
+import type { useMailMutations } from "@/lib/mail/use-mail";
 import {
   deleteForeverPrompt,
   messageCountLabel,
-} from "../lib/mail/mail-action-messages";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapMailbox, LabelDef } from "../lib/mail/types";
+} from "@/lib/mail/mail-action-messages";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
 import { useArchiveMailbox } from "./use-archive-mailbox";
 

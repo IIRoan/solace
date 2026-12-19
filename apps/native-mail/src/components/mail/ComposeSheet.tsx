@@ -13,8 +13,8 @@ import {
   BottomSheetHeader,
   type BottomSheetHandle,
 } from "@workspace/native-core/components/BottomSheet";
-import type { ComposeRequest } from "../../lib/mail/compose-request";
-import type { JmapIdentity } from "../../lib/mail/types";
+import type { ComposeRequest } from "@/lib/mail/compose-request";
+import type { JmapIdentity } from "@/lib/mail/types";
 import {
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -41,24 +41,24 @@ import {
   useMailAccount,
   useMailMessage,
   useMailRuntime,
-} from "../../lib/mail/use-mail";
+} from "@/lib/mail/use-mail";
 import {
   EMPTY_MAIL_EDITOR_FORMAT_STATE,
   type MailEditorFormatState,
 } from "@workspace/mail-editor/protocol";
-import { pickComposeAttachments, pickComposePhoto } from "../../lib/mail/compose-pickers";
-import { useMailComposeSettings } from "../../hooks/use-mail-settings";
+import { pickComposeAttachments, pickComposePhoto } from "@/lib/mail/compose-pickers";
+import { useMailComposeSettings } from "@/hooks/use-mail-settings";
 import {
   useComposeDraftAutosave,
   type DraftSaveStatus,
-} from "../../hooks/use-compose-draft-autosave";
-import { useComposeForm } from "../../hooks/use-compose-form";
-import { hasComposeHtmlEdits } from "../../lib/mail/compose-form";
-import { useComposeIdentity } from "../../hooks/use-compose-identity";
-import { useComposeLeave } from "../../hooks/use-compose-leave";
-import { useComposeSend } from "../../hooks/use-compose-send";
-import { useComposeSchedule } from "../../hooks/use-compose-schedule";
-import { useComposeQuotedImages } from "../../hooks/use-compose-quoted-images";
+} from "@/hooks/use-compose-draft-autosave";
+import { useComposeForm } from "@/hooks/use-compose-form";
+import { hasComposeHtmlEdits } from "@/lib/mail/compose-form";
+import { useComposeIdentity } from "@/hooks/use-compose-identity";
+import { useComposeLeave } from "@/hooks/use-compose-leave";
+import { useComposeSend } from "@/hooks/use-compose-send";
+import { useComposeSchedule } from "@/hooks/use-compose-schedule";
+import { useComposeQuotedImages } from "@/hooks/use-compose-quoted-images";
 import { ComposeFields } from "./ComposeFields";
 import {
   ComposeBodyEditor,
@@ -78,7 +78,7 @@ import {
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
-import { COMPOSE_FORMAT_BAR_GAP, COMPOSE_FORMAT_BAR_HEIGHT, composeTitle, isThreadReply } from "../../lib/mail/compose-display";
+import { COMPOSE_FORMAT_BAR_GAP, COMPOSE_FORMAT_BAR_HEIGHT, composeTitle, isThreadReply } from "@/lib/mail/compose-display";
 
 interface ComposeSheetProps {
   visible: boolean;

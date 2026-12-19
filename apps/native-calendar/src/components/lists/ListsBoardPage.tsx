@@ -53,10 +53,10 @@ import {
   useNativeListSearch,
   useNativeListSections,
   useNativeListsPreferences,
-} from "../../hooks/use-lists";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
-import { pagerIndexAt, splitMosaic } from "../../lib/lists-sheet";
+} from "@/hooks/use-lists";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER } from "@/lib/list-section-icons";
+import { pagerIndexAt, splitMosaic } from "@/lib/lists-sheet";
 import { ListKindChips, ListStageSwitch } from "./ListControls";
 import { DraggableIdeaTile, ListDragLayer, useListDrag } from "./ListsDrag";
 

@@ -2,8 +2,8 @@
 
 import { useTheme } from "next-themes";
 import type { UserSettings } from "@workspace/calendar-core";
-import { AccountProfileSection } from "../command-palette/account-settings-profile-section";
-import { getTimezonePickerLabel } from "../command-palette/constants";
+import { AccountProfileSection } from "@/components/command-palette/account-settings-profile-section";
+import { getTimezonePickerLabel } from "@/components/command-palette/constants";
 import {
   PaletteButton,
   PaletteNavRow,
@@ -11,7 +11,7 @@ import {
   PaletteSegmentedControl,
   PaletteSettingRow,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import { confirmActionToast } from "./settings-confirm-toast";
 
 const THEME_OPTIONS = [

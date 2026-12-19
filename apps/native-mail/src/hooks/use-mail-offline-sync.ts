@@ -3,18 +3,18 @@ import { AppState } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { getMailSyncState, syncMailboxChanges } from "../lib/mail/mail-sync";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { getMailSyncState, syncMailboxChanges } from "@/lib/mail/mail-sync";
 import {
   captureMailOfflineSnapshot,
   subscribeToSnapshotChanges,
-} from "../lib/mail/mail-offline-snapshot";
+} from "@/lib/mail/mail-offline-snapshot";
 import {
   captureSessionDataScope,
   isSessionDataScopeCurrent,
 } from "@workspace/native-core/lib/session-data-lifecycle";
-import { pruneAttachmentCache } from "../lib/mail/attachment-cache";
-import { saveMailOfflineSnapshot } from "../lib/mail/mail-offline-store";
+import { pruneAttachmentCache } from "@/lib/mail/attachment-cache";
+import { saveMailOfflineSnapshot } from "@/lib/mail/mail-offline-store";
 
 const SYNC_INTERVAL_MS = 30_000;
 const SNAPSHOT_WRITE_DELAY_MS = 1_500;

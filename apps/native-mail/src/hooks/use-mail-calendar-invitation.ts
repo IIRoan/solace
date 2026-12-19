@@ -15,9 +15,9 @@ import {
   extractMailCalendarInvite,
   hasCalendarInvitationMetadata,
   listCalendarAttachmentCandidates,
-} from "../lib/mail/calendar-invite";
-import type { JmapAttachment, JmapEmailMessage } from "../lib/mail/types";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+} from "@/lib/mail/calendar-invite";
+import type { JmapAttachment, JmapEmailMessage } from "@/lib/mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 
 
 type CalendarInviteEventState = {

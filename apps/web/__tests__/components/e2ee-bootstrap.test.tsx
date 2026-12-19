@@ -60,8 +60,8 @@ jest.mock("next/navigation", () => ({
 }));
 
 import { webQueryKeys } from "@/lib/query-keys";
-import { E2eeBootstrap } from "../../components/e2ee-bootstrap";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { E2eeBootstrap } from "@/components/e2ee-bootstrap";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
 import { useSession } from "@/lib/auth-client";
 import { ensureE2eeBootstrap } from "@/lib/e2ee-bootstrap";

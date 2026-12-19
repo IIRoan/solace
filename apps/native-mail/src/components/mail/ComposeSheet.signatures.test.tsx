@@ -7,7 +7,7 @@ import {
   type ComposeSignatureOption,
   type MailComposeSettings,
 } from "@workspace/calendar-core";
-import type { ComposeRequest } from "../../lib/mail/compose-request";
+import type { ComposeRequest } from "@/lib/mail/compose-request";
 import { ComposeSheet } from "./ComposeSheet";
 
 type BodyUpdate = { type: "editBody"; update: (body: string) => string };
@@ -45,18 +45,18 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({ BottomSheet:
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: jest.requireActual<typeof import("@workspace/design-tokens")>("@workspace/design-tokens").nativeMailLightTheme }) }));
 jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({ useMailSkin: () => ({ body: { fontSize: 14 }, meta: {}, borderTertiary: "synthetic", textTertiary: "synthetic" }) }));
 jest.mock("@workspace/native-core/hooks/use-keyboard", () => ({ useKeyboard: () => ({ open: mockKeyboardOpen, height: { get: () => 0, set: () => undefined }, settledInset: 0 }) }));
-jest.mock("../../lib/mail/use-mail", () => ({ useMailAccount: () => ({ data: { provisioned: true } }), useMailRuntime: () => ({ data: undefined, isLoading: false }), useMailMessage: () => ({ data: null }) }));
-jest.mock("../../hooks/use-mail-settings", () => ({ useMailComposeSettings: () => ({ settings: mockSettings, isLoaded: true }) }));
-jest.mock("../../hooks/use-compose-identity", () => ({ useComposeIdentity: () => ({ identities: mockIdentities, selectedIdentity: mockIdentities[0], selectedIdentityId: "id-1", composeContext: null, pickerOpen: false, setPickerOpen: jest.fn(), pick: mockPick }) }));
-jest.mock("../../hooks/use-compose-form", () => ({ useComposeForm: (input: { signature: unknown }) => { mockSeedSignature = input.signature; return [{ ...jest.requireActual<typeof import("../../lib/mail/compose-form")>("../../lib/mail/compose-form").INITIAL_COMPOSE_FORM, body: mockBody }, mockDispatch]; } }));
-jest.mock("../../hooks/use-compose-draft-autosave", () => ({ useComposeDraftAutosave: () => ({ saveDraft: jest.fn(), settleDraftSave: jest.fn() }) }));
-jest.mock("../../hooks/use-compose-schedule", () => ({ useComposeSchedule: () => ({ sendAt: null, label: null, open: jest.fn(), clear: jest.fn(), sheet: { key: 0, visible: false, onSchedule: jest.fn(), onDismiss: jest.fn() } }) }));
-jest.mock("../../hooks/use-compose-send", () => ({ useComposeSend: () => ({ send: jest.fn(), sending: false, canSend: true }) }));
-jest.mock("../../hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel: jest.fn(), dismiss: jest.fn() }) }));
+jest.mock("@/lib/mail/use-mail", () => ({ useMailAccount: () => ({ data: { provisioned: true } }), useMailRuntime: () => ({ data: undefined, isLoading: false }), useMailMessage: () => ({ data: null }) }));
+jest.mock("@/hooks/use-mail-settings", () => ({ useMailComposeSettings: () => ({ settings: mockSettings, isLoaded: true }) }));
+jest.mock("@/hooks/use-compose-identity", () => ({ useComposeIdentity: () => ({ identities: mockIdentities, selectedIdentity: mockIdentities[0], selectedIdentityId: "id-1", composeContext: null, pickerOpen: false, setPickerOpen: jest.fn(), pick: mockPick }) }));
+jest.mock("@/hooks/use-compose-form", () => ({ useComposeForm: (input: { signature: unknown }) => { mockSeedSignature = input.signature; return [{ ...jest.requireActual<typeof import("@/lib/mail/compose-form")>("@/lib/mail/compose-form").INITIAL_COMPOSE_FORM, body: mockBody }, mockDispatch]; } }));
+jest.mock("@/hooks/use-compose-draft-autosave", () => ({ useComposeDraftAutosave: () => ({ saveDraft: jest.fn(), settleDraftSave: jest.fn() }) }));
+jest.mock("@/hooks/use-compose-schedule", () => ({ useComposeSchedule: () => ({ sendAt: null, label: null, open: jest.fn(), clear: jest.fn(), sheet: { key: 0, visible: false, onSchedule: jest.fn(), onDismiss: jest.fn() } }) }));
+jest.mock("@/hooks/use-compose-send", () => ({ useComposeSend: () => ({ send: jest.fn(), sending: false, canSend: true }) }));
+jest.mock("@/hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: jest.fn() }));
 jest.mock("expo-file-system", () => ({}));
 jest.mock("expo-file-system/legacy", () => ({}));
-jest.mock("../../lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: jest.fn() }));
+jest.mock("@/lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: jest.fn() }));
 jest.mock("./ComposeFields", () => ({ ComposeFields: () => null }));
 jest.mock("./ComposeBodyEditor", () => {
   const { forwardRef, useImperativeHandle } = jest.requireActual<typeof React>("react");

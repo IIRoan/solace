@@ -45,8 +45,8 @@ import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { sealedListStore } from "../lib/lists-sealed-store";
-import { useSheet } from "../providers/SheetProvider";
+import { sealedListStore } from "@/lib/lists-sealed-store";
+import { useSheet } from "@/providers/SheetProvider";
 
 function useListsPlatform(): ListsPlatform {
   const { toast } = useToast();

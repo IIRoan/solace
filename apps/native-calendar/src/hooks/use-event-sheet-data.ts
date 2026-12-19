@@ -1,5 +1,5 @@
 import { resolveTimezone } from "@workspace/calendar-core";
-import type { EventSheetMode } from "../components/event/EventSheet";
+import type { EventSheetMode } from "@/components/event/EventSheet";
 import { useCategories } from "./use-categories";
 import { useEventReminders } from "./use-event-reminders";
 import {

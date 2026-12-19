@@ -1,25 +1,25 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-bootstrap", () => ({
+jest.mock("@/lib/e2ee-bootstrap", () => ({
   waitForPendingE2eeBootstrap: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-crypto", () => ({
+jest.mock("@/lib/e2ee-crypto", () => ({
   encryptJsonPayload: jest.fn(),
 }));
 
-import { waitForPendingE2eeBootstrap } from "../../lib/e2ee-bootstrap";
-import { getActiveE2eeSession } from "../../lib/e2ee-session";
-import { encryptJsonPayload } from "../../lib/e2ee-crypto";
+import { waitForPendingE2eeBootstrap } from "@/lib/e2ee-bootstrap";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
+import { encryptJsonPayload } from "@/lib/e2ee-crypto";
 import {
   attachCalendarEncryptionShadow,
   attachCategoryEncryptionShadow,
   attachEventEncryptionShadow,
-} from "../../lib/e2ee-payloads";
+} from "@/lib/e2ee-payloads";
 
 const mockGetActiveE2eeSession = getActiveE2eeSession as jest.MockedFunction<
   typeof getActiveE2eeSession

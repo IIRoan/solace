@@ -1,6 +1,6 @@
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { cn } from "@workspace/ui/lib/utils";
+import { Button } from "@workspace/ui/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import {
   type CalendarEncryptionKind,
   type EncryptableCalendarItem,

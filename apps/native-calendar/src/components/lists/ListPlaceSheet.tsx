@@ -21,7 +21,7 @@ import { BottomSheet, BottomSheetHeader, BottomSheetTitle } from "@workspace/nat
 import { SheetButton, SheetGroup, SheetItem, SheetScroll, SheetSearchField, SheetSection } from "@workspace/native-core/components/sheet/SheetSections";
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useNativeListIdeas, useNativeListPlaceSearch, useNativeSaveListIdea } from "../../hooks/use-lists";
+import { useNativeListIdeas, useNativeListPlaceSearch, useNativeSaveListIdea } from "@/hooks/use-lists";
 import { ListPlaceMap, ListPlaceMark } from "./ListPlaceMap";
 
 // The apps' own icons, from Wikimedia Commons' public-domain copies; the marks stay Apple's and Google's trademarks.

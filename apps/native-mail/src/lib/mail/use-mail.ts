@@ -36,7 +36,7 @@ import {
 } from "@workspace/calendar-core";
 import { getPrimaryMailAccountId } from "./jmap-client";
 import { getPrimaryMailboxId, sortMessagesByDate } from "./mail-helpers";
-import { searchMailboxLocally } from "../search/local-mail-search";
+import { searchMailboxLocally } from "@/lib/search/local-mail-search";
 import { postOneClickUnsubscribe } from "./one-click-unsubscribe";
 import { sendMailCommand } from "./send-mail-command";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "./mail-pagination";

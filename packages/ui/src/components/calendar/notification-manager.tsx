@@ -2,20 +2,20 @@
 
 import { useState } from "react";
 import { Plus, X, ChevronDown } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import {
   Drawer,
   DrawerContent,
   DrawerTitle,
   DrawerTrigger,
-} from "../ui/drawer";
+} from "@workspace/ui/components/ui/drawer";
 import {
   REMINDER_MINUTE_OPTIONS,
   formatReminderShort,
 } from "@workspace/calendar-core";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
 import { cn } from "@workspace/ui/lib/utils";
-import { SimpleTooltip } from "../ui/tooltip";
+import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 
 export interface EventNotification {
   id?: string;

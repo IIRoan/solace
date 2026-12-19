@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { webQueryKeys } from "../lib/query-keys";
+import { webQueryKeys } from "@/lib/query-keys";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
@@ -15,7 +15,7 @@ import {
   utcToPickerDate,
   wallClockToUtc,
 } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/calendar-api-service";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 export interface DateRange {
   start: Date;

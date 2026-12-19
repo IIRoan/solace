@@ -5,8 +5,8 @@ import {
   MAIL_HOME_PATH,
   buildMailPath,
   buildPathWithSearch,
-} from "../../lib/app-routes";
-import { encodeMailMessageToken } from "../../lib/mail/mail-url";
+} from "@/lib/app-routes";
+import { encodeMailMessageToken } from "@/lib/mail/mail-url";
 
 describe("app route helpers", () => {
   it("defines the separated calendar and mail routes", () => {

@@ -10,7 +10,7 @@ import {
   type TimeFormat,
 } from "@workspace/calendar-core";
 import { RefreshCw } from "lucide-react";
-import { toast } from "../../lib/toast";
+import { toast } from "@workspace/ui/lib/toast";
 
 import { useCalendarContext } from "./calendar-context";
 import { CalendarDndProvider } from "./calendar-dnd-context";
@@ -34,11 +34,11 @@ import { useCalendarShortcuts } from "./use-calendar-view-shortcuts";
 import { useEventCalendarContextMenu } from "./use-event-calendar-context-menu";
 import { addMinutesToDate } from "./utils";
 import type { CalendarEvent } from "./types";
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { ErrorBoundary } from "../ui/error-boundary";
-import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion";
-import { slideFadeIn } from "../../lib/motion";
+import { cn } from "@workspace/ui/lib/utils";
+import { Button } from "@workspace/ui/components/ui/button";
+import { ErrorBoundary } from "@workspace/ui/components/ui/error-boundary";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
+import { slideFadeIn } from "@workspace/ui/lib/motion";
 
 const log = createLogger("event-calendar");
 

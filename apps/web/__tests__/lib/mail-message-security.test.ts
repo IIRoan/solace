@@ -5,7 +5,7 @@ import {
   extractEncryptedBodyBlobId,
   extractMessageBodies,
   resolveInlinePgpArmoredCiphertext,
-} from "../../lib/mail/message-security";
+} from "@/lib/mail/message-security";
 
 describe("mail message security helpers", () => {
   it("detects inline PGP messages from text bodies", () => {

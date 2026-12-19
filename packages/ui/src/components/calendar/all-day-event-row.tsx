@@ -8,7 +8,7 @@ import {
   type TimeFormat,
 } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { layoutAllDayRowEvents } from "./all-day-layout";
 import { EventItem } from "./event-item";
 import { isMultiDayEvent } from "./utils";

@@ -31,7 +31,7 @@ import {
   type EventCategory,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import { summarizeRecurrenceRule } from "./event-detail-utils";
 import {
   pickerISOStringToUtc,

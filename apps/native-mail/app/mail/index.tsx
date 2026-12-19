@@ -13,39 +13,39 @@ import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import { MailThreadListRow } from "../../src/components/mail/MailThreadListRow";
+import { MailThreadListRow } from "@/components/mail/MailThreadListRow";
 import {
   BottomSheet,
   BottomSheetHeader,
   BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
-import { MailBulkMoveSheet } from "../../src/components/mail/MailBulkMoveSheet";
-import { MailBulkMoreSheet } from "../../src/components/mail/MailBulkMoreSheet";
-import { MailBulkLabelsSheet } from "../../src/components/mail/MailBulkLabelsSheet";
-import { MailSheetPanel } from "../../src/components/mail/MailSheetPanel";
-import { MailboxDrawerSheet } from "../../src/components/mail/MailboxDrawerSheet";
-import { MailFilterSheet } from "../../src/components/mail/MailFilterSheet";
-import { MailAccountSheet } from "../../src/components/MailAccountSheet";
-import { MailListHeader } from "../../src/components/mail/MailListHeader";
-import { MailListBottomChrome } from "../../src/components/mail/MailListBottomChrome";
+import { MailBulkMoveSheet } from "@/components/mail/MailBulkMoveSheet";
+import { MailBulkMoreSheet } from "@/components/mail/MailBulkMoreSheet";
+import { MailBulkLabelsSheet } from "@/components/mail/MailBulkLabelsSheet";
+import { MailSheetPanel } from "@/components/mail/MailSheetPanel";
+import { MailboxDrawerSheet } from "@/components/mail/MailboxDrawerSheet";
+import { MailFilterSheet } from "@/components/mail/MailFilterSheet";
+import { MailAccountSheet } from "@/components/MailAccountSheet";
+import { MailListHeader } from "@/components/mail/MailListHeader";
+import { MailListBottomChrome } from "@/components/mail/MailListBottomChrome";
 import {
   MAIL_BAR_TOAST_OFFSET,
   mailBottomBarTotalHeight,
-} from "../../src/components/mail/mail-bottom-action-bar-layout";
+} from "@/components/mail/mail-bottom-action-bar-layout";
 import { ConnectionStatusCard } from "@workspace/native-core/components/ConnectionStatusCard";
 import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
-import { MailSelectionAnimProvider } from "../../src/components/mail/mail-selection-anim";
+import { MailSelectionAnimProvider } from "@/components/mail/mail-selection-anim";
 import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
-import { MAILBOX_END_REACHED_THRESHOLD } from "../../src/lib/mail/mail-pagination";
-import { getThreadRowState } from "../../src/lib/mail/thread-row-state";
+import { MAILBOX_END_REACHED_THRESHOLD } from "@/lib/mail/mail-pagination";
+import { getThreadRowState } from "@/lib/mail/thread-row-state";
 import {
   isWebMailAvailable,
   openWebMail,
-} from "../../src/lib/mail/mail-web-bridge";
+} from "@/lib/mail/mail-web-bridge";
 import {
   useMailListController,
   type MailListController,
-} from "../../src/hooks/use-mail-list-controller";
+} from "@/hooks/use-mail-list-controller";
 
 export default function MailScreen() {
   const controller = useMailListController();

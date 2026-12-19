@@ -23,8 +23,8 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
-import { isOptimisticId } from "../../lib/optimistic-events";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
+import { isOptimisticId } from "@/lib/optimistic-events";
 import {
   formatAgendaEventSubtitle,
   formatAgendaEventTime,

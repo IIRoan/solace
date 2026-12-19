@@ -4,8 +4,8 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { useCachedDefaultView } from "../hooks/use-calendar-screen-queries";
-import type { NativeCalendarView } from "../lib/calendar-views";
+import { useCachedDefaultView } from "@/hooks/use-calendar-screen-queries";
+import type { NativeCalendarView } from "@/lib/calendar-views";
 
 export type DetailCalendarView = NativeCalendarView;
 

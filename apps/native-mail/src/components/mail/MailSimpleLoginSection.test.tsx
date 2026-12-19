@@ -4,7 +4,7 @@ import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Alert } from "react-native";
 import { SIMPLELOGIN_DONE_KEYWORD } from "@workspace/calendar-core";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { MailSimpleLoginSection } from "./MailSimpleLoginSection";
 
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));

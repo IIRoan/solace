@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useMailCompose } from "../../providers/MailComposeProvider";
+import { useMailCompose } from "@/providers/MailComposeProvider";
 import { BottomSheet, BottomSheetHeader } from "@workspace/native-core/components/BottomSheet";
 import { SheetRow } from "@workspace/native-core/components/sheet/SheetRow";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";

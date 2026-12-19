@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
-import { useAuth } from "../providers/AuthProvider";
-import { useE2ee } from "../providers/E2eeProvider";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useUserTimeFormat } from "./use-user-time-format";
 import { useUserTimezone } from "./use-user-timezone";
 import {
@@ -11,15 +11,15 @@ import {
   writeNotificationExtensionKey,
   writeNotificationExtensionKeyRing,
   writeNotificationExtensionReminderFormat,
-} from "../lib/notification-extension-store";
-import { exportNotificationKeyRing } from "../lib/notification-title-crypto";
-import { subscribeNativePushRegistration } from "../lib/push-notifications";
+} from "@workspace/native-core/lib/notification-extension-store";
+import { exportNotificationKeyRing } from "@workspace/native-core/lib/notification-title-crypto";
+import { subscribeNativePushRegistration } from "@workspace/native-core/lib/push-notifications";
 import {
   captureSessionDataScope,
   subscribeSessionDataScope,
   isSessionDataScopeCurrent,
-} from "../lib/session-data-lifecycle";
-import { syncNotificationMailPreviewAuth } from "../lib/notification-preview-auth";
+} from "@workspace/native-core/lib/session-data-lifecycle";
+import { syncNotificationMailPreviewAuth } from "@workspace/native-core/lib/notification-preview-auth";
 
 /** Which secrets an app's notification extension needs; share nothing more than its pushes require. */
 export interface NotificationExtensionSecrets {

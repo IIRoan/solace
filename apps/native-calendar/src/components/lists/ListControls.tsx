@@ -12,8 +12,8 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { mixWithSheet, resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
+import { mixWithSheet, resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER } from "@/lib/list-section-icons";
 
 /** Keeps the chosen pill of a sideways row in view, so a stage swiped to off-screen scrolls into sight. */
 function useScrollIntoView<T>(index: number) {

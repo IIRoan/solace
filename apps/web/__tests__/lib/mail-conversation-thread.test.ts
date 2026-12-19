@@ -5,7 +5,7 @@ import {
   buildMailboxThreadRows,
   getConversationForMessage,
 } from "@workspace/calendar-core";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 function createMessage(
   id: string,

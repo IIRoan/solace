@@ -7,18 +7,18 @@ import {
   runTasksWithConcurrencyLimit,
   type TitleIndexDocument,
 } from "@workspace/calendar-core";
-import type { MailRuntime } from "../mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import {
   decryptMailMessage,
   decryptPgpMimeMessage,
   type MailDecryptResult,
-} from "../mail/mail-crypto";
+} from "@/lib/mail/mail-crypto";
 import {
   classifyMessageEncryption,
   extractMessageBodies,
   resolveInlinePgpArmoredCiphertext,
-} from "../mail/message-security";
-import type { JmapEmailMessage } from "../mail/types";
+} from "@/lib/mail/message-security";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import {
   captureNativeTitleIndexRequest,
   loadNativeTitleIndex,

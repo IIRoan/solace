@@ -2,7 +2,7 @@ import * as categories from "@workspace/calendar-client/use-categories";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { generateOptimisticId } from "../lib/optimistic-events";
+import { generateOptimisticId } from "@/lib/optimistic-events";
 
 export { useCategoryDeletePending } from "@workspace/calendar-client/use-category-delete-pending";
 

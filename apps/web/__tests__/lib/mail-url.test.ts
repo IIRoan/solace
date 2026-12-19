@@ -15,8 +15,8 @@ import {
   parseMailSearchParams,
   resolveMailboxFromSegment,
   shouldClearMessageSelection,
-} from "../../lib/mail/mail-url";
-import type { JmapMailbox } from "../../lib/mail/types";
+} from "@/lib/mail/mail-url";
+import type { JmapMailbox } from "@/lib/mail/types";
 
 function mailbox(
   overrides: Partial<JmapMailbox> & Pick<JmapMailbox, "id">,

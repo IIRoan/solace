@@ -7,7 +7,7 @@ import { queryClient } from "./QueryProvider";
 import {
   extractPushTapData,
   type PushTapHandler,
-} from "../lib/push-notifications";
+} from "@workspace/native-core/lib/push-notifications";
 
 let consumedLaunchNotificationResponse = false;
 let launchNotificationResponse: Promise<Notifications.NotificationResponse | null> | null = null;

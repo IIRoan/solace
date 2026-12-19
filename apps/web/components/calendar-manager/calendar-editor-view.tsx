@@ -8,21 +8,21 @@ import {
   handleCalendarCreate,
   handleCalendarDelete,
   handleCalendarUpdate,
-} from "../command-palette/calendar-utils";
-import { PRESET_COLORS } from "../command-palette/navigation-config";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+} from "@/components/command-palette/calendar-utils";
+import { PRESET_COLORS } from "@/components/command-palette/navigation-config";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import {
   calendarFormSetters,
   type CalendarFormAction,
   type CalendarFormState,
 } from "./calendar-form-state";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import {
   PaletteButton,
   PaletteField,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+} from "@/components/command-palette/palette-ui";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 const EDITOR_COPY = {
   create: { title: "Create Calendar", submit: "Create", busy: "Creating…" },

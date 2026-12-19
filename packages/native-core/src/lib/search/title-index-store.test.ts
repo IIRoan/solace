@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import {
   activateSessionData,
   closeSessionData,
-} from "../session-data-lifecycle";
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   captureNativeTitleIndexRequest,
   loadNativeTitleIndex,

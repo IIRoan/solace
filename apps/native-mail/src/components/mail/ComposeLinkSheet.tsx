@@ -12,7 +12,7 @@ import {
   SheetScroll,
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { normalizeComposeLink } from "../../lib/mail/compose-link";
+import { normalizeComposeLink } from "@/lib/mail/compose-link";
 
 /** Link drawer: the current link prefilled, Apply sets it on the selection (or inserts it), Remove unlinks. */
 export function ComposeLinkSheet({

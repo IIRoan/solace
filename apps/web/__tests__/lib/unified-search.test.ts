@@ -3,8 +3,8 @@ import {
   normalizeSearchText,
   tokenizeSearchQuery,
 } from "@workspace/calendar-core";
-import { searchMailMessages } from "../../lib/search/unified-search";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import { searchMailMessages } from "@/lib/search/unified-search";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 const messages: JmapEmailMessage[] = [
   {

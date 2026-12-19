@@ -4,8 +4,8 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
   calendarsQueryOptions,
   userSettingsQueryOptions,
-} from "../lib/calendar-query-options";
-import { findCachedEvent } from "../lib/optimistic-events";
+} from "@/lib/calendar-query-options";
+import { findCachedEvent } from "@/lib/optimistic-events";
 
 /** Event detail query; the cached event seeds the placeholder so a reopened sheet paints instantly. */
 export function useEventSheetEvent(

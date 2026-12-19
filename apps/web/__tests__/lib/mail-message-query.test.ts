@@ -7,9 +7,9 @@ import {
   findCachedMailMessage,
   mergeMessageIntoMailboxCaches,
   seedMailMessageCache,
-} from "../../lib/mail/mail-message-query";
-import { mailQueryKeys } from "../../lib/mail/mail-query-keys";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+} from "@/lib/mail/mail-message-query";
+import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 function message(
   overrides: Partial<JmapEmailMessage> & Pick<JmapEmailMessage, "id">,

@@ -23,33 +23,33 @@ import {
   useToast,
   useToastBottomOffset,
 } from "@workspace/native-core/providers/ToastProvider";
-import { isDraftMessage } from "../../../src/lib/mail/mail-helpers";
-import { adjacentReaderMessageId } from "../../../src/lib/mail/reader-order";
-import { replyTargetName } from "../../../src/lib/mail/reader-recipients";
+import { isDraftMessage } from "@/lib/mail/mail-helpers";
+import { adjacentReaderMessageId } from "@/lib/mail/reader-order";
+import { replyTargetName } from "@/lib/mail/reader-recipients";
 import {
   openCachedAttachment,
   shareCachedAttachment,
-} from "../../../src/lib/mail/attachment-cache";
-import { MailZoomScrollView } from "../../../src/components/mail/MailZoomScrollView";
+} from "@/lib/mail/attachment-cache";
+import { MailZoomScrollView } from "@/components/mail/MailZoomScrollView";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import { AttachmentPreviewModal } from "../../../src/components/mail/AttachmentPreviewModal";
+import { AttachmentPreviewModal } from "@/components/mail/AttachmentPreviewModal";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
-import { useMailCompose } from "../../../src/providers/MailComposeProvider";
-import { useMailSelection } from "../../../src/providers/MailSelectionProvider";
-import { MAIL_HOME_ROUTE } from "../../../src/lib/mail-routes";
-import { MailReaderToolbar } from "../../../src/components/mail/MailReaderToolbar";
-import { MAIL_BAR_TOAST_OFFSET } from "../../../src/components/mail/mail-bottom-action-bar-layout";
-import { MailReaderHeader } from "../../../src/components/mail/MailReaderHeader";
-import { READER_BLOCK_PADDING } from "../../../src/components/mail/mail-reader-layout";
-import { MailReaderPage } from "../../../src/components/mail/MailReaderPage";
-import { MailConversationSheet } from "../../../src/components/mail/MailConversationSheet";
-import { MailMessageActionsSheet } from "../../../src/components/mail/MailMessageActionsSheet";
+import { useMailCompose } from "@/providers/MailComposeProvider";
+import { useMailSelection } from "@/providers/MailSelectionProvider";
+import { MAIL_HOME_ROUTE } from "@/lib/mail-routes";
+import { MailReaderToolbar } from "@/components/mail/MailReaderToolbar";
+import { MAIL_BAR_TOAST_OFFSET } from "@/components/mail/mail-bottom-action-bar-layout";
+import { MailReaderHeader } from "@/components/mail/MailReaderHeader";
+import { READER_BLOCK_PADDING } from "@/components/mail/mail-reader-layout";
+import { MailReaderPage } from "@/components/mail/MailReaderPage";
+import { MailConversationSheet } from "@/components/mail/MailConversationSheet";
+import { MailMessageActionsSheet } from "@/components/mail/MailMessageActionsSheet";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
-import { useMailMessageContent } from "../../../src/hooks/use-mail-message-content";
-import { useMailMessageCalendar } from "../../../src/hooks/use-mail-message-calendar";
-import { useMailMessageActions } from "../../../src/hooks/use-mail-message-actions";
-import { useMailDisplaySettings } from "../../../src/hooks/use-mail-settings";
-import { useLabels } from "../../../src/lib/mail/use-labels";
+import { useMailMessageContent } from "@/hooks/use-mail-message-content";
+import { useMailMessageCalendar } from "@/hooks/use-mail-message-calendar";
+import { useMailMessageActions } from "@/hooks/use-mail-message-actions";
+import { useMailDisplaySettings } from "@/hooks/use-mail-settings";
+import { useLabels } from "@/lib/mail/use-labels";
 
 /** Canvas left between the status bar and the sheet. */
 const SHEET_TOP_GAP = 4;

@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailDecryptResult } from "../lib/mail/mail-crypto";
+import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
 import { useEffect, useEffectEvent, useReducer } from "react";
 import { getMailDraftSizeError } from "@workspace/calendar-core/mail-mime-limits";
-import { classifyMessageEncryption, extractMessageBodies } from "../lib/mail/message-security";
+import { classifyMessageEncryption, extractMessageBodies } from "@/lib/mail/message-security";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
@@ -11,13 +11,13 @@ import {
   composeFormReducer,
   INITIAL_COMPOSE_FORM,
   type ComposeFields,
-} from "../lib/mail/compose-form";
+} from "@/lib/mail/compose-form";
 import {
   decryptDraftFields,
   decryptMessagePlaintext,
   planComposeSeed,
   type ComposeSeedInput,
-} from "../lib/mail/compose-seed";
+} from "@/lib/mail/compose-seed";
 
 type ComposeFormInput = Omit<ComposeSeedInput, "dateOptions"> & {
   onClose: () => void;

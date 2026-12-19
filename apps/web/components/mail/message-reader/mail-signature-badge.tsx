@@ -6,7 +6,7 @@ import {
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import { toast } from "@workspace/ui/lib/toast";
-import type { MessageReaderController, MessageReaderViewModel } from "../use-message-reader-controller";
+import type { MessageReaderController, MessageReaderViewModel } from "@/components/mail/use-message-reader-controller";
 import { MailSecurityBadge } from "./mail-security-badge";
 
 export function MailSignatureBadge({ controller, view }: {

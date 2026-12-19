@@ -5,7 +5,7 @@ import {
   captureSessionDataScope,
   closeSessionData,
   isSessionDataScopeCurrent,
-} from "../lib/session-data-lifecycle";
+} from "@workspace/native-core/lib/session-data-lifecycle";
 
 it("invalidates pending work immediately and keeps it invalid after signing back in", async () => {
   await fc.assert(

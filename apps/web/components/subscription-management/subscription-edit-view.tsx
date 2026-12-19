@@ -8,14 +8,14 @@ import { Label } from "@workspace/ui/components/ui/label";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { AlertCircle, Loader2, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { PRESET_COLORS } from "../command-palette/navigation-config";
+import { PRESET_COLORS } from "@/components/command-palette/navigation-config";
 
 import type { Dispatch, SetStateAction } from "react";
 import {
   SubscriptionStatusBadge,
   SubscriptionView,
 } from "./subscription-presentation";
-import { PaletteSectionLabel } from "../command-palette/palette-ui";
+import { PaletteSectionLabel } from "@/components/command-palette/palette-ui";
 import type { SubscriptionViewProps } from "./subscription-shared";
 import {
   editableSubscriptionSchema,

@@ -1,8 +1,8 @@
 import { productLinks } from "@workspace/calendar-core/product-info";
-import { APP_BASE_URL } from "../../lib/constants";
-import { SETTINGS_LICENSES_ROUTE } from "../../lib/navigation-routes";
-import { openExternalLink } from "../../lib/open-external-link";
-import { SheetGroup, SheetItem, SheetSection } from "../sheet/SheetSections";
+import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
+import { SETTINGS_LICENSES_ROUTE } from "@workspace/native-core/lib/navigation-routes";
+import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
+import { SheetGroup, SheetItem, SheetSection } from "@workspace/native-core/components/sheet/SheetSections";
 import { useSettingsNavigator } from "./SettingsPage";
 
 export function AppInformationSettingsSection() {

@@ -9,8 +9,8 @@ import {
   decryptJsonPayload,
   encryptJsonPayload,
   parseEncryptedJsonPayload,
-} from "../e2ee-crypto";
-import { getActiveE2eeSession, type ActiveE2eeSession } from "../e2ee-session";
+} from "@/lib/e2ee-crypto";
+import { getActiveE2eeSession, type ActiveE2eeSession } from "@/lib/e2ee-session";
 
 export const MAIL_DISPLAY_SETTINGS_STORAGE_KEY = "mail:displaySettings";
 export const MAIL_TRUSTED_SENDERS_STORAGE_KEY = "mail:trustedSenders:sealed";

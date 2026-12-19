@@ -4,9 +4,9 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "
 import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useNativeStageVisibility } from "../../hooks/use-lists";
-import type { ListsPageState } from "../../hooks/use-lists-page";
-import { CalendarTopToolbar } from "../calendar/CalendarTopToolbar";
+import { useNativeStageVisibility } from "@/hooks/use-lists";
+import type { ListsPageState } from "@/hooks/use-lists-page";
+import { CalendarTopToolbar } from "@/components/calendar/CalendarTopToolbar";
 import { ListsBoardPage } from "./ListsBoardPage";
 
 type ToolbarProps = Omit<ComponentProps<typeof CalendarTopToolbar>, "lists">;

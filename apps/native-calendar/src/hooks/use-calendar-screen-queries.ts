@@ -8,17 +8,17 @@ import {
 import { getErrorMessage, type EventsResponse } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { KitEventMove } from "../components/calendar/calendar-kit-adapter";
+import type { KitEventMove } from "@/components/calendar/calendar-kit-adapter";
 import {
   eventsRangeQueryOptions,
   userSettingsQueryOptions,
-} from "../lib/calendar-query-options";
+} from "@/lib/calendar-query-options";
 import {
   findCachedEvent,
   invalidateWrittenEvent,
   optimisticallyPatchEvent,
   rollbackFromSnapshot,
-} from "../lib/optimistic-events";
+} from "@/lib/optimistic-events";
 
 export function useCalendarScreenSettings() {
   return useQuery(userSettingsQueryOptions);

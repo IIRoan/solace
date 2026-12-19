@@ -11,12 +11,12 @@ import {
   type TimeFormat,
 } from "@workspace/calendar-core";
 
-import { Button } from "../ui/button";
+import { Button } from "@workspace/ui/components/ui/button";
 import { AgendaDaysToShow, DefaultStartHour } from "./constants";
 import { CalendarEvent } from "./types";
 import { EventItem } from "./event-item";
 import { getAgendaEventsForDay } from "./utils";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 
 interface AgendaViewProps {
   currentDate: Date;

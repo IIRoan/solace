@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { MessageList } from "../../components/mail/message-list";
+import { MessageList } from "@/components/mail/message-list";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 (
@@ -94,7 +94,7 @@ jest.mock("@workspace/ui/components/ui", () => ({
   AppLoadingState: () => <div>Loading...</div>,
 }));
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: () => <div data-testid="sender-avatar" />,
 }));
 

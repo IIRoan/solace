@@ -13,7 +13,7 @@ import type { EventColor } from "@workspace/calendar-core";
 import {
   resolveCalendarSwatchColor,
   resolveCalendarSwatchForeground,
-} from "../../lib/calendar-color-utils";
+} from "@/lib/calendar-color-utils";
 import { CALENDAR_COLORS } from "./color-picker-utils";
 
 const SWATCH_SIZE = 36;

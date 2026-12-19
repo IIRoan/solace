@@ -25,7 +25,7 @@ jest.mock("./mail-api", () => ({}));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("./account-bootstrap", () => ({}));
 jest.mock("./outgoing-message-crypto", () => ({}));
-jest.mock("../search/local-mail-search", () => ({}));
+jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
 
 const mockMarkAsUnread = jest.fn(async () => undefined);

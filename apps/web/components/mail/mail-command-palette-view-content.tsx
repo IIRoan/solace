@@ -5,28 +5,28 @@ import { KeyRound, Monitor, Moon, Shield, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { UserSettings } from "@workspace/calendar-core";
 import type { JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
-import { AccountSettings } from "../command-palette/account-settings";
-import { InviteSettings } from "../command-palette/invite-settings";
-import { NotificationSettings } from "../command-palette/notification-settings";
-import { PasswordSection } from "../command-palette/password-section";
-import { PrivateSearchIndexToggle } from "../command-palette/private-search-index-toggle";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
-import { TimeRegionSettings } from "../command-palette/time-region-settings";
+import { AccountSettings } from "@/components/command-palette/account-settings";
+import { InviteSettings } from "@/components/command-palette/invite-settings";
+import { NotificationSettings } from "@/components/command-palette/notification-settings";
+import { PasswordSection } from "@/components/command-palette/password-section";
+import { PrivateSearchIndexToggle } from "@/components/command-palette/private-search-index-toggle";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
+import { TimeRegionSettings } from "@/components/command-palette/time-region-settings";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import { ComposeSettingsPanel } from "./compose-settings-panel";
 import { ContactsSettingsPanel } from "./contacts-settings-panel";
 import type { MailPaletteItem } from "./mail-command-palette-items";
 import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
-import { CommandPaletteSettingsList, type SettingsListSection, type SettingsSidebarUser } from "../command-palette/settings-list";
-import { GeneralSettings } from "../settings/general-settings";
-import { PrivacySecuritySettings } from "../settings/privacy-security-settings";
-import { MailWritingSettings } from "../settings/mail-writing-settings";
-import { MailReadingSettings } from "../settings/mail-reading-settings";
+import { CommandPaletteSettingsList, type SettingsListSection, type SettingsSidebarUser } from "@/components/command-palette/settings-list";
+import { GeneralSettings } from "@/components/settings/general-settings";
+import { PrivacySecuritySettings } from "@/components/settings/privacy-security-settings";
+import { MailWritingSettings } from "@/components/settings/mail-writing-settings";
+import { MailReadingSettings } from "@/components/settings/mail-reading-settings";
 import {
   ListsPreferencesSettingsView,
   ListsSharingSettingsView,
-} from "../settings/lists-settings-views";
+} from "@/components/settings/lists-settings-views";
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
@@ -43,7 +43,7 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 type PrivateSearchIndexControls = {
   enabled: boolean;

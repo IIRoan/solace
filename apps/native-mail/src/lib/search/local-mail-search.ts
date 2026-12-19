@@ -8,8 +8,8 @@ import {
   type PrivateMailSearchResult,
 } from "@workspace/calendar-core";
 import { isNativeTitleIndexEnabled } from "@workspace/native-core/lib/search/title-index-store";
-import type { MailRuntime } from "../mail/mail-runtime";
-import type { JmapEmailMessage } from "../mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { loadStoredMailDocuments } from "./stored-mail-documents";
 
 /** Field search on this device while the private index is on, so the words never reach the mail server; null means the index is off. */

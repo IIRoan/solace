@@ -1,5 +1,5 @@
-import { VIEW_OPTIONS } from "../lib/calendar-view-options";
-import type { NativeCalendarView } from "../lib/calendar-views";
+import { VIEW_OPTIONS } from "@/lib/calendar-view-options";
+import type { NativeCalendarView } from "@/lib/calendar-views";
 
 const SIDEBAR_VIEW_ORDER: readonly NativeCalendarView[] = [
   "day",

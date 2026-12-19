@@ -8,13 +8,13 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   LAYOUT_ICON,
   LAYOUT_METRICS,
   layoutHeaderShell,
   layoutTitleStyle,
-} from "../../lib/app-layout";
+} from "@workspace/native-core/lib/app-layout";
 import { HeaderIconButton } from "./HeaderIconButton";
 
 interface NavigationHeaderProps {

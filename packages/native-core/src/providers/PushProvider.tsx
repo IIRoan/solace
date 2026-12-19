@@ -15,16 +15,16 @@ import { useAuth } from "./AuthProvider";
 import {
   getActiveE2eeSession,
   subscribeActiveE2eeSession,
-} from "../lib/e2ee-session";
+} from "@workspace/native-core/lib/e2ee-session";
 import {
   captureSessionDataScope,
   isSessionDataScopeCurrent,
-} from "../lib/session-data-lifecycle";
-import { registerForegroundPushNotificationHandler } from "../lib/push-notification-handler";
+} from "@workspace/native-core/lib/session-data-lifecycle";
+import { registerForegroundPushNotificationHandler } from "@workspace/native-core/lib/push-notification-handler";
 import {
   registerNativePushDevice,
   resolvePushDeviceMeta,
-} from "../lib/push-notifications";
+} from "@workspace/native-core/lib/push-notifications";
 
 registerForegroundPushNotificationHandler();
 

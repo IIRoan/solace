@@ -3,7 +3,7 @@ import { afterEach, expect, it, jest } from "@jest/globals";
 // Outside a request there is no prerender to stop, so connection() only has to resolve.
 jest.mock("next/server", () => ({ connection: async () => undefined }));
 
-import { GET } from "../../app/admin/route";
+import { GET } from "@/app/admin/route";
 
 const previous = process.env.STALWART_ADMIN_URL;
 

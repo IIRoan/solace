@@ -11,7 +11,7 @@ import {
 } from "@workspace/calendar-core";
 import { cn } from "@workspace/ui/lib/utils";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
-import { SolaceAvatar } from "../solace-avatar";
+import { SolaceAvatar } from "@/components/solace-avatar";
 import {
   addTrustedSender,
   isTrustedSender,
@@ -26,9 +26,9 @@ import {
   PaletteFormActions,
   PaletteSearchField,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS, PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS, PALETTE_ROW_CLASS } from "@/components/command-palette/palette-styles";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 async function runWithSavingFlag<T>(
   setSaving: (value: boolean) => void,

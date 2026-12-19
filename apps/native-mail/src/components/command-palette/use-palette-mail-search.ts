@@ -8,9 +8,9 @@ import {
   type ParsedMailSearch,
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailRuntime } from "../../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../../lib/mail/types";
-import { loadStoredMailDocuments } from "../../lib/search/stored-mail-documents";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
+import { loadStoredMailDocuments } from "@/lib/search/stored-mail-documents";
 
 type PaletteMailSearchInput = {
   runtime: MailRuntime;

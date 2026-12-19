@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { ListViewToken } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import type { MailConversation } from "../lib/mail/conversation-thread";
-import { prefetchReaderData } from "../lib/mail/mail-reader-prefetch";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import type { MailConversation } from "@/lib/mail/conversation-thread";
+import { prefetchReaderData } from "@/lib/mail/mail-reader-prefetch";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 
 type ConversationViewToken = Omit<ListViewToken, "item"> & {
   item: MailConversation;

@@ -3,7 +3,7 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
   loadHiddenMailboxIds,
   saveHiddenMailboxIds,
-} from "../lib/mail/hidden-mailboxes-store";
+} from "@/lib/mail/hidden-mailboxes-store";
 import { toggleHiddenMailboxId } from "@workspace/calendar-core";
 
 export function useHiddenMailboxIds() {

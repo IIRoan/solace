@@ -15,12 +15,12 @@ import {
   subscribeSessionDataScope,
   isSessionDataScopeCurrent,
   type SessionDataScope,
-} from "../lib/session-data-lifecycle";
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   isNativeTitleIndexEnabled,
   setNativeTitleIndexEnabled,
   subscribeNativeTitleIndexEnabled,
-} from "../lib/search/title-index-store";
+} from "@workspace/native-core/lib/search/title-index-store";
 
 const REINDEX_INTERVAL_MS = 15 * 60 * 1000;
 const BODY_BACKFILL_DELAY_MS = 5 * 1000;

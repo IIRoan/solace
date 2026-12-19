@@ -4,9 +4,9 @@ import {
   type Calendar,
   type CalendarEvent,
 } from "@workspace/calendar-core";
-import { eventDuplicateInitialValues } from "../components/event/event-sheet-initial-values";
-import type { EventSheetDuplicate } from "../components/event/EventSheet";
-import { isOptimisticId } from "../lib/optimistic-events";
+import { eventDuplicateInitialValues } from "@/components/event/event-sheet-initial-values";
+import type { EventSheetDuplicate } from "@/components/event/EventSheet";
+import { isOptimisticId } from "@/lib/optimistic-events";
 
 const NO_CALENDARS: Calendar[] = [];
 

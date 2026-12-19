@@ -7,7 +7,7 @@ import {
   getCalendarMonthKey,
   getZonedDayUtcBounds,
 } from "@workspace/calendar-core";
-import type { CalendarEvent } from "../components/calendar/types";
+import type { CalendarEvent } from "@workspace/ui/components/calendar/types";
 import {
   buildMiniCalendarDayEventsMap,
   toMiniCalendarDayKey,

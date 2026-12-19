@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { getAccountKeyVersion, registerAccountKeyRing } from "@workspace/e2ee";
 
-jest.mock("../../lib/e2ee-api-service", () => ({
+jest.mock("@/lib/e2ee-api-service", () => ({
   e2eeApiService: {
     getBootstrap: jest.fn(),
     upsertDevice: jest.fn(),
@@ -9,19 +9,19 @@ jest.mock("../../lib/e2ee-api-service", () => ({
   },
 }));
 
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   clearActiveE2eeSession: jest.fn(),
   getActiveE2eeSession: jest.fn(),
   setActiveE2eeSession: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-storage", () => ({
+jest.mock("@/lib/e2ee-storage", () => ({
   getStoredE2eeDevice: jest.fn(),
   putStoredE2eeDevice: jest.fn(),
   rememberStoredDeviceEnvelopeSalt: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-crypto", () => ({
+jest.mock("@/lib/e2ee-crypto", () => ({
   createPasswordEnvelope: jest.fn(),
   decryptJsonPayload: jest.fn(),
   deriveAuthKey: jest.fn(),
@@ -37,23 +37,23 @@ jest.mock("../../lib/e2ee-crypto", () => ({
   wrapSymmetricKey: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-password-cache", () => ({
+jest.mock("@/lib/e2ee-password-cache", () => ({
   clearPendingAuthPassword: jest.fn(),
   peekPendingAuthEmail: jest.fn(),
   peekPendingAuthPassword: jest.fn(),
 }));
 
-import { e2eeApiService } from "../../lib/e2ee-api-service";
+import { e2eeApiService } from "@/lib/e2ee-api-service";
 import {
   clearActiveE2eeSession,
   getActiveE2eeSession,
   setActiveE2eeSession,
-} from "../../lib/e2ee-session";
+} from "@/lib/e2ee-session";
 import {
   getStoredE2eeDevice,
   putStoredE2eeDevice,
   rememberStoredDeviceEnvelopeSalt,
-} from "../../lib/e2ee-storage";
+} from "@/lib/e2ee-storage";
 import {
   createPasswordEnvelope,
   decryptJsonPayload,
@@ -68,18 +68,18 @@ import {
   unwrapBlindIndexKey,
   unwrapPasswordEnvelope,
   wrapSymmetricKey,
-} from "../../lib/e2ee-crypto";
+} from "@/lib/e2ee-crypto";
 import {
   ensureE2eeBootstrap,
   resetE2eeBootstrap,
   storePasswordEnvelopeForActiveSession,
   unlockWithSignInPassword,
-} from "../../lib/e2ee-bootstrap";
+} from "@/lib/e2ee-bootstrap";
 import {
   clearPendingAuthPassword,
   peekPendingAuthEmail,
   peekPendingAuthPassword,
-} from "../../lib/e2ee-password-cache";
+} from "@/lib/e2ee-password-cache";
 import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
 
 type StoredDevice = Awaited<ReturnType<typeof getStoredE2eeDevice>>;

@@ -1,10 +1,10 @@
 import React, { useMemo } from "react";
 import { getErrorMessage, type Calendar } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useToggleCalendarVisibility } from "../../hooks/use-toggle-calendar-visibility";
-import { useCalendarSubscriptions, useCalendars } from "../../hooks/use-calendar-management";
-import { useCategories } from "../../hooks/use-categories";
-import { useCalendarIcsExport } from "../../hooks/use-calendar-ics-export";
+import { useToggleCalendarVisibility } from "@/hooks/use-toggle-calendar-visibility";
+import { useCalendarSubscriptions, useCalendars } from "@/hooks/use-calendar-management";
+import { useCategories } from "@/hooks/use-categories";
+import { useCalendarIcsExport } from "@/hooks/use-calendar-ics-export";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
   SheetCenteredState,
@@ -21,14 +21,14 @@ import {
   TRASH_PAGE,
   calendarEditPage,
   subscriptionEditPage,
-} from "../../lib/calendars-sheet-pages";
+} from "@/lib/calendars-sheet-pages";
 import {
   buildCalendarsSheetModel,
   ownedCalendarDetail,
   readOnlyCalendarDetail,
   type ReadOnlyCalendarEntry,
-} from "../../lib/calendars-sheet-model";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+} from "@/lib/calendars-sheet-model";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import { CalendarVisibilityCheck } from "./CalendarVisibilityCheck";
 
 /** Calendars drawer root: owned, holiday, and subscribed calendars with visibility checkboxes. */

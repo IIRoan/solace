@@ -15,10 +15,10 @@ import {
   MobileEventCalendarProps,
 } from "./mobile-event-calendar";
 import { MobileCalendarOverlays } from "./mobile-calendar-overlays";
-import { MobileTopNav } from "../navigation/mobile-top-nav";
+import { MobileTopNav } from "@workspace/ui/components/navigation/mobile-top-nav";
 import { useCalendarContext } from "./calendar-context";
 import { CalendarEvent } from "./types";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 
 const SLIDES = ["previous", "current", "next"];
 

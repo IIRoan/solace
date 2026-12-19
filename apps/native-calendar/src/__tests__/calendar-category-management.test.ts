@@ -1,4 +1,4 @@
-import { resolveCalendarSwatchColor } from "../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import { normalizeSubscriptionFeedUrl } from "@workspace/calendar-ics";
 import { describe, expect, it } from "@jest/globals";
 import type { CalendarSubscription } from "@workspace/calendar-core";
@@ -9,7 +9,7 @@ import {
   sortSubscriptions,
   validateCreateSubscriptionInput,
   validateEditableSubscriptionInput,
-} from "../lib/subscription-utils";
+} from "@/lib/subscription-utils";
 
 function validateCalendarForm(data: { name: string }): string[] {
   const errors: string[] = [];

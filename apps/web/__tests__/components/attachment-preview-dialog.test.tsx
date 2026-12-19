@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   AttachmentPreviewDialog,
   PdfAttachmentThumbnail,
-} from "../../components/mail/attachment-preview-dialog";
+} from "@/components/mail/attachment-preview-dialog";
 
 const mockGetDocument = jest.fn();
 

@@ -20,7 +20,7 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "./*"
+        "./src/*"
       ],
       "@workspace/native-core/*": [
         "../../packages/native-core/src/*"

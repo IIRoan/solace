@@ -9,9 +9,9 @@ const mockPage = {
   data: { pages: [{ messages: [{ id: "m", threadId: "t", receivedAt: "2026-03-28T15:00:00Z" }] }] },
 };
 const mockExtras: never[] = [];
-jest.mock("../lib/mail/use-mail", () => ({ useMailboxMessages: () => mockPage }));
-jest.mock("../lib/mail/use-conversation-thread", () => ({ useConversationListExtras: () => mockExtras }));
-jest.mock("../lib/mail/use-conversation-decrypted-previews", () => ({
+jest.mock("@/lib/mail/use-mail", () => ({ useMailboxMessages: () => mockPage }));
+jest.mock("@/lib/mail/use-conversation-thread", () => ({ useConversationListExtras: () => mockExtras }));
+jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
   useConversationDecryptedPreviews: () => ({ previews: {} }),
 }));
 jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: () => ({}) }));

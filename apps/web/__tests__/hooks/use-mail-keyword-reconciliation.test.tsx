@@ -13,10 +13,10 @@ jest.mock("@workspace/logger", () => ({
   createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }),
 }));
 
-import { useMailKeywordReconciliation } from "../../hooks/use-mail-keyword-reconciliation";
-import type { ActiveMailboxState } from "../../lib/mail/mail-app-helpers";
-import { StalwartJmapClient } from "../../lib/mail/jmap-client";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import { useMailKeywordReconciliation } from "@/hooks/use-mail-keyword-reconciliation";
+import type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
+import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

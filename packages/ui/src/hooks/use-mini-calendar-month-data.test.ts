@@ -6,7 +6,7 @@ import { describe, expect, it } from "@jest/globals";
 import { addDays, eachDayOfInterval, endOfDay, startOfDay } from "date-fns";
 import { wallClockToUtc } from "@workspace/calendar-core";
 
-import type { CalendarEvent } from "../components/calendar/types";
+import type { CalendarEvent } from "@workspace/ui/components/calendar/types";
 import {
   buildMiniCalendarDayEventsMap,
   toMiniCalendarDayKey,

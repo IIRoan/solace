@@ -9,7 +9,7 @@ import {
   NATIONAL_HOLIDAY_CALENDARS,
   isLikelyIcsFeedUrl,
 } from "@workspace/calendar-ics";
-import { PRESET_COLORS } from "../command-palette/navigation-config";
+import { PRESET_COLORS } from "@/components/command-palette/navigation-config";
 
 const ALLOWED_COLOR_VALUES = PRESET_COLORS.map((c) => c.value);
 const LAST_SYNC_RELATIVE = new Intl.RelativeTimeFormat(undefined, {

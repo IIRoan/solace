@@ -8,14 +8,14 @@ import {
   buildBearerAuthHeader,
   getPrimaryMailAccountId,
   normalizeJmapSession,
-} from "../../lib/mail/jmap-client";
-import type { JmapSession } from "../../lib/mail/types";
+} from "@/lib/mail/jmap-client";
+import type { JmapSession } from "@/lib/mail/types";
 
 const mockDisableAppendEncryption = jest.fn(async () => ({
   success: true,
   message: "Encrypt-on-append is off.",
 }));
-jest.mock("../../lib/mail/api-service", () => ({
+jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
     disableAppendEncryption: () => mockDisableAppendEncryption(),
   },

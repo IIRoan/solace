@@ -25,8 +25,8 @@ import {
   useCategoryUsageCounts,
   useDeleteCategory,
   useUpdateCategory,
-} from "../../hooks/use-categories";
-import { ColorPicker } from "../event/ColorPicker";
+} from "@/hooks/use-categories";
+import { ColorPicker } from "@/components/event/ColorPicker";
 
 export function CategoryEditPage({ id }: { id: string }) {
   const categoriesQuery = useCategories();

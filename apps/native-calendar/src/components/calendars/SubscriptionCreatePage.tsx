@@ -14,13 +14,13 @@ import {
   useCalendars,
   useCreateSubscription,
   useImportIcs,
-} from "../../hooks/use-calendar-management";
-import { isNamedCalendarColor, resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+} from "@/hooks/use-calendar-management";
+import { isNamedCalendarColor, resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import {
   validateCreateSubscriptionInput,
   type SubscriptionFieldErrors,
-} from "../../lib/subscription-utils";
-import { ColorPicker } from "../event/ColorPicker";
+} from "@/lib/subscription-utils";
+import { ColorPicker } from "@/components/event/ColorPicker";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
   SheetButton,

@@ -12,7 +12,7 @@ import {
   type CommonCommandActionId,
 } from "@workspace/native-core/lib/command-palette-common";
 import { SETTINGS_HUB_ICONS } from "@workspace/native-core/lib/settings-nav-icons";
-import type { NativeCalendarView } from "../../lib/calendar-views";
+import type { NativeCalendarView } from "@/lib/calendar-views";
 
 export type CommandActionId =
   | "new-event"

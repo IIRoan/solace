@@ -6,7 +6,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 import { ReaderActionButton, ReaderActionIcon } from "./message-reader-action-button";
 import { MessageReaderMoreActionsPopover } from "./message-reader-more-actions-popover";
 import { MessageReaderMoveMenu } from "./message-reader-move-menu";

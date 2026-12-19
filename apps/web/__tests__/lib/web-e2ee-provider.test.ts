@@ -10,42 +10,42 @@ import {
   type CryptoProvider,
 } from "@workspace/e2ee";
 
-jest.mock("../../lib/e2ee-payloads", () => ({
+jest.mock("@/lib/e2ee-payloads", () => ({
   getEncryptionSession: jest.fn(),
   attachCalendarEncryptionShadow: jest.fn(),
   attachCategoryEncryptionShadow: jest.fn(),
   attachEventEncryptionShadow: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-crypto", () => ({
+jest.mock("@/lib/e2ee-crypto", () => ({
   createBlindIndexTokens: jest.fn(),
   decryptJsonPayload: jest.fn(),
   encryptJsonPayload: jest.fn(),
   parseEncryptedJsonPayload: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-notification-title", () => ({
+jest.mock("@/lib/e2ee-notification-title", () => ({
   encryptReminderLead: jest.fn(),
   encryptReminderTitle: jest.fn(),
   resealReminderValue: jest.requireActual<
-    typeof import("../../lib/e2ee-notification-title")
-  >("../../lib/e2ee-notification-title").resealReminderValue,
+    typeof import("@/lib/e2ee-notification-title")
+  >("@/lib/e2ee-notification-title").resealReminderValue,
 }));
 
-jest.mock("../../lib/e2ee-storage", () => ({
+jest.mock("@/lib/e2ee-storage", () => ({
   getStoredE2eeDevice: jest.fn(),
   markStoredEventContentBound: jest.fn(),
   compareAndReplaceStoredRetainedProgress: jest.fn(),
 }));
 
 import type { CalendarEvent } from "@workspace/calendar-core";
-import { decryptJsonPayload } from "../../lib/e2ee-crypto";
-import { getEncryptionSession } from "../../lib/e2ee-payloads";
+import { decryptJsonPayload } from "@/lib/e2ee-crypto";
+import { getEncryptionSession } from "@/lib/e2ee-payloads";
 import {
   getStoredE2eeDevice,
   markStoredEventContentBound,
-} from "../../lib/e2ee-storage";
-import { WebE2eeProvider } from "../../lib/web-e2ee-provider";
+} from "@/lib/e2ee-storage";
+import { WebE2eeProvider } from "@/lib/web-e2ee-provider";
 
 const mockSession = getEncryptionSession as jest.MockedFunction<
   typeof getEncryptionSession
@@ -93,7 +93,7 @@ async function notificationFixture() {
 
 it("reseals notification wires through the web adapter with real current-root crypto", async () => {
   const { setActiveE2eeSession, clearActiveE2eeSession } =
-    await import("../../lib/e2ee-session");
+    await import("@/lib/e2ee-session");
   const { crypto, oldKey, currentKey, session, value } =
     await notificationFixture();
   setActiveE2eeSession(session);
@@ -127,7 +127,7 @@ it.each(["sign-out", "same-account re-unlock"])(
   "drops web notification crypto finishing after %s",
   async (change) => {
     const { setActiveE2eeSession, clearActiveE2eeSession } =
-      await import("../../lib/e2ee-session");
+      await import("@/lib/e2ee-session");
     const { session, value } = await notificationFixture();
     setActiveE2eeSession(session);
     const encrypt = webcrypto.subtle.encrypt.bind(webcrypto.subtle);
@@ -252,7 +252,7 @@ it("rechecks the event binding marker after a failed read and after a new encryp
 
 it("binds background writes to one web unlock instance", async () => {
   const { getActiveE2eeSession, setActiveE2eeSession, clearActiveE2eeSession } =
-    await import("../../lib/e2ee-session");
+    await import("@/lib/e2ee-session");
   const session = {
     userId: "synthetic-user",
     deviceId: "synthetic-device",
@@ -275,7 +275,7 @@ it("binds background writes to one web unlock instance", async () => {
 
 it("does not return another device's progress or a read finishing after same-account re-unlock", async () => {
   const { getActiveE2eeSession, setActiveE2eeSession, clearActiveE2eeSession } =
-    await import("../../lib/e2ee-session");
+    await import("@/lib/e2ee-session");
   const session = {
     userId: "synthetic-user",
     deviceId: "device-a",

@@ -19,8 +19,8 @@ import {
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
-import type { MailSignatureVerificationState } from "../../lib/mail/mail-crypto";
-import type { LabelDef, MessageEncryptionState } from "../../lib/mail/types";
+import type { MailSignatureVerificationState } from "@/lib/mail/mail-crypto";
+import type { LabelDef, MessageEncryptionState } from "@/lib/mail/types";
 import { MailLabelChip } from "./MailLabelChip";
 import { MailSecurityIndicator } from "./MailSecurityIndicator";
 

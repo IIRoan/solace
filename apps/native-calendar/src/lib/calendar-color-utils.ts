@@ -1,5 +1,5 @@
 import type { CalendarColor, ThemeTokens } from "@workspace/design-tokens";
-import { CALENDAR_COLORS } from "../components/event/color-picker-utils";
+import { CALENDAR_COLORS } from "@/components/event/color-picker-utils";
 
 const HEX_COLOR_PATTERN = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
 const VALID_NAMED_COLORS = new Set<string>(CALENDAR_COLORS);

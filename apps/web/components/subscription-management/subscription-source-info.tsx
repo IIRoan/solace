@@ -12,8 +12,8 @@ import { AlertTriangle, Copy, Globe, RefreshCw } from "lucide-react";
 import {
   PaletteSection,
   PaletteSectionLabel,
-} from "../command-palette/palette-ui";
-import { PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_ROW_CLASS } from "@/components/command-palette/palette-styles";
 import { formatLastSync } from "./subscription-shared";
 
 export function HolidaySubscriptionInfo({

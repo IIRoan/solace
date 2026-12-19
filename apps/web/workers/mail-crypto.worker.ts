@@ -3,7 +3,7 @@ import {
   readSenderPublicKeys,
 } from "@workspace/calendar-core/mail-pgp-key-inspection";
 import * as openpgp from "openpgp";
-import { deriveVaultKeyB64 } from "../lib/mail/vault-kdf";
+import { deriveVaultKeyB64 } from "@/lib/mail/vault-kdf";
 import {
   decryptMailLayers,
 } from "@workspace/calendar-core/mail-pgp-layers";
@@ -19,7 +19,7 @@ import {
   type ParsedMailContent,
 } from "@workspace/calendar-core/mail-mime-parser";
 import { resolveSignedMailContent } from "@workspace/calendar-core/mail-pgp-signature";
-import type { MailDecryptResult, MailVaultKdfParams } from "../lib/mail/types";
+import type { MailDecryptResult, MailVaultKdfParams } from "@/lib/mail/types";
 
 import {
   generatePostQuantumMailKey,
@@ -33,7 +33,7 @@ import {
   getActiveMailPrivateKey,
   loadActiveMailVault,
   signDetached,
-} from "../lib/mail/mail-encryption-engine";
+} from "@/lib/mail/mail-encryption-engine";
 
 async function handleGenerateKeyPair(payload: {
   name: string;

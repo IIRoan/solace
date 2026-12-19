@@ -6,8 +6,8 @@ import type {
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { calendarApiService } from "@workspace/native-core/lib/api";
-import { checkEventRecurrence } from "../lib/event-recurrence-validation";
-import type { EventFormSubmission } from "../components/event/EventForm";
+import { checkEventRecurrence } from "@/lib/event-recurrence-validation";
+import type { EventFormSubmission } from "@/components/event/EventForm";
 import { useReminderTitleEncryptor } from "./use-reminder-title-encryptor";
 import {
   useCreateEventMutation,

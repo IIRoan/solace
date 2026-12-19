@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import type { ScheduledMailSend } from "@workspace/calendar-core";
-import { useScheduledMailSends } from "../../hooks/use-scheduled-mail-sends";
-import type { MailConnection } from "../../hooks/use-mail-vacation-response";
-import { mailQueryKeys } from "../../lib/mail/mail-query-keys";
+import { useScheduledMailSends } from "@/hooks/use-scheduled-mail-sends";
+import type { MailConnection } from "@/hooks/use-mail-vacation-response";
+import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

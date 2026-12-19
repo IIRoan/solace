@@ -12,8 +12,8 @@ import {
   hasActiveFilters,
   mergeInlineSearchResults,
   toJmapTextQuery,
-} from "../../lib/mail/mail-search-filter";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+} from "@/lib/mail/mail-search-filter";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 describe("toJmapTextQuery", () => {
   it("appends wildcard suffix to each word for Stalwart FTS prefix matching", () => {

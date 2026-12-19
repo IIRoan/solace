@@ -6,16 +6,16 @@ import {
   PRODUCT_SOURCE_URL,
 } from "@workspace/calendar-core/product-info";
 import type { ThirdPartyLicenseGroup } from "@workspace/calendar-core/third-party-notices";
-import { openExternalLink } from "../../../lib/open-external-link";
-import { useTheme } from "../../../providers/ThemeProvider";
-import { SettingsPage } from "../SettingsPage";
+import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetGroup,
   SheetGroupBlock,
   SheetItem,
   SheetScroll,
   SheetSection,
-} from "../../sheet/SheetSections";
+} from "@workspace/native-core/components/sheet/SheetSections";
 
 /** One text block per group, so the 800-package MIT group stays a single native view. */
 function packageCredits(group: ThirdPartyLicenseGroup): string {

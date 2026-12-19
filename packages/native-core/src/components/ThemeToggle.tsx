@@ -6,7 +6,7 @@ import {
   type ViewStyle,
   type TextStyle,
 } from "react-native";
-import { useTheme, type ThemePreference } from "../providers/ThemeProvider";
+import { useTheme, type ThemePreference } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
 
 export function ThemeToggle() {

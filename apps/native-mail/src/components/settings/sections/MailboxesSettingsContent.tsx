@@ -23,21 +23,21 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useHiddenMailboxIds } from "../../../hooks/use-hidden-mailbox-ids";
+import { useHiddenMailboxIds } from "@/hooks/use-hidden-mailbox-ids";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { useMailAccount, useMailRuntime } from "../../../lib/mail/use-mail";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
 import {
   getMailboxDisplayName,
   getMailboxIcon,
   sortMailboxes,
-} from "../../../lib/mail/mail-helpers";
+} from "@/lib/mail/mail-helpers";
 import {
   canHideMailbox,
   canRenameOrDeleteMailbox,
   mailboxSortUpdates,
   moveMailboxIndex,
-} from "../../../lib/mail/mailbox-management";
-import type { JmapMailbox } from "../../../lib/mail/types";
+} from "@/lib/mail/mailbox-management";
+import type { JmapMailbox } from "@/lib/mail/types";
 
 type FeatherName = keyof typeof Feather.glyphMap;
 

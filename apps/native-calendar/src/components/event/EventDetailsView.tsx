@@ -22,9 +22,9 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { BottomSheetScrollView } from "@workspace/native-core/components/BottomSheet";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
-import { EncryptionStatusIcon } from "../calendar/EncryptionStatusIcon";
-import { useCurrentDateTime } from "../calendar/useCurrentDateTime";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
+import { EncryptionStatusIcon } from "@/components/calendar/EncryptionStatusIcon";
+import { useCurrentDateTime } from "@/components/calendar/useCurrentDateTime";
 import { EventInvitationAnswer } from "./EventInvitationAnswer";
 import { FormErrorList } from "./FormErrorList";
 import {

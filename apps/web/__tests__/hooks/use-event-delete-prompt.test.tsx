@@ -16,11 +16,11 @@ jest.mock("sonner", () => ({
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: null }),
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: { restoreTrashedEvent: jest.fn() },
 }));
 
@@ -34,8 +34,8 @@ jest.mock("@workspace/logger", () => ({
 }));
 
 import { toast } from "sonner";
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { useEventDeletePrompt } from "../../hooks/use-event-delete-prompt";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { useEventDeletePrompt } from "@/hooks/use-event-delete-prompt";
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
 
 (

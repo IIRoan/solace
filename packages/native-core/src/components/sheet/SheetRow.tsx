@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { useTheme } from "../../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { MAIL_ICON } from "../mail/mail-ui";
+import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
 
 export interface SheetRowProps {
   icon: React.ComponentProps<typeof Feather>["name"];

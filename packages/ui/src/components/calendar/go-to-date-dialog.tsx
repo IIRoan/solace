@@ -8,16 +8,16 @@ import {
   wallClockToUtc,
 } from "@workspace/calendar-core";
 
-import { Button } from "../ui/button";
+import { Button } from "@workspace/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
+} from "@workspace/ui/components/ui/dialog";
+import { Input } from "@workspace/ui/components/ui/input";
+import { Label } from "@workspace/ui/components/ui/label";
 
 /** Noon on the chosen day, so a DST shift can never move it to the day before. */
 function goToDateInstant(dayKey: string, timezone: string): Date | null {

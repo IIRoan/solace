@@ -1,9 +1,9 @@
-import { userSettingsQueryOptions } from "../lib/user-settings-query";
+import { userSettingsQueryOptions } from "@workspace/native-core/lib/user-settings-query";
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAccountTimezoneSeed, type UserSettings } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/api";
-import { QUERY_KEYS } from "../lib/query-keys";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 /** New accounts default to UTC; adopt this device's zone once per settings row so a failure never loops. */
 export function useAccountTimezoneSeed(enabled: boolean): void {

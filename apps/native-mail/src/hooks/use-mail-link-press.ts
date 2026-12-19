@@ -7,7 +7,7 @@ import {
   shouldConfirmMailLink,
 } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useMailCompose } from "../providers/MailComposeProvider";
+import { useMailCompose } from "@/providers/MailComposeProvider";
 import { useMailDisplaySettings } from "./use-mail-settings";
 
 const SHOWN_URL_MAX_LENGTH = 300;

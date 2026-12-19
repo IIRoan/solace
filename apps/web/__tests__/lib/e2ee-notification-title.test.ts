@@ -7,17 +7,17 @@ import {
   type CryptoProvider,
 } from "@workspace/e2ee";
 
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-bootstrap", () => ({
+jest.mock("@/lib/e2ee-bootstrap", () => ({
   waitForPendingE2eeBootstrap: jest.fn(),
 }));
 
-import { waitForPendingE2eeBootstrap } from "../../lib/e2ee-bootstrap";
-import { getActiveE2eeSession } from "../../lib/e2ee-session";
-import { encryptReminderTitle } from "../../lib/e2ee-notification-title";
+import { waitForPendingE2eeBootstrap } from "@/lib/e2ee-bootstrap";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
+import { encryptReminderTitle } from "@/lib/e2ee-notification-title";
 
 const crypto = webcrypto as unknown as CryptoProvider;
 const mockGetActiveE2eeSession = getActiveE2eeSession as jest.MockedFunction<

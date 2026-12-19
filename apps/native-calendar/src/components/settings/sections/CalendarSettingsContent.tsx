@@ -5,7 +5,7 @@ import {
   eventDurationOptions,
   parseWorkingDays,
 } from "@workspace/calendar-core";
-import { sortedOwned } from "../../../lib/calendars-sheet-model";
+import { sortedOwned } from "@/lib/calendars-sheet-model";
 import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetCenteredState,
@@ -19,7 +19,7 @@ import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-u
 import {
   useSetDefaultCalendar,
   useSettingsCalendars,
-} from "../../../hooks/use-calendar-settings";
+} from "@/hooks/use-calendar-settings";
 import {
   WEEK_START_OPTIONS,
   WEEKDAY_OPTIONS,
@@ -27,7 +27,7 @@ import {
 import {
   formatWorkingDaysLabel,
   serializeWorkingDays,
-} from "../../../lib/settings-working-days";
+} from "@/lib/settings-working-days";
 
 export function CalendarSettingsContent() {
   const { settings, isLoading, pendingKeys, updateSetting } =

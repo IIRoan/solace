@@ -1,4 +1,4 @@
-import { userSettingsQueryOptions } from "../lib/user-settings-query";
+import { userSettingsQueryOptions } from "@workspace/native-core/lib/user-settings-query";
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
@@ -6,9 +6,9 @@ import type {
   UserSettings,
 } from "@workspace/calendar-core";
 import { getErrorMessage } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/api";
-import { QUERY_KEYS } from "../lib/query-keys";
-import { useToast } from "../providers/ToastProvider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 export function useNativeUserSettings() {
   const queryClient = useQueryClient();

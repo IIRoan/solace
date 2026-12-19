@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { EventsResponse } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { CalendarViewProvider, useCalendarView } from "../providers/CalendarViewProvider";
+import { CalendarViewProvider, useCalendarView } from "@/providers/CalendarViewProvider";
 import { useCalendarScreenEvents } from "./use-calendar-screen-queries";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

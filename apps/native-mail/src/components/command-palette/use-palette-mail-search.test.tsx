@@ -4,14 +4,14 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mailToTitleIndexDocument, parseMailSearchQuery } from "@workspace/calendar-core";
-import type { MailRuntime } from "../../lib/mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { usePaletteMailSearch } from "./use-palette-mail-search";
 
 const mockReadIndex = jest.fn();
 jest.mock("@workspace/native-core/lib/e2ee-session", () => ({
   getActiveE2eeSession: () => ({ userId: "user-1" }),
 }));
-jest.mock("../../lib/search/private-title-index", () => ({
+jest.mock("@/lib/search/private-title-index", () => ({
   readNativeTitleIndexSnapshot: (accountId: string) => mockReadIndex(accountId),
 }));
 

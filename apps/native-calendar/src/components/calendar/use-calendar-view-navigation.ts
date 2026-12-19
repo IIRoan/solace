@@ -5,9 +5,9 @@ import {
   navigateCalendarDate,
   utcToPickerDate,
 } from "@workspace/calendar-core";
-import { isTimelineCalendarView } from "../../lib/calendar-views";
-import { useCalendarView } from "../../providers/CalendarViewProvider";
-import { useSheet } from "../../providers/SheetProvider";
+import { isTimelineCalendarView } from "@/lib/calendar-views";
+import { useCalendarView } from "@/providers/CalendarViewProvider";
+import { useSheet } from "@/providers/SheetProvider";
 import type { NativeMonthCalendarHandle } from "./NativeMonthCalendar";
 import type { NativeTimelineCalendarHandle } from "./NativeTimelineCalendar";
 

@@ -11,7 +11,7 @@ import {
   EventSheet,
   type EventSheetDuplicate,
   type EventSheetMode,
-} from "../components/event/EventSheet";
+} from "@/components/event/EventSheet";
 
 interface SheetContextValue {
   openEventSheet: (mode: EventSheetMode) => void;

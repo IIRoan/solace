@@ -26,7 +26,7 @@ import {
 import {
   buildUnifiedSettingsSearchItems,
   buildUnifiedSettingsSections,
-} from "../settings/unified-settings-nav";
+} from "@/components/settings/unified-settings-nav";
 import { useSession } from "@/lib/auth-client";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useNumberedShortcuts, useIsMobile } from "@workspace/ui/hooks";

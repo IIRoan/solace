@@ -13,8 +13,8 @@ import {
   parsePrivateSearchCoverage,
   unknownPrivateSearchCoverage,
 } from "@workspace/calendar-core";
-import { createSessionDataStore } from "../session-data-lifecycle";
-import { SECURE_STORE_KEYS } from "../constants";
+import { createSessionDataStore } from "@workspace/native-core/lib/session-data-lifecycle";
+import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
 
 const SHARD_FILE = "solace-private-title-index.json";
 

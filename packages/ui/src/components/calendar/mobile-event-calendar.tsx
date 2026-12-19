@@ -3,11 +3,11 @@
 import { createLogger } from "@workspace/logger";
 import { resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
 import { RefreshCw } from "lucide-react";
-import { toast } from "../../lib/toast";
+import { toast } from "@workspace/ui/lib/toast";
 
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { ErrorBoundary } from "../ui/error-boundary";
+import { cn } from "@workspace/ui/lib/utils";
+import { Button } from "@workspace/ui/components/ui/button";
+import { ErrorBoundary } from "@workspace/ui/components/ui/error-boundary";
 import { useCalendarContext } from "./calendar-context";
 import { CalendarDndProvider } from "./calendar-dnd-context";
 import { CalendarSkeleton } from "./calendar-skeleton";

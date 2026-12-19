@@ -17,13 +17,13 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import type { PaletteView } from "../command-palette/constants";
+import type { PaletteView } from "@/components/command-palette/constants";
 
 import {
   PaletteEmptyState,
   PaletteNavRow,
   PaletteSection,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import {
   SubscriptionStatusBadge,
   SubscriptionView,

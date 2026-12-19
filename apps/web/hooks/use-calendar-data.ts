@@ -6,9 +6,9 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { eachMonthOfInterval } from "date-fns";
-import { webQueryKeys } from "../lib/query-keys";
-import { calendarsQueryOptions } from "../lib/calendar-query-options";
-import { calendarApiService } from "../lib/calendar-api-service";
+import { webQueryKeys } from "@/lib/query-keys";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
+import { calendarApiService } from "@/lib/calendar-api-service";
 import {
   type CalendarEvent,
   type Calendar,

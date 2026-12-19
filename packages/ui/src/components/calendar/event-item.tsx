@@ -17,7 +17,7 @@ import {
   resolveInlineColorValue,
 } from "./utils";
 import { CalendarEvent, type CalendarView } from "./types";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { formatEventDescription } from "./event-description-formatter";
 import { useIsSelectedEvent } from "./selected-event-context";
 import {

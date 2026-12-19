@@ -8,9 +8,9 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { NativeCalendarView } from "../../lib/calendar-views";
+import type { NativeCalendarView } from "@/lib/calendar-views";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { SIDEBAR_VIEW_OPTIONS } from "../app-sidebar-utils";
+import { SIDEBAR_VIEW_OPTIONS } from "@/components/app-sidebar-utils";
 
 interface CalendarViewToggleProps {
   activeView: NativeCalendarView;

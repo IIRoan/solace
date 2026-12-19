@@ -8,10 +8,10 @@ import {
   wallClockToUtc,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { format, isSameMonth } from "date-fns";
 
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import { DraggableEvent } from "./draggable-event";
 import { DroppableCell } from "./droppable-cell";
 import { EventItem } from "./event-item";

@@ -6,8 +6,8 @@ import {
   type MailPaletteTokens,
   type ThemeTokens,
 } from "@workspace/design-tokens";
-import { LAYOUT_ICON } from "../../lib/app-layout";
-import { useTheme } from "../../providers/ThemeProvider";
+import { LAYOUT_ICON } from "@workspace/native-core/lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 export const MAIL_ICON = {
   headerMenu: LAYOUT_ICON.menu,

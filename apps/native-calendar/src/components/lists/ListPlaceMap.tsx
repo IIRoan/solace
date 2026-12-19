@@ -16,7 +16,7 @@ import { afterPaint, listPlaceDistanceLabel, listPlaceMapCentre, type ListPlaceR
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useNativeListPlaceMap } from "../../hooks/use-lists";
+import { useNativeListPlaceMap } from "@/hooks/use-lists";
 
 type Styles = ReturnType<typeof createStyles>;
 

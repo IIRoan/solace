@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import type { CalendarEvent } from "@workspace/calendar-core";
-import { extractMailCalendarInvite } from "../lib/mail/calendar-invite";
+import { extractMailCalendarInvite } from "@/lib/mail/calendar-invite";
 import { useMailCalendarInvitation } from "./use-mail-calendar-invitation";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -33,7 +33,7 @@ jest.mock("@workspace/native-core/lib/api", () => ({
     importInvitationIcs: () => mockImport(),
   },
 }));
-jest.mock("../lib/mail/calendar-invite", () => ({
+jest.mock("@/lib/mail/calendar-invite", () => ({
   extractMailCalendarInvite: jest.fn(({
     message,
   }: {
