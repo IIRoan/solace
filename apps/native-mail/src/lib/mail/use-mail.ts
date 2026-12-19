@@ -36,7 +36,7 @@ import {
 } from "@workspace/calendar-core";
 import { getPrimaryMailAccountId } from "./jmap-client";
 import { getPrimaryMailboxId, sortMessagesByDate } from "./mail-helpers";
-import { searchMailboxLocally } from "../search/local-mail-search";
+import { searchMailboxLocally } from "@/lib/search/local-mail-search";
 import { postOneClickUnsubscribe } from "./one-click-unsubscribe";
 import { sendMailCommand } from "./send-mail-command";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "./mail-pagination";
@@ -94,7 +94,7 @@ export function useMailRuntime(enabled: boolean) {
   const { isReady: isE2eeReady } = useE2ee();
   return useQuery<MailRuntime>({
     queryKey: QUERY_KEYS.mailRuntime(),
-    queryFn: buildMailRuntime,
+    queryFn: () => buildMailRuntime(),
     enabled: enabled && isE2eeReady,
     staleTime: RUNTIME_STALE_MS,
     retry: 1,
@@ -355,7 +355,7 @@ export function useUndoMailMove(
 }
 
 function resolveTrashMailboxId(runtime: MailRuntime | undefined) {
-  return runtime?.mailboxes.find((m) => m.role === "trash")?.id ?? null;
+  return getPrimaryMailboxId(runtime?.mailboxes ?? [], "trash");
 }
 
 /** Message ids the user marked unread while viewing — skip mark-as-read until they leave. */
@@ -400,11 +400,7 @@ export function useMailMutations(
       .catch(() => undefined);
   };
   const cancelKeywordReads = () =>
-    cancelMailMessageReads(queryClient, [
-      QUERY_KEYS.mailMessagesAll(),
-      QUERY_KEYS.mailThreadsAll(),
-      QUERY_KEYS.mailMessageDetailsAll(),
-    ]);
+    cancelKeywordQueries(queryClient);
 
   const markAsRead = useMutation({
     mutationFn: (messageId: string) => {
@@ -418,12 +414,7 @@ export function useMailMutations(
       if (suppressMarkAsReadIds.has(messageId)) return;
       const resume = await cancelKeywordReads();
       if (suppressMarkAsReadIds.has(messageId)) return resume;
-      patchMessageInCache(queryClient, messageId, (msg) => ({
-        keywords: { ...msg.keywords, $seen: true },
-      }));
-      patchSingleMessageInCache(queryClient, messageId, (msg) => ({
-        keywords: { ...msg.keywords, $seen: true },
-      }));
+      setMessageKeywordInCaches(queryClient, messageId, "$seen", true);
       return resume;
     },
     onError: () => invalidateMessages(),
@@ -443,12 +434,7 @@ export function useMailMutations(
     },
     onMutate: async (input) => {
       const resume = await cancelKeywordReads();
-      patchMessageInCache(queryClient, input.messageId, (msg) => ({
-        keywords: { ...msg.keywords, $flagged: input.flagged },
-      }));
-      patchSingleMessageInCache(queryClient, input.messageId, (msg) => ({
-        keywords: { ...msg.keywords, $flagged: input.flagged },
-      }));
+      setMessageKeywordInCaches(queryClient, input.messageId, "$flagged", input.flagged);
       return resume;
     },
     onError: () => {
@@ -466,16 +452,7 @@ export function useMailMutations(
     },
     onMutate: async (messageId) => {
       const resume = await cancelKeywordReads();
-      patchMessageInCache(queryClient, messageId, (msg) => {
-        const keywords = { ...msg.keywords };
-        delete keywords.$seen;
-        return { keywords };
-      });
-      patchSingleMessageInCache(queryClient, messageId, (msg) => {
-        const keywords = { ...msg.keywords };
-        delete keywords.$seen;
-        return { keywords };
-      });
+      setMessageKeywordInCaches(queryClient, messageId, "$seen", false);
       return resume;
     },
     onError: () => invalidateMessages(),
@@ -556,24 +533,7 @@ export function useMailMutations(
     onMutate: async (input) => {
       const resume = await cancelKeywordReads();
       const keywordKey = `label:${input.labelId}` as const;
-      patchMessageInCache(queryClient, input.messageId, (msg) => {
-        const keywords = { ...msg.keywords };
-        if (input.assigned) {
-          keywords[keywordKey] = true;
-        } else {
-          delete keywords[keywordKey];
-        }
-        return { keywords };
-      });
-      patchSingleMessageInCache(queryClient, input.messageId, (msg) => {
-        const keywords = { ...msg.keywords };
-        if (input.assigned) {
-          keywords[keywordKey] = true;
-        } else {
-          delete keywords[keywordKey];
-        }
-        return { keywords };
-      });
+      setMessageKeywordInCaches(queryClient, input.messageId, keywordKey, input.assigned);
       return resume;
     },
     onError: () => invalidateMessages(),
@@ -612,6 +572,22 @@ export function useMailMutations(
         delete keywords.$seen;
         return { keywords };
       });
+      return resume;
+    },
+    onError: () => invalidateMessages(),
+    onSettled: (_data, _error, _variables, resume) => {
+      resume?.().catch(() => undefined);
+    },
+  });
+
+  const bulkSetKeyword = useMutation({
+    mutationFn: ({ ids, keyword, enabled }: { ids: string[]; keyword: string; enabled: boolean }) => {
+      const rt = requireRuntime();
+      return rt.client.bulkSetKeyword(rt.session, ids, keyword, enabled);
+    },
+    onMutate: async ({ ids, keyword, enabled }) => {
+      const resume = await cancelKeywordReads();
+      patchManyMessagesInCache(queryClient, ids, (msg) => keywordPatch(msg, keyword, enabled));
       return resume;
     },
     onError: () => invalidateMessages(),
@@ -732,6 +708,7 @@ export function useMailMutations(
     setMessageLabel,
     bulkMarkAsRead,
     bulkMarkAsUnread,
+    bulkSetKeyword,
     bulkMoveToTrash,
     bulkMoveToMailbox,
     bulkDestroyMessages,
@@ -796,18 +773,28 @@ export function resolveComposeContext(
   };
 }
 
+function cancelKeywordQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  return cancelMailMessageReads(queryClient, [
+    QUERY_KEYS.mailMessagesAll(),
+    QUERY_KEYS.mailThreadsAll(),
+    QUERY_KEYS.mailMessageDetailsAll(),
+  ]);
+}
+
+function keywordPatch(message: JmapEmailMessage, keyword: string, enabled: boolean) {
+  const keywords = { ...message.keywords };
+  if (enabled || keyword === "$flagged") keywords[keyword] = enabled;
+  else delete keywords[keyword];
+  return { keywords };
+}
+
 function setMessageKeywordInCaches(
   queryClient: ReturnType<typeof useQueryClient>,
   messageId: string,
   keyword: string,
   enabled: boolean,
 ) {
-  const patch = (msg: JmapEmailMessage) => {
-    const keywords = { ...msg.keywords };
-    if (enabled) keywords[keyword] = true;
-    else delete keywords[keyword];
-    return { keywords };
-  };
+  const patch = (msg: JmapEmailMessage) => keywordPatch(msg, keyword, enabled);
   patchMessageInCache(queryClient, messageId, patch);
   patchSingleMessageInCache(queryClient, messageId, patch);
 }
@@ -869,11 +856,7 @@ export function useSimpleLoginAliasAction(runtime: MailRuntime | undefined) {
       return { action, mode };
     },
     onMutate: async ({ message, mode }) => {
-      const resume = await cancelMailMessageReads(queryClient, [
-        QUERY_KEYS.mailMessagesAll(),
-        QUERY_KEYS.mailThreadsAll(),
-        QUERY_KEYS.mailMessageDetailsAll(),
-      ]);
+      const resume = await cancelKeywordQueries(queryClient);
       setDone(message.id, mode === "run");
       return resume;
     },
@@ -933,11 +916,7 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
       return "unsubscribed";
     },
     onMutate: () =>
-      cancelMailMessageReads(queryClient, [
-        QUERY_KEYS.mailMessagesAll(),
-        QUERY_KEYS.mailThreadsAll(),
-        QUERY_KEYS.mailMessageDetailsAll(),
-      ]),
+      cancelKeywordQueries(queryClient),
     onSuccess: (outcome, message) => {
       if (outcome === "unsubscribed") {
         setMessageKeywordInCaches(queryClient, message.id, MAIL_UNSUBSCRIBED_KEYWORD, true);

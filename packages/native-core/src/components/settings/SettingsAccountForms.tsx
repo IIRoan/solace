@@ -1,14 +1,14 @@
 import React, { useMemo, type ReactNode } from "react";
 import { StyleSheet, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   SheetButton,
   SheetGroup,
   SheetMessage,
   SheetSection,
   SheetTextField,
-} from "../sheet/SheetSections";
+} from "@workspace/native-core/components/sheet/SheetSections";
 
 function PasswordField({
   label,

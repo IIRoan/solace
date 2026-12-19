@@ -5,9 +5,9 @@ import {
   MAIL_PQ_SIGNED_VAULT_VERSION,
 } from "@workspace/calendar-core/mail-key-rotation";
 import { ARGON2ID_DEFAULTS } from "@workspace/calendar-core/crypto-policy";
-import { authClient } from "../auth-client";
-import { getEncryptionSession } from "../e2ee-payloads";
-import { getActiveE2eeSession } from "../e2ee-session";
+import { authClient } from "@/lib/auth-client";
+import { getEncryptionSession } from "@/lib/e2ee-payloads";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
 import { mailDemoApiService } from "./api-service";
 import type { MailSignupResponse, UserKeyVault } from "./types";
 import { createEncryptedMailVault } from "./vault-crypto";

@@ -1,10 +1,9 @@
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { useTheme } from "../../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { MAIL_ICON } from "../mail/mail-ui";
-
-// ─── Types ───────────────────────────────────────────────────────────────────
+import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
 
 export interface SheetRowProps {
   icon: React.ComponentProps<typeof Feather>["name"];
@@ -19,8 +18,6 @@ export interface SheetRowProps {
   variant?: "default" | "mail";
 }
 
-// ─── Component ───────────────────────────────────────────────────────────────
-
 export function SheetRow({
   icon,
   label,
@@ -33,7 +30,7 @@ export function SheetRow({
   variant = "default",
 }: SheetRowProps) {
   const { theme } = useTheme();
-  const styles = createStyles(theme, variant);
+  const styles = useMemo(() => createStyles(theme, variant), [theme, variant]);
   const iconSize = variant === "mail" ? MAIL_ICON.sheet : 18;
   const accessorySize = variant === "mail" ? MAIL_ICON.sheetAccessory : 16;
 
@@ -69,8 +66,6 @@ export function SheetRow({
     </View>
   );
 }
-
-// ─── Styles ─────────────────────────────────────────────────────────────────
 
 function createStyles(theme: ThemeTokens, variant: "default" | "mail") {
   const isMail = variant === "mail";

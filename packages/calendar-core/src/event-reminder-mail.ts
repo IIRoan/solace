@@ -4,18 +4,6 @@ import { resolveTimezone } from "./timezone";
 
 export const ENCRYPTED_EVENT_PLACEHOLDER_TITLE = "Encrypted event";
 
-/** Matches the notification email template (`maxWidth: 555px`). */
-export const EVENT_REMINDER_MAIL_MAX_WIDTH_PX = 555;
-
-/** Approximate loaded body height at max width (logo → footer). */
-export const EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX = 520;
-
-export const EVENT_REMINDER_MAIL_CONTENT_ASPECT_RATIO =
-  EVENT_REMINDER_MAIL_MAX_WIDTH_PX / EVENT_REMINDER_MAIL_CONTENT_HEIGHT_PX;
-
-/** Minimum share of the mail body pane the reminder card should fill. */
-export const EVENT_REMINDER_MAIL_MIN_FILL_RATIO = 0.65;
-
 export type EventReminderMailView = {
   title: string;
   timeUntilEvent: string;

@@ -6,8 +6,8 @@ import { getEventColorStyles } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { createLogger } from "@workspace/logger";
-import { EventInvitationAnswer } from "../../event-editor/event-invitation-answer";
-import type { MessageReaderController } from "../use-message-reader-controller";
+import { EventInvitationAnswer } from "@/components/event-editor/event-invitation-answer";
+import type { MessageReaderController } from "@/components/mail/use-message-reader-controller";
 import { MAIL_PAGE_BUTTON_CLASS, MailPageDateTile, MailPageSection } from "./mail-page";
 
 const log = createLogger("message-reader-calendar-cards");

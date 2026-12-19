@@ -112,7 +112,7 @@ jobs:
         run: bun test scripts/crypto-transport.test.ts
 
       - name: Check PR test coverage groups
-        run: bun test scripts/tests/run-tests.test.ts
+        run: bun test scripts/tests/run-tests.test.ts scripts/tests/ci-tooling.test.ts
 
       - name: Validate Solace GitOps manifests
         run: |
@@ -227,6 +227,7 @@ jobs:
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
 
     steps:
       - name: Checkout
@@ -237,6 +238,9 @@ jobs:
 
       - name: Cache Rust builds
         uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
+        with:
+          shared-key: pr-rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - uses: ./.github/actions/setup-workspace
 

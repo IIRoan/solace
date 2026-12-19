@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
+  invitationByExternalIdQueryKey,
   isUserDeclinedInvitationEvent,
   type CalendarEvent,
   type InvitationResponseStatus,
@@ -99,7 +100,6 @@ export interface MailInvitationEventInput {
   existing: CalendarEvent | null;
   /** The user declined the invitation while the message was open. */
   declined: boolean;
-  refetchInvitation: () => Promise<unknown>;
   /** Shown when an imported copy cannot be read back; null shows nothing. */
   notLoadedError: string | null;
   /** True once the message changed; the lookup then stops before its next request. */
@@ -134,12 +134,12 @@ export async function loadMailInvitationEvent(
     if (isCancelled()) return null;
 
     invalidateEvents();
-    await input.refetchInvitation();
     const event = await api.getInvitationByExternalId(inviteUid, {
       syncRemote: false,
     });
     if (isCancelled()) return null;
 
+    queryClient.setQueryData(invitationByExternalIdQueryKey(inviteUid), event);
     return {
       event,
       error:
@@ -159,7 +159,7 @@ export async function loadMailInvitationEvent(
       return { event: null, error: null, declined: true };
     }
     const sealed = await api.sealImportedInvitationIfNeeded(input.existing);
-    invalidateEvents();
+    if (sealed !== input.existing) invalidateEvents();
     if (isCancelled()) return null;
     return { event: sealed, error: null, declined: false };
   }
@@ -178,7 +178,6 @@ export async function loadMailInvitationEvent(
     };
   }
 
-  await input.refetchInvitation();
   const event = await api.getInvitationByExternalId(inviteUid, {
     syncRemote: false,
   });
@@ -187,6 +186,7 @@ export async function loadMailInvitationEvent(
   const sealed = event ? await api.sealImportedInvitationIfNeeded(event) : null;
   invalidateEvents();
   if (isCancelled()) return null;
+  queryClient.setQueryData(invitationByExternalIdQueryKey(inviteUid), sealed);
   return {
     event: sealed,
     error: sealed ? null : input.notLoadedError,

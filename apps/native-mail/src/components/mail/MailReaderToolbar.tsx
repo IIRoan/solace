@@ -15,7 +15,7 @@ import {
   useMailPalette,
   useMailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
-import type { MailMessageActions } from "../../hooks/use-mail-message-actions";
+import type { MailMessageActions } from "@/hooks/use-mail-message-actions";
 import { mailBarBottomPadding } from "./mail-bottom-action-bar-layout";
 
 const REPLY_HEIGHT = 48;

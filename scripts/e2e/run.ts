@@ -48,7 +48,7 @@ export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
   },
   full: {
     authentication: { steps: CALENDAR_START.map((name) => ["calendar", name]), verify: "smoke" },
-    views: { steps: [...EVENTS, ["calendar", "04-views-and-drawers"]], verify: "calendar" },
+    views: { steps: [...EVENTS, ["calendar", "04-views-and-drawers"], ["calendar", "09-lists"]], verify: "calendar" },
     recurring: { steps: [...EVENTS, ["calendar", "05-recurring-events"], ["calendar", "08-timed-event"]], verify: "calendar" },
     categories: { steps: [...EVENTS, ["calendar", "06-categories"]], verify: "calendar" },
     mailboxes: {
@@ -62,7 +62,7 @@ export const SHARDS: Record<"smoke" | "full", Record<string, Shard>> = {
 };
 // macOS runs five jobs at once and each iOS shard spends minutes on setup, so full iOS runs in four longer shards that keep the old order.
 export const IOS_FULL: Record<string, Shard> = {
-  authentication: { steps: [...CALENDAR_START, "03-events", "04-views-and-drawers"].map((name) => ["calendar", name]), verify: "calendar" },
+  authentication: { steps: [...CALENDAR_START, "03-events", "04-views-and-drawers", "09-lists"].map((name) => ["calendar", name]), verify: "calendar" },
   recurring: { steps: [...EVENTS, ...["05-recurring-events", "06-categories", "08-timed-event"].map((name): Step => ["calendar", name])], verify: "calendar" },
   mailboxes: {
     steps: [...MAIL, ...mail("02-delivery-and-reader", "03-mailboxes-and-settings", "04-mailboxes-and-labels", "05-attachments-and-filters", "06-message-actions")],

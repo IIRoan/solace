@@ -9,7 +9,7 @@ import {
   jest,
 } from "@jest/globals";
 
-import { MailCryptoWorkerClient } from "../../lib/mail/worker-client-core";
+import { MailCryptoWorkerClient } from "@/lib/mail/worker-client-core";
 
 type WorkerHandler<T = unknown> = ((event: T) => void) | null;
 

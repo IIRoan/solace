@@ -9,7 +9,4 @@ export type WeekEventHandlers = {
     endTime?: Date,
     anchor?: { x: number; y: number },
   ) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 };

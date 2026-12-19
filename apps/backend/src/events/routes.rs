@@ -1,9 +1,7 @@
-//! `/api/events`: the owner's events, search, ICS export, sealing and bulk actions.
+//! `/api/events`: the owner's events, search, sealing and bulk actions.
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
-use axum::response::{IntoResponse, Response};
 use solace_api_types::SuccessMessage;
 use solace_api_types::events::{
     BulkEventRequest, BulkEventResult, CreateEventRequest, Event, EventDeleted, EventList,
@@ -212,29 +210,6 @@ pub async fn create(
     ValidJson(body): ValidJson<CreateEventRequest>,
 ) -> Result<Json<Event>, AppError> {
     Ok(Json(service::create(&state, &user, body).await?))
-}
-
-/// An `.ics` body served `attachment` or `inline` under `filename`.
-pub fn ics_response(
-    ics: String,
-    disposition: &str,
-    filename: &str,
-    cache_control: &'static str,
-) -> Response {
-    let mut response = ics.into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/calendar; charset=utf-8"),
-    );
-    if let Ok(value) = HeaderValue::from_str(&format!("{disposition}; filename=\"{filename}\"")) {
-        headers.insert(header::CONTENT_DISPOSITION, value);
-    }
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(cache_control),
-    );
-    response
 }
 
 /// The local copy of a mailed invitation by its UID, or `null`.

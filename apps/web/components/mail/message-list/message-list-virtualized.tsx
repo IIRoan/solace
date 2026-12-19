@@ -1,7 +1,6 @@
 "use client";
-"use no memo";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AppLoadingState } from "@workspace/ui/components/ui";
 import { useIsMobile } from "@workspace/ui/hooks";
@@ -59,13 +58,6 @@ export function MessageListVirtualized({
   const { selectedMessageId, selectedIds, onToggleSelect } = interaction;
   const { hasMore, isLoadingMore, onLoadMore } = pagination;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const loadMoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loadMoreStateRef = useRef<MessageListPaginationState>(pagination);
-
-  useEffect(() => {
-    loadMoreStateRef.current = pagination;
-  });
-
   const isMobile = useIsMobile();
   const rowHeight = isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT;
   const estimateRowSize = (index: number) => itemHeight(items[index], rowHeight);
@@ -79,67 +71,35 @@ export function MessageListVirtualized({
     getItemKey: (index) => items[index]?.id ?? String(index),
   });
 
-  const scheduleLoadMore = () => {
-    const state = loadMoreStateRef.current;
-    if (!state.hasMore || state.isLoadingMore || !state.onLoadMore) return;
-    if (loadMoreTimerRef.current) clearTimeout(loadMoreTimerRef.current);
-    loadMoreTimerRef.current = setTimeout(() => {
-      loadMoreTimerRef.current = null;
-      const latest = loadMoreStateRef.current;
-      if (latest.hasMore && !latest.isLoadingMore && latest.onLoadMore) {
-        latest.onLoadMore();
-      }
-    }, 150);
-  };
-
-  const checkScrollForLoadMore = () => {
-    const element = scrollRef.current;
-    const state = loadMoreStateRef.current;
-    if (!element || !state.hasMore || state.isLoadingMore || !state.onLoadMore) {
-      return;
-    }
-
-    const remaining =
-      element.scrollHeight - element.scrollTop - element.clientHeight;
-    if (remaining <= SCROLL_LOAD_THRESHOLD * 5) {
-      scheduleLoadMore();
-    }
-  };
-
   const virtualItems = virtualizer.getVirtualItems();
-  const lastVirtualItemIndex = virtualItems[virtualItems.length - 1]?.index;
+  const lastIndex = virtualItems[virtualItems.length - 1]?.index;
+  const nearEnd = lastIndex !== undefined && lastIndex >= items.length - 5;
+  const canLoadMore = hasMore && !isLoadingMore && Boolean(onLoadMore);
+  const loadMore = useEffectEvent(() => onLoadMore?.());
 
-  useEffect(() => {
-    if (lastVirtualItemIndex === undefined) return;
-    if (lastVirtualItemIndex >= items.length - 5) {
-      scheduleLoadMore();
-    }
-  }, [lastVirtualItemIndex, items.length]);
-
-  // Re-check after each page: a list filter can leave loaded rows short of the viewport.
+  // A filter can leave a page too short to scroll, even when more mail is available.
   useEffect(() => {
     const element = scrollRef.current;
-    if (!element) return;
+    if (!element || !canLoadMore) return;
 
-    element.addEventListener("scroll", checkScrollForLoadMore, {
-      passive: true,
-    });
-    checkScrollForLoadMore();
-
-    const resizeObserver = new ResizeObserver(checkScrollForLoadMore);
-    resizeObserver.observe(element);
-    const loadMoreTimer = loadMoreTimerRef;
-
-    return () => {
-      element.removeEventListener("scroll", checkScrollForLoadMore);
-      resizeObserver.disconnect();
-      const timer = loadMoreTimer.current;
-      if (timer) {
-        clearTimeout(timer);
-        loadMoreTimer.current = null;
-      }
+    let timer: ReturnType<typeof setTimeout>;
+    const checkScroll = () => {
+      const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (!nearEnd && remaining > SCROLL_LOAD_THRESHOLD * 5) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => loadMore(), 150);
     };
-  }, [items.length, isLoadingMore]);
+
+    checkScroll();
+    element.addEventListener("scroll", checkScroll, { passive: true });
+    const resizeObserver = new ResizeObserver(checkScroll);
+    resizeObserver.observe(element);
+    return () => {
+      element.removeEventListener("scroll", checkScroll);
+      resizeObserver.disconnect();
+      clearTimeout(timer);
+    };
+  }, [canLoadMore, nearEnd, items.length]);
 
   useEffect(() => {
     const index = findThreadRowIndex(items, selectedMessageId);

@@ -13,25 +13,16 @@ import type { EventColor } from "@workspace/calendar-core";
 import {
   resolveCalendarSwatchColor,
   resolveCalendarSwatchForeground,
-} from "../../lib/calendar-color-utils";
+} from "@/lib/calendar-color-utils";
 import { CALENDAR_COLORS } from "./color-picker-utils";
-
-// ─── Constants ───────────────────────────────────────────────────────────────
 
 const SWATCH_SIZE = 36;
 
-// ─── Props ───────────────────────────────────────────────────────────────────
-
 interface ColorPickerProps {
-  /** Currently selected color */
   selectedColor: EventColor | undefined;
-  /** Callback when a color is selected */
   onColorSelect: (color: EventColor) => void;
-  /** Optional label displayed above the color grid */
   label?: string;
 }
-
-// ─── Component ───────────────────────────────────────────────────────────────
 
 export function ColorPicker({
   selectedColor,
@@ -81,8 +72,6 @@ export function ColorPicker({
   );
 }
 
-// ─── Styles ──────────────────────────────────────────────────────────────────
-
 function createStyles(theme: ThemeTokens) {
   const view = {
     container: {
@@ -122,6 +111,3 @@ function createStyles(theme: ThemeTokens) {
 
   return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
 }
-
-export { CALENDAR_COLORS } from "./color-picker-utils";
-export type { ColorPickerProps };

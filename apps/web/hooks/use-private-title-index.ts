@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useEffect,
   useEffectEvent,
@@ -44,6 +45,7 @@ function readIndexFlags() {
 }
 
 export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<unknown> } = {}) {
+  const queryClient = useQueryClient();
   const { data: session } = useSession();
   const accountId = session?.user?.id ?? null;
   const encryptionSession = useSyncExternalStore(
@@ -86,11 +88,13 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
     const owner = encryptionSession;
     const request = capturePrivateSearchRequest(accountId);
     const value = await loadPrivateTitleIndex(accountId);
-    if (request.isCurrent() && getActiveE2eeSession() === owner)
+    if (request.isCurrent() && getActiveE2eeSession() === owner) {
       setSnapshot({ session: owner, value });
+      return value;
+    }
   };
 
-  const rebuild = async () => {
+  const rebuild = async (bodiesOnly = false) => {
     if (!accountId || !canIndex || inFlightRef.current) return;
     const request = {};
     const guard = capturePrivateSearchRequest(accountId);
@@ -98,7 +102,7 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
     setIsIndexing(true);
     const current = () => inFlightRef.current === request && guard.isCurrent();
     const indexTitles = async () => {
-      const value = await rebuildPrivateTitleIndex({ accountId, isCurrent: current });
+      const value = await rebuildPrivateTitleIndex({ accountId, queryClient, isCurrent: current, bodiesOnly });
       if (!current()) return;
       setSnapshot({ session: guard.session, value });
       setPendingBodies(value.loadedBodies > 0 ? value.pendingBodies : 0);
@@ -112,7 +116,7 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
   };
 
   const refreshIndex = useEffectEvent(() => refreshFromStore());
-  const rebuildIndex = useEffectEvent(() => rebuild());
+  const rebuildIndex = useEffectEvent((bodiesOnly = false) => rebuild(bodiesOnly));
 
   useEffect(() => {
     if (!accountId || !flags.enabled) {
@@ -121,7 +125,13 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
 
     let cancelled = false;
     void (async () => {
-      await refreshIndex();
+      const stored = await refreshIndex();
+      const age = stored?.indexedAt ? Date.now() - Date.parse(stored.indexedAt) : NaN;
+      if (
+        stored && age >= 0 && age < REINDEX_INTERVAL_MS &&
+        stored.pendingBodies === 0 && stored.coverage.titles.state !== "unknown" &&
+        !stored.coverage.titles.reasons.includes("fetch_failure")
+      ) return;
       if (!cancelled && canIndex) await rebuildIndex();
     })().catch((error) => {
       log.warn("Failed to refresh the private title index", error);
@@ -145,7 +155,7 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
   useEffect(() => {
     if (pendingBodies <= 0 || isIndexing || !canIndex) return;
     const timeout = window.setTimeout(() => {
-      void rebuildIndex().catch((error) => {
+      void rebuildIndex(true).catch((error) => {
         log.warn("Failed to rebuild the private title index", error);
       });
     }, BODY_BACKFILL_DELAY_MS);
@@ -159,6 +169,7 @@ export function usePrivateTitleIndex({ onIndexed }: { onIndexed?: () => Promise<
     snapshot?.session === encryptionSession;
 
   return {
+    accountId,
     documents: indexActive ? snapshot.value.documents : [],
     coverage: indexActive
       ? snapshot.value.coverage

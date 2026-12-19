@@ -7,6 +7,7 @@ use solace_api_types::settings::{UpdateSettingsRequest, UserSettings};
 
 use super::queries;
 use crate::auth::guard::RouteUser;
+use crate::calendars::queries as calendars;
 use crate::db::entities::user_settings;
 use crate::entity_metadata::is_mail_invitation_staging_calendar;
 use crate::error::AppError;
@@ -44,8 +45,7 @@ pub async fn update(
         .and_then(|id| id.as_ref())
         .filter(|id| !id.0.is_empty())
     {
-        let Some(calendar) = queries::own_calendar(&state.db, &user.id, &calendar_id.0).await?
-        else {
+        let Some(calendar) = calendars::find(&state.db, &user.id, &calendar_id.0).await? else {
             return Err(AppError::field(
                 "Invalid default calendar or calendar does not belong to user",
                 "defaultCalendarId",

@@ -3,11 +3,11 @@
 import * as React from "react";
 import Link from "next/link";
 
-import { cn } from "../../lib/utils";
-import { type User } from "../calendar/types";
-import { NavUser } from "../navigation/nav-user";
-import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { cn } from "@workspace/ui/lib/utils";
+import { type User } from "@workspace/ui/components/calendar/types";
+import { NavUser } from "@workspace/ui/components/navigation/nav-user";
+import { Button } from "@workspace/ui/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@workspace/ui/components/ui/tooltip";
 
 /** Lists has no title in the switch; it opens from the account menu. */
 export type WorkspaceApp = "calendar" | "mail" | "lists";

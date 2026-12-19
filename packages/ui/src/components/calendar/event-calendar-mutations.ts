@@ -5,7 +5,7 @@ import {
   resolveRecurringEventTarget,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { toast } from "../../lib/toast";
+import { toast } from "@workspace/ui/lib/toast";
 
 import type { CalendarEvent } from "./types";
 

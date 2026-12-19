@@ -1,4 +1,4 @@
-//! `cargo xtask mem-budget`: the plan's memory budgets, measured on a release build with the RSS/PSS/VmHWM sampling of `experiments/backend-rust/benchmark.py`.
+//! `cargo xtask mem-budget`: memory budgets measured on a release build.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -27,7 +27,7 @@ struct Memory {
     hwm_mib: f64,
 }
 
-/// `/proc/<pid>/status` VmRSS and VmHWM, and `smaps_rollup` Pss, like `benchmark.py`'s `metrics`.
+/// `/proc/<pid>/status` VmRSS and VmHWM, and `smaps_rollup` Pss.
 fn sample(pid: u32) -> anyhow::Result<Memory> {
     let directory = Path::new("/proc").join(pid.to_string());
     let status = std::fs::read_to_string(directory.join("status"))?;
@@ -113,7 +113,7 @@ fn build() -> anyhow::Result<std::path::PathBuf> {
         .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
         .status()?;
     ensure!(status.success(), "release build failed");
-    Ok(root.join("target/release/solace-server"))
+    Ok(crate::target_dir().join("release/solace-server"))
 }
 
 async fn measure(
@@ -169,13 +169,8 @@ async fn phases(
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before_burst = sample(pid)?;
     let burst = sign_in_burst(pid, &client, &base, env, database_url).await?;
-    let after_burst = match burst {
-        Some(_) => {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            Some(sample(pid)?)
-        }
-        None => None,
-    };
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let after_burst = sample(pid)?;
     let soak = match options.soak {
         Some(duration) => {
             let start = sample(pid)?;
@@ -194,20 +189,16 @@ async fn phases(
     };
     check("idle RSS", idle.rss_mib, IDLE_BUDGET_MIB);
     check("steady peak RSS", steady.rss_mib, STEADY_BUDGET_MIB);
-    if let Some(burst) = burst {
-        check(
-            "sign-in burst peak RSS",
-            burst.rss_mib,
-            idle.rss_mib + BURST_ALLOWANCE_MIB,
-        );
-    }
-    if let Some(after) = after_burst {
-        check(
-            "60 s after the burst",
-            after.rss_mib,
-            before_burst.rss_mib * (1.0 + AFTER_BURST_TOLERANCE),
-        );
-    }
+    check(
+        "sign-in burst peak RSS",
+        burst.rss_mib,
+        idle.rss_mib + BURST_ALLOWANCE_MIB,
+    );
+    check(
+        "60 s after the burst",
+        after_burst.rss_mib,
+        before_burst.rss_mib * (1.0 + AFTER_BURST_TOLERANCE),
+    );
     if let Some((start, end)) = soak {
         check(
             "soak growth",
@@ -219,8 +210,8 @@ async fn phases(
         "idle": memory_json(idle),
         "steady_peak": memory_json(steady),
         "before_burst": memory_json(before_burst),
-        "sign_in_burst_peak": burst.map(memory_json),
-        "after_burst": after_burst.map(memory_json),
+        "sign_in_burst_peak": memory_json(burst),
+        "after_burst": memory_json(after_burst),
         "soak": soak.map(|(start, end)| json!({"start": memory_json(start), "end": memory_json(end)})),
         "failures": failures,
     }))
@@ -338,23 +329,14 @@ async fn load(
         .map_err(|_| anyhow::anyhow!("sampler panicked"))
 }
 
-/// Twenty concurrent password sign-ins, once the server has the sign-in route.
+/// Twenty concurrent password sign-ins.
 async fn sign_in_burst(
     pid: u32,
     client: &reqwest::Client,
     base: &str,
     env: &TestEnv,
     database_url: &str,
-) -> anyhow::Result<Option<Memory>> {
-    let probe = client
-        .post(format!("{base}/api/auth/sign-in/email"))
-        .json(&json!({"email": "nobody@solace.test", "password": "x"}))
-        .send()
-        .await?;
-    if probe.status().as_u16() == 404 {
-        println!("sign-in is not served yet; skipping the burst budgets");
-        return Ok(None);
-    }
+) -> anyhow::Result<Memory> {
     let users = sign_up_users(client, base, env, database_url, 20).await?;
     let running = Arc::new(AtomicBool::new(true));
     let sampler = {
@@ -387,7 +369,7 @@ async fn sign_in_burst(
         statuses.iter().all(|status| *status == 200),
         "sign-ins failed: {statuses:?}"
     );
-    Ok(Some(peak))
+    Ok(peak)
 }
 
 /// Accounts made through the API (invite claim, then sign-up), so their passwords are real scrypt hashes.

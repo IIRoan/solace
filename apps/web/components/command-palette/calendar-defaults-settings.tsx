@@ -11,8 +11,8 @@ import {
   DEFAULT_REMINDER_SETTING_OPTIONS,
   eventDurationOptions,
   partitionCalendarsByKind,
+  type UserSettings,
 } from "@workspace/calendar-core";
-import type { UserSettings } from "@/lib/types/calendar";
 import type { CalendarView } from "@workspace/ui/components/calendar";
 import { WORKING_DAYS } from "./constants";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";

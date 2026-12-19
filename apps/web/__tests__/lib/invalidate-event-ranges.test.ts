@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { QueryClient } from "@tanstack/react-query";
-import { invalidateEventRanges } from "../../hooks/use-calendar-data";
+import { invalidateEventRanges } from "@/hooks/use-calendar-data";
 
 describe("invalidateEventRanges", () => {
   it("invalidates exactly one month key for a single-day event", () => {

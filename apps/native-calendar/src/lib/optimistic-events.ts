@@ -1,9 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { invalidateEventRangesTouching } from "@workspace/calendar-client/use-event-trash";
-import type {
-  CalendarEvent,
-  EventsResponse,
-  CreateEventRequest,
+import {
+  resolveRecurringEventTarget,
+  type CalendarEvent,
+  type EventsResponse,
+  type CreateEventRequest,
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
@@ -83,10 +84,21 @@ function eventOverlapsRange(
 }
 
 /** Cancelling a first load reverts it to empty with nothing to restart it, so only loaded ranges are cancelled. */
-function cancelLoadedEventQueries(queryClient: QueryClient): Promise<void> {
+function cancelLoadedEventQueries(
+  queryClient: QueryClient,
+  eventId?: string,
+  destination?: Pick<CalendarEvent, "start" | "end">,
+): Promise<void> {
   return queryClient.cancelQueries({
     queryKey: QUERY_KEYS.eventsRoot(),
-    predicate: (query) => query.state.data !== undefined,
+    predicate: (query) => {
+      if (query.state.data === undefined) return false;
+      if (!eventId) return true;
+      const data = queryClient.getQueryData<EventsResponse>(query.queryKey);
+      if (data?.events.some((event) => event.id === eventId)) return true;
+      const range = parseEventsQueryRange(query.queryKey);
+      return !!destination && !!range && eventOverlapsRange(destination, range.start, range.end);
+    },
   });
 }
 
@@ -138,7 +150,7 @@ export async function optimisticallyRemoveEvent(
   queryClient: QueryClient,
   eventId: string,
 ): Promise<CacheSnapshot> {
-  await cancelLoadedEventQueries(queryClient);
+  await cancelLoadedEventQueries(queryClient, eventId);
 
   const snapshot: CacheSnapshot = [];
 
@@ -147,13 +159,11 @@ export async function optimisticallyRemoveEvent(
   });
 
   for (const [queryKey, data] of allEventQueries) {
-    if (!data) continue;
-
+    if (!data?.events.some((event) => event.id === eventId)) continue;
     snapshot.push({ queryKey, data });
-
-    queryClient.setQueryData<EventsResponse>(queryKey, (prev) => {
-      if (!prev) return prev;
-      return { ...prev, events: prev.events.filter((e) => e.id !== eventId) };
+    queryClient.setQueryData(queryKey, {
+      ...data,
+      events: data.events.filter((event) => event.id !== eventId),
     });
   }
 
@@ -166,7 +176,7 @@ export async function optimisticallyPatchEvent(
   eventId: string,
   patch: Pick<CalendarEvent, "start" | "end">,
 ): Promise<CacheSnapshot> {
-  await cancelLoadedEventQueries(queryClient);
+  await cancelLoadedEventQueries(queryClient, eventId, patch);
 
   const snapshot: CacheSnapshot = [];
 
@@ -174,61 +184,23 @@ export async function optimisticallyPatchEvent(
     queryKey: QUERY_KEYS.eventsRoot(),
   });
 
-  let moved: CalendarEvent | undefined;
-  for (const [, data] of allEventQueries) {
-    const match = data?.events.find((event) => event.id === eventId);
-    if (match) {
-      moved = { ...match, ...patch };
-      break;
-    }
-  }
-
+  const previous = findCachedEvent(queryClient, eventId);
+  if (!previous) return snapshot;
+  const moved = { ...previous, ...patch };
   for (const [queryKey, data] of allEventQueries) {
     if (!data) continue;
+    const range = parseEventsQueryRange(queryKey);
+    const exists = data.events.some((event) => event.id === eventId);
+    const overlaps = range ? eventOverlapsRange(moved, range.start, range.end) : exists;
+    if (!exists && !overlaps) continue;
 
     snapshot.push({ queryKey, data });
-
-    queryClient.setQueryData<EventsResponse>(queryKey, (prev) => {
-      if (!prev) return prev;
-
-      const range = parseEventsQueryRange(queryKey);
-      if (!range || !moved) {
-        return {
-          ...prev,
-          events: prev.events.map((event) =>
-            event.id === eventId ? { ...event, ...patch } : event,
-          ),
-        };
-      }
-
-      const exists = prev.events.some((event) => event.id === eventId);
-      const overlaps = eventOverlapsRange(moved, range.start, range.end);
-
-      if (exists && overlaps) {
-        return {
-          ...prev,
-          events: prev.events.map((event) =>
-            event.id === eventId ? { ...event, ...patch } : event,
-          ),
-        };
-      }
-
-      if (exists && !overlaps) {
-        return {
-          ...prev,
-          events: prev.events.filter((event) => event.id !== eventId),
-        };
-      }
-
-      if (!exists && overlaps) {
-        return {
-          ...prev,
-          events: [moved, ...prev.events],
-        };
-      }
-
-      return prev;
-    });
+    const events = !exists
+      ? [moved, ...data.events]
+      : !overlaps
+        ? data.events.filter((event) => event.id !== eventId)
+        : data.events.map((event) => event.id === eventId ? { ...event, ...patch } : event);
+    queryClient.setQueryData(queryKey, { ...data, events });
   }
 
   return snapshot;
@@ -269,6 +241,32 @@ export function invalidateEventRanges(
   event: Pick<CalendarEvent, "start" | "end" | "recurrence">,
 ): Promise<void> {
   return invalidateEventRangesTouching(queryClient, event, parseEventsQueryRange);
+}
+
+function isSingleEvent(event: CalendarEvent | undefined): event is CalendarEvent {
+  return (
+    !!event &&
+    Number.isFinite(new Date(event.start).getTime()) &&
+    Number.isFinite(new Date(event.end).getTime()) &&
+    !resolveRecurringEventTarget(event)
+  );
+}
+
+/** Refresh overlapping ranges once, even when both the old and new times fall in the same range. */
+export function invalidateWrittenEvent(
+  queryClient: QueryClient,
+  versions: readonly (CalendarEvent | undefined)[],
+): void {
+  const known = versions.every(isSingleEvent) ? versions : undefined;
+  void queryClient.invalidateQueries({
+    queryKey: QUERY_KEYS.eventsRoot(),
+    predicate: (query) => {
+      const range = parseEventsQueryRange(query.queryKey);
+      return !known || !range || known.some((event) =>
+        eventOverlapsRange(event, range.start, range.end),
+      );
+    },
+  });
 }
 
 /** Builds a range from loaded ranges that fully cover it, so a new timeline page renders without a fetch. */

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/auth-client", () => ({
+jest.mock("@/lib/auth-client", () => ({
   authClient: {
     getSession: jest.fn(),
   },
@@ -9,26 +9,26 @@ jest.mock("../../lib/auth-client", () => ({
 const mockWrapVaultSecret = jest.fn(
   async (secret: string): Promise<string | null> => `wrapped:${secret}`,
 );
-jest.mock("../../lib/mail/vault-secret", () => ({
+jest.mock("@/lib/mail/vault-secret", () => ({
   generateVaultSecret: () => "sealed-secret",
   wrapVaultSecret: (secret: string) => mockWrapVaultSecret(secret),
 }));
 
-jest.mock("../../lib/mail/api-service", () => ({
+jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
     bootstrapAccountMailbox: jest.fn(),
   },
 }));
 
-jest.mock("../../lib/mail/vault-crypto", () => ({
+jest.mock("@/lib/mail/vault-crypto", () => ({
   createEncryptedMailVault: jest.fn(),
 }));
 
-jest.mock("../../lib/mail/vault-storage", () => ({
+jest.mock("@/lib/mail/vault-storage", () => ({
   putStoredMailVault: jest.fn(),
 }));
 
-jest.mock("../../lib/mail/worker-client", () => ({
+jest.mock("@/lib/mail/worker-client", () => ({
   mailCryptoWorkerClient: {
     generateKeyPair: jest.fn(),
   },
@@ -37,20 +37,20 @@ jest.mock("../../lib/mail/worker-client", () => ({
 type FakeSession = { userId: string; accountKey: CryptoKey };
 let mockEncryptionSession: FakeSession | null = null;
 let mockActiveSession: () => FakeSession | null = () => mockEncryptionSession;
-jest.mock("../../lib/e2ee-payloads", () => ({
+jest.mock("@/lib/e2ee-payloads", () => ({
   getEncryptionSession: async () => mockEncryptionSession,
 }));
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: () => mockActiveSession(),
 }));
 
 import { registerAccountKeyRing } from "@workspace/e2ee";
-import { authClient } from "../../lib/auth-client";
-import { bootstrapMailboxForAccount } from "../../lib/mail/account-bootstrap";
-import { mailDemoApiService } from "../../lib/mail/api-service";
-import { createEncryptedMailVault } from "../../lib/mail/vault-crypto";
-import { putStoredMailVault } from "../../lib/mail/vault-storage";
-import { mailCryptoWorkerClient } from "../../lib/mail/worker-client";
+import { authClient } from "@/lib/auth-client";
+import { bootstrapMailboxForAccount } from "@/lib/mail/account-bootstrap";
+import { mailDemoApiService } from "@/lib/mail/api-service";
+import { createEncryptedMailVault } from "@/lib/mail/vault-crypto";
+import { putStoredMailVault } from "@/lib/mail/vault-storage";
+import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 
 const mockBootstrapAccountMailbox = jest.mocked(
   mailDemoApiService.bootstrapAccountMailbox,

@@ -1,6 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
 import { useEffect, useEffectEvent, useReducer } from "react";
 import { getMailDraftSizeError } from "@workspace/calendar-core/mail-mime-limits";
-import { classifyMessageEncryption, extractMessageBodies } from "../lib/mail/message-security";
+import { classifyMessageEncryption, extractMessageBodies } from "@/lib/mail/message-security";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
@@ -8,19 +11,20 @@ import {
   composeFormReducer,
   INITIAL_COMPOSE_FORM,
   type ComposeFields,
-} from "../lib/mail/compose-form";
+} from "@/lib/mail/compose-form";
 import {
   decryptDraftFields,
   decryptMessagePlaintext,
   planComposeSeed,
   type ComposeSeedInput,
-} from "../lib/mail/compose-seed";
+} from "@/lib/mail/compose-seed";
 
 type ComposeFormInput = Omit<ComposeSeedInput, "dateOptions"> & {
   onClose: () => void;
 };
 
 export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
@@ -76,7 +80,8 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
         })
         .catch(() => undefined);
     } else {
-      void decryptMessagePlaintext(runtime, sourceMessage)
+      const cached = queryClient.getQueryData<MailDecryptResult>(QUERY_KEYS.mailDecrypted(sourceMessage.id));
+      void decryptMessagePlaintext(runtime, sourceMessage, cached)
         .catch(() => "")
         .then((plaintext) => {
           if (!cancelled) finishSourceDecrypt(plaintext);
@@ -86,7 +91,7 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
     return () => {
       cancelled = true;
     };
-  }, [form.decrypting, isDraft, plainTextMode, runtime, sourceMessage]);
+  }, [form.decrypting, isDraft, plainTextMode, queryClient, runtime, sourceMessage]);
 
   return [form, dispatch] as const;
 }

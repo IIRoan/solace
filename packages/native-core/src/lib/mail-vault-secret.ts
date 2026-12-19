@@ -6,7 +6,7 @@ import { getActiveE2eeSession } from "./e2ee-session";
 let cachedModule: E2eeModule | null = null;
 
 /** Imported lazily so this module's graph stays free of react-native. */
-export async function getMailE2eeModule(): Promise<E2eeModule | null> {
+export async function getMailE2eeModule(): Promise<E2eeModule> {
   if (cachedModule) {
     return cachedModule;
   }
@@ -14,9 +14,6 @@ export async function getMailE2eeModule(): Promise<E2eeModule | null> {
   const { createNativeCryptoProvider } =
     await import("./native-crypto-provider");
   const crypto = createNativeCryptoProvider();
-  if (!crypto) {
-    return null;
-  }
 
   cachedModule = createE2eeModule(crypto);
   return cachedModule;

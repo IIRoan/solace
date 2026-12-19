@@ -1,3 +1,4 @@
+import { bytesToHex } from "./byte-encoding";
 import { assertMailMimeLimits, fitsMailUtf8ByteLimit, MAX_MAIL_MIME_BYTES } from "./mail-mime-limits";
 import {
   getEmailDomain,
@@ -161,10 +162,7 @@ export async function fingerprintMailContent(
   isCurrent: () => boolean,
 ): Promise<string> {
   assertCurrent(isCurrent);
-  const hex = (bytes: ArrayBuffer) =>
-    Array.from(new Uint8Array(bytes), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
+  const hex = (bytes: ArrayBuffer) => bytesToHex(new Uint8Array(bytes));
   const attachments = [];
   for (const attachment of content.attachments ?? []) {
     assertCurrent(isCurrent);

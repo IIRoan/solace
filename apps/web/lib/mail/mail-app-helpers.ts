@@ -1,4 +1,10 @@
+import { sortMessagesByReceivedAt } from "./mail-list-merge";
 import {
+  guardMailKeywords,
+  mergeConversationMessages,
+  mergeMailMessage,
+  mergeMailMessagePreservingKeywords,
+  type MailKeywordGuard,
   normalizeEmailAddress,
   sealOutgoingMessageBody,
   MAIL_KEY_CONTINUITY_ENABLED,
@@ -14,9 +20,7 @@ import type { StoredMailVault } from "@workspace/calendar-core/mail-key-rotation
 import { assertMailVerificationContext, captureMailVerificationContext } from "./mail-sender-verification";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
-import { mergeMailMessage, mergeMailMessagePreservingKeywords } from "@/lib/mail/mail-message-body";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
-import { guardMailKeywords, type MailKeywordGuard } from "@workspace/calendar-core";
 import type {
   JmapEmailMessage,
   JmapIdentity,
@@ -93,26 +97,13 @@ export function resolveSignatureVerificationState(
   return decrypted.hasVerifiedSignature ? "verified" : "not_signed";
 }
 
-export function getPrimaryMailboxId(
-  mailboxes: JmapMailbox[],
-  role: string,
-): string | null {
-  return mailboxes.find((m) => m.role === role)?.id ?? mailboxes[0]?.id ?? null;
-}
+export { getPrimaryMailboxId } from "@workspace/calendar-core";
 
 export function messageBelongsToMailbox(
   message: JmapEmailMessage,
   mailboxId: string | null | undefined,
 ): boolean {
   return Boolean(mailboxId && message.mailboxIds?.[mailboxId]);
-}
-
-export function sortMessages(messages: JmapEmailMessage[]): JmapEmailMessage[] {
-  return Array.from(messages).sort((left, right) => {
-    const leftTime = left.receivedAt ? Date.parse(left.receivedAt) : 0;
-    const rightTime = right.receivedAt ? Date.parse(right.receivedAt) : 0;
-    return rightTime - leftTime;
-  });
 }
 
 function getAttachmentSize(content: MailAttachment["content"]): number | null {
@@ -161,9 +152,32 @@ export function listedDecryptedAttachments(
   return attachments.map(toParsedMailAttachment);
 }
 
-export async function resolveAttachmentBlob(input: {
+type AttachmentMailbox = {
+  session: JmapSession;
+  client: Pick<StalwartJmapClient, "downloadBlob">;
+};
+
+export function createAttachmentBlobLoader() {
+  const downloads = new WeakMap<MailAttachment, {
+    session: JmapSession;
+    pending: ReturnType<typeof resolveAttachmentBlob>;
+  }>();
+  return (attachment: MailAttachment, activeMailbox: AttachmentMailbox | null) => {
+    if (!activeMailbox || !attachment.blobId) return resolveAttachmentBlob({ attachment, activeMailbox });
+    const cached = downloads.get(attachment);
+    if (cached?.session === activeMailbox.session) return cached.pending;
+    const pending = resolveAttachmentBlob({ attachment, activeMailbox }).catch((error: unknown) => {
+      if (downloads.get(attachment)?.pending === pending) downloads.delete(attachment);
+      throw error;
+    });
+    downloads.set(attachment, { session: activeMailbox.session, pending });
+    return pending;
+  };
+}
+
+async function resolveAttachmentBlob(input: {
   attachment: MailAttachment;
-  activeMailbox: ActiveMailboxState | null;
+  activeMailbox: AttachmentMailbox | null;
 }): Promise<{ blob: Blob; filename: string }> {
   const filename = input.attachment.name?.trim() || "attachment";
   const contentType = input.attachment.type ?? "application/octet-stream";
@@ -191,15 +205,6 @@ export async function resolveAttachmentBlob(input: {
   }
 
   throw new Error("Attachment content is unavailable.");
-}
-
-export function buildAttachmentPreviewCacheKey(attachment: MailAttachment): string {
-  return [
-    attachment.blobId ?? "",
-    attachment.name?.trim() ?? "",
-    attachment.type ?? "",
-    attachment.size ?? "",
-  ].join("::");
 }
 
 export function createOptimisticReplyMessage(input: {
@@ -388,38 +393,12 @@ export function mergeMessagesForMailbox(
     }
   }
 
-  return sortMessages([...nextMessages.values()]);
+  return sortMessagesByReceivedAt([...nextMessages.values()]);
 }
 
-function sortMessagesByReceivedAt(
-  messages: JmapEmailMessage[],
-): JmapEmailMessage[] {
-  return Array.from(messages).sort((left, right) => {
-    const leftTime = left.receivedAt ? Date.parse(left.receivedAt) : 0;
-    const rightTime = right.receivedAt ? Date.parse(right.receivedAt) : 0;
-    return leftTime - rightTime;
-  });
-}
-
-export function mergeConversationSourceMessages(
-  ...messageSets: JmapEmailMessage[][]
-): JmapEmailMessage[] {
-  const byId = new Map<string, JmapEmailMessage>();
-
-  for (const messageSet of messageSets) {
-    for (const message of messageSet) {
-      const existing = byId.get(message.id);
-      byId.set(
-        message.id,
-        // Keep keywords from the first copy so later thread fetches don't wipe optimistic $seen / $flagged on the mailbox list row.
-        existing
-          ? mergeMailMessagePreservingKeywords(existing, message)
-          : message,
-      );
-    }
-  }
-
-  return sortMessagesByReceivedAt([...byId.values()]);
+export function mergeConversationSourceMessages(...messageSets: JmapEmailMessage[][]) {
+  // The first copy holds optimistic read and flag changes.
+  return mergeConversationMessages(messageSets, mergeMailMessagePreservingKeywords);
 }
 
 export function withMessageKeywords(

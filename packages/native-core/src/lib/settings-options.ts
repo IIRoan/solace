@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import type { TimeFormat } from "@workspace/calendar-core";
-import type { ThemePreference } from "../providers/ThemeProvider";
+import type { ThemePreference } from "@workspace/native-core/providers/ThemeProvider";
 
 type FeatherIcon = React.ComponentProps<typeof Feather>["name"];
 

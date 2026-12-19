@@ -29,23 +29,6 @@ export type CalendarMethodType = (typeof CALENDAR_METHOD_TYPES)[number];
 
 export const DEFAULT_CALENDAR_METHOD: CalendarMethodType = "PUBLISH";
 
-const CALENDAR_METHOD_SET = new Set<string>(CALENDAR_METHOD_TYPES);
-
-export function isCalendarMethodType(
-  value: string,
-): value is CalendarMethodType {
-  return CALENDAR_METHOD_SET.has(value);
-}
-
-export function parseCalendarMethod(icsContent: string): CalendarMethodType {
-  const match = /(?:^|\r?\n)METHOD:([A-Z]+)/m.exec(icsContent);
-  if (!match?.[1]) {
-    return DEFAULT_CALENDAR_METHOD;
-  }
-
-  return isCalendarMethodType(match[1]) ? match[1] : DEFAULT_CALENDAR_METHOD;
-}
-
 export type IcsRecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
 
 export interface IcsRecurrenceRule {
@@ -57,21 +40,6 @@ export interface IcsRecurrenceRule {
   byWeekDay?: number[];
   byMonthDay?: number[];
   byMonth?: number[];
-}
-
-export interface ParsedIcsEvent {
-  uid: string;
-  sourceUid: string;
-  recurrenceId?: string;
-  title: string;
-  description?: string;
-  start: Date;
-  end: Date;
-  allDay: boolean;
-  location?: string;
-  recurrence?: IcsRecurrenceRule;
-  timezone?: string;
-  participants?: IcsParticipant[];
 }
 
 export type IcsParticipantRole = "organizer" | "attendee";
@@ -86,30 +54,6 @@ export interface IcsParticipant {
   displayName?: string;
   role?: IcsParticipantRole;
   status?: IcsParticipantStatus;
-}
-
-export interface IcsParseResult {
-  events: ParsedIcsEvent[];
-  errors: string[];
-  method: CalendarMethodType;
-  calendarName?: string;
-  calendarDescription?: string;
-  calendarTimezone?: string;
-}
-
-export const RECURRENCE_EXTERNAL_ID_SEPARATOR = "::RECURRENCE::";
-
-export function buildIcsExternalId(uid: string, recurrenceId?: string): string {
-  const normalizedUid = uid.trim();
-  if (!normalizedUid) {
-    return normalizedUid;
-  }
-
-  if (!recurrenceId) {
-    return normalizedUid;
-  }
-
-  return `${normalizedUid}${RECURRENCE_EXTERNAL_ID_SEPARATOR}${recurrenceId}`;
 }
 
 const ICS_TO_IANA_TIMEZONE_MAP: Record<string, string> = {
@@ -253,7 +197,6 @@ const ICS_LINE_BREAK = "\r\n";
 const DEFAULT_PRODUCT_ID = "-//Solace Calendar//Calendar Export//EN";
 const ICS_MAX_LINE_OCTETS = 75;
 const ICS_CONTINUATION_MAX_LINE_OCTETS = 74;
-const TEXT_ENCODER = new TextEncoder();
 const DATE_PARTS_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
 const DATE_TIME_PARTS_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
 const VTIMEZONE_CACHE = new Map<string, string[]>();
@@ -501,6 +444,7 @@ function addDaysUtc(date: Date, days: number): Date {
 }
 
 function foldIcsLine(line: string): string[] {
+  if (line.length * 3 <= ICS_MAX_LINE_OCTETS) return [line];
   const maxLineLengths = [
     ICS_MAX_LINE_OCTETS,
     ICS_CONTINUATION_MAX_LINE_OCTETS,
@@ -511,7 +455,8 @@ function foldIcsLine(line: string): string[] {
   let limit = maxLineLengths[0] ?? ICS_MAX_LINE_OCTETS;
 
   for (const character of line) {
-    const characterOctets = TEXT_ENCODER.encode(character).length;
+    const code = character.codePointAt(0) ?? 0;
+    const characterOctets = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
 
     if (currentOctets > 0 && currentOctets + characterOctets > limit) {
       segments.push(currentSegment);

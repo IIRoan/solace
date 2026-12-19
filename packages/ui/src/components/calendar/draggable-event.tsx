@@ -4,7 +4,6 @@ import type { TimeFormat } from "@workspace/calendar-core";
 import { useRef, useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
-import { differenceInDays } from "date-fns";
 
 import { CalendarEvent, type CalendarView } from "./types";
 import { EventItem } from "./event-item";
@@ -17,16 +16,10 @@ interface DraggableEventProps {
   showTime?: boolean;
   onClick?: (e: React.MouseEvent) => void;
   height?: number;
-  multiDay?: boolean;
-  multiDayWidth?: number;
   isFirstDay?: boolean;
   isLastDay?: boolean;
-  "aria-hidden"?: boolean | "true" | "false";
   timeFormat: TimeFormat;
   timezone?: string;
-  onEdit?: (event: CalendarEvent) => void;
-  onDelete?: (event: CalendarEvent) => void;
-  onView?: (event: CalendarEvent) => void;
 }
 
 export function DraggableEvent({
@@ -35,16 +28,10 @@ export function DraggableEvent({
   showTime,
   onClick,
   height,
-  multiDay,
-  multiDayWidth,
   isFirstDay = true,
   isLastDay = true,
-  "aria-hidden": ariaHidden,
   timeFormat,
   timezone,
-  onEdit,
-  onDelete,
-  onView,
 }: DraggableEventProps) {
   const { activeId } = useCalendarDnd();
   const elementRef = useRef<HTMLDivElement>(null);
@@ -55,11 +42,6 @@ export function DraggableEvent({
 
   const isPreview = isPreviewEvent(event);
 
-  const eventStart = new Date(event.start);
-  const eventEnd = new Date(event.end);
-  const isMultiDayEvent =
-    multiDay || event.allDay || differenceInDays(eventEnd, eventStart) >= 1;
-
   // dnd-kit's attributes are left off: without a KeyboardSensor its "press space to pick up" description is false; the editor moves events by keyboard.
   const { listeners, setNodeRef, transform, isDragging } =
     useDraggable({
@@ -68,8 +50,6 @@ export function DraggableEvent({
         event,
         view,
         height: height || elementRef.current?.offsetHeight || null,
-        isMultiDay: isMultiDayEvent,
-        multiDayWidth: multiDayWidth,
         dragHandlePosition,
         isFirstDay,
         isLastDay,
@@ -101,13 +81,9 @@ export function DraggableEvent({
     ? {
         transform: CSS.Translate.toString(transform),
         height: height || "auto",
-        width:
-          isMultiDayEvent && multiDayWidth ? `${multiDayWidth}%` : undefined,
       }
     : {
         height: height || "auto",
-        width:
-          isMultiDayEvent && multiDayWidth ? `${multiDayWidth}%` : undefined,
       };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -144,12 +120,8 @@ export function DraggableEvent({
         onMouseDown={isPreview ? undefined : handleMouseDown}
         onTouchStart={isPreview ? undefined : handleTouchStart}
         dndListeners={isPreview ? undefined : listeners}
-        aria-hidden={ariaHidden}
         timeFormat={timeFormat}
         timezone={timezone}
-        onEdit={onEdit}
-        onDelete={onDelete}
-        onView={onView}
       />
     </div>
   );

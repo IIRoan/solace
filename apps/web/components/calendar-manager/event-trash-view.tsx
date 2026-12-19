@@ -17,9 +17,9 @@ import {
   PaletteEmptyState,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_STATIC_ROW_CLASS } from "../command-palette/palette-styles";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_STATIC_ROW_CLASS } from "@/components/command-palette/palette-styles";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 type PendingConfirm = { kind: "entry"; entry: TrashedCalendarEvent } | { kind: "all" };
 

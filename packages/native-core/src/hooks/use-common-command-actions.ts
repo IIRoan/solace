@@ -1,10 +1,10 @@
 import { useCallback } from "react";
 import { useRouter } from "expo-router";
 import { getErrorMessage, settingsSectionPath } from "@workspace/calendar-core";
-import type { CommonCommandAction } from "../lib/command-palette-common";
-import { useAuth } from "../providers/AuthProvider";
-import { useTheme } from "../providers/ThemeProvider";
-import { useToast } from "../providers/ToastProvider";
+import type { CommonCommandAction } from "@workspace/native-core/lib/command-palette-common";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 /** Runs the theme, passkey, and settings commands both palettes share; returns false for app-specific actions. */
 export function useCommonCommandActions() {

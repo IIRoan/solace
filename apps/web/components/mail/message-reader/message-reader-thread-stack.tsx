@@ -5,16 +5,16 @@ import { planMailThreadStack, type TimeFormat } from "@workspace/calendar-core";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { cn } from "@workspace/ui/lib/utils";
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import { SenderAvatar } from "../mail-avatar";
-import { fadeInMailReaderContent } from "../mail-app/mail-reader-transition";
-import { formatMessageDate } from "../mail-helpers";
+import { SenderAvatar } from "@/components/mail/mail-avatar";
+import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-transition";
+import { formatMessageDate } from "@/components/mail/mail-helpers";
 import { READER_BLOCK_CLASS, READER_COLUMN_CLASS } from "./constants";
 import { ConversationMessageMenu } from "./conversation-message-menu";
 import { describeThreadMessage } from "./describe-message";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 const ROW_CLASS = cn(
   READER_BLOCK_CLASS,

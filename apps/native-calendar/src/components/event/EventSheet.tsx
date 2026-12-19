@@ -6,17 +6,17 @@ import type {
   RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useEventDuplicate } from "../../hooks/use-event-duplicate";
-import { useEventIcsExport } from "../../hooks/use-event-ics-export";
+import { useEventDuplicate } from "@/hooks/use-event-duplicate";
+import { useEventIcsExport } from "@/hooks/use-event-ics-export";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
-import { isOptimisticId } from "../../lib/optimistic-events";
+import { isOptimisticId } from "@/lib/optimistic-events";
 import {
   useDeleteEventMutation,
   useRespondToInvitationMutation,
-} from "../../hooks/use-event-sheet-mutations";
-import { useEventSheetSubmit } from "../../hooks/use-event-sheet-submit";
-import { useRecurringScopeActions } from "../../hooks/use-recurring-scope-actions";
-import { useEventSheetData } from "../../hooks/use-event-sheet-data";
+} from "@/hooks/use-event-sheet-mutations";
+import { useEventSheetSubmit } from "@/hooks/use-event-sheet-submit";
+import { useRecurringScopeActions } from "@/hooks/use-recurring-scope-actions";
+import { useEventSheetData } from "@/hooks/use-event-sheet-data";
 import {
   BottomSheet,
   type BottomSheetHandle,

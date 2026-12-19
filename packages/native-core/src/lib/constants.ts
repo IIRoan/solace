@@ -35,7 +35,6 @@ export const APP_BASE_URL = runtimeEnvironment.appUrl;
 
 /** Secure-store keys used throughout the app. */
 export const SECURE_STORE_KEYS = {
-  SESSION_TOKEN: "SESSION_TOKEN",
   E2EE_DEVICE_ID: "E2EE_DEVICE_ID",
   E2EE_PRIVATE_KEY: "E2EE_PRIVATE_KEY",
   /** This device's own copy of its wrapped keys, so the server cannot hand it a different account key. */
@@ -46,7 +45,6 @@ export const SECURE_STORE_KEYS = {
   E2EE_EVENT_CONTENT_BOUND: "E2EE_EVENT_CONTENT_BOUND",
   E2EE_RETAINED_CONTENT_PROGRESS: "E2EE_RETAINED_CONTENT_PROGRESS",
   PUSH_TOKEN: "PUSH_TOKEN",
-  THEME_PREFERENCE: "THEME_PREFERENCE",
   /** Login password persisted for mail vault decryption. Cleared on sign-out. */
   MAIL_VAULT_PASSWORD: "MAIL_VAULT_PASSWORD",
   /** Backend-precomputed argon2id vault key (32 bytes, base64url), avoiding a JS-thread KDF; cleared on sign-out. */

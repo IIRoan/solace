@@ -12,11 +12,11 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {},
 }));
 
-jest.mock("../../lib/e2ee-notification-title", () => ({
+jest.mock("@/lib/e2ee-notification-title", () => ({
   encryptReminderTitle: jest.fn(),
 }));
 
@@ -29,8 +29,8 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
-import { useRecurringMovePrompt } from "../../hooks/use-recurring-move-prompt";
-import type { CalendarEvent } from "../../lib/types/calendar";
+import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
+import type { CalendarEvent } from "@workspace/calendar-core";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

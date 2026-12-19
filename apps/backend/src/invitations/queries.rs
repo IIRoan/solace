@@ -84,11 +84,11 @@ pub async fn copies<C: ConnectionTrait>(
         .await
 }
 
-/// Marks every copy of the UID cancelled, returning how many there were.
+/// Marks every copy of these UIDs cancelled, returning how many there were.
 pub async fn cancel<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-    external_id: &str,
+    external_ids: Vec<String>,
     now: time::PrimitiveDateTime,
 ) -> Result<u64, sea_orm::DbErr> {
     Ok(calendar_event::Entity::update_many()
@@ -96,7 +96,7 @@ pub async fn cancel<C: ConnectionTrait>(
         .col_expr(calendar_event::Column::SyncedAt, Expr::value(now))
         .col_expr(calendar_event::Column::UpdatedAt, Expr::value(now))
         .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::ExternalId.eq(external_id))
+        .filter(calendar_event::Column::ExternalId.is_in(external_ids))
         .filter(calendar_event::Column::SubscriptionId.is_null())
         .exec(db)
         .await?

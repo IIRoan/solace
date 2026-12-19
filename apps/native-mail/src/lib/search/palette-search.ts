@@ -7,7 +7,7 @@ import {
   type UnifiedMailSearchResult,
   type UnifiedSearchResult,
 } from "@workspace/calendar-core";
-import type { JmapEmailMessage } from "../mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 export type NativePaletteSearchResult = UnifiedMailSearchResult<JmapEmailMessage>;
 

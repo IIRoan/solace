@@ -6,13 +6,13 @@ import {
   type MailThreadParticipant,
 } from "@workspace/calendar-core";
 import { cn } from "@workspace/ui/lib/utils";
-import { RecipientPopover } from "../recipient-popover";
+import { RecipientPopover } from "@/components/mail/recipient-popover";
 import { READER_COLUMN_CLASS } from "./constants";
 import { MessageReaderHeaderAttachments } from "./message-reader-header-attachments";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 const META_ITEM_CLASS = "inline-flex min-h-6 items-center gap-2";
 const META_ICON_CLASS = "size-4 shrink-0 text-muted-foreground";

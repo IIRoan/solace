@@ -11,8 +11,8 @@ import {
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { getMailboxDisplayName, getMailboxIcon } from "../../lib/mail/mail-helpers";
-import type { JmapMailbox } from "../../lib/mail/types";
+import { getMailboxDisplayName, getMailboxIcon } from "@/lib/mail/mail-helpers";
+import type { JmapMailbox } from "@/lib/mail/types";
 import {
   MAIL_ICON,
   MAIL_LAYOUT,

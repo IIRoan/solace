@@ -4,7 +4,7 @@ import { MAIL_AUTO_ADVANCE_OPTIONS } from "@workspace/calendar-core";
 import { useMailDisplaySettings } from "@/lib/mail/mail-display-settings";
 import { useMailListSettings } from "@/lib/mail/mail-list-settings";
 import { getMailShortcutHelpItems } from "@/hooks/use-mail-keyboard-shortcuts";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import {
   PaletteNavRow,
   PaletteSection,
@@ -14,7 +14,7 @@ import {
   PaletteSelectRow,
   PaletteSettingRow,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 const REMOTE_IMAGES_SEGMENTS = [
   { value: "ask", label: "Ask" },

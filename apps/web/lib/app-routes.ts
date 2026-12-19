@@ -50,10 +50,4 @@ export function buildPathWithSearch(
   return query ? `${path}?${query}` : path;
 }
 
-export function buildCalendarPath(
-  searchParams?: RouteSearchParamsInput,
-): string {
-  return buildPathWithSearch(CALENDAR_HOME_PATH, searchParams);
-}
-
 export { buildMailUrl as buildMailPath } from "@/lib/mail/mail-url";

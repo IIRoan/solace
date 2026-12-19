@@ -1,3 +1,4 @@
+import { setFallbackSessionToken } from "./session-token-fallback";
 import { describe, expect, it, beforeEach } from "@jest/globals";
 import {
   authSecureStore,
@@ -25,6 +26,19 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 describe("secure-store-chunked", () => {
+  it.each([true, false])("stores session data verbatim with a fallback token (async %s)", async (asyncWrite) => {
+    const key = "solace_session_data";
+    const value = JSON.stringify({ session: { id: "fixture" }, user: { id: "owner" } });
+    setFallbackSessionToken("fixture-token");
+    try {
+      if (asyncWrite) await authSecureStore.setItemAsync(key, value);
+      else authSecureStore.setItem(key, value);
+      expect(mockStore.get(key)).toBe(value);
+    } finally {
+      setFallbackSessionToken(null);
+    }
+  });
+
   beforeEach(() => {
     mockStore.clear();
   });

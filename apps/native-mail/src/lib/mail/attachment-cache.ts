@@ -1,4 +1,5 @@
 /** Caches downloaded attachments with the file extension and MIME type share sheets and previews expect. */
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import { Linking, Platform } from "react-native";
 import * as Sharing from "expo-sharing";
@@ -9,7 +10,7 @@ import {
   isSessionDataScopeCurrent,
   type SessionDataScope,
 } from "@workspace/native-core/lib/session-data-lifecycle";
-import { bytesToBase64, normalizeAttachmentContent } from "./binary-utils";
+import { normalizeAttachmentContent } from "./binary-utils";
 import {
   buildAttachmentCachePath,
   inferAttachmentMimeType,
@@ -172,9 +173,7 @@ export async function writeAttachmentToCache(input: {
         intermediates: true,
       });
       if (!isCurrent()) return undefined;
-      await FileSystem.writeAsStringAsync(localUri, bytesToBase64(bytes), {
-        encoding: FileSystem.EncodingType.Base64,
-      }).catch(async () => {
+      await new File(localUri).write(bytes).catch(async () => {
         await FileSystem.deleteAsync(localUri, { idempotent: true });
         throw new Error("Attachment could not be saved.");
       });

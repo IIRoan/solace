@@ -12,7 +12,7 @@ use solace_api_types::events::{
 
 use super::encryption::{
     BOUND_EVENT_CONTENT_VERSION, InvitationContentSource, clear_plaintext, require_bound_content,
-    resolve_invitation_content,
+    resolve_invitation_content, set_ciphertext,
 };
 use super::view::{self, Relations};
 use super::{constraints, queries, recurrence};
@@ -20,7 +20,9 @@ use super::{participants, rsvp, trash};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
-use crate::db::entities::{calendar, calendar_event, event_notification, user_settings};
+use crate::db::entities::{
+    calendar, calendar_event, event_category, event_notification, user_settings,
+};
 use crate::email;
 use crate::entity_metadata::{CALENDAR_COLORS, is_valid_calendar_color};
 use crate::error::AppError;
@@ -31,6 +33,7 @@ use crate::invitations::request;
 use crate::invitations::rsvp_reply::RsvpStatus;
 use crate::notifications::calculator;
 use crate::notifications::job_payload::should_schedule_event_reminder;
+use crate::settings::queries as settings;
 use crate::state::AppState;
 use crate::telemetry::redact_pii;
 
@@ -131,7 +134,7 @@ pub fn is_writable(calendar: &calendar::Model) -> bool {
     calendar.kind == "owned" && !calendar.is_sync_only
 }
 
-fn assert_writable(calendar: &calendar::Model, message: &str) -> Result<(), AppError> {
+pub(crate) fn assert_writable(calendar: &calendar::Model, message: &str) -> Result<(), AppError> {
     if is_writable(calendar) {
         Ok(())
     } else {
@@ -139,7 +142,7 @@ fn assert_writable(calendar: &calendar::Model, message: &str) -> Result<(), AppE
     }
 }
 
-async fn own_calendar(
+pub(crate) async fn own_calendar(
     state: &AppState,
     user: &RouteUser,
     id: &str,
@@ -154,21 +157,19 @@ async fn own_calendar(
         })
 }
 
-async fn assert_active_category(
+pub(crate) async fn own_category(
     state: &AppState,
     user: &RouteUser,
     id: &str,
-) -> Result<(), AppError> {
-    if queries::active_category(&state.db, &user.id, id)
+) -> Result<event_category::Model, AppError> {
+    queries::active_category(&state.db, &user.id, id)
         .await?
-        .is_none()
-    {
-        return Err(AppError::field(
-            "Invalid category or category does not belong to user",
-            "categoryId",
-        ));
-    }
-    Ok(())
+        .ok_or_else(|| {
+            AppError::field(
+                "Invalid category or category does not belong to user",
+                "categoryId",
+            )
+        })
 }
 
 fn assert_no_reserved_participants(
@@ -241,7 +242,6 @@ fn attendee_copy(
         .is_some_and(|(row, _)| row.role == "attendee")
 }
 
-/// `insertUpcomingEventReminder`: `false` when the event already started.
 /// A reminder's ciphertexts under the notification key, kept when its schedule is rebuilt.
 #[derive(Default)]
 pub struct Sealed {
@@ -249,6 +249,7 @@ pub struct Sealed {
     pub lead: Option<String>,
 }
 
+/// Returns false when the event already started.
 pub async fn insert_reminder<C: sea_orm::ConnectionTrait>(
     db: &C,
     event_id: &str,
@@ -364,9 +365,10 @@ pub async fn create(
         .as_ref()
         .map(|id| id.0.clone())
         .filter(|id| !sealed && !id.is_empty());
-    if let Some(category_id) = &category_id {
-        assert_active_category(state, user, category_id).await?;
-    }
+    let category = match &category_id {
+        Some(id) => Some(own_category(state, user, id).await?),
+        None => None,
+    };
     if request.calendar_id.0.is_empty() {
         return Err(AppError::field("Calendar ID is required", "calendarId"));
     }
@@ -376,7 +378,7 @@ pub async fn create(
         "Cannot create events in a read-only calendar. This calendar is managed by a subscription or public feed.",
     )?;
     let reminder = checked_reminder(request.reminder.flatten())?;
-    let settings = queries::settings(&state.db, &user.id).await?;
+    let settings = settings::find(&state.db, &user.id).await?;
     let timezone = instant::resolve_timezone(
         request
             .timezone
@@ -417,20 +419,27 @@ pub async fn create(
         .encryption_key_version
         .unwrap_or(BOUND_EVENT_CONTENT_VERSION));
     row.id = Set(request.id.0.clone());
-    let event = queries::insert(&state.db, row).await?;
+    // One transaction, so a create that fails leaves no event for its retry under the same id to collide with.
+    let transaction = state.db.begin().await?;
+    let event = queries::insert(&transaction, row).await?;
     let synced = participants::sync(
-        &state.db,
+        &transaction,
         &event.id,
         request.participants.as_deref().unwrap_or_default(),
-        Some(&user.id),
+        Some(user),
     )
     .await?;
-    let content = resolve_invitation_content(request.invitation_content.as_ref());
-    let mut warnings = invite(state, &event, &synced, &calendar.name, content).await?;
+    let invitation = resolve_invitation_content(request.invitation_content.as_ref())
+        .map(|content| invitation_event(&event, &content))
+        .transpose()?;
+    let mut reminder_warning = None;
     if let Some(minutes) = reminder.filter(|m| *m > 0)
         && schedules_reminders(settings.as_ref())
-        && let Err(error) = insert_reminder(
-            &state.db,
+    {
+        // A savepoint, so a reminder that cannot be stored costs a warning and not the event.
+        let savepoint = transaction.begin().await?;
+        let inserted = insert_reminder(
+            &savepoint,
             &event.id,
             start,
             minutes,
@@ -438,14 +447,28 @@ pub async fn create(
             Sealed::default(),
             "email",
         )
-        .await
-    {
-        tracing::error!(error = %redact_pii(&error.to_string()), "Failed to create notifications");
-        warnings.push(email::reminder_schedule_warning(
-            email::ReminderContext::Create,
-        ));
+        .await;
+        match inserted {
+            Ok(_) => savepoint.commit().await?,
+            Err(error) => {
+                savepoint.rollback().await?;
+                tracing::error!(error = %redact_pii(&error.to_string()), "Failed to create notifications");
+                reminder_warning = Some(email::reminder_schedule_warning(
+                    email::ReminderContext::Create,
+                ));
+            }
+        }
     }
-    let relations = Relations::load(&state.db, &[&event], false).await?;
+    transaction.commit().await?;
+    // Mail goes out only once the participant rows are committed.
+    let mut warnings = match &invitation {
+        Some(invitation) => {
+            request::send_pending(state, &event.id, &synced, &calendar.name, invitation).await
+        }
+        None => Vec::new(),
+    };
+    warnings.extend(reminder_warning);
+    let relations = Relations::held(&state.db, &event, calendar, category).await?;
     let mut created = view::event_dto(&event, &relations)?;
     created.participants = Some(synced.participants);
     created.warnings = (!warnings.is_empty()).then_some(warnings);
@@ -532,18 +555,19 @@ pub async fn update(
     // New ciphertext that carries colour and category replaces their plaintext copies.
     let sealed = request.attributes_encrypted == Some(true)
         && non_blank(request.encrypted_content.as_deref()).is_some();
-    if let Some(category_id) = request
+    let category = match request
         .category_id
         .as_deref()
         .filter(|id| !sealed && !id.is_empty())
     {
-        assert_active_category(state, user, category_id).await?;
-    }
+        Some(id) => Some(own_category(state, user, id).await?),
+        None => None,
+    };
     let final_calendar = match target {
         Some(target) => target,
         None => own_calendar(state, user, &existing.calendar_id).await?,
     };
-    let settings = queries::settings(&state.db, &user.id).await?;
+    let settings = settings::find(&state.db, &user.id).await?;
     let timezone = match &request.timezone {
         Some(zone) => instant::resolve_timezone(
             Some(zone.as_str()).or(settings.as_ref().map(|s| s.timezone.as_str())),
@@ -602,12 +626,7 @@ pub async fn update(
         row.recurrence = Set(recurrence.clone().filter(|r| !r.is_empty()));
     }
     if let Some(content) = &request.encrypted_content {
-        row.encrypted_content = Set(Some(content.clone()));
-        row.blind_index_tokens = Set(None);
-        // The version names the AAD of this ciphertext, so it never changes without it.
-        row.encryption_key_version = Set(request
-            .encryption_key_version
-            .unwrap_or(BOUND_EVENT_CONTENT_VERSION));
+        set_ciphertext(&mut row, content.clone(), request.encryption_key_version);
     }
     row.updated_at = Set(instant::now());
     let updated = queries::update_if_unchanged(&state.db, row, &id, seen)
@@ -618,10 +637,12 @@ pub async fn update(
             )
         })?;
     let mut warnings = Vec::new();
+    let mut shown = None;
     if let Some(given) = &request.participants {
-        let synced = participants::sync(&state.db, &updated.id, given, Some(&user.id)).await?;
+        let synced = participants::sync(&state.db, &updated.id, given, Some(user)).await?;
         let content = resolve_invitation_content(request.invitation_content.as_ref());
         warnings = invite(state, &updated, &synced, &final_calendar.name, content).await?;
+        shown = Some(participants::sort(synced.participants));
     }
     if (start.is_some() || end.is_some() || request.reminder.is_some())
         && let Err(error) = reschedule_reminders(
@@ -640,7 +661,11 @@ pub async fn update(
             email::ReminderContext::Update,
         ));
     }
-    let mut event = view::one(&state.db, &updated).await?;
+    let relations = Relations::held(&state.db, &updated, final_calendar, category).await?;
+    let mut event = view::event_dto(&updated, &relations)?;
+    // Participants the edit did not send are the rows read for the attendee check.
+    event.participants =
+        Some(shown.unwrap_or_else(|| participants::map_and_sort(&existing_participants)));
     event.warnings = (!warnings.is_empty()).then_some(warnings);
     Ok(event)
 }
@@ -781,7 +806,8 @@ pub async fn bulk(
             "Cannot modify synced events. Synced events are read-only ({synced} selected)."
         )));
     }
-    let relations = Relations::load(&state.db, &events.iter().collect::<Vec<_>>(), false).await?;
+    let mut relations =
+        Relations::load(&state.db, &events.iter().collect::<Vec<_>>(), false).await?;
     let attendee = |event: &calendar_event::Model| {
         attendee_copy(&user.id, relations.participants_of(&event.id))
     };
@@ -881,6 +907,7 @@ pub async fn bulk(
                     &target,
                     events.iter().map(|e| e.encrypted_content.as_deref()),
                 )?;
+                relations.calendars.insert(target.id.clone(), target);
             }
             duplicate(state, user, &events, &relations, target).await
         }
@@ -905,7 +932,7 @@ async fn duplicate(
     {
         return Err(AppError::validation("Duplicate this event in the app."));
     }
-    let settings = queries::settings(&state.db, &user.id).await?;
+    let settings = settings::find(&state.db, &user.id).await?;
     let mut created = Vec::new();
     for event in events {
         let title = if event.encryption_state == "encrypted" {
@@ -952,7 +979,7 @@ async fn duplicate(
                 status: Some(row.status.clone()),
             })
             .collect();
-        let synced = participants::sync(&state.db, &copy.id, &attendees, Some(&user.id)).await?;
+        let synced = participants::sync(&state.db, &copy.id, &attendees, Some(user)).await?;
         if let Some(minutes) = event.reminder.filter(|m| *m > 0)
             && schedules_reminders(settings.as_ref())
             && let Err(error) = insert_reminder(
@@ -968,8 +995,7 @@ async fn duplicate(
         {
             tracing::error!(error = %redact_pii(&error.to_string()), "Failed to create notifications for a duplicated event");
         }
-        let copy_relations = Relations::load(&state.db, &[&copy], false).await?;
-        let mut dto = view::event_dto(&copy, &copy_relations)?;
+        let mut dto = view::event_dto(&copy, relations)?;
         dto.participants = Some(synced.participants);
         created.push(dto);
     }
@@ -1015,11 +1041,11 @@ pub async fn seal(
     }
     let mut row = existing.into_active_model();
     clear_plaintext(&mut row);
-    row.encrypted_content = Set(Some(request.encrypted_content));
-    row.blind_index_tokens = Set(None);
-    row.encryption_key_version = Set(request
-        .encryption_key_version
-        .unwrap_or(BOUND_EVENT_CONTENT_VERSION));
+    set_ciphertext(
+        &mut row,
+        request.encrypted_content,
+        request.encryption_key_version,
+    );
     let updated = queries::update(&state.db, row).await?;
     view::one(&state.db, &updated).await
 }

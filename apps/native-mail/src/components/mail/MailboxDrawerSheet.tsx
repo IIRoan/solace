@@ -14,15 +14,15 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { SettingsSheetPageProvider } from "@workspace/native-core/components/settings/SettingsPage";
-import { MailboxesSettingsContent } from "../settings/sections/MailboxesSettingsContent";
+import { MailboxesSettingsContent } from "@/components/settings/sections/MailboxesSettingsContent";
 import { MailScheduledContent } from "./MailScheduledContent";
-import { useScheduledMailSends } from "../../hooks/use-scheduled-mail-sends";
+import { useScheduledMailSends } from "@/hooks/use-scheduled-mail-sends";
 import {
   getMailboxDisplayName,
   getMailboxIcon,
   isSpamMailboxRole,
-} from "../../lib/mail/mail-helpers";
-import type { JmapMailbox } from "../../lib/mail/types";
+} from "@/lib/mail/mail-helpers";
+import type { JmapMailbox } from "@/lib/mail/types";
 
 const ROOT_PAGE = "root";
 const MANAGE_PAGE = "mailboxes";

@@ -4,7 +4,7 @@ import {
   useMailConfig,
   useMailRuntime,
   useProvisionMailbox,
-} from "../lib/mail/use-mail";
+} from "@/lib/mail/use-mail";
 import { useMailOfflineSync } from "./use-mail-offline-sync";
 
 /** Mailbox availability for the screen gate: account load, provisioning, then the JMAP runtime. */

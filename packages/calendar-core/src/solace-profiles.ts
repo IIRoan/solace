@@ -11,9 +11,6 @@ export type SolaceAvatarVariantSize = (typeof SOLACE_AVATAR_VARIANT_SIZES)[numbe
 /** Edge length clients crop and scale uploaded profile pictures to. */
 export const SOLACE_AVATAR_UPLOAD_SIZE_PX = 512;
 
-/** Largest encoded crop the API accepts for an uploaded profile picture. */
-export const SOLACE_AVATAR_UPLOAD_MAX_BYTES = 512 * 1024;
-
 /** Smallest stored variant that still looks sharp at `pixels` physical pixels. */
 export function solaceAvatarVariantSize(pixels: number): SolaceAvatarVariantSize {
   return (
@@ -22,14 +19,9 @@ export function solaceAvatarVariantSize(pixels: number): SolaceAvatarVariantSize
   );
 }
 
-/** Opaque id of an uploaded profile picture (128 random bits, base64url). */
-export const SOLACE_AVATAR_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
-
 /** Avatar lookup cache per email, invalidated for the signed-in user when their picture changes. */
 export const solaceProfileImageQueryKey = (email: string | null | undefined) =>
   ["solace-profile-image", normalizeParticipantEmail(email)] as const;
-
-const SOLACE_UPLOADED_AVATAR_PATH_PREFIX = "/api/profiles/avatars/";
 
 export interface SolaceProfile {
   email: string;
@@ -76,17 +68,6 @@ export function normalizeSolaceProfileLookupEmails(
   }
 
   return result;
-}
-
-/** Opaque-id path for a picture uploaded to Solace, so no email ends up in the URL. */
-export function buildSolaceUploadedAvatarPath(avatarId: string): string {
-  return `${SOLACE_UPLOADED_AVATAR_PATH_PREFIX}${avatarId}`;
-}
-
-export function isSolaceUploadedAvatarPath(
-  value: string | null | undefined,
-): boolean {
-  return Boolean(value?.startsWith(SOLACE_UPLOADED_AVATAR_PATH_PREFIX));
 }
 
 /** Resolve a profile avatar path returned by the API to an absolute URL, sized for `pixels` when given. */

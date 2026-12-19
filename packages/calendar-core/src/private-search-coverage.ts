@@ -175,7 +175,7 @@ export async function collectPrivateMailTitles(input: {
         reasons.add("fetch_failure");
         break;
       }
-      total = page.total;
+      total = page.total || (page.messages.length === 100 ? Number.POSITIVE_INFINITY : position + page.messages.length);
       if (page.messages.length === 0) {
         if (position < total) reasons.add("fetch_failure");
         break;

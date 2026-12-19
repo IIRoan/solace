@@ -1,5 +1,5 @@
+import { toLocalISOString } from "@workspace/calendar-core";
 import {
-  toLocalISOString,
   mapErrorToField,
   buildEventRequest,
   shiftEndWithStart,

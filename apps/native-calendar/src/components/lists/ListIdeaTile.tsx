@@ -12,7 +12,7 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor, type ResolvedEventColor } from "../../lib/calendar-color-utils";
+import { resolveEventBlockColor, type ResolvedEventColor } from "@/lib/calendar-color-utils";
 
 export const LIST_UNAVAILABLE_MESSAGE = "This idea can't be opened on this device.";
 

@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../hooks/use-passkeys", () => ({
+jest.mock("@/hooks/use-passkeys", () => ({
   usePasskeys: jest.fn(),
   useAddPasskey: jest.fn(),
   useDeletePasskey: jest.fn(),
@@ -19,7 +19,7 @@ jest.mock("../../hooks/use-passkeys", () => ({
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
@@ -29,8 +29,8 @@ import {
   useAddPasskey,
   useDeletePasskey,
   usePasskeys,
-} from "../../hooks/use-passkeys";
-import { PasskeySettings } from "../../components/passkey-settings";
+} from "@/hooks/use-passkeys";
+import { PasskeySettings } from "@/components/passkey-settings";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

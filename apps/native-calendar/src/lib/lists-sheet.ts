@@ -50,6 +50,7 @@ export function listSectionPageId(page: string): string | null {
 
 /** The stage page a pager scrolled `offset` across pages of `width` shows, clamped to the pages there are. */
 export function pagerIndexAt(offset: number, width: number, count: number): number {
+  "worklet";
   return Math.min(Math.max(Math.round(offset / width), 0), count - 1);
 }
 

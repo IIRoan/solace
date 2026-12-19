@@ -40,41 +40,18 @@ import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import {
   createInitialLoginFormChrome,
   createInitialLoginFormFields,
-  emailAvailabilityUiReducer,
-  initialEmailAvailabilityUi,
-  initialInviteValidationUi,
-  inviteValidationUiReducer,
   loginFormChromeReducer,
   loginFormFieldsReducer,
   type AuthMode,
   type LoginField,
 } from "./login-form-state";
 import type { LoginSearchParams } from "./login-form-params";
+import { useSignupValidation } from "@/hooks/use-signup-validation";
 import { RecoverAccountDialog } from "./recover-account-dialog";
 
 const log = createLogger("login");
 const DEFAULT_SIGNUP_DOMAIN = "solace.onl";
 const AUTH_STATUS_RETRY_DELAYS_MS = [0, 150, 400] as const;
-const FIELD_VALIDATION_DEBOUNCE_MS = 500;
-
-async function fetchSignupEmailAvailability(trimmed: string) {
-  try {
-    return await accountApiService.checkEmailAvailability(trimmed);
-  } catch {
-    return null;
-  }
-}
-
-async function fetchInviteTokenValidation(trimmed: string) {
-  try {
-    return await inviteApiService.validateInviteToken(trimmed);
-  } catch {
-    return {
-      valid: false as const,
-      reason: "Unable to check the invite token. Check your connection and try again.",
-    };
-  }
-}
 
 async function findAuthenticatedSessionForEmail(normalizedEmail: string) {
   try {
@@ -248,14 +225,6 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
         DEFAULT_SIGNUP_DOMAIN,
       ),
   );
-  const [emailAvailabilityUi, dispatchEmailAvailability] = useReducer(
-    emailAvailabilityUiReducer,
-    initialEmailAvailabilityUi,
-  );
-  const [inviteValidationUi, dispatchInviteValidation] = useReducer(
-    inviteValidationUiReducer,
-    initialInviteValidationUi,
-  );
   const [isPasskeySupported] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -275,16 +244,9 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
     signupDomain,
   } = fields;
   const { passkeyLoading, emailLoading, error, errorField, notice } = chrome;
-  const { availability: emailAvailability, checking: emailChecking } =
-    emailAvailabilityUi;
-  const { validation: inviteValidation, validating: inviteValidating } =
-    inviteValidationUi;
-
-  const emailCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inviteValidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-
+  const validation = useSignupValidation(inviteToken);
+  const emailAvailability = validation.email.data;
+  const inviteValidation = validation.invite.data;
   const titleRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [recoverEntry, setRecoverEntry] = useState<"password" | "passkey" | null>(null);
@@ -302,6 +264,8 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
     loginSearchParams;
 
   const isSignUp = authMode === "sign-up";
+  const emailChecking = isSignUp && Boolean(desiredEmail.trim()) && validation.email.waiting;
+  const inviteValidating = isSignUp && Boolean(inviteToken.trim()) && validation.invite.waiting;
   const { overlayVisible, overlayFading, requiresPasskeyStepUp } = loginSessionUi;
 
   const getRedirectTarget = () =>
@@ -333,119 +297,10 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
     clearPendingAuthPassword();
     dispatchFields({ type: "switch-mode", mode });
     dispatchChrome({ type: "clear-messages" });
-    dispatchEmailAvailability({ type: "reset", checking: false });
-    dispatchInviteValidation({ type: "reset", validating: false });
+    validation.checkEmail(mode === "sign-up" ? desiredEmail : "");
+    validation.checkInvite("");
     hasAutoPromptedStepUpRef.current = false;
   }
-
-  // Debounced email availability check
-  useEffect(() => {
-    if (!isSignUp) return;
-    const trimmed = desiredEmail.trim().toLowerCase();
-    if (emailCheckTimerRef.current) clearTimeout(emailCheckTimerRef.current);
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      dispatchEmailAvailability({
-        type: "reset",
-        checking: Boolean(trimmed),
-      });
-    });
-    if (!trimmed) {
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    emailCheckTimerRef.current = setTimeout(() => {
-      void fetchSignupEmailAvailability(trimmed)
-        .then((result) => {
-          if (cancelled) {
-            return;
-          }
-
-          if (!result) {
-            dispatchEmailAvailability({ type: "set-result", availability: null });
-            return;
-          }
-
-          dispatchEmailAvailability({
-            type: "set-result",
-            availability: result.available
-              ? { available: true }
-              : { available: false, message: result.message },
-          });
-        })
-        .catch((error) => {
-          log.error("Failed to check email availability:", error);
-        });
-    }, FIELD_VALIDATION_DEBOUNCE_MS);
-
-    return () => {
-      cancelled = true;
-      if (emailCheckTimerRef.current) clearTimeout(emailCheckTimerRef.current);
-    };
-  }, [desiredEmail, isSignUp]);
-
-  // Debounced invite token validation
-  useEffect(() => {
-    if (!isSignUp) return;
-    const trimmed = inviteToken.trim();
-    if (inviteValidateTimerRef.current)
-      clearTimeout(inviteValidateTimerRef.current);
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      dispatchInviteValidation({
-        type: "reset",
-        validating: Boolean(trimmed),
-      });
-    });
-    if (!trimmed) {
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    inviteValidateTimerRef.current = setTimeout(() => {
-      void fetchInviteTokenValidation(trimmed)
-        .then((result) => {
-          if (cancelled) {
-            return;
-          }
-
-          if (result.valid) {
-            dispatchInviteValidation({
-              type: "set-result",
-              validation: {
-                valid: true,
-                inviterName: result.inviterName,
-              },
-            });
-            return;
-          }
-
-          const invalid = result as { valid: false; reason: string };
-          dispatchInviteValidation({
-            type: "set-result",
-            validation: {
-              valid: false,
-              reason:
-                invalid.reason ?? "This invite token is not valid. Ask for a new invite.",
-            },
-          });
-        })
-        .catch((error) => {
-          log.error("Failed to validate the invite token:", error);
-        });
-    }, FIELD_VALIDATION_DEBOUNCE_MS);
-
-    return () => {
-      cancelled = true;
-      if (inviteValidateTimerRef.current)
-        clearTimeout(inviteValidateTimerRef.current);
-    };
-  }, [inviteToken, isSignUp]);
 
   function redirectAfterAuth() {
     if (isAuthNavigationPending() || isLeavingRef.current) return;
@@ -1036,12 +891,13 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
                         spellCheck={false}
                         placeholder="your-name"
                         value={desiredEmail}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          if (isSignUp) validation.checkEmail(e.target.value);
                           dispatchFields({
                             type: "set-desired-email",
                             desiredEmail: e.target.value,
-                          })
-                        }
+                          });
+                        }}
                         required={isSignUp}
                         readOnly={emailLoading}
                         className="h-full flex-1 rounded-none border-0 bg-transparent"
@@ -1110,12 +966,13 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
                         spellCheck={false}
                         placeholder="Paste your invite token"
                         value={inviteToken}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          if (isSignUp) validation.checkInvite(e.target.value);
                           dispatchFields({
                             type: "set-invite-token",
                             inviteToken: e.target.value,
-                          })
-                        }
+                          });
+                        }}
                         readOnly={emailLoading}
                         {...fieldErrorProps(
                           "invite-token",

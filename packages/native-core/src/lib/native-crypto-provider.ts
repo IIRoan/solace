@@ -1,4 +1,3 @@
-import { AES_GCM_KEY_BYTES } from "@workspace/calendar-core/crypto-policy";
 /** Native CryptoProvider over react-native-quick-crypto's SubtleCrypto; expo-crypto supplies the CSPRNG. */
 import type { Argon2idDerive, CryptoProvider } from "@workspace/e2ee";
 import * as ExpoCrypto from "expo-crypto";
@@ -9,7 +8,7 @@ import {
   getRuntimeDisplayName,
   supportsSubtleCrypto,
 } from "@workspace/runtime";
-import { loadQuickCrypto } from "./load-quick-crypto";
+import { quickArgon2id } from "./quick-argon2id";
 
 const log = createLogger("native:crypto");
 const runtime = detectRuntime({ platformOs: Platform.OS });
@@ -140,21 +139,13 @@ export const nativeArgon2id: Argon2idDerive = async (
   salt,
   params,
 ) => {
-  const argon2Sync = loadQuickCrypto()?.argon2Sync;
-  if (typeof argon2Sync !== "function") {
+  const derived = await quickArgon2id(password, salt, params);
+  if (!derived) {
     throw new Error(
       "Argon2id is unavailable: rebuild the app with react-native-quick-crypto.",
     );
   }
-  const derived = argon2Sync("argon2id", {
-    message: password,
-    nonce: salt,
-    parallelism: params.parallelism,
-    tagLength: AES_GCM_KEY_BYTES,
-    memory: params.memoryKiB,
-    passes: params.passes,
-  });
-  return new Uint8Array(derived);
+  return derived;
 };
 
 /** Build the CryptoProvider for this runtime; throws when no native crypto.subtle is linked. */

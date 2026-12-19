@@ -3,11 +3,11 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import * as Notifications from "expo-notifications";
 import { PushProvider } from "./PushProvider";
-import { registerNativePushDevice } from "../lib/push-notifications";
+import { registerNativePushDevice } from "@workspace/native-core/lib/push-notifications";
 import {
   activateSessionData,
   suspendSessionData,
-} from "../lib/session-data-lifecycle";
+} from "@workspace/native-core/lib/session-data-lifecycle";
 
 let mockAuth = { isAuthenticated: true, user: { id: "account-a" } };
 let mockSession: { userId: string } | null = null;
@@ -32,7 +32,7 @@ jest.mock("expo-notifications", () => ({
   },
 }));
 jest.mock("./AuthProvider", () => ({ useAuth: () => mockAuth }));
-jest.mock("../lib/e2ee-session", () => ({
+jest.mock("@workspace/native-core/lib/e2ee-session", () => ({
   getActiveE2eeSession: () => mockSession,
   subscribeActiveE2eeSession: (listener: () => void) => {
     mockListeners.add(listener);
@@ -41,10 +41,10 @@ jest.mock("../lib/e2ee-session", () => ({
     };
   },
 }));
-jest.mock("../lib/push-notification-handler", () => ({
+jest.mock("@workspace/native-core/lib/push-notification-handler", () => ({
   registerForegroundPushNotificationHandler: jest.fn(),
 }));
-jest.mock("../lib/push-notifications", () => ({
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   resolvePushDeviceMeta: () => ({
     platform: "ios",
     bundleId: "onl.solace.mail",
@@ -90,7 +90,6 @@ it("registers on the first unlock without needing another foreground or token ev
   expect(registerNativePushDevice).toHaveBeenCalledWith(
     expect.objectContaining({
       token: "current-token",
-      force: true,
       isCurrent: expect.any(Function),
     }),
   );
@@ -145,6 +144,6 @@ it("keeps a token-change event newer than a pending startup lookup", async () =>
   expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(1);
   expect(registerNativePushDevice).toHaveBeenCalledTimes(1);
   expect(registerNativePushDevice).toHaveBeenCalledWith(
-    expect.objectContaining({ token: "current-token", force: true }),
+    expect.objectContaining({ token: "current-token" }),
   );
 });

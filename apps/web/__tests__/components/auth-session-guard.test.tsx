@@ -45,7 +45,7 @@ import { useSession } from "@/lib/auth-client";
 import { accountApiService } from "@/lib/api-clients";
 import { reconcileAuthSession } from "@/lib/auth-local-state";
 import { redirectToPasskeyStepUpLogin } from "@/lib/auth-navigation";
-import { AuthSessionGuard } from "../../components/auth-session-guard";
+import { AuthSessionGuard } from "@/components/auth-session-guard";
 
 const mockUseSession = jest.mocked(useSession);
 const mockGetAuthStatus = jest.mocked(accountApiService.getAuthStatus);

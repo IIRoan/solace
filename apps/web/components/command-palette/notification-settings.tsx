@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { Smartphone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@workspace/ui/lib/toast";
-import type { UserSettings } from "@/lib/types/calendar";
 import {
+  type UserSettings,
   APP_NOTIFICATION_SETTING,
   APP_NOTIFICATION_WEB_HINT,
   EMAIL_REMINDER_SETTING,

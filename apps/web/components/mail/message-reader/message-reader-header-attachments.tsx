@@ -16,13 +16,13 @@ import {
 } from "@workspace/ui/components/ui/collapsible";
 import { cn } from "@workspace/ui/lib/utils";
 import { resolveAttachmentPreviewKind } from "@workspace/calendar-core";
-import { PdfAttachmentThumbnail } from "../attachment-preview-dialog";
-import { formatFileSize } from "../mail-helpers";
+import { PdfAttachmentThumbnail } from "@/components/mail/attachment-preview-dialog";
+import { formatFileSize } from "@/components/mail/mail-helpers";
 import { READER_BLOCK_CLASS } from "./constants";
 import type {
   KeyedMailAttachment,
   MessageReaderController,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 /** A message's files as cards; with a label, every file of the thread behind a toggle. */
 export function MessageReaderHeaderAttachments({

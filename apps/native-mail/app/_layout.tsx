@@ -21,16 +21,16 @@ import {
   NATIVE_ROOT_NON_GESTURE_SCREEN_OPTIONS,
   NATIVE_STACK_SCREEN_OPTIONS,
 } from "@workspace/native-core/lib/navigation-routes";
-import { MailComposeProvider } from "../src/providers/MailComposeProvider";
-import { MailSelectionProvider } from "../src/providers/MailSelectionProvider";
-import { MailTrustReview } from "../src/components/mail/MailTrustReview";
-import { CommandPalette } from "../src/components/CommandPalette";
-import { MAIL_HOME_ROUTE, MAIL_PUSH_TAP_HANDLER } from "../src/lib/mail-routes";
+import { MailComposeProvider } from "@/providers/MailComposeProvider";
+import { MailSelectionProvider } from "@/providers/MailSelectionProvider";
+import { MailTrustReview } from "@/components/mail/MailTrustReview";
+import { CommandPalette } from "@/components/CommandPalette";
+import { MAIL_HOME_ROUTE, MAIL_PUSH_TAP_HANDLER } from "@/lib/mail-routes";
 import {
   MAIL_AUTH_LIFECYCLE,
   prepareMailSession,
   restoreMailSession,
-} from "../src/lib/mail-session";
+} from "@/lib/mail-session";
 
 /** Mail pushes carry opaque job ids, so the extension uses only a scoped preview credential. */
 const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {

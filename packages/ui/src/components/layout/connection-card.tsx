@@ -4,9 +4,9 @@ import * as React from "react";
 import { Check, CloudOff } from "lucide-react";
 import type { ConnectionStatus } from "@workspace/calendar-core";
 
-import { MOTION_EASING, slideFadeIn } from "../../lib/motion";
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
+import { cn } from "@workspace/ui/lib/utils";
+import { Button } from "@workspace/ui/components/ui/button";
 
 /** The one persistent notice: at the foot of a column while a Solace server cannot be reached, and briefly once it answers again. */
 export function ConnectionCard({ status, className }: { status: ConnectionStatus | null; className?: string }) {

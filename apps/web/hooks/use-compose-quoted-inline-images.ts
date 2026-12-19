@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, type Dispatch, type SetStateAction } from "r
 import { createLogger } from "@workspace/logger";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import type { JmapSession } from "@/lib/mail/types";
-import { dropInlineImagePlaceholders, replaceInlineImagePlaceholders } from "@workspace/calendar-core";
+import { dropInlineImagePlaceholders, replaceInlineImagePlaceholders, runTasksWithConcurrencyLimit } from "@workspace/calendar-core";
 import type { QuotedInlineAttachment } from "@/lib/mail/compose-editor-utils";
 import {
   beginQuotedInlineImageHydration,
@@ -12,21 +12,22 @@ import {
   getComposeInlineImages,
   readBlobAsDataUrl,
   registerComposeInlineImage,
+  type ComposeInlineImage,
 } from "@/lib/mail/compose-inline-images";
 
 type ActiveMailbox = {
-  client: StalwartJmapClient;
+  client: Pick<StalwartJmapClient, "downloadBlob">;
   session: JmapSession;
 };
 
 const log = createLogger("compose-quoted-inline-images");
 
-/** Downloads one quoted inline image and registers it for sending; null when it cannot be previewed. */
+/** Downloads a quoted image without registering it until earlier images have settled. */
 async function loadQuotedInlineImage(
   activeMailbox: ActiveMailbox,
   attachment: QuotedInlineAttachment & { cid: string; blobId: string },
   isCancelled: () => boolean,
-): Promise<string | null> {
+): Promise<ComposeInlineImage | null> {
   try {
     const blob = await activeMailbox.client.downloadBlob(
       activeMailbox.session,
@@ -38,7 +39,7 @@ async function loadQuotedInlineImage(
     const dataUrl = await readBlobAsDataUrl(blob);
     if (isCancelled()) return null;
     const buffer = await blob.arrayBuffer();
-    registerComposeInlineImage({
+    return {
       cid: attachment.cid,
       blobId: attachment.blobId,
       type: attachment.type || "application/octet-stream",
@@ -46,8 +47,7 @@ async function loadQuotedInlineImage(
       size: attachment.size ?? buffer.byteLength,
       dataUrl,
       content: new Uint8Array(buffer),
-    });
-    return dataUrl;
+    };
   } catch {
     // A quoted image that cannot be loaded is dropped from the quote rather than blocking the send.
     return null;
@@ -97,20 +97,20 @@ export function useComposeQuotedInlineImages({
     void (async () => {
       const updates = new Map<string, string>();
       const failed = new Set<string>();
-      for (const attachment of inlineAttachments) {
-        const existing = getComposeInlineImages().find(
-          (entry) => entry.cid === attachment.cid,
-        );
-        const dataUrl = existing
-          ? existing.dataUrl
-          : await loadQuotedInlineImage(
-            activeMailbox,
-            attachment,
-            () => cancelled,
-          );
-        if (cancelled) return;
-        if (dataUrl) {
-          updates.set(attachment.cid, dataUrl);
+      const images = await runTasksWithConcurrencyLimit(
+        inlineAttachments.map((attachment) => async () => {
+          if (cancelled || getComposeInlineImages().some((entry) => entry.cid === attachment.cid)) return null;
+          return loadQuotedInlineImage(activeMailbox, attachment, () => cancelled);
+        }),
+        3,
+      );
+      if (cancelled) return;
+      for (const [index, attachment] of inlineAttachments.entries()) {
+        const existing = getComposeInlineImages().find((entry) => entry.cid === attachment.cid);
+        const image = existing ?? images[index];
+        if (image) {
+          if (!existing) registerComposeInlineImage(image);
+          updates.set(attachment.cid, image.dataUrl);
         } else {
           failed.add(attachment.cid);
         }

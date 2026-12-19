@@ -12,11 +12,11 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 
 import { PageLoadingOverlay } from "./logo-spinner";
-import { loopMotion } from "../../lib/motion";
+import { loopMotion } from "@workspace/ui/lib/motion";
 
 let mockReducedMotion = false;
 const mockCancelAnimation = jest.fn();
-jest.mock("../../lib/motion", () => ({
+jest.mock("@workspace/ui/lib/motion", () => ({
   loopMotion: jest.fn(() => ({ cancel: mockCancelAnimation })),
 }));
 
@@ -24,14 +24,14 @@ jest.mock("../../lib/motion", () => ({
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-jest.mock("../../hooks/use-cycling-message", () => ({
+jest.mock("@workspace/ui/hooks/use-cycling-message", () => ({
   useCyclingMessage: () => ({
     message: "Loading",
     isTransitioning: false,
   }),
 }));
 
-jest.mock("../../hooks/use-prefers-reduced-motion", () => ({
+jest.mock("@workspace/ui/hooks/use-prefers-reduced-motion", () => ({
   usePrefersReducedMotion: () => mockReducedMotion,
 }));
 

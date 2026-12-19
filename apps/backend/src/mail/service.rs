@@ -30,14 +30,9 @@ const MAIL_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
 const SERVER_LIMITS_TTL: Duration = Duration::from_secs(60);
 const DEFAULT_TOKEN_LIFETIME_SECONDS: u64 = 3600;
 
-static LOCAL_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$")
-        .unwrap_or_else(|error| panic!("local part pattern: {error}"))
-});
-
 /// Per-process mail state, bounded by the number of users and accounts.
 pub struct MailCache {
-    tokens: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<CachedToken>>>>>,
+    tokens: Mutex<TokenCache>,
     bridge_passwords: Mutex<HashSet<String>>,
     limits: tokio::sync::Mutex<Option<(Instant, Option<MailServerLimits>)>>,
     oauth_redirect: tokio::sync::OnceCell<()>,
@@ -55,6 +50,22 @@ impl Default for MailCache {
             maintenance_slots: tokio::sync::Semaphore::new(1),
             lock_slots: tokio::sync::Semaphore::new(2),
         }
+    }
+}
+
+#[derive(Default)]
+struct TokenCache {
+    slots: HashMap<String, Arc<tokio::sync::Mutex<Option<CachedToken>>>>,
+    next_prune_ms: i64,
+}
+
+impl TokenCache {
+    fn slot(&mut self, user_id: &str, now: i64) -> Arc<tokio::sync::Mutex<Option<CachedToken>>> {
+        if now >= self.next_prune_ms {
+            self.slots.retain(|_, slot| keep_token_slot(slot, now));
+            self.next_prune_ms = now.saturating_add(60_000);
+        }
+        self.slots.entry(user_id.to_owned()).or_default().clone()
     }
 }
 
@@ -116,8 +127,7 @@ pub async fn access_token_for_user(
             .tokens
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        tokens.retain(|_, slot| keep_token_slot(slot, now));
-        tokens.entry(user_id.to_owned()).or_default().clone()
+        tokens.slot(user_id, now)
     };
     // Callers queued behind a failed mint try their own rather than sharing its error.
     let mut cached = slot.lock().await;
@@ -159,6 +169,7 @@ pub fn invalidate_access_token(state: &AppState, user_id: &str) {
         .tokens
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .slots
         .remove(user_id);
 }
 
@@ -169,6 +180,7 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
         .tokens
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .slots
         .get(user_id)
         .cloned();
     if let Some(slot) = slot {
@@ -433,7 +445,7 @@ struct Address {
 fn mailbox_address(value: &str) -> Result<Address, AppError> {
     let email = normalize_email_or_throw(value)?;
     let (local_part, domain) = email.rsplit_once('@').unwrap_or_default();
-    if !LOCAL_PART.is_match(local_part) {
+    if !addresses::LOCAL_PART.is_match(local_part) {
         return Err(AppError::field(
             "Mailbox local parts may only contain lowercase letters, numbers, dots, underscores, and hyphens.",
             "email",
@@ -1097,11 +1109,7 @@ fn persistence_error(error: Persist) -> AppError {
 }
 
 /// Only committed directory entries are exposed, including the account's primary address.
-pub async fn directory_key(
-    state: &AppState,
-    email: &str,
-    _allow_remote: bool,
-) -> Result<MailDirectoryKey, AppError> {
+pub async fn directory_key(state: &AppState, email: &str) -> Result<MailDirectoryKey, AppError> {
     let email = addresses::normalize(email);
     if let Some(entry) = queries::entry_by_email(&state.db, &email).await? {
         return Ok(directory_record(entry));
@@ -1350,6 +1358,17 @@ pub mod tests {
         })))
     }
 
+    #[test]
+    fn pruning_preserves_in_flight_mints_and_reclaims_idle_slots_on_the_next_sweep() {
+        let mut cache = TokenCache::default();
+        let held = cache.slot("active", 100);
+        cache.slots.insert("expired".into(), token_slot(200));
+        assert!(Arc::ptr_eq(&held, &cache.slot("active", 300)));
+        assert!(cache.slots.contains_key("expired"));
+        assert!(Arc::ptr_eq(&held, &cache.slot("active", 60_100)));
+        assert!(!cache.slots.contains_key("expired"));
+    }
+
     #[tokio::test]
     async fn token_slots_are_pruned_once_idle_and_expired() {
         assert!(keep_token_slot(&token_slot(2_000), 1_000));
@@ -1466,7 +1485,7 @@ pub mod tests {
             expires_in: 3600,
             expires_at,
         };
-        state.mail_cache.tokens.lock().unwrap().insert(
+        state.mail_cache.tokens.lock().unwrap().slots.insert(
             OWNER.into(),
             Arc::new(tokio::sync::Mutex::new(Some(CachedToken {
                 expires_at_ms: i64::try_from(expires_at).unwrap() * 1000,

@@ -87,7 +87,6 @@ function toComposeTextFields(draft: ComposeDraft): ComposeTextFields {
 function patchAttachments(
   dispatch: Dispatch<MailComposeAction>,
   value: SetStateAction<File[]>,
-  current: File[],
 ) {
   dispatch({
     type: "updateAttachments",
@@ -159,10 +158,6 @@ export function useMailComposeController({
     draftRef.current = draft;
   }, [draft]);
 
-  const markDirty = () => {
-    /* baseline comparison handles dirty detection */
-  };
-
   const acknowledgeSavedDraft = () => {
     baselineRef.current = buildComposeSnapshot(draftRef.current);
   };
@@ -170,10 +165,16 @@ export function useMailComposeController({
   const isComposeDirty = () => {
     const baseline = baselineRef.current;
     if (!baseline) return true;
-    return (
-      JSON.stringify(buildComposeSnapshot(draftRef.current)) !==
-      JSON.stringify(baseline)
-    );
+    const current = buildComposeSnapshot(draftRef.current);
+    return current.to !== baseline.to ||
+      current.cc !== baseline.cc ||
+      current.bcc !== baseline.bcc ||
+      current.subject !== baseline.subject ||
+      current.body !== baseline.body ||
+      current.htmlBody !== baseline.htmlBody ||
+      current.plainTextMode !== baseline.plainTextMode ||
+      current.attachmentCount !== baseline.attachmentCount ||
+      current.identityId !== baseline.identityId;
   };
 
   const hasUserContent = () => {
@@ -527,7 +528,6 @@ export function useMailComposeController({
       restoreDraft,
       seedDraft,
       openDraftEditor,
-      markDirty,
       isComposeDirty,
       hasUserContent,
       acknowledgeSavedDraft,
@@ -554,33 +554,27 @@ export function useMailComposeController({
   const fieldsValue = {
     composeTo: state.composeTo,
     setComposeTo: (value: string) => {
-      markDirty();
       dispatch({ type: "patch", patch: { composeTo: value } });
     },
     composeCc: state.composeCc,
     setComposeCc: (value: string) => {
-      markDirty();
       dispatch({ type: "patch", patch: { composeCc: value } });
     },
     composeBcc: state.composeBcc,
     setComposeBcc: (value: string) => {
-      markDirty();
       dispatch({ type: "patch", patch: { composeBcc: value } });
     },
     composeSubject: state.composeSubject,
     setComposeSubject: (value: string) => {
-      markDirty();
       dispatch({ type: "patch", patch: { composeSubject: value } });
     },
     composeBody: state.composeBody,
     setComposeBody: (value: string) => {
-      markDirty();
       dispatch({ type: "patch", patch: { composeBody: value } });
     },
     composeHtmlBody: state.composeHtmlBody,
     // An updater sees the latest body, so a late quoted-image load never overwrites typing that happened meanwhile.
     setComposeHtmlBody: (value: SetStateAction<string>) => {
-      markDirty();
       dispatch({ type: "updateHtmlBody", updater: typeof value === "function" ? value : () => value });
     },
     plainTextMode: state.plainTextMode,
@@ -604,13 +598,11 @@ export function useMailComposeController({
     },
     composeAttachments: state.composeAttachments,
     setComposeAttachments: (value: SetStateAction<File[]>) => {
-      markDirty();
-      patchAttachments(dispatch, value, state.composeAttachments);
+      patchAttachments(dispatch, value);
     },
     mailServerLimits,
     selectedIdentityId: resolvedIdentityId,
     setSelectedIdentityId: (id: string | null) => {
-      markDirty();
       dispatch({
         type: "patch",
         patch: { selectedIdentityId: id, signatureChoice: undefined },

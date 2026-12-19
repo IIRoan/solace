@@ -15,7 +15,7 @@ import {
   Dialog,
 } from "@workspace/ui/components/ui/dialog";
 import { cn } from "@workspace/ui/lib/utils";
-import type { MessageReaderController } from "../use-message-reader-controller";
+import type { MessageReaderController } from "@/components/mail/use-message-reader-controller";
 
 export function MessageReaderUnsubscribeLine({
   controller,

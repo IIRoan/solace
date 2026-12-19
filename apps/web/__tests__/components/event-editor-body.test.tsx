@@ -95,7 +95,7 @@ jest.mock("@workspace/ui/components/ui/dropdown-menu", () => ({
   DropdownMenuSeparator: () => null,
   DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-jest.mock("../../components/mail/recipient-suggest-input", () => ({
+jest.mock("@/components/mail/recipient-suggest-input", () => ({
   RecipientSuggestInput: ({
     id,
     placeholder,
@@ -109,19 +109,19 @@ jest.mock("@workspace/ui/hooks/use-mobile", () => ({
 }));
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-jest.mock("../../components/command-palette/recurring-event-form", () => ({
+jest.mock("@/components/command-palette/recurring-event-form", () => ({
   RecurringEventForm: () => null,
 }));
-jest.mock("../../lib/event-propagation", () => ({
+jest.mock("@/lib/event-propagation", () => ({
   stopEventPropagation: () => undefined,
 }));
-jest.mock("../../lib/event-editor-view-model", () => ({
+jest.mock("@/lib/event-editor-view-model", () => ({
   formatReminderMinutes: (value: number) => `${value} minutes`,
   getEnabledEmailReminderMinutes: () => [],
   getRecurringRuleSummary: () => "Every week",
 }));
 
-import { EventEditorBody } from "../../components/event-editor/event-editor-body";
+import { EventEditorBody } from "@/components/event-editor/event-editor-body";
 
 let container: HTMLDivElement;
 let root: Root;

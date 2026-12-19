@@ -11,7 +11,7 @@ use solace_api_types::lists::{
     ListLinkPreview, ListLinkSource, ListRelatedLink, ListStreamingService, ListWhereToWatchRequest,
 };
 
-use super::preview::{FETCH_TIMEOUT, get_with};
+use super::preview::{FETCH_TIMEOUT, get_with, pattern};
 use crate::error::AppError;
 use crate::integrations::safe_fetch::{BROWSER_USER_AGENT, SafeFetch, SafeRequest};
 
@@ -26,11 +26,6 @@ pub static IMDB_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^tt[0-9]{5,10}$
 pub static COUNTRY: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Z]{2}$"));
 static MAL_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]{1,9}$"));
 static MAL_ANIME_PATH: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/anime/([0-9]{1,9})(?:/|$)"));
-
-#[allow(clippy::panic)]
-fn pattern(source: &str) -> Regex {
-    Regex::new(source).unwrap_or_else(|error| panic!("list watch pattern: {error}"))
-}
 
 pub(super) async fn json(
     fetch: &SafeFetch,
@@ -68,6 +63,7 @@ async fn wikidata(fetch: &SafeFetch, query: &str, var: &str) -> Option<String> {
 
 /// MyAnimeList's search box, trusted only for an entry that started airing in the title's year.
 async fn mal_search(fetch: &SafeFetch, title: &str, year: Option<i32>) -> Option<String> {
+    let year = year?;
     let keyword: String = title.chars().take(100).collect();
     if keyword.chars().count() < 3 {
         return None;
@@ -77,7 +73,7 @@ async fn mal_search(fetch: &SafeFetch, title: &str, year: Option<i32>) -> Option
         utf8_percent_encode(&keyword, NON_ALPHANUMERIC)
     );
     let body = json(fetch, &url, "application/json", HeaderMap::new()).await?;
-    mal_search_pick(&body, year?)
+    mal_search_pick(&body, year)
 }
 
 fn mal_search_pick(body: &Value, year: i32) -> Option<String> {
@@ -112,6 +108,7 @@ async fn mal_for_imdb(
 
 /// IMDb's search box, trusted only for a film or series released in the anime's year.
 async fn imdb_search(fetch: &SafeFetch, title: &str, year: Option<i32>) -> Option<String> {
+    let year = year?;
     let keyword: String = title.chars().take(100).collect();
     if keyword.chars().count() < 3 {
         return None;
@@ -121,7 +118,7 @@ async fn imdb_search(fetch: &SafeFetch, title: &str, year: Option<i32>) -> Optio
         utf8_percent_encode(&keyword, NON_ALPHANUMERIC)
     );
     let body = json(fetch, &url, "application/json", HeaderMap::new()).await?;
-    imdb_search_pick(&body, year?)
+    imdb_search_pick(&body, year)
 }
 
 fn imdb_search_pick(body: &Value, year: i32) -> Option<String> {
@@ -344,6 +341,24 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn a_title_without_a_year_is_never_searched() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let counted = lookups.clone();
+        let fetch = crate::integrations::safe_fetch::tests::safe_fetch(Arc::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(std::io::Error::other("no search expected")) })
+        }));
+        assert_eq!(mal_search(&fetch, "Example Quest", None).await, None);
+        assert_eq!(imdb_search(&fetch, "Example Quest", None).await, None);
+        assert_eq!(lookups.load(Ordering::SeqCst), 0);
+        assert_eq!(mal_search(&fetch, "Example Quest", Some(2023)).await, None);
+        assert_eq!(lookups.load(Ordering::SeqCst), 1, "a year does search");
     }
 
     fn request(imdb_id: Option<&str>, year: Option<i32>) -> ListWhereToWatchRequest {

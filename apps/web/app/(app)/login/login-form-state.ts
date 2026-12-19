@@ -30,24 +30,6 @@ export type LoginFormChromeState = {
   notice: string | null;
 };
 
-export type EmailAvailabilityValue =
-  null | { available: true } | { available: false; message: string };
-
-export type EmailAvailabilityUiState = {
-  availability: EmailAvailabilityValue;
-  checking: boolean;
-};
-
-export type InviteValidationValue =
-  | null
-  | { valid: true; inviterName?: string | null }
-  | { valid: false; reason: string };
-
-export type InviteValidationUiState = {
-  validation: InviteValidationValue;
-  validating: boolean;
-};
-
 export function createInitialLoginFormFields(
   inviteToken: string | null,
   signupDomain: string,
@@ -89,16 +71,6 @@ export function createInitialLoginFormChrome(
         : null,
   };
 }
-
-export const initialEmailAvailabilityUi: EmailAvailabilityUiState = {
-  availability: null,
-  checking: false,
-};
-
-export const initialInviteValidationUi: InviteValidationUiState = {
-  validation: null,
-  validating: false,
-};
 
 export type LoginFormFieldsAction =
   | { type: "switch-mode"; mode: AuthMode }
@@ -198,42 +170,6 @@ export function loginFormChromeReducer(
       };
     case "finish-passkey-auth":
       return { ...state, passkeyLoading: false };
-    default:
-      return state;
-  }
-}
-
-export type EmailAvailabilityUiAction =
-  | { type: "reset"; checking: boolean }
-  | { type: "set-result"; availability: EmailAvailabilityValue };
-
-export function emailAvailabilityUiReducer(
-  state: EmailAvailabilityUiState,
-  action: EmailAvailabilityUiAction,
-): EmailAvailabilityUiState {
-  switch (action.type) {
-    case "reset":
-      return { availability: null, checking: action.checking };
-    case "set-result":
-      return { availability: action.availability, checking: false };
-    default:
-      return state;
-  }
-}
-
-export type InviteValidationUiAction =
-  | { type: "reset"; validating: boolean }
-  | { type: "set-result"; validation: InviteValidationValue };
-
-export function inviteValidationUiReducer(
-  state: InviteValidationUiState,
-  action: InviteValidationUiAction,
-): InviteValidationUiState {
-  switch (action.type) {
-    case "reset":
-      return { validation: null, validating: action.validating };
-    case "set-result":
-      return { validation: action.validation, validating: false };
     default:
       return state;
   }

@@ -10,10 +10,18 @@ import { searchTitleIndex, type TitleIndexDocument } from "./title-search-index"
 /** Bounds a mailbox search over the on-device index; matches are fetched by id, never by the words. */
 export const LOCAL_MAIL_SEARCH_LIMIT = 200;
 
-function contains(value: string | undefined, query: string | undefined): boolean {
+/** A search value as the normalized text to look for, or null when it is blank and matches anything. */
+function toNeedle(query: string | undefined): string | null {
   const needle = query?.trim();
-  if (!needle) return true;
-  return normalizeSearchText(value ?? "").includes(normalizeSearchText(needle));
+  return needle ? normalizeSearchText(needle) : null;
+}
+
+function includesNeedle(value: string | undefined, needle: string | null): boolean {
+  return needle === null || normalizeSearchText(value ?? "").includes(needle);
+}
+
+function contains(value: string | undefined, query: string | undefined): boolean {
+  return includesNeedle(value, toNeedle(query));
 }
 
 function receivedMs(document: TitleIndexDocument): number {
@@ -38,38 +46,50 @@ export function hasRowStageConditions(conditions: MailSearchFilterCondition[]): 
   );
 }
 
-function matchesIndexFields(
-  document: TitleIndexDocument,
+type IndexStageCondition = ReturnType<typeof toIndexStageCondition>;
+
+/** Everything a condition needs per document, worked out once per search. */
+function toIndexStageCondition(
   condition: MailSearchFilterCondition,
   timezone: string | null | undefined,
+) {
+  const toMs = (value: string | undefined) => {
+    const utcDate = value ? toJmapUtcDate(value, timezone) : null;
+    return utcDate ? Date.parse(utcDate) : null;
+  };
+  return {
+    negated: Boolean(condition.negated),
+    from: toNeedle(condition.from),
+    to: toNeedle(condition.to),
+    subject: toNeedle(condition.subject),
+    body: toNeedle(condition.body),
+    hasText: Boolean(condition.text),
+    text: toNeedle(condition.text),
+    beforeMs: toMs(condition.before),
+    afterMs: toMs(condition.after),
+  };
+}
+
+function matchesIndexFields(
+  document: TitleIndexDocument,
+  condition: IndexStageCondition,
 ): boolean {
-  if (!contains(document.from ?? document.subtitle, condition.from)) return false;
-  if (!contains(document.to, condition.to)) return false;
-  if (!contains(document.title, condition.subject)) return false;
-  if (!contains(document.body, condition.body)) return false;
+  const from = document.from ?? document.subtitle;
+  if (!includesNeedle(from, condition.from)) return false;
+  if (!includesNeedle(document.to, condition.to)) return false;
+  if (!includesNeedle(document.title, condition.subject)) return false;
+  if (!includesNeedle(document.body, condition.body)) return false;
   if (
-    condition.text &&
-    ![document.title, document.from ?? document.subtitle, document.to, document.body].some(
-      (value) => value && contains(value, condition.text),
+    condition.hasText &&
+    ![document.title, from, document.to, document.body].some(
+      (value) => value && includesNeedle(value, condition.text),
     )
   ) {
     return false;
   }
-  const before = condition.before ? toJmapUtcDate(condition.before, timezone) : null;
-  if (before && !(receivedMs(document) < Date.parse(before))) return false;
-  const after = condition.after ? toJmapUtcDate(condition.after, timezone) : null;
-  if (after && !(receivedMs(document) >= Date.parse(after))) return false;
+  if (condition.beforeMs !== null && !(receivedMs(document) < condition.beforeMs)) return false;
+  if (condition.afterMs !== null && !(receivedMs(document) >= condition.afterMs)) return false;
   return true;
-}
-
-/** A stage skips conditions with none of its fields, and inverts only the negated ones it owns. */
-function matchesIndexedCondition(
-  document: TitleIndexDocument,
-  condition: MailSearchFilterCondition,
-  timezone: string | null | undefined,
-): boolean {
-  if (!hasIndexStageFields(condition)) return true;
-  return matchesIndexFields(document, condition, timezone) !== Boolean(condition.negated);
 }
 
 /** Message ids in a mailbox matching the search on this device, best text match first, else newest first. */
@@ -83,20 +103,26 @@ export function searchIndexedMailbox(
     limit?: number;
   },
 ): string[] {
-  const inMailbox = documents.filter(
+  // A stage skips conditions with none of its fields, and inverts only the negated ones it owns.
+  const conditions = (input.conditions ?? [])
+    .filter(hasIndexStageFields)
+    .map((condition) => toIndexStageCondition(condition, input.timezone));
+  const matching = documents.filter(
     (document) =>
-      document.source === "mail" && document.mailboxIds?.includes(input.mailboxId),
+      document.source === "mail" &&
+      document.mailboxIds?.includes(input.mailboxId) &&
+      conditions.every(
+        (condition) => matchesIndexFields(document, condition) !== condition.negated,
+      ),
   );
   const text = input.text?.trim();
   const ranked = text
-    ? searchTitleIndex(inMailbox, text, inMailbox.length).map((hit) => hit.document)
-    : [...inMailbox].sort((left, right) => (receivedMs(right) || 0) - (receivedMs(left) || 0));
+    ? searchTitleIndex(matching, text, matching.length).map((hit) => hit.document)
+    : matching
+        .map((document) => ({ document, received: receivedMs(document) || 0 }))
+        .sort((left, right) => right.received - left.received)
+        .map((entry) => entry.document);
   return ranked
-    .filter((document) =>
-      (input.conditions ?? []).every((condition) =>
-        matchesIndexedCondition(document, condition, input.timezone),
-      ),
-    )
     .slice(0, input.limit ?? LOCAL_MAIL_SEARCH_LIMIT)
     .map((document) => document.messageId ?? document.id.replace(/^mail:/, ""));
 }

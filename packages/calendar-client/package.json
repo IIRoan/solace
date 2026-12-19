@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest -c jest.config.cts",
-    "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
+    "test:coverage": "jest -c jest.config.cts --coverage"
   },
   "dependencies": {
     "@workspace/api-contracts": "workspace:*",
@@ -34,7 +34,10 @@
     "./use-event-trash": "./src/use-event-trash.ts",
     "./use-lists": "./src/use-lists.ts",
     "./use-sender-logo": "./src/use-sender-logo.ts",
+    "./use-scheduled-mail-sends": "./src/use-scheduled-mail-sends.ts",
+    "./use-categories": "./src/use-categories.ts",
     "./use-category-delete-pending": "./src/use-category-delete-pending.ts",
+    "./use-mail-invitation-event": "./src/use-mail-invitation-event.ts",
     "./use-mail-trust-review": "./src/use-mail-trust-review.ts",
     "./use-connection-status": "./src/use-connection-status.ts",
     "./mail-query-coordination": "./src/mail-query-coordination.ts",

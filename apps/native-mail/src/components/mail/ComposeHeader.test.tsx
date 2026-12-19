@@ -3,7 +3,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ComposeHeader } from "./ComposeHeader";
-import type { DraftSaveStatus } from "../../hooks/use-compose-draft-autosave";
+import type { DraftSaveStatus } from "@/hooks/use-compose-draft-autosave";
 
 jest.mock("react-native", () => ({
   ActivityIndicator: () => null,

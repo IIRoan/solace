@@ -2,7 +2,7 @@
 
 import { Forward, Reply, ReplyAll } from "lucide-react";
 import { Button } from "@workspace/ui/components/ui/button";
-import type { MessageReaderProps } from "../message-reader-types";
+import type { MessageReaderProps } from "@/components/mail/message-reader-types";
 
 export function MessageReaderReplyActions({
   onReply,

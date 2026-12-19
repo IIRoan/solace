@@ -9,7 +9,7 @@
     "lint:react-doctor": "eslint --flag unstable_native_nodejs_ts_config . --config eslint.react-doctor.config.mts",
     "typecheck": "tsc --noEmit",
     "test": "jest -c jest.config.cts",
-    "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
+    "test:coverage": "jest -c jest.config.cts --coverage"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

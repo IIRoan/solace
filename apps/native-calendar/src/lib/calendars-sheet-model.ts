@@ -17,18 +17,22 @@ export interface CalendarsSheetModel {
   feeds: ReadOnlyCalendarEntry[];
 }
 
-/** Owned calendars (default first, then by name) and read-only calendars split into holidays and feeds. */
-export function buildCalendarsSheetModel(
-  calendars: Calendar[],
-  subscriptions: CalendarSubscription[],
-): CalendarsSheetModel {
-  const owned = [...partitionCalendarsByKind(calendars).ownedCalendars].sort((left, right) =>
+export function sortedOwned(calendars: Calendar[]): Calendar[] {
+  return [...partitionCalendarsByKind(calendars).ownedCalendars].sort((left, right) =>
     left.isDefault !== right.isDefault
       ? left.isDefault
         ? -1
         : 1
       : left.name.localeCompare(right.name),
   );
+}
+
+/** Owned calendars (default first, then by name) and read-only calendars split into holidays and feeds. */
+export function buildCalendarsSheetModel(
+  calendars: Calendar[],
+  subscriptions: CalendarSubscription[],
+): CalendarsSheetModel {
+  const owned = sortedOwned(calendars);
   const calendarById = new Map(calendars.map((calendar) => [calendar.id, calendar]));
   const entries = sortSubscriptions(subscriptions).map(
     (subscription): ReadOnlyCalendarEntry => ({
@@ -43,17 +47,6 @@ export function buildCalendarsSheetModel(
     holidays: entries.filter((entry) => entry.kind === "holiday"),
     feeds: entries.filter((entry) => entry.kind === "external"),
   };
-}
-
-export const CALENDAR_NAME_MAX_LENGTH = 100;
-
-export function validateCalendarName(name: string): string | undefined {
-  const trimmed = name.trim();
-  if (!trimmed) return "Calendar name is required";
-  if (trimmed.length > CALENDAR_NAME_MAX_LENGTH) {
-    return `Calendar name must be ${CALENDAR_NAME_MAX_LENGTH} characters or less`;
-  }
-  return undefined;
 }
 
 /** Secondary line for an owned calendar row; undefined when there is nothing to flag. */

@@ -1,14 +1,7 @@
 export const AUTH_SIGN_IN_ROUTE = "/sign-in";
 export const AUTH_SIGN_UP_ROUTE = "/sign-up";
 export const SETTINGS_ROUTE = "/settings";
-export const SETTINGS_ACCOUNT_ROUTE = "/settings/account";
-export const SETTINGS_APPEARANCE_ROUTE = "/settings/appearance";
 export const SETTINGS_TIMEZONE_ROUTE = "/settings/timezone";
-export const SETTINGS_TIME_REGION_ROUTE = "/settings/time-region";
-export const SETTINGS_INVITES_ROUTE = "/settings/invites";
-export const SETTINGS_NOTIFICATIONS_ROUTE = "/settings/notifications";
-export const SETTINGS_SECURITY_ROUTE = "/settings/security";
-export const SETTINGS_APP_ROUTE = "/settings/app";
 export const SETTINGS_LICENSES_ROUTE = "/settings/licenses";
 
 export const NATIVE_STACK_SCREEN_OPTIONS = {

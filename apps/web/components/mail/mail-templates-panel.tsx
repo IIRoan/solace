@@ -25,11 +25,11 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import {
   PALETTE_INPUT_CLASS,
   PALETTE_TEXTAREA_CLASS,
-} from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-styles";
 
 type Editing = { id: string | null; draft: MailTemplateDraft };
 

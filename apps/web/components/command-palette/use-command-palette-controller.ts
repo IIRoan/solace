@@ -6,7 +6,7 @@ import { useSettings } from "@/hooks/use-settings";
 import { useEventTrash } from "@/hooks/use-event-trash";
 import { useListsHref } from "@/hooks/use-lists";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
-import type { UserSettings } from "@/lib/types/calendar";
+import { type UserSettings, summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import type { PaletteView } from "./constants";
 import { getDialogTitle } from "./command-palette-nav";
@@ -26,9 +26,8 @@ import {
 import {
   buildUnifiedSettingsSearchItems,
   buildUnifiedSettingsSections,
-} from "../settings/unified-settings-nav";
+} from "@/components/settings/unified-settings-nav";
 import { useSession } from "@/lib/auth-client";
-import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useNumberedShortcuts, useIsMobile } from "@workspace/ui/hooks";
 

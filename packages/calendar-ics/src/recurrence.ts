@@ -305,10 +305,6 @@ export class RecurrenceEngine {
     }
   }
 
-  static createRecurrenceRule(rule: RecurrenceRule): string {
-    return JSON.stringify(rule);
-  }
-
   /** The occurrences inside the range minus excepted days, walking at most 1000 from the first period that can reach it. */
   static generateInstances(
     baseEvent: {
@@ -491,97 +487,5 @@ export class RecurrenceEngine {
     }
 
     return errors;
-  }
-
-  static getRecurrenceDescription(rule: RecurrenceRule): string {
-    const { frequency, interval } = rule;
-
-    let description = "";
-
-    if (interval === 1) {
-      switch (frequency) {
-        case "daily":
-          description = "Daily";
-          break;
-        case "weekly":
-          description = "Weekly";
-          break;
-        case "monthly":
-          description = "Monthly";
-          break;
-        case "yearly":
-          description = "Yearly";
-          break;
-      }
-    } else {
-      switch (frequency) {
-        case "daily":
-          description = `Every ${interval} days`;
-          break;
-        case "weekly":
-          description = `Every ${interval} weeks`;
-          break;
-        case "monthly":
-          description = `Every ${interval} months`;
-          break;
-        case "yearly":
-          description = `Every ${interval} years`;
-          break;
-      }
-    }
-
-    if (frequency === "weekly" && rule.byWeekDay && rule.byWeekDay.length > 0) {
-      const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-      const dayNames = rule.byWeekDay.map((d) => weekdays[d]).join(", ");
-      description += ` on ${dayNames}`;
-    }
-
-    if (rule.count) {
-      description += `, ${rule.count} times`;
-    } else if (rule.until) {
-      description += `, until ${rule.until.toLocaleDateString()}`;
-    }
-
-    return description;
-  }
-
-  static createCommonPatterns() {
-    return {
-      daily: (): RecurrenceRule => ({
-        frequency: "daily",
-        interval: 1,
-      }),
-
-      weekly: (weekdays?: number[]): RecurrenceRule => ({
-        frequency: "weekly",
-        interval: 1,
-        ...(weekdays && { byWeekDay: weekdays }),
-      }),
-
-      biweekly: (weekdays?: number[]): RecurrenceRule => ({
-        frequency: "weekly",
-        interval: 2,
-        ...(weekdays && { byWeekDay: weekdays }),
-      }),
-
-      monthly: (dayOfMonth?: number): RecurrenceRule => ({
-        frequency: "monthly",
-        interval: 1,
-        ...(dayOfMonth && { byMonthDay: [dayOfMonth] }),
-      }),
-
-      yearly: (month?: number, dayOfMonth?: number): RecurrenceRule => ({
-        frequency: "yearly",
-        interval: 1,
-        ...(month && { byMonth: [month] }),
-        ...(dayOfMonth && { byMonthDay: [dayOfMonth] }),
-      }),
-
-      weekdays: (): RecurrenceRule => ({
-        frequency: "weekly",
-        interval: 1,
-        byWeekDay: [1, 2, 3, 4, 5],
-      }),
-    };
   }
 }

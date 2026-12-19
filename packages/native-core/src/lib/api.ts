@@ -19,18 +19,25 @@ import {
   waitForSessionCookie,
 } from "./session-cookie";
 import { triggerSessionClear } from "./session-clear";
+import { getSessionDataScope } from "./session-data-lifecycle";
 import { triggerPasskeyStepUpRequired } from "./passkey-step-up-required";
 import { getFallbackSessionToken } from "./session-token-fallback";
 import { authClient } from "./auth-client";
 
 const log = createLogger("native:api");
 
+let nativeOrigin: string | undefined;
+
 export function getNativeExpoOrigin() {
-  return Linking.createURL("", { scheme: APP_SCHEME });
+  nativeOrigin ??= Linking.createURL("", { scheme: APP_SCHEME });
+  return nativeOrigin;
 }
 
 export function getAuthHeaders(): Record<string, string> {
-  const cookie = getSessionCookie();
+  return headersForCookie(getSessionCookie());
+}
+
+function headersForCookie(cookie: string): Record<string, string> {
   const expoOrigin = getNativeExpoOrigin();
 
   return {
@@ -43,20 +50,14 @@ export function getAuthHeaders(): Record<string, string> {
 
 export async function getAuthHeadersAsync(): Promise<Record<string, string>> {
   let cookie = await getSessionCookieAsync();
-  if (!cookie) {
+  // Only a signed-in session can be waiting on its cookie write; signed-out requests have none to wait for.
+  if (!cookie && getSessionDataScope()) {
     const didFindCookie = await waitForSessionCookie(750, 50);
     if (didFindCookie) {
       cookie = await getSessionCookieAsync();
     }
   }
-  const expoOrigin = getNativeExpoOrigin();
-
-  return {
-    ...encryptionProtocolHeaders(),
-    ...(cookie ? { cookie } : {}),
-    ...(expoOrigin ? { "expo-origin": expoOrigin } : {}),
-    "x-skip-oauth-proxy": "true",
-  };
+  return headersForCookie(cookie);
 }
 
 let confirmingAuthError = false;

@@ -12,7 +12,7 @@ import { COMPOSE_SIGNED_DESCRIPTION, COMPOSE_SIGNED_LABEL } from "@workspace/cal
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
-import type { DraftSaveStatus } from "../../hooks/use-compose-draft-autosave";
+import type { DraftSaveStatus } from "@/hooks/use-compose-draft-autosave";
 
 const CLOSE_SIZE = 30;
 const SEND_SIZE = 32;

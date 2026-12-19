@@ -9,8 +9,8 @@ import {
 } from "@workspace/calendar-core";
 import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import type { JmapIdentity } from "@/lib/mail/types";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import {
   PaletteButton,
   PaletteNavRow,
@@ -20,7 +20,7 @@ import {
   PaletteSelectRow,
   PaletteSettingRow,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 const SIGNATURE_POSITION_OPTIONS = [
   { value: "above_quote", label: "Above quoted text" },

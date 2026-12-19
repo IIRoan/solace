@@ -23,7 +23,7 @@
     "dev:mobile": "bun run ./scripts/dev-mobile.ts",
     "cloudflared": "bun run ./scripts/cloudflared.ts",
     "dev:notifications": "cargo xtask dev notifications",
-    "lint": "bun run check:rules && bun run notices --check && bun run --cwd packages/mail-editor check:webview && cd apps/web && bun run lint && cd ../native-calendar && bun run lint && cd ../native-mail && bun run lint && cd ../../packages/native-core && bun run lint",
+    "lint": "bun run check:rules && bun run notices --check && bun run --cwd packages/mail-editor check:webview && cd apps/web && bun run lint && cd ../native-calendar && bun run lint && cd ../native-mail && bun run lint && cd ../../packages/native-core && bun run lint && cd ../ui && bun run lint",
     "check:rules": "bun run scripts/check-repo-rules.ts",
     "notices": "bun run scripts/third-party-notices.ts",
     "lint:react-doctor": "bun run --cwd apps/web lint:react-doctor && bun run --cwd packages/ui lint:react-doctor",
@@ -36,10 +36,9 @@
     "test:ui:coverage": "cd packages/ui && bun run test:coverage",
     "test:native": "cd packages/native-core && bun run test && cd ../../apps/native-calendar && bun run test && cd ../native-mail && bun run test",
     "test:notifications": "cargo test -p solace-notifications",
-    "test:ci": "bun run scripts/run-tests.ts --coverage",
     "test:e2e:web": "playwright test -c e2e/web/playwright.config.ts",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
-    "doctor": "npx react-doctor@latest"
+    "doctor": "react-doctor --no-score"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",

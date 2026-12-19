@@ -52,6 +52,8 @@ const REVIVED_DATE_KEYS = [
   "lastSeenAt",
 ] as const;
 
+const revivedDateKeys = new Set<string>(REVIVED_DATE_KEYS);
+
 type RevivedDateKey = (typeof REVIVED_DATE_KEYS)[number];
 
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
@@ -366,15 +368,10 @@ export class HttpClient {
       return value;
     }
 
-    if (Array.isArray(value)) {
-      return value.map((item) => this.transformDates(item));
-    }
-
     if (typeof value === "object") {
-      const transformed: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
+      const transformed = value as Record<string, unknown>;
+      for (const key of Object.keys(transformed)) {
+        const item = transformed[key];
         if (key === "blindIndexTokens" && typeof item === "string") {
           try {
             const parsed = JSON.parse(item);
@@ -386,7 +383,7 @@ export class HttpClient {
         }
 
         if (
-          REVIVED_DATE_KEYS.some((dateKey) => dateKey === key) &&
+          revivedDateKeys.has(key) &&
           typeof item === "string"
         ) {
           const dateValue = new Date(item);

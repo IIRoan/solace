@@ -8,6 +8,7 @@ appId: ${APP_ID}
     file: type.yaml
     env:
       TEXT: Maestro retained event
+      VERIFY_TEXT: "true"
 - pressKey: Enter
 - waitForAnimationToEnd
 - tapOn: All day
@@ -66,6 +67,7 @@ appId: ${APP_ID}
     file: type.yaml
     env:
       TEXT: Maestro updated event
+      VERIFY_TEXT: "true"
 - assertVisible: Maestro updated event
 - pressKey: Enter
 - waitForAnimationToEnd

@@ -1,7 +1,8 @@
+import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import * as Updates from "expo-updates";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   BottomSheet,
   BottomSheetBody,
@@ -23,7 +24,7 @@ function restartApp() {
 /** Recovery drawer over the app background once a render error has taken the screens down. */
 export function AppErrorSheet({ onRetry }: { onRetry: () => void }) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   return (
     <View style={styles.screen}>

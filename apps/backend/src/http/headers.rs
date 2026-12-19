@@ -30,9 +30,7 @@ pub async fn security_headers(
     request: Request,
     next: Next,
 ) -> Response {
-    let path = request.uri().path().to_owned();
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
+    let path = request.uri().path();
     let csp = if path == AUTH_ERROR_PAGE_PATH {
         AUTH_ERROR_PAGE_CSP
     } else {
@@ -43,6 +41,8 @@ pub async fn security_headers(
     } else {
         "same-site"
     };
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
     set(headers, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(headers, header::X_FRAME_OPTIONS, "DENY");
     set(headers, header::REFERRER_POLICY, "no-referrer");
@@ -68,13 +68,17 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
     let origin = request
         .headers()
         .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let host = request_host(request.headers());
+        .and_then(|v| v.to_str().ok());
     let allowed = origin
-        .as_deref()
-        .filter(|origin| state.origins.is_allowed(origin, host.as_deref()));
-    let allowed = allowed.and_then(|origin| HeaderValue::from_str(origin).ok());
+        .filter(|origin| {
+            let host = if state.config.is_production {
+                None
+            } else {
+                request_host(request.headers())
+            };
+            state.origins.is_allowed(origin, host.as_deref())
+        })
+        .and_then(|origin| HeaderValue::from_str(origin).ok());
     // Browsers name the page on every cross-site write, form posts and no-cors fetches included; native apps and servers send no Origin. Better Auth's routes check their own.
     let writes = !matches!(
         *request.method(),

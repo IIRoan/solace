@@ -14,7 +14,6 @@ import React, {
 import { createLogger } from "@workspace/logger";
 import {
   Calendar,
-  CreateCalendarData,
   CalendarView,
 } from "./types";
 import {
@@ -36,28 +35,16 @@ const PRERENDER_CALENDAR_DATE = new Date(0);
 const subscribeNever = () => () => {};
 
 interface CalendarContextType {
-  // Date management
   currentDate: Date;
   setCurrentDate: (date: Date) => void;
-  clearSavedDate: () => void; // Utility to clear localStorage date
 
-  // View management
   currentView: CalendarView;
   setCurrentView: (view: CalendarView) => void;
 
-  // Calendar management
   calendars: Calendar[];
-  setCalendars: (calendars: Calendar[]) => void;
-  addCalendar: (calendarData: CreateCalendarData) => Promise<void>;
   toggleCalendarVisibility: (calendarId: string) => void;
   isCalendarVisible: (calendarId: string) => boolean;
   getVisibleCalendars: () => Calendar[];
-  refreshCalendars: () => Promise<void>;
-
-  // Legacy color visibility (for backward compatibility)
-  visibleColors: string[];
-  toggleColorVisibility: (color: string) => void;
-  isColorVisible: (color: string | undefined) => boolean;
 }
 
 const CalendarContext = createContext<CalendarContextType | undefined>(
@@ -78,12 +65,10 @@ interface CalendarProviderProps {
   children: ReactNode;
   defaultView?: CalendarView;
   initialCalendars?: Calendar[];
-  onCreateCalendar?: (calendarData: CreateCalendarData) => Promise<Calendar>;
   onUpdateCalendar?: (
     id: string,
     updates: Partial<Calendar>,
   ) => Promise<Calendar>;
-  onRefreshCalendars?: () => Promise<Calendar[]>;
   /** Told about every date the calendar moves to, so a data layer above the provider can follow without an effect. */
   onCurrentDateChange?: (date: Date) => void;
 }
@@ -141,15 +126,6 @@ export function useBootstrapCalendarDate(): Date {
   );
 }
 
-function calendarListKey(calendars: Calendar[]): string {
-  return calendars
-    .map(
-      (calendar) =>
-        `${calendar.id}:${calendar.name}:${calendar.color}:${calendar.kind}:${calendar.isVisible}:${calendar.isDefault}:${calendar.isPublic}:${calendar.isSyncOnly}`,
-    )
-    .join("|");
-}
-
 function validateCalendarDate(date: Date | string | null | undefined): Date {
   if (!date) {
     return new Date();
@@ -205,42 +181,6 @@ function useStoredCalendarView(defaultView: CalendarView) {
   return { currentView, setCurrentView };
 }
 
-function useCalendarList(initialCalendars: Calendar[]) {
-  const sourceKey = calendarListKey(initialCalendars);
-  const [replacement, setReplacement] = useState<{
-    calendars: Calendar[];
-    sourceKey: string;
-  } | null>(null);
-  const [extrasById, setExtrasById] = useState<Record<string, Calendar>>({});
-
-  const calendars = useMemo(() => {
-    const base =
-      replacement?.sourceKey === sourceKey
-        ? replacement.calendars
-        : initialCalendars;
-    const byId = new Map(base.map((calendar) => [calendar.id, calendar]));
-    for (const extra of Object.values(extrasById)) {
-      if (!byId.has(extra.id)) {
-        byId.set(extra.id, extra);
-      }
-    }
-    return [...byId.values()];
-  }, [extrasById, initialCalendars, replacement, sourceKey]);
-
-  const setCalendars = useCallback(
-    (next: Calendar[]) => {
-      setReplacement({ calendars: next, sourceKey });
-    },
-    [sourceKey],
-  );
-
-  const addLocalCalendar = useCallback((calendar: Calendar) => {
-    setExtrasById((prev) => ({ ...prev, [calendar.id]: calendar }));
-  }, []);
-
-  return { calendars, setCalendars, addLocalCalendar };
-}
-
 function resolveCalendarVisibility(
   calendarId: string,
   storedVisibility: Record<string, boolean>,
@@ -258,9 +198,7 @@ export function CalendarProvider({
   children,
   defaultView = "month",
   initialCalendars = EMPTY_CALENDARS,
-  onCreateCalendar,
   onUpdateCalendar,
-  onRefreshCalendars,
   onCurrentDateChange,
 }: CalendarProviderProps) {
   const bootstrappedDate = useBootstrapCalendarDate();
@@ -268,8 +206,7 @@ export function CalendarProvider({
   const currentDate = overrideDate ?? bootstrappedDate;
 
   const { currentView, setCurrentView } = useStoredCalendarView(defaultView);
-  const { calendars, setCalendars, addLocalCalendar } =
-    useCalendarList(initialCalendars);
+  const calendars = initialCalendars;
   const storedVisibility = useSyncExternalStore(
     subscribeCalendarVisibility,
     getCalendarVisibilitySnapshot,
@@ -279,16 +216,6 @@ export function CalendarProvider({
   const syncTimeoutRef = useRef<{ id: ReturnType<typeof setTimeout> | null }>({
     id: null,
   });
-  const visibleColors = useMemo(
-    () =>
-      calendars.flatMap((calendar) =>
-        resolveCalendarVisibility(calendar.id, storedVisibility, calendars)
-          ? [calendar.color]
-          : [],
-      ),
-    [calendars, storedVisibility],
-  );
-
   const syncPendingUpdates = useCallback(async () => {
     if (!onUpdateCalendar || pendingUpdatesRef.current.size === 0) return;
 
@@ -346,23 +273,6 @@ export function CalendarProvider({
     };
   }, []);
 
-  const addCalendar = useCallback(
-    async (calendarData: CreateCalendarData) => {
-      if (!onCreateCalendar) {
-        return;
-      }
-
-      try {
-        const newCalendar = await onCreateCalendar(calendarData);
-        addLocalCalendar(newCalendar);
-      } catch (error) {
-        log.error("Failed to create calendar:", error);
-        throw error;
-      }
-    },
-    [addLocalCalendar, onCreateCalendar],
-  );
-
   const toggleCalendarVisibility = useCallback(
     (calendarId: string) => {
       const currentVisibility = resolveCalendarVisibility(
@@ -386,19 +296,6 @@ export function CalendarProvider({
     [calendars, syncPendingUpdates],
   );
 
-  const refreshCalendars = useCallback(async () => {
-    if (!onRefreshCalendars) {
-      return;
-    }
-
-    try {
-      setCalendars(await onRefreshCalendars());
-    } catch (error) {
-      log.error("Failed to refresh calendars:", error);
-      throw error;
-    }
-  }, [onRefreshCalendars, setCalendars]);
-
   const isCalendarVisible = useCallback(
     (calendarId: string) =>
       resolveCalendarVisibility(calendarId, storedVisibility, calendars),
@@ -411,16 +308,6 @@ export function CalendarProvider({
     );
   }, [calendars, storedVisibility]);
 
-  const toggleColorVisibility = useCallback((_color: string) => {}, []);
-
-  const isColorVisible = useCallback(
-    (color: string | undefined) => {
-      if (!color) return true;
-      return visibleColors.includes(color);
-    },
-    [visibleColors],
-  );
-
   const setCurrentDateWithPersistence = useCallback(
     (date: Date) => {
       const nextDate = validateCalendarDate(date);
@@ -430,46 +317,26 @@ export function CalendarProvider({
     [onCurrentDateChange],
   );
 
-  const clearSavedDate = useCallback(() => {
-    const now = new Date();
-    setOverrideDate(now);
-    onCurrentDateChange?.(now);
-  }, [onCurrentDateChange]);
-
   const value = useMemo(
     () => ({
       currentDate,
       setCurrentDate: setCurrentDateWithPersistence,
-      clearSavedDate,
       currentView,
       setCurrentView,
       calendars,
-      setCalendars,
-      addCalendar,
       toggleCalendarVisibility,
       isCalendarVisible,
       getVisibleCalendars,
-      refreshCalendars,
-      visibleColors,
-      toggleColorVisibility,
-      isColorVisible,
     }),
     [
-      addCalendar,
       calendars,
-      clearSavedDate,
       currentDate,
       currentView,
       getVisibleCalendars,
       isCalendarVisible,
-      isColorVisible,
-      refreshCalendars,
-      setCalendars,
       setCurrentDateWithPersistence,
       setCurrentView,
       toggleCalendarVisibility,
-      toggleColorVisibility,
-      visibleColors,
     ],
   );
 

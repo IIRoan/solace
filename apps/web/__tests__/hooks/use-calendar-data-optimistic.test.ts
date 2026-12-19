@@ -2,16 +2,16 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { QueryClient } from "@tanstack/react-query";
 import { EVENTS_QUERY_KEY } from "@workspace/calendar-core";
 
-jest.mock("../../lib/calendar-api-service", () => ({ calendarApiService: {} }));
-jest.mock("../../lib/e2ee-notification-title", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({ calendarApiService: {} }));
+jest.mock("@/lib/e2ee-notification-title", () => ({
   encryptReminderTitle: jest.fn(),
 }));
 
-import type { CalendarEvent } from "../../lib/types/calendar";
+import type { CalendarEvent } from "@workspace/calendar-core";
 import {
   patchCachedEventTiming,
   restoreEventCache,
-} from "../../hooks/use-calendar-data";
+} from "@/hooks/use-calendar-data";
 
 const standup = {
   id: "event-1",

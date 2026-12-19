@@ -221,17 +221,17 @@ jest.mock("lucide-react", () => {
   });
 });
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: ({ email }: { email: string }) => (
     <div data-testid="sender-avatar">{email[0]?.toUpperCase()}</div>
   ),
 }));
 
-jest.mock("../../components/mail/attachment-preview-dialog", () => ({
+jest.mock("@/components/mail/attachment-preview-dialog", () => ({
   PdfAttachmentThumbnail: () => <div data-testid="pdf-thumbnail" />,
 }));
 
-jest.mock("../../lib/mail/message-security", () => ({
+jest.mock("@/lib/mail/message-security", () => ({
   classifyMessageEncryption: jest.fn(() => "plain"),
   extractMessageBodies: (msg: any) => ({
     text: msg.bodyValues?.["1"]?.value ?? null,
@@ -239,7 +239,7 @@ jest.mock("../../lib/mail/message-security", () => ({
   }),
 }));
 
-jest.mock("../../components/mail/mail-helpers", () => ({
+jest.mock("@/components/mail/mail-helpers", () => ({
   formatAddressFull: (addresses: any[]) =>
     addresses?.map((a: any) => a.email).join(", ") ?? "",
   formatMessageDate: (value: string) => value,
@@ -264,10 +264,10 @@ import { toast } from "sonner";
 import {
   MessageReader,
   type MessageReaderProps,
-} from "../../components/mail/message-reader";
+} from "@/components/mail/message-reader";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { takeNewEventSeed } from "@/lib/new-event-seed";
-import { composeBridgeRef } from "../../components/mail/mail-compose-bridge";
+import { composeBridgeRef } from "@/components/mail/mail-compose-bridge";
 
 const mockToast = jest.mocked(toast);
 

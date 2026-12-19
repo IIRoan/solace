@@ -1,3 +1,4 @@
+import { userSettingsQueryOptions } from "@workspace/native-core/lib/user-settings-query";
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
@@ -5,20 +6,16 @@ import type {
   UserSettings,
 } from "@workspace/calendar-core";
 import { getErrorMessage } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/api";
-import { QUERY_KEYS } from "../lib/query-keys";
-import { useToast } from "../providers/ToastProvider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 export function useNativeUserSettings() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(new Set());
 
-  const query = useQuery({
-    queryKey: QUERY_KEYS.settings(),
-    queryFn: () => calendarApiService.getUserSettings(),
-    staleTime: 5 * 60 * 1000,
-  });
+  const query = useQuery(userSettingsQueryOptions());
 
   const updateSettingsMutation = useMutation({
     mutationFn: (input: {
@@ -78,11 +75,12 @@ export function useNativeUserSettings() {
     },
   });
 
+  const { mutate } = updateSettingsMutation;
   const updateSetting = useCallback(
     (update: UpdateSettingsRequest) => {
-      updateSettingsMutation.mutate({ update });
+      mutate({ update });
     },
-    [updateSettingsMutation],
+    [mutate],
   );
 
   return {

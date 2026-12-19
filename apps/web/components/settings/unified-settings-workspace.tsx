@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, Loader2, Mail } from "lucide-react";
-import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
+import {
+  summarizeLinkedAuthAccounts,
+  parseWorkingDays,
+  type UserSettings,
+} from "@workspace/calendar-core";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useSession } from "@/lib/auth-client";
-import { parseWorkingDays } from "@/lib/calendar-view-model";
 import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
-import type { UserSettings } from "@/lib/types/calendar";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import { useEventTrash } from "@/hooks/use-event-trash";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
@@ -28,27 +30,27 @@ import {
   persistProfileUpdate,
   persistSettingsReset,
   persistSettingsUpdate,
-} from "../command-palette/command-palette-actions";
+} from "@/components/command-palette/command-palette-actions";
 import {
   initialBusyState,
   paletteBusyReducer,
-} from "../command-palette/command-palette-ui-state";
-import { CalendarDefaultsSettings } from "../command-palette/calendar-defaults-settings";
-import { InviteSettings } from "../command-palette/invite-settings";
-import { NotificationSettings } from "../command-palette/notification-settings";
-import { PaletteBesidePanes } from "../command-palette/palette-beside";
+} from "@/components/command-palette/command-palette-ui-state";
+import { CalendarDefaultsSettings } from "@/components/command-palette/calendar-defaults-settings";
+import { InviteSettings } from "@/components/command-palette/invite-settings";
+import { NotificationSettings } from "@/components/command-palette/notification-settings";
+import { PaletteBesidePanes } from "@/components/command-palette/palette-beside";
 import {
   PaletteButton,
   PaletteSettingRow,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { RiftboundSettings } from "../command-palette/riftbound-settings";
-import { CommandPaletteSettingsList } from "../command-palette/settings-list";
-import { TimeRegionSettings } from "../command-palette/time-region-settings";
-import { TransitionContainer } from "../command-palette/transition-container";
-import { MailSignaturesPanel } from "../mail/mail-signatures-panel";
-import { MailTemplatesPanel } from "../mail/mail-templates-panel";
-import { TrustedSendersPanel } from "../mail/trusted-senders-panel";
+} from "@/components/command-palette/palette-ui";
+import { RiftboundSettings } from "@/components/command-palette/riftbound-settings";
+import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
+import { TimeRegionSettings } from "@/components/command-palette/time-region-settings";
+import { TransitionContainer } from "@/components/command-palette/transition-container";
+import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
+import { MailTemplatesPanel } from "@/components/mail/mail-templates-panel";
+import { TrustedSendersPanel } from "@/components/mail/trusted-senders-panel";
 import { GeneralSettings } from "./general-settings";
 import {
   ListsPreferencesSettingsView,

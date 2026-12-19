@@ -30,8 +30,8 @@ import {
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "../../lib/list-section-icons";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "@/lib/list-section-icons";
 import {
   dropNearness,
   dropSlotIndex,
@@ -39,7 +39,7 @@ import {
   dropStageIndex,
   type ListBox,
   type ListSlot,
-} from "../../lib/lists-sheet";
+} from "@/lib/lists-sheet";
 import { ListIdeaTile } from "./ListIdeaTile";
 
 const LIFT_DELAY_MS = 280;

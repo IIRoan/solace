@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { argon2id } from "hash-wasm";
 import { mailVaultFixtures } from "../../../../packages/calendar-core/src/__tests__/fixtures/mail-vault-fixtures";
-import { unlockEncryptedMailVault } from "../../lib/mail/vault-crypto";
-import { deriveVaultKeyBytes } from "../../lib/mail/vault-kdf";
-import { mailCryptoWorkerClient } from "../../lib/mail/worker-client";
+import { unlockEncryptedMailVault } from "@/lib/mail/vault-crypto";
+import { deriveVaultKeyBytes } from "@/lib/mail/vault-kdf";
+import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 
 jest.mock("hash-wasm", () => ({
   argon2id: jest.fn(async () => {
     throw new Error("WASM KDF must not run");
   }),
 }));
-jest.mock("../../lib/mail/worker-client", () => ({
+jest.mock("@/lib/mail/worker-client", () => ({
   mailCryptoWorkerClient: {
     deriveVaultKey: jest.fn(async () => {
       throw new Error("Worker must not run");

@@ -11,6 +11,7 @@ import type {
   CreateEventRequest,
   UpdateEventRequest,
 } from "@workspace/calendar-core";
+import { hydrateEncryptedEventWithoutSession } from "./hydration";
 import {
   hydrateEncryptedNameWithoutSession,
   withoutPlaintextEventContent,
@@ -69,6 +70,7 @@ export interface E2eeProvider {
   /** Decrypt a single encrypted event for display, or a read-only placeholder when it does not open here. */
   hydrateEncryptedEvent(event: CalendarEvent): Promise<CalendarEvent>;
 
+  /** `hydrateEncryptedEvent` for a list, opening each distinct ciphertext once; an event that fails alone gets the placeholder. */
   hydrateEncryptedEvents(events: CalendarEvent[]): Promise<CalendarEvent[]>;
 
   /** Keyed tokens of a value, used for ICS import ids; empty when no E2EE session is active. */
@@ -182,7 +184,13 @@ export class NoopE2eeProvider implements E2eeProvider {
   async hydrateEncryptedEvents(
     events: CalendarEvent[],
   ): Promise<CalendarEvent[]> {
-    return events;
+    return Promise.all(
+      events.map((event) =>
+        this.hydrateEncryptedEvent(event).catch(() =>
+          hydrateEncryptedEventWithoutSession(event),
+        ),
+      ),
+    );
   }
 
   async createBlindIndexTokens(_value: string): Promise<string[]> {

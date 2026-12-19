@@ -1,13 +1,13 @@
 "use client";
 
-import { formatShortcut, useIsApplePlatform } from "../../hooks/use-shortcut-label";
+import { formatShortcut, useIsApplePlatform } from "@workspace/ui/hooks/use-shortcut-label";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "../ui/dialog";
+} from "@workspace/ui/components/ui/dialog";
 import { CALENDAR_SHORTCUTS } from "./use-calendar-view-shortcuts";
 
 const KEY_CAP_CLASS =

@@ -15,8 +15,8 @@ import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { MAIL_LAYOUT } from "@workspace/native-core/components/mail/mail-ui";
-import { memoizeStyles } from "../../lib/memoize-styles";
-import type { MailSwipeSpec } from "../../lib/mail/mail-swipe-actions";
+import { memoizeStyles } from "@/lib/memoize-styles";
+import type { MailSwipeSpec } from "@/lib/mail/mail-swipe-actions";
 
 const ACTION_THRESHOLD = 88;
 const MAX_SWIPE = 140;

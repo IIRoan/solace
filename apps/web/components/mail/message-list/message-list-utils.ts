@@ -1,10 +1,11 @@
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import { buildMailboxThreadRows } from "@/lib/mail/conversation-thread";
+import { buildMailboxThreadRows } from "@workspace/calendar-core";
 import {
   buildMailPreviewSnippet,
   ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER,
 } from "@/lib/mail/mail-preview";
-import { formatAddress } from "../mail-helpers";
+
+export { formatThreadSenders } from "@workspace/calendar-core";
 
 /** One height for every row of a list: sender and date over subject, labels and files. */
 export const ROW_HEIGHT = 64;
@@ -29,18 +30,6 @@ export type MessageListItem =
 export function getListPreviewSnippet(message: JmapEmailMessage): string {
   const snippet = buildMailPreviewSnippet(message);
   return snippet === ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER ? "" : snippet;
-}
-
-export function formatThreadSenders(messages: JmapEmailMessage[]): string {
-  const uniqueSenders = Array.from(
-    new Set(messages.map((message) => formatAddress(message.from))),
-  );
-
-  if (uniqueSenders.length <= 2) {
-    return uniqueSenders.join(", ");
-  }
-
-  return `${uniqueSenders.slice(0, 2).join(", ")} +${uniqueSenders.length - 2}`;
 }
 
 export function buildMessageListThreadRows(

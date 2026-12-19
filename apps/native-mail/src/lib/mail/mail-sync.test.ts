@@ -3,8 +3,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailRuntime } from "./mail-runtime";
 import type { MailboxMessagesInfiniteData } from "./mail-message-cache";
+import type { JmapEmailChanges } from "@workspace/calendar-core";
 import type {
-  JmapEmailChanges,
   JmapEmailMessage,
   JmapEmailPlacement,
 } from "./types";

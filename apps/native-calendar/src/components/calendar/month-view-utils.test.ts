@@ -1,6 +1,7 @@
 import type { DecoratedCalendarEvent } from "@workspace/calendar-core";
-import { pickerDateToAllDayUtcRange, wallClockToUtc } from "@workspace/calendar-core";
+import { formatCalendarDayKey, groupEventsByCalendarDay, pickerDateToAllDayUtcRange, wallClockToUtc } from "@workspace/calendar-core";
 import {
+  buildMonthPages,
   MONTH_CHIP_GAP,
   MONTH_CHIP_HEIGHT,
   MONTH_DAY_NUMBER_HEIGHT,
@@ -45,6 +46,25 @@ function allDayEvent(id: string, day: Date): DecoratedCalendarEvent {
     updatedAt: new Date(),
   } as DecoratedCalendarEvent;
 }
+
+it("shares day buckets across adjacent grids without changing any day's events", () => {
+  const march = new Date(2026, 2, 1);
+  const events = [
+    timedEvent("cross", new Date(2026, 2, 31), [22, 0], new Date(2026, 3, 1), [2, 0]),
+    allDayEvent("first", new Date(2026, 3, 1)),
+  ];
+  const pages = buildMonthPages(march, 1, events, 1, TZ);
+  expect(pages).toHaveLength(3);
+  for (const page of pages) {
+    expect(page.eventsByDay).toBe(pages[0]?.eventsByDay);
+    const days = page.weeks.flat();
+    const expected = groupEventsByCalendarDay(events, { firstDay: days[0] ?? march, lastDay: days.at(-1) ?? march }, TZ);
+    for (const day of days) {
+      const key = formatCalendarDayKey(day);
+      expect(page.eventsByDay.get(key)).toEqual(expected.get(key));
+    }
+  }
+});
 
 describe("getMonthChipCapacity", () => {
   it("fits one chip when only one row is available", () => {

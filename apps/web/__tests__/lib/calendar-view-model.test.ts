@@ -10,11 +10,11 @@ import {
   parseWorkingDays,
   resolveCalendarLoadingState,
   transformCalendarEvents,
-} from "../../lib/calendar-view-model";
+} from "@workspace/calendar-core";
 import type {
   Calendar,
   CalendarEvent as AppCalendarEvent,
-} from "../../lib/types/calendar";
+} from "@workspace/calendar-core";
 import type { CalendarEvent as UiCalendarEvent } from "@workspace/ui/components/calendar";
 
 function calendarFixture(overrides: Partial<Calendar> = {}): Calendar {

@@ -40,8 +40,12 @@ pub async fn report(state: &AppState, user: &RouteUser) -> Result<EncryptionUpgr
     let trashed = trash_with_unbound_content(db, &user.id).await?;
     let reminders = events_with_unsealed_reminders(db, &user.id).await?;
     let invitations = corpus_page(db, &user.id, None, true, 1, 0).await?;
-    let settings = user_settings::Entity::find()
+    let unsealed_settings = user_settings::Entity::find()
+        .select_only()
+        .column(user_settings::Column::Id)
+        .filter(user_settings::Column::EncryptedPreferences.is_null())
         .filter(user_settings::Column::UserId.eq(&user.id))
+        .into_tuple::<String>()
         .one(db)
         .await?;
     let feeds = subscriptions_with_readable_names(db, &user.id).await?;
@@ -54,7 +58,7 @@ pub async fn report(state: &AppState, user: &RouteUser) -> Result<EncryptionUpgr
         events_with_retired_account_key: retired.into_iter().map(Into::into).collect(),
         trash_with_unbound_content: trashed,
         readable_invitations: i64::try_from(invitations.1).unwrap_or(i64::MAX),
-        unsealed_settings: settings.is_some_and(|row| row.encrypted_preferences.is_none()),
+        unsealed_settings: unsealed_settings.is_some(),
         subscriptions_with_readable_names: feeds.into_iter().map(Into::into).collect(),
         subscriptions_with_readable_urls: urls.into_iter().map(Into::into).collect(),
     })

@@ -11,8 +11,8 @@ import { Typography, TypographySize, TypographyWeight } from "@workspace/ui/sola
 import { useNextEvent } from "@/hooks/use-next-event";
 import { useNow } from "@/hooks/use-now";
 import { describeUpNext, formatTimeOfDay } from "@/lib/greeting";
-import { MessageReader } from "../message-reader";
-import type { MailAppContentController } from "../use-mail-app-content-controller";
+import { MessageReader } from "@/components/mail/message-reader";
+import type { MailAppContentController } from "@/components/mail/use-mail-app-content-controller";
 import { MailReaderLayer, useMailReaderDrawer } from "./mail-reader-layer";
 
 const log = createLogger("mail-app-detail-pane");
@@ -21,7 +21,7 @@ const log = createLogger("mail-app-detail-pane");
 const MASK = "-mt-[0.08em] -mb-[0.16em] overflow-hidden pt-[0.08em] pb-[0.16em]";
 
 const ComposeForm = dynamic(
-  () => import("../compose-dialog").then((m) => m.ComposeForm),
+  () => import("@/components/mail/compose-dialog").then((m) => m.ComposeForm),
   { ssr: false },
 );
 

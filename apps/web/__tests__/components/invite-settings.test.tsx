@@ -14,11 +14,11 @@ import { createRoot, type Root } from "react-dom/client";
 const mockRevokeInvite = jest.fn();
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
-jest.mock("../../hooks/use-invites", () => ({
+jest.mock("@/hooks/use-invites", () => ({
   useInvites: () => ({
     data: {
       invites: [
@@ -46,7 +46,7 @@ jest.mock("@workspace/ui/components/ui/tooltip", () => ({
   SimpleTooltip: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-import { InviteSettings } from "../../components/command-palette/invite-settings";
+import { InviteSettings } from "@/components/command-palette/invite-settings";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

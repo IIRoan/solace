@@ -25,13 +25,14 @@ import {
   formatPickerDate,
   getRepeatPresets,
   resolveTimeFormat,
+  type RecurrenceRule,
+  type UserSettings,
 } from "@workspace/calendar-core";
 import { Check, ChevronDown, Clock, Repeat } from "lucide-react";
 
 import { getRecurringRuleSummary } from "@/lib/event-editor-view-model";
 import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
-import type { RecurrenceRule, UserSettings } from "@/lib/types/calendar";
-import { RecurringEventForm } from "../command-palette/recurring-event-form";
+import { RecurringEventForm } from "@/components/command-palette/recurring-event-form";
 import { EventEditorRow } from "./event-editor-row";
 import { chipClass } from "./event-editor-styles";
 import type { EventEditorFormState } from "./types";

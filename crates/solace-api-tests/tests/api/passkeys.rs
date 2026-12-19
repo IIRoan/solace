@@ -136,7 +136,7 @@ async fn registration_options_follow_simplewebauthn() {
         challenge_cookie[0]
     );
     let options = ok(response.value());
-    assert_eq!(options["rp"], json!({"id": rp_id(&app), "name": "Rocani"}));
+    assert_eq!(options["rp"], json!({"id": rp_id(&app), "name": "Solace"}));
     assert_eq!(options["attestation"], json!("none"));
     assert_eq!(
         options["pubKeyCredParams"],

@@ -12,10 +12,8 @@ import type {
 export { isHiddenAttachment };
 
 export {
-  extractEncryptedBodyBlobId,
   extractMessageBodies,
   extractPgpMimeCiphertextBlobId,
-  extractTextBodyBlobId,
   messageHasVisibleAttachments,
   resolveInlinePgpArmoredCiphertext,
 } from "@workspace/calendar-core";
@@ -34,10 +32,6 @@ export function classifyMessageEncryption(
   // Rows omit body values, so their preview can be the only evidence of inline PGP.
   if (!message.bodyValues && containsArmoredPgpMessage(message.preview)) return "inline_pgp";
   return classifyBodyEncryption(message);
-}
-
-export function isEncryptedState(state: MessageEncryptionState): boolean {
-  return state !== "plain";
 }
 
 /** Attachments to show in the reader; PGP/MIME shows decrypted attachments only. */

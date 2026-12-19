@@ -601,3 +601,12 @@ describe("eventOverlapsZonedCalendarDay all-day semantics", () => {
     ).toBe(false);
   });
 });
+
+it("keeps zoned parts separate across alternating formatter lookups", () => {
+  const instant = new Date("2026-03-29T23:00:00Z");
+  for (const zone of ["UTC", "Europe/Amsterdam", "UTC", "Europe/Amsterdam"]) {
+    expect(getZonedDateParts(instant, zone)).toMatchObject(
+      zone === "UTC" ? { day: 29, hours: 23 } : { day: 30, hours: 1 },
+    );
+  }
+});

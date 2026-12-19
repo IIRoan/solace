@@ -11,15 +11,8 @@ use sea_orm::{
 use super::participants::Resolved;
 use crate::db::entities::{
     calendar, calendar_event, event_category, event_notification, event_participant,
-    mail_directory_entry, notification_log, recurrence_exception, user, user_settings,
+    mail_directory_entry, notification_log, recurrence_exception, user,
 };
-
-pub async fn user<C: ConnectionTrait>(
-    db: &C,
-    id: &str,
-) -> Result<Option<user::Model>, sea_orm::DbErr> {
-    user::Entity::find_by_id(id).one(db).await
-}
 
 pub async fn users_with_emails<C: ConnectionTrait>(
     db: &C,
@@ -38,16 +31,6 @@ pub async fn directory_entries<C: ConnectionTrait>(
     mail_directory_entry::Entity::find()
         .filter(mail_directory_entry::Column::Email.is_in(emails))
         .all(db)
-        .await
-}
-
-pub async fn settings<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-) -> Result<Option<user_settings::Model>, sea_orm::DbErr> {
-    user_settings::Entity::find()
-        .filter(user_settings::Column::UserId.eq(user_id))
-        .one(db)
         .await
 }
 
@@ -298,17 +281,13 @@ pub async fn delete_participants_by_email<C: ConnectionTrait>(
         .map(|_| ())
 }
 
-/// The `(eventId, email)` upsert `syncParticipants` writes.
+/// The `(eventId, email)` upsert `syncParticipants` writes; `existing` is the event's stored row for that address.
 pub async fn upsert_participant<C: ConnectionTrait>(
     db: &C,
     event_id: &str,
     participant: &Resolved,
+    existing: Option<event_participant::Model>,
 ) -> Result<(), sea_orm::DbErr> {
-    let existing = event_participant::Entity::find()
-        .filter(event_participant::Column::EventId.eq(event_id))
-        .filter(event_participant::Column::Email.eq(participant.email.as_str()))
-        .one(db)
-        .await?;
     let mut row = match existing {
         Some(row) => row.into(),
         None => event_participant::ActiveModel {
@@ -488,19 +467,16 @@ pub async fn corpus_page<C: ConnectionTrait>(
     offset: u64,
 ) -> Result<(Vec<calendar_event::Model>, u64), sea_orm::DbErr> {
     let condition = corpus_condition(user_id, updated_after, readable_invitations);
-    let events = calendar_event::Entity::find()
-        .filter(condition.clone())
-        .order_by_asc(calendar_event::Column::UpdatedAt)
-        .order_by_asc(calendar_event::Column::Id)
-        .limit(limit)
-        .offset(offset)
-        .all(db)
-        .await?;
-    let total = calendar_event::Entity::find()
-        .filter(condition)
-        .count(db)
-        .await?;
-    Ok((events, total))
+    tokio::try_join!(
+        calendar_event::Entity::find()
+            .filter(condition.clone())
+            .order_by_asc(calendar_event::Column::UpdatedAt)
+            .order_by_asc(calendar_event::Column::Id)
+            .limit(limit)
+            .offset(offset)
+            .all(db),
+        calendar_event::Entity::find().filter(condition).count(db),
+    )
 }
 
 /// A search hit with its calendar's and category's labels.

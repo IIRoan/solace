@@ -15,10 +15,10 @@ import {
   MobileEventCalendarProps,
 } from "./mobile-event-calendar";
 import { MobileCalendarOverlays } from "./mobile-calendar-overlays";
-import { MobileTopNav } from "../navigation/mobile-top-nav";
+import { MobileTopNav } from "@workspace/ui/components/navigation/mobile-top-nav";
 import { useCalendarContext } from "./calendar-context";
 import { CalendarEvent } from "./types";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 
 const SLIDES = ["previous", "current", "next"];
 
@@ -29,6 +29,7 @@ interface MobileCalendarWrapperProps extends MobileEventCalendarProps {
   footer?: React.ReactNode;
   onOpenCalendarManagement?: () => void;
   onOpenSearch?: () => void;
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -42,6 +43,7 @@ export function MobileCalendarWrapper({
   onOpenCalendarManagement,
   onOpenSearch,
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   prefetchRange,
   className,
   ...props
@@ -166,6 +168,7 @@ export function MobileCalendarWrapper({
         calendars={calendars}
         currentView={currentView}
         getCachedEventsForRange={getCachedEventsForRange}
+        subscribeToCachedEvents={subscribeToCachedEvents}
         isCalendarsOpen={isCalendarsOpen}
         isQuickNavOpen={isQuickNavOpen}
         onCalendarsOpenChange={setIsCalendarsOpen}

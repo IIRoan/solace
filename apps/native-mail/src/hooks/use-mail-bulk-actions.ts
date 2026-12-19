@@ -2,13 +2,13 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { useMailMutations } from "../lib/mail/use-mail";
+import type { useMailMutations } from "@/lib/mail/use-mail";
 import {
   deleteForeverPrompt,
   messageCountLabel,
-} from "../lib/mail/mail-action-messages";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapMailbox, LabelDef } from "../lib/mail/types";
+} from "@/lib/mail/mail-action-messages";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
 import { useArchiveMailbox } from "./use-archive-mailbox";
 
@@ -44,8 +44,7 @@ export function useMailBulkActions({
   showMoveToast,
 }: MailBulkActionsParams) {
   const {
-    toggleFlagged,
-    setMessageLabel,
+    bulkSetKeyword,
     bulkMarkAsRead,
     bulkMarkAsUnread,
     bulkMoveToTrash,
@@ -63,8 +62,7 @@ export function useMailBulkActions({
     bulkMoveToTrash.isPending,
     bulkMoveToMailbox.isPending,
     bulkDestroyMessages.isPending,
-    toggleFlagged.isPending,
-    setMessageLabel.isPending,
+    bulkSetKeyword.isPending,
   ].some(Boolean);
 
   const handleBulkMarkRead = () => {
@@ -189,11 +187,7 @@ export function useMailBulkActions({
     setBulkActionPending(true);
     closeSheet();
     try {
-      await Promise.all(
-        ids.map((id) =>
-          toggleFlagged.mutateAsync({ messageId: id, flagged }),
-        ),
-      );
+      await bulkSetKeyword.mutateAsync({ ids, keyword: "$flagged", enabled: flagged });
       toast(successMessage);
       clearSelection();
     } catch (error) {
@@ -228,15 +222,7 @@ export function useMailBulkActions({
     setBulkActionPending(true);
     closeSheet();
     const applyLabel = async () => {
-      await Promise.all(
-        bulkIds.map((id) =>
-          setMessageLabel.mutateAsync({
-            messageId: id,
-            labelId,
-            assigned: true,
-          }),
-        ),
-      );
+      await bulkSetKeyword.mutateAsync({ ids: bulkIds, keyword: `label:${labelId}`, enabled: true });
       toast(
         `Applied "${label?.name ?? labelId}" to ${bulkIds.length} messages`,
       );

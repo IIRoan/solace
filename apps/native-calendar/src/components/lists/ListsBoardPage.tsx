@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   ActivityIndicator,
-  FlatList,
+  type FlatList,
   Image,
   Pressable,
   ScrollView,
@@ -12,7 +12,8 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import Animated, { useSharedValue, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import Animated, { useAnimatedScrollHandler, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
   LIST_STAGE_LABELS,
@@ -52,10 +53,10 @@ import {
   useNativeListSearch,
   useNativeListSections,
   useNativeListsPreferences,
-} from "../../hooks/use-lists";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
-import { pagerIndexAt, splitMosaic } from "../../lib/lists-sheet";
+} from "@/hooks/use-lists";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER } from "@/lib/list-section-icons";
+import { pagerIndexAt, splitMosaic } from "@/lib/lists-sheet";
 import { ListKindChips, ListStageSwitch } from "./ListControls";
 import { DraggableIdeaTile, ListDragLayer, useListDrag } from "./ListsDrag";
 
@@ -324,15 +325,32 @@ function StagePager({
   const [width, setWidth] = useState(0);
   const { settledInset } = useKeyboard();
   // Only a swipe moves the tabs as it goes; a tapped tab's own scroll would flick through the stages between.
-  const swiping = useRef(false);
-  const follow = (x: number) => {
-    const next = stages[pagerIndexAt(x, width, stages.length)];
-    if (next && next !== shown) onSettle(next);
+  const swiping = useSharedValue(false);
+  const count = stages.length;
+  const follow = (index: number) => {
+    const next = stages[index];
+    if (next) onSettle(next);
   };
+  const scroll = useAnimatedScrollHandler({
+    onBeginDrag: () => {
+      swiping.set(true);
+    },
+    onScroll: ({ contentOffset }) => {
+      if (!width) return;
+      const previous = pagerIndexAt(progress.get(), 1, count);
+      const next = pagerIndexAt(contentOffset.x, width, count);
+      progress.set(contentOffset.x / width);
+      if (swiping.get() && next !== previous) scheduleOnRN(follow, next);
+    },
+    onMomentumEnd: ({ contentOffset }) => {
+      swiping.set(false);
+      if (width) scheduleOnRN(follow, pagerIndexAt(contentOffset.x, width, count));
+    },
+  });
   return (
     <View style={styles.page} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       {width > 0 ? (
-        <FlatList
+        <Animated.FlatList<ListStage>
           key={`${stages.length}:${width}`}
           ref={pagerRef}
           data={stages}
@@ -347,18 +365,7 @@ function StagePager({
           // A new pager starts on the shown stage without a scroll event, so the stage pill is placed there by hand.
           onLayout={() => progress.set(Math.max(stages.indexOf(shown), 0))}
           scrollEventThrottle={16}
-          onScrollBeginDrag={() => {
-            swiping.current = true;
-          }}
-          onScroll={(event) => {
-            const x = event.nativeEvent.contentOffset.x;
-            progress.set(width > 0 ? x / width : 0);
-            if (swiping.current) follow(x);
-          }}
-          onMomentumScrollEnd={(event) => {
-            swiping.current = false;
-            follow(event.nativeEvent.contentOffset.x);
-          }}
+          onScroll={scroll}
           renderItem={({ item }) => (
             <ScrollView
               style={{ width }}

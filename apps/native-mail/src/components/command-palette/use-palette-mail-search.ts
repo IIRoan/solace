@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   buildJmapFilter,
@@ -6,11 +7,10 @@ import {
   searchIndexedMailboxMessages,
   type ParsedMailSearch,
 } from "@workspace/calendar-core";
-import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailRuntime } from "../../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../../lib/mail/types";
-import { readNativeTitleIndexSnapshot } from "../../lib/search/private-title-index";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
+import { loadStoredMailDocuments } from "@/lib/search/stored-mail-documents";
 
 type PaletteMailSearchInput = {
   runtime: MailRuntime;
@@ -40,13 +40,9 @@ async function searchPaletteMail(
       limit,
     );
   }
-  const accountId = getActiveE2eeSession()?.userId;
-  // While the index builds or recovers this finds nothing, rather than sending the words to the server.
-  const snapshot = accountId
-    ? await readNativeTitleIndexSnapshot(accountId).catch(() => null)
-    : null;
+  const { documents } = await loadStoredMailDocuments();
   return searchIndexedMailboxMessages({
-    documents: (snapshot?.documents ?? []).filter((document) => document.source === "mail"),
+    documents,
     mailboxId: scope,
     text: parsed.text,
     conditions: filters.conditions,
@@ -69,11 +65,16 @@ export function usePaletteMailSearch(
     timezone?: string;
   },
 ) {
+  const instance = useId();
+  const [last, setLast] = useState({ query, local: options.searchesLocally, revision: 0 });
+  const changed = query !== last.query || last.local !== options.searchesLocally;
+  const revision = changed ? last.revision + 1 : last.revision;
+  if (changed) setLast({ query, local: options.searchesLocally, revision });
   const canSearch = options.enabled && runtime && mailboxId;
   return useQuery({
     queryKey: QUERY_KEYS.paletteMailSearch(
       mailboxId ? resolveMailSearchScope(mailboxId, options.parsed.filters) : null,
-      query,
+      `${instance}-${revision}`,
     ),
     queryFn: canSearch
       ? () =>

@@ -5,7 +5,7 @@ import { Drawer as DrawerPrimitive } from "vaul";
 import { XIcon } from "lucide-react";
 
 import { cn } from "@workspace/ui/lib/utils";
-import { useDrawerViewport } from "../../hooks/use-drawer-viewport";
+import { useDrawerViewport } from "@workspace/ui/hooks/use-drawer-viewport";
 
 function Drawer({
   ...props

@@ -12,11 +12,11 @@ import {
 } from "@workspace/ui/solace";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
 import { ReaderActionIcon } from "./message-reader-action-button";
-import { LabelPickerPanel } from "../label-picker-panel";
+import { LabelPickerPanel } from "@/components/mail/label-picker-panel";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 function Shortcut({ keys }: { keys: string }) {
   return <kbd className="font-sans text-xs text-[var(--text-tertiary)]">{keys}</kbd>;

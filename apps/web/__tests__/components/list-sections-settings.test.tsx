@@ -7,7 +7,7 @@ import { DEFAULT_LIST_SECTIONS, type ListSection } from "@workspace/calendar-cor
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-import { ListSectionsSettings } from "../../components/lists/list-sections-settings";
+import { ListSectionsSettings } from "@/components/lists/list-sections-settings";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

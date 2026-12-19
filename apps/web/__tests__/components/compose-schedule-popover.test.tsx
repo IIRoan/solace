@@ -10,7 +10,7 @@ jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 import {
   ComposeSchedulePopover,
   type ComposeScheduling,
-} from "../../components/mail/compose-schedule-popover";
+} from "@/components/mail/compose-schedule-popover";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

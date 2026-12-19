@@ -19,7 +19,7 @@ jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
     ).nativeLightTheme,
   }),
 }));
-jest.mock("../../lib/mail/mail-trust", () => ({ mailTrustReviewBridge: {} }));
+jest.mock("@/lib/mail/mail-trust", () => ({ mailTrustReviewBridge: {} }));
 jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheet: ({ children }: { children: ReactNode }) => (
     <div role="dialog">{children}</div>

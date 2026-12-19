@@ -1,9 +1,5 @@
 import { createElement, Fragment } from "react";
-import {
-  SHEET_CHROME_DISPLAY_NAMES,
-  isSheetContentPanTarget,
-  splitSheetChildren,
-} from "./sheet-children";
+import { splitSheetChildren } from "./sheet-children";
 
 function named(displayName: string) {
   function Child() {
@@ -33,15 +29,5 @@ describe("splitSheetChildren", () => {
     expect(footer).toMatchObject({ type: Footer });
     expect(body).toHaveLength(1);
     expect(body[0]).toMatchObject({ type: Body });
-    expect(isSheetContentPanTarget(header)).toBe(false);
-    expect(isSheetContentPanTarget(footer)).toBe(false);
-    expect(isSheetContentPanTarget(body[0])).toBe(true);
-  });
-
-  it("treats only header and footer as sheet chrome", () => {
-    expect(SHEET_CHROME_DISPLAY_NAMES).toEqual([
-      "BottomSheetHeader",
-      "BottomSheetFooter",
-    ]);
   });
 });

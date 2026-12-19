@@ -11,6 +11,7 @@ import * as z from "@workspace/calendar-core/zod";
 import { parseEncryptedJsonPayload, type E2eeProvider } from "@workspace/e2ee";
 import type { HttpClient } from "./http-client";
 
+const textEncoder = new TextEncoder();
 const PROGRESS_AAD = "retained-content-progress:v1";
 const MAX_PAGES = 4;
 const MAX_RECORDS = 128;
@@ -101,7 +102,7 @@ export async function resealRetainedContent(
     if (!isCurrent() || report.accountKeyVersion !== 2) return;
     const pageBytes = report.batch.reduce(
       (sum, record) =>
-        sum + new TextEncoder().encode(record.encryptedContent).byteLength,
+        sum + textEncoder.encode(record.encryptedContent).byteLength,
       0,
     );
     bytes += pageBytes;

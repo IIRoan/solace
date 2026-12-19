@@ -33,23 +33,53 @@ fn generation(column: &str) -> String {
     format!("public.solace_retained_content_generation({column})")
 }
 
-async fn count<C: ConnectionTrait>(
+async fn inventory_counts<C: ConnectionTrait>(
     db: &C,
     owner: &str,
-    kind: &str,
-    source: &str,
-) -> Result<RetainedContentCount, AppError> {
-    let row = db.query_one_raw(Statement::from_sql_and_values(
+    sources: &[(&str, String, String)],
+) -> Result<Vec<RetainedContentCount>, AppError> {
+    let mut queries = Vec::new();
+    let mut add = |kind: &str, source: &str| {
+        let position = queries.len();
+        // OFFSET 0 keeps PostgreSQL from repeating the generation parser for each aggregate filter.
+        queries.push(format!(
+            "SELECT {position} AS ordinal, '{kind}' AS kind, count(*) AS total,
+             count(*) FILTER (WHERE generation = '1'::jsonb) AS generation_one,
+             count(*) FILTER (WHERE generation IS NULL OR generation NOT IN ('1'::jsonb, '2'::jsonb)) AS unclassified
+             FROM ({source} OFFSET 0) ciphertext"
+        ));
+    };
+    for (label, source, generation) in sources {
+        add(
+            label,
+            &format!("SELECT {generation} AS generation FROM ({source}) records"),
+        );
+    }
+    for (kind, source) in [
+        ("liveEvents", format!("SELECT {} AS generation FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted'", generation("encrypted_content"))),
+        ("pendingReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1 AND NOT n.is_sent AND n.is_enabled AND n.notification_time > (now() AT TIME ZONE 'UTC')".into()),
+        ("storedReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1".into()),
+        ("trashedReminders", format!("SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) n WHERE t.user_id = $1", targets::trash_array("reminders"))),
+    ] {
+        add(kind, &source);
+    }
+    let sql = format!("{} ORDER BY ordinal", queries.join(" UNION ALL "));
+    db.query_all_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        format!("SELECT count(*) AS total, count(*) FILTER (WHERE generation = '1'::jsonb) AS generation_one, count(*) FILTER (WHERE generation IS NULL OR generation NOT IN ('1'::jsonb, '2'::jsonb)) AS unclassified FROM ({source}) ciphertext"),
+        sql,
         [owner.into()],
-    )).await?.ok_or_else(|| AppError::internal("retained count missing"))?;
-    Ok(RetainedContentCount {
-        kind: kind.into(),
-        total: row.try_get("", "total")?,
-        generation_one: row.try_get("", "generation_one")?,
-        unclassified: row.try_get("", "unclassified")?,
+    ))
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(RetainedContentCount {
+            kind: row.try_get("", "kind")?,
+            total: row.try_get("", "total")?,
+            generation_one: row.try_get("", "generation_one")?,
+            unclassified: row.try_get("", "unclassified")?,
+        })
     })
+    .collect()
 }
 
 pub async fn inventory(
@@ -71,11 +101,7 @@ pub async fn inventory(
         )
         .await?;
     let account_key_version = super::service::account_key_version(&db, &user.id).await?;
-    let mut counts = Vec::new();
-    let mut batch: Vec<RetainedContent> = Vec::new();
-    let mut bytes = 0;
-    let mut more = false;
-    for (index, kind) in KINDS.into_iter().enumerate() {
+    let sources = KINDS.map(|kind| {
         let (label, source) = targets::source(kind);
         let generation = if targets::notification(kind) {
             "NULL::jsonb".into()
@@ -87,15 +113,18 @@ pub async fn inventory(
         } else {
             generation("content")
         };
-        counts.push(
-            count(
-                &db,
-                &user.id,
-                label,
-                &format!("SELECT {generation} AS generation FROM ({source}) records"),
-            )
-            .await?,
-        );
+        (label, source, generation)
+    });
+    let counts = inventory_counts(&db, &user.id, &sources).await?;
+    let mut batch: Vec<RetainedContent> = Vec::new();
+    let mut bytes = 0;
+    let mut more = false;
+    for (index, kind) in KINDS.into_iter().enumerate() {
+        let (_, source, generation) = &sources[index];
+        let count = &counts[index];
+        if count.total == 0 || (!targets::notification(kind) && count.generation_one == 0) {
+            continue;
+        }
         if account_key_version < 2 || more || after_kind_index.is_some_and(|after| index < after) {
             continue;
         }
@@ -123,14 +152,6 @@ pub async fn inventory(
                 event_id: row.try_get("", "event_id")?,
             });
         }
-    }
-    for (kind, source) in [
-        ("liveEvents", format!("SELECT {} AS generation FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted'", generation("encrypted_content"))),
-        ("pendingReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1 AND NOT n.is_sent AND n.is_enabled AND n.notification_time > (now() AT TIME ZONE 'UTC')".into()),
-        ("storedReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1".into()),
-        ("trashedReminders", format!("SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) n WHERE t.user_id = $1", targets::trash_array("reminders"))),
-    ] {
-        counts.push(count(&db, &user.id, kind, &source).await?);
     }
     db.commit().await?;
     let next_cursor = if more {

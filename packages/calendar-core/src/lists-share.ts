@@ -2,7 +2,7 @@ import type { Schema } from "@workspace/api-contracts";
 import { AES_GCM_KEY_BYTES } from "./crypto-policy";
 import type { ListIdea } from "./lists";
 import { listSectionsSchema, type ListSection } from "./lists-sections";
-import { base64UrlToBytes, bytesToBase64Url } from "./search-index-crypto";
+import { base64UrlToBytes, bytesToBase64Url } from "./byte-encoding";
 import * as z from "./zod";
 
 export type ListShareMember = Schema<"ListShareMember">;

@@ -1,4 +1,8 @@
-import { MAIL_PQ_VAULT_VERSION } from "@workspace/calendar-core/mail-key-rotation";
+import {
+  buildVaultEnvelope,
+  parseUserKeyVault,
+  type VaultEnvelope,
+} from "@workspace/calendar-core/mail-vault-envelope";
 import { mailVaultKdfParamsSchema } from "@workspace/calendar-core/mail-vault-kdf";
 import {
   ARGON2ID_DEFAULTS,
@@ -9,14 +13,6 @@ import type {
   MailVaultKdfParams,
   UserKeyVault,
 } from "./types";
-
-/** Version 2 envelopes hold version 2 vaults, which apps that only read version 1 refuse instead of half-loading. */
-type VaultEnvelope = {
-  version: 1 | 2;
-  algorithm: "AES-GCM-256";
-  ivB64: string;
-  ciphertextB64: string;
-};
 
 function getCryptoRef(): Crypto {
   if (!globalThis.crypto?.subtle) {
@@ -127,12 +123,11 @@ export async function createEncryptedMailVault(
     key,
     toBufferSource(encodeUtf8(JSON.stringify(persistedVault))),
   );
-  const envelope: VaultEnvelope = {
-    version: vault.vaultVersion >= MAIL_PQ_VAULT_VERSION ? 2 : 1,
-    algorithm: "AES-GCM-256",
-    ivB64: bytesToBase64(iv),
-    ciphertextB64: bytesToBase64(new Uint8Array(ciphertext)),
-  };
+  const envelope = buildVaultEnvelope(
+    vault.vaultVersion,
+    bytesToBase64(iv),
+    bytesToBase64(new Uint8Array(ciphertext)),
+  );
 
   return {
     encryptedVaultB64: bytesToBase64(encodeUtf8(JSON.stringify(envelope))),
@@ -152,48 +147,10 @@ function isVaultEnvelope(value: unknown): value is VaultEnvelope {
   );
 }
 
-function isUserKeyVault(value: unknown): value is UserKeyVault {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.userId === "string" &&
-    typeof record.email === "string" &&
-    typeof record.publicKeyArmored === "string" &&
-    typeof record.publicKeyFingerprint === "string" &&
-    typeof record.encryptedPrivateKeyArmored === "string" &&
-    typeof record.kdfParams === "object" &&
-    record.kdfParams !== null &&
-    typeof record.vaultVersion === "number" &&
-    (record.previousKeys === undefined ||
-      (Array.isArray(record.previousKeys) &&
-        record.previousKeys.every(isPreviousKey)))
-  );
-}
-
-function isPreviousKey(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.publicKeyFingerprint === "string" &&
-    typeof record.privateKeyArmored === "string"
-  );
-}
-
 function parseVaultEnvelope(raw: string): VaultEnvelope {
   const parsed: unknown = JSON.parse(raw);
   if (!isVaultEnvelope(parsed)) {
     throw new Error("Invalid mail vault envelope");
-  }
-  return parsed;
-}
-
-function parseUserKeyVault(raw: string, envelope: VaultEnvelope): UserKeyVault {
-  const parsed: unknown = JSON.parse(raw);
-  if (
-    !isUserKeyVault(parsed) ||
-    parsed.vaultVersion >= MAIL_PQ_VAULT_VERSION !== (envelope.version === 2)
-  ) {
-    throw new Error("Invalid mail vault content");
   }
   return parsed;
 }

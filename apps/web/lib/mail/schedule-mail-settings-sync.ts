@@ -30,7 +30,7 @@ export function scheduleMailSettingsServerSync(): void {
       const generation = editGeneration;
       try {
         const { readLocalMailSyncedSettings, saveMailSyncedSettings } =
-          await import("../e2ee-mail-settings");
+          await import("@/lib/e2ee-mail-settings");
         const saved = await saveMailSyncedSettings(readLocalMailSyncedSettings());
         if (saved && generation === editGeneration) clearMailSettingsSyncPending();
       } catch {

@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink, Image, Paperclip, ShieldCheck } from "lucide-react";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailDisplaySettings } from "@/lib/mail/mail-display-settings";
 import {
   PaletteField,
@@ -9,7 +9,7 @@ import {
   PaletteSection,
   PaletteSelect,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 const REMOTE_IMAGES_OPTIONS = [
   { value: "ask", label: "Ask before loading" },

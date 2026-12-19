@@ -39,7 +39,7 @@ import { slideFadeIn } from "@workspace/ui/lib/motion";
 import { toast } from "@workspace/ui/lib/toast";
 import { useIsMobile, usePrefersReducedMotion } from "@workspace/ui/hooks";
 import type { CalendarEvent } from "@workspace/calendar-core";
-import { getAllMessageLabels } from "@/lib/mail/mail-labels";
+import { getAllMessageLabels } from "@workspace/calendar-core";
 import { isSpamMailboxRole } from "@/lib/mail/mail-mailbox-roles";
 import type { MailAttachment } from "@/lib/mail/types";
 import {
@@ -50,7 +50,7 @@ import {
   cleanInviteMailHtml,
   cleanInviteMailText,
 } from "@/lib/mail/invite-boilerplate";
-import { messageHasLoadedBody } from "@/lib/mail/mail-message-body";
+import { messageHasLoadedBody } from "@workspace/calendar-core";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import {
   resolveMailContentIsDark,
@@ -67,8 +67,6 @@ import {
   initialMessageReaderUiState,
   messageReaderChromeReducer,
   messageReaderUiReducer,
-  type MessageReaderChromeAction,
-  type MessageReaderUiAction,
 } from "./message-reader-ui-state";
 import type { MessageReaderProps } from "./message-reader-types";
 import { EMPTY_ARRAY, MOVE_EXCLUDED_ROLES } from "./message-reader/constants";
@@ -508,6 +506,8 @@ export function useMessageReaderController(props: MessageReaderProps) {
     </div>
   ) : null;
 
+  const isFlagged = message?.keywords?.["$flagged"] === true;
+  const messageLabels = message ? getAllMessageLabels(message, labels) : [];
   const viewModel = ((): MessageReaderViewModel | null => {
     if (!message) return null;
 
@@ -560,8 +560,8 @@ export function useMessageReaderController(props: MessageReaderProps) {
 
     return {
       message,
-      isFlagged: message?.keywords?.["$flagged"] === true,
-      messageLabels: getAllMessageLabels(message, labels),
+      isFlagged,
+      messageLabels,
       messageState: resolveMailAttachmentEncryption(classifyMessageEncryption(message), attachments),
       displayHtml,
       displayText,
@@ -600,8 +600,6 @@ export function useMessageReaderController(props: MessageReaderProps) {
     };
   })();
 
-  const isFlagged = message?.keywords?.["$flagged"] === true;
-  const messageLabels = message ? getAllMessageLabels(message, labels) : [];
 
   return {
     earlyReturn,
@@ -675,6 +673,3 @@ export function useMessageReaderController(props: MessageReaderProps) {
 export type MessageReaderController = ReturnType<
   typeof useMessageReaderController
 >;
-
-export type DispatchChrome = React.Dispatch<MessageReaderChromeAction>;
-export type DispatchMessageUi = React.Dispatch<MessageReaderUiAction>;

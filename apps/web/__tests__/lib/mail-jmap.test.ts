@@ -8,14 +8,14 @@ import {
   buildBearerAuthHeader,
   getPrimaryMailAccountId,
   normalizeJmapSession,
-} from "../../lib/mail/jmap-client";
-import type { JmapSession } from "../../lib/mail/types";
+} from "@/lib/mail/jmap-client";
+import type { JmapSession } from "@/lib/mail/types";
 
 const mockDisableAppendEncryption = jest.fn(async () => ({
   success: true,
   message: "Encrypt-on-append is off.",
 }));
-jest.mock("../../lib/mail/api-service", () => ({
+jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
     disableAppendEncryption: () => mockDisableAppendEncryption(),
   },
@@ -134,6 +134,51 @@ describe("mail JMAP helpers", () => {
 });
 
 describe("StalwartJmapClient", () => {
+  it.each([false, true])("loads thread rows by reference with a size fallback (%s)", async (tooLarge) => {
+    const calls: string[] = [];
+    const client = new StalwartJmapClient({
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        const rows = ["Email/get", { list: [{ id: "m" }] }, "g1"];
+        return Response.json({ methodResponses: calls.length > 1 ? [rows] : [
+          ["Thread/get", { list: [{ id: "thread", emailIds: ["m"] }] }, "c1"],
+          tooLarge ? ["error", { type: "requestTooLarge" }, "g1"] : rows,
+        ] });
+      },
+    });
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    expect(await client.getThreadMessages(session, "thread")).toEqual([{ id: "m" }]);
+    expect(calls[0]).toContain("/list/*/emailIds");
+    expect(calls).toHaveLength(tooLarge ? 2 : 1);
+    if (tooLarge) expect(calls[1]).toContain('"ids":["m"]');
+  });
+
+  it("fetches a search page and its text and HTML in one request", async () => {
+    const calls: string[] = [];
+    const client = new StalwartJmapClient({
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ methodResponses: [
+          ["Email/query", { ids: ["a"], total: 101, queryState: "q" }, "q1"],
+          ["Email/get", { list: [{ id: "a" }] }, "g1"],
+        ] });
+      },
+    });
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    expect(await client.getMailboxMessagesForIndex(session, "inbox", { position: 100 })).toEqual({
+      messages: [{ id: "a" }], total: 101, queryState: "q",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('"calculateTotal":true');
+    expect(calls[0]).toContain('"fetchHTMLBodyValues":true');
+    expect(calls[0]).toContain('"fetchTextBodyValues":true');
+    expect(calls[0]).not.toContain("fetchAllBodyValues");
+  });
+
   it("refreshes flags in mailbox order and shows drafts as read", async () => {
     const client = new StalwartJmapClient({
       baseUrl: "http://localhost",
@@ -1046,39 +1091,29 @@ describe("StalwartJmapClient", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("does not split dependent JMAP method calls when maxMethodCalls is low", async () => {
-    let requestCount = 0;
+  it("resolves query ids before reading rows when only one method is allowed", async () => {
+    const calls: string[] = [];
     const client = new StalwartJmapClient({
-      baseUrl: "http://localhost:4001/api/mail/jmap",
-      accessToken: "mail-access-token",
-      fetcher: async () => {
-        requestCount += 1;
-        return new Response(
-          JSON.stringify({
-            methodResponses: [
-              ["Email/query", { ids: ["m1"], total: 1 }, "q1"],
-              ["Email/get", { list: [] }, "g1"],
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ methodResponses: calls.length === 1
+          ? [["Email/query", { ids: ["m1"], total: 1 }, "q1"]]
+          : [["Email/get", { list: [{ id: "m1" }] }, "c1"]],
+        });
       },
     });
-    client.setMailServerPolicy(
-      resolveMailServerPolicy({
-        jmapSettings: { maxMethodCalls: 1 },
-      }),
-    );
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    const page = await client.getMailboxMessages(session, "inbox-1", { limit: 5 });
 
-    const session: JmapSession = {
-      apiUrl: "http://localhost:4001/api/mail/jmap/",
-      accounts: { acc1: { name: "alice@solace.onl" } },
-      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1" },
-    };
-
-    await client.getMailboxMessages(session, "inbox-1", { limit: 5 });
-
-    expect(requestCount).toBe(1);
+    expect(page.messages).toEqual([{ id: "m1" }]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).not.toContain("Email/get");
+    expect(calls[1]).toContain('"ids":["m1"]');
+    expect(calls[1]).not.toContain("#ids");
+    expect(calls[1]).not.toContain("fetchAllBodyValues");
   });
 
   it("retries blob uploads once after clearing stale auth", async () => {

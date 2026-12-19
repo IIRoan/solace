@@ -3,18 +3,10 @@ import type {
   UnifiedSearchEncryptionStatus,
 } from "@workspace/calendar-core";
 import {
-  normalizeSearchText as normalizeSearchTextImpl,
-  scoreMailSearchMessage as scoreMailSearchMessageImpl,
-  sortMailMessagesBySearchRelevance as sortMailMessagesBySearchRelevanceImpl,
-  tokenizeSearchQuery as tokenizeSearchQueryImpl,
+  scoreMailSearchMessage,
 } from "@workspace/calendar-core";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { classifyMessageEncryption } from "@/lib/mail/message-security";
-
-export const normalizeSearchText = normalizeSearchTextImpl;
-export const tokenizeSearchQuery = tokenizeSearchQueryImpl;
-export const sortMailMessagesBySearchRelevance =
-  sortMailMessagesBySearchRelevanceImpl;
 
 function getMailFromLabel(message: JmapEmailMessage): string | undefined {
   const first = message.from?.[0];
@@ -40,7 +32,7 @@ export function searchMailMessages(
   limit: number,
 ): UnifiedMailSearchResult<JmapEmailMessage>[] {
   const results = messages.flatMap((message) => {
-    const scored = scoreMailSearchMessageImpl(message, query);
+    const scored = scoreMailSearchMessage(message, query);
     if (!scored) return [];
 
     const from = getMailFromLabel(message);

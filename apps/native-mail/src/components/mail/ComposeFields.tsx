@@ -14,7 +14,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
-import type { PendingComposeAttachment } from "../../lib/mail/compose-attachments";
+import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import { ComposeAttachmentList } from "./ComposeAttachmentList";
 import { ComposeRecipientFields } from "./ComposeRecipientFields";
 

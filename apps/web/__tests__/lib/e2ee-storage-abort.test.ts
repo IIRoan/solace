@@ -1,11 +1,17 @@
 import { afterEach, expect, it, jest } from "@jest/globals";
-import { deleteStoredE2eeDevice } from "../../lib/e2ee-storage";
-import { deleteStoredMailVault } from "../../lib/mail/vault-storage";
-import { deleteStoredDerivedVaultKey } from "../../lib/mail/derived-vault-key-storage";
+import { deleteStoredE2eeDevice } from "@/lib/e2ee-storage";
+import { putStoredMailVault } from "@/lib/mail/vault-storage";
+import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
 
 const stores = [
   ["device key", deleteStoredE2eeDevice],
-  ["mail vault", deleteStoredMailVault],
+  ["mail vault", (email: string) => putStoredMailVault({
+    email,
+    vaultVersion: 1,
+    encryptedVaultB64: "sealed",
+    kdf: "argon2id",
+    kdfParams: { saltB64: "salt", memoryKiB: 8, iterations: 1, parallelism: 1 },
+  })],
   ["derived vault key", deleteStoredDerivedVaultKey],
 ] as const;
 
@@ -28,7 +34,7 @@ function storage() {
     onabort: () => undefined,
     objectStore: () => {
       started();
-      return { delete: () => operation };
+      return { delete: () => operation, put: () => operation };
     },
   };
   const database = { close: jest.fn(), transaction: () => transaction };

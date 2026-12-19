@@ -4,7 +4,7 @@ import { Feather } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import type { InviteRecord } from "@workspace/calendar-client";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { SettingsPage } from "../SettingsPage";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetButton,
   SheetCenteredState,
@@ -14,23 +14,23 @@ import {
   SheetScroll,
   SheetSection,
   SheetTextField,
-} from "../../sheet/SheetSections";
-import { useMailSkin, type MailSkin } from "../../mail/mail-ui";
-import { useTheme } from "../../../providers/ThemeProvider";
-import { useToast } from "../../../providers/ToastProvider";
-import { APP_BASE_URL } from "../../../lib/constants";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import {
   useCreateInvite,
   useInvites,
   useRevokeInvite,
   type InviteFeedback,
-} from "../../../hooks/use-invites";
+} from "@workspace/native-core/hooks/use-invites";
 import {
   INVITE_STATUS_LABELS,
   isInviteRecordActive,
   partitionInviteRecords,
   resolveInviteCopyValue,
-} from "../../../lib/invite-settings";
+} from "@workspace/native-core/lib/invite-settings";
 
 export function InvitesSettingsContent() {
   const { toast } = useToast();

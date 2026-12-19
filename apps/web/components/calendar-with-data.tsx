@@ -18,7 +18,7 @@ import { useCommandPalette } from "./command-palette-context";
 import { RecurringScopeModal } from "./command-palette/recurring-scope-modal";
 import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
 import { useCalendarWorkspaceReady } from "@/components/calendar-workspace-ready";
-import { CalendarSearchCard } from "./calendar-search";
+import { CalendarSearchCard, preloadCalendarSearch } from "./lazy-calendar-search";
 import {
   FORCE_LOADING_DESIGN_PREVIEW,
   PageLoadingOverlay,
@@ -26,7 +26,7 @@ import {
 
 /** The calendar sheet with the opened event beside it. */
 export function CalendarWithData() {
-  const { isCalendarVisible, currentDate, currentView } = useCalendarContext();
+  const { isCalendarVisible } = useCalendarContext();
   const { settings, loading: settingsLoading } = useSettings();
   const timeFormat = useUserTimeFormat();
   const { openEventEditor, panelEvent, previewEvent } = useCommandPalette();
@@ -50,7 +50,6 @@ export function CalendarWithData() {
   const {
     defaultCalendarId,
     handleSetPreview,
-    initialView,
     isAllInitialLoading,
     overlayContext,
     transformedEvents,
@@ -60,8 +59,6 @@ export function CalendarWithData() {
     settings,
     settingsLoading,
     isCalendarVisible,
-    currentDate,
-    currentView,
     previewEvent,
   });
 
@@ -78,18 +75,13 @@ export function CalendarWithData() {
       <SelectedEventProvider value={panelEvent?.id ?? null}>
         <EventCalendar
           className="isolate h-full min-w-0 flex-1"
-          initialView={initialView}
           events={transformedEvents}
-          categories={calendarData.categories}
           loading={settingsLoading}
           eventsLoading={calendarData.eventsLoading}
           error={calendarData.error}
-          onCreateEvent={calendarData.createEvent}
           onUpdateEvent={calendarData.updateEvent}
           onMoveRecurringEvent={moveRecurringEvent}
           onEventDeleteRequest={requestDelete}
-          onCreateCategory={calendarData.createCategory}
-          onDateRangeChange={calendarData.setDateRange}
           showWeekNumbers={settings?.showWeekNumbers}
           compactView={settings?.compactView}
           timeFormat={timeFormat}
@@ -98,8 +90,6 @@ export function CalendarWithData() {
           weekStartDay={settings?.weekStartDay}
           workingDays={workingDays}
           timezone={settings?.timezone}
-          onLoadNotifications={calendarData.loadNotifications}
-          onUpdateNotifications={calendarData.updateNotifications}
           onEventEdit={openEventEditor}
           onSetPreview={handleSetPreview}
           onPrefetchRange={calendarData.prefetchRange}
@@ -107,7 +97,11 @@ export function CalendarWithData() {
           onCreateShortcut={openNewEventEditor}
           search={{
             open: searchOpen,
-            onOpenChange: setSearchOpen,
+            onPreload: preloadCalendarSearch,
+            onOpenChange: (open) => {
+              if (open) preloadCalendarSearch();
+              setSearchOpen(open);
+            },
             content: <CalendarSearchCard onClose={() => setSearchOpen(false)} />,
           }}
         />

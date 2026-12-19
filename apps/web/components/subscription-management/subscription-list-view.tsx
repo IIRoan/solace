@@ -1,6 +1,6 @@
 "use client";
 
-import type { CalendarSubscription } from "@/lib/types/calendar";
+import type { CalendarSubscription } from "@workspace/calendar-core";
 import {
   getColorSwatchValue,
   useCalendarContext,
@@ -17,13 +17,13 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import type { PaletteView } from "../command-palette/constants";
+import type { PaletteView } from "@/components/command-palette/constants";
 
 import {
   PaletteEmptyState,
   PaletteNavRow,
   PaletteSection,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import {
   SubscriptionStatusBadge,
   SubscriptionView,

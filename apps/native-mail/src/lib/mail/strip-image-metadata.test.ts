@@ -17,6 +17,8 @@ jest.mock("expo-image-manipulator", () => ({
     }),
   },
 }));
+const mockBytes = jest.fn(async () => new Uint8Array([1, 2, 3]));
+jest.mock("expo-file-system", () => ({ File: class { bytes = mockBytes; } }));
 jest.mock("expo-file-system/legacy", () => ({
   deleteAsync: (uri: string) => mockDeleteAsync(uri),
 }));
@@ -29,14 +31,21 @@ describe("stripPickedImageMetadata", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDecoded = { width: 400, height: 300 };
-    mockSaveAsync.mockResolvedValue({ uri: "file:///cache/out.jpg", base64: "AQID" });
+    mockSaveAsync.mockResolvedValue({ uri: "file:///cache/out.jpg" });
   });
 
   it("re-encodes a JPEG and deletes the saved cache copy", async () => {
     const result = await stripPickedImageMetadata("file:///cache/in.jpg", { name: "trip.jpg", type: "image/jpeg", bytes: JPEG });
     expect(result).toEqual({ name: "trip.jpg", type: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) });
-    expect(mockSaveAsync).toHaveBeenCalledWith({ format: "jpeg", compress: 0.92, base64: true });
+    expect(mockSaveAsync).toHaveBeenCalledWith({ format: "jpeg", compress: 0.92 });
     expect(mockResize).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).toHaveBeenCalledWith("file:///cache/out.jpg");
+  });
+
+  it("deletes the temporary copy even when reading its bytes fails", async () => {
+    mockBytes.mockRejectedValueOnce(new Error("read"));
+    const result = await stripPickedImageMetadata("file:///cache/in.jpg", { name: "trip.jpg", type: "image/jpeg", bytes: JPEG });
+    expect(result.notice).toBeDefined();
     expect(mockDeleteAsync).toHaveBeenCalledWith("file:///cache/out.jpg");
   });
 

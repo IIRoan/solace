@@ -1,0 +1,38 @@
+/** @jest-environment jsdom */
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { expect, it, jest } from "@jest/globals";
+import { useConversationDecryptedPreviews } from "@/hooks/use-conversation-decrypted-previews";
+import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+jest.mock("@/lib/mail/decrypt-message-for-compose", () => ({ decryptMessageForCompose: jest.fn() }));
+
+it("keeps the previous reader's text on its own row while the next decrypt is pending", async () => {
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  client.setQueryData(mailQueryKeys.decryptedPreview("first"), { text: "First body", html: null });
+  const messages = ["first", "second"].map((id) => ({
+    id, preview: "-----BEGIN PGP MESSAGE-----\nabc\n-----END PGP MESSAGE-----",
+  }));
+  function Thread({ selectedMessageId }: { selectedMessageId: string }) {
+    const { previews } = useConversationDecryptedPreviews({
+      messages, selectedMessageId, client: null, session: null, config: null,
+    });
+    return <div>{previews.first}|{previews.second}</div>;
+  }
+  try {
+    for (const id of ["first", "second"]) {
+      await act(async () => root.render(
+        <QueryClientProvider client={client}><Thread selectedMessageId={id} /></QueryClientProvider>,
+      ));
+      expect(container.textContent).toBe("First body|");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+  }
+});

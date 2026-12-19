@@ -14,8 +14,8 @@ import {
   createEncryptedMailVault,
   unlockEncryptedMailVault,
   unlockEncryptedMailVaultWithDerivedKey,
-} from "../../lib/mail/vault-crypto";
-import { argon2idBytes, deriveVaultKeyBytes } from "../../lib/mail/vault-kdf";
+} from "@/lib/mail/vault-crypto";
+import { argon2idBytes, deriveVaultKeyBytes } from "@/lib/mail/vault-kdf";
 
 afterEach(() => clearActiveE2eeSession());
 

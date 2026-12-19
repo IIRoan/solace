@@ -1,12 +1,12 @@
 import { useEffect, createContext, use, useRef } from "react";
-import { getAccountTimezoneSeed } from "@workspace/calendar-core";
+import {
+  getAccountTimezoneSeed,
+  type UserSettings,
+  type UpdateSettingsRequest,
+  type ApiError,
+} from "@workspace/calendar-core";
 import { webQueryKeys } from "@/lib/query-keys";
 import { calendarApiService } from "@/lib/calendar-api-service";
-import type {
-  UserSettings,
-  UpdateSettingsRequest,
-  ApiError,
-} from "@/lib/types/calendar";
 import { useSession } from "@/lib/auth-client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 

@@ -15,7 +15,7 @@ import {
   SheetSwitchItem,
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useMailComposeSettings } from "../../../hooks/use-mail-settings";
+import { useMailComposeSettings } from "@/hooks/use-mail-settings";
 
 const SIGNATURE_POSITIONS: readonly { value: MailSignaturePosition; label: string }[] = [
   { value: "above_quote", label: "Above quoted text" },

@@ -3,15 +3,15 @@
 import { useState } from "react";
 import { UNDO_SEND_SECONDS_OPTIONS } from "@workspace/calendar-core";
 import { AlignLeft, MapPinOff, Paperclip, X } from "lucide-react";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import {
   PaletteButton,
   PaletteField,
   PaletteSelect,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 
 const SIGNATURE_POSITION_OPTIONS = [
   { value: "above_quote", label: "Above quoted text" },

@@ -9,7 +9,7 @@ import { useBottomSheetInternal } from "@gorhom/bottom-sheet";
 import {
   getBottomSheetViewportHeight,
   getSheetRestingPosition,
-} from "../../lib/bottom-sheet-layout";
+} from "@workspace/native-core/lib/bottom-sheet-layout";
 
 const KEYBOARD_SHOWN = 1;
 const ANIMATION_RUNNING = 1;

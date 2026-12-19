@@ -9,6 +9,14 @@ const e2ee = createE2eeModule(webcrypto as unknown as CryptoProvider);
 const AAD = "list-item:v1:0123456789abcdef0123456789abcdef";
 
 describe("importSharedKey", () => {
+  it("shares concurrent imports only while the bytes match", async () => {
+    const raw = e2ee.generateSharedKey();
+    const [first, second] = await Promise.all([e2ee.importSharedKey(raw), e2ee.importSharedKey(raw)]);
+    expect(second).toBe(first);
+    raw.fill(0);
+    expect(await e2ee.importSharedKey(raw)).not.toBe(first);
+  });
+
   it("opens what the same shared key sealed and nothing else", async () => {
     const key = await e2ee.importSharedKey(new Uint8Array(32).fill(1));
     const sealed = await e2ee.encryptJsonPayload(key, { title: "Picnic" }, AAD);

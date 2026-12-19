@@ -1,17 +1,17 @@
 import type { RecentContactsPayload } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/e2ee-session", () => ({
+jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-bootstrap", () => ({
+jest.mock("@/lib/e2ee-bootstrap", () => ({
   waitForPendingE2eeBootstrap: jest.fn(),
 }));
 
-jest.mock("../../lib/e2ee-crypto", () => ({
-  ...jest.requireActual<typeof import("../../lib/e2ee-crypto")>(
-    "../../lib/e2ee-crypto",
+jest.mock("@/lib/e2ee-crypto", () => ({
+  ...jest.requireActual<typeof import("@/lib/e2ee-crypto")>(
+    "@/lib/e2ee-crypto",
   ),
   e2eeModule: {
     decryptJsonPayload: jest.fn(),
@@ -19,22 +19,21 @@ jest.mock("../../lib/e2ee-crypto", () => ({
   },
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getRecentContacts: jest.fn(),
     putRecentContacts: jest.fn(),
   },
 }));
 
-import { waitForPendingE2eeBootstrap } from "../../lib/e2ee-bootstrap";
-import { e2eeModule } from "../../lib/e2ee-crypto";
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { getActiveE2eeSession } from "../../lib/e2ee-session";
+import { waitForPendingE2eeBootstrap } from "@/lib/e2ee-bootstrap";
+import { e2eeModule } from "@/lib/e2ee-crypto";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
 import {
   loadRecentContacts,
-  recordRecentContacts,
   saveRecentContacts,
-} from "../../lib/e2ee-recent-contacts";
+} from "@/lib/e2ee-recent-contacts";
 
 const mockGetActiveE2eeSession = getActiveE2eeSession as jest.MockedFunction<
   typeof getActiveE2eeSession
@@ -142,25 +141,5 @@ describe("e2ee-recent-contacts", () => {
       encryptedContent: expect.any(String),
       encryptionKeyVersion: 1,
     });
-  });
-
-  it("records usage by merging into the encrypted payload", async () => {
-    const result = await recordRecentContacts(
-      [{ email: "bob@example.com" }],
-      "mail",
-    );
-
-    expect(result?.contacts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ email: "alice@example.com" }),
-        expect.objectContaining({ email: "bob@example.com" }),
-      ]),
-    );
-    expect(mockPutRecentContacts).toHaveBeenCalled();
-  });
-
-  it("skips recordRecentContacts when entries are empty", async () => {
-    await expect(recordRecentContacts([], "mail")).resolves.toBeNull();
-    expect(mockPutRecentContacts).not.toHaveBeenCalled();
   });
 });

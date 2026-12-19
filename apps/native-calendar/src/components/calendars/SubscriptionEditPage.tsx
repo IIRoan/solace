@@ -14,17 +14,16 @@ import {
   useDeleteSubscription,
   useSyncSubscription,
   useUpdateSubscription,
-} from "../../hooks/use-calendar-management";
-import { useToggleCalendarVisibility } from "../../hooks/use-toggle-calendar-visibility";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+} from "@/hooks/use-calendar-management";
+import { useToggleCalendarVisibility } from "@/hooks/use-toggle-calendar-visibility";
+import { isNamedCalendarColor, resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import {
   formatLastSync,
   getSubscriptionType,
-  isNamedCalendarColor,
   validateEditableSubscriptionInput,
   type SubscriptionFieldErrors,
-} from "../../lib/subscription-utils";
-import { ColorPicker } from "../event/ColorPicker";
+} from "@/lib/subscription-utils";
+import { ColorPicker } from "@/components/event/ColorPicker";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
   SheetButton,

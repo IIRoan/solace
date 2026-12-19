@@ -1,8 +1,8 @@
 import React, { useMemo } from "react";
 import { StyleSheet, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { layoutHeaderShell } from "../../lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { layoutHeaderShell } from "@workspace/native-core/lib/app-layout";
 
 interface SurfaceToolbarProps {
   leading?: React.ReactNode;

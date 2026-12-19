@@ -148,10 +148,9 @@ pub async fn list(state: &AppState, user: &RouteUser) -> Result<TrashedEventList
            LIMIT $2"#,
         [user.id.as_str().into(), LIST_LIMIT.into()],
     ))
-    .all(db)
-    .await?;
-    let writable: HashSet<String> = calendars::owned_by(db, &user.id)
-        .await?
+    .all(db);
+    let (entries, owned) = tokio::try_join!(entries, calendars::owned_by(db, &user.id))?;
+    let writable: HashSet<String> = owned
         .into_iter()
         .filter(super::service::is_writable)
         .map(|calendar| calendar.id)

@@ -13,10 +13,12 @@ const encryptionSchema = z.discriminatedUnion("@type", [
   z.strictObject({ "@type": z.literal("Disabled") }),
 ]);
 
+const settingsSchema = z.object({ encryptionAtRest: encryptionSchema });
+
 export type MailAccountEncryption = z.infer<typeof encryptionSchema>;
 
 export function parseMailAccountEncryption(settings: unknown): MailAccountEncryption {
-  const envelope = z.object({ encryptionAtRest: encryptionSchema }).safeParse(settings);
+  const envelope = settingsSchema.safeParse(settings);
   if (!envelope.success) {
     throw new Error("Mail server encryption settings require an update.");
   }

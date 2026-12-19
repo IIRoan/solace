@@ -1,3 +1,4 @@
+import { base64UrlToArrayBuffer, bytesToBase64Url } from "@workspace/calendar-core/byte-encoding";
 import type { CryptoProvider } from "./crypto-provider";
 import { hkdfSha256 } from "./hkdf";
 import {
@@ -19,9 +20,8 @@ import {
   registerAccountKeyRing,
 } from "./account-key-ring";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+export { base64UrlToArrayBuffer, bytesToBase64Url };
+export { setBase64Decoder } from "@workspace/calendar-core/byte-encoding";
 
 const PBKDF2_ALGORITHM = { name: "PBKDF2" } as const;
 const HMAC_ALGORITHM = {
@@ -47,10 +47,6 @@ const AUTH_KEY_ITERATIONS = 600000;
 const RECOVERY_WRAP_INFO = CRYPTO_POLICY.recovery.wrapInfo;
 const RECOVERY_AUTH_INFO = CRYPTO_POLICY.recovery.authInfo;
 const RECOVERY_AUTH_KEY_PREFIX = CRYPTO_POLICY.recovery.authKeyPrefix;
-
-// ---------------------------------------------------------------------------
-// Payload types
-// ---------------------------------------------------------------------------
 
 export interface EncryptedJsonPayload {
   version: number;
@@ -121,55 +117,8 @@ type EnvelopeKdf = Pick<
   | "kdfParallelism"
 >;
 
-// ---------------------------------------------------------------------------
-// Encoding helpers (platform-agnostic, no crypto needed)
-// ---------------------------------------------------------------------------
-
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-
-export function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(
-      ...bytes.subarray(offset, offset + chunkSize),
-    );
-  }
-
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-}
-
-let platformBase64Decoder: ((base64: string) => ArrayBuffer) | null = null;
-
-/** Hermes decodes base64 one character at a time, so native apps hand in a native decoder for megabytes of ciphertext. */
-export function setBase64Decoder(decode: ((base64: string) => ArrayBuffer) | null): void {
-  platformBase64Decoder = decode;
-}
-
-export function base64UrlToArrayBuffer(value: string): ArrayBuffer {
-  const padded = value
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .padEnd(Math.ceil(value.length / 4) * 4, "=");
-  if (platformBase64Decoder) return platformBase64Decoder(padded);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  return bytes.buffer;
-}
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
 
 /** Mirrors `apps/backend/src/e2ee/service.rs`; anything else came from a server we must not trust. */
 const MIN_PASSWORD_KDF_ITERATIONS =
@@ -287,10 +236,6 @@ function normalizeBlindIndexText(value: string): string[] {
   ).slice(0, MAX_BLIND_INDEX_TOKENS);
 }
 
-// ---------------------------------------------------------------------------
-// E2eeModule interface
-// ---------------------------------------------------------------------------
-
 export interface E2eeModule {
   generateDeviceWrappingKey(): Promise<CryptoKey>;
   generateAccountKey(): Promise<CryptoKey>;
@@ -354,16 +299,10 @@ export interface E2eeModule {
   ): Promise<{ accountKey: CryptoKey; blindIndexKey: CryptoKey }>;
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
 export function createE2eeModule(
   crypto: CryptoProvider,
   kdf: { argon2id?: Argon2idDerive } = {},
 ): E2eeModule {
-  // -- internal encrypt / decrypt helpers -----------------------------------
-
   async function encryptBytes(
     key: CryptoKey,
     payload: BufferSource,
@@ -464,8 +403,6 @@ export function createE2eeModule(
       "decrypt",
     ]);
   }
-
-  // -- public API -----------------------------------------------------------
 
   async function generateAccountKey(): Promise<CryptoKey> {
     return crypto.subtle.generateKey(AES_GCM_ALGORITHM, true, [
@@ -671,9 +608,26 @@ export function createE2eeModule(
     return crypto.getRandomValues(new Uint8Array(AES_GCM_KEY_BYTES));
   }
 
+  const sharedKeys = new WeakMap<Uint8Array, { bytes: Uint8Array; key: Promise<CryptoKey> }>();
+
+  /** A shared list hands in the same key array for every idea, so each array is imported once. */
   async function importSharedKey(raw: Uint8Array): Promise<CryptoKey> {
     if (raw.length !== AES_GCM_KEY_BYTES) throw new Error("A shared key has the wrong size.");
-    return crypto.subtle.importKey("raw", new Uint8Array(raw), AES_GCM_ALGORITHM, false, [
+    const cached = sharedKeys.get(raw);
+    if (cached && raw.every((byte, i) => byte === cached.bytes[i])) {
+      return cached.key;
+    }
+    const bytes = new Uint8Array(raw);
+    const key = importRawSharedKey(bytes);
+    sharedKeys.set(raw, { bytes, key });
+    key.catch(() => {
+      if (sharedKeys.get(raw)?.key === key) sharedKeys.delete(raw);
+    });
+    return key;
+  }
+
+  async function importRawSharedKey(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+    return crypto.subtle.importKey("raw", raw, AES_GCM_ALGORITHM, false, [
       "encrypt",
       "decrypt",
     ]);
@@ -773,26 +727,12 @@ export function createE2eeModule(
     payload: unknown,
     additionalData?: string,
   ): Promise<EncryptedJsonPayload> {
-    const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_BYTES));
-    const data = textEncoder.encode(JSON.stringify(payload));
-    const ciphertext = await crypto.subtle.encrypt(
-      {
-        name: "AES-GCM",
-        iv,
-        ...(additionalData
-          ? { additionalData: textEncoder.encode(additionalData) }
-          : {}),
-      },
+    const sealed = await encryptBytes(
       key,
-      data,
+      textEncoder.encode(JSON.stringify(payload)),
+      additionalData,
     );
-
-    return {
-      version: getAccountKeyVersion(key),
-      algorithm: "AES-GCM",
-      iv: bytesToBase64Url(iv),
-      ciphertext: bytesToBase64Url(new Uint8Array(ciphertext)),
-    };
+    return { ...sealed, version: getAccountKeyVersion(key) };
   }
 
   async function decryptJsonPayload<T>(

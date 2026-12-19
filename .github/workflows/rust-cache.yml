@@ -1,0 +1,66 @@
+name: Warm Rust test cache
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - ".rustfmt.toml"
+      - "clippy.toml"
+      - ".clippy.toml"
+      - "apps/backend/**"
+      - "apps/notifications/**"
+      - "apps/stalwart/**"
+      - "crates/**"
+      - "xtask/**"
+      - ".zeabur/solace-mail/stalwart-config/**"
+      - "packages/api-contracts/**"
+      - "packages/calendar-core/src/crypto-policy.json"
+      - "package.json"
+      - "bun.lock"
+      - ".bun-version"
+      - ".node-version"
+      - ".github/workflows/pr-tests.yml"
+      - ".github/workflows/rust-cache.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-cache
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Warm Rust cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+
+    steps:
+      - name: Checkout
+        uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+
+      - name: Setup Rust
+        run: rustup toolchain install
+
+      - name: Cache Rust builds
+        id: rust-cache
+        uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
+        with:
+          shared-key: pr-rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Compile test dependencies
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo install sea-orm-cli@2.0.4 --locked
+          cargo build --locked -p xtask
+          cargo clippy --locked --all-targets
+          cargo test --locked --workspace --no-run

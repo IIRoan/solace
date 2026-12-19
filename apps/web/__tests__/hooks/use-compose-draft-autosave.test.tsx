@@ -51,8 +51,10 @@ jest.mock("@/lib/mail/worker-client", () => ({
 const fallbackMailServerLimits = resolveMailServerLimits({});
 
 function AutosaveProbe({
+  mailboxRole = "drafts",
   onReady,
 }: {
+  mailboxRole?: string;
   onReady: (value: ReturnType<typeof useComposeDraftAutosave>) => void;
 }) {
   const compose = useMailCompose();
@@ -63,7 +65,7 @@ function AutosaveProbe({
     } as never,
     session: { apiUrl: "https://mail.example.com/jmap/" } as JmapSession,
     unlockedVault: { publicKeyArmored: "alice-public-key", publicKeyFingerprint: "synthetic-fingerprint" } as UserKeyVault,
-    mailboxes: [{ id: "drafts-1", role: "drafts" }],
+    mailboxes: [{ id: "drafts-1", role: mailboxRole }],
     identities: [{ id: "identity-1", email: "alice@solace.onl", name: "Alice" }],
     fallbackFromEmail: "alice@solace.onl",
     enabled: true,
@@ -127,7 +129,7 @@ describe("useComposeDraftAutosave", () => {
     container.remove();
   });
 
-  it("debounces draft saves while compose is open", async () => {
+  it.each(["drafts", "inbox"])("only autosaves to Drafts when the only role is %s", async (role) => {
     let compose: ReturnType<typeof useMailCompose> | null = null;
     let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
 
@@ -142,7 +144,7 @@ describe("useComposeDraftAutosave", () => {
         >
           <ChromeProbe onReady={(value) => { chrome = value; }} />
           <ComposeProbe onReady={(value) => { compose = value; }} />
-          <AutosaveProbe onReady={() => {}} />
+          <AutosaveProbe mailboxRole={role} onReady={() => {}} />
         </MailComposeProvider>,
       );
     });
@@ -161,6 +163,11 @@ describe("useComposeDraftAutosave", () => {
       await Promise.resolve();
     });
 
+    if (role === "inbox") {
+      expect(uploadTextBlob).not.toHaveBeenCalled();
+      expect(saveDraft).not.toHaveBeenCalled();
+      return;
+    }
     expect(saveDraft).toHaveBeenCalledTimes(1);
     expect(saveDraft).toHaveBeenCalledWith(
       expect.objectContaining({ apiUrl: "https://mail.example.com/jmap/" }),

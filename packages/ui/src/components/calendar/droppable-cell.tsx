@@ -3,7 +3,7 @@
 import { useDroppable } from "@dnd-kit/core";
 import { formatCalendarDayKey } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { useCalendarDnd } from "./calendar-dnd-context";
 
 interface DroppableCellProps {

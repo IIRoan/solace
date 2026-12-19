@@ -5,13 +5,16 @@ import {
   isSessionDataScopeCurrent,
   closeSessionData,
 } from "./session-data-lifecycle";
-import { httpClient } from "./api";
+import { getAuthHeadersAsync, httpClient } from "./api";
 import { authClient } from "./auth-client";
 import { triggerSessionClear } from "./session-clear";
 
 const mockGetSessionCookieAsync = jest
   .fn(async () => "better-auth.session_token=fixture-token")
   .mockResolvedValue("better-auth.session_token=fixture-token");
+const mockWaitForSessionCookie = jest.fn(
+  async (_timeoutMs: number, _pollIntervalMs: number) => false,
+);
 
 jest.mock("expo-linking", () => ({ createURL: () => "solace://" }));
 jest.mock("./auth-client", () => ({ authClient: { getSession: jest.fn() } }));
@@ -20,6 +23,8 @@ jest.mock("./session-cookie", () => ({
   getSessionCookieAsync: () => mockGetSessionCookieAsync(),
   persistSessionTokenCookie: async () => {},
   persistRenewedSessionCookie: async () => {},
+  waitForSessionCookie: (timeoutMs: number, pollIntervalMs: number) =>
+    mockWaitForSessionCookie(timeoutMs, pollIntervalMs),
 }));
 jest.mock("./session-token-fallback", () => ({
   getFallbackSessionToken: () => "fixture-token",
@@ -62,6 +67,33 @@ describe("native session validation after 401", () => {
       expect(triggerSessionClear).toHaveBeenCalledTimes(unavailable ? 0 : 1);
     },
   );
+});
+
+describe("auth headers while the cookie jar is empty", () => {
+  afterEach(async () => {
+    await closeSessionData();
+    jest.clearAllMocks();
+  });
+
+  it("sends a signed-out request without waiting for a session cookie", async () => {
+    mockGetSessionCookieAsync.mockResolvedValueOnce("");
+
+    await expect(getAuthHeadersAsync()).resolves.not.toHaveProperty("cookie");
+    expect(mockWaitForSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it("waits for the cookie of a session that has just started", async () => {
+    activateSessionData("SYNTHETIC-original-owner");
+    mockGetSessionCookieAsync
+      .mockResolvedValueOnce("")
+      .mockResolvedValueOnce("better-auth.session_token=SYNTHETIC-late-cookie");
+    mockWaitForSessionCookie.mockResolvedValueOnce(true);
+
+    await expect(getAuthHeadersAsync()).resolves.toMatchObject({
+      cookie: "better-auth.session_token=SYNTHETIC-late-cookie",
+    });
+    expect(mockWaitForSessionCookie).toHaveBeenCalledWith(750, 50);
+  });
 });
 
 describe("trust requests awaiting the actual native auth-header resolver", () => {

@@ -122,7 +122,7 @@ function isThreadKey(key: QueryKey): boolean {
   return (
     key.length === 3 &&
     key[0] === "mail" &&
-    key[1] === "thread" &&
+    key[1] === QUERY_KEYS.mailThreadsAll()[1] &&
     typeof key[2] === "string"
   );
 }
@@ -139,6 +139,29 @@ export function isMailOfflineSnapshotKey(key: QueryKey): boolean {
     isMailboxListKey(key) ||
     isThreadKey(key)
   );
+}
+
+/** Lists and threads also depend on fetch state and recency, even if their data is unchanged. */
+export function subscribeToSnapshotChanges(
+  client: QueryClient,
+  syncState: () => string | null,
+  schedule: () => void,
+) {
+  const seen = new WeakMap<Query, { data: unknown; state: string | null }>();
+  return client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated") return;
+    const { query, action } = event;
+    if (!isMailOfflineSnapshotKey(query.queryKey)) return;
+    if (action.type === "error" || action.type === "invalidate") seen.delete(query);
+    if (action.type !== "success" && action.type !== "invalidate") return;
+    if (action.type === "success" && !isMailboxListKey(query.queryKey) && !isThreadKey(query.queryKey)) {
+      const previous = seen.get(query);
+      const state = syncState();
+      if (previous && previous.data === query.state.data && previous.state === state) return;
+      seen.set(query, { data: query.state.data, state });
+    }
+    schedule();
+  });
 }
 
 /** Row copies carry no `bodyValues` at all, and snapshot copies may have capped ones; neither can render a reader. */
@@ -221,7 +244,6 @@ function captureDecrypted(
   queryClient: QueryClient,
   messages: JmapEmailMessage[],
 ): MailOfflineDecrypted[] {
-  const cache = queryClient.getQueryCache();
   const seen = new Set<string>();
   const entries: MailOfflineDecrypted[] = [];
   let budget = MAX_DECRYPTED_TOTAL_CHARS;
@@ -229,14 +251,13 @@ function captureDecrypted(
   for (const message of messages) {
     if (seen.has(message.id)) continue;
     seen.add(message.id);
-    const query = cache.find<MailDecryptResult>({
-      queryKey: QUERY_KEYS.mailDecrypted(message.id),
-      exact: true,
-    });
-    const stored = query?.state.data;
-    if (!query || !stored) continue;
+    const state = queryClient.getQueryState<MailDecryptResult>(
+      QUERY_KEYS.mailDecrypted(message.id),
+    );
+    const stored = state?.data;
+    if (!state || !stored) continue;
     const result: MailDecryptResult =
-      MAIL_KEY_CONTINUITY_ENABLED && query.state.status === "error"
+      MAIL_KEY_CONTINUITY_ENABLED && state.status === "error"
         ? {
             ...stored,
             senderKeyTrustState: { kind: "unavailable", reason: "history" },

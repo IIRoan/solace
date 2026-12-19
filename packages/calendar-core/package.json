@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest -c jest.config.cts",
-    "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
+    "test:coverage": "jest -c jest.config.cts --coverage"
   },
   "dependencies": {
     "@workspace/api-contracts": "workspace:*",
@@ -27,6 +27,7 @@
     ".": "./src/index.ts",
     "./after-paint": "./src/after-paint.ts",
     "./auth-session": "./src/auth-session.ts",
+    "./byte-encoding": "./src/byte-encoding.ts",
     "./encryption-protocol": "./src/encryption-protocol.ts",
     "./crypto-policy": "./src/crypto-policy.ts",
     "./report-redaction": "./src/report-redaction.ts",
@@ -50,6 +51,7 @@
     "./mail-key-continuity": "./src/mail-key-continuity.ts",
     "./mail-pgp-key-inspection": "./src/mail-pgp-key-inspection.ts",
     "./mail-key-rotation": "./src/mail-key-rotation.ts",
+    "./mail-vault-envelope": "./src/mail-vault-envelope.ts",
     "./mail-vault-kdf": "./src/mail-vault-kdf.ts"
   }
 }

@@ -14,8 +14,8 @@ import {
   SheetScroll,
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useCopyInSentToast } from "../../hooks/use-held-send-toast";
-import { useScheduledMailSends } from "../../hooks/use-scheduled-mail-sends";
+import { useCopyInSentToast } from "@/hooks/use-held-send-toast";
+import { useScheduledMailSends } from "@/hooks/use-scheduled-mail-sends";
 
 /** Scheduled sends with a cancel that moves each back to Drafts. */
 export function MailScheduledContent() {

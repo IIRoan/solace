@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { unknownPrivateSearchCoverage } from "@workspace/calendar-core";
 
 import React, { act } from "react";
@@ -12,7 +13,7 @@ import {
   jest,
 } from "@jest/globals";
 import { useSession } from "@/lib/auth-client";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import {
   clearActiveE2eeSession,
   setActiveE2eeSession,
@@ -103,8 +104,19 @@ describe("usePrivateTitleIndex", () => {
     jest.useRealTimers();
   });
 
+  it.each([[0, 0], [1, 1]])("opens a fresh index with %i pending bodies", async (pendingBodies, calls) => {
+    unlock();
+    const coverage = unknownPrivateSearchCoverage();
+    coverage.titles = { state: "complete", knownMailboxes: 1, examinedMailboxes: 1, indexedMessages: 1, reasons: [] };
+    jest.mocked(loadPrivateTitleIndex).mockResolvedValueOnce({
+      ...snapshot, coverage, pendingBodies, indexedAt: new Date().toISOString(),
+    });
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>));
+    expect(rebuildPrivateTitleIndex).toHaveBeenCalledTimes(calls);
+  });
+
   it("waits for the account key and starts indexing as soon as it is unlocked", async () => {
-    await act(async () => root.render(<Harness />));
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>));
     expect(rebuildPrivateTitleIndex).not.toHaveBeenCalled();
     await act(async () => unlock());
     expect(rebuildPrivateTitleIndex).toHaveBeenCalledTimes(1);
@@ -112,7 +124,7 @@ describe("usePrivateTitleIndex", () => {
 
   it("backfills a replacement backlog after completion and stops when no bodies load", async () => {
     unlock();
-    await act(async () => root.render(<Harness />));
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>));
     expect(rebuildPrivateTitleIndex).toHaveBeenCalledTimes(1);
     await act(async () => setEnabled(false));
     jest.mocked(rebuildPrivateTitleIndex).mockResolvedValueOnce({
@@ -129,6 +141,7 @@ describe("usePrivateTitleIndex", () => {
       jest.advanceTimersByTime(5000);
     });
     expect(rebuildPrivateTitleIndex).toHaveBeenCalledTimes(3);
+    expect(rebuildPrivateTitleIndex).toHaveBeenLastCalledWith(expect.objectContaining({ bodiesOnly: true }));
     await act(async () => {
       jest.advanceTimersByTime(10000);
     });
@@ -154,7 +167,7 @@ describe("usePrivateTitleIndex", () => {
         }),
     );
     unlock();
-    await act(async () => root.render(<Harness />));
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>));
     await act(async () => setEnabled(false));
     await act(async () => setEnabled(true));
     await act(async () => finish());
@@ -163,7 +176,7 @@ describe("usePrivateTitleIndex", () => {
 
   it("tells its owner each time a rebuild lands, so an open search reads the new index", async () => {
     unlock();
-    await act(async () => root.render(<IndexedHarness />));
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><IndexedHarness /></QueryClientProvider>));
     expect(onIndexed).toHaveBeenCalledTimes(1);
     await act(async () => {
       jest.advanceTimersByTime(15 * 60 * 1000);

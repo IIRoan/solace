@@ -46,16 +46,11 @@ export type RecentContactUsageInput = {
 
 export const MAX_RECENT_CONTACTS = 150;
 
-export const EMPTY_RECENT_CONTACTS_PAYLOAD: RecentContactsPayload = {
-  version: 1,
-  contacts: [],
-};
-
 export function createEmptyRecentContactsPayload(): RecentContactsPayload {
   return { version: 1, contacts: [] };
 }
 
-export function formatRecentContactForField(entry: RecentContactEntry): string {
+export function formatRecentContactForField(entry: RecentContactEntry | Pick<RecentContactEntry, "email" | "displayName">): string {
   const name = entry.displayName?.trim();
   if (name && name.toLowerCase() !== entry.email) {
     return `${name} <${entry.email}>`;

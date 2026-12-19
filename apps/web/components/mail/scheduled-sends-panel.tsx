@@ -18,7 +18,7 @@ import {
   PaletteButton,
   PaletteEmptyState,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 export function ScheduledSendsPanel({
   goBack,

@@ -1,3 +1,4 @@
+import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CANCELED_SEND_IN_SENT_NOTICE,
@@ -9,8 +10,8 @@ import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-fo
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { ComposeRequest } from "../lib/mail/compose-request";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import type { ComposeRequest } from "@/lib/mail/compose-request";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useMailListSettings } from "./use-mail-list-settings";
 
 /** The send is canceled but its copy stayed in Sent; Retry moves it to Drafts again. */
@@ -41,7 +42,7 @@ export function useHeldSendToast(
   const announceCopyInSent = useCopyInSentToast();
 
   const undo = async (receipt: SentJmapMessage, reopen: ComposeRequest) => {
-    const draftsMailboxId = runtime?.mailboxes.find((mailbox) => mailbox.role === "drafts")?.id;
+    const draftsMailboxId = getPrimaryMailboxId(runtime?.mailboxes ?? [], "drafts");
     if (!runtime || !draftsMailboxId) throw new Error("Your mailbox is not connected.");
     const result = await runtime.client.cancelHeldSubmission(runtime.session, {
       submissionId: receipt.submissionId,

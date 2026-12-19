@@ -12,7 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
+} from "@workspace/ui/components/ui/dropdown-menu";
 import { DefaultStartHour } from "./constants";
 import type { Calendar, CalendarEvent } from "./types";
 

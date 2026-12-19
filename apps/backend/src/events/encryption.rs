@@ -18,6 +18,17 @@ pub fn clear_plaintext(row: &mut calendar_event::ActiveModel) {
 /// `encryptionKeyVersion` of content bound to its row id (`event-content:v2:<id>`); 1 is the unbound format.
 pub const BOUND_EVENT_CONTENT_VERSION: i32 = 2;
 
+/// The version names the ciphertext's AAD, so the two must change together.
+pub fn set_ciphertext(
+    row: &mut calendar_event::ActiveModel,
+    ciphertext: String,
+    version: Option<i32>,
+) {
+    row.encrypted_content = Set(Some(ciphertext));
+    row.blind_index_tokens = Set(None);
+    row.encryption_key_version = Set(version.unwrap_or(BOUND_EVENT_CONTENT_VERSION));
+}
+
 /// New event content must be bound to its row id; unbound content stays only where it was, until its re-seal.
 pub fn require_bound_content(
     new_ciphertext: Option<&str>,

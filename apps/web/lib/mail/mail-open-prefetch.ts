@@ -1,3 +1,4 @@
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
 import { createLogger } from "@workspace/logger";
 import { createMailOAuthTokenManager } from "./oauth-client";
 import { StalwartJmapClient } from "./jmap-client";
@@ -59,6 +60,7 @@ export function ensureMailOpenPrefetch(input: {
   });
 
   const discoveryPromise = client.discoverSession().catch((error) => {
+    if (activePrefetch?.client === client) clearMailOpenPrefetch();
     log.warn("JMAP discovery prefetch failed", { error });
     throw error;
   });
@@ -76,14 +78,15 @@ export function ensureMailOpenPrefetch(input: {
   return activePrefetch;
 }
 
-export function getMailOpenPrefetch(input?: {
-  userId: string;
-  config: MailDemoConfig;
-}): MailOpenPrefetch | null {
-  if (!activePrefetch) return null;
-  if (!input) return activePrefetch;
-  const key = prefetchKey(input.userId.trim(), input.config);
-  return activePrefetch.key === key ? activePrefetch : null;
+export async function getSearchMailClient(accountId?: string) {
+  const owner = getActiveE2eeSession();
+  if (!owner || (accountId && accountId !== owner.userId)) throw new Error("Account encryption key is unavailable.");
+  const config = await mailDemoApiService.getConfig();
+  if (getActiveE2eeSession() !== owner) throw new Error("Account encryption session changed.");
+  const { client, discoveryPromise } = ensureMailOpenPrefetch({ userId: owner.userId, config });
+  const session = await discoveryPromise;
+  if (getActiveE2eeSession() !== owner) throw new Error("Account encryption session changed.");
+  return { client, session };
 }
 
 export function clearMailOpenPrefetch(): void {

@@ -11,6 +11,8 @@ import { CRYPTO_POLICY } from "@workspace/calendar-core/crypto-policy";
 
 export type NotificationValueKind = "title" | "lead";
 
+const textEncoder = new TextEncoder();
+
 /** Authenticates each root locally; compact notification wires do not identify their key generation. */
 export async function resealNotificationValue(
   crypto: CryptoProvider,
@@ -43,7 +45,7 @@ export async function resealNotificationValue(
     bytesToBase64Url(new Uint8Array(content)) !== encodedContent
   )
     return null;
-  const additionalData = new TextEncoder().encode(
+  const additionalData = textEncoder.encode(
     kind === "title"
       ? notificationTitleAad(eventId)
       : notificationLeadAad(eventId),

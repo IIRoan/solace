@@ -4,7 +4,7 @@ import {
   type MailCalendarInvite,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import type { useMailCalendarInvitation } from "../../hooks/use-mail-calendar-invitation";
+import type { useMailCalendarInvitation } from "@/hooks/use-mail-calendar-invitation";
 import { MailPageActions, MailPageButton, MailPageLine, MailPageSection, MailPageTile } from "./MailPage";
 
 const ANSWERS = [

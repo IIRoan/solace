@@ -3,7 +3,7 @@ import {
   decryptSearchShard,
   encryptSearchShard,
   generateLocalSearchIndexKey,
-} from "../../lib/search/local-index-store";
+} from "@/lib/search/local-index-store";
 
 describe("local private search index shards", () => {
   it("encrypts and decrypts shard payloads without storing plaintext", async () => {

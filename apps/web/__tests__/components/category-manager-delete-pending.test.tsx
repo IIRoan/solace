@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { CATEGORIES_QUERY_KEY, type EventCategory } from "@workspace/calendar-core";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getCategories: jest.fn(),
     getCategoryUsageCounts: jest.fn(),
@@ -23,7 +23,7 @@ jest.mock("../../lib/calendar-api-service", () => ({
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
@@ -37,9 +37,9 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { CategoryManager } from "../../components/category-manager";
-import type { PaletteView } from "../../components/command-palette/constants";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { CategoryManager } from "@/components/category-manager";
+import type { PaletteView } from "@/components/command-palette/constants";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

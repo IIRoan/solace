@@ -195,7 +195,7 @@ pub async fn config(State(state): State<AppState>) -> Json<MailConfig> {
     Json(service::config(&state).await)
 }
 
-/// A mailbox's OpenPGP public key; signed-in callers also get keys only Stalwart still holds. 60 a minute per user or client.
+/// A mailbox's committed OpenPGP public key. 60 a minute per user or client.
 #[utoipa::path(get, path = "/api/mail/keys/{email}", operation_id = "getMailDirectoryKey", tag = "Mail", params(("email" = String, Path)), responses((status = 200, body = MailDirectoryKey)))]
 #[tracing::instrument(skip_all)]
 pub async fn directory_key(
@@ -226,7 +226,7 @@ pub async fn directory_key(
         }
         Err(error) => return Err(error),
     }
-    match service::directory_key(&state, &email, signed_in.is_some()).await {
+    match service::directory_key(&state, &email).await {
         Ok(key) => Ok(Json(key).into_response()),
         Err(error) => {
             if !matches!(error, AppError::NotFound(_)) {

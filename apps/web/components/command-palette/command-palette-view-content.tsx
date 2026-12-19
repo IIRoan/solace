@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { Mail, Settings } from "lucide-react";
-import type { UserSettings } from "@/lib/types/calendar";
-import { parseWorkingDays } from "@/lib/calendar-view-model";
+import { type UserSettings, parseWorkingDays } from "@workspace/calendar-core";
 import { MAIL_HOME_PATH } from "@/lib/app-routes";
 import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
-import { PasskeySettings } from "../passkey-settings";
-import { SubscriptionManagement } from "../subscription-management";
-import { CalendarManager } from "../calendar-manager";
-import { CategoryManager } from "../category-manager";
+import { PasskeySettings } from "@/components/passkey-settings";
+import { SubscriptionManagement } from "@/components/subscription-management";
+import { CalendarManager } from "@/components/calendar-manager";
+import { CategoryManager } from "@/components/category-manager";
 import { NotificationSettings } from "./notification-settings";
 import { TimeRegionSettings } from "./time-region-settings";
 import { RiftboundSettings } from "./riftbound-settings";
@@ -27,18 +26,18 @@ import {
   PaletteView as SheetView,
   PaletteViewHeader,
 } from "./palette-ui";
-import { GeneralSettings } from "../settings/general-settings";
-import { PrivacySecuritySettings } from "../settings/privacy-security-settings";
-import { MailWritingSettings } from "../settings/mail-writing-settings";
-import { MailReadingSettings } from "../settings/mail-reading-settings";
+import { GeneralSettings } from "@/components/settings/general-settings";
+import { PrivacySecuritySettings } from "@/components/settings/privacy-security-settings";
+import { MailWritingSettings } from "@/components/settings/mail-writing-settings";
+import { MailReadingSettings } from "@/components/settings/mail-reading-settings";
 import {
   ListsPreferencesSettingsView,
   ListsSharingSettingsView,
-} from "../settings/lists-settings-views";
-import type { UnifiedSettingsNavItem } from "../settings/unified-settings-nav";
-import { MailSignaturesPanel } from "../mail/mail-signatures-panel";
-import { MailTemplatesPanel } from "../mail/mail-templates-panel";
-import { TrustedSendersPanel } from "../mail/trusted-senders-panel";
+} from "@/components/settings/lists-settings-views";
+import type { UnifiedSettingsNavItem } from "@/components/settings/unified-settings-nav";
+import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
+import { MailTemplatesPanel } from "@/components/mail/mail-templates-panel";
+import { TrustedSendersPanel } from "@/components/mail/trusted-senders-panel";
 
 const CALENDAR_MANAGER_VIEWS = new Set<PaletteView>([
   "calendars",

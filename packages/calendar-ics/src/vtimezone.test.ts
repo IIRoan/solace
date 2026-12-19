@@ -1,8 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { buildIcsCalendar, buildVTimezoneLines, type IcsBuildEventInput } from "./index";
-import { parseICSFile } from "./parse-ics";
-import { RecurrenceEngine } from "./recurrence";
 
 function unfold(ics: string): string {
   return ics.replace(/\r\n[ \t]/g, "");
@@ -146,27 +144,9 @@ describe("buildIcsCalendar time zones", () => {
     expect(ics).toContain("DTSTART:20260105T080000Z");
   });
 
-  it("round-trips a weekly 09:00 Amsterdam series that stays at 09:00 in July", () => {
-    const [series] = parseICSFile(buildIcsCalendar({ calendar: { name: "Work" }, events: [weekly] })).events;
-    expect(series?.timezone).toBe("Europe/Amsterdam");
-    expect(series?.start.toISOString()).toBe(weekly.start.toISOString());
-    if (!series?.recurrence) throw new Error("The series lost its rule");
-
-    const [july] = RecurrenceEngine.generateInstances(
-      {
-        id: series.uid,
-        start: series.start,
-        end: series.end,
-        recurrence: JSON.stringify({ ...series.recurrence, timezone: series.timezone }),
-      },
-      new Date("2026-07-01T00:00:00.000Z"),
-      new Date("2026-07-08T00:00:00.000Z"),
-    );
-    const localTime = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Europe/Amsterdam",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(july?.date);
-    expect(localTime).toBe("09:00");
+  it.each(["é", "界", "😀", "\ud800"])("folds %s at the UTF-8 byte limit", (character) => {
+    const title = "a".repeat(66) + character + "b".repeat(73 - Buffer.byteLength(character)) + character;
+    const output = buildIcsCalendar({ calendar: { name: "Work" }, events: [{ ...weekly, title }] });
+    expect(output).toContain(`SUMMARY:${title.slice(0, 66)}\r\n ${title.slice(66, -character.length)}\r\n ${character}\r\n`);
   });
 });

@@ -8,10 +8,10 @@ import { summarizeMailRecipients } from "@workspace/calendar-core";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
-jest.mock("../../components/mail/mail-compose-bridge", () => ({ getMailComposeBridge: jest.fn() }));
-jest.mock("../../components/mail/mail-avatar", () => ({ SenderAvatar: () => <span /> }));
+jest.mock("@/components/mail/mail-compose-bridge", () => ({ getMailComposeBridge: jest.fn() }));
+jest.mock("@/components/mail/mail-avatar", () => ({ SenderAvatar: () => <span /> }));
 
-import { MessageReaderRecipients } from "../../components/mail/message-reader/message-reader-recipients";
+import { MessageReaderRecipients } from "@/components/mail/message-reader/message-reader-recipients";
 
 let container: HTMLDivElement;
 let root: Root;

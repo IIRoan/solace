@@ -10,7 +10,7 @@ import { createEventSheetStyles } from "./event-sheet-styles";
 import { resolveEventSheetViewActions } from "./event-sheet-view-actions";
 
 let mockNow: Date;
-jest.mock("../calendar/useCurrentDateTime", () => ({
+jest.mock("@/components/calendar/useCurrentDateTime", () => ({
   useCurrentDateTime: () => mockNow,
 }));
 jest.mock("react-native", () => ({

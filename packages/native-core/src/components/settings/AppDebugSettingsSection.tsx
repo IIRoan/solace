@@ -10,23 +10,23 @@ import {
 import { Feather } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { useMailSkin, type MailSkin } from "../mail/mail-ui";
-import { SheetGroup, SheetItem } from "../sheet/SheetSections";
-import { useAppUpdate } from "../../providers/AppUpdateProvider";
-import { useAuth } from "../../providers/AuthProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { SheetGroup, SheetItem } from "@workspace/native-core/components/sheet/SheetSections";
+import { useAppUpdate } from "@workspace/native-core/providers/AppUpdateProvider";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import {
   formatChannelLabel,
   formatUpdateId,
   jsSourceLabel,
   updateDiagnosticsBody,
-} from "../../lib/app-update";
-import { API_BASE_URL, APP_SCHEME, AUTH_STORAGE_PREFIX } from "../../lib/constants";
+} from "@workspace/native-core/lib/app-update";
+import { API_BASE_URL, APP_SCHEME, AUTH_STORAGE_PREFIX } from "@workspace/native-core/lib/constants";
 import {
   deleteChunkedSecureValue,
   readChunkedSecureValue,
-} from "../../lib/secure-store-chunked";
-import { hasSessionTokenCookie } from "../../lib/session-cookie";
+} from "@workspace/native-core/lib/secure-store-chunked";
+import { hasSessionTokenCookie } from "@workspace/native-core/lib/session-cookie";
 
 const COOKIE_STORE_KEY = `${AUTH_STORAGE_PREFIX}_cookie`;
 

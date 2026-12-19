@@ -66,29 +66,6 @@ export const CLEARED_EVENT_OPTIONAL_FIELDS = {
   participants: [] as const,
 } as const;
 
-export function clearedFieldsForDisabledEventSection(
-  section: EventOptionalSection,
-): Partial<{
-  location: "";
-  description: "";
-  recurrence: null;
-  reminder: 0;
-  participants: [];
-}> {
-  switch (section) {
-    case "location":
-      return { location: "" };
-    case "description":
-      return { description: "" };
-    case "recurrence":
-      return { recurrence: null };
-    case "notifications":
-      return { reminder: 0 };
-    case "participants":
-      return { participants: [] };
-  }
-}
-
 export function applyHiddenEventOptionalSections<
   TParticipant extends EventOptionalParticipant,
   TFields extends EventOptionalSectionFields<TParticipant>,

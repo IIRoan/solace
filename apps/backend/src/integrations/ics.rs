@@ -267,14 +267,6 @@ pub fn external_id(uid: &str, recurrence_id: Option<&str>) -> String {
     }
 }
 
-/// `resolveTimezone` in `@workspace/calendar-core`: the trimmed zone, or the product default.
-pub fn resolve_timezone(timezone: Option<&str>) -> String {
-    match timezone.map(js_trim) {
-        Some(trimmed) if !trimmed.is_empty() => trimmed.to_owned(),
-        _ => "Europe/Amsterdam".into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

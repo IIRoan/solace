@@ -4,7 +4,7 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import {
   confirmActionToast,
   confirmDeleteAccountToast,
-} from "../settings/settings-confirm-toast";
+} from "@/components/settings/settings-confirm-toast";
 import {
   PaletteButton,
   PaletteSection,

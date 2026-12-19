@@ -74,18 +74,18 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }),
 }));
 
-jest.mock("../providers/ThemeProvider", () => {
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => {
   const { nativeDarkTheme } = jest.requireActual<
     typeof import("@workspace/design-tokens")
   >("@workspace/design-tokens");
   return { useTheme: () => ({ theme: nativeDarkTheme }) };
 });
 
-jest.mock("../lib/use-reduce-motion", () => ({
+jest.mock("@workspace/native-core/lib/use-reduce-motion", () => ({
   useReduceMotion: () => mockReduceMotion,
 }));
 
-jest.mock("../hooks/use-painted-value", () => ({
+jest.mock("@workspace/native-core/hooks/use-painted-value", () => ({
   usePaintedValue: (value: boolean) => value,
 }));
 
@@ -112,6 +112,20 @@ describe("WorkspaceLoadingScreen", () => {
     container.remove();
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
+  });
+
+  it("starts the date timer only when visible and refreshes the date on reveal", () => {
+    const interval = jest.spyOn(globalThis, "setInterval");
+    try {
+      act(() => root.render(<WorkspaceLoadingScreen active={false} message="Loading" />));
+      expect(interval).not.toHaveBeenCalled();
+      jest.setSystemTime(new Date("2026-12-15T12:00:00.000Z"));
+      act(() => root.render(<WorkspaceLoadingScreen active message="Loading" />));
+      expect(interval).toHaveBeenCalledWith(expect.any(Function), 60_000);
+      expect(container.textContent).toContain("15");
+    } finally {
+      interval.mockRestore();
+    }
   });
 
   it("renders the Split Ink date board and status message", () => {

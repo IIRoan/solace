@@ -2,19 +2,20 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFeedSync } from "@workspace/calendar-client/use-feed-sync";
-import { SUBSCRIPTIONS_QUERY_KEY, feedSyncUrl } from "@workspace/calendar-core";
+import {
+  SUBSCRIPTIONS_QUERY_KEY,
+  feedSyncUrl,
+  getErrorMessage,
+  EVENTS_QUERY_KEY,
+  type ApiError,
+  type CalendarSubscription,
+  type CreateSubscriptionRequest,
+  type DeleteSubscriptionResponse,
+  type SyncSubscriptionResponse,
+  type UpdateSubscriptionRequest,
+} from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
 import { calendarApiService } from "@/lib/calendar-api-service";
-import { getErrorMessage } from "@/lib/calendar-ui-helpers";
-import { EVENTS_QUERY_KEY } from "@/hooks/use-calendar-events-loader";
-import type {
-  ApiError,
-  CalendarSubscription,
-  CreateSubscriptionRequest,
-  DeleteSubscriptionResponse,
-  SyncSubscriptionResponse,
-  UpdateSubscriptionRequest,
-} from "@/lib/types/calendar";
 
 type SubscriptionMutationContext = {
   refetchCalendars: () => Promise<unknown>;

@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { LandingNavbar } from "../../components/landing/landing-navbar";
+import { LandingNavbar } from "@/components/landing/landing-navbar";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

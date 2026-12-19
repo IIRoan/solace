@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Check, List, LogOut, Settings } from "lucide-react";
 
-import { IdentityAvatar } from "../ui/identity-avatar";
+import { IdentityAvatar } from "@workspace/ui/components/ui/identity-avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,10 +10,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
-import { useDropdownShortcuts } from "../../hooks/use-keyboard-shortcuts";
-import { useShortcutLabel } from "../../hooks/use-shortcut-label";
-import { User } from "../calendar/types";
+} from "@workspace/ui/components/ui/dropdown-menu";
+import { useDropdownShortcuts } from "@workspace/ui/hooks/use-keyboard-shortcuts";
+import { useShortcutLabel } from "@workspace/ui/hooks/use-shortcut-label";
+import { User } from "@workspace/ui/components/calendar/types";
 
 /** The account avatar beside the app title, opening Lists for accounts that have it, Settings and Sign out. */
 export function NavUser({

@@ -260,9 +260,30 @@ function PdfAttachmentPreview({
 }) {
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const pageCount = pdfDocument?.numPages ?? 0;
+  const scroll = useRef<HTMLDivElement>(null);
+  const [pageHeight, setPageHeight] = useState(0);
+  const [visible, setVisible] = useState<Set<number> | null>(null);
   const [scale, setScale] = useState(1.15);
   const [isLoadingDocument, setIsLoadingDocument] = useState(true);
   const [pdfFailed, setPdfFailed] = useState(false);
+
+  useEffect(() => {
+    const root = scroll.current;
+    if (!root || !pdfDocument || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      setVisible((previous) => {
+        const pages = new Set(previous);
+        for (const entry of entries) {
+          const number = Number(entry.target.getAttribute("data-pdf-page"));
+          if (entry.isIntersecting) pages.add(number);
+          else pages.delete(number);
+        }
+        return pages;
+      });
+    }, { root, rootMargin: "800px 0px" });
+    root.querySelectorAll("[data-pdf-page]").forEach((page) => observer.observe(page));
+    return () => observer.disconnect();
+  }, [pdfDocument]);
 
   useEffect(() => {
     let cancelled = false;
@@ -280,9 +301,13 @@ function PdfAttachmentPreview({
       });
 
       void loadingTask.promise
-        .then((document) => {
-          if (cancelled) {
-            return;
+        .then(async (document) => {
+          if (cancelled) return;
+          if (typeof IntersectionObserver !== "undefined") {
+            const first = await document.getPage(1).catch(() => null);
+            if (cancelled) return;
+            setPageHeight(first?.getViewport({ scale: 1 }).height ?? 800);
+            setVisible(new Set([1]));
           }
           setPdfDocument(document);
         })
@@ -353,7 +378,7 @@ function PdfAttachmentPreview({
         </div>
       </DialogHeader>
 
-      <div className="bg-muted/20 min-h-0 flex-1 overflow-auto overscroll-contain p-4">
+      <div ref={scroll} className="bg-muted/20 min-h-0 flex-1 overflow-auto overscroll-contain p-4">
         {isLoadingDocument ? (
           <div className="text-muted-foreground flex h-full min-h-64 items-center justify-center gap-2 rounded-lg border border-border/60 bg-background text-sm shadow-sm">
             <Loader2 className="size-4 animate-spin" />
@@ -367,12 +392,18 @@ function PdfAttachmentPreview({
         ) : pdfDocument ? (
           <div className="flex flex-col items-center gap-5">
             {Array.from({ length: pageCount }, (_, index) => (
-              <PdfPageCanvas
-                key={`${index + 1}-${scale}`}
-                pdfDocument={pdfDocument}
-                pageNumber={index + 1}
-                scale={scale}
-              />
+              <div key={index} data-pdf-page={index + 1}>
+                {!visible || visible.has(index + 1) ? (
+                  <PdfPageCanvas
+                    key={scale}
+                    pdfDocument={pdfDocument}
+                    pageNumber={index + 1}
+                    scale={scale}
+                  />
+                ) : (
+                  <div style={{ height: Math.ceil(pageHeight * scale) + 26 }} />
+                )}
+              </div>
             ))}
           </div>
         ) : null}

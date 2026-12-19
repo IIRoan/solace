@@ -96,22 +96,22 @@ type ParsedTag = {
   end: number;
 };
 
+const TAG_PATTERN = /<(\/?)([a-z][^\s/>]*)/iy;
+const TAG_SPACE_PATTERN = /[\s/]*/y;
 const ATTR_PATTERN = /[\s/]*([^\s/>"'=][^\s/>"'=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
 
 /** Tokenize one tag starting at `<`, following the HTML attribute grammar; "eof" when the input ends inside the tag. */
 function parseTag(html: string, start: number): ParsedTag | "eof" | null {
-  const nameMatch = /<(\/?)([a-z][^\s/>]*)/iy;
-  nameMatch.lastIndex = start;
-  const head = nameMatch.exec(html);
+  TAG_PATTERN.lastIndex = start;
+  const head = TAG_PATTERN.exec(html);
   if (!head) return null;
 
   const attrs: Array<[string, string]> = [];
-  let index = nameMatch.lastIndex;
+  let index = TAG_PATTERN.lastIndex;
   while (index < html.length) {
-    const whitespace = /[\s/]*/y;
-    whitespace.lastIndex = index;
-    whitespace.exec(html);
-    index = whitespace.lastIndex;
+    TAG_SPACE_PATTERN.lastIndex = index;
+    TAG_SPACE_PATTERN.exec(html);
+    index = TAG_SPACE_PATTERN.lastIndex;
     if (html[index] === ">") {
       return {
         name: (head[2] ?? "").toLowerCase(),
@@ -135,11 +135,17 @@ function parseTag(html: string, start: number): ParsedTag | "eof" | null {
 
 /** CSS needs no raw `<`, so escaping it means every `<` in sanitized output starts a real tag; CDO/CDC become spaces so no tokens join. */
 function escapeStyleMarkup(css: string): string {
-  return css.replace(/<!--|-->/g, " ").replace(/</g, "\\3c ");
+  return css.replace(/<!--|--!?>/g, " ").replace(/</g, "\\3c ");
 }
 
+const closingTagPatterns = new Map<string, RegExp>();
+
 function indexOfClosingTag(html: string, tag: string, from: number): number {
-  const pattern = new RegExp(`</${tag}[\\s/>]`, "ig");
+  let pattern = closingTagPatterns.get(tag);
+  if (!pattern) {
+    pattern = new RegExp(`</${tag}[\\s/>]`, "ig");
+    closingTagPatterns.set(tag, pattern);
+  }
   pattern.lastIndex = from;
   const match = pattern.exec(html);
   return match ? match.index : -1;

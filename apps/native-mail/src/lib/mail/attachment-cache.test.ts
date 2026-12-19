@@ -15,11 +15,12 @@ import {
   inferAttachmentMimeType,
 } from "./attachment-path";
 
+const mockWrite = jest.fn(async (_bytes: Uint8Array) => undefined);
+jest.mock("expo-file-system", () => ({ File: class { write = mockWrite; } }));
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
   EncodingType: { Base64: "base64" },
   makeDirectoryAsync: jest.fn(async () => undefined),
-  writeAsStringAsync: jest.fn(async () => undefined),
   deleteAsync: jest.fn(async () => undefined),
   readDirectoryAsync: jest.fn(async () => []),
   getInfoAsync: jest.fn(async (uri: string) => ({
@@ -147,7 +148,8 @@ describe("attachment acquisition lifecycle", () => {
     finish.resolve();
     const values = await Promise.all([first, second]);
     expect(downloadBlob).toHaveBeenCalledTimes(1);
-    expect(FileSystem.writeAsStringAsync).toHaveBeenCalledTimes(1);
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([1]));
     expect(values[0]).toBe(values[1]);
   });
 
@@ -192,7 +194,7 @@ describe("attachment acquisition lifecycle", () => {
     await closeSessionData();
     finish.resolve();
     await result;
-    expect(FileSystem.writeAsStringAsync).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it("removes a released preview file", async () => {

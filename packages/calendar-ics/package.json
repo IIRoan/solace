@@ -7,11 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest -c jest.config.cts",
-    "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
-  },
-  "dependencies": {
-    "date-fns": "^4.4.0",
-    "node-ical": "^0.27.3"
+    "test:coverage": "jest -c jest.config.cts --coverage"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
@@ -19,7 +15,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./recurrence": "./src/recurrence.ts",
-    "./parse-ics": "./src/parse-ics.ts",
     "./windows-zones": "./src/windows-zones.ts"
   }
 }

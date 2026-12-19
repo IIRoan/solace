@@ -3,7 +3,7 @@ import {
   COMBINED_MESSAGES,
   getRandomMessage,
   MESSAGE_CYCLE_CONFIG,
-} from "../constants/loading-messages";
+} from "@workspace/ui/constants/loading-messages";
 
 interface UseCyclingMessageOptions {
   messages?: readonly string[];

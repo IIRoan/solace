@@ -9,7 +9,7 @@ import {
   type RepeatPreset,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import type { OptionSheetItem } from "./OptionSheet";
 import { buildEventRequest } from "./event-form-utils";
 import type { EventFormFields } from "./use-event-form-state";

@@ -6,6 +6,7 @@ import {
   type PasswordEnvelopeRequest,
 } from "@workspace/calendar-client";
 import { createE2eeModule } from "@workspace/e2ee";
+import { COOKIE_STORE_KEY } from "./auth-storage-keys";
 import { API_BASE_URL, APP_SCHEME, AUTH_STORAGE_PREFIX } from "./constants";
 import { createNativeCryptoProvider } from "./native-crypto-provider";
 import { authSecureStore } from "./secure-store-chunked";
@@ -13,9 +14,6 @@ import { authSecureStore } from "./secure-store-chunked";
 /** Resolved per call, so a build without native crypto fails the sign-in instead of the app start. */
 async function deriveAuthKey(password: string, email: string): Promise<string> {
   const crypto = createNativeCryptoProvider();
-  if (!crypto) {
-    throw new Error("This build can't protect your password. Update Solace and try again.");
-  }
   return createE2eeModule(crypto).deriveAuthKey(password, email);
 }
 
@@ -51,7 +49,7 @@ export async function clearAuthSessionCache(): Promise<void> {
   if (session) session.set({ ...session.get(), data: null, error: null, isPending: false });
   const storage = storageAdapter(authSecureStore);
   await Promise.all([
-    storage.setItemAsync(`${AUTH_STORAGE_PREFIX}_cookie`, "{}"),
+    storage.setItemAsync(COOKIE_STORE_KEY, "{}"),
     storage.setItemAsync(`${AUTH_STORAGE_PREFIX}_session_data`, "{}"),
   ]);
 }

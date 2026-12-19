@@ -7,8 +7,8 @@ import { Input } from "@workspace/ui/components/ui/input";
 import { Label } from "@workspace/ui/components/ui/label";
 import { AlertCircle, Loader2, Plus } from "lucide-react";
 import { useState } from "react";
-import { PRESET_COLORS } from "../command-palette/navigation-config";
-import { SubscriptionFeedUrlInfo } from "../subscription-feed-url-info";
+import { PRESET_COLORS } from "@/components/command-palette/navigation-config";
+import { SubscriptionFeedUrlInfo } from "@/components/subscription-feed-url-info";
 
 import { SubscriptionView } from "./subscription-presentation";
 import type { SubscriptionViewProps } from "./subscription-shared";

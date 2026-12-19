@@ -15,11 +15,11 @@ jest.mock("sonner", () => ({
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: { timezone: "Europe/Amsterdam" } }),
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     listTrashedEvents: jest.fn(),
     restoreTrashedEvent: jest.fn(),
@@ -29,8 +29,8 @@ jest.mock("../../lib/calendar-api-service", () => ({
 }));
 
 import { toast } from "sonner";
-import { useRestoreTrashedEvent } from "../../hooks/use-event-trash";
-import { calendarApiService } from "../../lib/calendar-api-service";
+import { useRestoreTrashedEvent } from "@/hooks/use-event-trash";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

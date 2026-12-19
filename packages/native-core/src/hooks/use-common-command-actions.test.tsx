@@ -6,7 +6,7 @@ import {
   buildPasskeyCommandActions,
   buildSettingsCommandActions,
   buildThemeCommandActions,
-} from "../lib/command-palette-common";
+} from "@workspace/native-core/lib/command-palette-common";
 import { useCommonCommandActions } from "./use-common-command-actions";
 
 const mockPush = jest.fn();
@@ -18,15 +18,15 @@ jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
-jest.mock("../providers/AuthProvider", () => ({
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ registerPasskey: mockRegisterPasskey }),
 }));
 
-jest.mock("../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ setThemePreference: mockSetThemePreference }),
 }));
 
-jest.mock("../providers/ToastProvider", () => ({
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 

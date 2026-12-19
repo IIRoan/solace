@@ -3,14 +3,14 @@ import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Alert, Linking } from "react-native";
 import { AppInformationSettingsSection } from "./AppInformationSettingsSection";
-import { AppInformationLinks } from "../AppInformationLinks";
+import { AppInformationLinks } from "@workspace/native-core/components/AppInformationLinks";
 
 let mockAppUrl: string | null = "https://preview.example.test";
 const mockNavigate = jest.fn();
 jest.mock("./SettingsPage", () => ({
   useSettingsNavigator: () => mockNavigate,
 }));
-jest.mock("../../lib/constants", () => ({
+jest.mock("@workspace/native-core/lib/constants", () => ({
   get APP_BASE_URL() {
     return mockAppUrl;
   },
@@ -35,13 +35,13 @@ jest.mock("react-native", () => ({
     </button>
   ),
 }));
-jest.mock("../../providers/ThemeProvider", () => {
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => {
   const { nativeLightTheme } = jest.requireActual<
     typeof import("@workspace/design-tokens")
   >("@workspace/design-tokens");
   return { useTheme: () => ({ theme: nativeLightTheme }) };
 });
-jest.mock("../sheet/SheetSections", () => ({
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
   SheetSection: ({ children }: { children?: ReactNode }) => (
     <section>{children}</section>
   ),

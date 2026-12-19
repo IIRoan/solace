@@ -65,7 +65,3 @@ export async function resolveMailSenderVerification(input: {
   assertMailVerificationContext(input.context);
   return { senderPublicKeyArmored: key?.publicKeyArmored };
 }
-
-export async function resolveMailSenderVerificationKey(input: Parameters<typeof resolveMailSenderVerification>[0]): Promise<string | undefined> {
-  return (await resolveMailSenderVerification(input)).senderPublicKeyArmored;
-}

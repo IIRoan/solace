@@ -9,6 +9,14 @@ import {
 import type { PasskeyRouteClient } from "./passkey-auth";
 import { persistRenewedSessionCookie } from "./session-cookie";
 
+const mockLog = jest.fn();
+jest.mock("@workspace/logger", () => ({
+  createLogger: () => {
+    const write = (...args: unknown[]) => mockLog(...args);
+    return { info: write, error: write, debug: write, warn: write, ok: write };
+  },
+}));
+
 jest.mock("expo-linking", () => ({
   createURL: jest.fn((path: string) => `solace://${path.replace(/^\//, "")}`),
 }));
@@ -180,6 +188,7 @@ describe("passkey browser bridge", () => {
       }),
     ).resolves.toBeUndefined();
 
+    expect(JSON.stringify(mockLog.mock.calls)).not.toMatch(/This device|setup-ott|solace:\/\/settings/);
     expect(routeClient.$fetch).toHaveBeenCalledWith(
       "/one-time-token/generate",
       {

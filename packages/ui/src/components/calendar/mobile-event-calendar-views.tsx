@@ -58,7 +58,7 @@ export function MobileEventCalendarViews({
           <MobileThreeDayView {...shared} span={view} weekStartDay={weekStartDay} />
         </div>
       )}
-      {view === "day" && <DayView {...shared} compactView={compactView} />}
+      {view === "day" && <DayView {...shared} />}
       {view === "agenda" && <AgendaView {...shared} />}
     </div>
   );

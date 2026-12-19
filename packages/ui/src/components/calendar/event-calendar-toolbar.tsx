@@ -1,18 +1,18 @@
 import type { ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 
-import { AppLoadingState } from "../ui/app-loading-state";
-import { Button } from "../ui/button";
+import { AppLoadingState } from "@workspace/ui/components/ui/app-loading-state";
+import { Button } from "@workspace/ui/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { cn } from "../../lib/utils";
+} from "@workspace/ui/components/ui/dropdown-menu";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@workspace/ui/components/ui/tooltip";
+import { cn } from "@workspace/ui/lib/utils";
 import { CALENDAR_VIEW_OPTIONS } from "./calendar-view-options";
 import { getCalendarViewTitle } from "./calendar-view-title";
 import type { CalendarView } from "./types";
@@ -41,6 +41,7 @@ function ShortcutTooltip({
 const ICON_BUTTON_CLASS = "size-[38px] shrink-0 rounded-[10px] text-foreground/85";
 
 export interface CalendarToolbarSearch {
+  onPreload?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The search card that drops from the search button, under the toolbar's right edge. */
@@ -134,6 +135,8 @@ export function EventCalendarToolbar({
                       variant="ghost"
                       size="icon"
                       className={cn(ICON_BUTTON_CLASS, "mr-2 @max-2xl:mr-0")}
+                      onPointerEnter={search.onPreload}
+                      onFocus={search.onPreload}
                       aria-label="Search"
                     >
                       <Search className="size-[19px]" aria-hidden="true" />

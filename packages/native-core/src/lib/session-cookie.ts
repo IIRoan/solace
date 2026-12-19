@@ -1,4 +1,5 @@
-import { AUTH_STORAGE_PREFIX, API_BASE_URL } from "./constants";
+import { COOKIE_STORE_KEY } from "./auth-storage-keys";
+import { API_BASE_URL } from "./constants";
 import { AUTH_SESSION_LIFETIME_SECONDS } from "@workspace/calendar-core";
 import { getSetCookie } from "@better-auth/expo/client";
 import {
@@ -16,9 +17,7 @@ import {
 
 type CookieEntry = { value: string; expires: string | null };
 
-const COOKIE_STORE_KEY = `${AUTH_STORAGE_PREFIX}_cookie`;
 const SESSION_TOKEN_COOKIE_PATTERN = "session_token";
-export const PASSKEY_STEP_UP_COOKIE_NAME = "solace-passkey-step-up";
 
 function asCookieStore(
   value: unknown,

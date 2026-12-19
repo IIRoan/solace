@@ -16,8 +16,8 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { formatMessageDate } from "../../lib/mail/mail-helpers";
-import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
+import { formatMessageDate } from "@/lib/mail/mail-helpers";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { MailSignatureBadge } from "./MailSignatureBadge";
 import { MailAuthResultsBadge } from "./MailAuthResultsBadge";

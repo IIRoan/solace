@@ -1,8 +1,8 @@
+import { isNamedCalendarColor } from "./calendar-color-utils";
+import { normalizeSubscriptionFeedUrl } from "@workspace/calendar-ics";
 import {
   formatLastSync,
   getSubscriptionType,
-  isNamedCalendarColor,
-  normalizeSubscriptionUrl,
   sortSubscriptions,
   validateCreateSubscriptionInput,
   validateEditableSubscriptionInput,
@@ -133,15 +133,15 @@ describe("subscription-utils", () => {
     });
   });
 
-  describe("normalizeSubscriptionUrl", () => {
+  describe("normalizeSubscriptionFeedUrl", () => {
     it("strips hash and trailing slashes while preserving query params", () => {
       expect(
-        normalizeSubscriptionUrl("https://example.com/cal/?x=1#frag"),
+        normalizeSubscriptionFeedUrl("https://example.com/cal/?x=1#frag"),
       ).toBe("https://example.com/cal?x=1");
     });
 
     it("returns trimmed original for invalid urls", () => {
-      expect(normalizeSubscriptionUrl("  not a url  ")).toBe("not a url");
+      expect(normalizeSubscriptionFeedUrl("  not a url  ")).toBe("not a url");
     });
   });
 

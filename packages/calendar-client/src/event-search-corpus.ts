@@ -1,10 +1,11 @@
+import { chunkArray } from "@workspace/calendar-core";
 import type {
   CalendarEvent,
   EventSearchCorpusParams,
 } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 200;
 const SEAL_BATCH_SIZE = 4;
 
 /** Every page of the owner's events, decrypted on the device, so searching them sends no words to the server. */
@@ -36,12 +37,7 @@ export async function sealReadableInvitations(
   const readable = await loadEventSearchCorpus(api, {
     readableInvitations: true,
   });
-  // Small batches keep a large backlog from flooding the API.
-  for (let index = 0; index < readable.length; index += SEAL_BATCH_SIZE) {
-    await Promise.all(
-      readable
-        .slice(index, index + SEAL_BATCH_SIZE)
-        .map((event) => api.sealImportedInvitationIfNeeded(event)),
-    );
+  for (const batch of chunkArray(readable, SEAL_BATCH_SIZE)) {
+    await Promise.all(batch.map((event) => api.sealImportedInvitationIfNeeded(event)));
   }
 }

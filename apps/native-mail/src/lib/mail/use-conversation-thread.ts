@@ -72,7 +72,7 @@ export function usePrefetchThreadMessages(
     ...new Set(
       messages.flatMap((message) => (message.threadId ? [message.threadId] : [])),
     ),
-  ].slice(0, MAX_PREFETCH_THREADS);
+  ];
 
   // One Thread/get + Email/get serves every thread query that starts in the same tick.
   const loadThread = createBatchLoader<JmapEmailMessage[]>(
@@ -82,10 +82,10 @@ export function usePrefetchThreadMessages(
   );
 
   return useQueries({
-    queries: threadIds.map((threadId) => ({
+    queries: threadIds.map((threadId, index) => ({
       queryKey: QUERY_KEYS.mailThread(threadId),
       queryFn: () => loadThread(threadId),
-      enabled: Boolean(runtime),
+      enabled: Boolean(runtime) && index < MAX_PREFETCH_THREADS,
       staleTime: 60_000,
     })),
     combine: combineThreadMessages,
@@ -110,7 +110,6 @@ export function useConversationListExtras(
   companionMessages: JmapEmailMessage[],
   allowedMailboxIds: string[],
 ) {
-  const queryClient = useQueryClient();
   const prefetchedThreadMessages = usePrefetchThreadMessages(
     runtime,
     mailboxMessages,
@@ -123,10 +122,6 @@ export function useConversationListExtras(
       filterMessagesToMailboxes(companionMessages, allowedMailboxIdSet),
       filterMessagesToMailboxes(
         prefetchedThreadMessages,
-        allowedMailboxIdSet,
-      ),
-      filterMessagesToMailboxes(
-        getCachedThreadMessages(queryClient),
         allowedMailboxIdSet,
       ),
     ),

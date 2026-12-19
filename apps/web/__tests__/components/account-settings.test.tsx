@@ -68,13 +68,13 @@ jest.mock("@workspace/ui/lib/toast", () => ({
   },
 }));
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: jest.fn(),
   confirmDeleteAccountToast: (...args: unknown[]) =>
     mockConfirmDeleteAccountToast(...args),
 }));
 
-import { AccountSettings } from "../../components/command-palette/account-settings";
+import { AccountSettings } from "@/components/command-palette/account-settings";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

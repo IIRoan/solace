@@ -9,15 +9,15 @@ import type { RecentContactEntry } from "@workspace/calendar-core";
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
-jest.mock("../../components/solace-avatar", () => ({ SolaceAvatar: () => null }));
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/solace-avatar", () => ({ SolaceAvatar: () => null }));
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: jest.fn(),
 }));
-jest.mock("../../lib/mail/mail-display-settings", () => ({
+jest.mock("@/lib/mail/mail-display-settings", () => ({
   useMailDisplaySettings: () => ({ settings: {} }),
   isTrustedSender: () => false,
 }));
-jest.mock("../../hooks/use-recent-contacts", () => ({
+jest.mock("@/hooks/use-recent-contacts", () => ({
   useRecentContacts: () => ({
     payload: { version: 1, contacts: [mockContact] },
     filterContacts: () => [mockContact],
@@ -26,9 +26,9 @@ jest.mock("../../hooks/use-recent-contacts", () => ({
   }),
 }));
 
-import { PaletteView, PaletteViewHeader } from "../../components/command-palette/palette-ui";
-import { PaletteBesideContext } from "../../components/command-palette/palette-beside-context";
-import { ContactsSettingsPanel } from "../../components/mail/contacts-settings-panel";
+import { PaletteView, PaletteViewHeader } from "@/components/command-palette/palette-ui";
+import { PaletteBesideContext } from "@/components/command-palette/palette-beside-context";
+import { ContactsSettingsPanel } from "@/components/mail/contacts-settings-panel";
 
 const mockContact: RecentContactEntry = {
   email: "alex@solace.test",

@@ -3,7 +3,7 @@ import {
   getMonthDayEvents,
   resolveEventDotColor,
 } from "./month-grid-utils";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import { nativeLightTheme, nativeDarkTheme } from "@workspace/design-tokens";
 import type { DecoratedCalendarEvent } from "@workspace/calendar-core";
 

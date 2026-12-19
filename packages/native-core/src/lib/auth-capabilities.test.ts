@@ -8,8 +8,6 @@ describe("getAuthCapabilities", () => {
         hasSecurePasskeyBridgeOrigin: true,
       }),
     ).toEqual({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: "Passkeys open in your browser on native.",
@@ -23,8 +21,6 @@ describe("getAuthCapabilities", () => {
         hasSecurePasskeyBridgeOrigin: true,
       }),
     ).toEqual({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: "Passkeys open in your browser on native.",
@@ -38,8 +34,6 @@ describe("getAuthCapabilities", () => {
         hasSecurePasskeyBridgeOrigin: false,
       }),
     ).toEqual({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: false,
       passkeyMode: "unsupported",
       passkeyMessage:
@@ -54,8 +48,6 @@ describe("getAuthCapabilities", () => {
         hasPublicKeyCredential: true,
       }),
     ).toEqual({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "web",
       passkeyMessage: null,
@@ -69,8 +61,6 @@ describe("getAuthCapabilities", () => {
         hasPublicKeyCredential: false,
       }),
     ).toEqual({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: false,
       passkeyMode: "unsupported",
       passkeyMessage: "Passkeys are unavailable in this browser.",

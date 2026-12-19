@@ -25,6 +25,7 @@ tasks:
                           run an isolated loopback backend and verify real native UI journeys
   test-env up             start local Postgres 18 and the test Stalwart (podman)
   test-env down           stop and remove them
+  test-env prune          remove disconnected scratch databases between test runs
   test-env template       rebuild solace_test_template with the API's migrations
   test-env clone <name>   create database <name> from the template
   test-env seed <api> <database>
@@ -65,4 +66,8 @@ fn repo_root() -> PathBuf {
         .parent()
         .map(PathBuf::from)
         .unwrap_or(manifest_dir)
+}
+
+fn target_dir() -> PathBuf {
+    repo_root().join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
 }

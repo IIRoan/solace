@@ -16,7 +16,7 @@ import {
   SheetSection,
   SheetSwitchItem,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useMailListSettings } from "../../../hooks/use-mail-list-settings";
+import { useMailListSettings } from "@/hooks/use-mail-list-settings";
 
 const SWIPE_SECTIONS = [
   { key: "swipeRight", title: "Swipe right" },

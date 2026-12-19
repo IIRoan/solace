@@ -4,6 +4,7 @@ import {
   CLIENT_ENTITY_ID_PATTERN,
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
   MAX_EVENT_CONTENT_LENGTH,
+  type Calendar,
   type CalendarEvent,
   type CreateEventRequest,
   type UpdateEventRequest,
@@ -12,7 +13,10 @@ import {
   NoopE2eeProvider,
   createE2eeModule,
   encryptEventContentRequest,
+  encryptNameRequest,
+  hydrateEncryptedName,
   openEncryptedEvent,
+  openEncryptedEvents,
   type CryptoProvider,
   type E2eeSessionKeys,
 } from "@workspace/e2ee";
@@ -45,6 +49,12 @@ class SessionProvider extends NoopE2eeProvider {
   }
   async markEventContentBound() {
     this.bound = true;
+  }
+  async hydrateEncryptedCalendar(calendar: Calendar) {
+    return hydrateEncryptedName(e2ee, keys, "calendar", calendar);
+  }
+  async hydrateEncryptedEvents(events: CalendarEvent[]) {
+    return openEncryptedEvents(e2ee, keys, events, this.bound);
   }
   async hydrateEncryptedEvent(event: CalendarEvent) {
     return openEncryptedEvent(e2ee, keys, event, this.bound);
@@ -86,6 +96,47 @@ async function sealed(id: string, title = "Therapy") {
 }
 
 describe("event content binding", () => {
+  it("opens each series and calendar once without sharing occurrence dates or crossing row ids", async () => {
+    const { get, service, provider } = setup();
+    const calendars = await Promise.all(Array.from({ length: 5 }, async (_, i) => ({
+      id: String(i),
+      ...await encryptNameRequest(e2ee, keys, "calendar", { name: "Calendar " + i }),
+    })));
+    const events = (await Promise.all(Array.from({ length: 30 }, async (_, i) => {
+      const row = await sealed(String(i), "Series " + i);
+      return Array.from({ length: 10 }, (_, day) => {
+        const start = new Date(Date.UTC(2026, 0, day + 1));
+        return { ...stored({ id: i + "_" + start.toISOString(), ...row, start, end: new Date(start.getTime() + 60000) }), calendar: calendars[i % 5] };
+      });
+    }))).flat();
+    get.mockResolvedValue({ events, calendars, categories: [] } as never);
+    const names = jest.spyOn(provider, "hydrateEncryptedCalendar");
+    const decrypt = jest.spyOn(webcrypto.subtle, "decrypt");
+    try {
+      const result = await service.getEvents(new Date(2026, 0, 1), new Date(2026, 1, 1));
+      expect(decrypt).toHaveBeenCalledTimes(35);
+      expect(names).toHaveBeenCalledTimes(5);
+      expect(result.events).toHaveLength(300);
+      result.events.forEach((event, i) => {
+        const row = events[i];
+        const series = Math.floor(i / 10);
+        expect(event).toMatchObject({
+          id: row?.id,
+          start: row?.start,
+          end: row?.end,
+          title: "Series " + series,
+          calendar: { name: "Calendar " + (series % 5) },
+        });
+      });
+      const first = events[0];
+      get.mockResolvedValue({ events: [first, { ...first, id: "another" }], calendars, categories: [] } as never);
+      const copied = await service.getEvents(new Date(2026, 0, 1), new Date(2026, 1, 1));
+      expect(copied.events[1]?.contentUnavailable).toBe(true);
+    } finally {
+      decrypt.mockRestore();
+    }
+  });
+
   it("creates an event under a proposed id its content is bound to", async () => {
     const { post, service } = setup();
 

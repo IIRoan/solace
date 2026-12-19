@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { CalendarApiService } from "../../lib/calendar-api-service";
-import type { E2eeProvider } from "@workspace/calendar-client";
+import { CalendarApiService, type E2eeProvider } from "@workspace/calendar-client";
 
 describe("CalendarApiService encryption wrappers", () => {
   let client: {

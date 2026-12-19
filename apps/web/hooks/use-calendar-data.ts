@@ -6,24 +6,20 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { eachMonthOfInterval } from "date-fns";
-import { createLogger } from "@workspace/logger";
-import { calendarApiService } from "../lib/calendar-api-service";
-import { encryptReminderTitle } from "../lib/e2ee-notification-title";
+import { webQueryKeys } from "@/lib/query-keys";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
+import { calendarApiService } from "@/lib/calendar-api-service";
 import {
-  CalendarEvent,
-  Calendar,
-  EventCategory,
-  CreateEventRequest,
-  UpdateEventRequest,
-  CreateCalendarRequest,
-  UpdateCalendarRequest,
-  CreateCategoryRequest,
-  UpdateCategoryRequest,
-  ApiError,
-} from "../lib/types/calendar";
-import { EventNotification } from "@workspace/ui/components/calendar";
-import {
+  type CalendarEvent,
+  type Calendar,
+  type EventCategory,
+  type CreateEventRequest,
+  type UpdateEventRequest,
+  type CreateCalendarRequest,
+  type UpdateCalendarRequest,
+  type ApiError,
   CALENDARS_QUERY_KEY,
+  EVENTS_QUERY_KEY,
   CATEGORIES_QUERY_KEY,
   invitationByExternalIdQueryKey,
   isRecurringSeriesMember,
@@ -42,13 +38,10 @@ import {
 } from "@workspace/calendar-client";
 import {
   useCalendarEventsLoader,
-  EVENTS_QUERY_KEY,
-  getMonthQueryKey,
   monthKey,
   type DateRange,
 } from "./use-calendar-events-loader";
 
-const log = createLogger("calendar-data");
 const DEFAULT_CACHE_TIMEOUT_MS = 5 * 60 * 1000;
 
 export type { DeleteRecurringEventInput, EditRecurringEventInput };
@@ -194,7 +187,7 @@ export function invalidateEventRanges(
     start: utcToPickerDate(startDate, resolvedTimezone),
     end: utcToPickerDate(end ? new Date(end) : startDate, resolvedTimezone),
   })) {
-    queryClient.invalidateQueries({ queryKey: getMonthQueryKey(monthKey(month)) });
+    queryClient.invalidateQueries({ queryKey: webQueryKeys.monthEvents(monthKey(month)) });
   }
 }
 
@@ -206,30 +199,19 @@ interface UseCalendarDataOptions {
 }
 
 export interface UseCalendarDataReturn {
-  // Data
   events: CalendarEvent[];
   calendars: Calendar[];
   categories: EventCategory[];
 
-  // Loading states
-  loading: boolean;
   eventsLoading: boolean;
   calendarsLoading: boolean;
   categoriesLoading: boolean;
 
-  // Error states
   error: ApiError | null;
-  eventsError: ApiError | null;
-  calendarsError: ApiError | null;
-  categoriesError: ApiError | null;
 
-  // Actions
-  refetch: () => Promise<void>;
   refetchEvents: (dateRange?: DateRange) => Promise<void>;
   refetchCalendars: () => Promise<Calendar[]>;
-  refetchCategories: () => Promise<void>;
 
-  // CRUD operations
   createEvent: (event: CreateEventRequest) => Promise<CalendarEvent>;
   updateEvent: (
     id: string,
@@ -249,29 +231,11 @@ export interface UseCalendarDataReturn {
     action?: string,
     targetCalendarId?: string,
   ) => Promise<void>;
-  createCategory: (category: CreateCategoryRequest) => Promise<EventCategory>;
-  updateCategory: (
-    id: string,
-    category: UpdateCategoryRequest,
-  ) => Promise<EventCategory>;
-  deleteCategory: (id: string) => Promise<void>;
-
-  // Utility
-  setDateRange: (dateRange: DateRange) => void;
   setMonth: (date: Date) => void;
-  clearCache: () => void;
 
-  // Mini calendar support
   prefetchRange: (range: DateRange) => void;
+  subscribeToCachedEvents: (onChange: () => void) => () => void;
   getCachedEventsForRange: (range: DateRange) => CalendarEvent[] | undefined;
-
-  // Notification handlers
-  loadNotifications: (eventId: string) => Promise<EventNotification[]>;
-  updateNotifications: (
-    eventId: string,
-    notifications: EventNotification[],
-    title?: string | null,
-  ) => Promise<void>;
 }
 
 export function useCalendarData(
@@ -290,10 +254,10 @@ export function useCalendarData(
     events,
     eventsLoading,
     eventsError,
-    setDateRange,
     setMonth,
     refetchEvents,
     prefetchRange,
+    subscribeToCachedEvents,
     getCachedEventsForRange,
   } = useCalendarEventsLoader({
     cacheTimeout,
@@ -303,11 +267,9 @@ export function useCalendarData(
     initialDate,
   });
 
-  // --- Queries ---
 
   const calendarsQuery = useQuery<Calendar[], ApiError>({
-    queryKey: CALENDARS_QUERY_KEY,
-    queryFn: () => calendarApiService.getCalendars(),
+    ...calendarsQueryOptions(),
     enabled: autoRefetch,
     staleTime: cacheTimeout,
   });
@@ -319,7 +281,6 @@ export function useCalendarData(
     staleTime: cacheTimeout,
   });
 
-  // --- Mutations ---
 
   const createEventMutation = useMutation({
     mutationFn: (event: CreateEventRequest) =>
@@ -496,108 +457,9 @@ export function useCalendarData(
     },
   });
 
-  const createCategoryMutation = useMutation({
-    mutationFn: (category: CreateCategoryRequest) =>
-      calendarApiService.createCategory(category),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
-    },
-  });
-
-  const updateCategoryMutation = useMutation({
-    mutationFn: ({
-      id,
-      category,
-    }: {
-      id: string;
-      category: UpdateCategoryRequest;
-    }) => calendarApiService.updateCategory(id, category),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
-    },
-  });
-
-  const deleteCategoryMutation = useMutation({
-    mutationFn: (id: string) => calendarApiService.deleteCategory(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
-    },
-  });
-
-  // --- Actions ---
-
   const refetchCalendars = async () => {
     const res = await calendarsQuery.refetch();
     return res.data || [];
-  };
-
-  const refetchCategories = async () => {
-    await categoriesQuery.refetch();
-  };
-
-  const refetch = async () => {
-    await Promise.all([
-      refetchEvents(),
-      calendarsQuery.refetch(),
-      categoriesQuery.refetch(),
-    ]);
-  };
-
-  const clearCache = () => {
-    queryClient.clear();
-  };
-
-  // --- Notification Handlers ---
-
-  const loadNotifications = async (eventId: string) => {
-    try {
-      const response = await calendarApiService.getEventNotifications(eventId);
-      return response.data.notifications.flatMap((n) =>
-        n.notificationType === "email"
-          ? [
-              {
-                id: n.id,
-                notificationType: "email" as const,
-                minutesBefore: n.minutesBefore,
-                isEnabled: n.isEnabled,
-              },
-            ]
-          : [],
-      );
-    } catch (error) {
-      log.error("Failed to load event notifications:", error);
-      return [];
-    }
-  };
-
-  const updateNotifications = async (
-    eventId: string,
-    notifications: EventNotification[],
-    title?: string | null,
-  ) => {
-    const saveNotifications = async () => {
-      const notificationData = notifications.map((n) => ({
-        notificationType: n.notificationType,
-        minutesBefore: n.minutesBefore,
-        isEnabled: n.isEnabled,
-      }));
-      await calendarApiService.updateEventNotifications(
-        eventId,
-        notificationData,
-        {
-          // undefined keeps the stored ciphertext, null clears it.
-          encryptedDisplayTitle:
-            title === undefined
-              ? undefined
-              : await encryptReminderTitle(eventId, title),
-        },
-      );
-    };
-    await saveNotifications().catch((error: unknown) => {
-      log.error("Failed to update event notifications:", error);
-      throw error;
-    });
   };
 
   const createEvent = (event: CreateEventRequest) => createEventMutation.mutateAsync(event);
@@ -632,44 +494,20 @@ export function useCalendarData(
     });
   };
 
-  const createCategory = (category: CreateCategoryRequest) =>
-    createCategoryMutation.mutateAsync(category);
-
-  const updateCategory = (id: string, category: UpdateCategoryRequest) =>
-    updateCategoryMutation.mutateAsync({ id, category });
-
-  const deleteCategory = async (id: string) => {
-    await deleteCategoryMutation.mutateAsync(id);
-  };
-
-  return ({
-    // Data
+  return {
     events,
     calendars: calendarsQuery.data || [],
     categories: categoriesQuery.data || [],
 
-    // Loading states
-    loading:
-      eventsLoading ||
-      calendarsQuery.isLoading ||
-      categoriesQuery.isLoading,
     eventsLoading,
     calendarsLoading: calendarsQuery.isLoading,
     categoriesLoading: categoriesQuery.isLoading,
 
-    // Error states
     error: eventsError || calendarsQuery.error || categoriesQuery.error,
-    eventsError,
-    calendarsError: calendarsQuery.error,
-    categoriesError: categoriesQuery.error,
 
-    // Actions
-    refetch,
     refetchEvents,
     refetchCalendars,
-    refetchCategories,
 
-    // CRUD operations
     createEvent,
     updateEvent,
     deleteEvent,
@@ -678,21 +516,11 @@ export function useCalendarData(
     createCalendar,
     updateCalendar,
     deleteCalendar,
-    createCategory,
-    updateCategory,
-    deleteCategory,
 
-    // Utility
-    setDateRange,
     setMonth,
-    clearCache,
 
-    // Mini calendar support
     prefetchRange,
+    subscribeToCachedEvents,
     getCachedEventsForRange,
-
-    // Notification handlers
-    loadNotifications,
-    updateNotifications,
-  });
+  };
 }

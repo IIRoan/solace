@@ -4,7 +4,7 @@ import {
   SheetPageStack,
   type SheetPageStackState,
 } from "@workspace/native-core/components/sheet/SheetPageStack";
-import { CalendarsSheetContent } from "../calendars/CalendarsSheet";
+import { CalendarsSheetContent } from "@/components/calendars/CalendarsSheet";
 
 /** Calendars drawer opened from the palette; the caller owns the page stack so it can open straight onto a sub-page. */
 export function PaletteCalendarsSheet({

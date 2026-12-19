@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CalendarEvent } from "@workspace/calendar-core";
 import { loadEventSearchCorpus } from "@workspace/calendar-client";
+import { calendarCorpusQueryOptions } from "@/lib/search/calendar-corpus";
 import { useUnifiedSearch } from "@/hooks/use-unified-search";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
@@ -27,6 +28,7 @@ jest.mock("@/lib/search/private-title-index", () => ({
 }));
 jest.mock("@/hooks/use-private-title-index", () => ({
   usePrivateTitleIndex: () => ({
+    accountId: "user-1",
     documents: [
       {
         id: "calendar:stub-1",
@@ -109,6 +111,16 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   jest.clearAllMocks();
+});
+
+it("shares only the same account’s fresh corpus with the private index", async () => {
+  const client = new QueryClient();
+  await client.fetchQuery(calendarCorpusQueryOptions("user-1"));
+  await client.fetchQuery(calendarCorpusQueryOptions("user-1"));
+  expect(mockLoadCorpus).toHaveBeenCalledTimes(1);
+  await client.fetchQuery(calendarCorpusQueryOptions("user-2"));
+  expect(mockLoadCorpus).toHaveBeenCalledTimes(2);
+  client.clear();
 });
 
 it("searches calendar events on the device without sending the search words", async () => {

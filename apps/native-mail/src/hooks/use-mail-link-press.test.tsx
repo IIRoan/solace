@@ -21,7 +21,7 @@ jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(() => Promise.r
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
-jest.mock("../providers/MailComposeProvider", () => ({
+jest.mock("@/providers/MailComposeProvider", () => ({
   useMailCompose: () => ({ openCompose: mockOpenCompose }),
 }));
 

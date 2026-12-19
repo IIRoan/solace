@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-import { EventEditorPanel, EventEditorPanelLayer } from "../../components/event-editor/event-editor-panel";
+import { EventEditorPanel, EventEditorPanelLayer } from "@/components/event-editor/event-editor-panel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

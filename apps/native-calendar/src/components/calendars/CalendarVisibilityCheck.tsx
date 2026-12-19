@@ -5,7 +5,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   resolveCalendarSwatchColor,
   resolveCalendarSwatchForeground,
-} from "../../lib/calendar-color-utils";
+} from "@/lib/calendar-color-utils";
 
 const BOX_SIZE = 18;
 

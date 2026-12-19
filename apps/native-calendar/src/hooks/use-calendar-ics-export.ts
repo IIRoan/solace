@@ -8,7 +8,7 @@ import {
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { shareIcsFile } from "../lib/event-ics-share";
+import { shareIcsFile } from "@/lib/event-ics-share";
 
 /** Shares one or more calendars as a single .ics built on the device from the decrypted events. */
 export function useCalendarIcsExport() {
