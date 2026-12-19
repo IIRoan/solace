@@ -1,14 +1,9 @@
-import {
-  argon2id as nobleArgon2id,
-  argon2idAsync as nobleArgon2idAsync,
-} from "@noble/hashes/argon2.js";
+import { argon2idAsync as nobleArgon2idAsync } from "@noble/hashes/argon2.js";
 import * as ExpoCrypto from "expo-crypto";
 import { createLogger } from "@workspace/logger";
 import { loadQuickCrypto } from "./load-quick-crypto";
-import {
-  MAIL_PQ_VAULT_VERSION,
-  type MailVaultPreviousKey,
-} from "@workspace/calendar-core/mail-key-rotation";
+import { quickArgon2id } from "./quick-argon2id";
+import { buildVaultEnvelope, parseUserKeyVault, type VaultEnvelope, type UserKeyVault } from "@workspace/calendar-core/mail-vault-envelope";
 import type { MailVaultKdfParams } from "@workspace/calendar-core";
 import { mailVaultKdfParamsSchema } from "@workspace/calendar-core/mail-vault-kdf";
 import {
@@ -17,72 +12,9 @@ import {
   CRYPTO_POLICY,
 } from "@workspace/calendar-core/crypto-policy";
 
-const JS_SAFE_ARGON2_MEMORY_KIB = 8192;
-const JS_SAFE_ARGON2_ITERATIONS = 1;
-const JS_SAFE_ARGON2_PARALLELISM = 1;
-const NATIVE_SAFE_ARGON2_MEMORY_KIB = ARGON2ID_DEFAULTS.memoryKiB;
-const NATIVE_SAFE_ARGON2_ITERATIONS = ARGON2ID_DEFAULTS.passes;
-const NATIVE_SAFE_ARGON2_PARALLELISM = ARGON2ID_DEFAULTS.parallelism;
-
 const log = createLogger("native:vault-crypto");
 
-export type LabelDef = {
-  id: string;
-  name: string;
-  color: string;
-};
-
-export type UserKeyVault = {
-  userId: string;
-  email: string;
-  publicKeyArmored: string;
-  publicKeyFingerprint: string;
-  /** Armored PGP private key, itself protected by the original passphrase. */
-  encryptedPrivateKeyArmored: string;
-  kdf: string;
-  kdfParams: MailVaultKdfParams;
-  vaultVersion: number;
-  createdAt: string;
-  /** User-defined mail labels — synced across web and native via the vault backup. */
-  labels?: LabelDef[];
-  /** Earlier mail keys, kept so mail sealed to them stays readable. */
-  previousKeys?: MailVaultPreviousKey[];
-};
-
-/** Version 2 envelopes hold version 2 vaults, which apps that only read version 1 refuse instead of half-loading. */
-type VaultEnvelope = {
-  version: 1 | 2;
-  algorithm: "AES-GCM-256";
-  ivB64: string;
-  ciphertextB64: string;
-};
-
-function isUserKeyVault(value: unknown): value is UserKeyVault {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.userId === "string" &&
-    typeof record.email === "string" &&
-    typeof record.publicKeyArmored === "string" &&
-    typeof record.publicKeyFingerprint === "string" &&
-    typeof record.encryptedPrivateKeyArmored === "string" &&
-    typeof record.kdfParams === "object" &&
-    record.kdfParams !== null &&
-    typeof record.vaultVersion === "number" &&
-    (record.previousKeys === undefined ||
-      (Array.isArray(record.previousKeys) &&
-        record.previousKeys.every(isPreviousKey)))
-  );
-}
-
-function isPreviousKey(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.publicKeyFingerprint === "string" &&
-    typeof record.privateKeyArmored === "string"
-  );
-}
+export type { LabelDef, UserKeyVault } from "@workspace/calendar-core/mail-vault-envelope";
 
 function parseVaultEnvelope(raw: string): VaultEnvelope {
   const parsed: unknown = JSON.parse(raw);
@@ -102,17 +34,6 @@ function parseVaultEnvelope(raw: string): VaultEnvelope {
     throw new Error("Invalid mail vault envelope");
   }
   return { version, algorithm: "AES-GCM-256", ivB64, ciphertextB64 };
-}
-
-function parseUserKeyVault(raw: string, envelope: VaultEnvelope): UserKeyVault {
-  const parsed: unknown = JSON.parse(raw);
-  if (
-    !isUserKeyVault(parsed) ||
-    parsed.vaultVersion >= MAIL_PQ_VAULT_VERSION !== (envelope.version === 2)
-  ) {
-    throw new Error("Invalid mail vault content");
-  }
-  return parsed;
 }
 
 // Binary helpers (avoid Buffer.from where possible for Hermes compat)
@@ -149,12 +70,6 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
-function toUint8Array(value: Uint8Array | ArrayBuffer): Uint8Array {
-  return value instanceof Uint8Array
-    ? new Uint8Array(value)
-    : new Uint8Array(value);
-}
-
 function asArrayBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return bytes as Uint8Array<ArrayBuffer>;
 }
@@ -170,68 +85,10 @@ function fillRandomBytes(bytes: Uint8Array): Uint8Array {
 }
 
 export function hasNativeArgon2(): boolean {
-  return typeof loadQuickCrypto()?.argon2Sync === "function";
-}
-
-export function isArgon2SafeToRunLocally(
-  params: MailVaultKdfParams,
-  nativeArgon2 = hasNativeArgon2(),
-): boolean {
-  if (nativeArgon2) {
-    return (
-      params.memoryKiB <= NATIVE_SAFE_ARGON2_MEMORY_KIB &&
-      params.iterations <= NATIVE_SAFE_ARGON2_ITERATIONS &&
-      params.parallelism <= NATIVE_SAFE_ARGON2_PARALLELISM
-    );
-  }
-
+  const quickCrypto = loadQuickCrypto();
   return (
-    params.memoryKiB <= JS_SAFE_ARGON2_MEMORY_KIB &&
-    params.iterations <= JS_SAFE_ARGON2_ITERATIONS &&
-    params.parallelism <= JS_SAFE_ARGON2_PARALLELISM
-  );
-}
-
-export function tryNativeArgon2id(
-  passwordBytes: Uint8Array,
-  saltBytes: Uint8Array,
-  kdfParams: MailVaultKdfParams,
-): Uint8Array | null {
-  const params = mailVaultKdfParamsSchema.parse(kdfParams);
-  const argon2Sync = loadQuickCrypto()?.argon2Sync;
-  if (typeof argon2Sync !== "function") {
-    return null;
-  }
-
-  try {
-    const derived = argon2Sync("argon2id", {
-      message: passwordBytes,
-      nonce: saltBytes,
-      parallelism: params.parallelism,
-      tagLength: AES_GCM_KEY_BYTES,
-      memory: params.memoryKiB,
-      passes: params.iterations,
-    });
-    const bytes = toUint8Array(derived);
-    return bytes.length === AES_GCM_KEY_BYTES ? bytes : null;
-  } catch {
-    return null;
-  }
-}
-
-export function deriveArgon2id(
-  passwordBytes: Uint8Array,
-  saltBytes: Uint8Array,
-  params: MailVaultKdfParams,
-): Uint8Array {
-  return (
-    tryNativeArgon2id(passwordBytes, saltBytes, params) ??
-    nobleArgon2id(passwordBytes, saltBytes, {
-      m: params.memoryKiB,
-      t: params.iterations,
-      p: params.parallelism,
-      dkLen: AES_GCM_KEY_BYTES,
-    })
+    typeof quickCrypto?.argon2 === "function" ||
+    typeof quickCrypto?.argon2Sync === "function"
   );
 }
 
@@ -256,15 +113,21 @@ async function deriveVaultKeyBytes(
 
   const passwordBytes = encodeUtf8(passphrase);
   const saltBytes = base64ToBytes(params.saltB64);
+  const native = await quickArgon2id(passwordBytes, saltBytes, {
+    memoryKiB: params.memoryKiB,
+    passes: params.iterations,
+    parallelism: params.parallelism,
+  }).catch(() => null);
   // Yield between JavaScript KDF slices so background migration also stays responsive without the native bridge.
   const derived =
-    tryNativeArgon2id(passwordBytes, saltBytes, params) ??
-    (await nobleArgon2idAsync(passwordBytes, saltBytes, {
-      m: params.memoryKiB,
-      t: params.iterations,
-      p: params.parallelism,
-      dkLen: AES_GCM_KEY_BYTES,
-    }));
+    native?.length === AES_GCM_KEY_BYTES
+      ? native
+      : await nobleArgon2idAsync(passwordBytes, saltBytes, {
+          m: params.memoryKiB,
+          t: params.iterations,
+          p: params.parallelism,
+          dkLen: AES_GCM_KEY_BYTES,
+        });
 
   log.debug(
     "[vault-crypto] deriveVaultKeyBytes: argon2id derivation complete, dkLen=32",
@@ -410,12 +273,11 @@ export async function createEncryptedMailVault(
     plaintextBytes,
   );
 
-  const envelope: VaultEnvelope = {
-    version: vault.vaultVersion >= MAIL_PQ_VAULT_VERSION ? 2 : 1,
-    algorithm: "AES-GCM-256",
-    ivB64: bytesToBase64(ivBytes),
-    ciphertextB64: bytesToBase64(ciphertextWithTag),
-  };
+  const envelope = buildVaultEnvelope(
+    vault.vaultVersion,
+    bytesToBase64(ivBytes),
+    bytesToBase64(ciphertextWithTag),
+  );
 
   const encryptedVaultB64 = bytesToBase64(encodeUtf8(JSON.stringify(envelope)));
 

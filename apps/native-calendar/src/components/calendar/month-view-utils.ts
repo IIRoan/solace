@@ -1,4 +1,8 @@
+import { addMonths } from "date-fns";
 import {
+  formatCalendarMonthKey,
+  getMonthGridWeeks,
+  groupEventsByCalendarDay,
   formatClockTime,
   getEventCalendarDayRange,
   isSamePickerDay,
@@ -6,6 +10,27 @@ import {
   type DecoratedCalendarEvent,
   type TimeFormat,
 } from "@workspace/calendar-core";
+
+export function buildMonthPages(
+  center: Date,
+  radius: number,
+  events: readonly DecoratedCalendarEvent[],
+  weekStartDay: number,
+  timezone: string,
+) {
+  const pages = Array.from({ length: 2 * radius + 1 }, (_, index) => {
+    const monthDate = addMonths(center, index - radius);
+    return {
+      key: formatCalendarMonthKey(monthDate),
+      monthDate,
+      weeks: getMonthGridWeeks(monthDate, weekStartDay),
+    };
+  });
+  const firstDay = pages[0]?.weeks[0]?.[0] ?? center;
+  const lastDay = pages.at(-1)?.weeks.at(-1)?.at(-1) ?? center;
+  const eventsByDay = groupEventsByCalendarDay(events, { firstDay, lastDay }, timezone);
+  return pages.map((page) => ({ ...page, eventsByDay }));
+}
 
 export const MONTH_DAY_NUMBER_HEIGHT = 26;
 export const MONTH_CHIP_HEIGHT = 16;

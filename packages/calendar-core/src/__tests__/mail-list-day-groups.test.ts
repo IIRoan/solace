@@ -22,6 +22,16 @@ describe("mailListDayLabel", () => {
     expect(label("2025-12-01T10:00:00.000Z")).toBe("December 2025");
   });
 
+  it("finds the week in an account zone west of the device's", () => {
+    // Wednesday 16 December 2026, noon in Los Angeles.
+    const wednesday = new Date("2026-12-16T20:00:00.000Z");
+    const inLosAngeles = (receivedAt: string, weekStartDay = 1) =>
+      mailListDayLabel(receivedAt, wednesday, "America/Los_Angeles", weekStartDay);
+    expect(inLosAngeles("2026-12-14T20:00:00.000Z")).toBe("Earlier this week");
+    expect(inLosAngeles("2026-12-13T20:00:00.000Z")).toBe("Earlier in December");
+    expect(inLosAngeles("2026-12-13T20:00:00.000Z", 0)).toBe("Earlier this week");
+  });
+
   it("keeps messages without a usable date together", () => {
     expect(label(undefined)).toBe("Older");
     expect(label("not a date")).toBe("Older");

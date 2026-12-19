@@ -30,7 +30,7 @@ jest.mock("sonner", () => ({
 }));
 
 import { calendarApiService } from "../../lib/calendar-api-service";
-import { EVENTS_QUERY_KEY } from "../../hooks/use-calendar-events-loader";
+import { EVENTS_QUERY_KEY } from "@workspace/calendar-core";
 import {
   useCategories,
   useCategoryDeletePending,

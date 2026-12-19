@@ -176,9 +176,7 @@ export const listItemContentSchema = z.object({
 
 export type ListItemContent = z.infer<typeof listItemContentSchema>;
 export type ListLink = z.infer<typeof listLinkSchema>;
-export type ListIngredient = z.infer<typeof listIngredientSchema>;
 export type ListPlace = z.infer<typeof listPlaceSchema>;
-export type ListTodo = z.infer<typeof listTodoSchema>;
 export type ListPlanned = z.infer<typeof listPlannedSchema>;
 
 export const LIST_DETAIL_TAB_LABELS = {

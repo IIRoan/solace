@@ -3,7 +3,6 @@ import {
   canEmptyMailboxRole,
   findInboxMailbox,
   findSpamMailbox,
-  findTrashMailbox,
   getMailboxDisplayName,
   isSpamMailboxRole,
 } from "@/lib/mail/mail-mailbox-roles";
@@ -31,10 +30,6 @@ describe("mail-mailbox-roles", () => {
     expect(canEmptyMailboxRole("junk")).toBe(true);
     expect(canEmptyMailboxRole("spam")).toBe(true);
     expect(canEmptyMailboxRole("inbox")).toBe(false);
-  });
-
-  it("finds trash mailbox", () => {
-    expect(findTrashMailbox([...mailboxes])?.id).toBe("trash");
   });
 
   it("shows Spam for junk/spam role mailboxes", () => {

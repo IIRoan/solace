@@ -715,10 +715,8 @@ export function AuthProvider({
 
     async function loadSession() {
       try {
-        // Legacy jars used a bare `"1"` chunk meta; Better Auth JSON.parses that to number 1 and crashes on Set-Cookie. Flatten before any auth I/O.
-        await healAuthCookieJar();
-        if (isStale()) return;
-        storedSession = await readAuthSessionCache();
+        // Heal the cookie jar before network validation while reading the independent session cache.
+        [storedSession] = await Promise.all([readAuthSessionCache(), healAuthCookieJar()]);
         if (isStale()) return;
 
         const result = await Promise.race([

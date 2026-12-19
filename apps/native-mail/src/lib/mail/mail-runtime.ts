@@ -96,8 +96,8 @@ export function restoreMailRuntime(persisted: PersistedMailRuntime): MailRuntime
 }
 
 /** Builds an authenticated JMAP runtime for the signed-in user once mailbox provisioning completed. */
-export async function buildMailRuntime(): Promise<MailRuntime> {
-  const config = await mailApiService.getConfig();
+export async function buildMailRuntime(knownConfig?: MailDemoConfig): Promise<MailRuntime> {
+  const config = knownConfig ?? await mailApiService.getConfig();
   const client = createMailClient(config);
 
   const session = await client.discoverSession();

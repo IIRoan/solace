@@ -11,7 +11,7 @@ import {
   getRecurringRuleSummary,
   isRecurringEventDeleteCandidate,
 } from "../../lib/event-editor-view-model";
-import type { RecurrenceRule } from "../../lib/types/calendar";
+import type { RecurrenceRule } from "@workspace/calendar-core";
 
 const reminderNotifications: Array<
   Pick<EventNotification, "isEnabled" | "minutesBefore" | "notificationType">

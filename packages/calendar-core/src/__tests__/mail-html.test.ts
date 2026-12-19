@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
+import { extractComposeInlineImages } from "../mail-compose-html";
 import {
   analyzeEmailHtml,
   buildEmailContentSecurityPolicy,
@@ -7,6 +8,12 @@ import {
   darkenTextColor,
   processEmailHtml,
 } from "../mail-html";
+
+it("decodes folded base64 when replacing an inline image with its CID", () => {
+  const result = extractComposeInlineImages('<img src="data:image/png;base64,+/ 8=">', () => "logo");
+  expect(result.html).toContain("cid:logo");
+  expect(result.images[0]?.content).toEqual(new Uint8Array([251, 255]));
+});
 
 describe("buildEmailHtmlDocument", () => {
   it("includes rich text styles for lists, links, and quotes", () => {
@@ -487,6 +494,16 @@ describe("known trackers", () => {
     '<table background="https://mandrillapp.com/track/open.php?u=1"><tr><td>x</td></tr></table>' +
     '<img src="https://cdn.example/banner.png" width="600">';
 
+  it.each([false, true])("agrees with the renderer on blocked trackers in dark mode %s", (isDark) => {
+    const options = { html: TRACKERS, isDark, blockTrackingPixels: true };
+    const analysis = analyzeEmailHtml(options);
+    expect(analysis.trackers.count).toBe(5);
+    const rendered = processEmailHtml(options);
+    expect(rendered).toContain("banner.png");
+    expect(rendered).not.toMatch(/list-manage|mailtrack|mandrillapp|p\.gif|cid:logo/);
+    expect(analyzeEmailHtml({ ...options, html: rendered }).trackers.count).toBe(0);
+  });
+
   it("removes known trackers of any size even when remote images are allowed", () => {
     const processed = processEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: true, blockRemoteImages: false });
 
@@ -496,6 +513,9 @@ describe("known trackers", () => {
   });
 
   it("counts remote trackers once per image and lists unique hosts", () => {
+    expect(analyzeEmailHtml({ html: TRACKERS, isDark: true, blockTrackingPixels: true })).toEqual(
+      analyzeEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: true }),
+    );
     expect(analyzeEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: true })).toEqual({
       hasRemoteContent: true,
       trackers: {

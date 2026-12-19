@@ -1,20 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getErrorMessage } from "@workspace/calendar-core";
+import {
+  formatIcsImportSummary, getErrorMessage,
+  type ApiError,
+  type ImportICSRequest,
+  type ImportICSResponse,
+  EVENTS_QUERY_KEY,
+} from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
 
 import { calendarApiService } from "../lib/calendar-api-service";
-import type {
-  ApiError,
-  ImportICSRequest,
-  ImportICSResponse,
-} from "../lib/types/calendar";
-import { EVENTS_QUERY_KEY } from "./use-calendar-events-loader";
-
-export function formatIcsImportSummary(result: ImportICSResponse): string {
-  return `Imported ${result.eventsCreated} of ${result.eventsTotal} events${
-    result.calendarName ? ` into ${result.calendarName}` : ""
-  }`;
-}
 
 export function useImportIcs() {
   const queryClient = useQueryClient();

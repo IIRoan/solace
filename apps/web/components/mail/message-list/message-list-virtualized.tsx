@@ -1,5 +1,4 @@
 "use client";
-"use no memo";
 
 import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";

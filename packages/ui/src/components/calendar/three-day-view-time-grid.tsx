@@ -25,9 +25,6 @@ export function ThreeDayViewTimeGrid({
   days,
   onEventClick,
   onEventCreate,
-  onEventDelete,
-  onEventEdit,
-  onEventView,
   processedDayEvents,
   scrollRef,
   timeFormat,
@@ -46,9 +43,6 @@ export function ThreeDayViewTimeGrid({
     endTime?: Date,
     anchor?: { x: number; y: number },
   ) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
   processedDayEvents: PositionedTimelineEvent[][];
   scrollRef: RefObject<HTMLDivElement | null>;
   timeFormat: TimeFormat;
@@ -125,9 +119,6 @@ export function ThreeDayViewTimeGrid({
                     height={positionedEvent.height}
                     timeFormat={timeFormat}
                     timezone={timezone}
-                    onEdit={onEventEdit}
-                    onDelete={onEventDelete}
-                    onView={onEventView}
                   />
                 )}
               </div>

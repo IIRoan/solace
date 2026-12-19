@@ -3,7 +3,6 @@ import { describe, expect, it } from "@jest/globals";
 import {
   isImportedExternalInvitationEvent,
   shouldSealImportedInvitationEncryption,
-  indexInvitationImportEncryption,
 } from "../invitation-encryption";
 
 describe("invitation encryption helpers", () => {
@@ -51,19 +50,4 @@ describe("invitation encryption helpers", () => {
     ).toBe(false);
   });
 
-  it("indexes encryption payloads by external id", () => {
-    const map = indexInvitationImportEncryption([
-      {
-        externalId: "invite@example.com",
-        eventId: "0123456789abcdef0123456789abcdef",
-        encryptedContent: "ciphertext",
-      },
-    ]);
-
-    expect(map.get("invite@example.com")).toEqual({
-      externalId: "invite@example.com",
-      eventId: "0123456789abcdef0123456789abcdef",
-      encryptedContent: "ciphertext",
-    });
-  });
 });

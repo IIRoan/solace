@@ -1,5 +1,5 @@
 import { captureSessionDataScope, isSessionDataScopeCurrent } from "@workspace/native-core/lib/session-data-lifecycle";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
   flattenMailboxMessagesCache,
@@ -144,9 +144,12 @@ export function applyMailChanges(
     if (detail) queryClient.setQueryData(key, { ...detail, ...placementPatch(placement) });
   }
   // Open screens keep their copy and resolve the removal on their own refetch.
+  const cache = queryClient.getQueryCache();
   for (const id of gone) {
-    queryClient.removeQueries({ queryKey: QUERY_KEYS.mailMessage(id), exact: true, type: "inactive" });
-    queryClient.removeQueries({ queryKey: QUERY_KEYS.mailDecrypted(id), exact: true, type: "inactive" });
+    for (const key of [QUERY_KEYS.mailMessage(id), QUERY_KEYS.mailDecrypted(id)]) {
+      const query = cache.get(hashKey(key));
+      if (query && !query.isActive()) cache.remove(query);
+    }
   }
 }
 

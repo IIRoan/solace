@@ -39,10 +39,10 @@ function Harness({ query, searchesLocally }: { query: string; searchesLocally: b
   return <span>{(data?.messages ?? []).map((message) => message.id).join(",")}</span>;
 }
 
-async function search(query: string, searchesLocally: boolean) {
+async function search(query: string, searchesLocally: boolean, cache = new QueryClient()) {
   await act(async () => {
     root.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={cache}>
         <Harness query={query} searchesLocally={searchesLocally} />
       </QueryClientProvider>,
     );
@@ -61,6 +61,15 @@ describe("usePaletteMailSearch", () => {
   });
   afterEach(async () => {
     await act(async () => root.unmount());
+  });
+
+  it("distinguishes searches without storing words in query keys", async () => {
+    const cache = new QueryClient();
+    await search("invoice", false, cache);
+    await search("receipt", false, cache);
+    const keys = cache.getQueryCache().getAll().map((entry) => entry.queryKey);
+    expect(keys).toHaveLength(2);
+    expect(JSON.stringify(keys)).not.toMatch(/invoice|receipt/);
   });
 
   it("keeps plain words on today's text search", async () => {

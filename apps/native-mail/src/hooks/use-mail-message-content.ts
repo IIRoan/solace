@@ -104,11 +104,6 @@ export function useMailMessageContent(messageId: string) {
       }
     : null;
 
-  const { previews: conversationPreviews } = useConversationDecryptedPreviews(runtime, conversationMessages, {
-    messageId,
-    decrypted: selectedDecryptedPreview,
-  });
-
   const { html: htmlContent, text: plainContent } = limitMailDisplayContent({
     html: decryptResult?.html ?? (isEncrypted || decryptResult ? null : (bodies?.html ?? null)),
     text:
@@ -139,6 +134,11 @@ export function useMailMessageContent(messageId: string) {
     message && !conversationMessages.some((entry) => entry.id === message.id)
       ? [message]
       : conversationMessages;
+
+  const { previews: conversationPreviews } = useConversationDecryptedPreviews(runtime, conversationMessages, {
+    messageId,
+    decrypted: selectedDecryptedPreview,
+  });
 
   return {
     runtime,

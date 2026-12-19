@@ -10,9 +10,10 @@ jest.mock("expo-image-picker", () => ({
   UIImagePickerPreferredAssetRepresentationMode: { Compatible: "compatible" },
 }));
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: (options: unknown) => mockDocuments(options) }));
+jest.mock("expo-file-system", () => ({
+  File: class { async bytes() { return new Uint8Array([255, 216, 255, 225]); } },
+}));
 jest.mock("expo-file-system/legacy", () => ({
-  EncodingType: { Base64: "base64" },
-  readAsStringAsync: async () => "/9j/4Q==",
   deleteAsync: (uri: string) => mockDelete(uri),
 }));
 jest.mock("./strip-image-metadata", () => ({

@@ -9,7 +9,6 @@ import {
   type PgpSignatureVerificationState,
 } from "@workspace/calendar-core";
 import type { ParsedMailAttachment } from "@workspace/calendar-core/mail-mime-parser";
-import type { MailVaultPreviousKey } from "@workspace/calendar-core/mail-key-rotation";
 import * as z from "@workspace/calendar-core/zod";
 
 export type {
@@ -32,7 +31,7 @@ export type {
   MailVaultKdfParams,
 } from "@workspace/calendar-core";
 
-export type MailRealtimeEvent = {
+type MailRealtimeEvent = {
   type: "mail.changed";
   accountId: string;
   changedTypes: string[];
@@ -40,7 +39,7 @@ export type MailRealtimeEvent = {
   sync?: MailSyncResponse;
 };
 
-export type MailSyncThreadRecord = {
+type MailSyncThreadRecord = {
   id: string;
   emailIds: string[];
 };
@@ -221,26 +220,7 @@ export function parseMailSyncResponse(value: unknown): MailSyncResponse {
 
 export type { MessageEncryptionState } from "@workspace/calendar-core";
 
-export type LabelDef = {
-  id: string;
-  name: string;
-  color: string;
-};
-
-export type UserKeyVault = {
-  userId: string;
-  email: string;
-  publicKeyArmored: string;
-  publicKeyFingerprint: string;
-  encryptedPrivateKeyArmored: string;
-  kdf: "argon2id";
-  kdfParams: MailVaultKdfParams;
-  vaultVersion: number;
-  createdAt: string;
-  labels?: LabelDef[];
-  /** Earlier mail keys, kept so mail sealed to them stays readable. */
-  previousKeys?: MailVaultPreviousKey[];
-};
+export type { LabelDef, UserKeyVault } from "@workspace/calendar-core/mail-vault-envelope";
 
 export type EncryptedMailVaultRecord = {
   encryptedVaultB64: string;

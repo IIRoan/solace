@@ -1,6 +1,16 @@
 import { QUERY_KEYS } from "./query-keys";
+import { userSettingsQueryOptions } from "./user-settings-query";
+
+jest.mock("./api", () => ({ calendarApiService: {} }));
 
 describe("QUERY_KEYS", () => {
+  it("uses the settings key and five-minute freshness window for shared native readers", () => {
+    expect(userSettingsQueryOptions()).toMatchObject({
+      queryKey: QUERY_KEYS.settings(),
+      staleTime: 300_000,
+    });
+  });
+
   it("builds an events key from a start/end range", () => {
     expect(QUERY_KEYS.events("2024-01-01", "2024-01-31")).toEqual([
       "events",
@@ -22,7 +32,6 @@ describe("QUERY_KEYS", () => {
       "eventNotifications",
       "evt-1",
     ]);
-    expect(QUERY_KEYS.searchResults("party")).toEqual(["search", "party"]);
   });
 
   it("namespaces mail keys under a shared prefix", () => {
@@ -35,7 +44,6 @@ describe("QUERY_KEYS", () => {
       "inbox",
     ]);
     expect(QUERY_KEYS.mailMessage("m-1")).toEqual(["mail", "message", "m-1"]);
-    expect(QUERY_KEYS.invites()).toEqual(["invites"]);
     expect(QUERY_KEYS.hiddenMailboxIds()).toEqual(["mail", "hiddenMailboxIds"]);
   });
 });

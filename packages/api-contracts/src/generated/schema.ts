@@ -1119,7 +1119,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A mailbox's OpenPGP public key; signed-in callers also get keys only Stalwart still holds. 60 a minute per user or client. */
+        /** A mailbox's committed OpenPGP public key. 60 a minute per user or client. */
         get: operations["getMailDirectoryKey"];
         put?: never;
         post?: never;

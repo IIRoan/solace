@@ -77,6 +77,16 @@ describe("deleteCategory", () => {
     });
   });
 
+  it("stops before writing the next event or deleting the category if a write fails", async () => {
+    const { service, put, calls } = setup([["a", "b"].map((id) =>
+      row(id, `sealed:${JSON.stringify({ title: id, categoryId: "cat-1" })}`),
+    )]);
+    put.mockRejectedValueOnce(new Error("offline"));
+    await expect(service.deleteCategory("cat-1")).rejects.toBeDefined();
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+  });
+
   it("leaves an event it cannot open alone, so its title is never overwritten", async () => {
     const { calls, service } = setup([[row("a", "unreadable", "cat-1")]]);
 

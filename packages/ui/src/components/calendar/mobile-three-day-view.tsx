@@ -37,9 +37,6 @@ interface MobileThreeDayViewProps {
   span?: "3day" | "week";
   weekStartDay?: number;
   timezone?: string;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 }
 
 function collectOverlappingEvents(
@@ -82,9 +79,6 @@ export function MobileThreeDayView({
   span = "3day",
   weekStartDay = 1,
   timezone,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: MobileThreeDayViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -168,9 +162,6 @@ export function MobileThreeDayView({
   const allDayHandlers = {
     onEventClick: handleEventClick,
     onEventCreate,
-    onEventDelete,
-    onEventEdit,
-    onEventView,
   };
 
   return (
@@ -197,9 +188,6 @@ export function MobileThreeDayView({
         days={days}
         onEventClick={handleEventClick}
         onEventCreate={onEventCreate}
-        onEventDelete={onEventDelete}
-        onEventEdit={onEventEdit}
-        onEventView={onEventView}
         processedDayEvents={processedDayEvents}
         scrollRef={scrollContainerRef}
         timeFormat={timeFormat}

@@ -1,19 +1,14 @@
 import type { JmapEmailMessage as Message, MailAttachment } from "@workspace/calendar-core";
 
 export type {
-  JmapBodyPartRef,
   JmapBodyStructure,
-  JmapBodyValue,
-  JmapEmailChanges,
   JmapIdentity,
   JmapMailbox,
   JmapSession,
   MailAccountStatus,
   MailAddress,
   MailAttachment as JmapAttachment,
-  MailAttachmentContent,
   MailDemoConfig,
-  MailOAuthConfig,
   MailSignup as MailSignupResponse,
   MailVaultKdfParams,
   MessageEncryptionState,

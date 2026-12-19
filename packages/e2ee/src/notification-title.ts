@@ -82,24 +82,22 @@ async function open(
   aad: string,
   value: string,
 ): Promise<string> {
-  const [prefix, iv, sealed] = value.split(".");
-  if (
-    prefix !== NOTIFICATION_TITLE_PREFIX ||
-    !iv ||
-    !sealed ||
-    base64UrlToArrayBuffer(iv).byteLength !== GCM_IV_BYTES ||
-    base64UrlToArrayBuffer(sealed).byteLength < GCM_TAG_BYTES
-  ) {
+  const [prefix, encodedIv, encodedSealed] = value.split(".");
+  const iv =
+    prefix === NOTIFICATION_TITLE_PREFIX && encodedIv && encodedSealed
+      ? base64UrlToArrayBuffer(encodedIv)
+      : null;
+  const sealed =
+    iv?.byteLength === GCM_IV_BYTES && encodedSealed
+      ? base64UrlToArrayBuffer(encodedSealed)
+      : null;
+  if (!iv || !sealed || sealed.byteLength < GCM_TAG_BYTES) {
     throw new Error("Invalid encrypted notification value");
   }
   const plaintext = await crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: base64UrlToArrayBuffer(iv),
-      additionalData: textEncoder.encode(aad),
-    },
+    { name: "AES-GCM", iv, additionalData: textEncoder.encode(aad) },
     notificationKey,
-    base64UrlToArrayBuffer(sealed),
+    sealed,
   );
   return textDecoder.decode(plaintext);
 }

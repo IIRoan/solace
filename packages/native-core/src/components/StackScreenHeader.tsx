@@ -15,7 +15,6 @@ export function StackScreenHeader({
 }: StackScreenHeaderProps) {
   return (
     <NavigationHeader
-      variant="stack"
       title={title}
       onBack={onBack}
       trailing={rightAction}

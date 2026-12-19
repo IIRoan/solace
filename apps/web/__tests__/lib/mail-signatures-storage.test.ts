@@ -3,7 +3,6 @@ import { beforeEach, expect, it, jest } from "@jest/globals";
 import {
   MAIL_SIGNATURE_LIMITS,
   MAIL_TEMPLATE_LIMITS,
-  putMailSettingsBodySchema,
   type MailSignature,
   type MailTemplate,
   type PutMailSettingsRequest,
@@ -133,7 +132,10 @@ it("seals full templates, full signatures and every other setting under the API'
 
   await expect(saveMailSyncedSettings(readLocalMailSyncedSettings())).resolves.toBe(true);
   const request = mockPutMailSettings.mock.calls[0]?.[0];
-  expect(putMailSettingsBodySchema.safeParse(request).success).toBe(true);
+  expect(request).toStrictEqual({
+    encryptedContent: expect.stringMatching(/^.+$/),
+    encryptionKeyVersion: 1,
+  });
   // About 60,700 characters today, leaving room for more trusted senders and newer clients' keys.
   expect(request?.encryptedContent.length).toBeLessThan(65_536 - 4_000);
 });

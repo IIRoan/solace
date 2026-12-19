@@ -34,7 +34,10 @@ jest.mock("../../hooks/use-compose-schedule", () => ({ useComposeSchedule: () =>
 jest.mock("../../hooks/use-compose-send", () => ({ useComposeSend: (input: { sendScope: string; onSent: () => void }) => { mockScope = input.sendScope; mockOnSent = input.onSent; return { send: jest.fn(), sending: false, canSend: true }; } }));
 jest.mock("../../hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: "file:///cache/trip.jpg", name: "trip.jpg", mimeType: "image/jpeg", size: 4 }] }) }));
-jest.mock("expo-file-system/legacy", () => ({ EncodingType: { Base64: "base64" }, readAsStringAsync: async () => "/9j/4Q==", deleteAsync: (uri: string) => mockDeleteAsync(uri) }));
+jest.mock("expo-file-system", () => ({
+  File: class { async bytes() { return new Uint8Array([0xff, 0xd8, 0xff, 0xe1]); } },
+}));
+jest.mock("expo-file-system/legacy", () => ({ deleteAsync: (uri: string) => mockDeleteAsync(uri) }));
 jest.mock("../../lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: (uri: string, file: { name: string; type?: string; bytes: Uint8Array }) => mockStrip(uri, file) }));
 jest.mock("./ComposeFields", () => ({ ComposeFields: () => null }));
 jest.mock("./ComposeBodyEditor", () => ({ ComposeBodyEditor: () => null }));

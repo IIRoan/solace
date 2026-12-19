@@ -1,3 +1,4 @@
+import { bytesToHex } from "./byte-encoding";
 import { getEmailDomain, parseRecipientString } from "./mail-addresses";
 
 export type EncryptedMimeHeaders = {
@@ -100,16 +101,12 @@ function referenceHeader(name: string, values: string[] | undefined): string[] {
 }
 
 export function createMailMessageId(fromEmail: string): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const token = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const token = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
   return `${token}@${getEmailDomain(fromEmail) ?? "localhost"}`;
 }
 
 export function createMimeBoundary(prefix: string): string {
-  const random = crypto.getRandomValues(new Uint8Array(12));
-  return prefix + Array.from(random, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return prefix + bytesToHex(crypto.getRandomValues(new Uint8Array(12)));
 }
 
 function messageHeaderLines(headers: EncryptedMimeHeaders, date: Date): string[] {

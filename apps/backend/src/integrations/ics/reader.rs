@@ -1,5 +1,7 @@
 //! node-ical 0.26's parser (`ical.js`): lines into the object tree parse-ics reads, with its merging and date handling, minus the quirks Rust fixes.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
@@ -172,7 +174,9 @@ impl Obj {
     }
 
     pub fn values(&self) -> impl Iterator<Item = &Val> {
-        self.entries().map(|(_, val)| val)
+        self.indexed
+            .values()
+            .chain(self.named.iter().filter_map(|(_, val)| val.as_ref()))
     }
 
     fn is_empty(&self) -> bool {
@@ -196,6 +200,9 @@ impl Obj {
 
 /// RFC 5545 text unescaping, in node-ical's order.
 fn text(value: &str) -> String {
+    if !value.contains('\\') {
+        return strip_quotes(value).to_owned();
+    }
     let unescaped = value
         .replace("\\,", ",")
         .replace("\\;", ";")
@@ -269,12 +276,12 @@ fn number(captures: &regex_lite::Captures<'_>, index: usize) -> i64 {
 /// The file's VTIMEZONE with this (quote-stripped) TZID, wherever in the file it stands.
 fn find_vtimezone<'a>(zones: &'a [FileZone], tzid: &str) -> Option<&'a FileZone> {
     zones.iter().find(|zone| {
-        let ids: Vec<String> = match zone.component.get("tzid") {
-            Some(Val::List(items)) => items.iter().map(Val::js_string).collect(),
-            Some(other) => vec![other.js_string()],
-            None => vec!["undefined".into()],
-        };
-        ids.iter().any(|id| strip_quotes(id) == tzid)
+        let matches = |id: &Val| strip_quotes(&id.js_string()) == tzid;
+        match zone.component.get("tzid") {
+            Some(Val::List(items)) => items.iter().any(matches),
+            Some(other) => matches(other),
+            None => tzid == "undefined",
+        }
     })
 }
 
@@ -397,6 +404,20 @@ fn utc_add(date: Option<Option<i64>>, amount: i64, unit_ms: i64) -> Option<Optio
 struct FileZone {
     component: Obj,
     parts: Vec<vtimezone::Observance>,
+    labels: RefCell<HashMap<i64, Option<String>>>,
+}
+
+impl FileZone {
+    fn label(&self, year: i64) -> Option<String> {
+        self.labels
+            .borrow_mut()
+            .entry(year)
+            .or_insert_with(|| {
+                let (iana, offset) = resolve_vtimezone(&self.component, year);
+                iana.or(offset)
+            })
+            .clone()
+    }
 }
 
 /// The STANDARD and DAYLIGHT parts of a VTIMEZONE as the evaluator reads them; a part without readable offsets is left out.
@@ -474,6 +495,7 @@ fn file_zones(content: &str) -> Vec<FileZone> {
         .filter(|component| component.kind() == Some("VTIMEZONE"))
         .map(|component| FileZone {
             parts: observances(component),
+            labels: RefCell::default(),
             component: component.clone(),
         })
         .collect()
@@ -499,10 +521,10 @@ pub fn parse(content: &str, user_timezone: &str) -> Result<Obj, String> {
 }
 
 fn read(content: &str, user_timezone: Option<&str>, zones: Vec<FileZone>) -> Result<Obj, String> {
-    let lines: Vec<&str> = content
+    let mut lines = content
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect();
+        .peekable();
     let mut reader = Reader {
         stack: Vec::new(),
         components: 0,
@@ -512,32 +534,26 @@ fn read(content: &str, user_timezone: Option<&str>, zones: Vec<FileZone>) -> Res
             .filter(|zone| zones::lookup(zone).is_some()),
     };
     let mut ctx = Obj::default();
-    let mut index = 0;
-    while index < lines.len() {
-        let mut line = lines[index].to_owned();
-        while lines
-            .get(index + 1)
-            .is_some_and(|next| next.starts_with([' ', '\t']))
-        {
-            line.push_str(&lines[index + 1][1..]);
-            index += 1;
+    while let Some(first) = lines.next() {
+        let mut line = Cow::Borrowed(first);
+        while let Some(next) = lines.next_if(|next| next.starts_with([' ', '\t'])) {
+            line.to_mut().push_str(&next[1..]);
         }
-        index += 1;
         if line.contains("TZID=") && !line.contains("\"(") {
-            line = line.replace('"', "");
+            line = Cow::Owned(line.replace('"', ""));
         }
         let Some(captures) = LINE.captures(&line) else {
             continue;
         };
-        let name = captures.get(1).map_or("", |m| m.as_str()).to_owned();
+        let name = captures.get(1).map_or("", |m| m.as_str());
         let parameters: Vec<String> = captures
             .get(2)
             .map(|m| m.as_str())
             .filter(|p| !p.is_empty())
             .map(|p| p.split(';').skip(1).map(str::to_owned).collect())
             .unwrap_or_default();
-        let value = captures.get(3).map_or("", |m| m.as_str()).to_owned();
-        ctx = reader.handle(&name, &value, parameters, ctx, &line)?;
+        let value = captures.get(3).map_or("", |m| m.as_str());
+        ctx = reader.handle(name, value, parameters, ctx, &line)?;
     }
     ctx.remove("type");
     ctx.remove("params");
@@ -771,10 +787,9 @@ impl Reader {
                 }
                 _ => None,
             };
-            let label = zones::windows_zone(&tz).or(location).or_else(|| {
-                let (iana, offset) = resolve_vtimezone(&zone.component, year);
-                iana.or(offset)
-            });
+            let label = zones::windows_zone(&tz)
+                .or(location)
+                .or_else(|| zone.label(year));
             return Ok(JsDate {
                 ms: Some(instant.as_millisecond()),
                 tz: label,
@@ -788,8 +803,7 @@ impl Reader {
         {
             match find_vtimezone(&self.zones, &tz) {
                 Some(zone) => {
-                    let (iana, offset) = resolve_vtimezone(&zone.component, year);
-                    if let Some(resolved) = iana.or(offset) {
+                    if let Some(resolved) = zone.label(year) {
                         tz = resolved;
                     }
                 }
@@ -962,6 +976,10 @@ fn file_by_uid(parent: &mut Obj, key: &str, mut curr: Obj) -> Result<(), String>
     if parent.get(key).is_none() {
         if let Some(method) = parent.get("method").filter(|m| m.truthy()).cloned() {
             curr.set("method", method);
+        }
+        if !has_recurrence_id {
+            parent.set(key, Val::Obj(Box::new(curr)));
+            return Ok(());
         }
         parent.set(key, Val::Obj(Box::new(curr.clone())));
     } else if !has_recurrence_id && let Some(Val::Obj(existing)) = parent.get_mut(key) {

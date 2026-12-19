@@ -7,8 +7,6 @@ export type ListWhereToWatchRequest = Schema<"ListWhereToWatchRequest">;
 
 export const LIST_WHERE_TO_WATCH_QUERY_KEY = ["lists", "where-to-watch"] as const;
 
-export const LIST_STREAMING_SERVICES = ["netflix", "primeVideo", "crunchyroll"] as const satisfies readonly ListStreamingService[];
-
 export const LIST_STREAMING_SERVICE_LABELS: Record<ListStreamingService, string> = {
   netflix: "Netflix",
   primeVideo: "Prime Video",

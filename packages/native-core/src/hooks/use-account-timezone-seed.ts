@@ -1,3 +1,4 @@
+import { userSettingsQueryOptions } from "../lib/user-settings-query";
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAccountTimezoneSeed, type UserSettings } from "@workspace/calendar-core";
@@ -10,10 +11,8 @@ export function useAccountTimezoneSeed(enabled: boolean): void {
   const seededSettingsId = useRef<string | null>(null);
 
   const { data: settings } = useQuery({
-    queryKey: QUERY_KEYS.settings(),
-    queryFn: () => calendarApiService.getUserSettings(),
+    ...userSettingsQueryOptions(),
     enabled,
-    staleTime: 5 * 60 * 1000,
   });
 
   const { mutate } = useMutation({

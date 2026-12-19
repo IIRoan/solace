@@ -1,3 +1,7 @@
+/** @jest-environment jsdom */
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "@jest/globals";
 import { addDays, eachDayOfInterval, endOfDay, startOfDay } from "date-fns";
 import { wallClockToUtc } from "@workspace/calendar-core";
@@ -7,6 +11,11 @@ import {
   buildMiniCalendarDayEventsMap,
   toMiniCalendarDayKey,
 } from "./mini-calendar-day-events";
+import { useMiniCalendarMonthData } from "./use-mini-calendar-month-data";
+
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TIMEZONE = "Europe/Amsterdam";
 
@@ -281,4 +290,56 @@ describe("buildMiniCalendarDayEventsMap in the account time zone", () => {
       expect(idsOn(addDays(day, 1))).toEqual([]);
     },
   );
+});
+
+describe("useMiniCalendarMonthData", () => {
+  it("moves a day's dots when a cached event moves to another day", () => {
+    const calendarMonth = new Date(2026, 0, 1);
+    const firstDay = new Date(2026, 0, 14);
+    const secondDay = new Date(2026, 0, 20);
+    let cached = [createEvent("moved", firstDay, "cal")];
+    const listeners = new Set<() => void>();
+    const subscribeToCachedEvents = (onChange: () => void) => {
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+      };
+    };
+    const getCachedEventsForRange = () => [...cached];
+    let renders = 0;
+    let dotsOn = (_day: Date): string[] | undefined => undefined;
+
+    function Harness() {
+      const { dayEventsMap, toDayKey } = useMiniCalendarMonthData({
+        calendarMonth,
+        getCachedEventsForRange,
+        subscribeToCachedEvents,
+        timezone: TIMEZONE,
+      });
+      renders += 1;
+      dotsOn = (day) =>
+        dayEventsMap.get(toDayKey(day))?.map((event) => event.id);
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(createElement(Harness)));
+    expect(dotsOn(firstDay)).toEqual(["moved"]);
+
+    act(() => {
+      cached = [createEvent("moved", secondDay, "cal")];
+      for (const notify of listeners) notify();
+    });
+    expect(dotsOn(firstDay)).toEqual([]);
+    expect(dotsOn(secondDay)).toEqual(["moved"]);
+
+    const rendersBefore = renders;
+    act(() => {
+      for (const notify of listeners) notify();
+    });
+    expect(renders).toBe(rendersBefore);
+
+    act(() => root.unmount());
+    expect(listeners.size).toBe(0);
+  });
 });

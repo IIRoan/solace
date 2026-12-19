@@ -1,7 +1,7 @@
 import * as z from "./zod";
+import { bytesToHex } from "./byte-encoding";
 import { buildPgpMimeMessage, buildSignedMailMessage, createMailMessageId } from "./mail-pgp-mime";
 import {
-  getEmailDomain,
   parseRecipientString,
   type ParsedMailAddress,
 } from "./mail-addresses";
@@ -169,15 +169,6 @@ function buildEmailContentFields(input: {
   };
 }
 
-/** Shared by the submitted email and its Sent copy, so replies thread onto the copy. */
-function createMessageId(fromEmail: string): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const token = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  return `${token}@${getEmailDomain(fromEmail) ?? "localhost"}`;
-}
-
 export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   draftsMailboxId: string;
   sentMailboxId?: string | null;
@@ -273,7 +264,7 @@ export function buildSendMessageMethodCalls(
 
   const threading = {
     ...(input.messageId || input.sentCopyCiphertext
-      ? { messageId: [input.messageId ?? createMessageId(input.fromEmail)] }
+      ? { messageId: [input.messageId ?? createMailMessageId(input.fromEmail)] }
       : {}),
     ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
     ...(input.references?.length ? { references: input.references } : {}),
@@ -389,6 +380,12 @@ const sendEmailSetResultSchema = z.object({
     })
     .nullish(),
 });
+const submissionRefusalSchema = z.object({
+  notCreated: z.object({ s1: z.record(z.string(), z.unknown()) }),
+});
+
+const draftUpdateSchema = z.object({ updated: z.record(z.string(), z.unknown()).nullish() });
+
 const sendSubmissionResultSchema = z.object({
   created: z.object({ s1: z.object({ id: z.string().min(1) }) }),
 });
@@ -629,15 +626,6 @@ export async function runMailSendAction(
   return sending.finally(() => { current.inFlight = null; });
 }
 
-export function discardMailSendAction(accountId: string, actionId: string): void {
-  const actions = actionSendAttempts.get(accountId);
-  const action = actions?.get(actionId);
-  if (!action) return;
-  action.cancelled = true;
-  discardMailSendAttempt(action.scope);
-  actions?.delete(actionId);
-}
-
 /** Closing an editor retires new commands; an authorized command stays fenced by its vault and owner. */
 export async function withMailSendCommand<T>(attempt: MailSendAttempt, run: () => Promise<T>): Promise<T> {
   if (attempt.retired || attempt.cancelled) throw new Error("This compose session has closed.");
@@ -720,9 +708,7 @@ async function sendFingerprint(message: OutgoingJmapMessage): Promise<string> {
   assertMailSendCurrent(message);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   assertMailSendCurrent(message);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  return bytesToHex(new Uint8Array(digest));
 }
 
 const receiptQuery = z.object({
@@ -960,11 +946,7 @@ async function performSend(
     resultOf(envelope, "EmailSubmission/set"),
   );
   if (!submission.success) {
-    const refused = z
-      .object({
-        notCreated: z.object({ s1: z.record(z.string(), z.unknown()) }),
-      })
-      .safeParse(resultOf(envelope, "EmailSubmission/set"));
+    const refused = submissionRefusalSchema.safeParse(resultOf(envelope, "EmailSubmission/set"));
     const methodRefused = envelope.methodResponses?.some(
       ([method, params, id]) =>
         method === "error" &&
@@ -1066,7 +1048,7 @@ export async function moveCanceledJmapCopyToDrafts(input: {
     }, "c1"],
   ]);
   assertSuccessfulJmapResponses(moved, "Move to Drafts");
-  const update = z.object({ updated: z.record(z.string(), z.unknown()).nullish() }).safeParse(resultOf(moved, "Email/set"));
+  const update = draftUpdateSchema.safeParse(resultOf(moved, "Email/set"));
   if (!update.success || !update.data.updated || !(input.copyEmailId in update.data.updated)) throw new Error("Could not move the message to Drafts.");
 }
 

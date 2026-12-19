@@ -1,6 +1,9 @@
 import type React from "react";
+import { isHexColor } from "@workspace/calendar-core";
 
 import type { EventColor } from "./types";
+
+export { isHexColor };
 
 const NAMED_EVENT_COLOR_TOKENS: Record<string, string> = {
   blue: "sky",
@@ -18,10 +21,6 @@ const NAMED_EVENT_COLOR_TOKENS: Record<string, string> = {
   teal: "teal",
   default: "default",
 };
-
-export function isHexColor(color: string): boolean {
-  return /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/.test(color);
-}
 
 function normalizeNamedEventColorToken(color?: EventColor | string): string {
   if (!color) {

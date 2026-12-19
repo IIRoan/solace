@@ -3,7 +3,7 @@
 import type { ComponentType } from "react";
 import { KeyRound, Monitor, Moon, Shield, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import type { UserSettings } from "@/lib/types/calendar";
+import type { UserSettings } from "@workspace/calendar-core";
 import type { JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
 import { AccountSettings } from "../command-palette/account-settings";
 import { InviteSettings } from "../command-palette/invite-settings";

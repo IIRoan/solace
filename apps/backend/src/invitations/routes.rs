@@ -52,7 +52,7 @@ pub async fn import_ics(
     user: RouteUser,
     ValidJson(body): ValidJson<ImportInvitationRequest>,
 ) -> Result<Json<InvitationImportSummary>, AppError> {
-    Ok(Json(service::import_ics(&state, &user.id, body).await?))
+    Ok(Json(service::import_ics(&state, &user, body).await?))
 }
 
 /// Declines a mailed invitation without importing it: replies to the organizer and keeps a hidden declined copy.
@@ -64,6 +64,6 @@ pub async fn decline_ics(
     ValidJson(body): ValidJson<DeclineInvitationRequest>,
 ) -> Result<Json<InvitationDeclined>, AppError> {
     Ok(Json(
-        service::decline_ics(&state, &user.id, &body.ics_content).await?,
+        service::decline_ics(&state, &user, &body.ics_content).await?,
     ))
 }

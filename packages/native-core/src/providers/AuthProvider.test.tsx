@@ -262,8 +262,6 @@ describe("AuthProvider", () => {
     mockClearRecoverableStoredDevice.mockClear();
 
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "web",
       passkeyMessage: null,
@@ -1051,8 +1049,6 @@ describe("AuthProvider", () => {
 
   it("uses the browser passkey popup for native step-up after password sign-in", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,
@@ -1090,8 +1086,6 @@ describe("AuthProvider", () => {
 
   it("keeps the session unauthenticated until passkey verification finishes", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,
@@ -1144,8 +1138,6 @@ describe("AuthProvider", () => {
 
   it("keeps the password session when passkey verification is cancelled", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,

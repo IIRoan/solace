@@ -7,11 +7,7 @@ import {
 } from "@workspace/calendar-core";
 
 export function serializeRecipientChip(address: ParsedMailAddress): string {
-  const name = address.name?.trim();
-  if (name && name.toLowerCase() !== address.email) {
-    return `${name} <${address.email}>`;
-  }
-  return address.email;
+  return formatRecentContactForField({ email: address.email, displayName: address.name });
 }
 
 export function serializeRecipientField(

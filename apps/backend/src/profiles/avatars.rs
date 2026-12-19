@@ -143,6 +143,8 @@ pub async fn upload(
     user_id: &str,
     image: &str,
 ) -> Result<AvatarResponse, AppError> {
+    // Encoding comes first, so an unreadable image costs no write and the row lock never waits on it.
+    let variants = storage::encode_variants(decode_upload(image)).await?;
     let avatar_id = URL_SAFE_NO_PAD.encode(rand::rng().random::<[u8; 16]>());
     let path = uploaded_avatar_path(&avatar_id);
     // The reservation commits before any bucket write, so even an interrupted upload stays discoverable.
@@ -163,7 +165,6 @@ pub async fn upload(
                 "Profile picture changed. Please try again.".into(),
             ));
         }
-        let variants = storage::encode_variants(decode_upload(image)).await?;
         bucket(state)?.store(&avatar_id, variants).await?;
         queries::attach_upload(
             &transaction,

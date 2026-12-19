@@ -599,12 +599,13 @@ export function useListSections(platform: ListsPlatform, enabled: boolean, own: 
   const save = useMutation({
     scope: { id: "list-sections" },
     mutationFn: async (change: ListSectionsChange) => {
-      const current = cachedBoard(queryClient)?.share ?? null;
-      if (!current || !listWriteShare(current)) {
+      const cached = cachedBoard(queryClient);
+      const current = cached?.share;
+      if (!cached || !current || !listWriteShare(current)) {
         own.save(change(resolveListSections(own.saved)));
         return;
       }
-      const saved = await platform.api.saveListSections(current, change);
+      const saved = await platform.api.saveListSections(current, change, cached.ideas);
       queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) =>
         board?.share?.id === saved.id ? { ...board, share: saved } : board,
       );

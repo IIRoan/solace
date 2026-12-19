@@ -7,7 +7,7 @@ jest.mock("../../lib/e2ee-notification-title", () => ({
   encryptReminderTitle: jest.fn(),
 }));
 
-import type { CalendarEvent } from "../../lib/types/calendar";
+import type { CalendarEvent } from "@workspace/calendar-core";
 import {
   patchCachedEventTiming,
   restoreEventCache,

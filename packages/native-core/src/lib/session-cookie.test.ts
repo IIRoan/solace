@@ -1,5 +1,4 @@
 import {
-  PASSKEY_STEP_UP_COOKIE_NAME,
   ensureSessionTokenCookie,
   hasSessionTokenCookie,
   parseSessionCookie,
@@ -47,7 +46,7 @@ describe("session cookie helpers", () => {
         value: "session-token",
         expires: null,
       },
-      [PASSKEY_STEP_UP_COOKIE_NAME]: {
+      "solace-passkey-step-up": {
         value: "verified",
         expires: null,
       },
@@ -169,12 +168,12 @@ describe("session cookie helpers", () => {
   it("retains the app session when the server clears passkey verification", async () => {
     const raw = JSON.stringify({
       "better-auth.session_token": { value: "current-token", expires: null },
-      [PASSKEY_STEP_UP_COOKIE_NAME]: { value: "signed-verification", expires: null },
+      "solace-passkey-step-up": { value: "signed-verification", expires: null },
     });
     jest.mocked(readChunkedSecureValue).mockResolvedValue(raw);
     jest.mocked(getChunkedSecureValueSync).mockReturnValue(raw);
     await persistRenewedSessionCookie(
-      new Headers({ "set-cookie": `${PASSKEY_STEP_UP_COOKIE_NAME}=; Max-Age=0; HttpOnly` }),
+      new Headers({ "set-cookie": "solace-passkey-step-up=; Max-Age=0; HttpOnly" }),
       new Headers({ cookie: "better-auth.session_token=current-token" }),
     );
     expect(parseSessionCookie(jest.mocked(setChunkedSecureValueSync).mock.calls[0]?.[1])).toBe("better-auth.session_token=current-token");
@@ -198,7 +197,7 @@ describe("session cookie helpers", () => {
     expect(stored["__Secure-better-auth.session_token"]?.expires).toBe("2026-10-23T12:00:00.000Z");
   });
 
-  it.each(["better-auth.session_data", PASSKEY_STEP_UP_COOKIE_NAME])(
+  it.each(["better-auth.session_data", "solace-passkey-step-up"])(
     "preserves a concurrently updated %s cookie when renewing the session",
     async (cookieName) => {
       const original = {

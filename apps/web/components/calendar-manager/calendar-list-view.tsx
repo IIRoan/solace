@@ -1,11 +1,10 @@
-import type { Calendar } from "@workspace/calendar-core";
+import { type Calendar, partitionCalendarsByKind } from "@workspace/calendar-core";
 import {
   getColorSwatchValue,
   useCalendarContext,
 } from "@workspace/ui/components/calendar";
 import { ChevronRight, Eye, EyeOff, Globe, Plus } from "lucide-react";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
-import { partitionCalendarsByKind } from "@/lib/calendar-ui-helpers";
 import {
   PaletteEmptyState,
   PaletteNavRow,

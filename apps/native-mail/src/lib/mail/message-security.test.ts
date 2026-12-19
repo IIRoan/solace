@@ -2,7 +2,6 @@ import type { JmapEmailMessage } from "./types";
 import {
   classifyMessageEncryption,
   extractMessageBodies,
-  isEncryptedState,
   isHiddenAttachment,
   messageHasVisibleAttachments,
   resolveDisplayAttachments,
@@ -225,14 +224,5 @@ describe("resolveDisplayAttachments", () => {
         messageAttachments: [pgpControl, pdf],
       }),
     ).toEqual([pdf]);
-  });
-});
-
-describe("isEncryptedState", () => {
-  it("treats every non-plain state as encrypted", () => {
-    expect(isEncryptedState("plain")).toBe(false);
-    expect(isEncryptedState("inline_pgp")).toBe(true);
-    expect(isEncryptedState("pgp_mime")).toBe(true);
-    expect(isEncryptedState("unknown_encrypted")).toBe(true);
   });
 });

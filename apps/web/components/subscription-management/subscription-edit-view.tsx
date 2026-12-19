@@ -1,6 +1,6 @@
 "use client";
 
-import type { CalendarSubscription } from "@/lib/types/calendar";
+import type { CalendarSubscription } from "@workspace/calendar-core";
 import { getColorSwatchValue } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
 import { Input } from "@workspace/ui/components/ui/input";

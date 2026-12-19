@@ -14,7 +14,7 @@ import {
   type DateRange,
 } from "../../hooks/use-calendar-events-loader";
 
-import { getDefaultCalendarDateRange } from "../../lib/calendar-view-model";
+import { getDefaultCalendarDateRange } from "@workspace/calendar-core";
 
 // ---------------------------------------------------------------------------
 // Constants (mirrored from the module under test so assertions are readable)
@@ -71,7 +71,7 @@ describe("buildViewPrefetchRanges", () => {
   const center = new Date(2026, 0, 15);
 
   it("returns 4 padded month ranges (±1 and ±2 months)", () => {
-    const ranges = buildViewPrefetchRanges(center, "month");
+    const ranges = buildViewPrefetchRanges(center);
     expect(ranges).toHaveLength(4);
 
     for (const range of ranges) {
@@ -81,19 +81,8 @@ describe("buildViewPrefetchRanges", () => {
     }
   });
 
-  it("returns the same ranges regardless of view type", () => {
-    const monthRanges = buildViewPrefetchRanges(center, "month");
-    const weekRanges = buildViewPrefetchRanges(center, "week");
-    const dayRanges = buildViewPrefetchRanges(center, "day");
-    const agendaRanges = buildViewPrefetchRanges(center, "agenda");
-
-    expect(weekRanges).toEqual(monthRanges);
-    expect(dayRanges).toEqual(monthRanges);
-    expect(agendaRanges).toEqual(monthRanges);
-  });
-
   it("does not include the current month", () => {
-    const ranges = buildViewPrefetchRanges(center, "month");
+    const ranges = buildViewPrefetchRanges(center);
     const currentMonthFetch = expectedMonthFetch(center);
 
     for (const range of ranges) {
@@ -105,7 +94,7 @@ describe("buildViewPrefetchRanges", () => {
   });
 
   it("prefetch ranges do not overlap with each other", () => {
-    const ranges = buildViewPrefetchRanges(center, "month");
+    const ranges = buildViewPrefetchRanges(center);
 
     for (let i = 0; i < ranges.length; i++) {
       for (let j = i + 1; j < ranges.length; j++) {

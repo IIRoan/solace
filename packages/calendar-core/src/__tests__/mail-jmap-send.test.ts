@@ -10,7 +10,6 @@ import {
   isMailSendScopeOpen,
   bindMailSendOwner,
   discardMailSendAttempt,
-  discardMailSendAction,
   withMailSendCommand,
   getMailSendAttemptStore,
   clearMailSendAttempts,
@@ -847,11 +846,11 @@ describe("account send intent lifetime", () => {
     expect(getMailSendAttemptStore("mail-account").get(scope, base.fromEmail)).not.toBe(previous);
   });
 
-  it("drops an explicitly discarded action before its queued callback can send", async () => {
+  it("drops an action cleared on sign-out before its queued callback can send", async () => {
     clearMailSendAttempts();
     const send = jest.fn(async () => {});
     const pending = runMailSendAction("action-owner", "opaque-action", send);
-    discardMailSendAction("action-owner", "opaque-action");
+    clearMailSendAttempts();
     await expect(pending).rejects.toThrow("closed before sending");
     expect(send).not.toHaveBeenCalled();
   });

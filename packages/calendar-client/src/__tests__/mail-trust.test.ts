@@ -104,6 +104,7 @@ async function setup() {
   );
   let anchorUnavailable = false;
   const anchors = new Map<string, string>();
+  const anchorWrites = jest.spyOn(anchors, "set");
   const create = (accountId = "user-a", device = Math.random().toString()) => {
     const anchor = createMailTrustAnchor({
       accountId,
@@ -137,6 +138,7 @@ async function setup() {
   return {
     client: create("user-a", "first-device"),
     anchors,
+    anchorWrites,
     setAnchorUnavailable: (value: boolean) => {
       anchorUnavailable = value;
     },
@@ -202,6 +204,14 @@ it("persists ciphertext before returning the first send key and reads only the p
     pins: [{ email: "alice@solace.test", fingerprint: A, recordId: expect.any(String) }],
   });
 });
+it("does not rewrite an unchanged sender anchor on repeated lookups", async () => {
+  const s = await setup();
+  await s.client.ensureRecipient("alice@solace.test", "PUBLIC-A");
+  await s.client.lookupVerificationKey("alice@solace.test");
+  await s.client.lookupVerificationKey("alice@solace.test");
+  expect(s.anchorWrites).toHaveBeenCalledTimes(1);
+});
+
 it("reports a saved key for any recipient form of a pinned address without writing", async () => {
   const s = await setup();
   expect(await s.client.hasSavedKey(["alice@solace.test"])).toBe(false);
@@ -452,17 +462,25 @@ it("strictly validates the additive API response and never retries a conditional
 it("keeps establishment markers opaque, purpose-bound and invalid when corrupted", async () => {
   const s = await setup();
   let stored: string | null = null;
+  let writes = 0;
   const anchor = createMailTrustAnchor({
     accountId: "user-a",
     encryptJson: s.encrypt,
     decryptJson: s.decrypt,
     readCiphertext: async () => stored,
     writeCiphertext: async (value) => {
+      writes++;
       stored = value;
     },
   });
   expect(await anchor.read()).toBeNull();
   await anchor.mark(7);
+  await anchor.mark(7);
+  expect(writes).toBe(1);
+  await expect(anchor.mark(6)).rejects.toMatchObject({ problem: { kind: "rollback" } });
+  stored = null;
+  await anchor.mark(7);
+  expect(writes).toBe(2);
   expect(stored).not.toContain("established");
   expect(await anchor.read()).toBe(7);
   const reopened = createMailTrustAnchor({

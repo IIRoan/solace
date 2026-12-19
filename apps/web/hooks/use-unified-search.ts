@@ -1,13 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type {
-  UnifiedSearchResponse,
-  UnifiedSearchResult,
-} from "@workspace/calendar-core";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 import {
+  type UnifiedSearchResponse,
+  type UnifiedSearchResult,
   CALENDAR_SEARCH_OPERATOR_KEYS,
-  CALENDARS_QUERY_KEY,
   MAIL_SEARCH_OPERATOR_KEYS,
   hasSearchOperators,
   mergeUnifiedSearchResults,
@@ -16,12 +14,9 @@ import {
   searchTitleIndex,
   titleHitToUnifiedResult,
 } from "@workspace/calendar-core";
-import { loadEventSearchCorpus } from "@workspace/calendar-client";
-import { calendarApiService } from "@/lib/calendar-api-service";
+import { calendarCorpusQueryOptions } from "@/lib/search/calendar-corpus";
 import { webQueryKeys } from "@/lib/query-keys";
-import { mailDemoApiService } from "@/lib/mail/api-service";
-import { StalwartJmapClient } from "@/lib/mail/jmap-client";
-import { createMailOAuthTokenManager } from "@/lib/mail/oauth-client";
+import { getSearchMailClient } from "@/lib/mail/mail-open-prefetch";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { usePrivateTitleIndex } from "@/hooks/use-private-title-index";
 import { mailDocumentToMessageStub } from "@/lib/search/private-title-index";
@@ -63,21 +58,7 @@ function sortMailboxPriority(role?: string | null) {
 }
 
 async function loadSharedMailSearchMessages(): Promise<JmapEmailMessage[]> {
-  const config = await mailDemoApiService.getConfig();
-  const tokenManager = createMailOAuthTokenManager(config.oauth);
-  const client = new StalwartJmapClient({
-    baseUrl: config.discoveryBaseUrl,
-    getAccessToken: () => tokenManager.getAccessToken(),
-    onUnauthorized: async () => {
-      tokenManager.clear();
-      try {
-        await tokenManager.getAccessToken();
-      } catch {
-        // Search can fall back without mail results.
-      }
-    },
-  });
-  const session = await client.discoverSession();
+  const { client, session } = await getSearchMailClient();
   const mailboxes = (await client.getMailboxes(session))
     .slice()
     .sort((left, right) => {
@@ -139,15 +120,11 @@ export function useUnifiedSearch({
 
   // The decrypted corpus stays in memory and is searched here, so search words never reach the server.
   const calendarQuery = useQuery({
-    queryKey: webQueryKeys.unifiedSearchCalendarCorpus(),
-    queryFn: ({ signal }) =>
-      loadEventSearchCorpus(calendarApiService, {}, signal),
-    enabled: canSearch && includeCalendar,
-    staleTime: 30_000,
+    ...calendarCorpusQueryOptions(titleIndex.accountId),
+    enabled: canSearch && includeCalendar && Boolean(titleIndex.accountId),
   });
   const calendarsQuery = useQuery({
-    queryKey: CALENDARS_QUERY_KEY,
-    queryFn: () => calendarApiService.getCalendars(),
+    ...calendarsQueryOptions(),
     enabled:
       canSearch &&
       includeCalendar &&

@@ -7,7 +7,7 @@ import type { MailRuntime } from "../lib/mail/mail-runtime";
 import { getMailSyncState, syncMailboxChanges } from "../lib/mail/mail-sync";
 import {
   captureMailOfflineSnapshot,
-  isMailOfflineSnapshotKey,
+  subscribeToSnapshotChanges,
 } from "../lib/mail/mail-offline-snapshot";
 import {
   captureSessionDataScope,
@@ -88,14 +88,7 @@ export function useMailOfflineSync(runtime: MailRuntime | undefined) {
       }
     }, SNAPSHOT_WRITE_DELAY_MS);
 
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated") return;
-      if (event.action.type !== "success" && event.action.type !== "invalidate") {
-        return;
-      }
-      if (!isMailOfflineSnapshotKey(event.query.queryKey)) return;
-      writer.schedule();
-    });
+    const unsubscribe = subscribeToSnapshotChanges(queryClient, getMailSyncState, writer.schedule);
     // Flush right away when leaving the foreground; iOS may suspend the JS thread before the timer fires.
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") writer.flush();

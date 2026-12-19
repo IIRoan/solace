@@ -16,16 +16,13 @@ import { DraggableEvent } from "./draggable-event";
 import { DroppableCell } from "./droppable-cell";
 import { EventItem } from "./event-item";
 import { formatChipTime } from "./event-time-label";
-import { getEventSegmentForCalendarDay, sortEvents } from "./utils";
+import {
+  getEventSegmentForCalendarDay,
+  sortEvents,
+  type MonthDayBuckets,
+} from "./utils";
 import { EventHeight, DefaultStartHour } from "./constants";
 import { CalendarEvent } from "./types";
-
-type DayBuckets = {
-  dayEvents: CalendarEvent[];
-  spanningEvents: CalendarEvent[];
-  allEvents: CalendarEvent[];
-  sortedAllDay: CalendarEvent[];
-};
 
 const DAY_SHADE_CLASS = {
   workday: "bg-[var(--calendar-workday)]",
@@ -36,7 +33,7 @@ const DAY_SHADE_CLASS = {
 type MonthDayCellProps = {
   day: Date;
   currentDate: Date;
-  buckets: DayBuckets;
+  buckets: MonthDayBuckets;
   weekIndex: number;
   dayIndex: number;
   isMounted: boolean;
@@ -49,9 +46,6 @@ type MonthDayCellProps = {
   getVisibleEventCount: (total: number) => number;
   onEventSelect: (event: CalendarEvent) => void;
   onEventCreate: (startTime: Date) => void;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 };
 
 export function MonthDayCell({
@@ -70,9 +64,6 @@ export function MonthDayCell({
   getVisibleEventCount,
   onEventSelect,
   onEventCreate,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: MonthDayCellProps) {
   const { dayEvents, spanningEvents, allEvents, sortedAllDay } = buckets;
   const isCurrentMonth = isSameMonth(day, currentDate);
@@ -150,9 +141,6 @@ export function MonthDayCell({
                     isLastDay={isLastDay}
                     timeFormat={timeFormat}
                     timezone={timezone}
-                    onEdit={onEventEdit}
-                    onDelete={onEventDelete}
-                    onView={onEventView}
                   >
                     <div className="invisible" aria-hidden={true}>
                       {!event.allDay && (
@@ -191,9 +179,6 @@ export function MonthDayCell({
                   isLastDay={isLastDay}
                   timeFormat={timeFormat}
                   timezone={timezone}
-                  onEdit={onEventEdit}
-                  onDelete={onEventDelete}
-                  onView={onEventView}
                 />
               </div>
             );
@@ -242,9 +227,6 @@ export function MonthDayCell({
                           isLastDay={isLastDay}
                           timeFormat={timeFormat}
                           timezone={timezone}
-                          onEdit={onEventEdit}
-                          onDelete={onEventDelete}
-                          onView={onEventView}
                         />
                       );
                     })}

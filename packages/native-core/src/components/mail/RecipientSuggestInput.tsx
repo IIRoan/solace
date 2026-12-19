@@ -20,6 +20,7 @@ import {
   formatRecentContactForField,
   insertRecipientSuggestion,
   parseAddressList,
+  splitRecipientField,
   type RecentContactEntry,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -30,13 +31,6 @@ import { RecipientSuggestionList } from "./RecipientSuggestionList";
 const SUGGESTION_LIST_MAX_HEIGHT = 280;
 const BLUR_CLOSE_MS = 200;
 const SUPPRESS_REOPEN_MS = 400;
-
-function getActiveRecipientToken(value: string): string {
-  const separatorIndex = Math.max(value.lastIndexOf(","), value.lastIndexOf(";"));
-  return separatorIndex >= 0
-    ? value.slice(separatorIndex + 1).trim()
-    : value.trim();
-}
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   if (!ref) return;
@@ -118,7 +112,7 @@ export function RecipientSuggestInput({
 
   useEffect(() => () => clearBlurTimer(), [clearBlurTimer]);
 
-  const activeToken = getActiveRecipientToken(value);
+  const activeToken = splitRecipientField(value).draft.trim();
   const excludeEmails = useMemo(
     () => parseAddressList(value).map((address) => address.email),
     [value],

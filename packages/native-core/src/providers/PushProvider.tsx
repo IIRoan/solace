@@ -41,7 +41,6 @@ const PushContext = createContext<PushContextValue | null>(null);
 
 async function syncDeviceToken(
   isCurrent: () => boolean,
-  force = false,
   suppliedToken?: string,
 ): Promise<boolean> {
   if (Platform.OS !== "ios" || !isCurrent()) return false;
@@ -61,7 +60,7 @@ async function syncDeviceToken(
   const token = typeof data === "string" ? data.trim() : "";
   if (!token || !isCurrent()) return false;
 
-  await registerNativePushDevice({ token, meta, force, isCurrent });
+  await registerNativePushDevice({ token, meta, isCurrent });
   return isCurrent();
 }
 
@@ -112,13 +111,13 @@ export function PushProvider({
   }, []);
 
   const syncRegistration = useCallback(
-    (force: boolean, suppliedToken?: string): Promise<boolean> => {
+    (suppliedToken?: string): Promise<boolean> => {
       const isCurrent = currentAttempt();
       const run = async () => {
         if (!isCurrent()) return false;
         const granted = await refreshPermission();
         if (!granted || !isCurrent()) return false;
-        return syncDeviceToken(isCurrent, force, suppliedToken);
+        return syncDeviceToken(isCurrent, suppliedToken);
       };
       const completion: Promise<boolean> = run()
         .catch(() => false)
@@ -139,21 +138,16 @@ export function PushProvider({
     [currentAttempt, refreshPermission, encryptionSession],
   );
 
-  const refreshRegistration = useCallback(
-    () => syncRegistration(true),
-    [syncRegistration],
-  );
-
   useEffect(() => {
     if (!ready || Platform.OS !== "ios") return;
     const tokenSubscription = Notifications.addPushTokenListener(
       (deviceToken) => {
         if (typeof deviceToken.data !== "string" || !deviceToken.data.trim())
           return;
-        syncRegistration(true, deviceToken.data.trim()).catch(() => undefined);
+        syncRegistration(deviceToken.data.trim()).catch(() => undefined);
       },
     );
-    syncRegistration(true).catch(() => undefined);
+    syncRegistration().catch(() => undefined);
     return () => {
       tokenAttempt.current += 1;
       tokenSubscription.remove();
@@ -165,9 +159,9 @@ export function PushProvider({
       permissionStatus,
       permissionDenied: permissionStatus === "denied",
       requestPermission: refreshPermission,
-      refreshRegistration,
+      refreshRegistration: () => syncRegistration(),
     }),
-    [permissionStatus, refreshPermission, refreshRegistration],
+    [permissionStatus, refreshPermission, syncRegistration],
   );
 
   return <PushContext.Provider value={value}>{children}</PushContext.Provider>;

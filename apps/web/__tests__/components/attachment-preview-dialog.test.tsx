@@ -51,6 +51,50 @@ afterEach(async () => {
   jest.clearAllMocks();
 });
 
+it("renders only nearby PDF pages and cancels pages leaving the viewport", async () => {
+  const original = globalThis.IntersectionObserver;
+  const cancel = jest.fn();
+  const render = jest.fn(() => ({ promise: Promise.resolve(), cancel }));
+  let show = (_page: Element, _visible: boolean) => {};
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    configurable: true,
+    value: class {
+      constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        show = (target, isIntersecting) => callback([{ target, isIntersecting }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  });
+  mockGetDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 40,
+      getPage: async () => ({ getViewport: () => ({ width: 400, height: 600 }), render }),
+    }),
+    destroy: async () => undefined,
+  });
+  try {
+    await act(async () => root.render(
+      <AttachmentPreviewDialog
+        preview={{ kind: "pdf", name: "report.pdf", type: "application/pdf", url: "blob:pdf" }}
+        onOpenChange={jest.fn()}
+      />,
+    ));
+    const pages = document.querySelectorAll("[data-pdf-page]");
+    expect(pages).toHaveLength(40);
+    expect(render).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      show(pages.item(0), false);
+      show(pages.item(39), true);
+    });
+    expect(cancel).toHaveBeenCalled();
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain("Page 40");
+  } finally {
+    Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: original });
+  }
+});
+
 it("renders a PDF.js 6 thumbnail and destroys its loading task", async () => {
   const render = jest.fn(() => ({
     promise: Promise.resolve(),

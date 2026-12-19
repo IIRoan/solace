@@ -1,4 +1,4 @@
-import { useEffect, useReducer, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useReducer, type ReactNode } from "react";
 import { View } from "react-native";
 import { useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -140,6 +140,10 @@ export function NavigationGuard({
   const queryClient = useQueryClient();
   const segments = useSegments();
   const { replace } = useRouter();
+  // An inline preparation callback can change identity without a new session.
+  const prepareCurrentSession = useEffectEvent((input: AuthenticatedSessionInput) =>
+    prepareSession?.(input),
+  );
   const sessionUserId = isAuthenticated && user ? user.id : null;
   const [startup, dispatchStartup] = useReducer(
     startupReducer,
@@ -239,7 +243,7 @@ export function NavigationGuard({
       }
 
       restoreRetired = true;
-      await prepareSession?.({
+      await prepareCurrentSession({
         queryClient,
         userId: user.id,
         email: user.email,
@@ -303,7 +307,6 @@ export function NavigationGuard({
     user,
     bootstrap,
     clearSession,
-    prepareSession,
     provider,
     queryClient,
     restoreSession,

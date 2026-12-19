@@ -11,8 +11,9 @@ use solace_api_types::events::{
 
 use super::queries;
 use super::rsvp_reply::{self, Reply, RsvpStatus};
+use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
-use crate::db::entities::{calendar, calendar_event, event_participant};
+use crate::db::entities::{calendar, calendar_event, event_participant, user_settings};
 use crate::entity_metadata::is_mail_invitation_staging_calendar;
 use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
@@ -22,6 +23,7 @@ use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::ics::parse::{self, ParsedEvent};
 use crate::integrations::ics::{ParticipantRole, RecurrenceRule, array_index, resolve_timezone};
+use crate::settings::queries as settings;
 use crate::state::AppState;
 use crate::subscriptions::service::{
     self as subscriptions, link_series, participant_inputs, rows_by_uid, stored_participants,
@@ -37,25 +39,20 @@ const CALENDAR_MIME_TYPES: [&str; 5] = [
     "application/x-ical",
 ];
 
-/// `resolveAcceptedInvitationTargetCalendar`: the requested, then the default, then the first writable calendar.
+/// `resolveAcceptedInvitationTargetCalendar`: the requested, then the settings' default, then the first writable calendar.
 pub async fn resolve_accepted_invitation_target_calendar<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     calendar_id: Option<&str>,
+    settings: Option<&user_settings::Model>,
 ) -> Result<Option<calendar::Model>, sea_orm::DbErr> {
-    if let Some(id) = calendar_id.filter(|id| !id.is_empty())
-        && let Some(requested) = queries::writable_calendar(db, user_id, id).await?
-    {
-        return Ok(Some(requested));
-    }
-    let default_id = events::settings(db, user_id)
-        .await?
-        .and_then(|settings| settings.default_calendar_id)
-        .filter(|id| !id.is_empty());
-    if let Some(id) = default_id
-        && let Some(default) = queries::writable_calendar(db, user_id, &id).await?
-    {
-        return Ok(Some(default));
+    let default_id = settings.and_then(|settings| settings.default_calendar_id.as_deref());
+    for id in [calendar_id, default_id].into_iter().flatten() {
+        if !id.is_empty()
+            && let Some(calendar) = queries::writable_calendar(db, user_id, id).await?
+        {
+            return Ok(Some(calendar));
+        }
     }
     queries::first_writable_calendar(db, user_id).await
 }
@@ -114,6 +111,8 @@ struct Source {
 #[derive(Default)]
 struct Ingest {
     status: Option<RsvpStatus>,
+    /// The importing user's own address, whose attendee row takes `status`.
+    attendee_email: Option<String>,
     calendar_id: Option<String>,
     encryption: HashMap<String, InvitationEncryptionEntry>,
 }
@@ -132,7 +131,7 @@ fn summary(messages_scanned: usize, parts: usize) -> InvitationImportSummary {
 /// `ingestIcsContent` for a decrypted invitation the client posts; a status accepts it, otherwise it is staged.
 pub async fn import_ics(
     state: &AppState,
-    user_id: &str,
+    user: &RouteUser,
     request: ImportInvitationRequest,
 ) -> Result<InvitationImportSummary, AppError> {
     let status = match request.status.as_deref() {
@@ -150,10 +149,11 @@ pub async fn import_ics(
     }
     let options = Ingest {
         status,
+        attendee_email: own_email(user),
         calendar_id: request.calendar_id.map(|id| id.0),
         encryption: index_encryption(encryption),
     };
-    ingest(state, user_id, 1, vec![source], options).await
+    ingest(state, &user.id, 1, vec![source], options).await
 }
 
 /// `ingestFromEmails`: background mail sync stages every ICS part it finds and sends no scheduling mail.
@@ -174,7 +174,7 @@ pub async fn ingest_from_emails(
     ingest(state, user_id, emails.len(), sources, Ingest::default()).await
 }
 
-/// `indexInvitationImportEncryption`: entries by trimmed UID, without blank ones.
+/// Entries by trimmed UID, without blank ones.
 fn index_encryption(
     entries: Vec<InvitationEncryptionEntry>,
 ) -> HashMap<String, InvitationEncryptionEntry> {
@@ -260,18 +260,13 @@ fn ics_payloads(email: &MailEmail) -> Vec<String> {
     payloads.into_iter().map(|(_, value)| value).collect()
 }
 
-async fn user_timezone(state: &AppState, user_id: &str) -> Result<String, AppError> {
-    let settings = events::settings(&state.db, user_id).await?;
-    Ok(resolve_timezone(
-        settings.as_ref().map(|s| s.timezone.as_str()),
-    ))
+fn timezone_of(settings: Option<&user_settings::Model>) -> String {
+    resolve_timezone(settings.map(|settings| settings.timezone.as_str()))
 }
 
-async fn user_email(state: &AppState, user_id: &str) -> Result<Option<String>, AppError> {
-    Ok(events::user(&state.db, user_id)
-        .await?
-        .map(|user| js_trim(&user.email).to_lowercase())
-        .filter(|email| !email.is_empty()))
+/// The caller's address as attendee rows are matched against it.
+fn own_email(user: &RouteUser) -> Option<String> {
+    Some(js_trim(&user.email).to_lowercase()).filter(|email| !email.is_empty())
 }
 
 /// `ingestPayloadSources`: parse errors and per-file failures land in the summary, not in the response status.
@@ -286,13 +281,15 @@ async fn ingest(
     if sources.is_empty() {
         return Ok(summary);
     }
-    let timezone = user_timezone(state, user_id).await?;
+    let settings = settings::find(&state.db, user_id).await?;
+    let timezone = timezone_of(settings.as_ref());
     let target = match options.status {
         Some(_) => {
             resolve_accepted_invitation_target_calendar(
                 &state.db,
                 user_id,
                 options.calendar_id.as_deref(),
+                settings.as_ref(),
             )
             .await?
         }
@@ -316,7 +313,7 @@ async fn ingest(
         calendar: &target,
         account_id: account_id.as_deref(),
     };
-    for source in &sources {
+    for source in sources {
         if source.ics.len() > MAX_ICS_CONTENT_BYTES {
             summary.errors.push(format!(
                 "{}: ICS content exceeds the 1 MB size limit and was skipped.",
@@ -324,7 +321,7 @@ async fn ingest(
             ));
             continue;
         }
-        let parsed = parse::parse(&source.ics, &timezone);
+        let parsed = parse::parse_async(source.ics, timezone.clone()).await?;
         summary.errors.extend(
             parsed
                 .errors
@@ -396,11 +393,8 @@ fn import_error_message(error: &AppError) -> String {
 }
 
 async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Result<u64, AppError> {
-    let mut updated = 0;
-    for event in parsed {
-        updated += queries::cancel(&state.db, user_id, &event.uid, instant::now()).await?;
-    }
-    Ok(updated)
+    let uids = parsed.iter().map(|event| event.uid.clone()).collect();
+    Ok(queries::cancel(&state.db, user_id, uids, instant::now()).await?)
 }
 
 struct Target<'a> {
@@ -522,15 +516,13 @@ fn user_declined(user_id: &str, rows: &[event_participant::Model]) -> bool {
 
 async fn apply_attendee_status(
     state: &AppState,
-    user_id: &str,
+    options: &Ingest,
     event_id: &str,
-    status: RsvpStatus,
 ) -> Result<(), AppError> {
-    let Some(email) = user_email(state, user_id).await? else {
-        return Ok(());
-    };
-    queries::set_status_by_email(&state.db, event_id, &email, status.as_str(), instant::now())
-        .await?;
+    if let (Some(status), Some(email)) = (options.status, options.attendee_email.as_deref()) {
+        queries::set_status_by_email(&state.db, event_id, email, status.as_str(), instant::now())
+            .await?;
+    }
     Ok(())
 }
 
@@ -567,10 +559,10 @@ async fn upsert(
                 new_row.id = Set(entry.event_id.0.clone());
             }
             let row = events::insert(&state.db, new_row).await?;
-            participants::sync(&state.db, &row.id, &inputs, None).await?;
-            if let Some(status) = options.status {
-                apply_attendee_status(state, user_id, &row.id, status).await?;
+            if !inputs.is_empty() {
+                participants::sync(&state.db, &row.id, &inputs, None).await?;
             }
+            apply_attendee_status(state, options, &row.id).await?;
             created += 1;
             continue;
         };
@@ -615,9 +607,7 @@ async fn upsert(
                 updated += 1;
             }
         }
-        if let Some(status) = options.status {
-            apply_attendee_status(state, user_id, &existing.id, status).await?;
-        }
+        apply_attendee_status(state, options, &existing.id).await?;
     }
     let uids = parsed_events
         .iter()
@@ -631,7 +621,7 @@ async fn upsert(
 /// `declineIcsInvitation`: replies to the organizer and keeps a hidden declined copy, so mail never stages it again.
 pub async fn decline_ics(
     state: &AppState,
-    user_id: &str,
+    user: &RouteUser,
     ics_content: &str,
 ) -> Result<InvitationDeclined, AppError> {
     let declined = InvitationDeclined { declined: true };
@@ -640,12 +630,12 @@ pub async fn decline_ics(
             "ICS content exceeds the 1 MB size limit.",
         ));
     }
-    let timezone = user_timezone(state, user_id).await?;
-    let parsed = parse::parse(ics_content, &timezone);
+    let timezone = timezone_of(settings::find(&state.db, &user.id).await?.as_ref());
+    let parsed = parse::parse_async(ics_content.to_owned(), timezone).await?;
     let Some(event) = parsed.events.first() else {
         return Ok(declined);
     };
-    let email = user_email(state, user_id).await?;
+    let email = own_email(user);
     if let Some(email) = email.as_deref() {
         let organizer = event
             .participants
@@ -673,7 +663,7 @@ pub async fn decline_ics(
             .await;
         }
     }
-    record_declined_tombstone(state, user_id, event).await?;
+    record_declined_tombstone(state, &user.id, event, email.as_deref()).await?;
     Ok(declined)
 }
 
@@ -682,12 +672,12 @@ async fn record_declined_tombstone(
     state: &AppState,
     user_id: &str,
     parsed: &ParsedEvent,
+    email: Option<&str>,
 ) -> Result<(), AppError> {
     let staging = resolve_invitation_staging_calendar(&state.db, user_id).await?;
-    let email = user_email(state, user_id).await?;
     let mut inputs = participant_inputs(parsed.participants.as_deref());
     for input in &mut inputs {
-        if email.as_deref() == Some(js_trim(&input.email).to_lowercase().as_str()) {
+        if email == Some(js_trim(&input.email).to_lowercase().as_str()) {
             input.status = Some("declined".into());
         }
     }

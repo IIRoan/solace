@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 import {
-  CALENDARS_QUERY_KEY,
   createCalendarMap,
   createVisibleCalendarIdSet,
   eventNotificationsQueryKey,
@@ -27,8 +27,7 @@ export function useMailEventDetails(event: CalendarEvent | null, timezone: strin
   const dayKey = day ? formatCalendarDayKey(day) : null;
 
   const { data: calendars } = useQuery({
-    queryKey: CALENDARS_QUERY_KEY,
-    queryFn: () => calendarApiService.getCalendars(),
+    ...calendarsQueryOptions(),
     enabled: userId !== null && event !== null,
   });
   const { data: notifications } = useQuery({

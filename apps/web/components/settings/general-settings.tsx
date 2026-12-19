@@ -1,7 +1,7 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import type { UserSettings } from "@/lib/types/calendar";
+import type { UserSettings } from "@workspace/calendar-core";
 import { AccountProfileSection } from "../command-palette/account-settings-profile-section";
 import { getTimezonePickerLabel } from "../command-palette/constants";
 import {

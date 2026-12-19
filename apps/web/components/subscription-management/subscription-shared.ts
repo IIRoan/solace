@@ -3,7 +3,7 @@ import {
   useSyncSubscriptionMutation,
   useUpdateSubscriptionMutation,
 } from "@/hooks/use-subscriptions";
-import type { Calendar, CalendarSubscription } from "@/lib/types/calendar";
+import type { Calendar, CalendarSubscription } from "@workspace/calendar-core";
 import * as z from "@workspace/calendar-core/zod";
 import {
   NATIONAL_HOLIDAY_CALENDARS,

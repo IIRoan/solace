@@ -31,10 +31,8 @@ import { scheduleOnRN } from "react-native-worklets";
 import {
   formatCalendarDayKey,
   formatCalendarMonthKey,
-  getMonthGridWeeks,
   getWeekdayLabels,
   getWorkingDayShade,
-  groupEventsByCalendarDay,
   isSamePickerDay,
   resolveTimezone,
   utcToPickerDate,
@@ -47,6 +45,7 @@ import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
 import { rubberBandPagerPosition } from "../sidebar-mini-calendar-pager";
 import { getMiniCalendarSwipeTarget } from "../sidebar-mini-calendar-utils";
 import {
+  buildMonthPages,
   formatMonthChipTime,
   getMonthChipCapacity,
   getMonthDayChipLayout,
@@ -303,33 +302,16 @@ export function NativeMonthCalendar({
     [stepMonth],
   );
 
-  const pages = useMemo<MonthPageModel[]>(() => {
-    const result: MonthPageModel[] = [];
-    for (
-      let index = committedIndex - MONTH_WINDOW_RADIUS;
-      index <= committedIndex + MONTH_WINDOW_RADIUS;
-      index++
-    ) {
-      const monthDate = addMonths(PAGE_EPOCH_MONTH, index);
-      const weeks = getMonthGridWeeks(monthDate, weekStartDay);
-      const firstWeek = weeks[0] ?? [];
-      const lastWeek = weeks[weeks.length - 1] ?? [];
-      result.push({
-        key: formatCalendarMonthKey(monthDate),
-        monthDate,
-        weeks,
-        eventsByDay: groupEventsByCalendarDay(
-          events,
-          {
-            firstDay: firstWeek[0] ?? monthDate,
-            lastDay: lastWeek[lastWeek.length - 1] ?? monthDate,
-          },
-          resolvedTimezone,
-        ),
-      });
-    }
-    return result;
-  }, [committedIndex, events, resolvedTimezone, weekStartDay]);
+  const pages = useMemo(
+    () => buildMonthPages(
+      addMonths(PAGE_EPOCH_MONTH, committedIndex),
+      MONTH_WINDOW_RADIUS,
+      events,
+      weekStartDay,
+      resolvedTimezone,
+    ),
+    [committedIndex, events, resolvedTimezone, weekStartDay],
+  );
 
   const dayLabels = useMemo(
     () => getWeekdayLabels(weekStartDay, "EEE"),
@@ -586,5 +568,3 @@ function createStyles(theme: ThemeTokens) {
 
   return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
 }
-
-export type { NativeMonthCalendarProps };

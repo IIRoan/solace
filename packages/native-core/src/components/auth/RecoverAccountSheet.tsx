@@ -1,4 +1,4 @@
-import React, { useReducer } from "react";
+import React, { useMemo, useReducer } from "react";
 import { Alert, StyleSheet, View, type ViewStyle } from "react-native";
 import { recoverAccount, recoveryPost } from "@workspace/calendar-client";
 import { getErrorMessage } from "@workspace/calendar-core";
@@ -99,7 +99,7 @@ export function RecoverAccountSheet({
   onDismiss: () => void;
 }) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { signIn } = useAuth();
   const [form, dispatch] = useReducer(recoverReducer, EMPTY_FORM);
   const email = form.email ?? initialEmail;

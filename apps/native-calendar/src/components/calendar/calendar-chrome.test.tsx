@@ -132,6 +132,7 @@ function listsPage(change: Partial<ListsPageState>): ListsPageState {
     setMode: jest.fn(),
     text: "",
     setText: jest.fn(),
+    clearText: jest.fn(),
     inputRef: { current: null },
     sheet: { root: "lists-settings", count: 0, open: false },
     openIdea: jest.fn(),

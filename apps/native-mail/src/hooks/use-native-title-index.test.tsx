@@ -14,7 +14,7 @@ import {
   rebuildNativeTitleIndex,
 } from "../lib/search/private-title-index";
 
-const mockRuntime = {} as MailRuntime;
+let mockRuntime = { accountId: "account", mailboxes: [] as MailRuntime["mailboxes"] } as MailRuntime;
 let mockEnabledListener: (enabled: boolean) => void;
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "u1" }, isAuthenticated: true }),
@@ -73,6 +73,14 @@ describe("useNativeTitleIndex", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     jest.useRealTimers();
+  });
+
+  it("reuses the loaded documents and ignores same-account runtime refreshes", async () => {
+    await act(async () => root.render(<Harness />));
+    expect(rebuildNativeTitleIndex).toHaveBeenCalledWith(expect.objectContaining({ previous: [] }));
+    mockRuntime = { ...mockRuntime };
+    await act(async () => root.render(<Harness />));
+    expect(rebuildNativeTitleIndex).toHaveBeenCalledTimes(1);
   });
 
   it("backfills a replacement backlog after completion and stops when no bodies load", async () => {

@@ -70,8 +70,8 @@ function CategoryEditForm({
   initialColor: EventColor;
 }) {
   const { back } = useSheetPageNavigator();
-  const updateCategory = useUpdateCategory(category.id);
-  const deleteCategory = useDeleteCategory(category.id);
+  const updateCategory = useUpdateCategory();
+  const deleteCategory = useDeleteCategory();
   const usageCount = useCategoryUsageCounts().data?.[category.id] ?? category.usageCount;
   const name = useRef(initialName);
   const [color, setColor] = useState<EventColor>(initialColor);
@@ -88,8 +88,11 @@ function CategoryEditForm({
     }
     updateCategory.mutate(
       {
-        ...(trimmed !== category.name ? { name: trimmed } : {}),
-        ...(color !== category.color ? { color } : {}),
+        id: category.id,
+        request: {
+          ...(trimmed !== category.name ? { name: trimmed } : {}),
+          ...(color !== category.color ? { color } : {}),
+        },
       },
       { onSuccess: back },
     );
@@ -109,7 +112,7 @@ function CategoryEditForm({
           style: "destructive",
           // The optimistic removal unmounts this category, so leave the page right away.
           onPress: () => {
-            deleteCategory.mutate();
+            deleteCategory.mutate(category.id);
             back();
           },
         },

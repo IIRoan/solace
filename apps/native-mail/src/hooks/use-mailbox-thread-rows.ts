@@ -15,6 +15,7 @@ import type { MailRuntime } from "../lib/mail/mail-runtime";
 import type { JmapEmailMessage } from "../lib/mail/types";
 import { useMailboxPagePrefetch } from "./use-mailbox-page-prefetch";
 import { useMailReaderPrefetch } from "./use-mail-reader-prefetch";
+import { zonedDayKeyInstant } from "./use-zoned-day-key";
 
 const LIST_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1 };
 
@@ -27,6 +28,7 @@ interface MailboxThreadRowsParams {
   listFilters: MailListFilters;
   listFilterActive: boolean;
   timezone?: string;
+  dayKey: string;
   refetchRuntime: () => Promise<unknown>;
 }
 
@@ -52,6 +54,7 @@ export function useMailboxThreadRows({
   listFilters,
   listFilterActive,
   timezone,
+  dayKey,
   refetchRuntime,
 }: MailboxThreadRowsParams) {
   const messagesQuery = useMailboxMessages(runtime, mailboxId);
@@ -98,24 +101,25 @@ export function useMailboxThreadRows({
         applyMailListFilters(
           searchActive ? searchMessages : mailboxMessages,
           listFilters,
-          { now: new Date(), timezone },
+          { now: zonedDayKeyInstant(dayKey, timezone), timezone },
         ),
         conversationExtras,
       )
     : allThreadRows;
 
-  const latestMessages = threadRows.map((row) => row.latestMessage);
-  const { previews: decryptedPreviews } = useConversationDecryptedPreviews(
-    runtime,
-    latestMessages,
-  );
-
+  // Every use of the rows sits before the next hook: the compiler drops the memo of a value it sees used across one.
   const unreadThreadCount = allThreadRows.filter((row) =>
     row.messages.some(
       (entry) =>
         primaryMessageIds.has(entry.id) && !entry.keywords?.["$seen"],
     ),
   ).length;
+
+  const latestMessages = threadRows.map((row) => row.latestMessage);
+  const { previews: decryptedPreviews } = useConversationDecryptedPreviews(
+    runtime,
+    latestMessages,
+  );
 
   const activeMessagesQuery = searchActive ? searchQuery : messagesQuery;
   const pagePrefetch = useMailboxPagePrefetch(

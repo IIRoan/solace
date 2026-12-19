@@ -146,9 +146,6 @@ interface EventItemProps {
   onTouchStart?: (e: React.TouchEvent) => void;
   timeFormat: TimeFormat;
   timezone?: string;
-  onEdit?: (event: CalendarEvent) => void;
-  onDelete?: (event: CalendarEvent) => void;
-  onView?: (event: CalendarEvent) => void;
 }
 
 export function EventItem({

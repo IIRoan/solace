@@ -1,5 +1,6 @@
 import { mailboxNameMigrationContract } from "../../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
 import {
+  buildBearerAuthHeader,
   clearMailSendAttempts,
   discardMailSendAttempt,
   createMailboxNameCipher,
@@ -9,10 +10,8 @@ import {
 import type { JmapSession } from "./types";
 import {
   createPendingComposeAttachment,
-  toJmapAttachmentInput,
 } from "./compose-attachments";
 import {
-  buildBearerAuthHeader,
   getPrimaryMailAccountId,
   normalizeJmapSession,
   StalwartJmapClient,
@@ -497,7 +496,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
       textBody: "Hello world",
       htmlBody: "<p>Hello <strong>world</strong></p>",
       identityId: "identity-1",
-      attachments: [toJmapAttachmentInput(pending, uploaded.blobId)],
+      attachments: [{ blobId: uploaded.blobId, name: pending.name, type: pending.type, size: pending.size }],
       sentCopyCiphertext: { blobId: "sealed-copy", size: 900 },
     });
     expect(sent).toEqual({
@@ -710,6 +709,22 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
   });
 
+  it("prefixes plain mailbox search words without doubling wildcards", async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
+      jsonOk({
+        methodResponses: [
+          ["Email/query", { ids: [], total: 0 }, "q1"],
+          ["Email/get", { list: [] }, "g1"],
+        ],
+      }),
+    );
+    await createClient(fetcher).searchMailboxMessages(session, "inbox", "inv june*");
+    expect(parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0][1].filter).toEqual({
+      inMailbox: "inbox",
+      text: "inv* june*",
+    });
+  });
+
   it("sends the field filter to Email/query and returns fetched messages", async () => {
     const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
       jsonOk({
@@ -777,6 +792,25 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     expect(get).not.toHaveProperty("fetchTextBodyValues");
   });
 
+  it("indexes only lightweight fields and preserves mailbox query state", async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => {
+      return jsonOk({
+        methodResponses: [
+          ["Email/query", { ids: ["m1"], total: 3, queryState: "q" }, "q1"],
+          ["Email/get", { list: [{ id: "m1" }] }, "g1"],
+        ],
+      });
+    });
+    const result = await createClient(fetcher).getMailboxMessagesForIndex(session, "inbox");
+    expect(result).toEqual({ messages: [{ id: "m1" }], total: 3, queryState: "q" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const get = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[1][1];
+    expect(get.properties).toContain("preview");
+    expect(get.properties).not.toContain("bodyStructure");
+    expect(get.properties).not.toContain("bodyValues");
+    expect(get).not.toHaveProperty("fetchAllBodyValues");
+  });
+
   it("loads thread messages as rows and opened messages with bodies", async () => {
     const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
       jsonOk({ methodResponses: [["Email/get", { list: [] }, "c1"]] }),
@@ -794,31 +828,79 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     expect(detailGet).toMatchObject({ fetchAllBodyValues: true });
   });
 
-  it("loads several threads with one Thread/get and one Email/get", async () => {
+  it("sets a label for all selected messages in one request", async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
+      jsonOk({ methodResponses: [["Email/set", { updated: { m1: null, m2: null } }, "c1"]] }),
+    );
+    await createClient(fetcher).bulkSetKeyword(session, ["m1", "m2"], "label:work", true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0][1].update).toEqual({
+      m1: { "keywords/label:work": true },
+      m2: { "keywords/label:work": true },
+    });
+  });
+
+  it("respects the advertised maximum number of objects in a keyword update", async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
+      jsonOk({ methodResponses: [["Email/set", {}, "c1"]] }),
+    );
+    await createClient(fetcher).bulkSetKeyword({
+      ...session, capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInSet: 2 } },
+    }, ["a", "b", "c"], "$flagged", false);
+    expect(fetcher.mock.calls.map(([, init]) => parseJmapRequest(init).methodCalls[0][1].update)).toEqual([
+      { a: { "keywords/$flagged": null }, b: { "keywords/$flagged": null } },
+      { c: { "keywords/$flagged": null } },
+    ]);
+  });
+
+  it("waits for other keyword writes before reporting a partial failure", async () => {
+    const order: string[] = [];
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const update = parseJmapRequest(init).methodCalls[0][1].update;
+      if ("a" in update) {
+        return jsonOk({ methodResponses: [["Email/set", { notUpdated: { a: { type: "forbidden" } } }, "c1"]] });
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      order.push("saved");
+      return jsonOk({ methodResponses: [["Email/set", { updated: { b: null } }, "c1"]] });
+    });
+    const write = createClient(fetcher).bulkSetKeyword({
+      ...session, capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInSet: 1 } },
+    }, ["a", "b"], "$flagged", true);
+    await expect(write).rejects.toThrow();
+    expect(order).toEqual(["saved"]);
+  });
+
+  it("requests totals and index fields together beyond the first page", async () => {
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const [[, query], get] = parseJmapRequest(init).methodCalls;
+      expect(query).toMatchObject({ filter: { inMailbox: "inbox" }, position: 100, limit: 100, calculateTotal: true });
+      expect(get).toMatchObject(["Email/get", { "#ids": { resultOf: "q1", path: "/ids" } }, "g1"]);
+      return jsonOk({ methodResponses: [
+        ["Email/query", { ids: ["older"], total: 101 }, "q1"],
+        ["Email/get", { list: [{ id: "older" }] }, "g1"],
+      ] });
+    });
+    await expect(createClient(fetcher).getMailboxMessagesForIndex(session, "inbox", {
+      position: 100, limit: 100,
+    })).resolves.toEqual({ messages: [{ id: "older" }], total: 101 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("loads threads in one request unless the result is too large (%s)", async (tooLarge) => {
     const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
       const [method] = parseJmapRequest(init).methodCalls[0];
+      const emails = ["Email/get", { list: [{ id: "m3" }, { id: "m1" }, { id: "m2" }] }, "g1"];
       return jsonOk({
-        methodResponses:
-          method === "Thread/get"
-            ? [
-                [
-                  "Thread/get",
-                  {
-                    list: [
-                      { id: "t1", emailIds: ["m1", "m2"] },
-                      { id: "t2", emailIds: ["m3", "gone"] },
-                    ],
-                  },
-                  "c1",
-                ],
-              ]
-            : [
-                [
-                  "Email/get",
-                  { list: [{ id: "m3" }, { id: "m1" }, { id: "m2" }] },
-                  "c1",
-                ],
-              ],
+        methodResponses: method === "Thread/get"
+          ? [
+              ["Thread/get", { list: [
+                { id: "t1", emailIds: ["m1", "m2"] },
+                { id: "t2", emailIds: ["m3", "gone"] },
+              ] }, "c1"],
+              tooLarge ? ["error", { type: "requestTooLarge" }, "g1"] : emails,
+            ]
+          : [emails],
       });
     });
 
@@ -827,21 +909,37 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       "t2",
     ]);
 
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(
-      parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0][1],
-    ).toEqual({
-      accountId: "acc1",
-      ids: ["t1", "t2"],
-    });
-    expect(
-      parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0][1].ids,
-    ).toEqual(["m1", "m2", "m3", "gone"]);
+    expect(fetcher).toHaveBeenCalledTimes(tooLarge ? 2 : 1);
+    const calls = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls;
+    expect(calls[0][1]).toEqual({ accountId: "acc1", ids: ["t1", "t2"] });
+    expect(calls[1][1]["#ids"]).toEqual({ resultOf: "c1", name: "Thread/get", path: "/list/*/emailIds" });
+    if (tooLarge) {
+      expect(parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0][1].ids)
+        .toEqual(["m1", "m2", "m3", "gone"]);
+    }
     expect(threads.get("t1")?.map((message) => message.id)).toEqual([
       "m1",
       "m2",
     ]);
     expect(threads.get("t2")?.map((message) => message.id)).toEqual(["m3"]);
+  });
+
+  it("loads thread rows separately when the server allows one call per request", async () => {
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const calls = parseJmapRequest(init).methodCalls;
+      expect(calls).toHaveLength(1);
+      const [[method, args, id]] = calls;
+      if (method === "Thread/get") {
+        return jsonOk({ methodResponses: [[method, { list: [{ id: "t1", emailIds: ["m1"] }] }, id]] });
+      }
+      expect(args.ids).toEqual(["m1"]);
+      return jsonOk({ methodResponses: [[method, { list: [{ id: "m1" }] }, id]] });
+    });
+    const client = createClient(fetcher);
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
+    const rows = await client.getThreadsMessages(session, ["t1"]);
+    expect(rows.get("t1")).toEqual([{ id: "m1" }]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it("skips the network for an empty thread list", async () => {

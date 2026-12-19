@@ -1,3 +1,4 @@
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { QueryClient } from "@tanstack/react-query";
 import {
   generateOptimisticId,
@@ -389,6 +390,22 @@ describe("readCachedEventsForRange", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+it("does not mark an unrelated stale range fresh while moving or removing an event", async () => {
+  const client = new QueryClient();
+  const march = QUERY_KEYS.events("2024-03-01T00:00:00Z", "2024-04-01T00:00:00Z");
+  const april = QUERY_KEYS.events("2024-04-01T00:00:00Z", "2024-05-01T00:00:00Z");
+  client.setQueryData(march, makeEventResponse([EXISTING_EVENT]));
+  client.setQueryData(april, makeEventResponse([]));
+  await client.invalidateQueries({ queryKey: april });
+  await optimisticallyPatchEvent(client, EXISTING_EVENT.id, {
+    start: new Date("2024-03-16T08:00:00Z"),
+    end: new Date("2024-03-16T09:00:00Z"),
+  });
+  expect(client.getQueryState(april)?.isInvalidated).toBe(true);
+  await optimisticallyRemoveEvent(client, EXISTING_EVENT.id);
+  expect(client.getQueryState(april)?.isInvalidated).toBe(true);
 });
 
 describe("optimisticallyRemoveEvent", () => {

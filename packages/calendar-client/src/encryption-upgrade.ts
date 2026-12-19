@@ -1,3 +1,4 @@
+import { chunkArray } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
 import { sealReadableInvitations } from "./event-search-corpus";
 
@@ -24,12 +25,8 @@ async function inBatches<T>(
   items: T[],
   run: (item: T) => Promise<boolean>,
 ): Promise<void> {
-  for (let index = 0; index < items.length; index += BATCH_SIZE) {
-    await Promise.all(
-      items
-        .slice(index, index + BATCH_SIZE)
-        .map((item) => run(item).catch(() => false)),
-    );
+  for (const batch of chunkArray(items, BATCH_SIZE)) {
+    await Promise.all(batch.map((item) => run(item).catch(() => false)));
   }
 }
 

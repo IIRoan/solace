@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
+import { calendarTitleDocuments } from "@workspace/calendar-core";
 import type {
   CalendarEvent,
   EventSearchCorpusParams,
@@ -26,17 +27,25 @@ const event = (id: string): CalendarEvent => ({
 function pagedCorpus(pages: CalendarEvent[][]) {
   return jest.fn(
     async (params: EventSearchCorpusParams = {}): Promise<EventSearchCorpusResult> => {
-      const index = (params.offset ?? 0) / 100;
+      const index = (params.offset ?? 0) / 200;
       return {
         events: pages[index] ?? [],
         total: pages.flat().length,
-        nextOffset: index + 1 < pages.length ? (index + 1) * 100 : null,
+        nextOffset: index + 1 < pages.length ? (index + 1) * 200 : null,
       };
     },
   );
 }
 
 describe("loadEventSearchCorpus", () => {
+  it("indexes readable titles from every page and forwards cancellation", async () => {
+    const getEventSearchCorpus = pagedCorpus([[{ ...event("a"), title: " " }], [event("b")]]);
+    const { signal } = new AbortController();
+    const documents = calendarTitleDocuments(await loadEventSearchCorpus({ getEventSearchCorpus }, {}, signal));
+    expect(documents.map((document) => document.id)).toEqual(["calendar:b"]);
+    expect(getEventSearchCorpus).toHaveBeenLastCalledWith({ limit: 200, offset: 200 }, signal);
+  });
+
   it("reads every page and never sends a search word", async () => {
     const getEventSearchCorpus = pagedCorpus([[event("a")], [event("b")]]);
 
@@ -44,8 +53,8 @@ describe("loadEventSearchCorpus", () => {
 
     expect(events.map((e) => e.id)).toEqual(["a", "b"]);
     expect(getEventSearchCorpus.mock.calls.map(([params]) => params)).toEqual([
-      { limit: 100, offset: 0 },
-      { limit: 100, offset: 100 },
+      { limit: 200, offset: 0 },
+      { limit: 200, offset: 200 },
     ]);
   });
 });
@@ -62,8 +71,8 @@ describe("CalendarApiService.getEventSearchCorpus", () => {
     await loadEventSearchCorpus(service);
 
     expect(get.mock.calls.map(([path]) => path)).toEqual([
-      "/api/events/search-corpus?limit=100&offset=0&includeExceptions=true",
-      "/api/events/search-corpus?limit=100&offset=0",
+      "/api/events/search-corpus?limit=200&offset=0&includeExceptions=true",
+      "/api/events/search-corpus?limit=200&offset=0",
     ]);
   });
 });
@@ -79,7 +88,7 @@ describe("sealReadableInvitations", () => {
     });
 
     expect(getEventSearchCorpus).toHaveBeenCalledWith(
-      { readableInvitations: true, limit: 100, offset: 0 },
+      { readableInvitations: true, limit: 200, offset: 0 },
       undefined,
     );
     expect(sealImportedInvitationIfNeeded.mock.calls.map(([e]) => e.id)).toEqual([

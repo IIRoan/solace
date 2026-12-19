@@ -20,6 +20,18 @@ function collect(total: number, mailboxIds = ["inbox"]) {
 }
 
 describe("private search coverage", () => {
+  it("continues after a full page without a total", async () => {
+    const result = await collectPrivateMailTitles({
+      mailboxIds: ["inbox"],
+      loadPage: async (_, position, limit) => ({
+        total: 0,
+        messages: Array.from({ length: Math.min(limit, 101 - position) }, (_, i) => ({ id: String(position + i) })),
+      }),
+    });
+    expect(result.documents).toHaveLength(101);
+    expect(result.coverage.titles.state).toBe("complete");
+  });
+
   it("treats missing, newer and malformed metadata as unknown", () => {
     for (const value of [
       undefined,

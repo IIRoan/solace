@@ -1,45 +1,36 @@
+import { useSyncExternalStore } from "react";
 import {
   keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  getErrorMessage,
-  type EventsResponse,
-} from "@workspace/calendar-core";
+import { getErrorMessage, type EventsResponse } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
-import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { KitEventMove } from "../components/calendar/calendar-kit-adapter";
 import {
+  eventsRangeQueryOptions,
+  userSettingsQueryOptions,
+} from "../lib/calendar-query-options";
+import {
+  findCachedEvent,
+  invalidateWrittenEvent,
   optimisticallyPatchEvent,
   rollbackFromSnapshot,
 } from "../lib/optimistic-events";
 
-/** Settings query; the placeholder serves the cached value the other settings surfaces share. */
 export function useCalendarScreenSettings() {
-  const queryClient = useQueryClient();
-  return useQuery({
-    queryKey: QUERY_KEYS.settings(),
-    queryFn: () => calendarApiService.getUserSettings(),
-    placeholderData: () =>
-      queryClient.getQueryData<
-        Awaited<ReturnType<typeof calendarApiService.getUserSettings>>
-      >(QUERY_KEYS.settings()),
-  });
+  return useQuery(userSettingsQueryOptions);
 }
 
-export function useCalendarScreenCalendars() {
-  const queryClient = useQueryClient();
-  return useQuery({
-    queryKey: QUERY_KEYS.calendars(),
-    queryFn: () => calendarApiService.getCalendars(),
-    placeholderData: () =>
-      queryClient.getQueryData<
-        Awaited<ReturnType<typeof calendarApiService.getCalendars>>
-      >(QUERY_KEYS.calendars()),
-  });
+/** The root stays mounted through sign-out, so it must neither fetch settings nor retain the cleared query. */
+export function useCachedDefaultView() {
+  const client = useQueryClient();
+  return useSyncExternalStore(
+    client.getQueryCache().subscribe,
+    () => client.getQueryData(userSettingsQueryOptions.queryKey)?.defaultView,
+  );
 }
 
 /** Range query seeded from the prefetched months so optimistic writes land in real cache data. */
@@ -50,11 +41,7 @@ export function useCalendarScreenEvents(input: {
   seed: { data: EventsResponse; updatedAt: number } | undefined;
 }) {
   return useQuery({
-    queryKey: QUERY_KEYS.events(
-      input.start.toISOString(),
-      input.end.toISOString(),
-    ),
-    queryFn: () => calendarApiService.getEvents(input.start, input.end),
+    ...eventsRangeQueryOptions(input.start, input.end),
     enabled: input.enabled,
     initialData: input.seed?.data,
     initialDataUpdatedAt: input.seed?.updatedAt,
@@ -86,11 +73,12 @@ export function useMoveCalendarEvent(timezone: string) {
       });
     },
     onMutate: async ({ eventId, start, end }) => {
+      const moved = findCachedEvent(queryClient, eventId);
       const snapshot = await optimisticallyPatchEvent(queryClient, eventId, {
         start: new Date(start),
         end: new Date(end),
       });
-      return { snapshot };
+      return { snapshot, moved };
     },
     onError: (err: unknown, _vars, context) => {
       if (context?.snapshot) {
@@ -98,8 +86,8 @@ export function useMoveCalendarEvent(timezone: string) {
       }
       toast(getErrorMessage(err, "Failed to move event"), "error");
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
+    onSuccess: (saved, { recurrenceEdit }, { moved }) => {
+      invalidateWrittenEvent(queryClient, [recurrenceEdit ? undefined : moved, saved]);
     },
   });
 }

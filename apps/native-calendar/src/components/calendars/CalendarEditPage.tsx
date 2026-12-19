@@ -1,3 +1,4 @@
+import { CALENDAR_NAME_MAX_LENGTH, validateCalendarName } from "../../lib/calendar-name";
 import React, { useMemo, useReducer } from "react";
 import { Alert } from "react-native";
 import type { Calendar, EventColor } from "@workspace/calendar-core";
@@ -10,10 +11,6 @@ import {
   type DeleteCalendarAction,
 } from "../../hooks/use-calendar-management";
 import { useCalendarIcsExport } from "../../hooks/use-calendar-ics-export";
-import {
-  CALENDAR_NAME_MAX_LENGTH,
-  validateCalendarName,
-} from "../../lib/calendars-sheet-model";
 import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import { ColorPicker } from "../event/ColorPicker";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";

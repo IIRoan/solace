@@ -2469,6 +2469,11 @@ async fn subscription_creation_requires_sealed_fields_and_rolls_back_replays() {
     }
     assert!(server.requests.lock().unwrap().is_empty());
     let (_, request) = subscribe(&mut user, &server).await;
+    assert_eq!(
+        server.requests.lock().unwrap().len(),
+        1,
+        "the first sync mirrors what the probe fetched"
+    );
     ok(user
         .post("/api/subscriptions", request)
         .await
@@ -2624,6 +2629,113 @@ async fn feed_details_removed_by_the_provider_are_cleared_once() {
         .expect_status(200)
         .and_then(|r| r.value()));
     assert_eq!(unchanged["eventsUpdated"], 0);
+}
+
+const WEEKLY_SERIES: &str = "BEGIN:VEVENT\r\nUID:weekly@example.com\r\nDTSTART:20991102T090000Z\r\nDTEND:20991102T100000Z\r\nSUMMARY:Synthetic weekly\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20991109T090000Z\r\nEND:VEVENT\r\n\
+    BEGIN:VEVENT\r\nUID:weekly@example.com\r\nRECURRENCE-ID:20991116T090000Z\r\nDTSTART:20991116T140000Z\r\nDTEND:20991116T150000Z\r\nSUMMARY:Synthetic moved\r\nEND:VEVENT\r\n";
+const DAILY_SERIES: &str = "BEGIN:VEVENT\r\nUID:daily@example.com\r\nDTSTART;VALUE=DATE:20991102\r\nSUMMARY:Synthetic daily\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20991103\r\nEND:VEVENT\r\n";
+
+fn series_feed(events: &[&str]) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Solace Test//EN\r\n{}END:VCALENDAR\r\n",
+        events.concat()
+    )
+}
+
+#[tokio::test]
+async fn an_unchanged_series_feed_rewrites_nothing_and_a_dropped_series_takes_its_exceptions() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    *server.answer.lock().unwrap() = (
+        200,
+        series_feed(&[WEEKLY_SERIES, DAILY_SERIES]),
+        "series".into(),
+    );
+    let (id, _) = subscribe(&mut user, &server).await;
+    // `(id, series UID, type, has an override)` of every exception of the feed's series.
+    let exceptions = || {
+        sqlx::query_as::<_, (String, String, String, bool)>(
+            "SELECT x.id, e.external_id, x.type, x.modified_event_id IS NOT NULL FROM recurrence_exception x \
+             JOIN calendar_event e ON e.id = x.parent_event_id WHERE e.subscription_id = $1 ORDER BY x.id",
+        )
+        .bind(&id)
+        .fetch_all(&app.db)
+    };
+    let first = exceptions().await.unwrap();
+    let mut kinds: Vec<(&str, &str, bool)> = first
+        .iter()
+        .map(|(_, uid, kind, moved)| (uid.as_str(), kind.as_str(), *moved))
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        [
+            ("daily@example.com", "deleted", false),
+            ("weekly@example.com", "deleted", false),
+            ("weekly@example.com", "modified", true),
+        ]
+    );
+    let weekly: String = sqlx::query_scalar(
+        "SELECT id FROM calendar_event WHERE subscription_id = $1 AND external_id = 'weekly@example.com'",
+    )
+    .bind(&id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+
+    // The fixture answers 200 whatever validators it is sent, so this is a full second mirror.
+    let path = format!("/api/subscriptions/{id}/sync");
+    let again = ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(
+        (
+            &again["eventsAdded"],
+            &again["eventsUpdated"],
+            &again["eventsDeleted"]
+        ),
+        (&json!(0), &json!(0), &json!(0))
+    );
+    assert_eq!(
+        exceptions().await.unwrap(),
+        first,
+        "an unchanged feed rewrites no exception"
+    );
+
+    *server.answer.lock().unwrap() = (200, series_feed(&[DAILY_SERIES]), "daily".into());
+    let dropped = ok(user
+        .post(&path, json!({"url": server.url}))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(dropped["eventsDeleted"], 2, "the series and its override");
+    let kept: Vec<_> = first
+        .into_iter()
+        .filter(|(_, uid, ..)| uid == "daily@example.com")
+        .collect();
+    assert_eq!(exceptions().await.unwrap(), kept);
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM recurrence_exception WHERE parent_event_id = $1",
+            &weekly
+        )
+        .await,
+        0,
+        "a dropped series leaves no exception behind"
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE subscription_id = $1",
+            &id
+        )
+        .await,
+        1
+    );
 }
 
 #[tokio::test]

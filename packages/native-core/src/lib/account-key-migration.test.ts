@@ -12,6 +12,7 @@ import {
 import { createNativeCryptoProvider } from "./native-crypto-provider";
 import {
   registerDeviceForSession,
+  readOwnDeviceKeys,
   unwrapStoredDeviceKeys,
 } from "./native-e2ee-provider";
 import {
@@ -86,7 +87,7 @@ it("restores a migrated native device from secure local storage and ignores subs
     const restored = await unwrapStoredDeviceKeys(
       e2ee,
       stored,
-      session.deviceId,
+      await readOwnDeviceKeys(session.deviceId),
     );
     if (!restored) throw new Error("Missing local device key.");
     expect(getAccountKeyVersion(restored.accountKey)).toBe(2);
@@ -185,7 +186,7 @@ it("keeps the active device snapshot when an older restore finishes after an acc
     unwrapStoredDeviceKeys(
       e2ee,
       JSON.stringify(jwk),
-      device.deviceId,
+      await readOwnDeviceKeys(device.deviceId),
       () => current,
     ),
   ).rejects.toThrow("Account session changed");

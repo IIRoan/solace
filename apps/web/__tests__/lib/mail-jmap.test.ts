@@ -134,6 +134,51 @@ describe("mail JMAP helpers", () => {
 });
 
 describe("StalwartJmapClient", () => {
+  it.each([false, true])("loads thread rows by reference with a size fallback (%s)", async (tooLarge) => {
+    const calls: string[] = [];
+    const client = new StalwartJmapClient({
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        const rows = ["Email/get", { list: [{ id: "m" }] }, "g1"];
+        return Response.json({ methodResponses: calls.length > 1 ? [rows] : [
+          ["Thread/get", { list: [{ id: "thread", emailIds: ["m"] }] }, "c1"],
+          tooLarge ? ["error", { type: "requestTooLarge" }, "g1"] : rows,
+        ] });
+      },
+    });
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    expect(await client.getThreadMessages(session, "thread")).toEqual([{ id: "m" }]);
+    expect(calls[0]).toContain("/list/*/emailIds");
+    expect(calls).toHaveLength(tooLarge ? 2 : 1);
+    if (tooLarge) expect(calls[1]).toContain('"ids":["m"]');
+  });
+
+  it("fetches a search page and its text and HTML in one request", async () => {
+    const calls: string[] = [];
+    const client = new StalwartJmapClient({
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ methodResponses: [
+          ["Email/query", { ids: ["a"], total: 101, queryState: "q" }, "q1"],
+          ["Email/get", { list: [{ id: "a" }] }, "g1"],
+        ] });
+      },
+    });
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    expect(await client.getMailboxMessagesForIndex(session, "inbox", { position: 100 })).toEqual({
+      messages: [{ id: "a" }], total: 101, queryState: "q",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('"calculateTotal":true');
+    expect(calls[0]).toContain('"fetchHTMLBodyValues":true');
+    expect(calls[0]).toContain('"fetchTextBodyValues":true');
+    expect(calls[0]).not.toContain("fetchAllBodyValues");
+  });
+
   it("refreshes flags in mailbox order and shows drafts as read", async () => {
     const client = new StalwartJmapClient({
       baseUrl: "http://localhost",

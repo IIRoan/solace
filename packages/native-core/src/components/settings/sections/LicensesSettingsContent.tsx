@@ -1,16 +1,11 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, type TextStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
   PRODUCT_LICENSE_NOTICE,
   PRODUCT_SOURCE_URL,
 } from "@workspace/calendar-core/product-info";
-import {
-  THIRD_PARTY_LICENSE_GROUPS,
-  licenseGroupKey,
-  licenseGroupLabel,
-  type ThirdPartyLicenseGroup,
-} from "@workspace/calendar-core/third-party-notices";
+import type { ThirdPartyLicenseGroup } from "@workspace/calendar-core/third-party-notices";
 import { openExternalLink } from "../../../lib/open-external-link";
 import { useTheme } from "../../../providers/ThemeProvider";
 import { SettingsPage } from "../SettingsPage";
@@ -34,8 +29,11 @@ function packageCredits(group: ThirdPartyLicenseGroup): string {
 }
 
 export function LicensesSettingsContent() {
+  const { THIRD_PARTY_LICENSE_GROUPS, licenseGroupKey, licenseGroupLabel } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- Defer the full notices JSON until this page opens.
+    require("@workspace/calendar-core/third-party-notices") as typeof import("@workspace/calendar-core/third-party-notices");
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
   return (

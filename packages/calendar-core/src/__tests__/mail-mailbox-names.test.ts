@@ -6,7 +6,6 @@ import {
   maxPlainMailboxNameLength,
   openMailboxNames,
   sealedMailboxNameLength,
-  sealPlaintextMailboxNames,
   UNREADABLE_MAILBOX_NAME,
 } from "../mail-mailbox-names";
 
@@ -89,21 +88,6 @@ describe("sealed mailbox names", () => {
       { id: "w", name: UNREADABLE_MAILBOX_NAME },
       { id: "in", name: "Inbox" },
     ]);
-  });
-
-  it("seals only custom folders still named in plaintext", async () => {
-    const cipher = createMailboxNameCipher(aesGcm, await newKey());
-    const update = await sealPlaintextMailboxNames(
-      [
-        { id: "in", name: "Inbox", role: "inbox" },
-        { id: "w", name: await cipher.seal("Work"), role: null },
-        { id: "r", name: "Receipts" },
-      ],
-      cipher,
-    );
-
-    expect(Object.keys(update)).toEqual(["r"]);
-    await expect(cipher.open(update.r?.name ?? "")).resolves.toBe("Receipts");
   });
 
   it("authenticates current and historical names without trusting a compact wire prefix", async () => {

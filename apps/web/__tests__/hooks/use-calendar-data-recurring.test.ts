@@ -24,7 +24,7 @@ jest.mock("@workspace/logger", () => ({
 }));
 
 import { calendarApiService } from "../../lib/calendar-api-service";
-import type { CalendarEvent } from "../../lib/types/calendar";
+import type { CalendarEvent } from "@workspace/calendar-core";
 import {
   persistRecurringEventDelete,
   persistRecurringEventEdit,

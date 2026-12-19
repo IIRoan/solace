@@ -2,6 +2,8 @@ import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import type { WorkspaceLogger } from "@workspace/logger";
 import {
   assertMailSendCurrent,
+  extractTextQueryFromJmapFilter,
+  toJmapTextQuery,
   isJmapServerUnavailable,
   reportReachability,
   assertSuccessfulJmapResponses,
@@ -140,6 +142,13 @@ export abstract class JmapMailClient {
     methodCalls: JmapMethodCallLike[],
     isCurrent: () => boolean,
   ): Promise<JmapEnvelope>;
+
+  protected abstract readonly emailViews: {
+    search: { properties: readonly string[]; includeBodies?: boolean };
+  } & Record<"row" | "index" | "detail", {
+    properties: readonly string[];
+    bodies?: "text" | "all";
+  }>;
 
   protected abstract getDefaultMailboxPageSize(): number;
 
@@ -680,12 +689,87 @@ export abstract class JmapMailClient {
     ];
   }
 
+  async getMailboxMessages(
+    session: JmapSession,
+    mailboxId: string,
+    options: { limit?: number; position?: number; calculateTotal?: boolean } = {},
+  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
+    if (options.calculateTotal) return this.queryIndexPage(session, mailboxId, options, this.emailViews.row.properties);
+    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
+    return this.queryMessages(
+      session,
+      { filter: { inMailbox: mailboxId }, limit, position },
+      { properties: this.emailViews.row.properties },
+    );
+  }
+
+  async searchMailboxMessages(
+    session: JmapSession,
+    mailboxId: string,
+    query: string,
+    limit = this.getDefaultSearchPageSize(),
+  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
+    return this.queryMessages(
+      session,
+      { filter: { inMailbox: mailboxId, text: toJmapTextQuery(query) }, limit, position: 0 },
+      this.emailViews.search,
+      query,
+    );
+  }
+
+  async searchMailboxMessagesWithFilter(
+    session: JmapSession,
+    mailboxId: string,
+    filter: Record<string, unknown>,
+    limit = this.getDefaultSearchPageSize(),
+    position = 0,
+  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
+    return this.queryMessages(
+      session,
+      {
+        filter: filter.inMailbox || filter.operator ? filter : { inMailbox: mailboxId, ...filter },
+        limit,
+        position,
+        calculateTotal: true,
+      },
+      this.emailViews.search,
+      extractTextQueryFromJmapFilter(filter),
+    );
+  }
+
+  async getMailboxMessagesForIndex(
+    session: JmapSession,
+    mailboxId: string,
+    options: { limit?: number; position?: number } = {},
+  ): Promise<{
+    messages: JmapEmailMessage[];
+    total: number;
+    queryState?: string;
+  }> {
+    const { properties, bodies } = this.emailViews.index;
+    return this.queryIndexPage(session, mailboxId, options, properties, Boolean(bodies));
+  }
+
+  protected async readMessages(
+    session: JmapSession,
+    ids: string[],
+    view: "row" | "index" | "detail",
+  ): Promise<JmapEmailMessage[]> {
+    const { properties, bodies } = this.emailViews[view];
+    const { list } = await this.getEmails<JmapEmailMessage>(session, ids, {
+      properties: [...properties],
+      ...(bodies ? { fetchTextBodyValues: true, fetchHTMLBodyValues: true } : {}),
+      ...(bodies === "all" ? { fetchAllBodyValues: true } : {}),
+    });
+    return list;
+  }
+
   protected async queryMessages(
     session: JmapSession,
     query: MailboxQuery,
-    get: { properties: readonly string[]; includeBodies?: boolean },
+    get: { properties: readonly string[]; includeBodies?: boolean; indexPage?: boolean },
     searchText?: string | null,
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
+  ): Promise<{ messages: JmapEmailMessage[]; total: number; queryState?: string }> {
     const accountId = this.requirePrimaryAccountId(session);
     const envelope = await this.call(session, MAIL_CAPABILITIES, [
       this.emailQuery(accountId, query),
@@ -698,14 +782,14 @@ export abstract class JmapMailClient {
           ...(get.includeBodies && {
             fetchTextBodyValues: true,
             fetchHTMLBodyValues: true,
-            fetchAllBodyValues: true,
+            ...(!get.indexPage && { fetchAllBodyValues: true }),
           }),
         },
         "g1",
       ],
     ]);
     assertSuccessfulJmapResponses(envelope, "Load messages");
-    const { total } = this.getMethodResult<{ total?: number }>(
+    const { total, queryState } = this.getMethodResult<{ total?: number; queryState?: string }>(
       envelope,
       "Email/query",
     );
@@ -719,7 +803,33 @@ export abstract class JmapMailClient {
         ? sortMailMessagesBySearchRelevance(messages, searchText)
         : messages,
       total: total ?? 0,
+      ...(get.indexPage && queryState !== undefined && { queryState }),
     };
+  }
+
+  protected async queryIndexPage(
+    session: JmapSession,
+    mailboxId: string,
+    options: { limit?: number; position?: number },
+    properties: readonly string[],
+    includeBodies = false,
+  ) {
+    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
+    if (limit > this.getEmailGetChunkSize() || this.getMaxMethodCalls() < 2) {
+      const { ids, total, queryState } = await this.getMailboxMessageIds(session, mailboxId, {
+        limit, position, calculateTotal: true,
+      });
+      const { list } = await this.getEmails<JmapEmailMessage>(session, ids, {
+        properties,
+        ...(includeBodies && { fetchTextBodyValues: true, fetchHTMLBodyValues: true }),
+      });
+      return { messages: list, total, queryState };
+    }
+    return this.queryMessages(
+      session,
+      { filter: { inMailbox: mailboxId }, limit, position, calculateTotal: true },
+      { properties, includeBodies, indexPage: true },
+    );
   }
 
   async getMailboxMessageIds(
@@ -728,7 +838,8 @@ export abstract class JmapMailClient {
     {
       limit = this.getDefaultMailboxPageSize(),
       position = 0,
-    }: { limit?: number; position?: number } = {},
+      calculateTotal,
+    }: { limit?: number; position?: number; calculateTotal?: boolean } = {},
   ): Promise<{ ids: string[]; total: number; queryState?: string }> {
     const accountId = this.requirePrimaryAccountId(session);
     const envelope = await this.call(session, MAIL_CAPABILITIES, [
@@ -736,6 +847,7 @@ export abstract class JmapMailClient {
         filter: { inMailbox: mailboxId },
         limit,
         position,
+        calculateTotal,
       }),
     ]);
     const result = this.getMethodResult<{
@@ -750,19 +862,59 @@ export abstract class JmapMailClient {
     };
   }
 
-  async getThreadMessageIds(
-    session: JmapSession,
-    threadId: string,
-  ): Promise<string[]> {
+  private async readThreadRows(session: JmapSession, threadIds: string[]) {
     const accountId = this.requirePrimaryAccountId(session);
-    const envelope = await this.call(session, MAIL_CAPABILITIES, [
-      ["Thread/get", { accountId, ids: [threadId] }, "t1"],
-    ]);
-    const result = this.getMethodResult<{ list?: { emailIds?: string[] }[] }>(
-      envelope,
-      "Thread/get",
+    const batch = this.getMaxMethodCalls() >= 2;
+    const calls: JmapMethodCallLike[] = [
+      ["Thread/get", { accountId, ids: threadIds }, "c1"],
+    ];
+    if (batch) {
+      calls.push(["Email/get", {
+        accountId,
+        "#ids": { resultOf: "c1", name: "Thread/get", path: "/list/*/emailIds" },
+        properties: this.emailViews.row.properties,
+      }, "g1"]);
+    }
+    const envelope = await this.call(session, MAIL_CAPABILITIES, calls);
+    const threads = this.getMethodResult<{
+      list?: { id: string; emailIds?: string[] }[];
+    }>(envelope, "Thread/get").list ?? [];
+    // A result reference cannot be chunked until the server has returned the thread ids.
+    const needsExplicitIds = !batch || envelope.methodResponses?.some(
+      ([method, error, id]) => id === "g1" && method === "error" &&
+        (error.type === "requestTooLarge" || error.type === "invalidResultReference" || error.type === "invalidArguments"),
     );
-    return result.list?.[0]?.emailIds ?? [];
+    if (needsExplicitIds) {
+      const ids = threads.flatMap((thread) => thread.emailIds ?? []);
+      return { threads, messages: await this.readMessages(session, ids, "row") };
+    }
+    assertSuccessfulJmapResponses(envelope, "Load messages");
+    const messages = this.getMethodResult<{ list?: JmapEmailMessage[] }>(envelope, "Email/get").list ?? [];
+    return { threads, messages };
+  }
+
+  async getThreadMessages(session: JmapSession, threadId: string): Promise<JmapEmailMessage[]> {
+    return (await this.readThreadRows(session, [threadId])).messages;
+  }
+
+  async getThreadsMessages(
+    session: JmapSession,
+    threadIds: string[],
+  ): Promise<Map<string, JmapEmailMessage[]>> {
+    const byThread = new Map<string, JmapEmailMessage[]>();
+    if (threadIds.length === 0) return byThread;
+    const { threads, messages } = await this.readThreadRows(session, threadIds);
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    for (const thread of threads) {
+      byThread.set(
+        thread.id,
+        (thread.emailIds ?? []).flatMap((id) => {
+          const message = byId.get(id);
+          return message ? [message] : [];
+        }),
+      );
+    }
+    return byThread;
   }
 
   async getEmailChanges(
@@ -1028,6 +1180,28 @@ export abstract class JmapMailClient {
     enabled: boolean,
   ): Promise<void> {
     return this.setKeywords(session, [messageId], keyword, enabled);
+  }
+
+  async bulkSetKeyword(
+    session: JmapSession,
+    messageIds: string[],
+    keyword: string,
+    enabled: boolean,
+  ): Promise<void> {
+    const core = session.capabilities?.["urn:ietf:params:jmap:core"];
+    const limit = core && typeof core === "object" && "maxObjectsInSet" in core
+      ? core.maxObjectsInSet
+      : undefined;
+    const size = typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0
+      ? limit
+      : this.getEmailGetChunkSize();
+    // A failed mutation refreshes the mailbox, so every outstanding write must finish first.
+    const writes = await Promise.allSettled(
+      chunkArray(messageIds, size).map((ids) => this.setKeywords(session, ids, keyword, enabled)),
+    );
+    for (const write of writes) {
+      if (write.status === "rejected") throw write.reason;
+    }
   }
 
   private async setKeywords(

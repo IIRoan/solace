@@ -1,3 +1,4 @@
+import { WebView } from "./optional-webview";
 import {
   useId,
   useLayoutEffect,
@@ -16,20 +17,10 @@ import {
 
 import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
-type WebViewModule = typeof import("react-native-webview");
-type WebViewComponent = WebViewModule["WebView"];
 type WebViewMessageEvent =
   import("react-native-webview/lib/WebViewTypes").WebViewMessageEvent;
 type ShouldStartLoadRequest =
   import("react-native-webview/lib/WebViewTypes").ShouldStartLoadRequest;
-
-let WebView: WebViewComponent | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  WebView = (require("react-native-webview") as WebViewModule).WebView;
-} catch {
-  WebView = null;
-}
 
 /** Injected after load: hand link taps to the host, scale wide tables to device width, then report the visual height so the host can resize. */
 const FIT_AND_REPORT_SCRIPT = `

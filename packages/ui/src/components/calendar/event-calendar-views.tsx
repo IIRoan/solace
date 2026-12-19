@@ -19,15 +19,6 @@ type EventCalendarViewStageProps = {
     endTime?: Date,
     anchor?: { x: number; y: number },
   ) => void;
-  onEventDelete: (eventId: string) => void;
-  onEventEdit?: (
-    event: CalendarEvent,
-    options?: {
-      mode?: "modal" | "popover";
-      anchorPosition?: { x: number; y: number };
-      eventViewMode?: "view" | "edit";
-    },
-  ) => void;
   onEventSelect: (event: CalendarEvent) => void;
   showWeekNumbers?: boolean;
   stageKey: string;
@@ -44,8 +35,6 @@ export function EventCalendarViewStage({
   currentDate,
   events,
   onEventCreate,
-  onEventDelete,
-  onEventEdit,
   onEventSelect,
   showWeekNumbers,
   stageKey,
@@ -61,12 +50,8 @@ export function EventCalendarViewStage({
     events,
     onEventSelect,
     onEventCreate,
-    compactView,
     timeFormat,
     timezone,
-    onEventEdit,
-    onEventDelete: (event: CalendarEvent) => onEventDelete(event.id),
-    onEventView: onEventEdit,
   };
 
   return (
@@ -86,6 +71,7 @@ export function EventCalendarViewStage({
             {...sharedViewProps}
             showWeekNumbers={showWeekNumbers}
             weekStartDay={weekStartDay}
+            compactView={compactView}
             workingDays={workingDays}
           />
         )}
@@ -93,7 +79,6 @@ export function EventCalendarViewStage({
           <WeekView
             {...sharedViewProps}
             weekStartDay={weekStartDay}
-            workingDays={workingDays}
           />
         )}
         {view === "day" && <DayView {...sharedViewProps} />}
@@ -106,9 +91,6 @@ export function EventCalendarViewStage({
               onEventCreate={onEventCreate}
               timeFormat={timeFormat}
               timezone={timezone}
-              onEventEdit={onEventEdit}
-              onEventDelete={(event) => onEventDelete(event.id)}
-              onEventView={onEventEdit}
             />
           </div>
         )}
@@ -120,9 +102,6 @@ export function EventCalendarViewStage({
             onEventCreate={onEventCreate}
             timeFormat={timeFormat}
             timezone={timezone}
-            onEventEdit={onEventEdit}
-            onEventDelete={(event) => onEventDelete(event.id)}
-            onEventView={onEventEdit}
           />
         )}
       </div>

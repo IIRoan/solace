@@ -97,14 +97,24 @@ export class BrowserSearchIndexStore {
     return this.databasePromise;
   }
 
-  private async putRecord(record: SearchShardRecord): Promise<void> {
+  private async putRecord(record: SearchShardRecord, expectedIv?: string): Promise<void> {
     const database = await this.getDatabase();
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(
         LOCAL_SEARCH_STORE_NAME,
         "readwrite",
       );
-      transaction.objectStore(LOCAL_SEARCH_STORE_NAME).put(record);
+      const store = transaction.objectStore(LOCAL_SEARCH_STORE_NAME);
+      if (expectedIv === undefined) {
+        store.put(record);
+      } else {
+        const previous = store.get(record.id);
+        previous.onsuccess = () => {
+          if (previous.result?.accountId === record.accountId && previous.result?.shard?.iv === expectedIv) store.put(record);
+          else transaction.abort();
+        };
+        transaction.onabort = () => reject(new Error("Private search index changed."));
+      }
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
     });
@@ -173,8 +183,8 @@ export class BrowserSearchIndexStore {
     });
   }
 
-  put(record: SearchShardRecord): Promise<void> {
-    return this.run(() => this.putRecord(record));
+  put(record: SearchShardRecord, expectedIv?: string): Promise<void> {
+    return this.run(() => this.putRecord(record, expectedIv));
   }
   get(id: string): Promise<SearchShardRecord | null> {
     return this.run(() => this.getRecord(id));

@@ -1,9 +1,7 @@
 export {
   Alignment,
   FilledVariant,
-  Layout,
   Size,
-  ThemeMode,
   Type,
   SIZE_HEIGHT,
 } from "./types";
@@ -31,12 +29,6 @@ export { Button } from "./button";
 export type { ButtonProps } from "./button";
 export { IconButton } from "./icon-button";
 export type { IconButtonProps } from "./icon-button";
-export { IconText } from "./icon-text";
-export type { IconTextProps } from "./icon-text";
-export { Chip } from "./chip";
-export type { ChipProps } from "./chip";
-export { Divider } from "./divider";
-export { Surface } from "./surface";
 export { SolaceTheme } from "./solace-theme";
 export { WarmTooltip, WarmTooltipGroup } from "./warm-tooltip";
 export type {

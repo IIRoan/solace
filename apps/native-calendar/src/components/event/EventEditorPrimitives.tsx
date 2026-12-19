@@ -25,32 +25,6 @@ export function EventEditorPairArrow({ color }: { color: string }) {
   );
 }
 
-export function EventEditorRow({
-  icon,
-  label,
-  children,
-}: {
-  icon: FeatherName;
-  label: string;
-  children: ReactNode;
-}) {
-  const { theme } = useTheme();
-  const styles = useMemo(() => createPrimitiveStyles(theme), [theme]);
-  return (
-    <View style={styles.row}>
-      <View
-        style={styles.rowIcon}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        accessibilityLabel={label}
-      >
-        <Feather name={icon} size={16} color={theme.colors.mutedForeground} />
-      </View>
-      <View style={styles.rowBody}>{children}</View>
-    </View>
-  );
-}
-
 export function EventEditorChip({
   label,
   onPress,
@@ -240,21 +214,6 @@ export function EventEditorListRow({
 
 function createPrimitiveStyles(theme: ThemeTokens) {
   return StyleSheet.create({
-    row: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: theme.spacing["3"],
-    },
-    rowIcon: {
-      width: 20,
-      height: EDITOR_CONTROL_HEIGHT,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    rowBody: {
-      flex: 1,
-      minWidth: 0,
-    },
     chip: {
       flexDirection: "row",
       alignItems: "center",

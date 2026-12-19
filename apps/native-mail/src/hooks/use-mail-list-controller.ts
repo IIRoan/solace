@@ -34,6 +34,7 @@ import { useScheduledMailSends } from "./use-scheduled-mail-sends";
 import { useMailRowHandlers } from "./use-mail-row-handlers";
 import { useMailSwipeMove } from "./use-mail-swipe-move";
 import { useMailUndoToast } from "./use-mail-undo-toast";
+import { useZonedDayKey, zonedDayKeyInstant } from "./use-zoned-day-key";
 import { useMailboxThreadRows } from "./use-mailbox-thread-rows";
 import type { JmapIdentity, JmapMailbox } from "../lib/mail/types";
 
@@ -84,7 +85,9 @@ export function useMailListController() {
     timezone,
   });
 
+  const dayKey = useZonedDayKey(timezone);
   const list = useMailboxThreadRows({
+    dayKey,
     runtime,
     mailboxId: resolvedMailboxId,
     searchActive: search.fieldSearchActive,
@@ -116,7 +119,7 @@ export function useMailListController() {
 
   const mailboxes = runtime?.mailboxes ?? NO_MAILBOXES;
   const selectedMailbox = mailboxes.find((m) => m.id === resolvedMailboxId);
-  const trashMailboxId = mailboxes.find((m) => m.role === "trash")?.id ?? null;
+  const trashMailboxId = getPrimaryMailboxId(mailboxes, "trash");
   const isInTrash = resolvedMailboxId === trashMailboxId;
 
   const bulk = useMailBulkActions({
@@ -216,7 +219,7 @@ export function useMailListController() {
 
   const dayHeadings = mailDayHeadings(
     list.threadRows,
-    new Date(),
+    zonedDayKeyInstant(dayKey, timezone),
     timezone,
     weekStartDay,
   );

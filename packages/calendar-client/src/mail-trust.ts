@@ -170,6 +170,10 @@ export class MailTrustClient {
   private readonly aad: string;
   private highestRevision: number | null = null;
   private localAnchorAvailable = true;
+  private openedState: {
+    ciphertext: string;
+    state: MailTrustState | MailTrustIndex;
+  } | null = null;
   constructor(private readonly options: MailTrustClientOptions) {
     this.aad = `mail-trust:v1:${options.accountId}`;
   }
@@ -226,7 +230,17 @@ export class MailTrustClient {
       if (error instanceof MailTrustBlockedError) throw error;
     }
   }
+  /** Every lookup reads the same history until it changes, so the last ciphertext opened is kept with what it held. */
   private async decryptState(ciphertext: string): Promise<MailTrustState | MailTrustIndex> {
+    if (this.openedState?.ciphertext === ciphertext) {
+      this.assertCurrent();
+      return this.openedState.state;
+    }
+    const state = await this.parseState(ciphertext);
+    this.openedState = { ciphertext, state };
+    return state;
+  }
+  private async parseState(ciphertext: string): Promise<MailTrustState | MailTrustIndex> {
     const value = await this.checked(() =>
       this.options.decryptJson(openTrustCiphertext(ciphertext), this.aad),
     );
@@ -707,6 +721,17 @@ function savedHistory(pin: MailTrustPin, key: MailTrustObservedKey): string {
   ].join("\n");
 }
 
+const mailTrustAnchorSchema = z
+  .object({
+    version: z.literal(1),
+    revision: z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER - 1),
+  })
+  .strict();
+
 export function createMailTrustAnchor(options: {
   accountId: string;
   readCiphertext: () => Promise<string | null>;
@@ -716,44 +741,47 @@ export function createMailTrustAnchor(options: {
 }) {
   const aad = `mail-trust-anchor:v1:${options.accountId}`;
   let highest: number | null = null;
+  // What this anchor last wrote: storage still holding it needs neither a decrypt nor another write.
+  let written: { ciphertext: string; revision: number } | null = null;
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
     const result = tail.then(operation);
     tail = result.catch(() => undefined);
     return result;
   };
-  const readSaved = async (): Promise<number | null> => {
+  const readStored = async (): Promise<typeof written> => {
     const ciphertext = await options.readCiphertext();
-    if (ciphertext === null) return highest;
+    if (ciphertext === null) return null;
+    if (ciphertext === written?.ciphertext) return written;
     const value = await options.decryptJson(ciphertext, aad);
-    const parsed = z
-      .object({
-        version: z.literal(1),
-        revision: z
-          .number()
-          .int()
-          .min(0)
-          .max(Number.MAX_SAFE_INTEGER - 1),
-      })
-      .strict()
-      .safeParse(value);
+    const parsed = mailTrustAnchorSchema.safeParse(value);
     if (!parsed.success)
       throw new Error("Local key-history revision is unavailable.");
-    highest = Math.max(highest ?? 0, parsed.data.revision);
-    return highest;
+    return { ciphertext, revision: parsed.data.revision };
+  };
+  const readSaved = async (): Promise<typeof written> => {
+    const stored = await readStored();
+    if (stored) highest = Math.max(highest ?? 0, stored.revision);
+    return stored;
   };
   return {
-    read: (): Promise<number | null> => serialize(readSaved),
+    read: (): Promise<number | null> =>
+      serialize(async () => {
+        await readSaved();
+        return highest;
+      }),
     mark: (revision: number): Promise<void> =>
       serialize(async () => {
-        const saved = await readSaved();
-        if (saved !== null && saved > revision)
+        const stored = await readSaved();
+        if (highest !== null && highest > revision)
           throw new MailTrustBlockedError({ kind: "rollback" });
+        if (stored?.revision === revision) return;
         const ciphertext = await options.encryptJson(
           { version: 1, revision },
           aad,
         );
         await options.writeCiphertext(ciphertext);
+        written = { ciphertext, revision };
         highest = revision;
       }),
   };

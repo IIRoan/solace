@@ -83,6 +83,9 @@ export const uploadedAttachmentRefSchema = z.object({
   size: z.number().int().nonnegative(),
 });
 
+const expectedRefsSchema = z.array(expectedAttachmentRefSchema);
+const uploadedRefsSchema = z.array(uploadedAttachmentRefSchema);
+
 export type PreparedOutgoingAttachment = z.infer<
   typeof preparedOutgoingAttachmentSchema
 >;
@@ -293,12 +296,12 @@ export function validateUploadedAttachmentSet(
   expected: Array<{ filename: string; size: number }>,
   uploaded: UploadedAttachmentRef[],
 ): void {
-  const parsedExpected = z.array(expectedAttachmentRefSchema).safeParse(expected);
+  const parsedExpected = expectedRefsSchema.safeParse(expected);
   if (!parsedExpected.success) {
     throwFirstZodIssue(parsedExpected.error, "Attachment validation failed.");
   }
 
-  const parsedUploaded = z.array(uploadedAttachmentRefSchema).safeParse(uploaded);
+  const parsedUploaded = uploadedRefsSchema.safeParse(uploaded);
   if (!parsedUploaded.success) {
     throwFirstZodIssue(parsedUploaded.error, "Uploaded attachment validation failed.");
   }

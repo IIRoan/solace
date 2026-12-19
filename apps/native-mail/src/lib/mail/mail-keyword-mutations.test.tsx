@@ -37,6 +37,7 @@ const mockGetMessagesByIds = jest.fn<
 const mockGetPage = jest.fn<Promise<MailboxMessagesPage>, [number]>();
 const client: Partial<MailRuntime["client"]> = {
   markAsUnread: mockMarkAsUnread,
+  bulkSetKeyword: jest.fn(async () => undefined),
   markMailboxAsRead: mockMarkMailboxAsRead,
   getMessagesByIds: mockGetMessagesByIds,
 };
@@ -148,6 +149,22 @@ describe("mail keyword mutations against stale reads", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     queryClient.clear();
+  });
+
+  it("stars the selection in one mutation and updates both list and detail caches", async () => {
+    queryClient.setQueryData(QUERY_KEYS.mailMessage("b"), { id: "b" });
+    function Star() {
+      const { bulkSetKeyword } = useMailMutations(runtime, "inbox");
+      return <button onClick={() => bulkSetKeyword.mutate({ ids: ["a", "b"], keyword: "$flagged", enabled: true })}>Star</button>;
+    }
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><Star /></QueryClientProvider>));
+    await act(async () => container.querySelector("button")?.click());
+    expect(client.bulkSetKeyword).toHaveBeenCalledTimes(1);
+    expect(client.bulkSetKeyword).toHaveBeenCalledWith(runtime.session, ["a", "b"], "$flagged", true);
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessage("b"))).toMatchObject({ keywords: { $flagged: true } });
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessages("inbox"))).toMatchObject({
+      pages: [{ messages: [{ keywords: { $seen: true, $flagged: true } }] }],
+    });
   });
 
   it("keeps a completed unread mutation when an older list fetch returns seen", async () => {

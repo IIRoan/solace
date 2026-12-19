@@ -101,6 +101,7 @@ function createBodyLoader(runtime: MailRuntime) {
 export async function rebuildNativeTitleIndex(input: {
   accountId: string;
   isCurrent?: () => boolean;
+  previous?: TitleIndexDocument[];
   runtime: MailRuntime;
 }): Promise<{
   documents: TitleIndexDocument[];
@@ -113,7 +114,7 @@ export async function rebuildNativeTitleIndex(input: {
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   const [titles, previous] = await Promise.all([
     loadMailTitles(input.runtime, request.isCurrent),
-    loadNativeTitleIndex(input.accountId, request),
+    input.previous ?? loadNativeTitleIndex(input.accountId, request),
   ]);
   const { documents, pending, loaded } = await refreshMailBodyExcerpts({
     documents: titles.documents,
@@ -129,12 +130,6 @@ export async function rebuildNativeTitleIndex(input: {
   });
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   return { documents, pendingBodies: pending, loadedBodies: loaded, coverage };
-}
-
-export async function readNativeTitleIndex(
-  accountId: string,
-): Promise<TitleIndexDocument[]> {
-  return loadNativeTitleIndex(accountId);
 }
 
 export const readNativeTitleIndexSnapshot = loadNativeTitleIndexSnapshot;

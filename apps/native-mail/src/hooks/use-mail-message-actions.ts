@@ -25,7 +25,7 @@ import {
   useMailUnsubscribeAction,
   useSimpleLoginAliasAction,
 } from "../lib/mail/use-mail";
-import { isSpamMailboxRole } from "../lib/mail/mail-helpers";
+import { getPrimaryMailboxId, isSpamMailboxRole } from "../lib/mail/mail-helpers";
 import { useMailListSettings } from "./use-mail-list-settings";
 import { useMailUndoToast } from "./use-mail-undo-toast";
 import { useArchiveMailbox } from "./use-archive-mailbox";
@@ -135,7 +135,7 @@ export function useMailMessageActions({
   );
   const currentMailboxRole = currentMailbox?.role ?? null;
   const inboxMailboxId =
-    runtime?.mailboxes.find((mailbox) => mailbox.role === "inbox")?.id ?? null;
+    getPrimaryMailboxId(runtime?.mailboxes ?? [], "inbox");
   const canArchive = canArchiveFromMailboxRole(currentMailboxRole);
   const resolveArchiveMailboxId = useArchiveMailbox(runtime);
   const spamMailboxId =

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CalendarSubscription } from "@/lib/types/calendar";
+import type { CalendarSubscription } from "@workspace/calendar-core";
 import {
   getColorSwatchValue,
   useCalendarContext,

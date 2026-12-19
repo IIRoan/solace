@@ -37,10 +37,12 @@ export const UNLOCK_FAILED_NOTICE = `This device could not open your encrypted d
 /** Shown when this device's keys are missing from the account backup, or the only backup is a recovery kit; nothing was replaced. */
 export const KEY_RECOVERY_NOTICE = `Your encryption keys could not be restored on this device, so nothing was replaced. If you saved a recovery kit, use it to reset your password. Keep any device that still holds your keys, and contact ${product.supportEmail} before clearing app data or reinstalling.`;
 
+const supportEmailSchema = z.string().trim().pipe(z.email());
+
 export function supportContactUrl(
   value: unknown = product.supportEmail,
 ): string | null {
-  const email = z.string().trim().pipe(z.email()).safeParse(value);
+  const email = supportEmailSchema.safeParse(value);
   return email.success ? `mailto:${email.data}` : null;
 }
 

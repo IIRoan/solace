@@ -22,7 +22,7 @@ on:
       - ".node-version"
       - ".github/workflows/web-e2e.yml"
   push:
-    branches: [testing]
+    branches: [testing, master]
     paths: *paths
   workflow_dispatch:
 
@@ -43,28 +43,33 @@ jobs:
       SOLACE_E2E: "1"
       CI: "1"
       CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Prepare isolated test directory
         shell: bash
         run: echo "SOLACE_E2E_DIR=$RUNNER_TEMP/solace-e2e" >> "$GITHUB_ENV"
-      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+      - &checkout
+        uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: ./.github/actions/setup-workspace
         with:
           node-for: Next.js and Playwright
-      - name: Install test prerequisites
+      - &prerequisites
+        name: Install test prerequisites
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq podman libssl-dev pkg-config
           rustup toolchain install
-      - uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
+      - &cache
+        uses: chainguard-actions/Swatinem-rust-cache@b83da835517599f3f42d100dde7195b7edfb9e30 # v2.9.3
         with:
           shared-key: web-e2e-ubuntu-24.04
           cache-on-failure: "true"
           # PR copies of this ~1 GB cache evicted each other from the 10 GB budget; PRs restore master's.
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - name: Build the guarded test harness
+      - &build
+        name: Build the guarded test harness
         run: cargo build -p xtask
       - name: Build the web production bundle
         working-directory: apps/web
@@ -107,3 +112,16 @@ jobs:
         if: always()
         shell: bash
         run: bun run scripts/e2e/services.ts stop
+
+  warm-cache:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - *checkout
+      - *prerequisites
+      - *cache
+      - *build

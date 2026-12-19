@@ -36,9 +36,7 @@ pub async fn respond(
     event_id: &str,
     status: RsvpStatus,
 ) -> Result<RsvpResult, AppError> {
-    let user_email = queries::user(&state.db, &user.id)
-        .await?
-        .map(|row| js_trim(&row.email).to_lowercase());
+    let user_email = js_trim(&user.email).to_lowercase();
     let event = queries::find(&state.db, &user.id, event_id)
         .await?
         .filter(|event| event.subscription_id.is_none())
@@ -51,9 +49,7 @@ pub async fn respond(
         .find(|row| {
             row.role != "organizer"
                 && (row.user_id.as_deref() == Some(user.id.as_str())
-                    || user_email.as_deref().is_some_and(|email| {
-                        !email.is_empty() && js_trim(&row.email).to_lowercase() == email
-                    }))
+                    || (!user_email.is_empty() && js_trim(&row.email).to_lowercase() == user_email))
         })
         .cloned()
         .ok_or_else(|| {
@@ -64,8 +60,14 @@ pub async fn respond(
         })?;
     if status != RsvpStatus::Declined {
         // Clients seed their own calendars now, so an account can have none to accept into.
-        let target = resolve_accepted_invitation_target_calendar(&state.db, &user.id, None)
-            .await?
+        let settings = crate::settings::queries::find(&state.db, &user.id).await?;
+        let target = resolve_accepted_invitation_target_calendar(
+            &state.db,
+            &user.id,
+            None,
+            settings.as_ref(),
+        )
+        .await?
             .ok_or_else(|| {
                 AppError::validation(
                     "No writable calendar is available. Create a calendar before accepting invitations.",
@@ -88,15 +90,12 @@ pub async fn respond(
         .iter()
         .map(|(row, _)| row)
         .find(|row| row.role == "organizer");
-    if let (Some(organizer), Some(user_email)) = (
-        organizer.filter(|o| !o.email.is_empty()),
-        user_email.as_deref().filter(|e| !e.is_empty()),
-    ) {
+    if let Some(organizer) = organizer.filter(|o| !o.email.is_empty() && !user_email.is_empty()) {
         rsvp_reply::send(
             state,
             &Reply {
                 organizer_email: &organizer.email,
-                attendee_email: user_email,
+                attendee_email: &user_email,
                 attendee_display_name: attendee.display_name.as_deref(),
                 title: if event.title.is_empty() {
                     ENCRYPTED_EVENT_REPLY_TITLE

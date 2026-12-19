@@ -6,7 +6,6 @@ import { createLogger } from "@workspace/logger";
 import {
   RECENT_CONTACTS_QUERY_KEY,
   addManualContact,
-  createEmptyRecentContactsPayload,
   filterContactsList,
   recordRecentContactUsage,
   resolveRecipientSuggestions,
@@ -19,7 +18,7 @@ import {
   type RecentContactsPayload,
 } from "@workspace/calendar-core";
 import { useSession } from "@/lib/auth-client";
-import { hasActiveE2eeSession } from "@/lib/e2ee-session";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
 import {
   loadRecentContacts,
   saveRecentContacts,
@@ -40,7 +39,8 @@ export function useRecentContacts(options?: {
     Array<{ entries: RecentContactUsageInput[]; context: RecentContactContext }>
   >([]);
 
-  const isAvailable = hasActiveE2eeSession();
+  const unlock = getActiveE2eeSession();
+  const isAvailable = Boolean(unlock);
 
   const recentContactsQuery = useQuery<RecentContactsPayload | null>({
     queryKey: RECENT_CONTACTS_QUERY_KEY,
@@ -57,26 +57,18 @@ export function useRecentContacts(options?: {
     limit: options?.limit,
   });
 
-  async function persistPayload(next: RecentContactsPayload) {
-    const saved = await saveRecentContacts(next);
-    if (saved) {
-      queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
-    }
-    return saved;
-  }
-
   async function mutatePayload(
-    updater: (current: RecentContactsPayload) => RecentContactsPayload,
+    updater: (current: RecentContactsPayload) => RecentContactsPayload | null,
   ) {
-    if (!isAvailable) return false;
+    if (!unlock || getActiveE2eeSession() !== unlock) return false;
 
-    let current = payload ?? (await loadRecentContacts());
-    if (!current) {
-      current = createEmptyRecentContactsPayload();
-    }
-
+    const current = await loadRecentContacts();
+    if (!current || getActiveE2eeSession() !== unlock) return false;
     const next = updater(current);
-    return persistPayload(next);
+    if (!next || !(await saveRecentContacts(next))) return false;
+    if (getActiveE2eeSession() !== unlock) return false;
+    queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, next);
+    return true;
   }
 
   async function updateContact(email: string, patch: ContactDetailsPatch) {
@@ -88,12 +80,7 @@ export function useRecentContacts(options?: {
   }
 
   async function addContact(input: ManualContactInput) {
-    if (!isAvailable) return false;
-
-    let current = payload ?? (await loadRecentContacts());
-    const next = addManualContact(current, input);
-    if (!next) return false;
-    return persistPayload(next);
+    return mutatePayload((current) => addManualContact(current, input));
   }
 
   async function flushPendingRecords() {
@@ -102,19 +89,12 @@ export function useRecentContacts(options?: {
       return;
     }
 
-    let current = await loadRecentContacts();
-    if (!current) {
-      return;
-    }
-
-    for (const batch of pending) {
-      current = recordRecentContactUsage(current, batch.entries, batch.context);
-    }
-
-    const saved = await saveRecentContacts(current);
-    if (saved) {
-      queryClient.setQueryData(RECENT_CONTACTS_QUERY_KEY, current);
-    }
+    await mutatePayload((current) =>
+      pending.reduce(
+        (payload, batch) => recordRecentContactUsage(payload, batch.entries, batch.context),
+        current,
+      ),
+    );
   }
 
   function recordUsage(

@@ -1,11 +1,11 @@
+import { resolveCalendarSwatchColor } from "../lib/calendar-color-utils";
+import { normalizeSubscriptionFeedUrl } from "@workspace/calendar-ics";
 import { describe, expect, it } from "@jest/globals";
 import type { CalendarSubscription } from "@workspace/calendar-core";
 import { validateCategoryData } from "@workspace/calendar-core";
 import { nativeLightTheme } from "@workspace/design-tokens";
 import {
   getSubscriptionType,
-  normalizeSubscriptionUrl,
-  resolveCalendarSwatchColor,
   sortSubscriptions,
   validateCreateSubscriptionInput,
   validateEditableSubscriptionInput,
@@ -296,7 +296,7 @@ describe("Subscription validation", () => {
 
 describe("Subscription helpers", () => {
   it("normalizes subscription URLs by removing hash and trailing slash", () => {
-    const result = normalizeSubscriptionUrl(
+    const result = normalizeSubscriptionFeedUrl(
       "https://example.com/feed/calendar.ics/?token=abc#top",
     );
     expect(result).toBe("https://example.com/feed/calendar.ics?token=abc");

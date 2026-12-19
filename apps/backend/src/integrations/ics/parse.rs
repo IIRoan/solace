@@ -62,6 +62,24 @@ pub struct ParsedEvent {
     pub excluded_dates: Vec<PrimitiveDateTime>,
 }
 
+/// Feed and invitation parsing can occupy an HTTP worker for an entire large calendar.
+pub async fn parse_async(
+    content: String,
+    timezone: String,
+) -> Result<ParseResult, crate::error::AppError> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = SLOTS
+        .acquire()
+        .await
+        .map_err(|_| crate::error::AppError::Unavailable)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        parse(&content, &timezone)
+    })
+    .await
+    .map_err(|_| crate::error::AppError::internal("Calendar parsing failed"))
+}
+
 /// `parseICSFile` in `lib/ics-parser.ts`: the package parser, with Google's invite boilerplate removed from descriptions.
 pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
     let mut result = ParseResult {
@@ -367,14 +385,17 @@ fn participant(value: &Val, organizer: bool) -> Option<Participant> {
 /// `collectParticipants`: the organizer and attendees, one per address, an organizer anywhere winning.
 fn participants(event: &Obj) -> Option<Vec<Participant>> {
     let mut found: Vec<Participant> = Vec::new();
+    let mut positions = HashMap::<String, usize>::new();
     let mut add = |next: Option<Participant>| {
         let Some(next) = next else {
             return;
         };
-        let Some(existing) = found.iter_mut().find(|p| p.email == next.email) else {
+        let Some(&index) = positions.get(&next.email) else {
+            positions.insert(next.email.clone(), found.len());
             found.push(next);
             return;
         };
+        let existing = &mut found[index];
         let organizer = existing.role == Some(ParticipantRole::Organizer)
             || next.role == Some(ParticipantRole::Organizer);
         *existing = Participant {
@@ -575,14 +596,16 @@ pub fn is_modified(existing: &StoredEvent<'_>, parsed: &ParsedEvent) -> bool {
         .recurrence
         .as_ref()
         .and_then(RecurrenceRule::stored_json);
-    let non_empty = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
+    fn non_empty(value: Option<&str>) -> Option<&str> {
+        value.filter(|v| !v.is_empty())
+    }
     existing.title != parsed.title
-        || existing.description.map(str::to_owned) != non_empty(&parsed.description)
+        || existing.description != non_empty(parsed.description.as_deref())
         || existing.start != parsed.start
         || existing.end != parsed.end
         || existing.all_day != parsed.all_day
-        || existing.location.map(str::to_owned) != non_empty(&parsed.location)
-        || existing.recurrence.map(str::to_owned) != recurrence
+        || existing.location != non_empty(parsed.location.as_deref())
+        || existing.recurrence != recurrence.as_deref()
         || parsed.timezone.as_deref().is_some_and(|tz| {
             !js_trim(tz).is_empty() && existing.timezone != resolve_timezone(Some(tz))
         })
@@ -602,20 +625,25 @@ pub fn participants_differ(
     existing: &[StoredParticipant<'_>],
     parsed: Option<&[Participant]>,
 ) -> bool {
-    let name = |name: Option<&str>| name.map(js_trim).unwrap_or_default().to_owned();
-    let mut stored: Vec<(String, String, String, String)> = existing
+    let parsed = parsed.unwrap_or_default();
+    if existing.len() != parsed.len() {
+        return true;
+    }
+    fn name(value: Option<&str>) -> &str {
+        value.map(js_trim).unwrap_or_default()
+    }
+    let mut stored: Vec<_> = existing
         .iter()
         .map(|p| {
             (
                 normalize_email(p.email),
                 name(p.display_name),
-                p.role.to_owned(),
-                p.status.to_owned(),
+                p.role,
+                p.status,
             )
         })
         .collect();
-    let mut incoming: Vec<(String, String, String, String)> = parsed
-        .unwrap_or_default()
+    let mut incoming: Vec<_> = parsed
         .iter()
         .map(|p| {
             let role = p.role.unwrap_or(ParticipantRole::Attendee);
@@ -627,8 +655,8 @@ pub fn participants_differ(
             (
                 normalize_email(&p.email),
                 name(p.display_name.as_deref()),
-                role.as_str().to_owned(),
-                status.as_str().to_owned(),
+                role.as_str(),
+                status.as_str(),
             )
         })
         .collect();
@@ -868,6 +896,29 @@ mod tests {
             .iter()
             .find(|event| event.uid == uid)
             .unwrap_or_else(|| panic!("{uid} in {result:?}"))
+    }
+
+    #[tokio::test]
+    async fn folded_attendees_merge_in_first_seen_order_with_organizer_priority() {
+        let content = feed(&[
+            "BEGIN:VEVENT",
+            "UID:merged",
+            "DTSTART:20240715T090000Z",
+            "SUMMARY:Meeting",
+            "ATTENDEE:mailto:first@example.org",
+            "ATTENDEE:mailto:second@example.org",
+            "ATTENDEE;ROLE=CHAIR;CN=Updated:mailto:FIRST@",
+            " example.org",
+            "END:VEVENT",
+        ]);
+        let parsed = parse_async(content, "UTC".into()).await.unwrap();
+        let people = event(&parsed, "merged").participants.as_ref().unwrap();
+        assert_eq!(people.len(), 2);
+        assert_eq!(people[0].email, "first@example.org");
+        assert_eq!(people[0].display_name.as_deref(), Some("Updated"));
+        assert_eq!(people[0].role, Some(ParticipantRole::Organizer));
+        assert_eq!(people[0].status, Some(ParticipantStatus::Accepted));
+        assert_eq!(people[1].email, "second@example.org");
     }
 
     #[test]

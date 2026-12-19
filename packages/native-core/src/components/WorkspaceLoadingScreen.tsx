@@ -56,22 +56,24 @@ export function WorkspaceLoadingScreen({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const reduceMotion = useReduceMotion();
 
+  const [now, setNow] = useState(() => new Date());
   const [mounted, setMounted] = useState(false);
   if (active && !mounted) {
     setMounted(true);
+    setNow(new Date());
   }
   const logoPulse = useSharedValue(0);
   const sweep = useSharedValue(0);
   const messageOpacity = useSharedValue(0.7);
 
-  const [now, setNow] = useState(() => new Date());
   const { weekday, day, month, year } = useMemo(() => getDateParts(now), [now]);
 
   // Keep the date current without churning every render.
   useEffect(() => {
+    if (!mounted) return;
     const id = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(id);
-  }, []);
+  }, [mounted]);
 
   // Covering is immediate; once `active` clears, the layer fades only after the app underneath has drawn.
   const revealing = usePaintedValue(!active) && !active;

@@ -3,7 +3,6 @@ import { describe, expect, it } from "@jest/globals";
 import {
   eventOverlapsCalendarDay,
   eventSpansMultipleCalendarDays,
-  formatEventCalendarDate,
   formatEventSpanLabel,
   getEventCalendarDayRange,
   getEventPickerDateRange,
@@ -233,9 +232,6 @@ describe("all-day events across timezones", () => {
 
     it("formats span and date labels from the saved dates", () => {
       expect(formatEventSpanLabel(event, "America/Los_Angeles")).toBe("Sep 22 – Sep 24");
-      expect(formatEventCalendarDate(event, "America/Los_Angeles", "yyyy-MM-dd")).toBe(
-        "2026-09-22",
-      );
     });
 
     it("round-trips through the editor into the viewer timezone unchanged", () => {

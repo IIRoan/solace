@@ -12,7 +12,7 @@
     "lint:fix": "eslint --flag unstable_native_nodejs_ts_config . --fix",
     "typecheck": "tsc --noEmit",
     "test": "jest --config ./jest.config.cts",
-    "test:coverage": "jest --config ./jest.config.cts --coverage --runInBand"
+    "test:coverage": "jest --config ./jest.config.cts --coverage"
   },
   "dependencies": {
     "@better-auth/core": "^1.7.15",

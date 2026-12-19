@@ -169,11 +169,13 @@ pub async fn revoke_other_sessions(State(state): State<AppState>, headers: Heade
     let mut cookies = Vec::new();
     let outcome = async {
         let active = require_session(&state, &headers, &mut cookies).await?;
-        for other in store::active_sessions(&state.db, &active.user.id).await? {
-            if other.token != active.session.token {
-                store::delete_session(&state.db, &other.token).await?;
-            }
-        }
+        store::delete_other_user_sessions(
+            &state.db,
+            &active.user.id,
+            &active.session.token,
+            Some(instant::now()),
+        )
+        .await?;
         Ok(json(&StatusFlag { status: true }))
     }
     .await;

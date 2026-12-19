@@ -90,7 +90,6 @@ it("registers on the first unlock without needing another foreground or token ev
   expect(registerNativePushDevice).toHaveBeenCalledWith(
     expect.objectContaining({
       token: "current-token",
-      force: true,
       isCurrent: expect.any(Function),
     }),
   );
@@ -145,6 +144,6 @@ it("keeps a token-change event newer than a pending startup lookup", async () =>
   expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(1);
   expect(registerNativePushDevice).toHaveBeenCalledTimes(1);
   expect(registerNativePushDevice).toHaveBeenCalledWith(
-    expect.objectContaining({ token: "current-token", force: true }),
+    expect.objectContaining({ token: "current-token" }),
   );
 });

@@ -6,32 +6,10 @@ export type OperationWarning = {
   target?: string;
 };
 
-export const OPERATION_WARNING_CODES = {
-  EMAIL_DELIVERY_FAILED: "email_delivery_failed",
-  REMINDER_SCHEDULE_FAILED: "reminder_schedule_failed",
-} as const;
-
-export type ReminderScheduleWarningContext = "create" | "update";
-
 /** API payloads that succeeded but may include non-fatal warnings. */
 export type WithOperationWarnings<T> = T & {
   warnings?: OperationWarning[];
 };
-
-export function emailDeliveryFailedMessage(
-  label: string,
-  target: string,
-): string {
-  return `Could not deliver the ${label} email to ${target}. Try again later or contact support.`;
-}
-
-export function reminderScheduleFailedMessage(
-  context: ReminderScheduleWarningContext,
-): string {
-  return context === "create"
-    ? "Your event was saved, but the email reminder could not be scheduled. Try again from event settings."
-    : "Your event was saved, but reminder settings could not be updated. Try again from event settings.";
-}
 
 export function getOperationWarnings(
   payload: unknown,

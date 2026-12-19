@@ -41,6 +41,7 @@ function ShortcutTooltip({
 const ICON_BUTTON_CLASS = "size-[38px] shrink-0 rounded-[10px] text-foreground/85";
 
 export interface CalendarToolbarSearch {
+  onPreload?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The search card that drops from the search button, under the toolbar's right edge. */
@@ -134,6 +135,8 @@ export function EventCalendarToolbar({
                       variant="ghost"
                       size="icon"
                       className={cn(ICON_BUTTON_CLASS, "mr-2 @max-2xl:mr-0")}
+                      onPointerEnter={search.onPreload}
+                      onFocus={search.onPreload}
                       aria-label="Search"
                     >
                       <Search className="size-[19px]" aria-hidden="true" />

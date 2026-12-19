@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import {
   generateLocalSearchIndexKey,
@@ -15,6 +16,9 @@ jest.mock("@/lib/search/private-index-flags", () => ({
 
 let mockKey: CryptoKey;
 let mockRecord: SearchShardRecord | null;
+const mockTitles = jest.fn();
+const mockCorpus = jest.fn();
+const mockDiscovery = jest.fn();
 let mockMessages: JmapEmailMessage[];
 jest.mock("@/lib/search/local-index-store", () => ({
   BrowserSearchIndexStore: class {
@@ -36,20 +40,26 @@ jest.mock("@/lib/search/local-index-store", () => ({
 }));
 jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
-    getEventSearchCorpus: async () => ({ events: [], nextOffset: null }),
+    getEventSearchCorpus: async () => {
+      mockCorpus();
+      return { events: [], nextOffset: null };
+    },
   },
 }));
 jest.mock("@/lib/mail/jmap-client", () => ({
   StalwartJmapClient: class {
+    clearCachedSession() {}
     async discoverSession() {
+      mockDiscovery();
       return {};
     }
     async getIdentities() { return [{ id: "synthetic-identity", email: "alice@solace.onl" }]; }
     async getMailboxes() {
       return [{ id: "inbox", name: "Inbox", role: "inbox" }];
     }
-    async getMailboxMessageIds() {
-      return { ids: mockMessages.map((m) => m.id), total: mockMessages.length };
+    async getMailboxMessages() {
+      mockTitles();
+      return { messages: mockMessages, total: mockMessages.length };
     }
     async getMessagesByIds(_session: unknown, ids: string[]) {
       return mockMessages.filter((m) => ids.includes(m.id));
@@ -57,7 +67,7 @@ jest.mock("@/lib/mail/jmap-client", () => ({
   },
 }));
 jest.mock("@/lib/mail/oauth-client", () => ({
-  createMailOAuthTokenManager: () => ({ getAccessToken: async () => "token" }),
+  createMailOAuthTokenManager: () => ({ clear: jest.fn(), getAccessToken: async () => "token" }),
 }));
 jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
@@ -69,7 +79,7 @@ jest.mock("@/lib/mail/api-service", () => ({
     getAccountStatus: jest.fn(),
   },
 }));
-const mockVerificationContext = { publicKeyArmored: "synthetic-public", fingerprint: "synthetic-fingerprint", ownAddresses: ["alice@solace.onl"] };
+const mockVerificationContext = { ownerUserId: "", publicKeyArmored: "synthetic-public", fingerprint: "synthetic-fingerprint", ownAddresses: ["alice@solace.onl"] };
 jest.mock("@/lib/mail/worker-client", () => ({
   mailCryptoWorkerClient: {
     getVerificationContext: () => mockVerificationContext,
@@ -85,6 +95,8 @@ jest.mock("@/lib/mail/derived-vault-key-storage", () => ({
   putStoredDerivedVaultKey: jest.fn(),
 }));
 
+import { clearMailOpenPrefetch } from "@/lib/mail/mail-open-prefetch";
+import { invalidatePrivateSearch } from "@/lib/search/private-index-lifecycle";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import {
@@ -112,7 +124,9 @@ const vault = {
 
 describe("web private body index", () => {
   beforeEach(async () => {
+    clearMailOpenPrefetch();
     jest.clearAllMocks();
+    mockVerificationContext.ownerUserId = "";
     mockKey = await generateLocalSearchIndexKey();
     mockRecord = null;
     setActiveE2eeSession({
@@ -164,6 +178,14 @@ describe("web private body index", () => {
     });
   });
 
+  it("uses the reader's unlocked vault without resetting its verification context", async () => {
+    mockVerificationContext.ownerUserId = "u1";
+    const snapshot = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
+    expect(snapshot.documents[1]?.body).toBe("Zeppelin plans");
+    expect(mailDemoApiService.getAccountVaultBackup).not.toHaveBeenCalled();
+    expect(mailCryptoWorkerClient.loadVault).not.toHaveBeenCalled();
+  });
+
   it("loads the vault on a fresh calendar visit before decrypting HTML-only mail", async () => {
     let releaseVault = () => {};
     let enteredVault = () => {};
@@ -176,7 +198,7 @@ describe("web private body index", () => {
         releaseVault = () => resolve({ fingerprint: "fingerprint" });
       });
     });
-    const pending = rebuildPrivateTitleIndex({ accountId: "u1" });
+    const pending = rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
     await entered;
     expect(mailCryptoWorkerClient.decryptMessage).not.toHaveBeenCalled();
     releaseVault();
@@ -196,12 +218,23 @@ describe("web private body index", () => {
 
   it("leaves encrypted mail pending until the vault can be unlocked", async () => {
     jest.mocked(unwrapVaultSecret).mockResolvedValueOnce(null);
-    const first = await rebuildPrivateTitleIndex({ accountId: "u1" });
+    const first = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
     expect(first.pendingBodies).toBe(1);
     expect(first.loadedBodies).toBe(1);
     expect(first.documents[1]?.body).toBeUndefined();
     expect(mailCryptoWorkerClient.decryptMessage).not.toHaveBeenCalled();
-    const second = await rebuildPrivateTitleIndex({ accountId: "u1" });
+    const stored = await loadPrivateTitleIndex("u1");
+    expect(await loadPrivateTitleIndex("u1")).toBe(stored);
+    expect((await loadPrivateTitleIndex("u2")).documents).toEqual([]);
+    invalidatePrivateSearch();
+    expect(await loadPrivateTitleIndex("u1")).not.toBe(stored);
+    const second = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient(), bodiesOnly: true });
+    expect(mockTitles).toHaveBeenCalledTimes(1);
+    expect(mockDiscovery).toHaveBeenCalledTimes(1);
+    expect(mockCorpus).toHaveBeenCalledTimes(1);
+    expect(second.indexedAt).toBe(first.indexedAt);
+    expect(second.coverage.titles).toEqual(first.coverage.titles);
+    expect(second.documents[0]?.body).toBe(first.documents[0]?.body);
     expect(second.pendingBodies).toBe(0);
     expect(second.loadedBodies).toBe(1);
     expect(searchTitleIndex(second.documents, "zeppelin", 5)).toHaveLength(1);
@@ -209,7 +242,7 @@ describe("web private body index", () => {
 
   it("does not load another account's vault without its encryption key", async () => {
     clearActiveE2eeSession();
-    await expect(rebuildPrivateTitleIndex({ accountId: "u1" })).rejects.toThrow(
+    await expect(rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() })).rejects.toThrow(
       "cancelled",
     );
     expect(mailCryptoWorkerClient.loadVault).not.toHaveBeenCalled();
@@ -220,7 +253,7 @@ describe("web private body index", () => {
     jest
       .mocked(unlockEncryptedMailVaultWithDerivedKey)
       .mockRejectedValue(new Error("Stale key"));
-    const snapshot = await rebuildPrivateTitleIndex({ accountId: "u1" });
+    const snapshot = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
     expect(unlockEncryptedMailVault).toHaveBeenCalledWith(
       "encrypted",
       "secret",
@@ -235,14 +268,14 @@ describe("web private body index", () => {
       clearActiveE2eeSession();
       return vault;
     });
-    await expect(rebuildPrivateTitleIndex({ accountId: "u1" })).rejects.toThrow(
+    await expect(rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() })).rejects.toThrow(
       "cancelled",
     );
     expect(mailCryptoWorkerClient.loadVault).not.toHaveBeenCalled();
     expect(mailCryptoWorkerClient.decryptMessage).not.toHaveBeenCalled();
   });
   it("keeps documents when stored coverage is malformed or from a newer version", async () => {
-    const built = await rebuildPrivateTitleIndex({ accountId: "u1" });
+    const built = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
     if (!mockRecord) throw new Error("Fixture index was not written.");
     const payload = await decryptSearchShard<TitleIndexShardPayload>(
       mockKey,

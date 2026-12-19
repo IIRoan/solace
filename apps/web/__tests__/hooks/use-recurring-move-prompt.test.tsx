@@ -30,7 +30,7 @@ jest.mock("@workspace/logger", () => ({
 }));
 
 import { useRecurringMovePrompt } from "../../hooks/use-recurring-move-prompt";
-import type { CalendarEvent } from "../../lib/types/calendar";
+import type { CalendarEvent } from "@workspace/calendar-core";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

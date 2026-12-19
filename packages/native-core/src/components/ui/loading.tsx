@@ -78,39 +78,3 @@ function createCenteredLoaderStyles(theme: ThemeTokens) {
     },
   });
 }
-
-interface InlineLoaderProps {
-  message?: string;
-  color?: string;
-  theme: ThemeTokens;
-}
-
-/** Horizontal spinner + optional text for list sections while a sub-resource loads. */
-export function InlineLoader({ message, color, theme }: InlineLoaderProps) {
-  const styles = useMemo(() => createInlineLoaderStyles(theme), [theme]);
-  return (
-    <View style={styles.container}>
-      <ActivityIndicator
-        size="small"
-        color={color ?? theme.colors.primaryBase}
-      />
-      {message ? <Text style={styles.label}>{message}</Text> : null}
-    </View>
-  );
-}
-
-function createInlineLoaderStyles(theme: ThemeTokens) {
-  return StyleSheet.create({
-    container: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: theme.spacing["2"],
-      paddingVertical: theme.spacing["2"],
-    },
-    label: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      color: theme.colors.mutedForeground,
-    },
-  });
-}

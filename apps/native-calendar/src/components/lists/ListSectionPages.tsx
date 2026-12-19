@@ -157,6 +157,7 @@ function SectionFields({
             returnKeyType="done"
             onSubmitEditing={onSubmit}
             accessibilityLabel="Section name"
+            testID="list-section-name"
           />
         </SheetGroup>
       </SheetSection>

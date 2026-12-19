@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -11,8 +12,6 @@ import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../../providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-
-// ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface SheetActionsProps {
   children: React.ReactNode;
@@ -35,19 +34,15 @@ export interface SheetSecondaryButtonProps {
   variant?: "default" | "destructive";
 }
 
-// ─── Container ─────────────────────────────────────────────────────────────
-
 export function SheetActions({ children, chrome = true }: SheetActionsProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = createSheetActionsStyles(theme, insets.bottom);
+  const styles = useMemo(() => createSheetActionsStyles(theme, insets.bottom), [theme, insets.bottom]);
 
   return (
     <View style={chrome ? styles.container : styles.row}>{children}</View>
   );
 }
-
-// ─── Primary Button ──────────────────────────────────────────────────────────
 
 export function SheetPrimaryButton({
   label,
@@ -57,7 +52,7 @@ export function SheetPrimaryButton({
   loading,
 }: SheetPrimaryButtonProps) {
   const { theme } = useTheme();
-  const styles = createPrimaryStyles(theme);
+  const styles = useMemo(() => createPrimaryStyles(theme), [theme]);
 
   return (
     <Pressable
@@ -89,8 +84,6 @@ export function SheetPrimaryButton({
   );
 }
 
-// ─── Secondary Button ────────────────────────────────────────────────────────
-
 export function SheetSecondaryButton({
   label,
   onPress,
@@ -98,7 +91,7 @@ export function SheetSecondaryButton({
   variant = "default",
 }: SheetSecondaryButtonProps) {
   const { theme } = useTheme();
-  const styles = createSecondaryStyles(theme);
+  const styles = useMemo(() => createSecondaryStyles(theme), [theme]);
   const destructive = variant === "destructive";
 
   return (
@@ -120,8 +113,6 @@ export function SheetSecondaryButton({
     </Pressable>
   );
 }
-
-// ─── Styles ─────────────────────────────────────────────────────────────────
 
 function createSheetActionsStyles(theme: ThemeTokens, bottomInset: number) {
   return StyleSheet.create({

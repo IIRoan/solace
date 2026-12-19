@@ -157,14 +157,15 @@ export function useRecentContacts(options?: {
     [flushPendingRecords, isAvailable],
   );
 
+  const { refetch } = recentContactsQuery;
   const refresh = useCallback(async () => {
-    await recentContactsQuery.refetch();
-  }, [recentContactsQuery]);
+    await refetch();
+  }, [refetch]);
 
   return {
     payload,
     suggestions,
-    contacts: filterContactsList(payload),
+    contacts: useMemo(() => filterContactsList(payload), [payload]),
     filterContacts: filterContactsList,
     recordUsage,
     updateContact,

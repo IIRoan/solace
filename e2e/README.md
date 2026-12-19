@@ -18,6 +18,7 @@ iOS release binaries for the journeys are built with Xcode 26.6 for arm64 only, 
 | --- | --- |
 | Authentication | A wrong password is rejected; correct sign-in initializes real encryption; process restart restores the session; sign-out removes the local device keys and a new sign-in opens the password envelope and retained default calendars. |
 | Calendars | Empty-name validation, create, rename, assign an event, hide/show its actual agenda entry, persistence across restart and deletion with its events. |
+| Lists | Rename the Watch section in Lists settings and verify the new name after a process restart. |
 | Events | Create an all-day event, persist title/location/description, edit, reopen after process restart, open native ICS sharing, delete a separate event and retain the original. |
 | Timed events | Open both native time wheels, change the start minute and assert it changed, save, restart, reopen the editor and verify both time values survived before deleting it. |
 | Recurrence | Create a weekly series, edit all occurrences, restart, delete the entire series and preserve unrelated events. |
@@ -109,6 +110,7 @@ Use `ios` for the platform arguments on macOS. The shard run ends with its persi
 | --- | --- |
 | Sign-up (`signup.spec.ts`) | The seeded invite opens sign-up, which creates the account and its encryption keys on the device; after sign-out a new sign-in unlocks the calendar from the password envelope. Axe: sign-up and sign-in. |
 | Calendar (`calendar.spec.ts`) | Create an event in the editor, edit its title, reload and see the decrypted edit; delete a second event and bring it back with the toast's Undo, delete it again and restore it from the Trash (Calendar Management), then delete it forever there; quick add turns "today all day" in a new event's title into an all-day event; keep "Playwright kept event" for `verify`. Axe: week view and the event sheet in light and dark, the editor, the delete confirmation and the Trash. |
+| Lists (`lists.spec.ts`) | Two seeded members share a board and add two ideas. Overlapping section renames force a conflict. The retry sync receives only idea IDs, and both members see both edits and both ideas after reload. |
 | Mail (`mail.spec.ts`) | The first visit provisions the mailbox; compose and send to the same account, wait for Inbox delivery, open it and read the decrypted body. Axe: composer, Inbox in light and dark, and the reader (the sender's sandboxed HTML frame is excluded because axe cannot run inside it). |
 | Settings (`settings.spec.ts`) | Command palette → Calendar Defaults: a working-day toggle survives a reload, which proves the sealed preferences round trip, and is restored; the Keyboard shortcuts switch stays off across a reload, M then leaves the week view alone, and switched back on M opens the month view. Axe: the settings panel. |
 | Public pages (`public-pages.spec.ts`) | Axe on `/privacy`, `/support` and `/licenses`. |

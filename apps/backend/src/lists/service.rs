@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::http::StatusCode;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
-    IntoActiveModel, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
@@ -172,22 +172,30 @@ async fn writable<C: ConnectionTrait>(db: &C, share_id: &str) -> Result<(), AppE
     Ok(())
 }
 
-/// An idea the caller may change; one in an ended list stays as it is until the members leave.
+/// The version of an idea the caller may change, read without its ciphertext; one in an ended list stays as it is until the members leave.
 async fn editable<C: ConnectionTrait>(
     db: &C,
     user: &RouteUser,
     id: &str,
-) -> Result<list_item::Model, AppError> {
+) -> Result<(PrimitiveDateTime, Option<String>), AppError> {
     let member = share::membership(db, &user.id).await?;
-    let item = list_item::Entity::find_by_id(id.to_owned())
-        .filter(visible(user, member.as_ref()))
-        .one(db)
-        .await?
-        .ok_or_else(not_found)?;
-    if let Some(share_id) = &item.share_id {
+    let (updated_at, share_id): (PrimitiveDateTime, Option<String>) =
+        list_item::Entity::find_by_id(id.to_owned())
+            .select_only()
+            .column(list_item::Column::UpdatedAt)
+            .column(list_item::Column::ShareId)
+            .filter(visible(user, member.as_ref()))
+            .into_tuple()
+            .one(db)
+            .await?
+            .ok_or_else(not_found)?;
+    if let Some(share_id) = &share_id {
         writable(db, share_id).await?;
     }
-    Ok(item)
+    Ok((
+        updated_at,
+        share_id.filter(|id| member.is_some_and(|m| m.share_id == *id)),
+    ))
 }
 
 /// A shared idea belongs to the list, so it outlives the member who wrote it.
@@ -225,37 +233,34 @@ pub async fn update(
 ) -> Result<ListItem, AppError> {
     require_access(state, user).await?;
     let transaction = state.db.begin().await?;
-    let current = editable(&transaction, user, id).await?;
-    if instant::iso(current.updated_at).0 != request.expected_updated_at {
-        return Err(AppError::Conflict(
-            "This idea changed; reload and try again".into(),
-        ));
+    let changed = || AppError::Conflict("This idea changed; reload and try again".into());
+    let (expected, locked_share) = editable(&transaction, user, id).await?;
+    if instant::iso(expected).0 != request.expected_updated_at {
+        return Err(changed());
     }
-    let expected = current.updated_at;
-    // Sync compares versions by `updated_at`, so a second write in the same millisecond must still move it.
-    let updated_at = instant::now().max(current.updated_at + time::Duration::milliseconds(1));
-    let mut row = current.into_active_model();
-    row.updated_at = Set(updated_at);
-    let share_id = destination(&transaction, user, request.share_id).await?;
-    row.user_id = Set(owner(user, &share_id));
-    row.share_id = Set(share_id);
-    row.encrypted_content = Set(request.encrypted_content);
-    row.encryption_key_version = Set(request.encryption_key_version);
-    let result = list_item::Entity::update_many()
+    // Membership changes require an exclusive lock on the same share.
+    let share_id = if request.share_id == locked_share {
+        locked_share
+    } else {
+        destination(&transaction, user, request.share_id).await?
+    };
+    let row = list_item::ActiveModel {
+        // Sync compares versions by `updated_at`, so a second write in the same millisecond must still move it.
+        updated_at: Set(instant::now().max(expected + time::Duration::milliseconds(1))),
+        user_id: Set(owner(user, &share_id)),
+        share_id: Set(share_id),
+        encrypted_content: Set(request.encrypted_content),
+        encryption_key_version: Set(request.encryption_key_version),
+        ..Default::default()
+    };
+    let item = list_item::Entity::update_many()
         .set(row)
         .filter(list_item::Column::Id.eq(id))
         .filter(list_item::Column::UpdatedAt.eq(expected))
-        .exec(&transaction)
-        .await?;
-    if result.rows_affected != 1 {
-        return Err(AppError::Conflict(
-            "This idea changed; reload and try again".into(),
-        ));
-    }
-    let item = list_item::Entity::find_by_id(id.to_owned())
-        .one(&transaction)
+        .exec_with_returning(&transaction)
         .await?
-        .ok_or_else(not_found)?;
+        .pop()
+        .ok_or_else(changed)?;
     transaction.commit().await?;
     Ok(dto(item))
 }
@@ -267,8 +272,8 @@ pub async fn delete(
 ) -> Result<SuccessMessage, AppError> {
     require_access(state, user).await?;
     let transaction = state.db.begin().await?;
-    let item = editable(&transaction, user, id).await?;
-    list_item::Entity::delete_by_id(item.id)
+    editable(&transaction, user, id).await?;
+    list_item::Entity::delete_by_id(id)
         .exec(&transaction)
         .await?;
     transaction.commit().await?;
@@ -313,7 +318,7 @@ pub async fn places(
     let found = match state.apple_maps.as_deref() {
         Some(maps) => {
             // The server's own address would rank places near the data centre, so the account's zone stands in for where the user is.
-            let settings = crate::events::queries::settings(&state.db, &user.id).await?;
+            let settings = crate::settings::queries::find(&state.db, &user.id).await?;
             let zone = instant::resolve_timezone(settings.as_ref().map(|s| s.timezone.as_str()));
             let near = super::places::zone_city(&zone);
             maps.search(&state.safe_fetch, query, near.as_ref())

@@ -131,11 +131,6 @@ export const SETTINGS_MAIL_ITEMS: readonly SettingsNavItem<SettingsMailId>[] = [
   },
 ] as const;
 
-const SETTINGS_SECTION_IDS = new Set<string>([
-  ...SETTINGS_HUB_ITEMS.map((item) => item.id),
-  ...SETTINGS_MAIL_ITEMS.map((item) => item.id),
-]);
-
 function isAvailableOnPlatform(
   item: SettingsNavItem,
   platform: SettingsPlatform,
@@ -159,10 +154,6 @@ export function getSettingsMailItems(
   );
 }
 
-export function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return SETTINGS_SECTION_IDS.has(value);
-}
-
 export function settingsSectionPath(section?: SettingsSectionId | string): string {
   if (!section) {
     return SETTINGS_HOME_PATH;
@@ -178,4 +169,3 @@ export function getSettingsNavItem(
     SETTINGS_MAIL_ITEMS.find((item) => item.id === section)
   );
 }
-

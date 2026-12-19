@@ -2,12 +2,11 @@ use axum::extract::FromRequestParts;
 use axum::http::{HeaderMap, header, request::Parts};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, Statement};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::auth::{cookies, guard};
-use crate::db::entities::{push_device, session};
 use crate::error::AppError;
 use crate::http::rate_limit::{self, Limit};
 use crate::instant;
@@ -157,23 +156,24 @@ async fn current_owner(
     device_id: &str,
     stepped_up: bool,
 ) -> Result<Option<String>, AppError> {
-    let Some(active) = session::Entity::find_by_id(session_id)
-        .filter(session::Column::ExpiresAt.gt(instant::now()))
-        .one(&state.db)
-        .await?
-    else {
-        return Ok(None);
-    };
-    if !stepped_up && guard::has_passkeys(state, &active.user_id).await? {
-        return Ok(None);
-    }
-    let device_exists = push_device::Entity::find_by_id(device_id)
-        .filter(push_device::Column::UserId.eq(&active.user_id))
-        .filter(push_device::Column::IsEnabled.eq(true))
-        .filter(push_device::Column::Platform.eq("ios"))
-        .filter(push_device::Column::BundleId.is_in(super::super::MAIL_BUNDLE_IDS))
-        .one(&state.db)
-        .await?
-        .is_some();
-    Ok(device_exists.then_some(active.user_id))
+    let [mail, development] = super::super::MAIL_BUNDLE_IDS;
+    let owner = state
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            state.db.get_database_backend(),
+            r#"SELECT s.user_id FROM session s JOIN push_device d ON d.user_id = s.user_id
+           WHERE s.id = $1 AND s.expires_at > $2 AND d.id = $3 AND d.is_enabled
+             AND d.platform = 'ios' AND d.bundle_id IN ($4, $5)
+             AND ($6 OR NOT EXISTS (SELECT 1 FROM passkey WHERE "userId" = s.user_id))"#,
+            [
+                session_id.into(),
+                instant::now().into(),
+                device_id.into(),
+                mail.into(),
+                development.into(),
+                stepped_up.into(),
+            ],
+        ))
+        .await?;
+    Ok(owner.map(|row| row.try_get("", "user_id")).transpose()?)
 }

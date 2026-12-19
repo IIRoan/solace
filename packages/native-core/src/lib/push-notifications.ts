@@ -24,7 +24,6 @@ export type PushDeviceMeta = Omit<RegisterPushDeviceRequest, "token">;
 
 export type RegisterPushDeviceResult = "registered" | "unchanged";
 
-let lastRegisteredToken: string | null = null;
 let registerInFlight: Promise<RegisterPushDeviceResult> | null = null;
 let registerInFlightToken: string | null = null;
 let registerInFlightIsCurrent: (() => boolean) | null = null;
@@ -55,7 +54,6 @@ function notifyPushRegistration(): void {
 }
 
 export function resetPushRegistrationDedupeForTests(): void {
-  lastRegisteredToken = null;
   registerInFlight = null;
   registerInFlightToken = null;
   registerInFlightIsCurrent = null;
@@ -185,7 +183,6 @@ async function removePushToken(): Promise<void> {
   } catch {
     // Best-effort — sign-out should continue even if SecureStore fails.
   }
-  lastRegisteredToken = null;
 }
 
 export function loadStoredPushToken(): Promise<string | null> {
@@ -195,7 +192,6 @@ export function loadStoredPushToken(): Promise<string | null> {
 export async function registerNativePushDevice(input: {
   token: string;
   meta: PushDeviceMeta;
-  force?: boolean;
   isCurrent?: () => boolean;
 }): Promise<RegisterPushDeviceResult> {
   const ownerScope = captureSessionDataScope();
@@ -219,11 +215,6 @@ export async function registerNativePushDevice(input: {
     if (!isCurrent()) return "unchanged" as const;
     const stored = await readPushToken();
     if (!isCurrent()) return "unchanged" as const;
-    if (!input.force && (stored === token || lastRegisteredToken === token)) {
-      lastRegisteredToken = token;
-      notifyPushRegistration();
-      return "unchanged" as const;
-    }
     const request = { ...input.meta, token };
     dispatchedTokens.set(token, ownerScope);
     if (input.isCurrent) {
@@ -255,7 +246,6 @@ export async function registerNativePushDevice(input: {
     await storePushToken(token);
     if (!isCurrent()) return "unchanged" as const;
     dispatchedTokens.delete(token);
-    lastRegisteredToken = token;
     notifyPushRegistration();
     return "registered" as const;
   }).finally(() => {

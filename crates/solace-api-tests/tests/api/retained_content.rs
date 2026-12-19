@@ -171,6 +171,30 @@ async fn bounded_batches_resume_and_invalid_envelopes_remain_visible() {
     migrate(&app, &owner).await;
     let first = inventory(&mut owner).await;
     assert_eq!(first.batch.len(), 32);
+    assert_eq!(
+        first
+            .counts
+            .iter()
+            .map(|count| count.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "calendarName",
+            "categoryName",
+            "appSettings",
+            "mailSettings",
+            "recentContacts",
+            "subscriptionUrls",
+            "trashEvents",
+            "reminderTitle",
+            "reminderLead",
+            "trashReminderTitle",
+            "trashReminderLead",
+            "liveEvents",
+            "pendingReminders",
+            "storedReminders",
+            "trashedReminders"
+        ]
+    );
     let count = &first.counts[0];
     assert_eq!(
         (count.total, count.generation_one, count.unclassified),

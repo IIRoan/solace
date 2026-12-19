@@ -183,7 +183,3 @@ export async function saveNativeTitleIndex(input: {
     })) ?? false
   );
 }
-
-export function clearNativeTitleIndex(): Promise<void> {
-  return store.clear();
-}

@@ -3,8 +3,9 @@ import {
   DEFAULT_REMINDER_MINUTES,
   DEFAULT_REMINDER_SETTING_OPTIONS,
   eventDurationOptions,
-  partitionCalendarsByKind,
+  parseWorkingDays,
 } from "@workspace/calendar-core";
+import { sortedOwned } from "../../../lib/calendars-sheet-model";
 import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetCenteredState,
@@ -25,7 +26,6 @@ import {
 } from "@workspace/native-core/lib/settings-options";
 import {
   formatWorkingDaysLabel,
-  parseWorkingDays,
   serializeWorkingDays,
 } from "../../../lib/settings-working-days";
 
@@ -38,23 +38,10 @@ export function CalendarSettingsContent() {
 
   const { data: calendars = [] } = useSettingsCalendars();
 
-  const { ownedCalendars } = useMemo(
-    () => partitionCalendarsByKind(calendars),
-    [calendars],
-  );
-  const sortedOwnedCalendars = useMemo(
-    () =>
-      [...ownedCalendars].sort((left, right) => {
-        if (left.isDefault !== right.isDefault) {
-          return left.isDefault ? -1 : 1;
-        }
-        return left.name.localeCompare(right.name);
-      }),
-    [ownedCalendars],
-  );
+  const sortedOwnedCalendars = useMemo(() => sortedOwned(calendars), [calendars]);
 
   const workingDaysSet = useMemo(
-    () => parseWorkingDays(settings?.workingDays ?? "[1,2,3,4,5]"),
+    () => new Set(parseWorkingDays(settings?.workingDays)),
     [settings?.workingDays],
   );
 

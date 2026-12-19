@@ -103,9 +103,6 @@ export function WeekViewTimeGrid({
                     height={positionedEvent.height}
                     timeFormat={timeFormat}
                     timezone={timezone}
-                    onEdit={handlers.onEventEdit}
-                    onDelete={handlers.onEventDelete}
-                    onView={handlers.onEventView}
                   />
                 )}
               </div>

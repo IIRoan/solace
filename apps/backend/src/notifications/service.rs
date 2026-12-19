@@ -14,6 +14,7 @@ use super::{calculator, queries};
 use crate::auth::guard::RouteUser;
 use crate::db::entities::{calendar_event, event_notification};
 use crate::error::AppError;
+use crate::events::queries as events;
 use crate::events::service::series_id;
 use crate::instant;
 use crate::state::AppState;
@@ -27,7 +28,7 @@ async fn owned_event(
     if series_id(event_id) != event_id {
         return Ok(None);
     }
-    let event = queries::event(&state.db, &user.id, event_id)
+    let event = events::find(&state.db, &user.id, event_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Event not found or access denied".into()))?;
     Ok((!event.is_synced).then_some(event))
@@ -126,11 +127,21 @@ pub async fn set(
         .filter(|s| s.is_enabled && s.notification_type == "email")
         .map(|s| s.minutes_before)
         .min();
+    let stored = events::reminders(&state.db, event_id).await?;
+    // A save without a title keeps the newest stored one.
     let display_title = match encrypted_display_title {
         Some(title) => title,
-        None => queries::latest_display_title(&state.db, event_id).await?,
+        None => stored
+            .iter()
+            .filter(|row| row.encrypted_display_title.is_some())
+            .max_by_key(|row| row.updated_at)
+            .and_then(|row| row.encrypted_display_title.clone()),
     };
-    let stored_leads = queries::stored_leads(&state.db, event_id).await?;
+    // Sealed leads by `minutes_before`, which a save from a client that cannot seal keeps.
+    let stored_leads: HashMap<i32, String> = stored
+        .into_iter()
+        .filter_map(|row| Some((row.minutes_before, row.encrypted_lead?)))
+        .collect();
     let now = instant::now();
     let in_past = event.start <= now;
     let mut created = Vec::new();
@@ -195,7 +206,9 @@ pub async fn set(
     let transaction = state.db.begin().await?;
     queries::set_event_reminder(&transaction, &user.id, &event.id, reminder_minutes).await?;
     queries::delete_for_event(&transaction, event_id).await?;
-    queries::insert(&transaction, rows).await?;
+    if !rows.is_empty() {
+        queries::insert(&transaction, rows).await?;
+    }
     transaction.commit().await?;
     let message = if in_past {
         "Event is in the past; notifications skipped"

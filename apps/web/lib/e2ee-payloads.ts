@@ -7,15 +7,13 @@ import {
 import type {
   EventWireRequest,
   NameWireRequest,
-} from "@workspace/calendar-core";
-import type {
   CreateCalendarRequest,
   CreateCategoryRequest,
   CreateEventRequest,
   UpdateCalendarRequest,
   UpdateCategoryRequest,
   UpdateEventRequest,
-} from "./types/calendar";
+} from "@workspace/calendar-core";
 import { waitForPendingE2eeBootstrap } from "./e2ee-bootstrap";
 import { encryptJsonPayload } from "./e2ee-crypto";
 import { getActiveE2eeSession } from "./e2ee-session";

@@ -1,16 +1,23 @@
+type QuickArgon2Params = {
+  message: Uint8Array;
+  nonce: Uint8Array;
+  parallelism: number;
+  tagLength: number;
+  memory: number;
+  passes: number;
+};
+
 export type QuickCryptoModule = {
   install?: () => void;
   subtle?: SubtleCrypto;
+  argon2?: (
+    algorithm: string,
+    params: QuickArgon2Params,
+    callback: (error: Error | null, derived: Uint8Array) => void,
+  ) => void;
   argon2Sync?: (
     algorithm: string,
-    params: {
-      message: Uint8Array;
-      nonce: Uint8Array;
-      parallelism: number;
-      tagLength: number;
-      memory: number;
-      passes: number;
-    },
+    params: QuickArgon2Params,
   ) => Uint8Array | ArrayBuffer;
 };
 

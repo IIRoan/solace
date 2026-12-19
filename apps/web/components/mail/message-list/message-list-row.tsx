@@ -8,7 +8,7 @@ import { ContextDropdown, Icon, Icons, Size } from "@workspace/ui/solace";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { formatAddress, formatMessageDate } from "../mail-helpers";
 import { SenderAvatar } from "../mail-avatar";
-import { getAllMessageLabels } from "@/lib/mail/mail-labels";
+import { getAllMessageLabels } from "@workspace/calendar-core";
 import { messageHasVisibleAttachments, resolveLabelDisplayColor, type TimeFormat } from "@workspace/calendar-core";
 import {
   formatThreadSenders,

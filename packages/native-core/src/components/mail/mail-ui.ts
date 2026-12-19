@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { StyleSheet, type TextStyle, type ViewStyle } from "react-native";
+import { type TextStyle } from "react-native";
 import {
   mailDarkPalette,
   mailLightPalette,
@@ -152,12 +152,5 @@ export function mailTypography(theme: ThemeTokens) {
       textTransform: "uppercase" as const,
       color: theme.colors.mutedForeground,
     },
-  };
-}
-
-export function createMailHairlineBorder(theme: ThemeTokens): ViewStyle {
-  return {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: mailColors(theme).border,
   };
 }

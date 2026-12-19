@@ -77,9 +77,6 @@ export function AllDayEventRow({
               className="mt-0 h-6 min-h-[20px] items-center text-[11px] sm:min-h-[20px] sm:text-[12.5px]"
               timezone={timezone}
               timeFormat={timeFormat}
-              onEdit={handlers.onEventEdit}
-              onDelete={handlers.onEventDelete}
-              onView={handlers.onEventView}
             >
               <div className="flex w-full min-w-0 items-center gap-0.5">
                 {placement.continuesBefore ? (

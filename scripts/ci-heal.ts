@@ -12,7 +12,6 @@ export const HEALED_WORKFLOWS = [
   ".github/workflows/web-e2e.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/security.yml",
-  ".github/workflows/native-checks.yml",
 ];
 const COVERAGE_WORKFLOWS = HEALED_WORKFLOWS.filter((path) => /pr-tests-\w+\.yml$/.test(path));
 const PR_TESTS = ".github/workflows/pr-tests.yml";

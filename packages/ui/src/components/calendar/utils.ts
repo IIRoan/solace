@@ -10,8 +10,10 @@ import {
 import {
   eventOverlapsCalendarDay,
   eventSpansMultipleCalendarDays,
+  formatCalendarDayKey,
   getEventCalendarDayRange,
   getTimedTimelineEventsForDay,
+  getZonedDateParts,
   getZonedDayUtcBounds,
   isSameCalendarDayInTimezone,
   isSamePickerDay,
@@ -205,9 +207,13 @@ export function sortEvents(
   events: CalendarEvent[],
   timezone?: string,
 ): CalendarEvent[] {
+  const multiDay = new Map(
+    events.map((event) => [event, isMultiDayEvent(event, timezone)]),
+  );
+
   return [...events].sort((a, b) => {
-    const aIsMultiDay = isMultiDayEvent(a, timezone);
-    const bIsMultiDay = isMultiDayEvent(b, timezone);
+    const aIsMultiDay = multiDay.get(a);
+    const bIsMultiDay = multiDay.get(b);
 
     if (aIsMultiDay && !bIsMultiDay) return -1;
     if (!aIsMultiDay && bIsMultiDay) return 1;
@@ -227,14 +233,12 @@ export function getSpanningEventsForDay(
     : { start: startOfDay(day), end: endOfDay(day) };
 
   return events.filter((event) => {
-    if (!isMultiDayEvent(event, timezone)) return false;
+    if (!timezone && !isMultiDayEvent(event)) return false;
     const { firstDay, lastDay } = getEventCalendarDayRange(
       event,
       timezone ?? resolveTimezone(),
     );
-    const { start: dayStart, end: dayEnd } = timezone
-      ? getZonedDayUtcBounds(day, timezone)
-      : { start: startOfDay(day), end: endOfDay(day) };
+    if (timezone && isSamePickerDay(firstDay, lastDay)) return false;
     const intervalStart = timezone
       ? getZonedDayUtcBounds(firstDay, timezone).start
       : startOfDay(firstDay);
@@ -272,6 +276,99 @@ export function getAllEventsForDay(
   );
 }
 
+export type MonthDayBuckets = {
+  dayEvents: CalendarEvent[];
+  spanningEvents: CalendarEvent[];
+  allEvents: CalendarEvent[];
+  sortedAllDay: CalendarEvent[];
+};
+
+/** The four per-day lists above for every grid day (keyed by `day.toISOString()`), with each event's day range derived once. */
+export function getMonthDayBuckets(
+  events: CalendarEvent[],
+  days: Date[],
+  timezone: string,
+): Map<string, MonthDayBuckets> {
+  const boundsByDay = new Map<string, { start: Date; end: Date }>();
+  const getDayBounds = (day: Date) => {
+    const key = formatCalendarDayKey(day);
+    const bounds = boundsByDay.get(key) ?? getZonedDayUtcBounds(day, timezone);
+    boundsByDay.set(key, bounds);
+    return bounds;
+  };
+
+  const spans = events.map((event) => {
+    const start = new Date(event.start);
+    const { firstDay, lastDay } = getEventCalendarDayRange(event, timezone);
+    return {
+      event,
+      start,
+      end: new Date(event.end),
+      startParts: event.allDay ? null : getZonedDateParts(start, timezone),
+      firstDay,
+      firstDayTime: startOfDay(firstDay).getTime(),
+      lastDayTime: startOfDay(lastDay).getTime(),
+      multiDay: !isSamePickerDay(firstDay, lastDay),
+      intervalStart: getDayBounds(firstDay).start,
+      intervalEnd: getDayBounds(lastDay).end,
+    };
+  });
+  type EventSpan = (typeof spans)[number];
+  const toEvent = (span: EventSpan) => span.event;
+  const byStart = (a: EventSpan, b: EventSpan) =>
+    a.start.getTime() - b.start.getTime();
+
+  const buckets = new Map<string, MonthDayBuckets>();
+  for (const day of days) {
+    const { start: dayStart, end: dayEnd } = getDayBounds(day);
+    const dayTime = startOfDay(day).getTime();
+    const starting: EventSpan[] = [];
+    const spanning: EventSpan[] = [];
+    const allEvents: CalendarEvent[] = [];
+
+    for (const span of spans) {
+      const { startParts } = span;
+      const startsOnDay = startParts
+        ? startParts.year === day.getFullYear() &&
+          startParts.month === day.getMonth() + 1 &&
+          startParts.day === day.getDate()
+        : isSamePickerDay(span.firstDay, day);
+      if (startsOnDay) starting.push(span);
+
+      if (
+        span.multiDay &&
+        !isSamePickerDay(day, span.firstDay) &&
+        span.intervalStart < dayEnd &&
+        span.intervalEnd > dayStart
+      ) {
+        spanning.push(span);
+      }
+
+      const overlapsDay =
+        span.event.allDay === true
+          ? dayTime >= span.firstDayTime && dayTime <= span.lastDayTime
+          : span.start < dayEnd && span.end > dayStart;
+      if (overlapsDay) allEvents.push(span.event);
+    }
+
+    starting.sort(byStart);
+    buckets.set(day.toISOString(), {
+      dayEvents: starting.map(toEvent),
+      spanningEvents: spanning.map(toEvent),
+      allEvents,
+      sortedAllDay: [...spanning, ...starting]
+        .sort((a, b) => {
+          if (a.multiDay && !b.multiDay) return -1;
+          if (!a.multiDay && b.multiDay) return 1;
+          return byStart(a, b);
+        })
+        .map(toEvent),
+    });
+  }
+
+  return buckets;
+}
+
 export function getAgendaEventsForDay(
   events: CalendarEvent[],
   day: Date,
@@ -296,12 +393,6 @@ export function getAgendaEventsForDay(
       );
     })
     .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-}
-
-export function addHoursToDate(date: Date, hours: number): Date {
-  const result = new Date(date);
-  result.setHours(result.getHours() + hours);
-  return result;
 }
 
 export function addMinutesToDate(date: Date, minutes: number): Date {

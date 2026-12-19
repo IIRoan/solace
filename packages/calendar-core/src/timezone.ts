@@ -36,31 +36,26 @@ export function getDeviceTimezone(): string {
   return DEFAULT_CALENDAR_TIMEZONE;
 }
 
-const runtimeTimezoneSupport = new Map<string, boolean>();
+const runtimeTimezones = new Set<string>();
 
-function isRuntimeTimezone(timezone: string): boolean {
-  let supported = runtimeTimezoneSupport.get(timezone);
-  if (supported === undefined) {
-    try {
-      new Intl.DateTimeFormat(undefined, { timeZone: timezone });
-      supported = true;
-    } catch {
-      supported = false;
-    }
-    runtimeTimezoneSupport.set(timezone, supported);
+/** Bound the cache because imported zone names can vary in case. */
+export function isRuntimeTimezone(timezone: string): boolean {
+  if (runtimeTimezones.has(timezone)) return true;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: timezone });
+  } catch {
+    return false;
   }
-  return supported;
+  if (runtimeTimezones.size >= 512) runtimeTimezones.clear();
+  runtimeTimezones.add(timezone);
+  return true;
 }
 
-/** A zone this runtime's Intl rejects throws in every zoned helper, so it resolves to the default instead. */
 export function resolveTimezone(timezone?: string | null): string {
   const trimmed = timezone?.trim();
-  if (trimmed && isRuntimeTimezone(trimmed)) {
-    return trimmed;
-  }
-
-  return DEFAULT_CALENDAR_TIMEZONE;
+  return trimmed && isRuntimeTimezone(trimmed) ? trimmed : DEFAULT_CALENDAR_TIMEZONE;
 }
+
 
 /** True when settings still have the never-edited UTC default and should inherit this device's zone. */
 export function shouldSeedAccountTimezone(settings: {
@@ -86,35 +81,54 @@ export function getAccountTimezoneSeed(settings: {
   return deviceTimezone === settings.timezone ? null : deviceTimezone;
 }
 
+/** Zone names that differ only in case are separate keys, so the formatter cache is capped. */
+const MAX_ZONED_PARTS_FORMATTERS = 64;
+const zonedPartsFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getZonedPartsFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = zonedPartsFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    if (zonedPartsFormatters.size >= MAX_ZONED_PARTS_FORMATTERS) {
+      zonedPartsFormatters.clear();
+    }
+    zonedPartsFormatters.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 export function getZonedDateParts(
   date: Date,
   timezone: string,
 ): ZonedDateParts {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-
-  const parts = formatter.formatToParts(date);
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    Number.parseInt(parts.find((part) => part.type === type)?.value ?? "0", 10);
-
-  const hours = read("hour") % 24;
-
-  return {
-    year: read("year"),
-    month: read("month"),
-    day: read("day"),
-    hours,
-    minutes: read("minute"),
-    seconds: read("second"),
+  const parts: ZonedDateParts = {
+    year: 0,
+    month: 0,
+    day: 0,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
   };
+
+  for (const { type, value } of getZonedPartsFormatter(timezone).formatToParts(date)) {
+    if (type === "year") parts.year = Number.parseInt(value, 10);
+    else if (type === "month") parts.month = Number.parseInt(value, 10);
+    else if (type === "day") parts.day = Number.parseInt(value, 10);
+    else if (type === "hour") parts.hours = Number.parseInt(value, 10) % 24;
+    else if (type === "minute") parts.minutes = Number.parseInt(value, 10);
+    else if (type === "second") parts.seconds = Number.parseInt(value, 10);
+  }
+
+  return parts;
 }
 
 export function zonedDateTimeToUtc(
@@ -432,17 +446,17 @@ export function formatCalendarMonthKey(calendarDay: Date): string {
 }
 
 export function formatCalendarWeekKey(
-  calendarDay: Date,
+  instant: Date,
   weekStartDay = 1,
   timezone?: string | null,
 ): string {
   const days = getWeekCalendarDays(
-    calendarDay,
+    instant,
     weekStartDay,
     resolveTimezone(timezone),
   );
-  return `${formatCalendarDayKey(days[0] ?? calendarDay)}:${formatCalendarDayKey(
-    days[6] ?? calendarDay,
+  return `${formatCalendarDayKey(days[0] ?? instant)}:${formatCalendarDayKey(
+    days[6] ?? instant,
   )}`;
 }
 

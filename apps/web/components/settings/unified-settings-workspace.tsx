@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, Loader2, Mail } from "lucide-react";
-import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
+import {
+  summarizeLinkedAuthAccounts,
+  parseWorkingDays,
+  type UserSettings,
+} from "@workspace/calendar-core";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useSession } from "@/lib/auth-client";
-import { parseWorkingDays } from "@/lib/calendar-view-model";
 import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
-import type { UserSettings } from "@/lib/types/calendar";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import { useEventTrash } from "@/hooks/use-event-trash";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";

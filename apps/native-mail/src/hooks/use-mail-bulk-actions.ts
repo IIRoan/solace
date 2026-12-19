@@ -44,8 +44,7 @@ export function useMailBulkActions({
   showMoveToast,
 }: MailBulkActionsParams) {
   const {
-    toggleFlagged,
-    setMessageLabel,
+    bulkSetKeyword,
     bulkMarkAsRead,
     bulkMarkAsUnread,
     bulkMoveToTrash,
@@ -63,8 +62,7 @@ export function useMailBulkActions({
     bulkMoveToTrash.isPending,
     bulkMoveToMailbox.isPending,
     bulkDestroyMessages.isPending,
-    toggleFlagged.isPending,
-    setMessageLabel.isPending,
+    bulkSetKeyword.isPending,
   ].some(Boolean);
 
   const handleBulkMarkRead = () => {
@@ -189,11 +187,7 @@ export function useMailBulkActions({
     setBulkActionPending(true);
     closeSheet();
     try {
-      await Promise.all(
-        ids.map((id) =>
-          toggleFlagged.mutateAsync({ messageId: id, flagged }),
-        ),
-      );
+      await bulkSetKeyword.mutateAsync({ ids, keyword: "$flagged", enabled: flagged });
       toast(successMessage);
       clearSelection();
     } catch (error) {
@@ -228,15 +222,7 @@ export function useMailBulkActions({
     setBulkActionPending(true);
     closeSheet();
     const applyLabel = async () => {
-      await Promise.all(
-        bulkIds.map((id) =>
-          setMessageLabel.mutateAsync({
-            messageId: id,
-            labelId,
-            assigned: true,
-          }),
-        ),
-      );
+      await bulkSetKeyword.mutateAsync({ ids: bulkIds, keyword: `label:${labelId}`, enabled: true });
       toast(
         `Applied "${label?.name ?? labelId}" to ${bulkIds.length} messages`,
       );

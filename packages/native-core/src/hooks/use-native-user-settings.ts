@@ -1,3 +1,4 @@
+import { userSettingsQueryOptions } from "../lib/user-settings-query";
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
@@ -14,11 +15,7 @@ export function useNativeUserSettings() {
   const { toast } = useToast();
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(new Set());
 
-  const query = useQuery({
-    queryKey: QUERY_KEYS.settings(),
-    queryFn: () => calendarApiService.getUserSettings(),
-    staleTime: 5 * 60 * 1000,
-  });
+  const query = useQuery(userSettingsQueryOptions());
 
   const updateSettingsMutation = useMutation({
     mutationFn: (input: {
@@ -78,11 +75,12 @@ export function useNativeUserSettings() {
     },
   });
 
+  const { mutate } = updateSettingsMutation;
   const updateSetting = useCallback(
     (update: UpdateSettingsRequest) => {
-      updateSettingsMutation.mutate({ update });
+      mutate({ update });
     },
-    [updateSettingsMutation],
+    [mutate],
   );
 
   return {

@@ -80,7 +80,7 @@ import {
   peekPendingAuthEmail,
   peekPendingAuthPassword,
 } from "../../lib/e2ee-password-cache";
-import type { E2eeBootstrapResponse } from "../../lib/types/calendar";
+import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
 
 type StoredDevice = Awaited<ReturnType<typeof getStoredE2eeDevice>>;
 type ActiveSession = ReturnType<typeof getActiveE2eeSession>;

@@ -47,11 +47,6 @@ export function partitionCalendarsByKind(
   };
 }
 
-/** Sidebar list that hides the mail-invitation staging calendar. */
-export function listSidebarCalendars(calendars: Calendar[]): Calendar[] {
-  return calendars.filter((calendar) => !isMailInvitationStagingCalendar(calendar));
-}
-
 export function getErrorMessage(error: unknown, fallback: string): string {
   if (error && typeof error === "object" && "message" in error) {
     const message = (error as { message?: unknown }).message;

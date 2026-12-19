@@ -79,20 +79,6 @@ function getLoadingDateParts(now: Date | null) {
   };
 }
 
-const LOGO_SPINNER_SIZE_CLASSES = {
-  sm: "h-8 w-8",
-  md: "h-12 w-12",
-  lg: "h-16 w-16",
-  xl: "h-20 w-20",
-} as const;
-
-const LOGO_SPINNER_SHELL_CLASSES = {
-  sm: "h-12 w-12 rounded-xl",
-  md: "h-16 w-16 rounded-2xl",
-  lg: "h-20 w-20 rounded-[1.4rem]",
-  xl: "h-24 w-24 rounded-[1.75rem]",
-} as const;
-
 const INLINE_LOGO_SPINNER_SIZE_CLASSES = {
   sm: "h-4 w-4",
   md: "h-6 w-6",
@@ -137,62 +123,6 @@ function useLogoPulse() {
   }, [prefersReducedMotion]);
 
   return logoRef;
-}
-
-interface LogoSpinnerProps {
-  size?: "sm" | "md" | "lg" | "xl";
-  className?: string;
-  showText?: boolean;
-  text?: string;
-  messageContext?: keyof typeof COMBINED_MESSAGES;
-  enableCycling?: boolean;
-}
-
-export function LogoSpinner({
-  size = "md",
-  className,
-  showText = true,
-  text,
-  messageContext = "PAGE_LOAD",
-  enableCycling = true,
-}: LogoSpinnerProps) {
-  const logoRef = useLogoPulse();
-
-  const { message, isTransitioning } = useCyclingMessage({
-    context: messageContext,
-    enabled: enableCycling && !text && showText,
-  });
-
-  const displayText = text || message;
-
-  return (
-    <div className={cn("flex flex-col items-center gap-3", className)}>
-      <div
-        className={cn(
-          "relative flex items-center justify-center overflow-hidden rounded-[1.4rem] border border-border/80 bg-card shadow-sm",
-          LOGO_SPINNER_SHELL_CLASSES[size],
-        )}
-      >
-        <div className="absolute inset-[8px] rounded-[inherit] border border-border/50" />
-        <div ref={logoRef} className="relative">
-          <LogoMark className={cn("relative", LOGO_SPINNER_SIZE_CLASSES[size])} />
-        </div>
-      </div>
-
-      {showText && (
-        <p
-          className={cn(
-            "text-xs font-medium uppercase tracking-widest text-muted-foreground transition-opacity duration-300",
-            isTransitioning && enableCycling && !text
-              ? "opacity-50"
-              : "opacity-100",
-          )}
-        >
-          {displayText}
-        </p>
-      )}
-    </div>
-  );
 }
 
 interface LoadingBoardProps {

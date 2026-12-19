@@ -10,6 +10,7 @@ export default [
     files: ["jest.config.cts"],
     rules: {
       "no-undef": "off",
+      "@typescript-eslint/no-require-imports": "off",
     },
   },
   {

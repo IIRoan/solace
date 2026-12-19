@@ -20,6 +20,30 @@ use crate::client::{Agent, ClientKind};
 use crate::webauthn::SoftPasskey;
 use crate::{Error, Result};
 
+/// Browser seed flows use the same session for claiming an invite and signing up.
+pub async fn claim_and_sign_up(
+    agent: &mut Agent,
+    token: &str,
+    email: &str,
+    key: &str,
+    name: &str,
+) -> Result<crate::client::ApiResponse> {
+    agent
+        .post(
+            "/api/account/invite/claim",
+            json!({"token": token, "chosenEmail": email}),
+        )
+        .await?
+        .expect_status(200)?;
+    agent
+        .post(
+            "/api/auth/sign-up/email",
+            json!({"email": email, "password": key, "name": name}),
+        )
+        .await?
+        .expect_status(200)
+}
+
 const SEED_USERS: [(&str, &str); 3] = [
     ("alice", "Alice Test"),
     ("bob", "Bob Test"),
@@ -71,20 +95,8 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
         let key = auth_key(&password, &email);
         let mut agent = Agent::new(config.api_base_url, config.origin, ClientKind::Browser)?;
 
-        agent
-            .post(
-                "/api/account/invite/claim",
-                json!({"token": token, "chosenEmail": email}),
-            )
+        let signed_up = claim_and_sign_up(&mut agent, &token, &email, &key, name)
             .await?
-            .expect_status(200)?;
-        let signed_up = agent
-            .post(
-                "/api/auth/sign-up/email",
-                json!({"email": email, "password": key, "name": name}),
-            )
-            .await?
-            .expect_status(200)?
             .value()?;
         let id = signed_up["user"]["id"]
             .as_str()

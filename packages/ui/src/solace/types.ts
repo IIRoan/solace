@@ -11,11 +11,6 @@ export enum FilledVariant {
   UNFILLED = "unfilled",
 }
 
-export enum Layout {
-  INLINE = "inline",
-  STACKED = "stacked",
-}
-
 export enum Size {
   X_SMALL = "xsmall",
   SMALL = "small",
@@ -23,11 +18,6 @@ export enum Size {
   X_MEDIUM = "xmedium",
   LARGE = "large",
   X_LARGE = "xlarge",
-}
-
-export enum ThemeMode {
-  LIGHT = "light",
-  DARK = "dark",
 }
 
 export enum Type {

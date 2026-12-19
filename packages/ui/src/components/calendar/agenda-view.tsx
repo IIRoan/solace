@@ -25,9 +25,6 @@ interface AgendaViewProps {
   onEventCreate?: (startTime: Date) => void;
   timeFormat: TimeFormat;
   timezone?: string;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 }
 
 export function AgendaView({
@@ -37,9 +34,6 @@ export function AgendaView({
   onEventCreate,
   timeFormat,
   timezone,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: AgendaViewProps) {
   const resolvedTimezone = resolveTimezone(timezone);
   const firstDay = useMemo(
@@ -57,9 +51,10 @@ export function AgendaView({
     onEventSelect(event);
   };
 
-  const hasEvents = days.some(
-    (day) => getAgendaEventsForDay(events, day, resolvedTimezone).length > 0,
+  const eventsByDay = days.map((day) =>
+    getAgendaEventsForDay(events, day, resolvedTimezone),
   );
+  const hasEvents = eventsByDay.some((dayEvents) => dayEvents.length > 0);
 
   return (
     <div className="absolute inset-0 overflow-y-auto bg-card pe-[var(--calendar-room,0px)]">
@@ -95,12 +90,8 @@ export function AgendaView({
         </div>
       ) : (
         <div className="mx-auto w-full max-w-[760px] space-y-5 px-3 pt-1 pb-8 sm:px-6">
-          {days.map((day) => {
-            const dayEvents = getAgendaEventsForDay(
-              events,
-              day,
-              resolvedTimezone,
-            );
+          {days.map((day, index) => {
+            const dayEvents = eventsByDay[index] ?? [];
 
             if (dayEvents.length === 0) return null;
 
@@ -128,9 +119,6 @@ export function AgendaView({
                       onClick={(e) => handleEventClick(event, e)}
                       timeFormat={timeFormat}
                       timezone={timezone}
-                      onEdit={onEventEdit}
-                      onDelete={onEventDelete}
-                      onView={onEventView}
                     />
                   ))}
                 </div>

@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useMailInvitationEvent } from "@workspace/calendar-client/use-mail-invitation-event";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CalendarEvent,
   InvitationResponseStatus,
 } from "@workspace/calendar-core";
 import {
-  loadMailInvitationEvent,
   respondToMailInvitation,
 } from "@workspace/calendar-client";
 import { invitationByExternalIdQueryKey } from "@workspace/calendar-core";
@@ -93,7 +93,7 @@ export function useMailCalendarInvitation({
   const inlineAttachments = attachments.filter((attachment) =>
     Boolean(attachment.content),
   );
-  const calendarAttachmentsQuery = useQuery({
+  const { data: loadedAttachments, isError: attachmentError } = useQuery({
     queryKey: QUERY_KEYS.mailCalendarAttachments(message?.id ?? ""),
     queryFn: () =>
       runtime
@@ -106,9 +106,9 @@ export function useMailCalendarInvitation({
   const loadedCalendarAttachments =
     !enabled || !message || !runtime
       ? null
-      : calendarCandidates.length === 0 || calendarAttachmentsQuery.isError
-        ? inlineAttachments
-        : (calendarAttachmentsQuery.data ?? null);
+      : calendarCandidates.length === 0 || attachmentError
+        ? attachments.filter((attachment) => Boolean(attachment.content))
+        : (loadedAttachments ?? null);
 
   const mailCalendarInvite = extractMailCalendarInvite({
     message,
@@ -118,81 +118,20 @@ export function useMailCalendarInvitation({
 
   const mailCalendarInviteUid = mailCalendarInvite?.uid ?? null;
 
-  const {
-    data: existingInvitation,
-    isFetching: isInvitationFetching,
-    refetch: refetchInvitation,
-  } = useQuery({
-    queryKey: mailCalendarInviteUid
-      ? invitationByExternalIdQueryKey(mailCalendarInviteUid)
-      : invitationByExternalIdQueryKey("disabled"),
-    queryFn: () => {
-      if (!mailCalendarInviteUid) {
-        throw new Error("Invitation not found.");
-      }
-      return calendarApiService.getInvitationByExternalId(
-        mailCalendarInviteUid,
-        {
-          syncRemote: false,
-        },
-      );
-    },
-    enabled: Boolean(enabled && mailCalendarInviteUid),
-  });
-
-  useEffect(() => {
-    if (!enabled || !mailCalendarInviteUid || isInvitationFetching) {
-      return;
-    }
-
-    let cancelled = false;
-
-    void loadMailInvitationEvent(calendarApiService, queryClient, {
-      inviteUid: mailCalendarInviteUid,
-      method: mailCalendarInvite?.method,
-      icsContent: mailCalendarInvite?.icsContent,
-      existing: existingInvitation ?? null,
-      declined: inviteDeclined,
-      refetchInvitation,
-      notLoadedError: null,
-      isCancelled: () => cancelled,
-    }).then((lookup) => {
-      if (!lookup) return;
-      if (lookup.declined !== undefined) setInviteDeclined(lookup.declined);
-      setCalendarInviteEvent({
-        eventId: mailCalendarInviteUid,
-        event: lookup.event,
-        loading: false,
-        error: lookup.error,
-      });
-    }).catch((error: unknown) => {
-      if (cancelled) return;
-      setCalendarInviteEvent({
-        eventId: mailCalendarInviteUid,
-        event: null,
-        loading: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to load invitation details.",
-      });
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
+  useMailInvitationEvent(calendarApiService, {
     enabled,
-    existingInvitation,
-    inviteDeclined,
-    isInvitationFetching,
-    mailCalendarInvite?.icsContent,
-    mailCalendarInvite?.method,
-    mailCalendarInviteUid,
-    message?.id,
-    queryClient,
-    refetchInvitation,
-  ]);
+    messageId: message?.id,
+    uid: mailCalendarInviteUid,
+    method: mailCalendarInvite?.method,
+    icsContent: mailCalendarInvite?.icsContent,
+    declined: inviteDeclined,
+    notLoadedError: null,
+    lookupError: "Unable to load invitation details.",
+    onResult(eventId, lookup) {
+      if (lookup.declined !== undefined) setInviteDeclined(lookup.declined);
+      setCalendarInviteEvent({ eventId, event: lookup.event, loading: false, error: lookup.error });
+    },
+  });
 
   const currentCalendarInviteEvent: CalendarInviteEventState | null =
     !mailCalendarInviteUid
@@ -291,7 +230,3 @@ export function useMailCalendarInvitation({
     handleCancelRemove,
   };
 }
-
-export type MailCalendarInvitationState = ReturnType<
-  typeof useMailCalendarInvitation
->;

@@ -114,6 +114,20 @@ describe("WorkspaceLoadingScreen", () => {
     jest.useRealTimers();
   });
 
+  it("starts the date timer only when visible and refreshes the date on reveal", () => {
+    const interval = jest.spyOn(globalThis, "setInterval");
+    try {
+      act(() => root.render(<WorkspaceLoadingScreen active={false} message="Loading" />));
+      expect(interval).not.toHaveBeenCalled();
+      jest.setSystemTime(new Date("2026-12-15T12:00:00.000Z"));
+      act(() => root.render(<WorkspaceLoadingScreen active message="Loading" />));
+      expect(interval).toHaveBeenCalledWith(expect.any(Function), 60_000);
+      expect(container.textContent).toContain("15");
+    } finally {
+      interval.mockRestore();
+    }
+  });
+
   it("renders the Split Ink date board and status message", () => {
     act(() => {
       root.render(

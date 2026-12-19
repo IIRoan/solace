@@ -15,6 +15,7 @@ import {
   buildPaddedCalendarMonthRanges,
   getZonedDayUtcBounds,
   wallClockToUtc,
+  EVENTS_QUERY_KEY,
   type CalendarEvent,
 } from "@workspace/calendar-core";
 
@@ -24,10 +25,9 @@ jest.mock("../../lib/calendar-api-service", () => ({
 
 import { calendarApiService } from "../../lib/calendar-api-service";
 import {
-  EVENTS_QUERY_KEY,
-  getMonthQueryKey,
   useCalendarEventsLoader,
 } from "../../hooks/use-calendar-events-loader";
+import { webQueryKeys } from "../../lib/query-keys";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -124,6 +124,24 @@ afterEach(() => {
 });
 
 describe("useCalendarEventsLoader in the account time zone", () => {
+  it("reports same-count month updates in this zone until unsubscribed", () => {
+    renderLoader("UTC", false);
+    const notify = jest.fn();
+    const unsubscribe = loader.current?.subscribeToCachedEvents(notify);
+    const key = webQueryKeys.monthEvents("2026-03", "UTC");
+    const start = new Date("2026-03-01T10:00:00Z");
+    const first = event("moved", start, new Date("2026-03-01T11:00:00Z"));
+    queryClient.setQueryData(key, [first]);
+    notify.mockClear();
+    queryClient.setQueryData(webQueryKeys.monthEvents("2026-03", "Asia/Tokyo"), [first]);
+    expect(notify).not.toHaveBeenCalled();
+    queryClient.setQueryData(key, [{ ...first, start: new Date("2026-03-01T09:00:00Z") }]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    unsubscribe?.();
+    queryClient.removeQueries({ queryKey: key });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("loads the initial date's account-zone month before the calendar moves", async () => {
     // 22:00 UTC on February 28 is already March 1 in Kiritimati.
     renderLoader("Pacific/Kiritimati", true, new Date("2026-02-28T22:00:00.000Z"));
@@ -155,7 +173,7 @@ describe("useCalendarEventsLoader in the account time zone", () => {
     // Await the fetch before its timed observer notification, so an idle timer cannot win the race.
     await act(async () => {
       await queryClient.getQueryCache().find({
-        queryKey: getMonthQueryKey("2026-03", "UTC"),
+        queryKey: webQueryKeys.monthEvents("2026-03", "UTC"),
         exact: true,
       })?.promise;
       await new Promise((resolve) => setTimeout(resolve, 0));

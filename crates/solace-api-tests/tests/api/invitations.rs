@@ -1262,6 +1262,37 @@ async fn attendee_copies_are_read_only_and_deleting_declines() {
 }
 
 #[tokio::test]
+async fn cancellation_counts_each_distinct_uid_once_and_leaves_other_copies_alone() {
+    let app = TestApp::spawn().await;
+    let owner = app.user().await;
+    let mut attendee = app.user().await;
+    for uid in ["one", "two", "three"] {
+        let ics = request_ics(uid, "REQUEST", &owner.email, &attendee.email);
+        assert_eq!(
+            import(&mut attendee, &import_request(ics, None)).await,
+            summary(1, 0, &[])
+        );
+    }
+    let cancel = request_ics("one", "CANCEL", &owner.email, &attendee.email);
+    let (header, body) = cancel.split_once("BEGIN:VEVENT").unwrap();
+    let event = body.split_once("END:VCALENDAR").unwrap().0;
+    let second = event.replace("UID:one", "UID:two");
+    let payload = format!(
+        "{header}BEGIN:VEVENT{event}BEGIN:VEVENT{second}BEGIN:VEVENT{event}END:VCALENDAR\r\n"
+    );
+    assert_eq!(
+        import(&mut attendee, &import_request(payload, None)).await,
+        summary(0, 2, &[])
+    );
+    for uid in ["one", "two", "three"] {
+        assert_eq!(
+            lookup(&mut attendee, uid).await.unwrap().is_cancelled,
+            uid != "three"
+        );
+    }
+}
+
+#[tokio::test]
 async fn cancelled_copies_can_be_edited_and_removed() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

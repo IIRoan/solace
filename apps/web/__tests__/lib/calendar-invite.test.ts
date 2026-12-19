@@ -3,7 +3,7 @@ import {
   extractMailCalendarInvite,
   hasCalendarInvitationMetadata,
   listCalendarAttachmentCandidates,
-} from "@/lib/mail/calendar-invite";
+} from "@workspace/calendar-core";
 
 describe("mail calendar invite parsing", () => {
   it("extracts RSVP invite metadata from text/calendar body values", () => {

@@ -29,6 +29,7 @@ interface MobileCalendarWrapperProps extends MobileEventCalendarProps {
   footer?: React.ReactNode;
   onOpenCalendarManagement?: () => void;
   onOpenSearch?: () => void;
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -42,6 +43,7 @@ export function MobileCalendarWrapper({
   onOpenCalendarManagement,
   onOpenSearch,
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   prefetchRange,
   className,
   ...props
@@ -166,6 +168,7 @@ export function MobileCalendarWrapper({
         calendars={calendars}
         currentView={currentView}
         getCachedEventsForRange={getCachedEventsForRange}
+        subscribeToCachedEvents={subscribeToCachedEvents}
         isCalendarsOpen={isCalendarsOpen}
         isQuickNavOpen={isQuickNavOpen}
         onCalendarsOpenChange={setIsCalendarsOpen}

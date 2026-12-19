@@ -58,7 +58,6 @@ export type MailComposeBridge = {
       html?: string | null;
     },
   ) => void;
-  markDirty: () => void;
   isComposeDirty: () => boolean;
   /** True once the user typed beyond the seeded signature/quote; empty composes never become drafts. */
   hasUserContent: () => boolean;

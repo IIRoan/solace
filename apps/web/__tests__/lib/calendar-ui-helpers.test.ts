@@ -3,8 +3,8 @@ import { describe, expect, it } from "@jest/globals";
 import {
   getErrorMessage,
   partitionCalendarsByKind,
-} from "../../lib/calendar-ui-helpers";
-import type { Calendar } from "../../lib/types/calendar";
+} from "@workspace/calendar-core";
+import type { Calendar } from "@workspace/calendar-core";
 
 function calendarFixture(overrides: Partial<Calendar> = {}): Calendar {
   return {

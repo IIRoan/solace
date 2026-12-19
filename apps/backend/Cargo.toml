@@ -64,7 +64,7 @@ serde_json.workspace = true
 
 [features]
 # The scratch test databases and the fake HTTP server, for other workspace crates' tests.
-test-support = []
+test-support = ["tokio/test-util"]
 
 [lints]
 workspace = true

@@ -3,6 +3,7 @@ import { StyleSheet, type ViewStyle } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   buildPaddedCalendarMonthRanges,
+  getSurroundingCalendarDateRange,
   parseWorkingDays,
   createCalendarMap,
   createVisibleCalendarIdSet,
@@ -15,16 +16,13 @@ import { useCommandPalette } from "@workspace/native-core/providers/CommandPalet
 import { useSheet } from "../../src/providers/SheetProvider";
 import { isTimelineCalendarView } from "../../src/lib/calendar-views";
 import { useCalendarView } from "../../src/providers/CalendarViewProvider";
-import { calendarApiService } from "@workspace/native-core/lib/api";
-import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { eventsRangeQueryOptions } from "../../src/lib/calendar-query-options";
 import { readCachedEventsForRange } from "../../src/lib/optimistic-events";
 import {
-  useCalendarScreenCalendars,
   useCalendarScreenEvents,
   useCalendarScreenSettings,
   useMoveCalendarEvent,
 } from "../../src/hooks/use-calendar-screen-queries";
-import { getSurroundingCalendarDateRange } from "../../src/components/calendar/navigation-utils";
 import { AppScreen } from "@workspace/native-core/components/layout";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
 import { CalendarScreenToolbar, ListsCard } from "../../src/components/lists/ListsPage";
@@ -47,7 +45,7 @@ import { useCalendarViewNavigation } from "../../src/components/calendar/use-cal
 import { NativeAgendaView } from "../../src/components/calendar/NativeAgendaView";
 import type { KitEventMove } from "../../src/components/calendar/calendar-kit-adapter";
 import { useNativeRiftboundAutoSync } from "../../src/hooks/use-riftbound";
-import { useFeedSyncWhileOpen } from "../../src/hooks/use-calendar-management";
+import { useCalendars, useFeedSyncWhileOpen } from "../../src/hooks/use-calendar-management";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
@@ -62,7 +60,6 @@ export default function CalendarScreen() {
     activeView,
     currentDate,
     selectedDate,
-    setActiveView,
     setCurrentDate,
     setSelectedDate,
   } = useCalendarView();
@@ -103,7 +100,7 @@ export default function CalendarScreen() {
     [settings?.workingDays],
   );
 
-  const { data: calendars } = useCalendarScreenCalendars();
+  const { data: calendars } = useCalendars();
 
   const detailDateRange = useMemo(
     () =>
@@ -143,21 +140,11 @@ export default function CalendarScreen() {
       timezone: resolvedTimezone,
     })) {
       void queryClient.prefetchQuery({
-        queryKey: QUERY_KEYS.events(
-          range.start.toISOString(),
-          range.end.toISOString(),
-        ),
-        queryFn: () => calendarApiService.getEvents(range.start, range.end),
+        ...eventsRangeQueryOptions(range.start, range.end),
         staleTime: 120_000,
       });
     }
   }, [currentDate, queryClient, resolvedTimezone]);
-
-  useEffect(() => {
-    if (settings?.defaultView) {
-      setActiveView(settings.defaultView);
-    }
-  }, [settings?.defaultView, setActiveView]);
 
   const moveEventMutation = useMoveCalendarEvent(resolvedTimezone);
 

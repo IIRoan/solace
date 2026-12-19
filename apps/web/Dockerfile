@@ -4,8 +4,26 @@ FROM cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad486
 USER 0
 COPY --from=bun /usr/bin/bun /usr/bin/bun
 WORKDIR /source
-COPY . .
+COPY package.json bun.lock bunfig.toml ./
+COPY patches/ patches/
+COPY apps/native-calendar/package.json apps/native-calendar/
+COPY apps/native-mail/package.json apps/native-mail/
+COPY apps/web/package.json apps/web/
+COPY packages/api-contracts/package.json packages/api-contracts/
+COPY packages/calendar-client/package.json packages/calendar-client/
+COPY packages/calendar-core/package.json packages/calendar-core/
+COPY packages/calendar-ics/package.json packages/calendar-ics/
+COPY packages/design-tokens/package.json packages/design-tokens/
+COPY packages/e2ee/package.json packages/e2ee/
+COPY packages/eslint-config/package.json packages/eslint-config/
+COPY packages/logger/package.json packages/logger/
+COPY packages/mail-editor/package.json packages/mail-editor/
+COPY packages/native-core/package.json packages/native-core/
+COPY packages/runtime/package.json packages/runtime/
+COPY packages/typescript-config/package.json packages/typescript-config/
+COPY packages/ui/package.json packages/ui/
 RUN bun install --frozen-lockfile
+COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
 WORKDIR /source/apps/web
 RUN bun run build

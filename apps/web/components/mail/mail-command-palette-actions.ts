@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { UpdateSettingsRequest, UserSettings } from "@/lib/types/calendar";
+import type { UpdateSettingsRequest, UserSettings } from "@workspace/calendar-core";
 import {
   persistAccountDeletion,
   persistPasswordChange,

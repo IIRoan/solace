@@ -1,3 +1,4 @@
+import type { JmapEmailMessage, MailAddress } from "./mail-jmap-types";
 import product from "./product-info.json";
 
 export type ParsedMailAddress = {
@@ -398,4 +399,36 @@ export function resolveReplyAllRecipients(input: ReplyRecipientsInput): ReplyAll
     (email) => !toSet.has(email),
   );
   return { to, cc };
+}
+
+export function formatThreadSenders(messages: JmapEmailMessage[]): string {
+  const uniqueSenders = Array.from(
+    new Set(messages.map((message) => formatAddress(message.from))),
+  );
+
+  if (uniqueSenders.length <= 2) {
+    return uniqueSenders.join(", ");
+  }
+
+  return `${uniqueSenders.slice(0, 2).join(", ")} +${uniqueSenders.length - 2}`;
+}
+
+export function formatAddress(addresses: MailAddress[] | undefined): string {
+  const first = addresses?.[0];
+  if (!first) return "Unknown";
+  return first.name?.trim() || first.email;
+}
+
+export function formatAddressFull(
+  addresses: MailAddress[] | undefined,
+  maxCount = 3,
+): string {
+  if (!addresses?.length) return "Unknown";
+  const formatted = addresses.slice(0, maxCount).map((a) => {
+    const name = a.name?.trim();
+    return name ? `${name} <${a.email}>` : a.email;
+  });
+  const rest = addresses.length - maxCount;
+  if (rest > 0) formatted.push(`+${rest} more`);
+  return formatted.join(", ");
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -32,7 +32,7 @@ export function ConnectionStatusCard({
   bottom: number;
 }) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const status = useConnectionStatus(probes);
   const [expanded, setExpanded] = useState(false);
   const fade = useFadeInAfterPaint(220, status !== null);

@@ -26,14 +26,9 @@ interface WeekViewProps {
     endTime?: Date,
     anchor?: { x: number; y: number },
   ) => void;
-  compactView?: boolean;
   timeFormat: TimeFormat;
   weekStartDay?: number;
-  workingDays?: number[];
   timezone?: string;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 }
 
 export const WeekView = React.memo(function WeekView({
@@ -44,9 +39,6 @@ export const WeekView = React.memo(function WeekView({
   timeFormat,
   weekStartDay = 0,
   timezone,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: WeekViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const resolvedTimezone = resolveTimezone(timezone);
@@ -94,9 +86,6 @@ export const WeekView = React.memo(function WeekView({
   const handlers = {
     onEventClick: handleEventClick,
     onEventCreate,
-    onEventDelete,
-    onEventEdit,
-    onEventView,
   };
 
   return (

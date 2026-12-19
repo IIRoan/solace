@@ -20,10 +20,3 @@ export async function openWebMail(messageId?: string): Promise<void> {
   if (!url) return;
   await WebBrowser.openBrowserAsync(url);
 }
-
-/** Opens the web compose experience. */
-export async function openWebMailCompose(): Promise<void> {
-  const url = buildMailUrl("/mail?compose=1");
-  if (!url) return;
-  await WebBrowser.openBrowserAsync(url);
-}

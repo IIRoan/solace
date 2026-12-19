@@ -1,5 +1,3 @@
-import type { JmapAttachmentInput } from "@workspace/calendar-core";
-
 /** Image types the editor, the sanitizer and every reader accept inline. */
 export const INLINE_IMAGE_TYPE = /^image\/(?:png|gif|jpe?g|webp|bmp|avif)$/i;
 
@@ -22,18 +20,6 @@ export function createPendingComposeAttachment(input: {
     type: input.type?.trim() || "application/octet-stream",
     size: input.bytes.byteLength,
     bytes: input.bytes,
-  };
-}
-
-export function toJmapAttachmentInput(
-  pending: PendingComposeAttachment,
-  blobId: string,
-): JmapAttachmentInput {
-  return {
-    blobId,
-    name: pending.name,
-    type: pending.type,
-    size: pending.size,
   };
 }
 

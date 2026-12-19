@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useMemo, useCallback } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -11,7 +11,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 
 export function ThemeToggle() {
   const { theme, themePreference, setThemePreference } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   const icon =
     themePreference === "light" ? "☀" : themePreference === "dark" ? "☾" : "◐";

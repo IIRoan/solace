@@ -307,6 +307,93 @@ async fn overrides_link_to_their_series() {
 }
 
 #[tokio::test]
+async fn a_later_file_links_to_a_stored_series_and_repeats_within_a_file_are_duplicates() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut series = entry("series-token");
+    series.recurrence = Some(r#"{"frequency":"weekly","interval":1,"count":5}"#.into());
+    series.excluded_dates = Some(vec![
+        Timestamp("2099-03-16T09:00:00.000Z".into()),
+        Timestamp("2099-03-23T09:00:00.000Z".into()),
+    ]);
+    assert_eq!(
+        import(
+            &mut owner,
+            body(&calendar, vec![series, entry("single-token")])
+        )
+        .await,
+        result(2, 2, None)
+    );
+
+    let occurrence = |external_id: &str, series: &str| {
+        let mut moved = entry(external_id);
+        moved.series_external_id = Some(series.into());
+        moved.occurrence_date = Some(Timestamp("2099-03-09T09:00:00.000Z".into()));
+        moved
+    };
+    let later = vec![
+        occurrence("unlinked-token", "single-token"),
+        entry("single-token"),
+        entry("fresh-token"),
+        occurrence("override-token", "series-token"),
+        entry("fresh-token"),
+    ];
+    assert_eq!(
+        import(&mut owner, body(&calendar, later)).await,
+        result(
+            2,
+            5,
+            Some(vec![
+                "An event already exists in this calendar.",
+                "An event already exists in this calendar.",
+                "An occurrence could not be linked to its series.",
+            ])
+        ),
+        "stored and repeated ids first, then the occurrence of an event that is no series"
+    );
+    let series_id = event_id(&app, &calendar, "series-token").await;
+    let override_id = event_id(&app, &calendar, "override-token").await;
+    let exceptions: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT to_char(exception_date, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), type, modified_event_id \
+         FROM recurrence_exception WHERE parent_event_id = $1 ORDER BY exception_date",
+    )
+    .bind(&series_id)
+    .fetch_all(&app.db)
+    .await
+    .expect("exceptions");
+    assert_eq!(
+        exceptions,
+        [
+            (
+                "2099-03-09T09:00:00.000Z".to_owned(),
+                "modified".to_owned(),
+                Some(override_id)
+            ),
+            (
+                "2099-03-16T09:00:00.000Z".to_owned(),
+                "deleted".to_owned(),
+                None
+            ),
+            (
+                "2099-03-23T09:00:00.000Z".to_owned(),
+                "deleted".to_owned(),
+                None
+            ),
+        ]
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE calendar_id = $1",
+            &calendar
+        )
+        .await,
+        4
+    );
+}
+
+#[tokio::test]
 async fn encrypted_entries_are_strictly_validated() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

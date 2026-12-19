@@ -1,6 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import {
+  calendarsQueryOptions,
+  userSettingsQueryOptions,
+} from "../lib/calendar-query-options";
 import { findCachedEvent } from "../lib/optimistic-events";
 
 /** Event detail query; the cached event seeds the placeholder so a reopened sheet paints instantly. */
@@ -25,17 +29,9 @@ export function useEventSheetEvent(
 }
 
 export function useEventSheetCalendars(visible: boolean) {
-  return useQuery({
-    queryKey: QUERY_KEYS.calendars(),
-    queryFn: () => calendarApiService.getCalendars(),
-    enabled: visible,
-  });
+  return useQuery({ ...calendarsQueryOptions, enabled: visible });
 }
 
 export function useEventSheetSettings(visible: boolean) {
-  return useQuery({
-    queryKey: QUERY_KEYS.settings(),
-    queryFn: () => calendarApiService.getUserSettings(),
-    enabled: visible,
-  });
+  return useQuery({ ...userSettingsQueryOptions, enabled: visible });
 }

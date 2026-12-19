@@ -9,7 +9,7 @@ use solace_api_types::events::{
 };
 
 use super::queries::{self, LIST_BUDGET_BYTES, LIST_OVER_BUDGET};
-use super::recurrence::{self, Exception, ExceptionType};
+use super::recurrence;
 use super::view::{self, Relations};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
@@ -27,6 +27,20 @@ const WEEKDAY_FALLBACK_RULE: &str = r#"{"frequency":"daily","interval":1,"byWeek
 /// The widest client range is native's five months of month pages; two years leaves room to spare.
 const MAX_RANGE_DAYS: i64 = 732;
 
+/// The length of what is written to it, so JSON is measured without being kept.
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Counts the JSON a response would carry and refuses it before it outgrows the budget.
 struct Budget(usize);
 
@@ -35,8 +49,10 @@ impl Budget {
         if copies == 0 {
             return Ok(());
         }
-        let size = serde_json::to_vec(event).map_err(AppError::internal)?.len();
+        let mut size = ByteCount(0);
+        serde_json::to_writer(&mut size, event).map_err(AppError::internal)?;
         self.0 = size
+            .0
             .checked_mul(copies)
             .and_then(|bytes| self.0.checked_sub(bytes))
             .ok_or_else(|| AppError::validation(LIST_OVER_BUDGET))?;
@@ -101,7 +117,7 @@ pub async fn list(
         crate::calendars::queries::owned_by(db, &user.id),
     )?;
     let all: Vec<_> = models.iter().collect();
-    let relations = Relations::load(db, &all, true).await?;
+    let relations = Relations::load_beside(db, &all, true, &calendars).await?;
     let mut budget = Budget(LIST_BUDGET_BYTES);
     let mut events: Vec<(time::PrimitiveDateTime, Event)> = Vec::new();
     for model in &models {
@@ -157,32 +173,30 @@ fn expand(
         event.is_recurring_instance = Some(false);
         (series.start, event)
     };
-    let mut rule = series.recurrence.clone().unwrap_or_else(|| "{}".into());
-    let title = series.title.to_lowercase();
-    if recurrence::parse_rule(&rule).is_none()
-        && (title.contains("standup") || title.contains("daily"))
-    {
-        rule = WEEKDAY_FALLBACK_RULE.into();
-    }
-    let exceptions: Vec<Exception> = relations
+    let rule = series
+        .recurrence
+        .as_deref()
+        .and_then(recurrence::parse_rule)
+        .or_else(|| {
+            let title = series.title.to_lowercase();
+            if title.contains("standup") || title.contains("daily") {
+                recurrence::parse_rule(WEEKDAY_FALLBACK_RULE)
+            } else {
+                None
+            }
+        });
+    let exceptions: Vec<i64> = relations
         .exceptions
         .get(&series.id)
         .into_iter()
         .flatten()
-        .map(|row| Exception {
-            date_ms: instant::unix_millis(row.exception_date),
-            kind: if row.r#type == "deleted" {
-                ExceptionType::Deleted
-            } else {
-                ExceptionType::Modified
-            },
-        })
+        .map(|row| instant::unix_millis(row.exception_date))
         .collect();
     let start_ms = instant::unix_millis(series.start);
     let duration_ms = instant::unix_millis(series.end) - start_ms;
     let instances = recurrence::generate_instances(
         start_ms,
-        &rule,
+        rule,
         instant::unix_millis(range_start),
         instant::unix_millis(range_end),
         &exceptions,

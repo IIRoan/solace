@@ -7,7 +7,6 @@ import type {
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 export const MAIL_HOME_ROUTE = "/mail";
-export const SETTINGS_MAIL_ROUTE = "/settings/mail";
 
 export function mailMessageRoute(messageId: string): string {
   return `${MAIL_HOME_ROUTE}/message/${encodeURIComponent(messageId)}`;

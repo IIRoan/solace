@@ -16,11 +16,10 @@ import {
   useUpdateSubscription,
 } from "../../hooks/use-calendar-management";
 import { useToggleCalendarVisibility } from "../../hooks/use-toggle-calendar-visibility";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { isNamedCalendarColor, resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
 import {
   formatLastSync,
   getSubscriptionType,
-  isNamedCalendarColor,
   validateEditableSubscriptionInput,
   type SubscriptionFieldErrors,
 } from "../../lib/subscription-utils";

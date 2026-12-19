@@ -46,29 +46,18 @@ interface TimelineColumnEvent {
 function getAdjustedEventInterval(
   event: CalendarEvent,
   day: Date,
+  bounds: { start: Date; end: Date },
   timezone?: string,
 ) {
-  const eventStart = new Date(event.start);
-  const eventEnd = new Date(event.end);
-
-  if (timezone) {
-    const { start: dayStart, end: dayEnd } = getZonedDayUtcBounds(day, timezone);
-
-    return {
-      start: isSameCalendarDayInTimezone(eventStart, day, timezone)
-        ? eventStart
-        : dayStart,
-      end: isSameCalendarDayInTimezone(eventEnd, day, timezone)
-        ? eventEnd
-        : dayEnd,
-    };
-  }
-
-  const dayStart = startOfDay(day);
+  const start = new Date(event.start);
+  const end = new Date(event.end);
+  const onDay = (instant: Date) => timezone
+    ? isSameCalendarDayInTimezone(instant, day, timezone)
+    : isSameDay(day, instant);
 
   return {
-    start: isSameDay(day, eventStart) ? eventStart : dayStart,
-    end: isSameDay(day, eventEnd) ? eventEnd : addHours(dayStart, 24),
+    start: onDay(start) ? start : bounds.start,
+    end: onDay(end) ? end : bounds.end,
   };
 }
 
@@ -100,9 +89,7 @@ function calculateEqualColumns(columnCount: number, columnIndex: number) {
 }
 
 function buildOverlapClusters(
-  events: CalendarEvent[],
-  day: Date,
-  timezone?: string,
+  items: TimelineColumnEvent[],
 ): Map<CalendarEvent, CalendarEvent[]> {
   const parent = new Map<CalendarEvent, CalendarEvent>();
 
@@ -123,28 +110,24 @@ function buildOverlapClusters(
     }
   }
 
-  for (const event of events) {
+  for (const { event } of items) {
     parent.set(event, event);
   }
 
-  for (let i = 0; i < events.length; i++) {
-    for (let j = i + 1; j < events.length; j++) {
-      const left = events[i]!; // Both indices are bounded by their loop guards.
-      const right = events[j]!;
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const left = items[i];
+      const right = items[j];
+      if (!left || !right) continue;
 
-      if (
-        areIntervalsOverlapping(
-          getAdjustedEventInterval(left, day, timezone),
-          getAdjustedEventInterval(right, day, timezone),
-        )
-      ) {
-        union(left, right);
+      if (areIntervalsOverlapping(left, right)) {
+        union(left.event, right.event);
       }
     }
   }
 
   const clustersByRoot = new Map<CalendarEvent, CalendarEvent[]>();
-  for (const event of events) {
+  for (const { event } of items) {
     const root = find(event);
     const cluster = clustersByRoot.get(root) ?? [];
     cluster.push(event);
@@ -152,7 +135,7 @@ function buildOverlapClusters(
   }
 
   const eventCluster = new Map<CalendarEvent, CalendarEvent[]>();
-  for (const event of events) {
+  for (const { event } of items) {
     eventCluster.set(event, clustersByRoot.get(find(event)) ?? [event]);
   }
 
@@ -257,12 +240,21 @@ export function layoutTimelineEvents(
     timezone,
   }: TimelineLayoutOptions,
 ): PositionedTimelineEvent[] {
-  const sortedEvents = sortTimelineEvents(events, sortByDurationOnTie);
+  if (!events.length) return [];
+  const bounds = timezone
+    ? getZonedDayUtcBounds(day, timezone)
+    : { start: startOfDay(day), end: addHours(startOfDay(day), 24) };
+  const sortedEvents: TimelineColumnEvent[] = sortTimelineEvents(
+    events,
+    sortByDurationOnTie,
+  ).map((event) => ({
+    event,
+    ...getAdjustedEventInterval(event, day, bounds, timezone),
+  }));
   const columns: TimelineColumnEvent[][] = [];
   const eventColumnMapping = new Map<CalendarEvent, number>();
 
-  sortedEvents.forEach((event) => {
-    const adjustedInterval = getAdjustedEventInterval(event, day, timezone);
+  sortedEvents.forEach((item) => {
     let columnIndex = 0;
     let placed = false;
 
@@ -274,10 +266,7 @@ export function layoutTimelineEvents(
         placed = true;
       } else {
         const overlaps = column.some((columnEvent) =>
-          areIntervalsOverlapping(adjustedInterval, {
-            start: columnEvent.start,
-            end: columnEvent.end,
-          }),
+          areIntervalsOverlapping(item, columnEvent),
         );
 
         if (!overlaps) {
@@ -290,14 +279,14 @@ export function layoutTimelineEvents(
 
     const currentColumn = columns[columnIndex] ?? [];
     columns[columnIndex] = currentColumn;
-    currentColumn.push({ event, ...adjustedInterval });
-    eventColumnMapping.set(event, columnIndex);
+    currentColumn.push(item);
+    eventColumnMapping.set(item.event, columnIndex);
   });
 
-  const eventClusters = buildOverlapClusters(sortedEvents, day, timezone);
+  const eventClusters = buildOverlapClusters(sortedEvents);
   const clusterColumnCounts = new Map<CalendarEvent, number>();
 
-  for (const event of sortedEvents) {
+  for (const { event } of sortedEvents) {
     const cluster = eventClusters.get(event) ?? [event];
     clusterColumnCounts.set(
       event,
@@ -305,13 +294,12 @@ export function layoutTimelineEvents(
     );
   }
 
-  return sortedEvents.map((event) => {
-    const adjustedInterval = getAdjustedEventInterval(event, day, timezone);
-    const dayStart = timezone
-      ? getZonedDayUtcBounds(day, timezone).start
-      : startOfDay(day);
-    const start = differenceInMinutes(adjustedInterval.start, dayStart) / 60;
-    const end = differenceInMinutes(adjustedInterval.end, dayStart) / 60;
+  const dayStart = bounds.start;
+
+  return sortedEvents.map((item) => {
+    const { event } = item;
+    const start = differenceInMinutes(item.start, dayStart) / 60;
+    const end = differenceInMinutes(item.end, dayStart) / 60;
     const top = (start - startHour) * cellHeight;
     const height = Math.max((end - start) * cellHeight, minHeight);
     const columnIndex = eventColumnMapping.get(event) ?? 0;

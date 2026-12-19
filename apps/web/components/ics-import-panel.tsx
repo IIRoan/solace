@@ -4,6 +4,7 @@ import { useId, useRef, useState, type ChangeEvent } from "react";
 import {
   getErrorMessage,
   partitionCalendarsByKind,
+  type Calendar,
 } from "@workspace/calendar-core";
 import { getColorSwatchValue } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
@@ -17,7 +18,6 @@ import {
 } from "lucide-react";
 
 import { useImportIcs } from "@/hooks/use-import-ics";
-import type { Calendar } from "@/lib/types/calendar";
 import { PaletteSection, PaletteView } from "./command-palette/palette-ui";
 import { PALETTE_ROW_CLASS } from "./command-palette/palette-styles";
 

@@ -254,7 +254,8 @@ function darkenEmailColors(html: string, canvasLightness: number): string {
         if (!rawName) return token;
         const name = rawName.toLowerCase();
         if (closing) {
-          const index = open.map((element) => element.name).lastIndexOf(name);
+          let index = open.length - 1;
+          while (index >= 0 && open[index]?.name !== name) index -= 1;
           if (index >= 0) open.length = index;
           return token;
         }
@@ -311,7 +312,7 @@ function processEmailHtmlInternal(
   const keepsOwnDarkColors = isDark && DARK_SCHEME_PATTERN.test(html);
   if (flattenFrame) processed = flattenEmailFrame(dropViewportHeights(processed), keepsOwnDarkColors);
 
-  if (isDark && !keepsOwnDarkColors) {
+  if (isDark && !keepsOwnDarkColors && !onBlockedTracker) {
     processed = darkenEmailColors(processed, canvasLightnessOf(canvasColor));
   } else if (!isDark) {
     processed = processed.replace(DARK_MEDIA_BLOCK_PATTERN, "");
@@ -583,9 +584,14 @@ export function buildEmailHtmlDocument({
   return `<!DOCTYPE html><html><head><meta charset="utf-8">${viewport}<meta name="color-scheme" content="${scheme}">${csp}<meta name="referrer" content="no-referrer"><base target="_blank"><style>*{box-sizing:border-box}html,body{margin:0;padding:0;color-scheme:${scheme}}body{background:${bg};font-family:system-ui,-apple-system,"Helvetica Neue",sans-serif;font-size:${fontSize}px;line-height:1.6;color:${fg};overflow-wrap:break-word}img{max-width:100%;height:auto}${layoutStyles}${richTextStyles}p{margin:0 0 1em}p:last-child{margin:0}p:has(+style:last-child){margin:0}</style></head><body>${content}${pageStyles}</body></html>`;
 }
 
+const elementPatterns = {
+  body: /<body\b[^<>]*>/i,
+  head: /<head\b[^<>]*>/i,
+};
+
 /** Content of the first `name` element, found with bounded scans because this runs on unsanitized mail. */
-function elementContent(html: string, lowerHtml: string, name: string): string | null {
-  const open = new RegExp(`<${name}\\b[^<>]*>`, "i").exec(html);
+function elementContent(html: string, lowerHtml: string, name: keyof typeof elementPatterns): string | null {
+  const open = elementPatterns[name].exec(html);
   if (!open) return null;
   const start = open.index + open[0].length;
   const end = lowerHtml.indexOf(`</${name}`, start);
@@ -736,16 +742,35 @@ function isTrackingPixelTag(tag: string): boolean {
   return (width != null && width > 0 && width <= 2) || (height != null && height > 0 && height <= 2);
 }
 
-function getAttribute(tag: string, name: string): string | null {
-  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+function attributePattern(name: string): RegExp {
+  return new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+}
+
+const attributePatterns = {
+  width: attributePattern("width"),
+  height: attributePattern("height"),
+  style: attributePattern("style"),
+};
+
+function getAttribute(tag: string, name: keyof typeof attributePatterns): string | null {
+  const match = tag.match(attributePatterns[name]);
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
 }
 
-function parseStyleSize(tag: string, prop: string): number | null {
+function sizePattern(name: string): RegExp {
+  return new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([0-9.]+)\\s*(?:px)?`, "i");
+}
+
+const sizePatterns = {
+  width: sizePattern("width"),
+  height: sizePattern("height"),
+};
+
+function parseStyleSize(tag: string, prop: keyof typeof sizePatterns): number | null {
   const style = getAttribute(tag, "style");
   if (!style) return null;
 
-  const match = style.match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)\\s*(?:px)?`, "i"));
+  const match = style.match(sizePatterns[prop]);
   return parseCssSize(match?.[1] ?? null);
 }
 

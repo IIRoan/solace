@@ -20,7 +20,11 @@ pub struct HashError;
 
 /// Whether a password field holds a derived auth key, the only credential the API takes.
 pub fn is_auth_key(value: &str) -> bool {
-    value.strip_prefix(AUTH_KEY_PREFIX).is_some_and(|key| {
+    has_key_format(value, AUTH_KEY_PREFIX)
+}
+
+pub(crate) fn has_key_format(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|key| {
         key.len() == AUTH_KEY_CHARS
             && key
                 .bytes()

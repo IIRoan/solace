@@ -26,7 +26,7 @@ import { usePrefersReducedMotion } from "../../hooks/use-prefers-reduced-motion"
 import { MOTION_EASING, slideFadeIn } from "../../lib/motion";
 
 interface SidebarCalendarProps {
-  events?: CalendarEvent[];
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -43,6 +43,7 @@ const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
 
 export function SidebarCalendar({
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   prefetchRange,
   onDateSelect,
   className,
@@ -83,6 +84,7 @@ export function SidebarCalendar({
     calendars,
     visibleCalendarIds,
     getCachedEventsForRange,
+    subscribeToCachedEvents,
     prefetchRange,
     weekStartDay,
     timezone: resolvedTimezone,

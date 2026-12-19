@@ -68,6 +68,7 @@ export {
   hydrateEncryptedNameWithoutSession,
   isEncryptedJsonPayload,
   openEncryptedEvent,
+  openEncryptedEvents,
   parseEncryptedJsonPayload,
   shouldEncryptEventContent,
   withoutPlaintextEventContent,

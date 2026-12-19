@@ -4,10 +4,6 @@ import React, {
   useState,
 } from "react";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface MailSelectionContextValue {
   /** The id of the mailbox currently being viewed, or null before init. */
   selectedMailboxId: string | null;
@@ -18,17 +14,9 @@ export interface MailSelectionContextValue {
   setReaderOrder: (ids: string[]) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
-
 const MailSelectionContext = createContext<MailSelectionContextValue | null>(
   null,
 );
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 export function MailSelectionProvider({
   children,
@@ -54,10 +42,6 @@ export function MailSelectionProvider({
     </MailSelectionContext.Provider>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Hook
-// ---------------------------------------------------------------------------
 
 export function useMailSelection(): MailSelectionContextValue {
   const ctx = useContext(MailSelectionContext);

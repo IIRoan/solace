@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import React, { act } from "react";
 import {
@@ -322,7 +323,7 @@ describe("LoginForm", () => {
 
   async function renderForm() {
     await act(async () => {
-      root.render(<LoginForm />);
+      root.render(<QueryClientProvider client={new QueryClient()}><LoginForm /></QueryClientProvider>);
       await Promise.resolve();
     });
   }
@@ -865,6 +866,51 @@ describe("LoginForm", () => {
 
     expect(mockPasskeySignIn).toHaveBeenCalledWith();
     expect(mockCompleteAuthNavigation).toHaveBeenCalledWith("/calendar");
+  });
+
+  it("debounces both sign-up fields and cancels the link token on edit", async () => {
+    jest.useFakeTimers();
+    mockSearchParams = new URLSearchParams("invite=original");
+    await renderForm();
+    const email = container.querySelector<HTMLInputElement>("#desired-email");
+    const invite = container.querySelector<HTMLInputElement>("#invite-token");
+    if (!email || !invite) throw new Error("Missing sign-up fields");
+    act(() => {
+      setInputValue(email, "First");
+      setInputValue(email, "Second");
+      setInputValue(invite, "replacement");
+    });
+    await act(async () => jest.advanceTimersByTimeAsync(499));
+    expect(mockCheckEmailAvailability).not.toHaveBeenCalled();
+    expect(mockValidateInviteToken).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTimeAsync(10));
+    expect(mockCheckEmailAvailability).toHaveBeenCalledTimes(1);
+    expect(mockCheckEmailAvailability).toHaveBeenCalledWith("second");
+    expect(mockValidateInviteToken).toHaveBeenCalledTimes(1);
+    expect(mockValidateInviteToken).toHaveBeenCalledWith("replacement");
+    expect(container.textContent).toContain("Valid — invited by Avery");
+  });
+
+  it("ignores an earlier invite validation after the user replaces the token", async () => {
+    jest.useFakeTimers();
+    mockSearchParams = new URLSearchParams("invite=original");
+    let finish = () => {};
+    mockValidateInviteToken.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ valid: false, reason: "Old response" });
+    }));
+    await renderForm();
+    await act(async () => jest.advanceTimersByTimeAsync(510));
+    expect(mockValidateInviteToken).toHaveBeenCalledWith("original");
+    const invite = container.querySelector<HTMLInputElement>("#invite-token");
+    if (!invite) throw new Error("Missing invite field");
+    act(() => setInputValue(invite, "replacement"));
+    await act(async () => jest.advanceTimersByTimeAsync(510));
+    await act(async () => {
+      finish();
+      await jest.advanceTimersByTimeAsync(10);
+    });
+    expect(container.textContent).toContain("Valid — invited by Avery");
+    expect(container.textContent).not.toContain("Old response");
   });
 
   it("pre-fills the invite token from the ?invite= URL param and switches to sign-up mode", async () => {

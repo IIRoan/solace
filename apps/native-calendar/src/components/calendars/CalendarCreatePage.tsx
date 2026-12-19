@@ -1,11 +1,8 @@
+import { CALENDAR_NAME_MAX_LENGTH, validateCalendarName } from "../../lib/calendar-name";
 import React, { useRef, useState } from "react";
 import { Platform } from "react-native";
 import type { EventColor } from "@workspace/calendar-core";
 import { useCreateCalendar } from "../../hooks/use-calendar-management";
-import {
-  CALENDAR_NAME_MAX_LENGTH,
-  validateCalendarName,
-} from "../../lib/calendars-sheet-model";
 import { ColorPicker } from "../event/ColorPicker";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {

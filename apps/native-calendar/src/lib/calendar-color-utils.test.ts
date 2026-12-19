@@ -182,3 +182,12 @@ describe("calendar-color-utils", () => {
     });
   });
 });
+
+it("reuses a colour only within its theme", () => {
+  const light = resolveEventBlockColor("blue", nativeLightTheme);
+  expect(resolveEventBlockColor("blue", nativeDarkTheme)).not.toEqual(light);
+  expect(resolveEventBlockColor("blue", nativeLightTheme)).toBe(light);
+  expect(resolveCalendarSwatchColor("blue", nativeDarkTheme)).not.toEqual(
+    resolveCalendarSwatchColor("blue", nativeLightTheme),
+  );
+});

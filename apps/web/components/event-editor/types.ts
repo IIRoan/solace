@@ -1,10 +1,9 @@
 import type { ComponentProps, ReactNode } from "react";
-import type { EventCategory } from "@workspace/calendar-core";
+import type { EventCategory, UserSettings } from "@workspace/calendar-core";
 import type { Calendar } from "@workspace/ui/components/calendar";
 import { EncryptionStatusBadge } from "@workspace/ui/components/calendar";
 
 import { useEventForm } from "@/hooks/use-event-form";
-import type { UserSettings } from "@/lib/types/calendar";
 
 export type EventEditorFormState = ReturnType<typeof useEventForm>;
 export type EventEditorBadgeItem = ComponentProps<

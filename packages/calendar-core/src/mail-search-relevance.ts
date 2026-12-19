@@ -130,13 +130,27 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function tokenMatchesInText(normalizedValue: string, token: string): boolean {
-  if (!token) return false;
-  const pattern = new RegExp(
-    `(?:^|[\\s@._+-])${escapeRegExp(token)}(?:$|[\\s@._+-])`,
-    "u",
-  );
-  return pattern.test(` ${normalizedValue} `);
+type SearchQueryMatcher = {
+  tokens: string[];
+  /** Each token with its whole-word pattern, built once per query. */
+  terms: { token: string; wholeWord: RegExp }[];
+  phrase: string;
+};
+
+function toSearchQueryMatcher(query: string): SearchQueryMatcher | null {
+  const tokens = tokenizeSearchQuery(query);
+  if (tokens.length === 0) return null;
+  return {
+    tokens,
+    terms: tokens.map((token) => ({
+      token,
+      wholeWord: new RegExp(
+        `(?:^|[\\s@._+-])${escapeRegExp(token)}(?:$|[\\s@._+-])`,
+        "u",
+      ),
+    })),
+    phrase: normalizeSearchText(query),
+  };
 }
 
 /** Prefix/fuzzy hits weigh below exact matches so partial or typo results rank under an exact hit. */
@@ -198,12 +212,10 @@ function fuzzyTokenMatchesWords(words: string[], token: string): boolean {
 
 function scoreFields(
   fields: SearchField[],
-  query: string,
+  query: SearchQueryMatcher,
 ): MailSearchScore | null {
-  const queryTokens = tokenizeSearchQuery(query);
-  if (queryTokens.length === 0) return null;
-
-  const normalizedPhrase = normalizeSearchText(query);
+  const queryTokens = query.tokens;
+  const normalizedPhrase = query.phrase;
   const matchedFields = new Set<string>();
   let score = 0;
   let snippetSource = "";
@@ -213,11 +225,12 @@ function scoreFields(
     if (!normalizedValue) continue;
 
     const words = splitToWords(normalizedValue);
+    const spaced = ` ${normalizedValue} `;
     let exactCount = 0;
     let prefixCount = 0;
     let fuzzyCount = 0;
-    for (const token of queryTokens) {
-      if (tokenMatchesInText(normalizedValue, token)) {
+    for (const { token, wholeWord } of query.terms) {
+      if (wholeWord.test(spaced)) {
         exactCount++;
       } else if (prefixTokenMatchesWords(words, token)) {
         prefixCount++;
@@ -258,9 +271,9 @@ function scoreFields(
   };
 }
 
-export function scoreMailSearchMessage(
+function scoreMessage(
   message: MailSearchScorableMessage,
-  query: string,
+  query: SearchQueryMatcher,
 ): MailSearchScore | null {
   const attachmentText = (message.attachments ?? [])
     .map((attachment) => `${attachment.name ?? ""} ${attachment.type ?? ""}`)
@@ -305,6 +318,14 @@ export function scoreMailSearchMessage(
   };
 }
 
+export function scoreMailSearchMessage(
+  message: MailSearchScorableMessage,
+  query: string,
+): MailSearchScore | null {
+  const matcher = toSearchQueryMatcher(query);
+  return matcher ? scoreMessage(message, matcher) : null;
+}
+
 export function sortMailMessagesBySearchRelevance<T extends MailSearchScorableMessage>(
   messages: T[],
   query: string,
@@ -312,11 +333,12 @@ export function sortMailMessagesBySearchRelevance<T extends MailSearchScorableMe
   const trimmed = query.trim();
   if (!trimmed || messages.length <= 1) return messages;
 
+  const matcher = toSearchQueryMatcher(trimmed);
   const ranked = messages
     .map((message, index) => ({
       message,
       index,
-      scored: scoreMailSearchMessage(message, trimmed),
+      scored: matcher ? scoreMessage(message, matcher) : null,
     }))
     .sort((left, right) => {
       const leftScore = left.scored?.score;
@@ -336,13 +358,7 @@ export function sortMailMessagesBySearchRelevance<T extends MailSearchScorableMe
         return rightScore - leftScore;
       }
 
-      if (left.index !== right.index) {
-        return left.index - right.index;
-      }
-
-      const leftTime = left.message.receivedAt ?? "";
-      const rightTime = right.message.receivedAt ?? "";
-      return rightTime.localeCompare(leftTime);
+      return left.index - right.index;
     });
 
   return ranked.map((entry) => entry.message);

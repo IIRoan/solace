@@ -1,3 +1,5 @@
+import { buildIcsCalendar, type IcsBuildEventInput } from "@workspace/calendar-ics";
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import { parseIcsImport } from "../ics-import";
 import { MAX_EVENT_PARTICIPANTS } from "../route-schemas";
 
@@ -5,6 +7,38 @@ const wrap = (event: string) =>
   `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Private\r\n${event}\r\nEND:VCALENDAR`;
 
 describe("on-device ICS import", () => {
+  it("round-trips a weekly 09:00 Amsterdam series that stays at 09:00 in July", () => {
+    const weekly: IcsBuildEventInput = {
+      uid: "series@solace-calendar.local",
+      title: "Standup",
+      start: new Date("2026-01-05T08:00:00.000Z"),
+      end: new Date("2026-01-05T08:30:00.000Z"),
+      timezone: "Europe/Amsterdam",
+      recurrence: { frequency: "weekly", interval: 1 },
+    };
+    const [series] = parseIcsImport(buildIcsCalendar({ calendar: { name: "Work" }, events: [weekly] })).events;
+    expect(series?.timezone).toBe("Europe/Amsterdam");
+    expect(series?.start).toBe(weekly.start.toISOString());
+    if (!series?.recurrence) throw new Error("The series lost its rule");
+
+    const [july] = RecurrenceEngine.generateInstances(
+      {
+        id: series.sourceUid,
+        start: new Date(series.start),
+        end: new Date(series.end),
+        recurrence: series.recurrence,
+      },
+      new Date("2026-07-01T00:00:00.000Z"),
+      new Date("2026-07-08T00:00:00.000Z"),
+    );
+    const localTime = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Amsterdam",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(july?.date);
+    expect(localTime).toBe("09:00");
+  });
+
   it("parses multiple events, folded content, timezone and recurrence", () => {
     const result = parseIcsImport(
       wrap(`BEGIN:VEVENT

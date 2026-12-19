@@ -21,6 +21,7 @@ import { getActiveE2eeSession } from "../lib/e2ee-session";
 import {
   clearRecoverableStoredDevice,
   registerDeviceForSession,
+  readOwnDeviceKeys,
   unwrapStoredDeviceKeys,
 } from "../lib/native-e2ee-provider";
 import { readChunkedSecureValue } from "../lib/secure-store-chunked";
@@ -1016,7 +1017,7 @@ describe("E2eeProvider", () => {
       const restored = await unwrapStoredDeviceKeys(
         real,
         privateKey,
-        local.deviceId,
+        await readOwnDeviceKeys(local.deviceId),
       );
       if (!restored) throw new Error("The local device key was not retained.");
       await expect(
@@ -1484,6 +1485,9 @@ describe("E2eeProvider", () => {
     });
     await flushBootstrap();
 
+    expect(
+      mockGetItemAsync.mock.calls.filter(([key]) => key === "E2EE_DEVICE_KEYS"),
+    ).toHaveLength(1);
     expect(mockDeleteItemAsync).toHaveBeenCalledWith("E2EE_ENVELOPE_SALT");
   });
 

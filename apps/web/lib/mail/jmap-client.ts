@@ -28,8 +28,6 @@ import {
   DEFAULT_JMAP_UPLOAD_TTL_MS,
   MailBlobUploadRegistry,
   isBlobUploadExpired,
-  extractTextQueryFromJmapFilter,
-  toJmapTextQuery,
   type MailMessageFlags,
   AUTH_RESULTS_JMAP_PROPERTY,
   CONTENT_TYPE_JMAP_PROPERTY,
@@ -503,112 +501,6 @@ export class StalwartJmapClient extends JmapMailClient {
     };
   }
 
-  async getMailboxMessages(
-    session: JmapSession,
-    mailboxId: string,
-    options: { limit?: number; position?: number } = {},
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
-    return this.queryMessages(
-      session,
-      { filter: { inMailbox: mailboxId }, limit, position },
-      { properties: EMAIL_LIST_GET_PROPERTIES },
-    );
-  }
-
-  async searchMailboxMessages(
-    session: JmapSession,
-    mailboxId: string,
-    query: string,
-    limit = this.getDefaultSearchPageSize(),
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    return this.queryMessages(
-      session,
-      { filter: { inMailbox: mailboxId, text: toJmapTextQuery(query) }, limit, position: 0 },
-      { properties: EMAIL_LIST_GET_PROPERTIES },
-      query,
-    );
-  }
-
-  async searchMailboxMessagesWithFilter(
-    session: JmapSession,
-    mailboxId: string,
-    filter: Record<string, unknown>,
-    limit = this.getDefaultSearchPageSize(),
-    position = 0,
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    return this.queryMessages(
-      session,
-      {
-        filter: filter.inMailbox || filter.operator ? filter : { inMailbox: mailboxId, ...filter },
-        limit,
-        position,
-        calculateTotal: true,
-      },
-      { properties: EMAIL_LIST_GET_PROPERTIES },
-      extractTextQueryFromJmapFilter(filter),
-    );
-  }
-
-  async getMailboxMessagesForThread(
-    session: JmapSession,
-    mailboxIds: string[],
-    threadIds: string[],
-    limit = 50,
-  ): Promise<JmapEmailMessage[]> {
-    if (threadIds.length === 0 || mailboxIds.length === 0) return [];
-    const accountId = this.requirePrimaryAccountId(session);
-
-    const allFilterConditions = mailboxIds.map((id) => ({
-      inMailbox: id,
-    }));
-
-    const envelope = await this.call(
-      session,
-      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      [
-        [
-          "Email/query",
-          {
-            accountId,
-            filter: {
-              operator: "AND",
-              conditions: [
-                { operator: "OR", conditions: allFilterConditions },
-                {
-                  operator: "OR",
-                  conditions: threadIds.map((tid) => ({ threadId: tid })),
-                },
-              ],
-            },
-            sort: [{ property: "receivedAt", isAscending: false }],
-            limit,
-            position: 0,
-          },
-          "q1",
-        ],
-        [
-          "Email/get",
-          {
-            accountId,
-            "#ids": {
-              resultOf: "q1",
-              name: "Email/query",
-              path: "/ids",
-            },
-            properties: [...EMAIL_LIST_GET_PROPERTIES],
-          },
-          "g1",
-        ],
-      ],
-    );
-    const result = this.getMethodResult<{ list?: JmapEmailMessage[] }>(
-      envelope,
-      "Email/get",
-    );
-    return result.list ?? [];
-  }
-
   async getMailboxMessagesByIds(
     session: JmapSession,
     mailboxIds: string[],
@@ -664,26 +556,6 @@ export class StalwartJmapClient extends JmapMailClient {
     return { messages: result.list ?? [], total: queryResult.total ?? 0 };
   }
 
-  async getMailboxMessagesForIndex(
-    session: JmapSession,
-    mailboxId: string,
-    options: { limit?: number; position?: number } = {},
-  ): Promise<{
-    messages: JmapEmailMessage[];
-    total: number;
-    queryState?: string;
-  }> {
-    const { ids, total, queryState } = await this.getMailboxMessageIds(
-      session,
-      mailboxId,
-      options,
-    );
-    const messages = await this.getMessagesByIds(session, ids, {
-      includeBodies: true,
-    });
-    return { messages, total, queryState };
-  }
-
   /** A mailbox's newest ids with only their read, flag and folder state, so a list already held refreshes without downloading it again. */
   async getMailboxMessageFlags(
     session: JmapSession,
@@ -728,32 +600,19 @@ export class StalwartJmapClient extends JmapMailClient {
     return { flags, total: query.total ?? 0 };
   }
 
+  protected readonly emailViews = {
+    row: { properties: EMAIL_LIST_GET_PROPERTIES },
+    search: { properties: EMAIL_LIST_GET_PROPERTIES },
+    index: { properties: EMAIL_FULL_GET_PROPERTIES, bodies: "text" },
+    detail: { properties: EMAIL_FULL_GET_PROPERTIES, bodies: "text" },
+  } as const;
+
   async getMessagesByIds(
     session: JmapSession,
     ids: string[],
     options: GetMessagesOptions = {},
   ): Promise<JmapEmailMessage[]> {
-    const includeBodies = options.includeBodies ?? true;
-    const { list } = await this.getEmails<JmapEmailMessage>(session, ids, {
-      properties: [
-        ...(includeBodies ? EMAIL_FULL_GET_PROPERTIES : EMAIL_LIST_GET_PROPERTIES),
-      ],
-      ...(includeBodies
-        ? {
-            fetchTextBodyValues: true,
-            fetchHTMLBodyValues: true,
-          }
-        : {}),
-    });
-    return list;
-  }
-
-  async getThreadMessages(
-    session: JmapSession,
-    threadId: string,
-  ): Promise<JmapEmailMessage[]> {
-    const emailIds = await this.getThreadMessageIds(session, threadId);
-    return this.getMessagesByIds(session, emailIds, { includeBodies: false });
+    return this.readMessages(session, ids, options.includeBodies === false ? "row" : "detail");
   }
 
   async uploadBlob(
@@ -860,26 +719,6 @@ export class StalwartJmapClient extends JmapMailClient {
       },
     });
     return result;
-  }
-
-  async uploadPreparedAttachments(
-    session: JmapSession,
-    attachments: PreparedOutgoingAttachment[],
-  ): Promise<JmapAttachmentInput[]> {
-    if (attachments.length === 0) {
-      return [];
-    }
-
-    const concurrency =
-      this.mailServerPolicy?.maxConcurrentUploads ?? attachments.length;
-
-    return runTasksWithConcurrencyLimit(
-      attachments.map(
-        (attachment) => () =>
-          this.uploadPreparedAttachment(session, attachment),
-      ),
-      concurrency,
-    );
   }
 
   async uploadTextBlob(

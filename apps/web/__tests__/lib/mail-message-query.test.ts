@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 
 import {
   fetchMailMessageById,
+  prefetchMailMessageBodies,
   findCachedMailMessage,
   mergeMessageIntoMailboxCaches,
   seedMailMessageCache,
@@ -20,6 +21,25 @@ function message(
 }
 
 describe("mail message query cache", () => {
+  it("batches missing bodies and preserves locally edited keywords", async () => {
+    const queryClient = new QueryClient();
+    const calls: string[][] = [];
+    queryClient.setQueryData(mailQueryKeys.message("a"), message({ id: "a", keywords: { $seen: true } }));
+    await prefetchMailMessageBodies(queryClient, {
+      client: {
+        getMessagesByIds: async (_: unknown, ids: string[]) => {
+          calls.push(ids);
+          return ids.map((id) => message({ id, keywords: {}, bodyValues: {} }));
+        },
+      },
+      session: { apiUrl: "http://localhost", accounts: {}, primaryAccounts: {} },
+      messageIds: ["a", "b"],
+    });
+    expect(calls).toEqual([["a", "b"]]);
+    expect(findCachedMailMessage(queryClient, "a")?.keywords).toEqual({ $seen: true });
+    expect(findCachedMailMessage(queryClient, "b")?.bodyValues).toEqual({});
+  });
+
   it("finds a message from mailbox list cache", () => {
     const queryClient = new QueryClient();
     seedMailMessageCache(

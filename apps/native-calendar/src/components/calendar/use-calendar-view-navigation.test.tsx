@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { formatCalendarDayKey } from "@workspace/calendar-core";
@@ -10,6 +11,8 @@ import {
 import type { NativeTimelineCalendarHandle } from "./NativeTimelineCalendar";
 import { useCalendarViewNavigation } from "./use-calendar-view-navigation";
 
+jest.mock("@workspace/native-core/lib/api", () => ({ calendarApiService: {} }));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({}));
 jest.mock("../../providers/SheetProvider", () => ({
   useSheet: () => ({ openEventSheet: () => undefined }),
 }));
@@ -54,14 +57,16 @@ describe("useCalendarViewNavigation in 3-day view", () => {
     let navigation: Navigation | undefined;
     act(() => {
       root.render(
-        <CalendarViewProvider>
-          <Probe
-            selectedDate={new Date(2026, 10, 4)}
-            onNavigation={(next) => {
-              navigation = next;
-            }}
-          />
-        </CalendarViewProvider>,
+        <QueryClientProvider client={new QueryClient()}>
+          <CalendarViewProvider>
+            <Probe
+              selectedDate={new Date(2026, 10, 4)}
+              onNavigation={(next) => {
+                navigation = next;
+              }}
+            />
+          </CalendarViewProvider>
+        </QueryClientProvider>,
       );
     });
 

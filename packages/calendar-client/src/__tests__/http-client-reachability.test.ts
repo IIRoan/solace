@@ -1,11 +1,17 @@
-import { afterEach, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { getReachability, reportReachability } from "@workspace/calendar-core";
 import { HttpClient } from "../http-client";
 
 const originalFetch = globalThis.fetch;
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   reportReachability("api", true);
+  jest.runOnlyPendingTimers();
+  jest.useRealTimers();
 });
 
 const client = new HttpClient({ baseURL: "https://fixture.test" });
@@ -35,4 +41,7 @@ it("treats an ordinary error answer as a reachable API", async () => {
   );
   await expect(client.get("/api/settings", { retries: 0 })).rejects.toMatchObject({ statusCode: 401 });
   expect(getReachability().unreachable).toEqual([]);
+  expect(getReachability().recovered).toEqual(["api"]);
+  jest.runOnlyPendingTimers();
+  expect(getReachability().recovered).toEqual([]);
 });

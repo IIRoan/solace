@@ -8,11 +8,6 @@ import {
 } from "@workspace/calendar-core";
 import { isTimelineCalendarView } from "../../lib/calendar-views";
 
-/** Month-only title for the calendar tab toolbar (e.g. "Jun 2025"). */
-export function formatCalendarToolbarTitle(currentDate: Date): string {
-  return format(currentDate, "MMM yyyy");
-}
-
 /** Timelines preview the swiped page via `currentDate`; month and agenda only move on commit, so they follow `selectedDate`. */
 export function resolveCalendarSwitcherDate({
   view,

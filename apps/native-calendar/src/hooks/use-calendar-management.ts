@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { useFeedSync } from "@workspace/calendar-client/use-feed-sync";
 import {
   feedSyncUrl,
+  formatIcsImportSummary,
   getErrorMessage,
   type CalendarSubscription,
   type CreateCalendarRequest,
@@ -14,6 +15,7 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { calendarsQueryOptions } from "../lib/calendar-query-options";
 
 export type DeleteCalendarAction = "delete_events" | "move_events";
 
@@ -38,10 +40,7 @@ function invalidateCalendarData(
 }
 
 export function useCalendars() {
-  return useQuery({
-    queryKey: QUERY_KEYS.calendars(),
-    queryFn: () => calendarApiService.getCalendars(),
-  });
+  return useQuery(calendarsQueryOptions);
 }
 
 export function useCalendarSubscriptions() {
@@ -99,16 +98,9 @@ export function useSyncSubscription() {
   return useMutation({
     mutationFn: (subscription: CalendarSubscription) =>
       calendarApiService.syncSubscription(subscription.id, feedSyncUrl(subscription)),
-    onSuccess: (result) => {
+    onSuccess: () => {
       invalidateCalendarData(queryClient, { subscriptions: true });
-      if (result.status === "error") {
-        toast(
-          result.message ?? result.errors?.join("\n") ?? "The calendar feed returned an error.",
-          "error",
-        );
-      } else {
-        toast("Calendar synced");
-      }
+      toast("Calendar synced");
     },
     onError: (error) => toast(getErrorMessage(error, "Failed to sync calendar"), "error"),
   });
@@ -172,11 +164,7 @@ export function useImportIcs() {
       calendarApiService.importICS(request),
     onSuccess: (result) => {
       invalidateCalendarData(queryClient);
-      toast(
-        `Imported ${result.eventsCreated} of ${result.eventsTotal} events${
-          result.calendarName ? ` into ${result.calendarName}` : ""
-        }`,
-      );
+      toast(formatIcsImportSummary(result));
     },
     onError: (error) => toast(getErrorMessage(error, "Failed to import .ics file"), "error"),
   });

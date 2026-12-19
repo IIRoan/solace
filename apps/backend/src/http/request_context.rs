@@ -1,18 +1,23 @@
-//! The request id (`x-request-id` when sane, else a UUID) and the sanitized method and URL, available to error rendering.
+//! The request id (`x-request-id` when sane, else a UUID) and the method and URI, available to error rendering.
 
 use axum::extract::Request;
+use axum::http::{Method, Uri};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use crate::telemetry;
-
 const MAX_REQUEST_ID_LENGTH: usize = 128;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RequestContext {
     pub id: String,
-    pub method: String,
-    pub url: String,
+    pub method: Method,
+    uri: Uri,
+}
+
+impl RequestContext {
+    pub fn sanitized_url(&self) -> String {
+        crate::telemetry::sanitize_request_url(&self.uri.to_string())
+    }
 }
 
 tokio::task_local! {
@@ -33,8 +38,8 @@ pub async fn middleware(request: Request, next: Next) -> Response {
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
     let context = RequestContext {
         id,
-        method: request.method().to_string(),
-        url: telemetry::sanitize_request_url(&request.uri().to_string()),
+        method: request.method().clone(),
+        uri: request.uri().clone(),
     };
     CONTEXT.scope(context, next.run(request)).await
 }
@@ -44,8 +49,8 @@ pub async fn middleware(request: Request, next: Next) -> Response {
 pub async fn scoped<F: std::future::Future>(id: &str, future: F) -> F::Output {
     let context = RequestContext {
         id: id.to_owned(),
-        method: "GET".into(),
-        url: "/api/test".into(),
+        method: Method::GET,
+        uri: Uri::from_static("/api/test"),
     };
     CONTEXT.scope(context, future).await
 }

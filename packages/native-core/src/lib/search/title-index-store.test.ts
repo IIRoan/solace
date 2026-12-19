@@ -6,7 +6,6 @@ import {
 } from "../session-data-lifecycle";
 import {
   captureNativeTitleIndexRequest,
-  clearNativeTitleIndex,
   loadNativeTitleIndex,
   saveNativeTitleIndex,
   setNativeTitleIndexEnabled,
@@ -51,7 +50,7 @@ const documents = [
 
 describe("native title index storage lifecycle", () => {
   beforeEach(async () => {
-    await clearNativeTitleIndex();
+    await closeSessionData();
     activateSessionData("u1");
     await setNativeTitleIndexEnabled(true);
     jest.clearAllMocks();
@@ -94,7 +93,7 @@ describe("native title index storage lifecycle", () => {
       });
     const write = saveNativeTitleIndex({ accountId: "u1", documents });
     await entered.promise;
-    const closing = clearNativeTitleIndex();
+    const closing = closeSessionData();
     finish.resolve();
     await Promise.all([write, closing]);
     expect(Object.keys(mockFiles)).toHaveLength(0);
@@ -132,7 +131,10 @@ describe("native title index storage lifecycle", () => {
     jest
       .mocked(FileSystem.deleteAsync)
       .mockRejectedValueOnce(new Error("disk busy"));
-    await expect(clearNativeTitleIndex()).rejects.toThrow("cleanup");
+    await expect(closeSessionData()).rejects.toThrow(
+      "Some local session data could not be removed. Cleanup will retry.",
+    );
+    activateSessionData("u1");
     expect(SecureStore.deleteItemAsync).toHaveBeenCalled();
     expect(await saveNativeTitleIndex({ accountId: "u1", documents })).toBe(
       true,

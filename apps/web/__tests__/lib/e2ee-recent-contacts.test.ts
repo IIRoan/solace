@@ -32,7 +32,6 @@ import { calendarApiService } from "../../lib/calendar-api-service";
 import { getActiveE2eeSession } from "../../lib/e2ee-session";
 import {
   loadRecentContacts,
-  recordRecentContacts,
   saveRecentContacts,
 } from "../../lib/e2ee-recent-contacts";
 
@@ -142,25 +141,5 @@ describe("e2ee-recent-contacts", () => {
       encryptedContent: expect.any(String),
       encryptionKeyVersion: 1,
     });
-  });
-
-  it("records usage by merging into the encrypted payload", async () => {
-    const result = await recordRecentContacts(
-      [{ email: "bob@example.com" }],
-      "mail",
-    );
-
-    expect(result?.contacts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ email: "alice@example.com" }),
-        expect.objectContaining({ email: "bob@example.com" }),
-      ]),
-    );
-    expect(mockPutRecentContacts).toHaveBeenCalled();
-  });
-
-  it("skips recordRecentContacts when entries are empty", async () => {
-    await expect(recordRecentContacts([], "mail")).resolves.toBeNull();
-    expect(mockPutRecentContacts).not.toHaveBeenCalled();
   });
 });

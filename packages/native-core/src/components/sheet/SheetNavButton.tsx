@@ -1,20 +1,17 @@
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { useTheme } from "../../providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-
-// ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface SheetNavButtonProps {
   label: string;
   onPress: () => void;
 }
 
-// ─── Component ───────────────────────────────────────────────────────────────
-
 export function SheetNavButton({ label, onPress }: SheetNavButtonProps) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   return (
     <Pressable
@@ -28,8 +25,6 @@ export function SheetNavButton({ label, onPress }: SheetNavButtonProps) {
     </Pressable>
   );
 }
-
-// ─── Styles ─────────────────────────────────────────────────────────────────
 
 function createStyles(theme: ThemeTokens) {
   return StyleSheet.create({

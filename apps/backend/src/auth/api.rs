@@ -154,9 +154,6 @@ pub mod codes {
             "Cross-site navigation login blocked. This request appears to be a CSRF attack.",
         )
     }
-    pub fn invalid_token() -> ApiError {
-        ApiError::new(StatusCode::BAD_REQUEST, "INVALID_TOKEN", "Invalid token")
-    }
     pub fn credential_account_not_found() -> ApiError {
         ApiError::new(
             StatusCode::BAD_REQUEST,

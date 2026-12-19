@@ -33,8 +33,7 @@ import {
 import { useCalendarShortcuts } from "./use-calendar-view-shortcuts";
 import { useEventCalendarContextMenu } from "./use-event-calendar-context-menu";
 import { addMinutesToDate } from "./utils";
-import type { CalendarEvent, CalendarView } from "./types";
-import type { EventNotification } from "./notification-manager";
+import type { CalendarEvent } from "./types";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ErrorBoundary } from "../ui/error-boundary";
@@ -52,19 +51,14 @@ function reloadWindow() {
 
 export interface EventCalendarProps {
   className?: string;
-  initialView?: CalendarView;
   events?: CalendarEvent[];
-  categories?: unknown[];
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onCreateEvent?: (event: unknown) => Promise<unknown>;
   onUpdateEvent?: (id: string, event: unknown) => Promise<unknown>;
   onMoveRecurringEvent?: MoveRecurringCalendarEvent;
   /** Asks the app to confirm and delete an event; the calendar never deletes without that prompt. */
   onEventDeleteRequest?: (event: CalendarEvent) => void;
-  onCreateCategory?: (category: unknown) => Promise<unknown>;
-  onDateRangeChange?: (dateRange: { start: Date; end: Date }) => void;
   showWeekNumbers?: boolean;
   compactView?: boolean;
   timeFormat: TimeFormat;
@@ -73,15 +67,6 @@ export interface EventCalendarProps {
   weekStartDay?: number;
   workingDays?: number[];
   timezone?: string;
-  themeSettings?: {
-    currentTheme: "light" | "dark" | "system";
-    updateTheme: (theme: "light" | "dark" | "system") => Promise<void>;
-  };
-  onLoadNotifications?: (eventId: string) => Promise<EventNotification[]>;
-  onUpdateNotifications?: (
-    eventId: string,
-    notifications: EventNotification[],
-  ) => Promise<void>;
   onEventEdit?: (
     event: CalendarEvent,
     options?: {
@@ -344,8 +329,6 @@ export function EventCalendar({
             currentDate={currentDate}
             events={deferredEvents}
             onEventCreate={handleEventCreate}
-            onEventDelete={handleEventDelete}
-            onEventEdit={onEventEdit}
             onEventSelect={handleEventSelect}
             showWeekNumbers={showWeekNumbers}
             stageKey={calendarViewKey}

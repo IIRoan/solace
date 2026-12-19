@@ -6,6 +6,8 @@ import {
   canCurrentUserDeleteEvent,
   canCurrentUserEditEvent,
   getEventDeleteConfirmCopy,
+  type UserSettings,
+  getInvitationResponseStatus,
 } from "@workspace/calendar-core";
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
@@ -20,12 +22,10 @@ import {
   isRecurringEventDeleteCandidate,
 } from "@/lib/event-editor-view-model";
 import { getActiveE2eeSession } from "@/lib/e2ee-session";
-import type { UserSettings } from "@/lib/types/calendar";
 
 import type { EventEditorMode } from "./command-palette-context";
 import {
   downloadEventIcs,
-  getInvitationResponseStatus,
   respondToEventInvitation,
 } from "./event-editor/event-editor-invitation";
 import { useEventEditorLivePreview } from "./event-editor/event-editor-preview";

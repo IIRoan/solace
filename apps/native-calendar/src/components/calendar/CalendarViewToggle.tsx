@@ -98,5 +98,3 @@ function createStyles(theme: ThemeTokens) {
 
   return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
 }
-
-export type { CalendarViewToggleProps };

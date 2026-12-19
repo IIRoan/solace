@@ -91,7 +91,7 @@ async function finishRestoredMailSession(
   await Promise.all([
     queryClient.fetchQuery({
       queryKey: QUERY_KEYS.mailRuntime(),
-      queryFn: buildMailRuntime,
+      queryFn: () => buildMailRuntime(),
       staleTime: 0,
     }),
     restoredRuntime
@@ -171,7 +171,7 @@ export async function prepareMailSession(
   setPhase("Connecting encrypted mail…");
   const runtime = await input.queryClient.fetchQuery({
     queryKey: QUERY_KEYS.mailRuntime(),
-    queryFn: buildMailRuntime,
+    queryFn: () => buildMailRuntime(mailConfig),
     staleTime: RUNTIME_STALE_MS,
   });
   // Anchor sync before the first list loads so that list is never refetched just to set a baseline.

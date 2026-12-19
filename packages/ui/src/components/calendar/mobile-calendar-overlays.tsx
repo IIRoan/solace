@@ -12,6 +12,7 @@ export function MobileCalendarOverlays({
   calendars,
   currentView,
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   isCalendarsOpen,
   isQuickNavOpen,
   onCalendarsOpenChange,
@@ -24,6 +25,7 @@ export function MobileCalendarOverlays({
 }: {
   calendars: Calendar[];
   currentView: CalendarView;
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -70,6 +72,7 @@ export function MobileCalendarOverlays({
             </div>
             <SidebarCalendar
               getCachedEventsForRange={getCachedEventsForRange}
+              subscribeToCachedEvents={subscribeToCachedEvents}
               prefetchRange={prefetchRange}
               onDateSelect={() => onQuickNavOpenChange(false)}
               isMobile={true}

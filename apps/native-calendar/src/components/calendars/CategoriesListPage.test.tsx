@@ -76,7 +76,7 @@ const category: EventCategory = {
 };
 
 function DeleteAction({ onBack }: { onBack: () => void }) {
-  const deletion = useDeleteCategory(category.id);
+  const deletion = useDeleteCategory();
   useEffect(
     () => () => {
       mockUnmount();
@@ -86,7 +86,7 @@ function DeleteAction({ onBack }: { onBack: () => void }) {
   return (
     <button
       onClick={() => {
-        deletion.mutate();
+        deletion.mutate(category.id);
         onBack();
       }}
     >

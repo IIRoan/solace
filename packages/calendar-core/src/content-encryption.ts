@@ -1,5 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import * as z from "./zod";
+import { bytesToHex } from "./byte-encoding";
 import type {
   CreateCalendarRequest,
   CreateCategoryRequest,
@@ -56,8 +57,7 @@ export function eventContentAad(keyVersion: number, eventId: string): string {
 export const CLIENT_ENTITY_ID_PATTERN = /^[0-9a-f]{32}$/;
 
 export function newClientEntityId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 export const EVENT_CONTENT_UNAVAILABLE_MESSAGE =
@@ -81,10 +81,6 @@ export function findPlaintextEventContentFields(
   body: Partial<Record<EventContentField, unknown>>,
 ): EventContentField[] {
   return EVENT_CONTENT_FIELDS.filter((field) => hasText(body[field]));
-}
-
-export function hasEncryptedPayloadValue(value: unknown): value is string {
-  return hasText(value);
 }
 
 /** Transient plaintext for invitation mail to non-Solace participants; the server never persists it. */

@@ -26,10 +26,6 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "./ThemeProvider";
 import { LAYER_Z } from "../lib/app-layout";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export type ToastVariant = "success" | "error" | "info";
 
 export interface ToastAction {
@@ -58,29 +54,17 @@ export interface ToastContextValue {
   ) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
-
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const ToastBottomOffsetContext = createContext<
   ((key: string, offset: number) => void) | null
 >(null);
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 const TOAST_DURATION = 3200;
 const EXIT_DURATION = 220;
 const LIFT_DURATION = 220;
 const SWIPE_DISMISS_THRESHOLD = 50;
 const SWIPE_VELOCITY_THRESHOLD = 600;
-
-// ---------------------------------------------------------------------------
-// Variant config
-// ---------------------------------------------------------------------------
 
 function getVariantConfig(
   variant: ToastVariant,
@@ -99,10 +83,6 @@ function getVariantConfig(
       return { icon: "info", iconColor: theme.colors.mutedForeground };
   }
 }
-
-// ---------------------------------------------------------------------------
-// Toast item component
-// ---------------------------------------------------------------------------
 
 function ToastItem({
   item,
@@ -283,10 +263,6 @@ function ToastItem({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
-
 let nextId = 0;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -358,10 +334,6 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Hook
-// ---------------------------------------------------------------------------
-
 export function useToast(): ToastContextValue {
   const ctx = use(ToastContext);
   if (!ctx) {
@@ -380,10 +352,6 @@ export function useToastBottomOffset(offset: number): void {
     return () => setBottomOffset?.(key, 0);
   }, [key, offset, setBottomOffset]);
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
   overlay: {

@@ -463,13 +463,19 @@ pub async fn update_feed_event<C: ConnectionTrait>(
     row.update(db).await.map(|_| ())
 }
 
-pub async fn delete_event<C: ConnectionTrait>(db: &C, id: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn delete_events<C: ConnectionTrait>(
+    db: &C,
+    ids: &[String],
+) -> Result<(), sea_orm::DbErr> {
     events::delete_exceptions_of(
         db,
-        events::ids_where(Condition::all().add(calendar_event::Column::Id.eq(id))),
+        events::ids_where(
+            Condition::all().add(calendar_event::Column::Id.is_in(ids.iter().cloned())),
+        ),
     )
     .await?;
-    calendar_event::Entity::delete_by_id(id)
+    calendar_event::Entity::delete_many()
+        .filter(calendar_event::Column::Id.is_in(ids.iter().cloned()))
         .exec(db)
         .await
         .map(|_| ())
@@ -499,16 +505,37 @@ pub async fn replace_exceptions<C: ConnectionTrait>(
         .filter(recurrence_exception::Column::ParentEventId.eq(series_id))
         .exec(db)
         .await?;
-    for (date, kind, modified_event_id) in wanted {
-        recurrence_exception::ActiveModel {
-            parent_event_id: Set(series_id.to_owned()),
-            exception_date: Set(date),
-            modified_event_id: Set(modified_event_id),
-            r#type: Set(kind),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
+    insert_exceptions(db, series_id, wanted).await
+}
+
+/// Seven binds a row, so a hostile feed's exceptions stay far below Postgres' 65535 per statement.
+const EXCEPTION_INSERT_ROWS: usize = 1000;
+
+/// Adds exceptions to a series a few statements at a time; `insert_many` skips `before_save`, so ids and times are set here.
+pub async fn insert_exceptions<C: ConnectionTrait>(
+    db: &C,
+    series_id: &str,
+    exceptions: ExceptionSet,
+) -> Result<(), sea_orm::DbErr> {
+    let now = instant::now();
+    for chunk in exceptions.chunks(EXCEPTION_INSERT_ROWS) {
+        let rows = chunk
+            .iter()
+            .cloned()
+            .map(
+                |(date, kind, modified_event_id)| recurrence_exception::ActiveModel {
+                    id: Set(cuid()),
+                    parent_event_id: Set(series_id.to_owned()),
+                    exception_date: Set(date),
+                    modified_event_id: Set(modified_event_id),
+                    r#type: Set(kind),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                },
+            );
+        recurrence_exception::Entity::insert_many(rows)
+            .exec_without_returning(db)
+            .await?;
     }
     Ok(())
 }
@@ -525,23 +552,25 @@ pub async fn lock_import_calendar<C: ConnectionTrait>(
         .await
 }
 
-/// A non-feed event of the owner's calendar with this external id; `series` also requires a recurrence.
-pub async fn imported_event<C: ConnectionTrait>(
+/// `(external id, id, has a recurrence)` of the non-feed events in the owner's calendar that carry one of these external ids.
+pub async fn imported_events<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     calendar_id: &str,
-    external_id: &str,
-    series: bool,
-) -> Result<Option<calendar_event::Model>, sea_orm::DbErr> {
-    let mut query = calendar_event::Entity::find()
+    external_ids: Vec<String>,
+) -> Result<Vec<(String, String, bool)>, sea_orm::DbErr> {
+    calendar_event::Entity::find()
+        .select_only()
+        .column(calendar_event::Column::ExternalId)
+        .column(calendar_event::Column::Id)
+        .expr(calendar_event::Column::Recurrence.is_not_null())
         .filter(calendar_event::Column::UserId.eq(user_id))
         .filter(calendar_event::Column::CalendarId.eq(calendar_id))
-        .filter(calendar_event::Column::ExternalId.eq(external_id))
-        .filter(calendar_event::Column::IsSynced.eq(false));
-    if series {
-        query = query.filter(calendar_event::Column::Recurrence.is_not_null());
-    }
-    query.one(db).await
+        .filter(calendar_event::Column::ExternalId.is_in(external_ids))
+        .filter(calendar_event::Column::IsSynced.eq(false))
+        .into_tuple()
+        .all(db)
+        .await
 }
 
 /// Points the series' occurrence at its override, replacing an exception already there.

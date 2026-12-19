@@ -6,6 +6,7 @@ use solace_api_types::events::{EventParticipant, ParticipantInput};
 
 use super::queries;
 use crate::addresses::is_reserved_system_email;
+use crate::auth::guard::RouteUser;
 use crate::db::entities::{event_participant, user};
 use crate::http::zod::js_trim;
 use crate::instant;
@@ -203,12 +204,8 @@ pub async fn sync<C: sea_orm::ConnectionTrait>(
     db: &C,
     event_id: &str,
     participants: &[ParticipantInput],
-    owner_user_id: Option<&str>,
+    owner: Option<&RouteUser>,
 ) -> Result<Synced, sea_orm::DbErr> {
-    let owner = match owner_user_id {
-        Some(id) => queries::user(db, id).await?,
-        None => None,
-    };
     let owner = owner.and_then(|owner| {
         let email = normalize_email(&owner.email);
         (!js_trim(&owner.email).is_empty()).then(|| Owner {
@@ -243,14 +240,17 @@ pub async fn sync<C: sea_orm::ConnectionTrait>(
     if !reserved.is_empty() {
         queries::delete_participants(db, reserved.clone()).await?;
     }
-    let mut existing_by_email: HashMap<String, event_participant::Model> = HashMap::new();
+    let mut existing_by_email = HashMap::new();
+    // The upsert matches the stored address exactly, which a legacy row's normalized key need not equal.
+    let mut stored: HashMap<&str, &event_participant::Model> = HashMap::new();
     for entry in existing
         .iter()
         .filter(|(row, _)| !reserved.contains(&row.id))
     {
+        stored.insert(entry.0.email.as_str(), &entry.0);
         let email = key(entry);
         if !email.is_empty() {
-            existing_by_email.insert(email, entry.0.clone());
+            existing_by_email.insert(email, &entry.0);
         }
     }
     let next: HashSet<&str> = resolved.iter().map(|r| r.email.as_str()).collect();
@@ -272,7 +272,8 @@ pub async fn sync<C: sea_orm::ConnectionTrait>(
                     && row.status == participant.status
             });
         if !unchanged {
-            queries::upsert_participant(db, event_id, participant).await?;
+            let row = stored.get(participant.email.as_str()).copied().cloned();
+            queries::upsert_participant(db, event_id, participant, row).await?;
         }
     }
     let new_invitees = resolved
@@ -303,13 +304,15 @@ async fn resolve<C: sea_orm::ConnectionTrait>(
         return Ok(Vec::new());
     }
     let emails: Vec<String> = inputs.iter().map(|input| input.email.clone()).collect();
-    let users: HashMap<String, user::Model> = queries::users_with_emails(db, emails.clone())
-        .await?
+    let (users, directory) = tokio::try_join!(
+        queries::users_with_emails(db, emails.clone()),
+        queries::directory_entries(db, emails),
+    )?;
+    let users: HashMap<String, user::Model> = users
         .into_iter()
         .map(|user| (normalize_email(&user.email), user))
         .collect();
-    let directory: HashMap<String, Option<String>> = queries::directory_entries(db, emails)
-        .await?
+    let directory: HashMap<String, Option<String>> = directory
         .into_iter()
         .map(|entry| (normalize_email(&entry.email), entry.user_id))
         .collect();

@@ -276,8 +276,6 @@ const mockJmapClient = {
     >(),
   uploadPreparedAttachment:
     jest.fn<StalwartJmapClient["uploadPreparedAttachment"]>(),
-  uploadPreparedAttachments:
-    jest.fn<StalwartJmapClient["uploadPreparedAttachments"]>(),
   uploadTextBlob: jest
     .fn<() => Promise<any>>()
     .mockResolvedValue({ blobId: "sealed-blob", size: 64, type: "text/plain" }),
@@ -615,6 +613,8 @@ import { authSessionDataFixture } from "../mocks/auth-session";
 import { authClient, useSession } from "@/lib/auth-client";
 import { clearAuthPasswords } from "../../lib/e2ee-password-cache";
 import { mailDemoApiService } from "../../lib/mail/api-service";
+import { mailQueryKeys } from "../../lib/mail/mail-query-keys";
+import { createAttachmentBlobLoader } from "../../lib/mail/mail-app-helpers";
 import { clearMailOpenPrefetch } from "../../lib/mail/mail-open-prefetch";
 import {
   createEncryptedMailVault,
@@ -950,7 +950,6 @@ describe("MailApp", () => {
         size: attachment.size,
       }),
     );
-    mockJmapClient.uploadPreparedAttachments.mockReset();
     mockWorkerClient.loadVault.mockResolvedValue({
       fingerprint: "ABCD1234EF567890",
     });
@@ -1158,6 +1157,15 @@ describe("MailApp", () => {
         container.querySelector("[data-mail-read-state]")?.getAttribute("data-mail-read-state"),
       ).toBe(outcome),
     );
+    if (outcome === "decrypted") {
+      expect(queryClient.getQueryData(mailQueryKeys.decryptedPreview(message.id))).toMatchObject({
+        text: "Decrypted MIME body",
+      });
+    }
+    if (!missingPayload) {
+      expect(mockJmapClient.getBlobAsText).toHaveBeenCalledTimes(1);
+      expect(mockWorkerClient.decryptMessage).toHaveBeenCalledTimes(1);
+    }
   });
 
   it.each([true, false])("distinguishes an oversized signed message from a known sender's unsigned mail (signed=%s)", async (signed) => {
@@ -2855,15 +2863,21 @@ describe("MailApp", () => {
     expect(message?.isUiCurrent?.()).toBe(false);
     expect(message?.attachments).toBeUndefined();
     expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
-    expect(mockJmapClient.uploadPreparedAttachments).not.toHaveBeenCalled();
   });
 
   it("uploads external compose attachments only through the plaintext route", async () => {
     const button = await composeWithAttachment("peer@example.com");
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    mockJmapClient.ensureEncryptOnAppendDisabled.mockClear().mockReturnValueOnce(pending);
     await act(async () => {
       button.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await waitForExpectation(() => expect(mockJmapClient.ensureEncryptOnAppendDisabled).toHaveBeenCalled());
+    expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
+    expect(mockJmapClient.sendMessage).not.toHaveBeenCalled();
+    await act(async () => release());
     await waitForExpectation(() =>
       expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1),
     );
@@ -2945,7 +2959,6 @@ describe("MailApp", () => {
       contentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
-    expect(mockJmapClient.uploadPreparedAttachments).not.toHaveBeenCalled();
   });
 
   describe("keyword edits against server answers that were read earlier", () => {
@@ -3067,6 +3080,19 @@ describe("MailApp", () => {
         expect(listRow("mail-1")).not.toBeNull(),
       );
     }
+
+    it("returns the oldest message to the end of the inbox on Undo", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      await press("Trash mail-2");
+      expect(listRow("mail-2")).toBeNull();
+      const action = mockToast.mock.calls.find(([title]) => title === "Moved to trash.")?.[1]?.action;
+      if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing Undo");
+      expect(action.label).toBe("Undo");
+      await act(async () => { Reflect.apply(action.onClick, action, []); });
+      expect(Array.from(container.querySelectorAll<HTMLElement>("[data-message-row]"),
+        (item) => item.dataset.messageRow)).toEqual(["mail-1", "mail-2"]);
+      expect(mockJmapClient.moveToTrash).not.toHaveBeenCalled();
+    });
 
     it("checks a signed message delivered with its body by realtime sync without refetching it", async () => {
       await openInbox([row("mail-1")]);
@@ -3279,4 +3305,23 @@ describe("MailApp", () => {
       expect(listRow("mail-1")).toBeNull();
     });
   });
+});
+
+it("shares an attachment download only for that session and retries failures", async () => {
+  const load = createAttachmentBlobLoader();
+  const attachment = { blobId: "blob", name: "test.txt" };
+  const downloadBlob = jest.fn(async () => new Blob(["hello"]));
+  const mailbox = {
+    session: { apiUrl: "http://localhost/jmap", accounts: {}, primaryAccounts: {} },
+    client: { downloadBlob },
+  };
+  downloadBlob.mockRejectedValueOnce(new Error("offline"));
+  await expect(load(attachment, mailbox)).rejects.toThrow("offline");
+  const hover = load(attachment, mailbox);
+  expect(load(attachment, mailbox)).toBe(hover);
+  await hover;
+  await load(attachment, mailbox);
+  expect(downloadBlob).toHaveBeenCalledTimes(2);
+  await load(attachment, { ...mailbox, session: { ...mailbox.session } });
+  expect(downloadBlob).toHaveBeenCalledTimes(3);
 });

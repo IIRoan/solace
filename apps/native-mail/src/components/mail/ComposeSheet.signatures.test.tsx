@@ -54,7 +54,8 @@ jest.mock("../../hooks/use-compose-schedule", () => ({ useComposeSchedule: () =>
 jest.mock("../../hooks/use-compose-send", () => ({ useComposeSend: () => ({ send: jest.fn(), sending: false, canSend: true }) }));
 jest.mock("../../hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: jest.fn() }));
-jest.mock("expo-file-system/legacy", () => ({ EncodingType: { Base64: "base64" } }));
+jest.mock("expo-file-system", () => ({}));
+jest.mock("expo-file-system/legacy", () => ({}));
 jest.mock("../../lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: jest.fn() }));
 jest.mock("./ComposeFields", () => ({ ComposeFields: () => null }));
 jest.mock("./ComposeBodyEditor", () => {

@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { Mail, Settings } from "lucide-react";
-import type { UserSettings } from "@/lib/types/calendar";
-import { parseWorkingDays } from "@/lib/calendar-view-model";
+import { type UserSettings, parseWorkingDays } from "@workspace/calendar-core";
 import { MAIL_HOME_PATH } from "@/lib/app-routes";
 import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
 import { PasskeySettings } from "../passkey-settings";

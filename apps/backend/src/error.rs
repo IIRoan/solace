@@ -212,7 +212,7 @@ fn log_failure(
     context: Option<&request_context::RequestContext>,
 ) {
     let (request_id, method, url) = context
-        .map(|c| (c.id.as_str(), c.method.as_str(), c.url.as_str()))
+        .map(|c| (c.id.as_str(), c.method.as_str(), c.sanitized_url()))
         .unwrap_or_default();
     let message = telemetry::redact_pii(&error.to_string());
     if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {

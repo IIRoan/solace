@@ -142,13 +142,13 @@ const signIn = (id: string) => {
   };
 };
 
-const renderGuard = async () => {
+const renderGuard = async (prepareSession = mockPrepareSession) => {
   await act(async () => {
     root.render(
       <NavigationGuard
         homeRoute="/home"
         restoreSession={mockRestoreSession}
-        prepareSession={mockPrepareSession}
+        prepareSession={prepareSession}
         pushTapHandler={{ route: () => null, invalidate: () => undefined }}
         notificationExtensionSecrets={{
           mailAuth: false,
@@ -223,6 +223,15 @@ it("exposes workspace actions after encryption startup completes", async () => {
       .querySelector('[data-testid="workspace-action"]')
       ?.closest('[aria-hidden="true"]'),
   ).toBeNull();
+});
+
+it("keeps startup running when a parent recreates its preparation callback", async () => {
+  signIn("fresh");
+  await renderGuard();
+  await renderGuard(jest.fn(async (_input: AuthenticatedSessionInput) => undefined));
+
+  expect(mockBootstrap).toHaveBeenCalledTimes(1);
+  expect(mockRestoreSession).toHaveBeenCalledTimes(1);
 });
 
 it("drops the previous user's restored workspace when another user signs in", async () => {

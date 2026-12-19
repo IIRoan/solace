@@ -1,0 +1,52 @@
+appId: ${APP_ID}
+---
+- runFlow: ../common/open-app.yaml
+- extendedWaitUntil:
+    visible: Lists
+    timeout: 30000
+- tapOn: Lists
+- waitForAnimationToEnd
+- tapOn: Lists settings
+- extendedWaitUntil:
+    visible: Watch
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: Watch
+- waitForAnimationToEnd
+- retry:
+    maxRetries: 1
+    commands:
+      - runFlow:
+          file: ../common/enter-unsaved-name.yaml
+          env:
+            INPUT_ID: list-section-name
+            EMPTY_LABEL: Section name
+            TEXT: Maestro films
+      - assertVisible:
+          id: list-section-name
+          text: Maestro films
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: New section
+    timeout: 30000
+- waitForAnimationToEnd
+- assertVisible: Maestro films
+- assertNotVisible: Watch
+- runFlow:
+    file: ../common/close-sheet.yaml
+    env:
+      HOME_LABEL: Add an idea
+- tapOn: Calendar
+- waitForAnimationToEnd
+- assertVisible: Create new event
+- runFlow: ../common/open-app.yaml
+- extendedWaitUntil:
+    visible: Lists
+    timeout: 30000
+- tapOn: Lists
+- waitForAnimationToEnd
+- tapOn: Lists settings
+- extendedWaitUntil:
+    visible: Maestro films
+    timeout: 30000
+- assertNotVisible: Watch

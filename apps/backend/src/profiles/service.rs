@@ -1,8 +1,10 @@
 //! Profile lookup and the `solace-profiles.ts` rules: which emails are looked up and which pictures are shown.
 
+use std::collections::HashMap;
+
 use solace_api_types::profiles::{ProfileLookupResponse, SolaceProfile};
 
-use super::queries::{self, AvatarOwner};
+use super::queries;
 use crate::addresses;
 use crate::error::AppError;
 use crate::integrations::ics::normalize_email;
@@ -27,7 +29,7 @@ fn lookup_emails(emails: &[String]) -> Vec<String> {
     result
 }
 
-/// `buildSolaceUploadedAvatarPath`: an opaque id, so no email ends up in the URL.
+/// An opaque id, so no email ends up in the URL.
 pub fn uploaded_avatar_path(avatar_id: &str) -> String {
     format!("{UPLOADED_AVATAR_PATH_PREFIX}{avatar_id}")
 }
@@ -39,30 +41,32 @@ pub fn participant_image(image: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `findAvatarOwner`: the account or mailbox alias with this address that has a picture.
-pub async fn avatar_owner(state: &AppState, email: &str) -> Result<Option<AvatarOwner>, AppError> {
-    let normalized = normalize_email(email);
-    if normalized.is_empty() || addresses::is_reserved_system_email(&normalized, None) {
-        return Ok(None);
-    }
-    Ok(queries::avatar_owner(&state.db, &normalized).await?)
-}
-
-/// `ProfileService.lookup`.
+/// `ProfileService.lookup`: the accounts and mailbox aliases with a picture among the addresses, in the order asked.
 pub async fn lookup(
     state: &AppState,
     emails: &[String],
 ) -> Result<ProfileLookupResponse, AppError> {
-    let mut profiles = Vec::new();
-    for email in lookup_emails(emails) {
-        if addresses::is_reserved_system_email(&email, None) {
-            continue;
-        }
-        if let Some(owner) = avatar_owner(state, &email).await? {
-            let image = uploaded_avatar_path(&owner.avatar_id);
-            profiles.push(SolaceProfile { email, image });
-        }
+    let emails: Vec<String> = lookup_emails(emails)
+        .into_iter()
+        .filter(|email| !addresses::is_reserved_system_email(email, None))
+        .collect();
+    if emails.is_empty() {
+        return Ok(ProfileLookupResponse {
+            profiles: Vec::new(),
+        });
     }
+    let avatars: HashMap<String, String> = queries::avatar_owners(&state.db, emails.clone())
+        .await?
+        .into_iter()
+        .map(|owner| (owner.email, owner.avatar_id))
+        .collect();
+    let profiles = emails
+        .into_iter()
+        .filter_map(|email| {
+            let image = uploaded_avatar_path(avatars.get(&email)?);
+            Some(SolaceProfile { email, image })
+        })
+        .collect();
     Ok(ProfileLookupResponse { profiles })
 }
 

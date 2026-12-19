@@ -6,10 +6,10 @@ import {
   resolveTimeFormat,
   resolveTimezone,
   type QuickAddResult,
+  type UserSettings,
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 
-import type { UserSettings } from "@/lib/types/calendar";
 
 /** Offers the date and time typed into a new event's title; nothing changes until it is pressed. */
 export function QuickAddSuggestion({

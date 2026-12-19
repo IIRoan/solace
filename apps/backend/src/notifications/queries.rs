@@ -11,18 +11,6 @@ use sea_orm::{
 use crate::db::entities::{calendar_event, event_notification};
 use crate::instant;
 
-pub async fn event<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    id: &str,
-) -> Result<Option<calendar_event::Model>, sea_orm::DbErr> {
-    calendar_event::Entity::find()
-        .filter(calendar_event::Column::Id.eq(id))
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .one(db)
-        .await
-}
-
 /// The event's reminders, by type and lead time, joined to the owner as a second guard.
 pub async fn for_event<C: ConnectionTrait>(
     db: &C,
@@ -40,35 +28,6 @@ pub async fn for_event<C: ConnectionTrait>(
         .order_by_asc(event_notification::Column::MinutesBefore)
         .all(db)
         .await
-}
-
-/// The newest stored display-title ciphertext, which a save without one keeps.
-pub async fn latest_display_title<C: ConnectionTrait>(
-    db: &C,
-    event_id: &str,
-) -> Result<Option<String>, sea_orm::DbErr> {
-    Ok(event_notification::Entity::find()
-        .filter(event_notification::Column::EventId.eq(event_id))
-        .filter(event_notification::Column::EncryptedDisplayTitle.is_not_null())
-        .order_by_desc(event_notification::Column::UpdatedAt)
-        .one(db)
-        .await?
-        .and_then(|row| row.encrypted_display_title))
-}
-
-/// Sealed leads by `minutes_before`, which a save from a client that cannot seal keeps.
-pub async fn stored_leads<C: ConnectionTrait>(
-    db: &C,
-    event_id: &str,
-) -> Result<HashMap<i32, String>, sea_orm::DbErr> {
-    Ok(event_notification::Entity::find()
-        .filter(event_notification::Column::EventId.eq(event_id))
-        .filter(event_notification::Column::EncryptedLead.is_not_null())
-        .all(db)
-        .await?
-        .into_iter()
-        .filter_map(|row| Some((row.minutes_before, row.encrypted_lead?)))
-        .collect())
 }
 
 /// `reconcileEventReminderField`: the event's `reminder` follows its earliest enabled email reminder.
@@ -105,14 +64,15 @@ pub async fn delete_for_event(
         .rows_affected)
 }
 
+/// One statement for all rows, which skips `before_save`: every row carries its id and timestamps.
 pub async fn insert(
     db: &DatabaseTransaction,
     rows: Vec<event_notification::ActiveModel>,
 ) -> Result<(), sea_orm::DbErr> {
-    for row in rows {
-        row.insert(db).await?;
-    }
-    Ok(())
+    event_notification::Entity::insert_many(rows)
+        .exec_without_returning(db)
+        .await
+        .map(|_| ())
 }
 
 /// Sets the sealed title and each matching lead on the event's unsent reminders; returns how many rows changed.
