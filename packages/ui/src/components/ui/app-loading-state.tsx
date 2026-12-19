@@ -1,7 +1,7 @@
 "use client";
 
-import type { COMBINED_MESSAGES } from "../../constants/loading-messages";
-import { cn } from "../../lib/utils";
+import type { COMBINED_MESSAGES } from "@workspace/ui/constants/loading-messages";
+import { cn } from "@workspace/ui/lib/utils";
 import { InlineLogoSpinner } from "./logo-spinner";
 
 type AppLoadingStateVariant = "inline" | "inline-icon" | "centered";

@@ -1,5 +1,14 @@
 //! Email address rules from `packages/calendar-core/src/mail-addresses.ts`: normalizing, parsing `Name <email>`, and reserved system addresses.
 
+use std::sync::LazyLock;
+
+use regex_lite::Regex;
+
+pub(crate) static LOCAL_PART: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$")
+        .unwrap_or_else(|error| panic!("local part pattern: {error}"))
+});
+
 pub const RESERVED_SYSTEM_LOCAL_PARTS: [&str; 18] = [
     "admin",
     "administrator",
@@ -38,11 +47,6 @@ pub fn parse_recipient(value: &str) -> String {
     normalize(trimmed)
 }
 
-/// `^[^\s@]+@[^\s@]+\.[^\s@]+$` on the parsed address.
-pub fn is_valid(value: &str) -> bool {
-    is_simple_email(&parse_recipient(value))
-}
-
 /// `^[^\s@]+@[^\s@]+\.[^\s@]+$` as given.
 pub fn is_simple_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
@@ -60,11 +64,9 @@ pub fn is_simple_email(email: &str) -> bool {
 
 /// Zod's `email()` pattern (identical in Zod 3.25 and 4), without the look-aheads regex-lite lacks.
 pub fn is_zod_email(value: &str) -> bool {
-    static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(
-            r"(?i)^([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$",
-        )
-        .unwrap_or_else(|error| panic!("email pattern: {error}"))
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$")
+            .unwrap_or_else(|error| panic!("email pattern: {error}"))
     });
     !value.starts_with('.') && !value.contains("..") && PATTERN.is_match(value)
 }
@@ -134,7 +136,7 @@ mod tests {
             parse_recipient(" Avery <Avery@Example.com> "),
             "avery@example.com"
         );
-        assert!(is_valid("a@b.co") && is_valid("a@b.c.d"));
-        assert!(!is_valid("a@b") && !is_valid("a b@c.d") && !is_valid("@c.d"));
+        assert!(is_simple_email("a@b.co") && is_simple_email("a@b.c.d"));
+        assert!(!is_simple_email("a@b") && !is_simple_email("a b@c.d") && !is_simple_email("@c.d"));
     }
 }

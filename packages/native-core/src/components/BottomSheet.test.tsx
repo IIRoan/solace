@@ -81,7 +81,7 @@ jest.mock("react-native-gesture-handler", () => ({
 }));
 
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
-jest.mock("../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({
     theme: jest.requireActual("@workspace/design-tokens").nativeLightTheme,
     isDark: false,

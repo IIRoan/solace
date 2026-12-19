@@ -13,9 +13,9 @@ import { SheetGroup, SheetItem } from "@workspace/native-core/components/sheet/S
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { formatAddress, formatMessageDate } from "../../lib/mail/mail-helpers";
-import { listPreviewSnippet } from "../../lib/mail/mail-preview";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import { formatAddress, formatMessageDate } from "@/lib/mail/mail-helpers";
+import { listPreviewSnippet } from "@/lib/mail/mail-preview";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 const SNAP_POINTS = [0.6, 0.92];
 const AVATAR_SIZE = 32;

@@ -4,10 +4,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use serde_json::json;
 use solace_api_tests::client::{Agent, ClientKind};
 use solace_api_tests::env::{BackendTarget, TestEnv};
-use solace_api_tests::seed::{auth_key, hex, insert_invite};
+use solace_api_tests::seed::{auth_key, claim_and_sign_up, hex, insert_invite};
 use sqlx::{Connection, Executor, PgConnection};
 
 const DATABASE: &str = "solace_test_dev";
@@ -140,20 +139,14 @@ async fn demo() -> anyhow::Result<()> {
         .await?;
         let api = format!("http://localhost:{API_PORT}");
         let mut agent = Agent::new(&api, WEB_URL, ClientKind::Browser)?;
-        agent
-            .post(
-                "/api/account/invite/claim",
-                json!({"token": token, "chosenEmail": email}),
-            )
-            .await?
-            .expect_status(200)?;
-        agent
-            .post(
-                "/api/auth/sign-up/email",
-                json!({"email": email, "password": auth_key(DEMO_SIGN_IN_PHRASE, &email), "name": "Demo"}),
-            )
-            .await?
-            .expect_status(200)?;
+        claim_and_sign_up(
+            &mut agent,
+            &token,
+            &email,
+            &auth_key(DEMO_SIGN_IN_PHRASE, &email),
+            "Demo",
+        )
+        .await?;
         println!("created the demo account");
     }
     println!("sign in as {email} with {DEMO_SIGN_IN_PHRASE}");

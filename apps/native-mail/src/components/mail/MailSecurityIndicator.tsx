@@ -12,8 +12,8 @@ import {
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { MailSignatureVerificationState } from "../../lib/mail/mail-crypto";
-import type { MessageEncryptionState } from "../../lib/mail/types";
+import type { MailSignatureVerificationState } from "@/lib/mail/mail-crypto";
+import type { MessageEncryptionState } from "@/lib/mail/types";
 
 type MailSecurityIndicatorProps = {
   encryption: MessageEncryptionState;

@@ -3,7 +3,7 @@
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 import { MessageReaderDesktopToolbar } from "./message-reader-desktop-toolbar";
 import { MessageReaderMobileToolbar } from "./message-reader-mobile-toolbar";
 

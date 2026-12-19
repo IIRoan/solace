@@ -25,7 +25,7 @@ export const LABEL_COLOR_OPTIONS = MAIL_LABEL_PRESET_COLORS.map(
   ({ hex, label }) => ({ value: hex, label }),
 );
 
-export { getAllMessageLabels, getMessageLabels } from "@workspace/calendar-core";
+export { getAllMessageLabels } from "@workspace/calendar-core";
 
 function isLabelDef(value: unknown): value is LabelDef {
   if (typeof value !== "object" || value === null) return false;

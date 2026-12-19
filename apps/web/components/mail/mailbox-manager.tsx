@@ -31,10 +31,10 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 const ROLE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   inbox: Inbox,

@@ -14,15 +14,15 @@ use super::queries;
 use super::rules;
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
-use crate::db::entities::{calendar, calendar_event, event_participant, user};
+use crate::db::entities::{calendar, calendar_event, event_category, event_participant, user};
 use crate::error::AppError;
 use crate::events::encryption::{
-    BOUND_EVENT_CONTENT_VERSION, require_bound_content, resolve_invitation_content,
+    clear_plaintext, require_bound_content, resolve_invitation_content, set_ciphertext,
 };
 use crate::events::recurrence::validate_rule;
 use crate::events::service::{
-    assert_editable, assert_recurrence, invitation_event, is_attendee_invitation, is_writable,
-    refuse_plaintext, refuse_synced,
+    assert_editable, assert_recurrence, assert_writable, invitation_event, is_attendee_invitation,
+    own_calendar, own_category, refuse_plaintext, refuse_synced,
 };
 use crate::events::view::{Relations, event_dto};
 use crate::events::{participants, queries as events, trash};
@@ -152,49 +152,37 @@ fn clearable_category(id: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-/// The calendar the edit leaves the series in, once a new calendar and category are checked to be the caller's.
+/// The calendar the edit leaves the series in and the category it sets, each checked to be the caller's.
+struct Targets {
+    calendar: calendar::Model,
+    category: Option<event_category::Model>,
+}
+
 async fn assert_targets_owned(
     state: &AppState,
-    user_id: &str,
+    user: &RouteUser,
     series: &calendar_event::Model,
     updates: &RecurringUpdates,
-) -> Result<calendar::Model, AppError> {
+) -> Result<Targets, AppError> {
     let calendar = match updates.calendar_id.as_ref().filter(|id| !id.0.is_empty()) {
         Some(id) => {
-            let calendar = calendars::find(&state.db, user_id, &id.0)
-                .await?
-                .ok_or_else(|| {
-                    AppError::field(
-                        "Invalid calendar or calendar does not belong to user",
-                        "calendarId",
-                    )
-                })?;
-            if !is_writable(&calendar) {
-                return Err(AppError::field(
-                    "Cannot move events to a read-only calendar.",
-                    "calendarId",
-                ));
-            }
+            let calendar = own_calendar(state, user, &id.0).await?;
+            assert_writable(&calendar, "Cannot move events to a read-only calendar.")?;
             calendar
         }
-        None => calendars::find(&state.db, user_id, &series.calendar_id)
+        None => calendars::find(&state.db, &user.id, &series.calendar_id)
             .await?
             .ok_or_else(|| AppError::validation(NOT_FOUND))?,
     };
-    if let Some(id) = updates
+    let category = match updates
         .category_id
         .as_deref()
         .filter(|id| !seals_attributes(updates) && !id.is_empty())
-        && events::active_category(&state.db, user_id, id)
-            .await?
-            .is_none()
     {
-        return Err(AppError::field(
-            "Invalid category or category does not belong to user",
-            "categoryId",
-        ));
-    }
-    Ok(calendar)
+        Some(id) => Some(own_category(state, user, id).await?),
+        None => None,
+    };
+    Ok(Targets { calendar, category })
 }
 
 fn new_ciphertext(updates: &RecurringUpdates) -> Option<&str> {
@@ -215,13 +203,8 @@ fn clear_sealed_attributes(row: &mut calendar_event::ActiveModel, updates: &Recu
 
 /// New ciphertext, bound to the row it is written to, replaces the readable content.
 fn apply_content(row: &mut calendar_event::ActiveModel, ciphertext: &str, version: Option<i32>) {
-    row.title = Set(String::new());
-    row.description = Set(None);
-    row.location = Set(None);
-    row.encrypted_content = Set(Some(ciphertext.to_owned()));
-    row.blind_index_tokens = Set(None);
-    row.encryption_state = Set("encrypted".into());
-    row.encryption_key_version = Set(version.unwrap_or(BOUND_EVENT_CONTENT_VERSION));
+    clear_plaintext(row);
+    set_ciphertext(row, ciphertext.to_owned(), version);
 }
 
 /// `buildRecurringEventCreateData`: a child of the series at `occurrence`, keeping the series' duration unless the edit sets an end.
@@ -333,9 +316,9 @@ pub async fn edit(
     {
         assert_recurrence(rule)?;
     }
-    let calendar = assert_targets_owned(state, &user.id, &existing.row, updates).await?;
+    let targets = assert_targets_owned(state, user, &existing.row, updates).await?;
     refuse_plaintext(
-        &calendar,
+        &targets.calendar,
         [new_ciphertext(updates).or(existing.row.encrypted_content.as_deref())],
     )?;
     let occurrence = request.occurrence_date.as_deref();
@@ -355,7 +338,7 @@ pub async fn edit(
             )
             .await?;
             transaction.commit().await?;
-            respond(state, user, detached, updates, Some(&existing)).await
+            respond(state, user, detached, updates, Some(&existing), targets).await
         }
         "this_and_future" => {
             let date = occurrence_date(occurrence, "this_and_future", "edit")?;
@@ -368,12 +351,12 @@ pub async fn edit(
             split(&transaction, &existing.row, date).await?;
             let future = events::insert(&transaction, row).await?;
             transaction.commit().await?;
-            respond(state, user, future, updates, Some(&existing)).await
+            respond(state, user, future, updates, Some(&existing), targets).await
         }
         _ => {
             let row = series_update(&existing.row, updates)?;
             let updated = events::update(&state.db, row).await?;
-            respond(state, user, updated, updates, None).await
+            respond(state, user, updated, updates, None, targets).await
         }
     }
 }
@@ -412,8 +395,9 @@ async fn respond(
     row: calendar_event::Model,
     updates: &RecurringUpdates,
     source: Option<&Series>,
+    targets: Targets,
 ) -> Result<Event, AppError> {
-    let relations = Relations::load(&state.db, &[&row], false).await?;
+    let relations = Relations::held(&state.db, &row, targets.calendar, targets.category).await?;
     let mut event = event_dto(&row, &relations)?;
     let inputs: Vec<ParticipantInput> = match (&updates.participants, source) {
         (Some(inputs), _) => inputs.clone(),
@@ -436,7 +420,7 @@ async fn respond(
     let invitation = content
         .map(|content| invitation_event(&row, &content))
         .transpose()?;
-    let synced = participants::sync(&state.db, &row.id, &inputs, Some(&user.id)).await?;
+    let synced = participants::sync(&state.db, &row.id, &inputs, Some(user)).await?;
     if let (Some(_), Some(invitation)) = (&updates.participants, &invitation) {
         let warnings =
             request::send_pending(state, &row.id, &synced, &event.calendar.name, invitation).await;

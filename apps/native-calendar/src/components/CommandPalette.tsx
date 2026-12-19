@@ -26,26 +26,26 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCommandPalette } from "@workspace/native-core/providers/CommandPaletteProvider";
-import { useSheet } from "../providers/SheetProvider";
+import { useSheet } from "@/providers/SheetProvider";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
-import { useCalendarView } from "../providers/CalendarViewProvider";
+import { useCalendarView } from "@/providers/CalendarViewProvider";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { SETTINGS_ROUTE } from "@workspace/native-core/lib/navigation-routes";
 import { useCommonCommandActions } from "@workspace/native-core/hooks/use-common-command-actions";
 import { useDeferredSheetAction } from "@workspace/native-core/hooks/use-deferred-sheet-action";
 import { useSheetPageStack } from "@workspace/native-core/components/sheet/SheetPageStack";
-import { CALENDAR_HOME_ROUTE } from "../lib/calendar-routes";
+import { CALENDAR_HOME_ROUTE } from "@/lib/calendar-routes";
 import {
   CALENDARS_ROOT_PAGE,
   CALENDAR_CREATE_PAGE,
-} from "../lib/calendars-sheet-pages";
-import { useNativeTitleIndex } from "../hooks/use-native-title-index";
-import { useCalendars } from "../hooks/use-calendar-management";
+} from "@/lib/calendars-sheet-pages";
+import { useNativeTitleIndex } from "@/hooks/use-native-title-index";
+import { useCalendars } from "@/hooks/use-calendar-management";
 import {
   mergePaletteSearchResults,
   type NativePaletteSearchResult,
-} from "../lib/search/palette-search";
+} from "@/lib/search/palette-search";
 
 import {
   BottomSheet,

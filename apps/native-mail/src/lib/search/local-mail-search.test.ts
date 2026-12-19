@@ -1,5 +1,5 @@
 import { DEFAULT_MAIL_LIST_FILTERS, mailToTitleIndexDocument } from "@workspace/calendar-core";
-import type { MailRuntime } from "../mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { searchMailboxLocally } from "./local-mail-search";
 
 const mockIndexEnabled = jest.fn<Promise<boolean>, []>();

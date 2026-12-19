@@ -23,19 +23,19 @@ import {
   formatThreadSenders,
   isMessageFlagged,
   isMessageRead,
-} from "../../lib/mail/mail-helpers";
+} from "@/lib/mail/mail-helpers";
 import {
   ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER,
   listPreviewSnippet,
   messageNeedsDecryptedPreview,
-} from "../../lib/mail/mail-preview";
-import { getAllMessageLabels } from "../../lib/mail/use-labels";
-import { memoizeStyles } from "../../lib/memoize-styles";
+} from "@/lib/mail/mail-preview";
+import { getAllMessageLabels } from "@/lib/mail/use-labels";
+import { memoizeStyles } from "@/lib/memoize-styles";
 import type {
   JmapEmailMessage,
   JmapIdentity,
   LabelDef,
-} from "../../lib/mail/types";
+} from "@/lib/mail/types";
 import {
   MAIL_ICON,
   MAIL_LAYOUT,

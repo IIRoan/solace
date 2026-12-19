@@ -2,7 +2,7 @@ import { afterEach, expect, it, jest } from "@jest/globals";
 
 // Outside a request there is no prerender to stop, so connection() only has to resolve.
 jest.mock("next/server", () => ({ connection: async () => undefined }));
-import { GET } from "../../app/.well-known/apple-app-site-association/route";
+import { GET } from "@/app/.well-known/apple-app-site-association/route";
 
 const previous = process.env.SOLACE_APPLE_TEAM_ID;
 afterEach(() => {

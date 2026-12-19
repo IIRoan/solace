@@ -20,10 +20,10 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { BottomSheetScrollView, BottomSheetTextInput } from "../BottomSheet";
-import { MAIL_ICON, useMailSkin, type MailSkin } from "../mail/mail-ui";
-import { Switch } from "../ui/Switch";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { BottomSheetScrollView, BottomSheetTextInput } from "@workspace/native-core/components/BottomSheet";
+import { MAIL_ICON, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { Switch } from "@workspace/native-core/components/ui/Switch";
 
 type FeatherName = keyof typeof Feather.glyphMap;
 

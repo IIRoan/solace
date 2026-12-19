@@ -20,20 +20,20 @@ jest.mock("react-native", () => ({
   StyleSheet: { create: (styles: object) => styles },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-jest.mock("../../lib/native-crypto-provider", () => ({
+jest.mock("@workspace/native-core/lib/native-crypto-provider", () => ({
   createNativeCryptoProvider: () => mockCrypto,
   nativeArgon2id: (password: Uint8Array, salt: Uint8Array) => mockArgon2id(password, salt),
 }));
-jest.mock("../../lib/auth-client", () => ({
+jest.mock("@workspace/native-core/lib/auth-client", () => ({
   authClient: { $fetch: (path: string, options: unknown) => mockFetch(path, options) },
 }));
-jest.mock("../../providers/AuthProvider", () => ({
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ signIn: mockSignIn }),
 }));
-jest.mock("../../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ theme: { spacing: { "2": 8, "3": 12, "4": 16 } } }),
 }));
-jest.mock("../BottomSheet", () => {
+jest.mock("@workspace/native-core/components/BottomSheet", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     BottomSheet: Pass,
@@ -43,7 +43,7 @@ jest.mock("../BottomSheet", () => {
     BottomSheetTitle: Pass,
   };
 });
-jest.mock("../sheet/SheetSections", () => {
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     SheetGroup: Pass,

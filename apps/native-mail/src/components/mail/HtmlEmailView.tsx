@@ -1,3 +1,4 @@
+import { WebView } from "./optional-webview";
 import {
   useId,
   useLayoutEffect,
@@ -16,20 +17,10 @@ import {
 
 import { READER_BLOCK_PADDING } from "./mail-reader-layout";
 
-type WebViewModule = typeof import("react-native-webview");
-type WebViewComponent = WebViewModule["WebView"];
 type WebViewMessageEvent =
   import("react-native-webview/lib/WebViewTypes").WebViewMessageEvent;
 type ShouldStartLoadRequest =
   import("react-native-webview/lib/WebViewTypes").ShouldStartLoadRequest;
-
-let WebView: WebViewComponent | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  WebView = (require("react-native-webview") as WebViewModule).WebView;
-} catch {
-  WebView = null;
-}
 
 /** Injected after load: hand link taps to the host, scale wide tables to device width, then report the visual height so the host can resize. */
 const FIT_AND_REPORT_SCRIPT = `
@@ -294,13 +285,14 @@ function HtmlEmailDocument({
   const styles = createStyles(theme);
   if (!WebView) return null;
 
+  // The shell can finish booting through an earlier listener after the displayed message changes.
+  const shellLoaded = () => {
+    if (currentPage.current !== null) setBootCount((count) => count + 1);
+  };
   const onMessage = (event: WebViewMessageEvent) => {
-    if (!isCurrent()) return;
     const data = event.nativeEvent.data;
-    if (data === `${rendererId}:boot:ready`) {
-      setBootCount((count) => count + 1);
-      return;
-    }
+    if (data === `${rendererId}:boot:ready`) return shellLoaded();
+    if (!isCurrent()) return;
     const prefix = `${pageId}:`;
     if (!data.startsWith(prefix)) return;
     const msg = data.slice(prefix.length);
@@ -346,9 +338,7 @@ function HtmlEmailDocument({
         // The empty iframe need not finish loading before it receives the mail.
         injectedJavaScript={`window.ReactNativeWebView.postMessage(${JSON.stringify(`${rendererId}:boot:ready`)});true;`}
         // Native load also starts a shell whose injected boot notification was missed.
-        onLoad={() => {
-          if (isCurrent()) setBootCount((count) => count + 1);
-        }}
+        onLoad={shellLoaded}
         onMessage={onMessage}
         onError={pending}
         onContentProcessDidTerminate={pending}

@@ -1,8 +1,7 @@
+import { COOKIE_STORE_KEY, BA_CHUNK_MARKER } from "./auth-storage-keys";
 import * as SecureStore from "expo-secure-store";
 import { getFallbackSessionToken } from "./session-token-fallback";
 
-/** Matches `@better-auth/expo` storageAdapter chunking (issue #9151). */
-const BA_CHUNK_MARKER = "\u0001ba-chunks:";
 const LEGACY_CHUNK_SIZE = 1800;
 
 function legacyChunkKey(baseKey: string, index: number) {
@@ -136,7 +135,14 @@ async function deleteBaChunks(baseKey: string, marker: BaChunkMarker) {
 /** Read Better Auth/legacy chunked values; bare digit meta must never surface raw or Better Auth sets properties on 1 and crashes. */
 export function getChunkedSecureValueSync(baseKey: string) {
   try {
-    const raw = SecureStore.getItem(baseKey);
+    return joinChunksSync(baseKey, SecureStore.getItem(baseKey));
+  } catch {
+    return null;
+  }
+}
+
+function joinChunksSync(baseKey: string, raw: string | null) {
+  try {
     if (raw == null) return null;
 
     if (raw.startsWith(BA_CHUNK_MARKER)) {
@@ -199,7 +205,10 @@ export async function readRawSecureValue(baseKey: string) {
 }
 
 export async function readChunkedSecureValue(baseKey: string) {
-  const raw = await SecureStore.getItemAsync(baseKey);
+  return joinChunks(baseKey, await SecureStore.getItemAsync(baseKey));
+}
+
+async function joinChunks(baseKey: string, raw: string | null) {
   if (raw == null) return null;
 
   if (raw.startsWith(BA_CHUNK_MARKER)) {
@@ -263,19 +272,6 @@ export async function deleteChunkedSecureValue(baseKey: string) {
   }
 }
 
-function cookieJarHasSessionToken(raw: string | null) {
-  if (!raw) return false;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return false;
-    }
-    return Object.keys(parsed).some((name) => name.includes("session_token"));
-  } catch {
-    return false;
-  }
-}
-
 /** A Better Auth cookie jar maps cookie names to { value, expires } entries. */
 type CookieJar = Record<string, { value: string; expires: string | null }>;
 
@@ -295,9 +291,7 @@ function restoreSessionTokenIntoJar(value: string, previousJoined: string | null
   if (
     !value ||
     value === "{}" ||
-    value === "" ||
-    value.startsWith(BA_CHUNK_MARKER) ||
-    cookieJarHasSessionToken(value)
+    value.startsWith(BA_CHUNK_MARKER)
   ) {
     return value;
   }
@@ -307,7 +301,8 @@ function restoreSessionTokenIntoJar(value: string, previousJoined: string | null
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return value;
     }
-    const jar = parsed as Record<string, { value: string; expires: string | null }>;
+    if (Object.keys(parsed).some((name) => name.includes("session_token"))) return value;
+    const jar = parsed as CookieJar;
 
     let restored: { name: string; entry: { value: string; expires: string | null } } | null =
       null;
@@ -389,8 +384,9 @@ export const authSecureStore = {
     try {
       const previousRaw = SecureStore.getItem(key);
       const previousLegacyCount = parseLegacyChunkCount(previousRaw);
-      const previousJoined = getChunkedSecureValueSync(key);
-      const next = restoreSessionTokenIntoJar(value, previousJoined);
+      const next = key === COOKIE_STORE_KEY
+        ? restoreSessionTokenIntoJar(value, joinChunksSync(key, previousRaw))
+        : value;
       SecureStore.setItem(key, next);
       if (previousLegacyCount) {
         for (let index = 0; index < previousLegacyCount; index += 1) {
@@ -407,17 +403,12 @@ export const authSecureStore = {
   setItemAsync: async (key: string, value: string): Promise<void> => {
     const previousRaw = await SecureStore.getItemAsync(key);
     const previousLegacyCount = parseLegacyChunkCount(previousRaw);
-    const previousJoined = await readChunkedSecureValue(key);
-    const next = restoreSessionTokenIntoJar(value, previousJoined);
+    const next = key === COOKIE_STORE_KEY
+      ? restoreSessionTokenIntoJar(value, await joinChunks(key, previousRaw))
+      : value;
     await SecureStore.setItemAsync(key, next);
     if (previousLegacyCount) {
       await deleteLegacyChunks(key, previousLegacyCount);
     }
   },
-};
-
-/** Used for mail vault and other non-Better-Auth oversized secrets. */
-export const chunkedSecureStore = {
-  getItem: getChunkedSecureValueSync,
-  setItem: setChunkedSecureValueSync,
 };

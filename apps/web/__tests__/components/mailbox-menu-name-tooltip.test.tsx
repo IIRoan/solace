@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-import { TruncatedNameTooltip } from "../../components/mail/mailbox-menu-labels";
+import { TruncatedNameTooltip } from "@/components/mail/mailbox-menu-labels";
 
 let container: HTMLDivElement;
 let root: Root;

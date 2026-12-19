@@ -70,27 +70,52 @@ describe("createNativeCryptoProvider", () => {
 
 describe("nativeArgon2id", () => {
   const params = { memoryKiB: 65536, passes: 3, parallelism: 4 };
+  const password = new Uint8Array([1]);
+  const salt = new Uint8Array(16);
+  const request = {
+    message: password,
+    nonce: salt,
+    memory: 65536,
+    passes: 3,
+    parallelism: 4,
+    tagLength: 32,
+  };
+  type Argon2Callback = (error: Error | null, derived: Uint8Array) => void;
 
-  it("derives 32 bytes with quick-crypto's argon2Sync and the envelope's parameters", async () => {
-    const argon2Sync = jest.fn(() => new Uint8Array(32).fill(7));
-    mockLoadQuickCrypto.mockReturnValue({ argon2Sync });
-    const password = new Uint8Array([1]);
-    const salt = new Uint8Array(16);
+  it("derives 32 bytes with quick-crypto's async argon2 and the envelope's parameters", async () => {
+    const argon2 = jest.fn(
+      (_algorithm: string, _params: unknown, callback: Argon2Callback) =>
+        callback(null, new Uint8Array(32).fill(7)),
+    );
+    const argon2Sync = jest.fn(() => new Uint8Array(32).fill(8));
+    mockLoadQuickCrypto.mockReturnValue({ argon2, argon2Sync });
 
     await expect(nativeArgon2id(password, salt, params)).resolves.toEqual(new Uint8Array(32).fill(7));
-    expect(argon2Sync).toHaveBeenCalledWith("argon2id", {
-      message: password,
-      nonce: salt,
-      memory: 65536,
-      passes: 3,
-      parallelism: 4,
-      tagLength: 32,
-    });
+    expect(argon2).toHaveBeenCalledWith("argon2id", request, expect.any(Function));
+    expect(argon2Sync).not.toHaveBeenCalled();
   });
 
-  it("throws without argon2Sync instead of falling back to JavaScript", async () => {
+  it("rejects with the native error instead of returning a key", async () => {
+    const argon2 = jest.fn(
+      (_algorithm: string, _params: unknown, callback: Argon2Callback) =>
+        callback(new Error("Argon2 operation failed"), new Uint8Array(0)),
+    );
+    mockLoadQuickCrypto.mockReturnValue({ argon2 });
+
+    await expect(nativeArgon2id(password, salt, params)).rejects.toThrow("Argon2 operation failed");
+  });
+
+  it("derives with argon2Sync on a build without the async call", async () => {
+    const argon2Sync = jest.fn(() => new Uint8Array(32).fill(7));
+    mockLoadQuickCrypto.mockReturnValue({ argon2Sync });
+
+    await expect(nativeArgon2id(password, salt, params)).resolves.toEqual(new Uint8Array(32).fill(7));
+    expect(argon2Sync).toHaveBeenCalledWith("argon2id", request);
+  });
+
+  it("throws without native Argon2id instead of falling back to JavaScript", async () => {
     mockLoadQuickCrypto.mockReturnValue({});
 
-    await expect(nativeArgon2id(new Uint8Array([1]), new Uint8Array(16), params)).rejects.toThrow("Argon2id");
+    await expect(nativeArgon2id(password, salt, params)).rejects.toThrow("Argon2id");
   });
 });

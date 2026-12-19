@@ -15,11 +15,11 @@ jest.mock("lucide-react", () => {
   return { ChevronLeft: Icon, Loader2: Icon, RotateCcw: Icon, Trash2: Icon };
 });
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: { timezone: "Europe/Amsterdam" } }),
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     listTrashedEvents: jest.fn(),
     restoreTrashedEvent: jest.fn(),
@@ -30,12 +30,12 @@ jest.mock("../../lib/calendar-api-service", () => ({
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
-import { EventTrashView } from "../../components/calendar-manager/event-trash-view";
-import { calendarApiService } from "../../lib/calendar-api-service";
+import { EventTrashView } from "@/components/calendar-manager/event-trash-view";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

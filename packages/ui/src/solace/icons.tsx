@@ -97,7 +97,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from "../components/ui/tooltip";
+} from "@workspace/ui/components/ui/tooltip";
 import { Icon, ICON_SIZE, type IconColor } from "./icons.constants";
 
 const ICON_MAP: Partial<Record<Icon, LucideIcon>> = {

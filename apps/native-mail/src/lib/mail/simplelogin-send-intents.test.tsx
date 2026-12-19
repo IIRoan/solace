@@ -18,7 +18,7 @@ jest.mock("./mail-api", () => ({}));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("./account-bootstrap", () => ({}));
 jest.mock("./mail-runtime", () => ({}));
-jest.mock("../search/local-mail-search", () => ({}));
+jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(async () => ({ type: "dismiss" })) }));
 jest.mock("./outgoing-message-crypto", () => ({ createMailSealer: async () => ({ selfPublicKeyArmored: "synthetic-public-key", isCurrent: () => true, encrypt: async () => ({ armoredMessage: "synthetic-sealed-command" }), upload: async () => ({ blobId: "self-ciphertext", size: 24 }) }) }));
 

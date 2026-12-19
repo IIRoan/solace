@@ -20,9 +20,7 @@ export function CalendarProviderWrapper({
     <CalendarProvider
       defaultView={defaultView}
       initialCalendars={calendarData.calendars}
-      onCreateCalendar={calendarData.createCalendar}
       onUpdateCalendar={calendarData.updateCalendar}
-      onRefreshCalendars={calendarData.refetchCalendars}
       onCurrentDateChange={calendarData.setMonth}
     >
       {children}

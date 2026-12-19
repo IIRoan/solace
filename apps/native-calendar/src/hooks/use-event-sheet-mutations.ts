@@ -19,21 +19,23 @@ import { toastOperationWarnings } from "@workspace/native-core/lib/operation-war
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { extractRecentContactEntries } from "@workspace/native-core/lib/record-recent-contacts";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { EventFormSubmission } from "../components/event/EventForm";
+import type { EventFormSubmission } from "@/components/event/EventForm";
 import {
   persistEventReminderNotifications,
   type ReminderTitleEncryptor,
-} from "../lib/event-reminder-notifications";
+} from "@/lib/event-reminder-notifications";
 import {
   buildOptimisticEvent,
   commitOptimisticEvent,
+  findCachedEvent,
   generateOptimisticId,
   invalidateEventRanges,
+  invalidateWrittenEvent,
   optimisticallyInsertEvent,
   optimisticallyRemoveEvent,
   rollbackFromSnapshot,
   type CacheSnapshot,
-} from "../lib/optimistic-events";
+} from "@/lib/optimistic-events";
 import { useRestoreTrashedEvent } from "./use-event-trash";
 
 export function useCreateEventMutation(input: {
@@ -163,8 +165,13 @@ export function useUpdateEventMutation(input: {
       );
       return saved;
     },
-    onSuccess: (savedEvent, { request }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
+    onMutate: () => ({ previous: event }),
+    onSuccess: (savedEvent, { request }, { previous }) => {
+      // A scoped edit rewrites a series, which can change any range.
+      invalidateWrittenEvent(queryClient, [
+        editScope ? undefined : previous,
+        savedEvent,
+      ]);
       if (eventId) {
         queryClient.invalidateQueries({
           queryKey: QUERY_KEYS.eventDetail(eventId),
@@ -226,10 +233,12 @@ export function useDeleteEventMutation(input: {
         );
         onDismiss();
       }
+      return { removed: event };
     },
-    onSuccess: (trashId) => {
+    onSuccess: (trashId, { scope }, { removed }) => {
       onDeleted?.();
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
+      // A scoped delete rewrites a series, which can change any range.
+      invalidateWrittenEvent(queryClient, [scope ? undefined : removed]);
       if (eventId) {
         queryClient.invalidateQueries({
           queryKey: QUERY_KEYS.eventDetail(eventId),
@@ -273,7 +282,11 @@ export function useRespondToInvitationMutation(input: {
           queryKey: QUERY_KEYS.eventDetail(eventId),
         });
       }
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
+      const answered = eventId ? findCachedEvent(queryClient, eventId) : undefined;
+      invalidateWrittenEvent(
+        queryClient,
+        "deleted" in result ? [answered] : [answered, result],
+      );
       if ("deleted" in result && result.deleted) {
         toast("Invitation declined");
         onDismiss();

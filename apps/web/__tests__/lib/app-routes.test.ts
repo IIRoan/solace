@@ -3,11 +3,10 @@ import { describe, expect, it } from "@jest/globals";
 import {
   CALENDAR_HOME_PATH,
   MAIL_HOME_PATH,
-  buildCalendarPath,
   buildMailPath,
   buildPathWithSearch,
-} from "../../lib/app-routes";
-import { encodeMailMessageToken } from "../../lib/mail/mail-url";
+} from "@/lib/app-routes";
+import { encodeMailMessageToken } from "@/lib/mail/mail-url";
 
 describe("app route helpers", () => {
   it("defines the separated calendar and mail routes", () => {
@@ -17,7 +16,7 @@ describe("app route helpers", () => {
 
   it("builds the calendar path while preserving supported search params", () => {
     expect(
-      buildCalendarPath({
+      buildPathWithSearch(CALENDAR_HOME_PATH, {
         date: "2026-05-07",
         view: "week",
         eventId: ["evt-1", "evt-2"],

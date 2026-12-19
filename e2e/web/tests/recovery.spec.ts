@@ -1,27 +1,15 @@
-import { expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, APP_URL, readFixture } from "../support/fixture";
-import { openSettingsPage, signIn, signOut, waitForWorkspace } from "../support/session";
-
-/** The loopback harness shares one socket address; proxy metadata gives this journey its own real auth budget. */
-async function independentClient(context: BrowserContext) {
-  await context.route(`${API_URL}/api/**`, (route) =>
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "x-forwarded-for": "192.0.2.209",
-      },
-    }),
-  );
-}
+import { independentClient, openSettingsPage, signIn, signOut, waitForWorkspace } from "../support/session";
 
 test("a 256-bit recovery kit unlocks the existing account on a fresh browser", async ({
   page,
   browser,
 }) => {
   const { inviteEmail, invitePassword } = readFixture();
-  await independentClient(page.context());
+  await independentClient(page.context(), "192.0.2.209");
   await signIn(page, inviteEmail, invitePassword);
   const eventTitle = "Playwright recovered event";
   await page.getByRole("button", { name: "New event" }).click();
@@ -55,7 +43,7 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
 
   const fresh = await browser.newContext({ baseURL: APP_URL });
   try {
-    await independentClient(fresh);
+    await independentClient(fresh, "192.0.2.209");
     const recovering = await fresh.newPage();
     await recovering.goto("/login?next=%2Fcalendar");
     await recovering

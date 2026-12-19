@@ -7,6 +7,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use thiserror::Error;
 use utoipa_axum::router::OpenApiRouter;
@@ -178,6 +179,20 @@ impl Outgoing {
         let Self::Buffered(bytes) = self else {
             return Vec::new();
         };
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RequestMethods {
+            #[serde(default)]
+            method_calls: Vec<(String, IgnoredAny, IgnoredAny)>,
+        }
+        if let Ok(request) = serde_json::from_slice::<RequestMethods>(bytes) {
+            return request
+                .method_calls
+                .into_iter()
+                .map(|(name, _, _)| name)
+                .collect();
+        }
+        // Keep reporting readable names when a client sends a partial or nonstandard call.
         let Ok(body) = serde_json::from_slice::<Value>(bytes) else {
             return Vec::new();
         };
@@ -731,6 +746,18 @@ pub(super) mod tests {
             sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(pool),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn timing_names_preserve_order_and_tolerate_partial_calls() {
+        let request = Outgoing::Buffered(Bytes::from_static(
+            br#"{"methodCalls":[["Email/get",{"ids":["a"]},"1"],["Email/set",{},"2"]]}"#,
+        ));
+        assert_eq!(request.method_calls(), ["Email/get", "Email/set"]);
+        let partial = Outgoing::Buffered(Bytes::from_static(
+            br#"{"methodCalls":[null,["Email/get"],[],["Email/set",{},"2"]]}"#,
+        ));
+        assert_eq!(partial.method_calls(), ["Email/get", "Email/set"]);
     }
 
     #[test]

@@ -13,38 +13,38 @@ const mockUploadPasswordEnvelope = jest.fn(async (_envelope: unknown) => undefin
 
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
 jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
-jest.mock("../SettingsPage", () => ({}));
-jest.mock("../../IdentityAvatar", () => ({}));
-jest.mock("../../sheet/SheetSections", () => ({}));
-jest.mock("../../../lib/settings-screen-utils", () => ({}));
-jest.mock("../../../hooks/use-native-user-settings", () => ({}));
-jest.mock("../../../lib/api", () => ({}));
-jest.mock("../../../lib/profile-picture", () => ({}));
-jest.mock("../../../lib/auth-client", () => ({
+jest.mock("@workspace/native-core/components/settings/SettingsPage", () => ({}));
+jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({}));
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({}));
+jest.mock("@workspace/native-core/lib/settings-screen-utils", () => ({}));
+jest.mock("@workspace/native-core/hooks/use-native-user-settings", () => ({}));
+jest.mock("@workspace/native-core/lib/api", () => ({}));
+jest.mock("@workspace/native-core/lib/profile-picture", () => ({}));
+jest.mock("@workspace/native-core/lib/auth-client", () => ({
   authClient: {
     changePassword: (input: unknown) => mockChangePassword(input),
   },
 }));
-jest.mock("../../../lib/native-e2ee-provider", () => ({
+jest.mock("@workspace/native-core/lib/native-e2ee-provider", () => ({
   rememberDeviceEnvelopeSalt: (salt: string) =>
     mockRememberDeviceEnvelopeSalt(salt),
 }));
-jest.mock("../../../providers/AuthProvider", () => ({
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { email: "ada@solace.test" } }),
 }));
-jest.mock("../../../providers/E2eeProvider", () => ({
+jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({
   useE2ee: () => ({
     createPasswordEnvelope: mockCreatePasswordEnvelope,
     uploadPasswordEnvelope: mockUploadPasswordEnvelope,
   }),
 }));
-jest.mock("../../../providers/ToastProvider", () => ({
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
-jest.mock("../../../hooks/use-linked-auth-accounts", () => ({
+jest.mock("@workspace/native-core/hooks/use-linked-auth-accounts", () => ({
   useLinkedAuthAccounts: () => ({ refetch: jest.fn() }),
 }));
-jest.mock("../SettingsAccountForms", () => ({
+jest.mock("@workspace/native-core/components/settings/SettingsAccountForms", () => ({
   SettingsPasswordForm: ({
     onCurrentPasswordChange,
     onNewPasswordChange,

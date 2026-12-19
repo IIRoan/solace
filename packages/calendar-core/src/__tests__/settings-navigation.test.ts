@@ -3,7 +3,6 @@ import {
   getSettingsHubItems,
   getSettingsMailItems,
   getSettingsNavItem,
-  isSettingsSectionId,
   SETTINGS_HOME_PATH,
   settingsSectionPath,
 } from "../settings-navigation";
@@ -64,8 +63,6 @@ describe("settings navigation catalog", () => {
     expect(settingsSectionPath()).toBe(SETTINGS_HOME_PATH);
     expect(settingsSectionPath("mail")).toBe("/settings/mail");
     expect(settingsSectionPath("mailboxes")).toBe("/settings/mailboxes");
-    expect(isSettingsSectionId("calendar")).toBe(true);
-    expect(isSettingsSectionId("not-a-section")).toBe(false);
     expect(getSettingsNavItem("security")?.label).toBe("Security");
   });
 });

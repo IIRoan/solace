@@ -6,7 +6,6 @@ import type {
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 export const CALENDAR_HOME_ROUTE = "/calendar";
-export const SETTINGS_CALENDAR_ROUTE = "/settings/calendar";
 
 export function eventDetailRoute(eventId: string): string {
   return `/event/${eventId}`;
@@ -33,6 +32,7 @@ export const CALENDAR_PUSH_TAP_HANDLER: PushTapHandler = {
         queryKey: QUERY_KEYS.eventDetail(eventId),
       });
     }
+    // A reminder may refer to a move on another device and carries neither range.
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
   },
 };

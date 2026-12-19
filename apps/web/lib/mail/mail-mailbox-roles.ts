@@ -1,6 +1,7 @@
+import { isSpamMailboxRole } from "@workspace/calendar-core";
 import type { JmapMailbox } from "./types";
 
-const SPAM_MAILBOX_ROLES = new Set(["junk", "spam"]);
+export { getMailboxDisplayName, isSpamMailboxRole } from "@workspace/calendar-core";
 const TRASH_ROLES = new Set(["trash"]);
 
 export function normalizeMailboxRole(
@@ -9,17 +10,13 @@ export function normalizeMailboxRole(
   return role?.toLowerCase() ?? "";
 }
 
-export function isSpamMailboxRole(role: string | null | undefined): boolean {
-  return SPAM_MAILBOX_ROLES.has(normalizeMailboxRole(role));
-}
-
 export function isTrashMailboxRole(role: string | null | undefined): boolean {
   return TRASH_ROLES.has(normalizeMailboxRole(role));
 }
 
 export function canEmptyMailboxRole(role: string | null | undefined): boolean {
   const normalized = normalizeMailboxRole(role);
-  return SPAM_MAILBOX_ROLES.has(normalized) || TRASH_ROLES.has(normalized);
+  return isSpamMailboxRole(normalized) || TRASH_ROLES.has(normalized);
 }
 
 export function findMailboxByRole(
@@ -42,22 +39,6 @@ export function findSpamMailbox(
   mailboxes: JmapMailbox[],
 ): JmapMailbox | undefined {
   return findMailboxByRole(mailboxes, ["junk", "spam"]);
-}
-
-export function findTrashMailbox(
-  mailboxes: JmapMailbox[],
-): JmapMailbox | undefined {
-  return findMailboxByRole(mailboxes, ["trash"]);
-}
-
-export function getMailboxDisplayName(mailbox: {
-  name: string;
-  role?: string | null;
-}): string {
-  if (isSpamMailboxRole(mailbox.role)) {
-    return "Spam";
-  }
-  return mailbox.name;
 }
 
 const SIDEBAR_ROLE_ORDER = [

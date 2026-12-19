@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { useCyclingMessage } from "./use-cycling-message";
-import { MESSAGE_CYCLE_CONFIG } from "../constants/loading-messages";
+import { MESSAGE_CYCLE_CONFIG } from "@workspace/ui/constants/loading-messages";
 
 const activeMessages = ["Active one", "Active two"];
 const pendingMessages = ["Pending one", "Pending two"];

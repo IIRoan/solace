@@ -190,6 +190,3 @@ export function useTheme(): ThemeContextValue {
   }
   return ctx;
 }
-
-// Exported for testing
-export { resolveTheme, THEME_PREF_CACHE_KEY };

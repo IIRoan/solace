@@ -273,7 +273,7 @@ describe("HtmlEmailView", () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("applies only the latest message when the native shell finishes starting", () => {
+  it.each([false, true])("applies only the latest message when the native shell finishes starting (early listener: %s)", (early) => {
     mockAutoBoot = false;
     const render = (id: string) =>
       act(() =>
@@ -288,13 +288,14 @@ describe("HtmlEmailView", () => {
       );
     render("First pending");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
-    const source = mockWebViewProps.source;
+    const shell = mockWebViewProps;
+    const source = shell.source;
     const boot = source.html.match(/data-solace-page="([^" ]+)"/)?.[1];
     expect(source.html).not.toContain("First pending");
     render("Second pending");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     act(() =>
-      mockWebViewProps?.onMessage({ nativeEvent: { data: `${boot}:ready` } }),
+      (early ? shell : mockWebViewProps)?.onMessage({ nativeEvent: { data: `${boot}:ready` } }),
     );
     expect(mockWebViewProps.source).toBe(source);
     expect(mockWebViewHtml).toContain("Second pending");
@@ -339,7 +340,7 @@ describe("HtmlEmailView", () => {
     ).not.toBeNull();
   });
 
-  it("starts the latest message on native load when the injected boot notification is missed", () => {
+  it.each([false, true])("starts the latest message on native load without a boot notification (early listener: %s)", (early) => {
     mockAutoBoot = false;
     const render = (id: string) =>
       act(() => root.render(
@@ -351,11 +352,12 @@ describe("HtmlEmailView", () => {
         />,
       ));
     render("First pending");
+    const shell = mockWebViewProps;
     render("Second pending");
     if (!mockWebViewProps) throw new Error("WebView not rendered");
     const boot = mockWebViewProps.source.html.match(/data-solace-page="([^" ]+)"/)?.[1];
     if (!boot) throw new Error("Native shell identity missing");
-    act(() => mockWebViewProps?.onLoad?.());
+    act(() => (early ? shell : mockWebViewProps)?.onLoad?.());
     expect(mockWebViewHtml).toContain("Second pending");
     expect(mockWebViewHtml).not.toContain("First pending");
     expect(container.querySelector('[data-testid="mail-html-body-ready"]')).toBeNull();

@@ -9,7 +9,7 @@ import {
   type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { MailPageActions, MailPageButton, MailPageLine, MailPageSection, MailPageTile } from "./MailPage";
 
 /** The alias a SimpleLogin forward came through, at the top of its mail's page. */

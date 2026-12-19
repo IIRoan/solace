@@ -31,7 +31,7 @@ jest.mock("lucide-react", () => {
   };
 });
 
-jest.mock("../../hooks/use-private-search-index-controls", () => ({
+jest.mock("@/hooks/use-private-search-index-controls", () => ({
   usePrivateSearchIndexControls: () => ({
     enabled: false,
     paused: false,
@@ -55,7 +55,7 @@ jest.mock("sonner", () => ({
   },
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     sendTestPushNotification: jest.fn(async () => ({
       success: true,
@@ -65,7 +65,7 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
-jest.mock("../../components/calendar-data-provider", () => ({
+jest.mock("@/components/calendar-data-provider", () => ({
   useSharedCalendarData: () => ({
     calendars: [],
     updateCalendar: jest.fn(),
@@ -77,35 +77,15 @@ import {
   PUSH_DEVICES_SECTION,
   SOLACE_CALENDAR_IOS_BUNDLE_ID,
 } from "@workspace/calendar-core";
-import type { UserSettings } from "@/lib/types/calendar";
-import { CalendarDefaultsSettings } from "../../components/command-palette/calendar-defaults-settings";
-import { NotificationSettingsView } from "../../components/command-palette/notification-settings";
-import { SecuritySettings } from "../../components/command-palette/security-settings";
+import type { UserSettings } from "@workspace/calendar-core";
+import { CalendarDefaultsSettings } from "@/components/command-palette/calendar-defaults-settings";
+import { NotificationSettingsView } from "@/components/command-palette/notification-settings";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("settings toggle rows", () => {
-  it("renders security encryption as informational text without a toggle", () => {
-    const html = renderToStaticMarkup(
-      <SecuritySettings
-        localSettings={{} as any}
-        updateSetting={jest.fn()}
-        goBack={() => {}}
-        goForward={() => {}}
-      />,
-    );
-
-    expect(html).toContain("Event Encryption");
-    expect(html).toContain("encrypted on your device");
-    expect(html).toContain("participants remain readable to the server");
-    expect(html).toContain("invitations share readable details");
-    expect(html).not.toContain("Full Event Encryption");
-    expect(html).toContain("Mail Encryption");
-    expect(html).toContain("Drafts and Sent copies, including their attachments");
-    expect(html).not.toMatch(/\bmay\b/i);
-  });
 
   it("renders email and app toggles plus registered devices", () => {
     const html = renderToStaticMarkup(

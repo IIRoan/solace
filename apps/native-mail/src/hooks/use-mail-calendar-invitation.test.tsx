@@ -11,37 +11,34 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import type { CalendarEvent } from "@workspace/calendar-core";
+import { extractMailCalendarInvite } from "@/lib/mail/calendar-invite";
 import { useMailCalendarInvitation } from "./use-mail-calendar-invitation";
 
-const mockInvalidate = jest.fn(async () => undefined);
-const mockQueryClient = { invalidateQueries: mockInvalidate };
-const mockRefetch = jest.fn(async () => undefined);
-let mockExisting: CalendarEvent | null;
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { invitationByExternalIdQueryKey } from "@workspace/calendar-core";
+
+const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+const mockInvalidate = jest.spyOn(client, "invalidateQueries");
+const mockLookup = jest.fn(async () => null);
+const mockImport = jest.fn(async () => ({ errors: [] }));
 let mockFirstResolution: Promise<CalendarEvent>;
 const mockSeal = jest.fn((event: CalendarEvent) =>
   event.id === "a" ? mockFirstResolution : Promise.resolve(event),
 );
 
-jest.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => mockQueryClient,
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-    data: queryKey[0] === "invitations" ? mockExisting : undefined,
-    isFetching: false,
-    refetch: mockRefetch,
-  }),
-}));
 jest.mock("@workspace/native-core/lib/api", () => ({
   calendarApiService: {
     sealImportedInvitationIfNeeded: (event: CalendarEvent) => mockSeal(event),
-    getInvitationByExternalId: async () => mockEvent("a"),
+    getInvitationByExternalId: (uid: string) => uid === "a" ? Promise.resolve(mockEvent("a")) : mockLookup(),
+    importInvitationIcs: () => mockImport(),
   },
 }));
-jest.mock("../lib/mail/calendar-invite", () => ({
-  extractMailCalendarInvite: ({
+jest.mock("@/lib/mail/calendar-invite", () => ({
+  extractMailCalendarInvite: jest.fn(({
     message,
   }: {
     message?: { id: string } | null;
-  }) => (message ? { uid: message.id, method: "REQUEST" } : null),
+  }) => (message ? { uid: message.id, method: message.id, icsContent: message.id === "a" ? null : "ics" } : null)),
   hasCalendarInvitationMetadata: () => true,
   listCalendarAttachmentCandidates: () => [],
 }));
@@ -61,6 +58,10 @@ function mockEvent(id: string): CalendarEvent {
 }
 
 function Reader({ id }: { id: string }) {
+  return <QueryClientProvider client={client}><Message id={id} /></QueryClientProvider>;
+}
+
+function Message({ id }: { id: string }) {
   const { currentCalendarInviteEvent } = useMailCalendarInvitation({
     message: { id },
     plaintext: null,
@@ -85,7 +86,28 @@ describe("mail invitation sealing lifetime", () => {
   });
   afterEach(async () => {
     await act(async () => root.unmount());
+    client.clear();
     container.remove();
+  });
+  it("does not rescan unchanged attachments on a reader rerender", async () => {
+    const input = { message: { id: "b" }, plaintext: null, attachments: [], runtime: null, userId: "owner" };
+    client.setQueryData(invitationByExternalIdQueryKey("b"), mockEvent("b"));
+    function StableReader() {
+      useMailCalendarInvitation(input);
+      return null;
+    }
+    await act(async () => root.render(<QueryClientProvider client={client}><StableReader /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><StableReader /></QueryClientProvider>));
+    expect(extractMailCalendarInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["CANCEL", "REQUEST"])("imports %s once when no copy remains", async (id) => {
+    await act(async () => root.render(<Reader id={id} />));
+    for (let tick = 0; tick < 4; tick++) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+    expect(mockImport).toHaveBeenCalledTimes(1);
+    expect(mockLookup).toHaveBeenCalledTimes(2);
   });
   it.each([false, true])(
     "keeps the new invitation when the old seal finishes late (imported=%s)",
@@ -94,12 +116,12 @@ describe("mail invitation sealing lifetime", () => {
       mockFirstResolution = new Promise((resolve) => {
         finishFirst = resolve;
       });
-      mockExisting = imported ? null : mockEvent("a");
+      client.setQueryData(invitationByExternalIdQueryKey("a"), imported ? null : mockEvent("a"));
       await act(async () => root.render(<Reader id="a" />));
       expect(mockSeal).toHaveBeenCalledWith(
         expect.objectContaining({ id: "a" }),
       );
-      mockExisting = mockEvent("b");
+      client.setQueryData(invitationByExternalIdQueryKey("b"), mockEvent("b"));
       await act(async () => root.render(<Reader id="b" />));
       expect(container.textContent).toBe("b");
       const invalidations = mockInvalidate.mock.calls.length;

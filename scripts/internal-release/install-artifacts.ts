@@ -147,3 +147,12 @@ export function getArg(argv: string[], flag: string): string | undefined {
   const value = argv[index + 1]?.trim();
   return value ? value : undefined;
 }
+
+export function publishOptions(argv: string[]) {
+  const profile = getArg(argv, "--profile");
+  if (!isProfile(profile)) {
+    throw new Error(`--profile must be one of: ${PROFILES.join(", ")}`);
+  }
+  const outDir = getArg(argv, "--out-dir") ?? process.env.RUNNER_TEMP ?? "/tmp";
+  return { profile, outDir };
+}

@@ -14,7 +14,7 @@ import {
   fetchMailMessageById,
   findCachedMailMessage,
 } from "@/lib/mail/mail-message-query";
-import { messageHasLoadedBody } from "@/lib/mail/mail-message-body";
+import { messageHasLoadedBody } from "@workspace/calendar-core";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 import {
   classifyMessageEncryption,
@@ -35,7 +35,6 @@ type UseConversationDecryptedPreviewsInput = {
   session: JmapSession | null | undefined;
   config: MailDemoConfig | null | undefined;
   selectedMessageId?: string | null;
-  selectedDecrypted?: DecryptedMailPreviewContent | null;
 };
 
 type ConversationMessageContent = DecryptedMailPreviewContent & {
@@ -117,7 +116,6 @@ export function useConversationDecryptedPreviews(
     session,
     config,
     selectedMessageId,
-    selectedDecrypted,
   } = input;
 
   const encryptedMessages = messages.filter((message) =>
@@ -126,13 +124,9 @@ export function useConversationDecryptedPreviews(
 
   const { byId: decryptedById, loading } = useQueries({
     queries: encryptedMessages.map((message) => {
-      const hasSelectedDecrypt =
-        message.id === selectedMessageId &&
-        Boolean(selectedDecrypted?.text || selectedDecrypted?.html);
-
       return {
         queryKey: mailQueryKeys.decryptedPreview(message.id),
-        enabled: Boolean(client && session) && !hasSelectedDecrypt,
+        enabled: Boolean(client && session) && message.id !== selectedMessageId,
         retry: 1,
         staleTime: Infinity,
         gcTime: 5 * 60 * 1000,
@@ -174,9 +168,7 @@ export function useConversationDecryptedPreviews(
     }
   }
   for (const message of encryptedMessages) {
-    const selectedOverride =
-      message.id === selectedMessageId ? selectedDecrypted : null;
-    const decrypted = selectedOverride ?? decryptedById.get(message.id) ?? null;
+    const decrypted = decryptedById.get(message.id) ?? null;
     if (!decrypted) {
       continue;
     }

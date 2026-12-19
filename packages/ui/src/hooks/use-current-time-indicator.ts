@@ -7,7 +7,7 @@ import {
   resolveTimezone,
   utcToPickerDate,
 } from "@workspace/calendar-core";
-import { StartHour } from "../components/calendar/constants";
+import { StartHour } from "@workspace/ui/components/calendar/constants";
 
 const MINUTE_MS = 60_000;
 

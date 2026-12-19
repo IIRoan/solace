@@ -20,9 +20,9 @@ import {
   readRecentContacts,
   writeRecentContacts,
 } from "@workspace/calendar-client";
-import { calendarApiService } from "../lib/api";
-import { useAuth } from "../providers/AuthProvider";
-import { useE2ee } from "../providers/E2eeProvider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 
 const RECORD_DEBOUNCE_MS = 500;
 
@@ -157,14 +157,15 @@ export function useRecentContacts(options?: {
     [flushPendingRecords, isAvailable],
   );
 
+  const { refetch } = recentContactsQuery;
   const refresh = useCallback(async () => {
-    await recentContactsQuery.refetch();
-  }, [recentContactsQuery]);
+    await refetch();
+  }, [refetch]);
 
   return {
     payload,
     suggestions,
-    contacts: filterContactsList(payload),
+    contacts: useMemo(() => filterContactsList(payload), [payload]),
     filterContacts: filterContactsList,
     recordUsage,
     updateContact,

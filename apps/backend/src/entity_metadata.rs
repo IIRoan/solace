@@ -12,8 +12,6 @@ pub const CALENDAR_COLORS: [&str; 12] = [
     "pink", "teal",
 ];
 
-/// The label a calendar name leaves the device with (ICS, CalDAV) when it is encrypted or blank.
-pub const ENCRYPTED_CALENDAR_EXTERNAL_LABEL: &str = "Solace calendar";
 pub const MAIL_INVITATION_STAGING_CALENDAR_NAME: &str = "Invitations";
 
 static HEX_COLOR: LazyLock<Regex> = LazyLock::new(|| {
@@ -82,16 +80,6 @@ pub fn resolve_name_persistence(input: NameInput<'_>) -> Result<Option<Encrypted
         encrypted_name: encrypted_name.to_owned(),
         encryption_key_version: input.encryption_key_version.unwrap_or(1),
     }))
-}
-
-/// The calendar label sent to Stalwart and ICS; encrypted names never leave the device.
-pub fn external_calendar_name(name: &str) -> String {
-    let trimmed = js_trim(name);
-    if trimmed.is_empty() {
-        ENCRYPTED_CALENDAR_EXTERNAL_LABEL.into()
-    } else {
-        trimmed.to_owned()
-    }
 }
 
 /// `isMailInvitationStagingCalendar`: the hidden calendar mail invitations land in.

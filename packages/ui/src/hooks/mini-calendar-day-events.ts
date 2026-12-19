@@ -3,7 +3,7 @@ import {
   resolveTimezone,
 } from "@workspace/calendar-core";
 
-import type { CalendarEvent } from "../components/calendar/types";
+import type { CalendarEvent } from "@workspace/ui/components/calendar/types";
 
 function resolveMiniCalendarIndicatorColor(
   event: CalendarEvent,

@@ -1,9 +1,3 @@
-import {
-  formatInUserTimezone,
-  getZonedDateParts,
-  resolveTimezone,
-  type TimeFormat,
-} from "@workspace/calendar-core";
 import { KIT_HOUR_HEIGHT } from "./calendar-kit-adapter";
 
 export type TimelineEventDensity = "compact" | "small" | "stacked";
@@ -100,27 +94,4 @@ export function wideTimelineEventLayout(
       Math.min(4, Math.floor(titleSpace / TIMELINE_TITLE_LINE_HEIGHT)),
     ),
   };
-}
-
-export function formatTimelineEventTime(
-  instant: Date,
-  timeFormat: TimeFormat,
-  timezone: string,
-): string {
-  const resolvedTimezone = resolveTimezone(timezone);
-  const { minutes } = getZonedDateParts(instant, resolvedTimezone);
-
-  if (timeFormat === "24h") {
-    return formatInUserTimezone(
-      instant,
-      resolvedTimezone,
-      minutes === 0 ? "H" : "H:mm",
-    );
-  }
-
-  return formatInUserTimezone(
-    instant,
-    resolvedTimezone,
-    minutes === 0 ? "ha" : "h:mma",
-  ).toLowerCase();
 }

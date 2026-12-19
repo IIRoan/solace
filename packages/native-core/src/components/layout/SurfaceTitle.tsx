@@ -8,12 +8,12 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   LAYOUT_ICON,
   layoutSubtitleStyle,
   layoutTitleStyle,
-} from "../../lib/app-layout";
+} from "@workspace/native-core/lib/app-layout";
 
 interface SurfaceTitleProps {
   title: string;

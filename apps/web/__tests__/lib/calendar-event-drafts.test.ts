@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { createDraftCalendarEvent } from "../../lib/calendar-event-drafts";
+import { createDraftCalendarEvent } from "@/lib/calendar-event-drafts";
 
 describe("calendar-event-drafts", () => {
   it("creates a normalized draft event with the preferred calendar and duration", () => {

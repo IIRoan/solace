@@ -26,7 +26,7 @@ import {
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useMailVacationResponse } from "../../../hooks/use-mail-vacation-response";
+import { useMailVacationResponse } from "@/hooks/use-mail-vacation-response";
 
 export function VacationReplySettingsContent() {
   const timezone = useUserTimezone();

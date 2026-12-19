@@ -403,12 +403,13 @@ describe("shared list sections", () => {
   });
 
   it("makes a section change again over the other member's newer sections", async () => {
-    const { put, serve, service } = setup();
+    const { post, put, serve, service } = setup();
     put.mockRejectedValueOnce({ error: "Conflict", message: "changed", statusCode: 409 });
     serve([], share(false, [books]));
     const opened = { id: SHARE_ID, ended: false, members: [], key: LIST_KEY, sections: null, encryptedSettings: null, inviteLink: null };
 
-    const saved = await service.saveListSections(opened, (current) => [...current, hikes]);
+    const saved = await service.saveListSections(opened, (current) => [...current, hikes], [{ id: ID, updatedAt: at }]);
+    expect(post).toHaveBeenCalledWith("/api/lists/sync", { known: [{ id: ID, updatedAt: at.toISOString() }] });
 
     expect(put).toHaveBeenCalledTimes(2);
     expect(put.mock.calls[1]?.[1]).toEqual({

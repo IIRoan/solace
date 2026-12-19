@@ -178,6 +178,23 @@ export async function decryptEventContent(
     .catch(() => null);
 }
 
+type EventContentOpener = (
+  event: CalendarEvent,
+) => Promise<DecryptedEventContent | null>;
+
+async function openEventWith(
+  event: CalendarEvent,
+  open: EventContentOpener | null,
+): Promise<CalendarEvent> {
+  if (event.encryptionState !== "encrypted" || !event.encryptedContent) {
+    return event;
+  }
+  const content = open ? await open(event) : null;
+  return content
+    ? withDecryptedEventContent(event, content)
+    : hydrateEncryptedEventWithoutSession(event);
+}
+
 /** An encrypted event opened for display, or a read-only placeholder when it does not open on this device. */
 export async function openEncryptedEvent(
   e2ee: ContentDecrypter | null,
@@ -185,16 +202,41 @@ export async function openEncryptedEvent(
   event: CalendarEvent,
   refuseUnbound: boolean,
 ): Promise<CalendarEvent> {
-  if (event.encryptionState !== "encrypted" || !event.encryptedContent) {
-    return event;
-  }
-  const content =
+  return openEventWith(
+    event,
     e2ee && keys
-      ? await decryptEventContent(e2ee, keys, event, refuseUnbound)
+      ? (sealed) => decryptEventContent(e2ee, keys, sealed, refuseUnbound)
+      : null,
+  );
+}
+
+/** `openEncryptedEvent` for a list: the instances of a series share one ciphertext and row id, so it is opened once. */
+export function openEncryptedEvents(
+  e2ee: ContentDecrypter | null,
+  keys: Pick<E2eeSessionKeys, "accountKey"> | null,
+  events: CalendarEvent[],
+  refuseUnbound: boolean,
+): Promise<CalendarEvent[]> {
+  const opened = new Map<string, Promise<DecryptedEventContent | null>>();
+  const open: EventContentOpener | null =
+    e2ee && keys
+      ? (event) => {
+          const key = `${event.encryptionKeyVersion ?? CONTENT_ENCRYPTION_KEY_VERSION}:${storedEventId(event.id)}:${event.encryptedContent}`;
+          let content = opened.get(key);
+          if (!content) {
+            content = decryptEventContent(e2ee, keys, event, refuseUnbound);
+            opened.set(key, content);
+          }
+          return content;
+        }
       : null;
-  return content
-    ? withDecryptedEventContent(event, content)
-    : hydrateEncryptedEventWithoutSession(event);
+  return Promise.all(
+    events.map((event) =>
+      openEventWith(event, open).catch(() =>
+        hydrateEncryptedEventWithoutSession(event),
+      ),
+    ),
+  );
 }
 
 /** Requests that do not rename (visibility, color) carry no name on the wire. */

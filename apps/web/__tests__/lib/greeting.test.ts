@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import type { CalendarEvent } from "@workspace/calendar-core";
-import { describeUpNext, formatTimeOfDay } from "../../lib/greeting";
+import { describeUpNext, formatTimeOfDay } from "@/lib/greeting";
 
 const zone = "Europe/Amsterdam";
 // Friday 18 December 2026, 19:03 in Amsterdam.

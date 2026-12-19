@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRecoveryKit } from "@workspace/calendar-client";
 import { recoveryKitQueryOptions } from "@workspace/calendar-client/account-query-options";
 import { recoveryKitQueryKey } from "@workspace/calendar-core";
-import { accountApiService } from "../lib/api";
-import { getActiveE2eeSession } from "../lib/e2ee-session";
-import { useAuth } from "../providers/AuthProvider";
-import { useE2ee } from "../providers/E2eeProvider";
+import { accountApiService } from "@workspace/native-core/lib/api";
+import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 
 /** The recovery kit status, and creating or removing a kit; a new key lives only in the create mutation until it is reset. */
 export function useRecoveryKit() {

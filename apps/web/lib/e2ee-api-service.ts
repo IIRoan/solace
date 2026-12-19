@@ -6,7 +6,7 @@ import type {
   E2eePasswordRecord,
   UpsertE2eeDeviceRequest,
   UpsertE2eePasswordRequest,
-} from "./types/calendar";
+} from "@workspace/calendar-core";
 
 export class E2eeApiService {
   constructor(private readonly client: HttpClient = httpClient) {}

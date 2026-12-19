@@ -23,7 +23,7 @@ import {
   SheetButton,
   SheetSwitchItem,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { mailTrustReviewBridge } from "../../lib/mail/mail-trust";
+import { mailTrustReviewBridge } from "@/lib/mail/mail-trust";
 
 export function MailTrustReview() {
   if (!MAIL_KEY_CONTINUITY_ENABLED) return null;

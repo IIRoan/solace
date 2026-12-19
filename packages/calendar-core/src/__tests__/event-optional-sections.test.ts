@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   applyHiddenEventOptionalSections,
-  clearedFieldsForDisabledEventSection,
   hasOptionalEventParticipants,
   organizerOnlyParticipants,
 } from "../event-optional-sections";
@@ -50,26 +49,6 @@ describe("organizerOnlyParticipants", () => {
         { email: "ada@example.com", role: "attendee" },
       ]),
     ).toEqual([{ email: "me@example.com", role: "organizer" }]);
-  });
-});
-
-describe("clearedFieldsForDisabledEventSection", () => {
-  it("clears the matching optional field for each event editor toggle", () => {
-    expect(clearedFieldsForDisabledEventSection("location")).toEqual({
-      location: "",
-    });
-    expect(clearedFieldsForDisabledEventSection("description")).toEqual({
-      description: "",
-    });
-    expect(clearedFieldsForDisabledEventSection("recurrence")).toEqual({
-      recurrence: null,
-    });
-    expect(clearedFieldsForDisabledEventSection("notifications")).toEqual({
-      reminder: 0,
-    });
-    expect(clearedFieldsForDisabledEventSection("participants")).toEqual({
-      participants: [],
-    });
   });
 });
 

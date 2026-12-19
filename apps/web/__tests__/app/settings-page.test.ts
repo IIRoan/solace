@@ -3,7 +3,7 @@ import {
   buildUnifiedSettingsSearchItems,
   buildUnifiedSettingsSections,
   resolveInitialSettingsSection,
-} from "../../components/settings/unified-settings-nav";
+} from "@/components/settings/unified-settings-nav";
 
 describe("unified settings navigation", () => {
   it("groups sections by Solace, Calendar, Mail, and optional Lists with live badges", () => {

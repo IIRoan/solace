@@ -9,7 +9,7 @@ import { useState } from "react";
 import {
   PaletteEmptyState,
   PaletteSearchField,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import { SubscriptionView } from "./subscription-presentation";
 import type { SubscriptionViewProps } from "./subscription-shared";
 import {

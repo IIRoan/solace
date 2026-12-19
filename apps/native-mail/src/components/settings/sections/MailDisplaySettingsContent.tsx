@@ -19,7 +19,7 @@ import {
   SheetSwitchItem,
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useMailDisplaySettings } from "../../../hooks/use-mail-settings";
+import { useMailDisplaySettings } from "@/hooks/use-mail-settings";
 
 const POLICY_LABELS: Record<ExternalContentPolicy, string> = {
   ask: "Ask before loading",

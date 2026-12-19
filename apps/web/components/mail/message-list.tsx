@@ -1,6 +1,6 @@
 "use client";
 
-import { canArchiveFromMailboxRole, mailListDayLabel, type TimeFormat } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, createMailListDayLabeler, type TimeFormat } from "@workspace/calendar-core";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
@@ -181,11 +181,10 @@ export function MessageList({
     preserveMessageOrder,
   );
   // Search results keep relevance order, so only date-ordered lists sit under day headings.
+  const dayLabel = preserveMessageOrder ? null : createMailListDayLabeler(openedAt, timezone, weekStartsOn);
   const items = buildMessageListItems(
     threadRows,
-    preserveMessageOrder
-      ? null
-      : (row) => mailListDayLabel(row.latestMessage.receivedAt, openedAt, timezone, weekStartsOn),
+    dayLabel ? (row) => dayLabel(row.latestMessage.receivedAt) : null,
   );
   const visibleIds = new Set(threadRows.flatMap((row) => row.messageIds));
   // Filters, labels and search hide rows without clearing selection; bulk actions must only hit shown messages.

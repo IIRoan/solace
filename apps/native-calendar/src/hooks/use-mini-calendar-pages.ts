@@ -13,13 +13,12 @@ import {
   groupEventsByCalendarDay,
   type Calendar,
 } from "@workspace/calendar-core";
-import { calendarApiService } from "@workspace/native-core/lib/api";
-import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { eventsRangeQueryOptions } from "@/lib/calendar-query-options";
 import {
   getMiniCalendarPagerWindow,
   MINI_CALENDAR_WINDOW_RADIUS,
-} from "../components/sidebar-mini-calendar-pager";
-import { decorateMiniCalendarEvents } from "../components/sidebar-mini-calendar-utils";
+} from "@/components/sidebar-mini-calendar-pager";
+import { decorateMiniCalendarEvents } from "@/components/sidebar-mini-calendar-utils";
 
 const MINI_CALENDAR_STALE_TIME = 1000 * 60 * 2;
 
@@ -70,11 +69,7 @@ export function useMiniCalendarPages({
   // One query per mounted month, so paging reuses cached neighbours.
   const monthData = useQueries({
     queries: monthWindow.map(({ range }) => ({
-      queryKey: QUERY_KEYS.events(
-        range.start.toISOString(),
-        range.end.toISOString(),
-      ),
-      queryFn: () => calendarApiService.getEvents(range.start, range.end),
+      ...eventsRangeQueryOptions(range.start, range.end),
       staleTime: MINI_CALENDAR_STALE_TIME,
     })),
     combine: selectData,
@@ -86,11 +81,7 @@ export function useMiniCalendarPages({
       timezone,
     })) {
       void queryClient.prefetchQuery({
-        queryKey: QUERY_KEYS.events(
-          range.start.toISOString(),
-          range.end.toISOString(),
-        ),
-        queryFn: () => calendarApiService.getEvents(range.start, range.end),
+        ...eventsRangeQueryOptions(range.start, range.end),
         staleTime: MINI_CALENDAR_STALE_TIME,
       });
     }

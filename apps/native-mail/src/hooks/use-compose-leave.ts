@@ -2,10 +2,10 @@ import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { Alert, BackHandler } from "react-native";
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { ComposeFormState } from "../lib/mail/compose-form";
-import type { ComposeMode } from "../lib/mail/compose-request";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { useMailMutations } from "../lib/mail/use-mail";
+import type { ComposeFormState } from "@/lib/mail/compose-form";
+import type { ComposeMode } from "@/lib/mail/compose-request";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { useMailMutations } from "@/lib/mail/use-mail";
 import { hasDraftContent, type DraftSaveResult } from "./use-compose-draft-autosave";
 
 type ComposeLeaveInput = {

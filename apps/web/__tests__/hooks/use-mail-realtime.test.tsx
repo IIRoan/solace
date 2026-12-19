@@ -19,14 +19,14 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
-jest.mock("../../lib/mail/api-service", () => ({
+jest.mock("@/lib/mail/api-service", () => ({
   mailDemoApiService: {
     syncAccount: jest.fn(),
   },
 }));
 
-import { useMailRealtime } from "../../hooks/use-mail-realtime";
-import { mailDemoApiService } from "../../lib/mail/api-service";
+import { useMailRealtime } from "@/hooks/use-mail-realtime";
+import { mailDemoApiService } from "@/lib/mail/api-service";
 
 type MailSyncResult = Awaited<ReturnType<typeof mailDemoApiService.syncAccount>>;
 

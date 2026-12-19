@@ -136,6 +136,7 @@ describe("restoreMailSession", () => {
     const runtime = { client: { getEmailState: async () => "synthetic-state" }, session: {} } as unknown as Awaited<ReturnType<typeof buildMailRuntime>>;
     jest.mocked(buildMailRuntime).mockResolvedValueOnce(runtime);
     await prepareMailSession({ ...input, email: status.email });
+    expect(buildMailRuntime).toHaveBeenCalledWith({ signupEnabled: true });
     expect(getMailAccountStatus).toHaveBeenCalledTimes(1);
     expect(bootstrapMailboxForAccount).not.toHaveBeenCalled();
     expect(ensureVaultLoaded).toHaveBeenCalledTimes(1);

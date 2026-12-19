@@ -25,7 +25,7 @@ import {
 import {
   createNativeCryptoProvider,
   nativeArgon2id,
-} from "../lib/native-crypto-provider";
+} from "@workspace/native-core/lib/native-crypto-provider";
 import {
   createNativeE2eeProvider,
   fetchE2eeBootstrap,
@@ -36,12 +36,12 @@ import {
   unwrapStoredDeviceKeys,
   uploadPasswordEnvelope as uploadPasswordEnvelopeToApi,
   type E2eeSession,
-} from "../lib/native-e2ee-provider";
-import { calendarApiService } from "../lib/api";
+} from "@workspace/native-core/lib/native-e2ee-provider";
+import { calendarApiService } from "@workspace/native-core/lib/api";
 import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "./AuthProvider";
-import { setActiveE2eeSession } from "../lib/e2ee-session";
+import { setActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 
 const log = createLogger("native:e2ee");
 
@@ -50,14 +50,12 @@ async function upgradePasswordEnvelope(input: {
   envelope: PasswordEnvelopeInput | null;
   deviceEnvelopeSalt: string | null | undefined;
   password: string | null;
-  userId: string;
   store: (password: string) => Promise<void>;
 }): Promise<void> {
   if (!input.password || !shouldUpgradePasswordEnvelope(input)) return;
   await input.store(input.password).catch((error: unknown) => {
     log.warn("Failed to rewrap the E2EE password envelope", {
-      userId: input.userId,
-      error,
+      errorName: error instanceof Error ? error.name : typeof error,
     });
   });
 }
@@ -119,15 +117,12 @@ export function E2eeProvider({
     pendingBootstrapRef.current = null;
   }, []);
 
-  const getModule = useCallback(async (): Promise<E2eeModule | null> => {
+  const getModule = useCallback(async (): Promise<E2eeModule> => {
     if (moduleRef.current) {
       return moduleRef.current;
     }
 
     const crypto = createNativeCryptoProvider();
-    if (!crypto) {
-      return null;
-    }
 
     moduleRef.current = createE2eeModule(crypto, { argon2id: nativeArgon2id });
     return moduleRef.current;
@@ -188,10 +183,6 @@ export function E2eeProvider({
       try {
         const e2ee = await getModule();
 
-        if (!e2ee) {
-          throw new Error("Encryption is unavailable in the current runtime.");
-        }
-
         const bootstrapData = await fetchE2eeBootstrap(apiBaseUrl);
 
         if (!bootstrapData) {
@@ -222,7 +213,7 @@ export function E2eeProvider({
             ? await unwrapStoredDeviceKeys(
                 e2ee,
                 privateKeyJwk,
-                deviceRecord.deviceId,
+                localDeviceKeys,
                 () => !isStale(),
               ).catch((error: unknown) => {
                 if (isStale()) return null;
@@ -309,7 +300,7 @@ export function E2eeProvider({
             })
             .catch((error: unknown) => {
               log.warn("Failed to check the device key against the envelope", {
-                error,
+                errorName: error instanceof Error ? error.name : typeof error,
               });
               return null;
             });
@@ -318,7 +309,6 @@ export function E2eeProvider({
             envelope,
             deviceEnvelopeSalt: verifiedSalt,
             password: pendingPassword,
-            userId,
             store: (password) =>
               storePasswordEnvelopeForActiveSession({
                 e2ee,
@@ -340,7 +330,7 @@ export function E2eeProvider({
             }).catch((error: unknown) => {
               if (error instanceof AccountKeyRecoveryError) throw error;
               log.warn("Failed to store the missing E2EE password envelope", {
-                error,
+                errorName: error instanceof Error ? error.name : typeof error,
               });
             });
           }
@@ -403,7 +393,6 @@ export function E2eeProvider({
             envelope,
             deviceEnvelopeSalt: envelope.kdfSalt,
             password: pendingPassword,
-            userId,
             store: (password) =>
               storePasswordEnvelopeForActiveSession({
                 e2ee,
@@ -529,10 +518,10 @@ export function E2eeProvider({
         await pendingBootstrapRef.current;
       }
       const session = sessionRef.current;
-      const e2ee = await getModule();
-      if (!session || !e2ee) {
+      if (!session) {
         throw new Error("Your encrypted data is not unlocked on this device.");
       }
+      const e2ee = await getModule();
       return e2ee.createPasswordEnvelope(
         session.accountKey,
         session.blindIndexKey,
@@ -575,12 +564,11 @@ export function E2eeProvider({
         await pendingBootstrapRef.current;
       }
       const session = sessionRef.current;
-      const e2ee = await getModule();
-      if (!session || !e2ee) {
+      if (!session) {
         return null;
       }
 
-      return fn(session.accountKey, e2ee, session.blindIndexKey);
+      return fn(session.accountKey, await getModule(), session.blindIndexKey);
     },
     [getModule],
   );

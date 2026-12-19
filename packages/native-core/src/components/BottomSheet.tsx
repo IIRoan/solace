@@ -51,10 +51,10 @@ import GorhomBottomSheet, {
   type BottomSheetScrollViewMethods,
 } from "@gorhom/bottom-sheet";
 import { Feather } from "@expo/vector-icons";
-import { useTheme } from "../providers/ThemeProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { LAYER_Z, LAYOUT_ICON, layoutSideSlot } from "../lib/app-layout";
-import { useReduceMotion } from "../lib/use-reduce-motion";
+import { LAYER_Z, LAYOUT_ICON, layoutSideSlot } from "@workspace/native-core/lib/app-layout";
+import { useReduceMotion } from "@workspace/native-core/lib/use-reduce-motion";
 import { splitSheetChildren } from "./sheet/sheet-children";
 import { SheetViewport } from "./sheet/SheetViewport";
 

@@ -3,7 +3,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Alert } from "react-native";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { MailUnsubscribeRow } from "./MailUnsubscribeRow";
 
 type PressableProps = {

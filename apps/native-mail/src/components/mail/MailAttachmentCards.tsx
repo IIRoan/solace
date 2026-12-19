@@ -9,12 +9,12 @@ import { Feather } from "@expo/vector-icons";
 import { resolveAttachmentPreviewKind } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { formatAttachmentSize } from "../../lib/mail/compose-attachments";
+import { formatAttachmentSize } from "@/lib/mail/compose-attachments";
 import {
   formatAttachmentCount,
   readerAttachmentIcon,
-} from "../../lib/mail/reader-recipients";
-import type { JmapAttachment, KeyedAttachment } from "../../lib/mail/types";
+} from "@/lib/mail/reader-recipients";
+import type { JmapAttachment, KeyedAttachment } from "@/lib/mail/types";
 import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { readerSectionColor } from "./mail-reader-layout";
 

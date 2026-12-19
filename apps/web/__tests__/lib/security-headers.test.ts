@@ -4,7 +4,7 @@ import {
   buildContentSecurityPolicy,
   PERMISSIONS_POLICY,
   SECURITY_HEADER_ROUTES,
-} from "../../lib/security-headers";
+} from "@/lib/security-headers";
 
 const PRODUCTION_ENV = {
   NODE_ENV: "production",

@@ -14,6 +14,17 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
+      # The first tap can land during launch before the field accepts focus.
+      - runFlow:
+          when:
+            visible:
+              id: ${INPUT_ID}
+              focused: false
+            notVisible: "(q|Q|Speed up your typing.*)"
+          commands:
+            - tapOn:
+                id: ${INPUT_ID}
+                enabled: true
       # The swipe-typing introduction can replace the keyboard when a second field takes focus.
       - extendedWaitUntil:
           visible: "(q|Q|Speed up your typing.*)"

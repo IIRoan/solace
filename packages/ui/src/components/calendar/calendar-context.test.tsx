@@ -13,14 +13,14 @@ import { CalendarProvider, useCalendarContext } from "./calendar-context";
 const MARCH_1 = new Date("2026-03-01T12:00:00.000Z");
 
 function DateControls() {
-  const { currentDate, setCurrentDate, clearSavedDate } = useCalendarContext();
+  const { currentDate, setCurrentDate } = useCalendarContext();
   return (
     <>
       <output>{currentDate.toISOString()}</output>
       <button type="button" onClick={() => setCurrentDate(MARCH_1)}>
         Move
       </button>
-      <button type="button" onClick={clearSavedDate}>
+      <button type="button" onClick={() => setCurrentDate(new Date())}>
         Today
       </button>
     </>

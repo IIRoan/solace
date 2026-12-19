@@ -4,8 +4,8 @@ import {
   applyMailListViewFilter,
   initialMailAppListChromeState,
   mailAppListChromeReducer,
-} from "../../components/mail/mail-app-list-chrome-state";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+} from "@/components/mail/mail-app-list-chrome-state";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 function message(
   id: string,

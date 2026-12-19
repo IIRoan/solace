@@ -11,8 +11,8 @@ import {
   type RecentContactEntry,
 } from "@workspace/calendar-core";
 
-import { RecipientSuggestInput } from "../mail/recipient-suggest-input";
-import { SolaceAvatar } from "../solace-avatar";
+import { RecipientSuggestInput } from "@/components/mail/recipient-suggest-input";
+import { SolaceAvatar } from "@/components/solace-avatar";
 import { EventEditorRow } from "./event-editor-row";
 import { fieldClass } from "./event-editor-styles";
 import { ParticipantsInviteInfo } from "./participants-invite-info";

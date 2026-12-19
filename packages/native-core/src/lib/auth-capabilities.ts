@@ -13,8 +13,6 @@ export type PasskeySupportMode =
   | "unsupported";
 
 export interface AuthCapabilities {
-  supportsPassword: true;
-  supportsGitHubOAuth: true;
   supportsPasskeys: boolean;
   passkeyMode: PasskeySupportMode;
   passkeyMessage: string | null;
@@ -27,8 +25,6 @@ export function getAuthCapabilities(
 
   if (runtime.isWeb) {
     return {
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: Boolean(input.hasPublicKeyCredential),
       passkeyMode: input.hasPublicKeyCredential ? "web" : "unsupported",
       passkeyMessage: input.hasPublicKeyCredential
@@ -40,8 +36,6 @@ export function getAuthCapabilities(
   if (runtime.isExpoNative) {
     if (!input.hasSecurePasskeyBridgeOrigin) {
       return {
-        supportsPassword: true,
-        supportsGitHubOAuth: true,
         supportsPasskeys: false,
         passkeyMode: "unsupported",
         passkeyMessage:
@@ -50,8 +44,6 @@ export function getAuthCapabilities(
     }
 
     return {
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: "Passkeys open in your browser on native.",
@@ -59,8 +51,6 @@ export function getAuthCapabilities(
   }
 
   return {
-    supportsPassword: true,
-    supportsGitHubOAuth: true,
     supportsPasskeys: false,
     passkeyMode: "unsupported",
     passkeyMessage: "Passkeys are unavailable in the current runtime.",

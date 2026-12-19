@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { AppScreen, StackScreenHeader } from "../layout";
+import { AppScreen, StackScreenHeader } from "@workspace/native-core/components/layout";
 
 interface SettingsPageContextValue {
   /** True when the page renders inside the account drawer instead of a route. */

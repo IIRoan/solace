@@ -1,3 +1,4 @@
+import { base64ToBytes } from "./byte-encoding";
 import { sanitizeUntrustedEmailHtml } from "./sanitize-email-html";
 import { MAX_MAIL_DISPLAY_HTML_CHARACTERS } from "./mail-mime-limits";
 import { decodeMailHtmlEntities } from "./mail-html-entities";
@@ -194,13 +195,6 @@ type ComposeInlineImagePart = {
 
 const DATA_IMAGE_URL = /^data:(image\/(?:png|gif|jpe?g|webp|bmp|avif));base64,([a-z0-9+/=\s]+)$/i;
 
-function decodeBase64(value: string): Uint8Array {
-  const binary = atob(value.replace(/\s+/g, ""));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
-
 function imageFilename(alt: string | null, contentType: string, index: number): string {
   const name = alt?.trim().replace(/[\r\n\t"\\/]+/g, " ").slice(0, 120);
   if (name && /\.[a-z0-9]{2,5}$/i.test(name)) return name;
@@ -228,7 +222,7 @@ export function extractComposeInlineImages(
         cid,
         contentType,
         filename: imageFilename(attributeOf(attributes, "alt"), contentType, byCid.size),
-        content: decodeBase64(match[2] ?? ""),
+        content: base64ToBytes((match[2] ?? "").replace(/\s+/g, "")),
       };
       byCid.set(cid, part);
       images.push(part);

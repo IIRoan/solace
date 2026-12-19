@@ -2,7 +2,7 @@
 
 import type { ComponentType } from "react";
 import { ShieldCheck } from "lucide-react";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { TRUSTED_SENDER_DESCRIPTION } from "@/lib/mail/mail-display-settings";
 
 export function TrustedSenderSwitchRow({

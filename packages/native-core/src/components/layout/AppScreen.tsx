@@ -2,8 +2,8 @@ import React, { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { layoutBody, layoutScreen } from "../../lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { layoutBody, layoutScreen } from "@workspace/native-core/lib/app-layout";
 
 interface AppScreenProps {
   children: React.ReactNode;

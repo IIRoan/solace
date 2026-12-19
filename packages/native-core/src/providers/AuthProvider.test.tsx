@@ -1,22 +1,22 @@
 /** @jest-environment jsdom */
-import { captureSessionDataScope } from "../lib/session-data-lifecycle";
-import * as sessionDataLifecycle from "../lib/session-data-lifecycle";
+import { captureSessionDataScope } from "@workspace/native-core/lib/session-data-lifecycle";
+import * as sessionDataLifecycle from "@workspace/native-core/lib/session-data-lifecycle";
 
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AppState } from "react-native";
 
-import { calendarApiService } from "../lib/api";
-import { authClient, clearAuthSessionCache, readAuthSessionCache } from "../lib/auth-client";
-import { getAuthCapabilities } from "../lib/auth-capabilities";
-import { getSessionCookie, readSessionTokenFromJar, waitForSessionCookie } from "../lib/session-cookie";
-import { signInWithBrowserPasskey } from "../lib/passkey-browser-bridge";
-import { unregisterNativePushDevice } from "../lib/push-notifications";
-import { clearNotificationExtensionSecrets } from "../lib/notification-extension-store";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { authClient, clearAuthSessionCache, readAuthSessionCache } from "@workspace/native-core/lib/auth-client";
+import { getAuthCapabilities } from "@workspace/native-core/lib/auth-capabilities";
+import { getSessionCookie, readSessionTokenFromJar, waitForSessionCookie } from "@workspace/native-core/lib/session-cookie";
+import { signInWithBrowserPasskey } from "@workspace/native-core/lib/passkey-browser-bridge";
+import { unregisterNativePushDevice } from "@workspace/native-core/lib/push-notifications";
+import { clearNotificationExtensionSecrets } from "@workspace/native-core/lib/notification-extension-store";
 import {
   getFallbackSessionToken,
   setFallbackSessionToken,
-} from "../lib/session-token-fallback";
+} from "@workspace/native-core/lib/session-token-fallback";
 import { AuthProvider, useAuth } from "./AuthProvider";
 import { queryClient } from "./QueryProvider";
 
@@ -30,11 +30,11 @@ jest.mock("react-native", () => ({
 const mockClearNativeTitleIndex = jest.fn(async () => undefined);
 const mockClearRecoverableStoredDevice = jest.fn(async () => undefined);
 const mockRecoverableStoredDeviceId = jest.fn(async (): Promise<string | null> => null);
-jest.mock("../lib/native-e2ee-provider", () => ({
+jest.mock("@workspace/native-core/lib/native-e2ee-provider", () => ({
   clearRecoverableStoredDevice: () => mockClearRecoverableStoredDevice(),
   recoverableStoredDeviceId: () => mockRecoverableStoredDeviceId(),
 }));
-jest.mock("../lib/search/title-index-store", () => ({
+jest.mock("@workspace/native-core/lib/search/title-index-store", () => ({
   clearNativeTitleIndex: () => mockClearNativeTitleIndex(),
 }));
 jest.mock("expo-linking", () => ({
@@ -47,7 +47,7 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
 }));
 
-jest.mock("../lib/auth-client", () => ({
+jest.mock("@workspace/native-core/lib/auth-client", () => ({
   clearAuthSessionCache: jest.fn(async () => undefined),
   readAuthSessionCache: jest.fn(async (): Promise<unknown> => null),
   authClient: {
@@ -68,23 +68,23 @@ jest.mock("../lib/auth-client", () => ({
   },
 }));
 
-jest.mock("../lib/auth-capabilities", () => ({
+jest.mock("@workspace/native-core/lib/auth-capabilities", () => ({
   getAuthCapabilities: jest.fn(),
 }));
 
-jest.mock("../lib/passkey-auth", () => ({
+jest.mock("@workspace/native-core/lib/passkey-auth", () => ({
   deleteStoredPasskey: jest.fn(),
   getDefaultPasskeyName: jest.fn(() => "My device"),
 }));
 
-jest.mock("../lib/passkey-browser-bridge", () => ({
+jest.mock("@workspace/native-core/lib/passkey-browser-bridge", () => ({
   isPasskeyBridgeOriginSecure: jest.fn(() => true),
   registerBrowserPasskey: jest.fn(),
   resolvePasskeyBridgeBaseUrl: jest.fn(() => "https://bridge.solace.test"),
   signInWithBrowserPasskey: jest.fn(),
 }));
 
-jest.mock("../lib/session-cookie", () => ({
+jest.mock("@workspace/native-core/lib/session-cookie", () => ({
   getSessionCookie: jest.fn(() => "__Secure-better-auth.session_token=session-token.signature"),
   waitForSessionCookie: jest.fn(),
   ensureSessionTokenCookie: jest.fn(async () => true),
@@ -94,10 +94,10 @@ jest.mock("../lib/session-cookie", () => ({
   persistRenewedSessionCookie: jest.fn(async () => undefined),
 }));
 
-jest.mock("../lib/push-notifications", () => ({
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   unregisterNativePushDevice: jest.fn(async () => {}),
 }));
-jest.mock("../lib/notification-extension-store", () => ({
+jest.mock("@workspace/native-core/lib/notification-extension-store", () => ({
   clearNotificationExtensionSecrets: jest.fn(async () => undefined),
 }));
 
@@ -262,8 +262,6 @@ describe("AuthProvider", () => {
     mockClearRecoverableStoredDevice.mockClear();
 
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "web",
       passkeyMessage: null,
@@ -1051,8 +1049,6 @@ describe("AuthProvider", () => {
 
   it("uses the browser passkey popup for native step-up after password sign-in", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,
@@ -1090,8 +1086,6 @@ describe("AuthProvider", () => {
 
   it("keeps the session unauthenticated until passkey verification finishes", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,
@@ -1144,8 +1138,6 @@ describe("AuthProvider", () => {
 
   it("keeps the password session when passkey verification is cancelled", async () => {
     mockGetAuthCapabilities.mockReturnValue({
-      supportsPassword: true,
-      supportsGitHubOAuth: true,
       supportsPasskeys: true,
       passkeyMode: "browser-bridge",
       passkeyMessage: null,

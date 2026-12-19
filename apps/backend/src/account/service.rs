@@ -1,9 +1,6 @@
 //! `AccountService`: address availability, the auth status and account deletion.
 
-use std::sync::LazyLock;
-
 use axum::http::HeaderMap;
-use regex_lite::Regex;
 use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
 use solace_api_types::account::{
     AuthStatus, DeleteAccountResponse, EmailAvailability, EmailAvailabilityCode,
@@ -19,11 +16,6 @@ use crate::invites;
 use crate::mail;
 use crate::profiles::avatars;
 use crate::state::AppState;
-
-static LOCAL_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$")
-        .unwrap_or_else(|error| panic!("local part pattern: {error}"))
-});
 
 pub async fn availability(state: &AppState, email: &str) -> Result<EmailAvailability, AppError> {
     let domain = addresses::normalize(&state.config.stalwart_default_domain);
@@ -215,7 +207,7 @@ fn desired_address(value: &str, domain: &str) -> Result<Desired, Invalid> {
                 "That email address is reserved.".into(),
             ));
         }
-        if !LOCAL_PART.is_match(&normalized) {
+        if !addresses::LOCAL_PART.is_match(&normalized) {
             return Err(invalid(Some(&normalized), &normalized, CHARACTERS.into()));
         }
         return Ok(Desired {
@@ -238,7 +230,7 @@ fn desired_address(value: &str, domain: &str) -> Result<Desired, Invalid> {
             format!("Use your @{domain} email address for Solace sign-up."),
         ));
     }
-    if !LOCAL_PART.is_match(local) {
+    if !addresses::LOCAL_PART.is_match(local) {
         return Err(invalid(Some(local), &normalized, CHARACTERS.into()));
     }
     if reserved(&normalized, local) {

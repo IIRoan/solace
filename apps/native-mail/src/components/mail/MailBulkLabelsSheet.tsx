@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { LabelDef } from "../../lib/mail/types";
+import type { LabelDef } from "@/lib/mail/types";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { SheetNavButton } from "@workspace/native-core/components/sheet";
 import { MailSheetList } from "./MailSheetList";

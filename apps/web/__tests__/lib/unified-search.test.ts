@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   normalizeSearchText,
-  searchMailMessages,
   tokenizeSearchQuery,
-} from "../../lib/search/unified-search";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+} from "@workspace/calendar-core";
+import { searchMailMessages } from "@/lib/search/unified-search";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 const messages: JmapEmailMessage[] = [
   {

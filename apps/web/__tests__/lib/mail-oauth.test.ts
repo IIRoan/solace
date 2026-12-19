@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { setEncryptionAccountVersion } from "@workspace/calendar-core";
-import { createMailOAuthTokenManager } from "../../lib/mail/oauth-client";
+import { createMailOAuthTokenManager } from "@/lib/mail/oauth-client";
 
 describe("mail token invalidation", () => {
   const originalFetch = globalThis.fetch;

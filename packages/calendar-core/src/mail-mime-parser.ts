@@ -1,3 +1,4 @@
+import { base64ToBytes } from "./byte-encoding";
 import { replaceHtmlTags } from "./html-text";
 import { decodeMailHtmlEntities } from "./mail-html-entities";
 import {
@@ -158,16 +159,14 @@ function decodeBase64(
   const truncated = encoded.length > maxCharacters;
   if (truncated) encoded = encoded.slice(0, maxCharacters);
   if (encoded.length % 4 === 1) encoded = encoded.slice(0, -1);
-  let binary: string;
   try {
-    binary = atob(encoded + "=".repeat((4 - (encoded.length % 4)) % 4));
+    return {
+      bytes: base64ToBytes(encoded + "=".repeat((4 - (encoded.length % 4)) % 4)),
+      truncated,
+    };
   } catch {
     return { bytes: new TextEncoder().encode(encoded), truncated };
   }
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1)
-    bytes[index] = binary.charCodeAt(index);
-  return { bytes, truncated };
 }
 
 function decodeBytes(bytes: Uint8Array, charset: string): string {
@@ -274,10 +273,19 @@ function readParameter(
   );
 }
 
-function headerValue(headers: string, name: string): string | null {
-  const match = new RegExp(`^[^\\S\\n]*${name}[^\\S\\n]*:(.*)$`, "im").exec(
-    headers,
-  );
+function headerPattern(name: string): RegExp {
+  return new RegExp(`^[^\\S\\n]*${name}[^\\S\\n]*:(.*)$`, "im");
+}
+
+const headerPatterns = {
+  "content-type": headerPattern("content-type"),
+  "content-disposition": headerPattern("content-disposition"),
+  "content-transfer-encoding": headerPattern("content-transfer-encoding"),
+  "content-id": headerPattern("content-id"),
+};
+
+function headerValue(headers: string, name: keyof typeof headerPatterns): string | null {
+  const match = headerPatterns[name].exec(headers);
   return match
     ? (match[1] ?? "").trim().slice(0, MAX_HEADER_VALUE_CHARACTERS)
     : null;

@@ -4,8 +4,8 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../navigation/nav-user", () => ({ NavUser: () => <span>Account</span> }));
-jest.mock("../ui/tooltip", () => ({
+jest.mock("@workspace/ui/components/navigation/nav-user", () => ({ NavUser: () => <span>Account</span> }));
+jest.mock("@workspace/ui/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   TooltipContent: () => null,
   TooltipTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,

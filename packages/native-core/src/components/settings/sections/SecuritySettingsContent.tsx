@@ -1,4 +1,4 @@
-import { APP_SCHEME, CALENDAR_SCHEME } from "../../../lib/constants";
+import { APP_SCHEME, CALENDAR_SCHEME } from "@workspace/native-core/lib/constants";
 import {
   useCallback,
   useEffect,
@@ -22,32 +22,32 @@ import {
   MAIL_ENCRYPTION_HINT,
   getErrorMessage,
 } from "@workspace/calendar-core";
-import { SettingsPage } from "../SettingsPage";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import { RecoveryKitPage } from "./RecoveryKitPage";
-import { useRecoveryKit } from "../../../hooks/use-recovery-kit";
-import { useMailSkin, type MailSkin } from "../../mail/mail-ui";
+import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import {
   SheetGroup,
   SheetItem,
   SheetScroll,
   SheetSection,
   SheetSwitchItem,
-} from "../../sheet/SheetSections";
-import { authClient } from "../../../lib/auth-client";
-import { getAuthCapabilities } from "../../../lib/auth-capabilities";
-import { formatStoredPasskeyDescription } from "../../../lib/passkey-auth";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { authClient } from "@workspace/native-core/lib/auth-client";
+import { getAuthCapabilities } from "@workspace/native-core/lib/auth-capabilities";
+import { formatStoredPasskeyDescription } from "@workspace/native-core/lib/passkey-auth";
 import {
   isPasskeyBridgeOriginSecure,
   resolvePasskeyBridgeBaseUrl,
-} from "../../../lib/passkey-browser-bridge";
+} from "@workspace/native-core/lib/passkey-browser-bridge";
 import {
   isNativeTitleIndexEnabled,
   setNativeTitleIndexEnabled,
   subscribeNativeTitleIndexEnabled,
-} from "../../../lib/search/title-index-store";
-import { useAuth } from "../../../providers/AuthProvider";
-import { useTheme } from "../../../providers/ThemeProvider";
-import { useToast } from "../../../providers/ToastProvider";
+} from "@workspace/native-core/lib/search/title-index-store";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 function recoveryKitDetail(status: ApiResponse<"RecoveryKitStatus"> | undefined) {
   if (status?.requiresRenewal) return "Create a new recovery kit";

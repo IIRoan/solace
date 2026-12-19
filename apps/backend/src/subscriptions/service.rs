@@ -36,7 +36,6 @@ use crate::integrations::ics::parse::{self, ParsedEvent, StoredEvent, StoredPart
 use crate::integrations::safe_fetch::{
     BROWSER_USER_AGENT, SafeFetchError, SafeRequest, SafeResponse,
 };
-use crate::recurring::queries as recurring;
 use crate::state::AppState;
 use crate::telemetry::redact_pii;
 
@@ -128,8 +127,12 @@ async fn fetch(
 }
 
 /// `Response.text()`: UTF-8 with replacement characters, without a byte-order mark.
-fn text(body: &[u8]) -> String {
-    String::from_utf8_lossy(body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body)).into_owned()
+fn text(mut body: Vec<u8>) -> String {
+    if body.starts_with(b"\xEF\xBB\xBF") {
+        body.drain(..3);
+    }
+    String::from_utf8(body)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 fn status_text(status: StatusCode) -> &'static str {
@@ -250,7 +253,7 @@ pub async fn create(
             "url",
         ));
     }
-    probe(state, &user.id, &request.url)
+    let probed = probe(state, &user.id, &request.url)
         .await
         .map_err(|error| {
             AppError::field(
@@ -289,10 +292,13 @@ pub async fn create(
     )
     .await?;
     transaction.commit().await?;
-    // The first sync reads the URL from the request, since a sealed row no longer holds it.
-    let (background, initial, url) = (state.clone(), feed.clone(), request.url);
+    // The first sync mirrors what the probe fetched, so the feed is requested once and its URL is not kept.
+    let (background, initial) = (state.clone(), feed.clone());
     tokio::spawn(async move {
-        if let Err(error) = sync_feed(&background, &initial, &url).await {
+        let first = logged(&background, &initial, |log, started| {
+            apply(&background, &initial, probed, log, started)
+        });
+        if let Err(error) = first.await {
             tracing::error!(
                 subscription_id = %initial.id,
                 message = redact_pii(&error.to_string()),
@@ -304,7 +310,7 @@ pub async fn create(
 }
 
 /// Fetches and parses the feed once, so a subscription is only created for one that answers.
-async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<(), AppError> {
+async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<Snapshot, AppError> {
     let response = fetch(state, url, &feed_request(None, None)).await?;
     let status = response.status;
     if !status.is_success() {
@@ -330,14 +336,40 @@ async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<(), AppErro
             ),
         });
     }
-    let content = text(&response.body);
-    drop(response);
+    snapshot(state, user_id, response).await
+}
+
+/// A feed that parsed whole, with the validators and status of the response that carried it.
+struct Snapshot {
+    events: Vec<ParsedEvent>,
+    validators: (Option<String>, Option<String>),
+    http_status: i32,
+}
+
+/// Reads a successful feed response in the owner's zone; a feed with any error is refused whole.
+async fn snapshot(
+    state: &AppState,
+    user_id: &str,
+    response: SafeResponse,
+) -> Result<Snapshot, AppError> {
     let timezone = queries::user_timezone(&state.db, user_id).await?;
-    let parsed = parse::parse(&content, &timezone);
+    let mut parsed = parse::subscription(text(response.body), timezone).await?;
     if !parsed.complete || !parsed.errors.is_empty() {
         return Err(AppError::field("The calendar feed is invalid", "url"));
     }
-    Ok(())
+    for event in &mut parsed.events {
+        if let Some(people) = &mut event.participants {
+            people.truncate(crate::http::schemas::MAX_EVENT_PARTICIPANTS);
+        }
+    }
+    Ok(Snapshot {
+        events: parsed.events,
+        validators: (
+            header(&response.headers, ETAG),
+            header(&response.headers, LAST_MODIFIED),
+        ),
+        http_status: i32::from(response.status.as_u16()),
+    })
 }
 
 /// Renames, recolors, pauses or re-times a feed; name and color also change its calendar.
@@ -430,9 +462,24 @@ pub async fn sync_feed(
     feed: &calendar_subscription::Model,
     url: &str,
 ) -> Result<SubscriptionSyncResult, AppError> {
+    logged(state, feed, |log, started| {
+        mirror(state, feed, url, log, started)
+    })
+    .await
+}
+
+/// Runs one sync attempt under a new sync log; a failure is recorded on the log and the feed, then returned.
+async fn logged<F>(
+    state: &AppState,
+    feed: &calendar_subscription::Model,
+    attempt: impl FnOnce(calendar_sync_log::Model, Instant) -> F,
+) -> Result<SubscriptionSyncResult, AppError>
+where
+    F: Future<Output = Result<SubscriptionSyncResult, AppError>>,
+{
     let log = queries::start_sync_log(&state.db, &feed.id).await?;
     let started = Instant::now();
-    match mirror(state, feed, url, log.clone(), started).await {
+    match attempt(log.clone(), started).await {
         Ok(result) => Ok(result),
         Err(error) => {
             let message = error.client_message();
@@ -487,27 +534,22 @@ async fn mirror(
             "url",
         ));
     }
-    let validators = (
-        header(&response.headers, ETAG),
-        header(&response.headers, LAST_MODIFIED),
-    );
-    let content = text(&response.body);
-    drop(response);
-    let timezone = queries::user_timezone(&state.db, &feed.user_id).await?;
-    let mut parsed = parse::parse(&content, &timezone);
-    drop(content);
-    if !parsed.complete || !parsed.errors.is_empty() {
-        return Err(AppError::field("The calendar feed is invalid", "url"));
-    }
-    for event in &mut parsed.events {
-        if let Some(people) = &mut event.participants {
-            people.truncate(crate::http::schemas::MAX_EVENT_PARTICIPANTS);
-        }
-    }
+    let fetched = snapshot(state, &feed.user_id, response).await?;
+    apply(state, feed, fetched, log, started).await
+}
+
+/// Mirrors a parsed feed into its calendar under the feed lock, then stamps the feed and the log.
+async fn apply(
+    state: &AppState,
+    feed: &calendar_subscription::Model,
+    fetched: Snapshot,
+    log: calendar_sync_log::Model,
+    started: Instant,
+) -> Result<SubscriptionSyncResult, AppError> {
     let mirror = state.db.begin().await?;
     queries::lock_feed_mirror(&mirror, &feed.id).await?;
-    let counts = reconcile(&mirror, feed, &parsed.events).await?;
-    queries::record_sync(&mirror, &feed.id, None, Some(validators)).await?;
+    let counts = reconcile(&mirror, feed, &fetched.events).await?;
+    queries::record_sync(&mirror, &feed.id, None, Some(fetched.validators)).await?;
     mirror.commit().await?;
     let outcome = SyncOutcome {
         error_message: None,
@@ -515,7 +557,7 @@ async fn mirror(
         updated: counts.updated,
         deleted: counts.deleted,
         duration_ms: elapsed_ms(started),
-        http_status: Some(i32::from(status.as_u16())),
+        http_status: Some(fetched.http_status),
     };
     queries::finish_sync_log(&state.db, log, outcome).await?;
     Ok(SubscriptionSyncResult {
@@ -524,7 +566,7 @@ async fn mirror(
         events_added: Some(i64::from(counts.added)),
         events_updated: Some(i64::from(counts.updated)),
         events_deleted: Some(i64::from(counts.deleted)),
-        errors: (!parsed.errors.is_empty()).then_some(parsed.errors),
+        errors: None,
     })
 }
 
@@ -590,7 +632,9 @@ async fn reconcile<C: ConnectionTrait>(
             let row = parse::to_new_event(parsed, &feed.user_id, &feed.calendar_id, Some(&feed.id));
             let created = queries::insert_event(db, row).await?;
             let inputs = participant_inputs(parsed.participants.as_deref());
-            participants::sync(db, &created.id, &inputs, None).await?;
+            if !inputs.is_empty() {
+                participants::sync(db, &created.id, &inputs, None).await?;
+            }
             counts.added += 1;
             continue;
         };
@@ -608,18 +652,24 @@ async fn reconcile<C: ConnectionTrait>(
             counts.updated += 1;
         }
     }
-    for (uid, event) in &by_uid {
-        if !incoming.contains(uid.as_str()) {
-            queries::delete_event(db, &event.id).await?;
-            counts.deleted += 1;
+    let dropped: Vec<String> = by_uid
+        .iter()
+        .filter(|(uid, _)| !incoming.contains(uid.as_str()))
+        .map(|(_, event)| event.id.clone())
+        .collect();
+    if !dropped.is_empty() {
+        counts.deleted = i32::try_from(dropped.len()).unwrap_or(i32::MAX);
+        for ids in dropped.chunks(10_000) {
+            queries::delete_events(db, ids).await?;
         }
     }
-    link_series(
-        db,
-        &rows_by_uid(queries::feed_events(db, &feed.id).await?),
-        events,
-    )
-    .await?;
+    // The rows read above are still the feed's rows when this sync wrote none.
+    let rows = if counts.added == 0 && counts.updated == 0 && counts.deleted == 0 {
+        by_uid
+    } else {
+        rows_by_uid(queries::feed_events(db, &feed.id).await?)
+    };
+    link_series(db, &rows, events).await?;
     Ok(counts)
 }
 
@@ -754,33 +804,39 @@ pub async fn import_ics(
     let transaction = state.db.begin().await?;
     // A calendar lock prevents duplicate keyed IDs when multiple devices import together.
     import_target(&transaction, user, calendar_id).await?;
+    let named = entries
+        .iter()
+        .flat_map(|entry| [Some(&entry.external_id), entry.series_external_id.as_ref()])
+        .flatten()
+        .cloned()
+        .collect();
+    // A series may have arrived in an earlier request, so the calendar is asked once for every id this one names.
+    let mut existing = HashSet::new();
+    let mut series = HashMap::new();
+    for (external_id, id, recurs) in
+        queries::imported_events(&transaction, &user.id, calendar_id, named).await?
+    {
+        if recurs {
+            series.insert(external_id.clone(), id);
+        }
+        existing.insert(external_id);
+    }
     let mut created = 0;
     let mut errors = Vec::new();
     for entry in entries {
-        let existing = queries::imported_event(
-            &transaction,
-            &user.id,
-            calendar_id,
-            &entry.external_id,
-            false,
-        )
-        .await?;
-        if existing.is_some() {
+        if existing.contains(&entry.external_id) {
             if !request.skip_existing {
                 errors.push("An event already exists in this calendar.".to_owned());
             }
             continue;
         }
-        let parent = match entry.series_external_id.as_deref() {
-            Some(series) => {
-                let parent =
-                    queries::imported_event(&transaction, &user.id, calendar_id, series, true)
-                        .await?;
-                if parent.is_none() {
+        let parent = match entry.series_external_id.as_ref() {
+            Some(external_id) => {
+                let Some(parent) = series.get(external_id) else {
                     errors.push("An occurrence could not be linked to its series.".to_owned());
                     continue;
-                }
-                parent
+                };
+                Some(parent.clone())
             }
             None => None,
         };
@@ -805,21 +861,30 @@ pub async fn import_ics(
             } else {
                 entry.recurrence.clone()
             }),
-            parent_event_id: Set(parent.as_ref().map(|parent| parent.id.clone())),
+            parent_event_id: Set(parent.clone()),
             ..Default::default()
         };
         row.id = Set(entry.id.0.clone());
         let event = events_queries::insert(&transaction, row).await?;
-        let people = entry.participants.as_deref().unwrap_or_default();
-        participants::sync(&transaction, &event.id, people, None).await?;
-        for date in entry.excluded_dates.iter().flatten() {
-            let date = stored_instant(date)?;
-            recurring::insert_exception(&transaction, &event.id, date, "deleted", None).await?;
+        existing.insert(entry.external_id.clone());
+        if event.recurrence.is_some() {
+            series.insert(entry.external_id.clone(), event.id.clone());
         }
+        let people = entry.participants.as_deref().unwrap_or_default();
+        if !people.is_empty() {
+            participants::sync(&transaction, &event.id, people, None).await?;
+        }
+        let excluded = entry
+            .excluded_dates
+            .iter()
+            .flatten()
+            .map(|date| Ok((stored_instant(date)?, "deleted".to_owned(), None)))
+            .collect::<Result<_, AppError>>()?;
+        queries::insert_exceptions(&transaction, &event.id, excluded).await?;
         if let (Some(parent), Some(date)) = (&parent, &entry.occurrence_date) {
             queries::upsert_modified_exception(
                 &transaction,
-                &parent.id,
+                parent,
                 stored_instant(date)?,
                 &event.id,
             )

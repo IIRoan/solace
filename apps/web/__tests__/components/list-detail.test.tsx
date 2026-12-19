@@ -17,9 +17,9 @@ jest.mock("@/hooks/use-lists", () => ({
   useListWhereToWatch: () => ({ isPending: false, isSuccess: true, isError: false, data: [] }),
   useListsPreferences: () => ({ preferences: {} }),
 }));
-jest.mock("../../components/lists/list-tile", () => ({ ListPicture: () => null, UnavailableIdea: () => null }));
+jest.mock("@/components/lists/list-tile", () => ({ ListPicture: () => null, UnavailableIdea: () => null }));
 
-import { ListDetail } from "../../components/lists/list-detail";
+import { ListDetail } from "@/components/lists/list-detail";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

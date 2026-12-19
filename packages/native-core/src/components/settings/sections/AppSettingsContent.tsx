@@ -1,10 +1,10 @@
 import React from "react";
-import { SettingsPage } from "../SettingsPage";
-import { AppDebugSettingsSection } from "../AppDebugSettingsSection";
-import { AppUpdateSettingsSection } from "../AppUpdateSettingsSection";
-import { AppInformationSettingsSection } from "../AppInformationSettingsSection";
-import { SheetScroll, SheetSection } from "../../sheet/SheetSections";
-import { SHOW_DEBUG_TOOLS } from "../../../lib/constants";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
+import { AppDebugSettingsSection } from "@workspace/native-core/components/settings/AppDebugSettingsSection";
+import { AppUpdateSettingsSection } from "@workspace/native-core/components/settings/AppUpdateSettingsSection";
+import { AppInformationSettingsSection } from "@workspace/native-core/components/settings/AppInformationSettingsSection";
+import { SheetScroll, SheetSection } from "@workspace/native-core/components/sheet/SheetSections";
+import { SHOW_DEBUG_TOOLS } from "@workspace/native-core/lib/constants";
 
 export function AppSettingsContent() {
   return (

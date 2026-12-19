@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -14,9 +14,9 @@ import {
   useConnectionStatus,
   type ReachabilityProbes,
 } from "@workspace/calendar-client/use-connection-status";
-import { useFadeInAfterPaint } from "../hooks/use-fade-in-after-paint";
-import { httpClient } from "../lib/api";
-import { useTheme } from "../providers/ThemeProvider";
+import { useFadeInAfterPaint } from "@workspace/native-core/hooks/use-fade-in-after-paint";
+import { httpClient } from "@workspace/native-core/lib/api";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 /** Checks for an app that talks only to the API; Mail adds its own JMAP check. */
 export const API_REACHABILITY_PROBES: ReachabilityProbes = {
@@ -32,7 +32,7 @@ export function ConnectionStatusCard({
   bottom: number;
 }) {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const status = useConnectionStatus(probes);
   const [expanded, setExpanded] = useState(false);
   const fade = useFadeInAfterPaint(220, status !== null);

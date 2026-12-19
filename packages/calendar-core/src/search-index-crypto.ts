@@ -1,4 +1,7 @@
+import { base64UrlToBytes, bytesToBase64Url } from "./byte-encoding";
 import { AES_GCM_ALGORITHM, CRYPTO_POLICY } from "./crypto-policy";
+
+export { bytesToBase64Url };
 
 const IV_BYTES = CRYPTO_POLICY.aesGcm.ivBytes;
 
@@ -13,30 +16,6 @@ export type EncryptedSearchShard = {
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-
-export function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-}
-
-export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const padded = value
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .padEnd(Math.ceil(value.length / 4) * 4, "=");
-  const binary = atob(padded);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
 
 function requireSubtle(): SubtleCrypto {
   const subtle = globalThis.crypto?.subtle;

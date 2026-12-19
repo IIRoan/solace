@@ -17,7 +17,7 @@ import {
   resolveInlineColorValue,
 } from "./utils";
 import { CalendarEvent, type CalendarView } from "./types";
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import { formatEventDescription } from "./event-description-formatter";
 import { useIsSelectedEvent } from "./selected-event-context";
 import {
@@ -146,9 +146,6 @@ interface EventItemProps {
   onTouchStart?: (e: React.TouchEvent) => void;
   timeFormat: TimeFormat;
   timezone?: string;
-  onEdit?: (event: CalendarEvent) => void;
-  onDelete?: (event: CalendarEvent) => void;
-  onView?: (event: CalendarEvent) => void;
 }
 
 export function EventItem({

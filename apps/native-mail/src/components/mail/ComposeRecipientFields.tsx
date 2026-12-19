@@ -17,15 +17,15 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
-import type { ComposeFormAction, ComposeFormState } from "../../lib/mail/compose-form";
-import type { ComposeMode } from "../../lib/mail/compose-request";
+import type { ComposeFormAction, ComposeFormState } from "@/lib/mail/compose-form";
+import type { ComposeMode } from "@/lib/mail/compose-request";
 import {
   collectCommittedEmails,
   parseRecipientField,
   recipientChipLabel,
-} from "../../lib/mail/compose-recipients";
-import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
-import type { resolveComposeContext } from "../../lib/mail/use-mail";
+} from "@/lib/mail/compose-recipients";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
+import type { resolveComposeContext } from "@/lib/mail/use-mail";
 import { ComposeRecipientField } from "./ComposeRecipientField";
 
 const NO_SIMPLELOGIN_NOTICE: SimpleLoginComposeNotice = { via: null, requiredFrom: null };

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ListViewToken } from "react-native";
-import { shouldPrefetchNextMailboxPage } from "../lib/mail/mail-pagination";
+import { shouldPrefetchNextMailboxPage } from "@/lib/mail/mail-pagination";
 
 type NextPageQuery = {
   hasNextPage: boolean;

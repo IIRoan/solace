@@ -3,7 +3,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailSearchFilters } from "@workspace/calendar-core";
-import { MailFilterPicker } from "../../components/mail/mail-filter-picker";
+import { MailFilterPicker } from "@/components/mail/mail-filter-picker";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -24,7 +24,7 @@ jest.mock("lucide-react", () => {
   return new Proxy({}, { get: () => Icon });
 });
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: () => <span />,
 }));
 

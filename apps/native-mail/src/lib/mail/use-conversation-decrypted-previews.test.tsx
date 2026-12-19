@@ -47,8 +47,11 @@ describe("preview decryption scheduling", () => {
         }
         return decrypted;
       });
+      const prefetch = jest.spyOn(client, "prefetchQuery");
+      const changed = jest.fn();
       function Previews() {
-        useConversationDecryptedPreviews(runtime, messages);
+        const { previews } = useConversationDecryptedPreviews(runtime, messages);
+        React.useEffect(() => changed(previews), [previews]);
         return null;
       }
       try {
@@ -63,6 +66,12 @@ describe("preview decryption scheduling", () => {
           "first",
           "second",
         ]);
+
+        await act(async () => root.render(
+          <QueryClientProvider client={client}><Previews /></QueryClientProvider>,
+        ));
+        expect(prefetch).toHaveBeenCalledTimes(2);
+        expect(changed).toHaveBeenCalledTimes(1);
 
         if (unmountBeforeOpening) {
           await act(async () => root.unmount());

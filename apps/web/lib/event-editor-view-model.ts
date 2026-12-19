@@ -1,13 +1,10 @@
 import { format } from "date-fns";
-import {
-  type RecurrenceDeleteScope,
-} from "@workspace/calendar-core";
+import { type RecurrenceDeleteScope, type RecurrenceRule } from "@workspace/calendar-core";
 import type {
   CalendarEvent,
   EventNotification,
 } from "@workspace/ui/components/calendar";
 
-import type { RecurrenceRule } from "./types/calendar";
 
 export const RECURRING_DELETE_SUCCESS_MESSAGES: Record<RecurrenceDeleteScope, string> =
   {

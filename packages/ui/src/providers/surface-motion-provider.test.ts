@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 
-import { shouldPreserveTransformAnimation } from "../lib/surface-motion";
+import { shouldPreserveTransformAnimation } from "@workspace/ui/lib/surface-motion";
 import { SurfaceMotionProvider } from "./surface-motion-provider";
 
 (

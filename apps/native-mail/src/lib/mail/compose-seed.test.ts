@@ -3,6 +3,7 @@ import { MAX_MAIL_DISPLAY_CHARACTERS } from "@workspace/calendar-core/mail-mime-
 import { MAIL_DRAFT_TEXT_LIMITS } from "@workspace/calendar-core/mail-mime-parser";
 import {
   decryptDraftFields,
+  decryptMessagePlaintext,
   planComposeSeed,
   type ComposeSeedInput,
 } from "./compose-seed";
@@ -304,4 +305,18 @@ describe("decryptDraftFields", () => {
       error: "No key",
     });
   });
+});
+
+it("quotes a complete cached body but decrypts again for an offline preview", async () => {
+  const cached = { plaintext: "Full message", hasVerifiedSignature: false, signatureVerificationState: "not_signed" as const };
+  const decrypt = jest.mocked(decryptPgpMimeMessage);
+  decrypt.mockClear();
+  const runtime = {} as MailRuntime;
+  await expect(decryptMessagePlaintext(runtime, source, cached)).resolves.toBe("Full message");
+  expect(decrypt).not.toHaveBeenCalled();
+  decrypt.mockResolvedValueOnce(cached);
+  await expect(decryptMessagePlaintext(runtime, source, {
+    ...cached, plaintext: "Preview", offlinePreviewOnly: true,
+  })).resolves.toBe("Full message");
+  expect(decrypt).toHaveBeenCalledTimes(1);
 });

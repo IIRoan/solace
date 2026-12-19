@@ -396,6 +396,12 @@ async fn an_interrupted_upload_is_cleaned_before_the_next_one() {
     .await
     .expect("simulate an interrupted upload");
 
+    expect_field_error(&upload(&mut user, b"invalid").await, BAD_PICTURE, "image");
+    assert_eq!(
+        avatar_state(&app, &user.id).await.1,
+        Some(interrupted.clone())
+    );
+
     let next = upload_fixture(&mut user, "avatar-512.png").await;
     assert_eq!(
         avatar_state(&app, &user.id).await,
@@ -467,7 +473,8 @@ async fn lookup_returns_paths_only_for_people_with_an_uploaded_picture() {
     insert_person(&app, &plain_http, Some("http://192.0.2.10/me.png")).await;
     insert_person(&app, &reserved, Some("https://192.0.2.10/root.png")).await;
     insert_person(&app, &no_picture, None).await;
-    let real = insert_person(&app, &format!("real-{tag}@example.com"), None).await;
+    let primary = format!("real-{tag}@example.com");
+    let real = insert_person(&app, &primary, None).await;
     let alias_avatar = format!("{}{}", hex(8), "_-alias1");
     sqlx::query("UPDATE \"user\" SET avatar_id = $1, image = $2 WHERE id = $3")
         .bind(&alias_avatar)
@@ -502,6 +509,7 @@ async fn lookup_returns_paths_only_for_people_with_an_uploaded_picture() {
             &reserved,
             &no_picture,
             &alias,
+            &primary,
             "not-an-email",
         ],
     )
@@ -515,6 +523,10 @@ async fn lookup_returns_paths_only_for_people_with_an_uploaded_picture() {
             },
             SolaceProfile {
                 email: alias.clone(),
+                image: format!("{UPLOAD_PREFIX}{alias_avatar}"),
+            },
+            SolaceProfile {
+                email: primary,
                 image: format!("{UPLOAD_PREFIX}{alias_avatar}"),
             },
         ]

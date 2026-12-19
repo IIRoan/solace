@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { MOTION_EASING, slideFadeIn } from "../../lib/motion";
+import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 
 /** Snaps open then fades in; closes instantly so siblings never reflow under a fading ghost. */
 export function AnimatedCollapse({

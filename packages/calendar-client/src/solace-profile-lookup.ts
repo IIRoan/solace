@@ -1,4 +1,5 @@
 import {
+  chunkArray,
   normalizeSolaceProfileLookupEmails,
   SOLACE_PROFILE_LOOKUP_MAX_EMAILS,
   type SolaceProfileLookupResponse,
@@ -53,12 +54,7 @@ export function createSolaceProfileLookupBatcher(
       return;
     }
 
-    const emails = [...pending.keys()];
-    const chunks: string[][] = [];
-    for (let index = 0; index < emails.length; index += SOLACE_PROFILE_LOOKUP_MAX_EMAILS) {
-      chunks.push(emails.slice(index, index + SOLACE_PROFILE_LOOKUP_MAX_EMAILS));
-    }
-
+    const chunks = chunkArray([...pending.keys()], SOLACE_PROFILE_LOOKUP_MAX_EMAILS);
     void resolvePending(pending, chunks);
   };
 

@@ -2,8 +2,8 @@
 
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../lib/mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { useMailMessageActions } from "./use-mail-message-actions";
 
 const mockMarkRead = jest.fn();
@@ -23,7 +23,7 @@ jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack, replace: mockReplace }),
 }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
-jest.mock("../providers/MailSelectionProvider", () => ({
+jest.mock("@/providers/MailSelectionProvider", () => ({
   useMailSelection: () => ({
     readerOrder: mockReaderOrder,
     setReaderOrder: mockSetReaderOrder,
@@ -34,7 +34,7 @@ jest.mock("@workspace/native-core/lib/query-keys", () => ({ QUERY_KEYS: {} }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: jest.fn() }),
 }));
-jest.mock("../providers/MailComposeProvider", () => ({
+jest.mock("@/providers/MailComposeProvider", () => ({
   useMailCompose: () => ({ openCompose: jest.fn() }),
 }));
 jest.mock("./use-mail-list-settings", () => ({
@@ -49,8 +49,8 @@ jest.mock("./use-archive-mailbox", () => ({
 jest.mock("./use-mail-undo-toast", () => ({
   useMailUndoToast: () => jest.fn(),
 }));
-jest.mock("../lib/mail/attachment-cache", () => ({}));
-jest.mock("../lib/mail/use-mail", () => ({
+jest.mock("@/lib/mail/attachment-cache", () => ({}));
+jest.mock("@/lib/mail/use-mail", () => ({
   useMailMutations: () => ({
     markAsRead: { mutate: mockMarkRead },
     markAsUnread: {},

@@ -20,18 +20,18 @@ import {
   useMailVacationResponse,
   type MailConnection,
 } from "@/hooks/use-mail-vacation-response";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import {
   PaletteButton,
   PaletteEmptyState,
   PaletteField,
   PaletteFormActions,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import {
   PALETTE_INPUT_CLASS,
   PALETTE_TEXTAREA_CLASS,
-} from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-styles";
 
 export function VacationReplySettingsPanel({
   goBack,

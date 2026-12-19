@@ -2466,7 +2466,7 @@
         "tags": [
           "Mail"
         ],
-        "summary": "A mailbox's OpenPGP public key; signed-in callers also get keys only Stalwart still holds. 60 a minute per user or client.",
+        "summary": "A mailbox's committed OpenPGP public key. 60 a minute per user or client.",
         "operationId": "getMailDirectoryKey",
         "parameters": [
           {

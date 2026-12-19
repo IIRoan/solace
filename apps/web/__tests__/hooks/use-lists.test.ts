@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/calendar-api-service", () => ({ calendarApiService: {} }));
+jest.mock("@/lib/calendar-api-service", () => ({ calendarApiService: {} }));
 let mockUndo: (() => void) | undefined;
 jest.mock("@workspace/ui/lib/toast", () => ({
   toast: {
@@ -12,7 +12,7 @@ jest.mock("@workspace/ui/lib/toast", () => ({
 }));
 
 import { listContentFromTitle, type ListIdea } from "@workspace/calendar-core";
-import { deleteListIdea, listsBoardState } from "../../hooks/use-lists";
+import { deleteListIdea, listsBoardState } from "@/hooks/use-lists";
 
 const settled = { isPending: false, isError: false };
 

@@ -15,7 +15,7 @@ jest.mock("@workspace/ui/hooks", () => ({
   usePrefersReducedMotion: () => true,
 }));
 
-import { EventEditorPopover } from "../../components/event-editor/event-editor-popover";
+import { EventEditorPopover } from "@/components/event-editor/event-editor-popover";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

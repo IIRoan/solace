@@ -32,18 +32,6 @@ pub struct Rule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExceptionType {
-    Modified,
-    Deleted,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct Exception {
-    pub date_ms: i64,
-    pub kind: ExceptionType,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Instance {
     pub date_ms: i64,
     pub is_original: bool,
@@ -117,7 +105,7 @@ pub fn parse_rule(json: &str) -> Option<Rule> {
         by_week_day: list_within(field("byWeekDay"), 0.0, 6.0)?,
         by_month_day: list_within(field("byMonthDay"), 1.0, 31.0)?,
         by_month: list_within(field("byMonth"), 1.0, 12.0)?,
-        raw: rule.clone(),
+        raw: rule,
     })
 }
 
@@ -447,12 +435,12 @@ impl<'a> Periods<'a> {
 /// `generateInstances`: the occurrences inside `[range_start, range_end]` minus excepted days, walking at most 1000 from the first period that can reach the range.
 pub fn generate_instances(
     start_ms: i64,
-    recurrence: &str,
+    rule: Option<Rule>,
     range_start_ms: i64,
     range_end_ms: i64,
-    exceptions: &[Exception],
+    exceptions: &[i64],
 ) -> Result<Vec<Instance>, RecurrenceError> {
-    let Some(rule) = parse_rule(recurrence) else {
+    let Some(rule) = rule else {
         return Ok(Vec::new());
     };
     let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
@@ -461,7 +449,7 @@ pub fn generate_instances(
     let excepted = exceptions
         .iter()
         .map(|exception| {
-            Ok((to_rule_context(exception.date_ms as f64, zone)? / MS_PER_DAY).floor() as i64)
+            Ok((to_rule_context(*exception as f64, zone)? / MS_PER_DAY).floor() as i64)
         })
         .collect::<Result<HashSet<i64>, RecurrenceError>>()?;
     let periods = Periods::new(&rule, to_rule_context(start_ms as f64, zone)?);
@@ -544,19 +532,16 @@ mod tests {
         for case in cases.as_array().unwrap() {
             let (name, start) = (case["name"].as_str().unwrap(), &case["start"]);
             let at = |key: &str| ms(case[key].as_str().unwrap());
-            let exceptions: Vec<Exception> = case["exceptions"]
+            let exceptions: Vec<i64> = case["exceptions"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|date| Exception {
-                    date_ms: ms(date.as_str().unwrap()),
-                    kind: ExceptionType::Deleted,
-                })
+                .map(|date| ms(date.as_str().unwrap()))
                 .collect();
             let began = std::time::Instant::now();
             let instances = generate_instances(
                 at("start"),
-                &case["rule"].to_string(),
+                parse_rule(&case["rule"].to_string()),
                 at("rangeStart"),
                 at("rangeEnd"),
                 &exceptions,
@@ -684,6 +669,6 @@ mod tests {
     #[test]
     fn an_unknown_time_zone_is_an_error() {
         let rule = r#"{"frequency":"daily","interval":1,"timezone":"Mars/Olympus"}"#;
-        assert!(generate_instances(0, rule, 0, 1, &[]).is_err());
+        assert!(generate_instances(0, parse_rule(rule), 0, 1, &[]).is_err());
     }
 }

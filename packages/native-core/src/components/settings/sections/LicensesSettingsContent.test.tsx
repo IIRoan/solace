@@ -11,16 +11,16 @@ jest.mock("react-native", () => ({
   StyleSheet: { create: (styles: Record<string, unknown>) => styles },
   Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-jest.mock("../../../providers/ThemeProvider", () => {
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => {
   const { nativeLightTheme } = jest.requireActual<
     typeof import("@workspace/design-tokens")
   >("@workspace/design-tokens");
   return { useTheme: () => ({ theme: nativeLightTheme }) };
 });
-jest.mock("../SettingsPage", () => ({
+jest.mock("@workspace/native-core/components/settings/SettingsPage", () => ({
   SettingsPage: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-jest.mock("../../sheet/SheetSections", () => ({
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
   SheetScroll: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   SheetGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   SheetGroupBlock: ({ children }: { children: ReactNode }) => (

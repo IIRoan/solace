@@ -39,7 +39,7 @@ jest.mock("sonner", () => ({
   toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }),
 }));
 
-import { VacationReplySettingsPanel } from "../../components/mail/vacation-reply-settings-panel";
+import { VacationReplySettingsPanel } from "@/components/mail/vacation-reply-settings-panel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

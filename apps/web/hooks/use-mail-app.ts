@@ -22,6 +22,8 @@ import {
   isMailSendScopeOpen,
   completeMailSendAttempt,
   normalizeEmailAddress,
+  getConversationForMessage,
+  listCalendarAttachmentCandidates,
   collectOwnMailAddresses,
   mailSignerAddress,
   resolveMailSignerReview,
@@ -100,7 +102,6 @@ import {
   getPrimaryMailAccountId,
   StalwartJmapClient,
 } from "@/lib/mail/jmap-client";
-import { getConversationForMessage } from "@/lib/mail/conversation-thread";
 import {
   fetchMailMessageById,
   findCachedMailMessage,
@@ -112,7 +113,7 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   messageHasLoadedBody,
-} from "@/lib/mail/mail-message-body";
+} from "@workspace/calendar-core";
 import {
   findInboxMailbox,
   findSpamMailbox,
@@ -126,7 +127,7 @@ import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose
 import { useConversationDecryptedPreviews } from "@/hooks/use-conversation-decrypted-previews";
 import { replaceSavedDraftInMailboxList } from "@/lib/mail/compose-draft-cache";
 import { getDraftsMailboxId } from "@/lib/mail/draft-utils";
-import { mergeRefreshedIntoCurrentMessages } from "@/lib/mail/mail-list-merge";
+import { mergeRefreshedIntoCurrentMessages, restoreMailboxMessage, sortMessagesByReceivedAt } from "@/lib/mail/mail-list-merge";
 import {
   readMailListSettings,
   MARK_AS_READ_DELAY_MS,
@@ -149,7 +150,6 @@ import {
   extractPgpMimeCiphertextBlobId,
   resolveInlinePgpArmoredCiphertext,
 } from "@/lib/mail/message-security";
-import { listCalendarAttachmentCandidates } from "@/lib/mail/calendar-invite";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import type {
   JmapEmailMessage,
@@ -163,15 +163,13 @@ import type {
 } from "@/lib/mail/types";
 import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
-  resolveAttachmentBlob,
+  createAttachmentBlobLoader,
   buildTextAttachmentPreview,
   resolveOutgoingMessageBody,
   resolveSignatureVerificationState,
   getPrimaryMailboxId,
   messageBelongsToMailbox,
-  sortMessages,
   listedDecryptedAttachments,
-  buildAttachmentPreviewCacheKey,
   createOptimisticReplyMessage,
   mergeMailboxes,
   mergeMessagesForMailbox,
@@ -334,9 +332,8 @@ export function useMailApp() {
   const [attachmentPreview, setAttachmentPreview] =
     useState<MailAttachmentPreviewState | null>(null);
   const attachmentPreviewUrlRef = useRef<string | null>(null);
-  const attachmentHoverPreviewCacheRef = useRef<
-    Map<string, MailAttachmentHoverPreview>
-  >(new Map());
+  const [loadAttachmentBlob] = useState(createAttachmentBlobLoader);
+  const attachmentHoverPreviewCacheRef = useRef(new Map<MailAttachment, MailAttachmentHoverPreview>());
   const attachmentHoverPreviewUrlsRef = useRef<Set<string>>(new Set());
   const activeMailboxRef = useRef<ActiveMailboxState | null>(null);
   const keywordReconciliation = useMailKeywordReconciliation({
@@ -603,7 +600,7 @@ export function useMailApp() {
         }
         return {
           ...current,
-          messages: sortMessages(
+          messages: sortMessagesByReceivedAt(
             mergeConversationSourceMessages(current.messages, [cached]),
           ),
         };
@@ -630,7 +627,7 @@ export function useMailApp() {
         }
         return {
           ...current,
-          messages: sortMessages(
+          messages: sortMessagesByReceivedAt(
             mergeConversationSourceMessages(current.messages, [message]),
           ),
         };
@@ -725,7 +722,7 @@ export function useMailApp() {
       }
       return {
         ...current,
-        messages: sortMessages(
+        messages: sortMessagesByReceivedAt(
           mergeConversationSourceMessages(current.messages, [forCache]),
         ),
       };
@@ -1042,6 +1039,16 @@ export function useMailApp() {
           setSelectedMessageIsDecrypting(false);
           return;
         }
+        const attachments = encState === "pgp_mime" || rawBlob
+          ? listedDecryptedAttachments(decrypted.attachments)
+          : null;
+        if (!rawBlob) {
+          queryClient.setQueryData(mailQueryKeys.decryptedPreview(selectedMessage.id), {
+            text: shown.text,
+            html: shown.html,
+            attachments: attachments ?? [],
+          });
+        }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
         const review = signer.reviewSigner;
@@ -1056,13 +1063,7 @@ export function useMailApp() {
             return saved;
           } : undefined,
         });
-        if (encState === "pgp_mime" || rawBlob) {
-          setSelectedMessageDecryptedAttachments(
-            listedDecryptedAttachments(decrypted.attachments),
-          );
-        } else {
-          setSelectedMessageDecryptedAttachments(null);
-        }
+        setSelectedMessageDecryptedAttachments(attachments);
         setSelectedMessageSignatureVerificationState(
           resolveSignatureVerificationState(decrypted),
         );
@@ -1111,14 +1112,6 @@ export function useMailApp() {
     };
   }, [selectedMessage?.id, selectedMessageBodyLoaded, config, signerRevision]);
 
-  const selectedDecryptedPreview =
-    selectedMessagePlaintext || selectedMessageDecryptedHtml
-      ? {
-          text: selectedMessagePlaintext,
-          html: selectedMessageDecryptedHtml,
-        }
-      : null;
-
   const {
     previews: conversationDecryptedPreviews,
     attachments: conversationAttachments,
@@ -1129,7 +1122,6 @@ export function useMailApp() {
     session: activeMailbox?.session,
     config,
     selectedMessageId: selectedMessage?.id ?? null,
-    selectedDecrypted: selectedDecryptedPreview,
   });
 
   const loadSelectedCalendarAttachments = useEffectEvent(
@@ -1351,7 +1343,7 @@ export function useMailApp() {
       if (uniqueMore.length === 0) {
         setTotalMessages(activeMailbox.messages.length);
       } else {
-        const nextMessages = sortMessages([
+        const nextMessages = sortMessagesByReceivedAt([
           ...activeMailbox.messages,
           ...uniqueMore,
         ]);
@@ -1486,7 +1478,7 @@ export function useMailApp() {
         MAILBOX_MESSAGES_PAGE_SIZE,
       );
 
-      const initialMailboxId = getPrimaryMailboxId(mailboxes, "inbox");
+      const initialMailboxId = getPrimaryMailboxId(mailboxes, "inbox") ?? mailboxes[0]?.id ?? null;
       const [, inboxResult] = await Promise.all([
         mailCryptoWorkerClient.loadVault({
           privateKeyArmored: unlockedVault.encryptedPrivateKeyArmored,
@@ -1828,7 +1820,7 @@ export function useMailApp() {
       const isCurrent = () => isMailSendScopeOpen(`compose:${composeSessionId}`) && isVaultCurrent();
       const htmlBody = encrypted || signedMimeMessage || plainTextMode ? undefined : htmlForSend;
 
-      if (!shouldEncryptOutgoingMail(allRecipients, internalDomain)) {
+      if (!willEncrypt) {
         await mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session);
       }
 
@@ -2101,23 +2093,7 @@ export function useMailApp() {
           if (targetMessage) {
             setActiveMailbox((cur) => {
               if (!cur) return cur;
-              const restored = [...cur.messages];
-              const insertIndex = Math.min(
-                remaining.findIndex(
-                  (m) =>
-                    m.receivedAt &&
-                    targetMessage.receivedAt &&
-                    Date.parse(m.receivedAt) <
-                      Date.parse(targetMessage.receivedAt),
-                ),
-                restored.length,
-              );
-              restored.splice(
-                insertIndex < 0 ? 0 : insertIndex,
-                0,
-                targetMessage,
-              );
-              return { ...cur, messages: restored };
+              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
             });
             setSelectedMessageId(targetId);
           }
@@ -2483,10 +2459,7 @@ export function useMailApp() {
 
   const handleDownloadAttachment = async (attachment: MailAttachment) => {
     try {
-      const { blob, filename } = await resolveAttachmentBlob({
-        attachment,
-        activeMailbox,
-      });
+      const { blob, filename } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -2517,10 +2490,7 @@ export function useMailApp() {
       return;
     }
     const showPreview = async () => {
-      const { blob, filename } = await resolveAttachmentBlob({
-        attachment,
-        activeMailbox: activeMailboxRef.current,
-      });
+      const { blob, filename } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
       const normalizedType =
         blob.type || attachment.type || "application/octet-stream";
 
@@ -2557,16 +2527,12 @@ export function useMailApp() {
       return null;
     }
 
-    const cacheKey = buildAttachmentPreviewCacheKey(attachment);
-    const cached = attachmentHoverPreviewCacheRef.current.get(cacheKey);
+    const cached = attachmentHoverPreviewCacheRef.current.get(attachment);
     if (cached) {
       return cached;
     }
 
-    const { blob } = await resolveAttachmentBlob({
-      attachment,
-      activeMailbox: activeMailboxRef.current,
-    });
+    const { blob } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
     const normalizedType =
       blob.type || attachment.type || "application/octet-stream";
 
@@ -2583,7 +2549,7 @@ export function useMailApp() {
       };
     }
 
-    attachmentHoverPreviewCacheRef.current.set(cacheKey, preview);
+    attachmentHoverPreviewCacheRef.current.set(attachment, preview);
     return preview;
   };
 
@@ -2636,20 +2602,7 @@ export function useMailApp() {
           if (targetMessage) {
             setActiveMailbox((cur) => {
               if (!cur) return cur;
-              const restored = [...cur.messages];
-              const insertIndex = remaining.findIndex(
-                (m) =>
-                  m.receivedAt &&
-                  targetMessage.receivedAt &&
-                  Date.parse(m.receivedAt) <
-                    Date.parse(targetMessage.receivedAt),
-              );
-              restored.splice(
-                insertIndex < 0 ? 0 : insertIndex,
-                0,
-                targetMessage,
-              );
-              return { ...cur, messages: restored };
+              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
             });
             setSelectedMessageId(targetId);
           }
@@ -2666,9 +2619,7 @@ export function useMailApp() {
           if (targetMessage) {
             setActiveMailbox((cur) => {
               if (!cur) return cur;
-              const exists = cur.messages.some((m) => m.id === targetId);
-              if (exists) return cur;
-              return { ...cur, messages: [...cur.messages, targetMessage] };
+              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
             });
             toast.error("Failed to move message. Restored to list.");
           }

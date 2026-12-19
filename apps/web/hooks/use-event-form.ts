@@ -6,11 +6,9 @@ import type {
   CalendarEvent,
   Calendar,
 } from "@workspace/ui/components/calendar";
-import type {
-  EventParticipant,
-  EventParticipantInput,
-} from "@workspace/calendar-core";
 import {
+  type EventParticipant,
+  type EventParticipantInput,
   buildEventDuplicate,
   validateEventData,
   canDuplicateEvent,
@@ -31,15 +29,17 @@ import {
   type QuickAddResult,
   type RecurrenceDeleteScope,
   type RecurrenceEditScope,
+  RecurrenceEngine,
+  type RecurrenceRule,
+  type UserSettings,
+  type CreateNotificationRequest,
+  isApiError,
+  isAutomatedMailAddress,
+  isCurrentUserMailAddress,
+  isReservedSystemEmail,
+  EVENTS_QUERY_KEY,
 } from "@workspace/calendar-core";
-import { RecurrenceEngine } from "@workspace/calendar-core";
-import type {
-  RecurrenceRule,
-  UserSettings,
-  CreateNotificationRequest,
-} from "@/lib/types/calendar";
 import type { EventNotification } from "@workspace/ui/components/calendar";
-import { isApiError } from "@/lib/types/calendar";
 import {
   formatTimeForInput,
   validateTime,
@@ -56,14 +56,8 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useSession } from "@/lib/auth-client";
-import {
-  isAutomatedMailAddress,
-  isCurrentUserMailAddress,
-  isReservedSystemEmail,
-} from "@workspace/calendar-core";
 import { useRecentContacts } from "./use-recent-contacts";
 import type { UseCalendarDataReturn } from "./use-calendar-data";
-import { EVENTS_QUERY_KEY } from "./use-calendar-events-loader";
 import { useEventTrashUndo } from "./use-event-trash";
 import {
   RECURRING_DELETE_FAILURE_MESSAGES,

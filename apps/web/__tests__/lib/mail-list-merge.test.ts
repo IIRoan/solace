@@ -6,6 +6,7 @@ import {
   planMailKeywordMerge,
 } from "@workspace/calendar-core";
 import {
+  restoreMailboxMessage,
   mergeRefreshedIntoCurrentMessages,
   mergeRefreshedMailboxMessages,
 } from "@/lib/mail/mail-list-merge";
@@ -163,4 +164,12 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
       { $seen: true },
     ]);
   });
+});
+
+it("restores the oldest message last on undo, including after a refresh", () => {
+  const oldest = message("a", "2026-01-01");
+  const current = [message("c", "2026-01-03"), message("b", "2026-01-02")];
+  const restored = restoreMailboxMessage(current, oldest);
+  expect(restored).toEqual([...current, oldest]);
+  expect(restoreMailboxMessage(restored, oldest)).toEqual(restored);
 });

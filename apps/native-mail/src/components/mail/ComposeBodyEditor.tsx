@@ -1,3 +1,4 @@
+import { WebView } from "./optional-webview";
 import {
   forwardRef,
   useEffect,
@@ -36,20 +37,10 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 
-type WebViewModule = typeof import("react-native-webview");
-type WebViewComponent = WebViewModule["WebView"];
 type WebViewMessageEvent =
   import("react-native-webview/lib/WebViewTypes").WebViewMessageEvent;
 type ShouldStartLoadRequest =
   import("react-native-webview/lib/WebViewTypes").ShouldStartLoadRequest;
-
-let WebView: WebViewComponent | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  WebView = (require("react-native-webview") as WebViewModule).WebView;
-} catch {
-  WebView = null;
-}
 
 /** Whether this binary can run the rich editor; without the WebView module compose writes plain text. */
 export const RICH_COMPOSE_AVAILABLE = WebView !== null;

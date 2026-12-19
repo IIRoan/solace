@@ -36,10 +36,6 @@ export function replyTargetName(
   return named?.name?.trim() || email;
 }
 
-export function formatFileCount(count: number): string {
-  return `${count} ${count === 1 ? "file" : "files"}`;
-}
-
 export function formatAttachmentCount(count: number): string {
   return `${count} ${count === 1 ? "Attachment" : "Attachments"}`;
 }

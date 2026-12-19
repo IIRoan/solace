@@ -1,7 +1,8 @@
 import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import { getErrorMessage, getOutgoingAttachmentSizeError } from "@workspace/calendar-core";
-import { bytesToBase64, decodeBase64ToBytes } from "./binary-utils";
+import { bytesToBase64 } from "./binary-utils";
 import {
   createPendingComposeAttachment,
   INLINE_IMAGE_TYPE,
@@ -23,13 +24,10 @@ async function readPickedFile(
   const readAsset = async () => {
     const sizeError = getOutgoingAttachmentSizeError(picked.name, picked.size, maxBytes);
     if (sizeError) throw new Error(sizeError);
-    const base64 = await FileSystem.readAsStringAsync(picked.uri, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
     const file: StrippedImageFile = {
       name: picked.name,
       type: picked.type,
-      bytes: decodeBase64ToBytes(base64),
+      bytes: await new File(picked.uri).bytes(),
     };
     return reportStripNotice ? stripPickedImageMetadata(picked.uri, file) : file;
   };

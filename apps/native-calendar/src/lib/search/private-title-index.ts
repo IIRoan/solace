@@ -1,23 +1,18 @@
 import {
-  eventToTitleIndexDocument,
-  type TitleIndexDocument,
+  calendarTitleDocuments, type TitleIndexDocument,
 } from "@workspace/calendar-core";
-import { loadEventSearchCorpus } from "@workspace/calendar-client";
-import { calendarApiService } from "@workspace/native-core/lib/api";
+import { loadIndexCorpus } from "./calendar-search-corpus";
 import {
   captureNativeTitleIndexRequest,
-  loadNativeTitleIndex,
   saveNativeTitleIndex,
 } from "@workspace/native-core/lib/search/title-index-store";
 
 async function loadCalendarTitles(
+  accountId: string,
   signal?: AbortSignal,
 ): Promise<TitleIndexDocument[]> {
-  const events = await loadEventSearchCorpus(calendarApiService, {}, signal);
-  return events.flatMap((event) => {
-    const document = eventToTitleIndexDocument(event);
-    return document ? [document] : [];
-  });
+  const events = await loadIndexCorpus(accountId, signal);
+  return calendarTitleDocuments(events);
 }
 
 export async function rebuildNativeTitleIndex(input: {
@@ -28,7 +23,7 @@ export async function rebuildNativeTitleIndex(input: {
   const owner = captureNativeTitleIndexRequest(input.accountId);
   const request = { ...owner, isCurrent: () => owner.isCurrent() && (input.isCurrent?.() ?? true) };
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
-  const documents = await loadCalendarTitles(input.signal);
+  const documents = await loadCalendarTitles(input.accountId, input.signal);
   await saveNativeTitleIndex({
     accountId: input.accountId,
     documents,
@@ -36,10 +31,4 @@ export async function rebuildNativeTitleIndex(input: {
   });
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   return documents;
-}
-
-export async function readNativeTitleIndex(
-  accountId: string,
-): Promise<TitleIndexDocument[]> {
-  return loadNativeTitleIndex(accountId);
 }

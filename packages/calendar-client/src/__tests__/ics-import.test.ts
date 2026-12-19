@@ -81,6 +81,20 @@ describe("encrypted ICS import", () => {
     });
   });
 
+  it("keys the series once across three overrides", async () => {
+    const provider = new EncryptingProvider();
+    const tokens = jest.spyOn(provider, "createBlindIndexTokens");
+    const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
+    const post = jest.spyOn(client, "post").mockResolvedValue({ eventsCreated: 4 } as never);
+    const overrides = ["02", "03", "04"].map((day) =>
+      `BEGIN:VEVENT\nUID:private@example.com\nRECURRENCE-ID:202606${day}T090000Z\nDTSTART:202606${day}T110000Z\nDTEND:202606${day}T120000Z\nSUMMARY:Moved\nEND:VEVENT`,
+    );
+    const file = icsContent.replace("END:VEVENT", ["RRULE:FREQ=DAILY;COUNT=4", "END:VEVENT", ...overrides].join("\n"));
+    await new CalendarApiService(client, provider).importICS({ calendarId: "cal", icsContent: file, timezone: "UTC" });
+    expect(tokens).toHaveBeenCalledTimes(4);
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ encryptedEvents: [{}, ...overrides.map(() => ({ seriesExternalId: "opaque-import-id" }))] });
+  });
+
   it("does not upload ciphertext after the import scope expires during encryption", async () => {
     let current = true;
     class CancellingProvider extends EncryptingProvider {

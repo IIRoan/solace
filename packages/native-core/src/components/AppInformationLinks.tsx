@@ -1,13 +1,14 @@
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { productLinks } from "@workspace/calendar-core/product-info";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { APP_BASE_URL } from "../lib/constants";
-import { openExternalLink } from "../lib/open-external-link";
-import { useTheme } from "../providers/ThemeProvider";
+import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
+import { openExternalLink } from "@workspace/native-core/lib/open-external-link";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 export function AppInformationLinks() {
   const { theme } = useTheme();
-  const styles = createStyles(theme);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const links = productLinks(APP_BASE_URL);
   if (!links.privacy || !links.support) return null;
   return (

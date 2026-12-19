@@ -8,8 +8,5 @@ export type {
 export { SheetRow } from "./SheetRow";
 export type { SheetRowProps } from "./SheetRow";
 
-export { SheetList } from "./SheetList";
-export type { SheetListProps } from "./SheetList";
-
 export { SheetNavButton } from "./SheetNavButton";
 export type { SheetNavButtonProps } from "./SheetNavButton";

@@ -5,11 +5,9 @@ import {
   type ThemeProviderProps,
 } from "next-themes";
 
-// next-themes injects an inline <script> to prevent theme flicker before hydration.
-// React 19 warns that client-rendered <script> tags are never executed; that warning is a false positive here — the script still runs during SSR.
-// Upstream: https://github.com/pacocoursey/next-themes/issues/385
-// Same workaround as shadcn dark-mode docs.
+// React 19 warns about the next-themes script even though it runs during SSR (pacocoursey/next-themes#385).
 if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
+  /* eslint-disable no-console -- Intercept only the next-themes development warning. */
   const originalError = console.error;
   console.error = (...args: unknown[]) => {
     if (
@@ -20,6 +18,7 @@ if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
     }
     originalError.apply(console, args);
   };
+  /* eslint-enable no-console */
 }
 
 export function ThemeProvider({ children, ...props }: ThemeProviderProps) {

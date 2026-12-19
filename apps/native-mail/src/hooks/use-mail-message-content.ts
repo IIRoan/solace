@@ -10,17 +10,17 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { useMailMessage, useMailRuntime } from "../lib/mail/use-mail";
+import { useMailMessage, useMailRuntime } from "@/lib/mail/use-mail";
 import {
   classifyMessageEncryption,
   extractMessageBodies,
   resolveDisplayAttachments,
-} from "../lib/mail/message-security";
-import { useConversationThread } from "../lib/mail/use-conversation-thread";
-import { useConversationDecryptedPreviews } from "../lib/mail/use-conversation-decrypted-previews";
-import type { MailDecryptResult } from "../lib/mail/mail-crypto";
-import { decryptEncryptedMessage, hasSavedExternalSigner } from "../lib/mail/mail-sender-key";
-import type { JmapAttachment, KeyedAttachment } from "../lib/mail/types";
+} from "@/lib/mail/message-security";
+import { useConversationThread } from "@/lib/mail/use-conversation-thread";
+import { useConversationDecryptedPreviews } from "@/lib/mail/use-conversation-decrypted-previews";
+import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
+import { decryptEncryptedMessage, hasSavedExternalSigner } from "@/lib/mail/mail-sender-key";
+import type { JmapAttachment, KeyedAttachment } from "@/lib/mail/types";
 
 export function useMailMessageContent(messageId: string) {
   const queryClient = useQueryClient();
@@ -104,11 +104,6 @@ export function useMailMessageContent(messageId: string) {
       }
     : null;
 
-  const { previews: conversationPreviews } = useConversationDecryptedPreviews(runtime, conversationMessages, {
-    messageId,
-    decrypted: selectedDecryptedPreview,
-  });
-
   const { html: htmlContent, text: plainContent } = limitMailDisplayContent({
     html: decryptResult?.html ?? (isEncrypted || decryptResult ? null : (bodies?.html ?? null)),
     text:
@@ -139,6 +134,11 @@ export function useMailMessageContent(messageId: string) {
     message && !conversationMessages.some((entry) => entry.id === message.id)
       ? [message]
       : conversationMessages;
+
+  const { previews: conversationPreviews } = useConversationDecryptedPreviews(runtime, conversationMessages, {
+    messageId,
+    decrypted: selectedDecryptedPreview,
+  });
 
   return {
     runtime,

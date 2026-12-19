@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     deleteEvent: jest.fn(),
     deleteRecurringEvent: jest.fn(),
@@ -10,7 +10,7 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
-jest.mock("../../lib/e2ee-notification-title", () => ({
+jest.mock("@/lib/e2ee-notification-title", () => ({
   encryptReminderTitle: jest.fn(),
 }));
 
@@ -23,12 +23,12 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
-import { calendarApiService } from "../../lib/calendar-api-service";
-import type { CalendarEvent } from "../../lib/types/calendar";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import type { CalendarEvent } from "@workspace/calendar-core";
 import {
   persistRecurringEventDelete,
   persistRecurringEventEdit,
-} from "../../hooks/use-calendar-data";
+} from "@/hooks/use-calendar-data";
 
 const api = jest.mocked(calendarApiService);
 

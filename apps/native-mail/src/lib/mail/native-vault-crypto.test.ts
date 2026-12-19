@@ -1,24 +1,13 @@
-/**
- * Tests for native-vault-crypto.ts
- *
- * Verifies that argon2id + AES-GCM can round-trip a mail vault. Jest uses
- * Node's WebCrypto for AES-GCM (the same API the native client uses via
- * react-native-quick-crypto) and @noble/hashes for Argon2id unless a native
- * argon2Sync mock is provided.
- */
-
 import {
   createEncryptedMailVault,
   unlockEncryptedMailVault,
   aesGcmEncrypt,
   aesGcmDecrypt,
-  deriveArgon2id,
-  tryNativeArgon2id,
-  isArgon2SafeToRunLocally,
   hasNativeArgon2,
   type UserKeyVault,
 } from "./native-vault-crypto";
 import type { MailVaultKdfParams } from "./types";
+import { argon2idAsync } from "@noble/hashes/argon2.js";
 import * as openpgp from "openpgp";
 import {
   invalidFixtureEnvelopes,
@@ -40,10 +29,38 @@ describe.each(mailVaultFixtures.fixtures)("committed $id vault", (fixture) => {
     await expect(unlockEncryptedMailVault(fixture.encryptedVaultB64, fixture.passphrase, fixture.kdfParams)).resolves.toEqual(fixture.expectedVault);
   });
 
-  it("matches the independent Node/OpenSSL Argon2id known answer", () => {
+  it("matches the independent Node/OpenSSL known answer and opens the vault through the callback bridge", async () => {
     expect(hasNativeArgon2()).toBe(false);
-    const key = deriveArgon2id(new TextEncoder().encode(fixture.passphrase), new Uint8Array(Buffer.from(fixture.kdfParams.saltB64, "base64")), fixture.kdfParams);
+    const quickCrypto = jest.requireMock<{ argon2?: jest.Mock }>("react-native-quick-crypto");
+    const key = await argon2idAsync(
+      new TextEncoder().encode(fixture.passphrase),
+      Buffer.from(fixture.kdfParams.saltB64, "base64"),
+      {
+        m: fixture.kdfParams.memoryKiB,
+        t: fixture.kdfParams.iterations,
+        p: fixture.kdfParams.parallelism,
+        dkLen: 32,
+      },
+    );
     expect(Buffer.from(key).toString("hex")).toBe(fixture.expectedKeyHex);
+    quickCrypto.argon2 = jest.fn(
+      (_algorithm: string, _params: unknown, callback: (error: Error | null, derived: Uint8Array) => void) =>
+        callback(null, key),
+    );
+    try {
+      expect(hasNativeArgon2()).toBe(true);
+      await expect(unlockEncryptedMailVault(fixture.encryptedVaultB64, fixture.passphrase, fixture.kdfParams)).resolves.toEqual(fixture.expectedVault);
+      expect(quickCrypto.argon2).toHaveBeenCalledWith("argon2id", {
+        message: new TextEncoder().encode(fixture.passphrase),
+        nonce: new Uint8Array(Buffer.from(fixture.kdfParams.saltB64, "base64")),
+        memory: fixture.kdfParams.memoryKiB,
+        passes: fixture.kdfParams.iterations,
+        parallelism: fixture.kdfParams.parallelism,
+        tagLength: 32,
+      }, expect.any(Function));
+    } finally {
+      delete quickCrypto.argon2;
+    }
   });
 
   it("unwraps the account secret, opens the vault and decrypts its signed message", async () => {
@@ -70,7 +87,6 @@ describe.each(mailVaultFixtures.fixtures)("committed $id vault", (fixture) => {
   });
 });
 
-// ─── Mocks ────────────────────────────────────────────────────────────────────
 
 jest.mock("@workspace/logger", () => ({
   createLogger: () => ({
@@ -81,7 +97,6 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
-// ─── Test fixtures ────────────────────────────────────────────────────────────
 
 /** Low-memory KDF params so tests finish in milliseconds. */
 const FAST_KDF: MailVaultKdfParams = {
@@ -104,7 +119,6 @@ const SAMPLE_VAULT: UserKeyVault = {
   createdAt: "2025-01-01T00:00:00.000Z",
 };
 
-// ─── Round-trip tests ─────────────────────────────────────────────────────────
 
 describe("native-vault-crypto", () => {
   describe("createEncryptedMailVault / unlockEncryptedMailVault", () => {
@@ -284,58 +298,51 @@ describe("native-vault-crypto", () => {
   });
 
   describe("Argon2id backends", () => {
-    it("allows web-default KDF params only when native argon2 is present", () => {
-      const webDefault = {
-        saltB64: FAST_KDF.saltB64,
-        memoryKiB: 65536,
-        iterations: 3,
-        parallelism: 4,
-      };
+    const quickCrypto = jest.requireMock<{
+      argon2?: jest.Mock;
+      argon2Sync?: jest.Mock;
+    }>("react-native-quick-crypto");
+    type Argon2Callback = (error: Error | null, derived: Uint8Array) => void;
 
-      expect(hasNativeArgon2()).toBe(false);
-      expect(isArgon2SafeToRunLocally(webDefault, false)).toBe(false);
-      expect(isArgon2SafeToRunLocally(webDefault, true)).toBe(true);
-      expect(isArgon2SafeToRunLocally(FAST_KDF, false)).toBe(true);
-      expect(
-        isArgon2SafeToRunLocally(
-          { ...webDefault, memoryKiB: 131072 },
-          true,
-        ),
-      ).toBe(false);
+    afterEach(() => {
+      delete quickCrypto.argon2;
+      delete quickCrypto.argon2Sync;
     });
 
-    it("prefers native argon2Sync when it returns 32 bytes", () => {
-      const password = new TextEncoder().encode("pw");
-      const salt = new Uint8Array(16);
+    it("derives with argon2Sync on a build without the async call", async () => {
       const nativeKey = new Uint8Array(32).fill(9);
-      const quickCrypto = jest.requireMock("react-native-quick-crypto") as {
-        argon2Sync?: jest.Mock;
-      };
       quickCrypto.argon2Sync = jest.fn(() => nativeKey);
 
-      try {
-        expect(hasNativeArgon2()).toBe(true);
-        expect(tryNativeArgon2id(password, salt, FAST_KDF)).toEqual(nativeKey);
-        expect(deriveArgon2id(password, salt, FAST_KDF)).toEqual(nativeKey);
-        expect(quickCrypto.argon2Sync).toHaveBeenCalledWith(
-          "argon2id",
-          expect.objectContaining({
-            memory: FAST_KDF.memoryKiB,
-            passes: FAST_KDF.iterations,
-            parallelism: FAST_KDF.parallelism,
-            tagLength: 32,
-          }),
-        );
-      } finally {
-        delete quickCrypto.argon2Sync;
-      }
+      expect(hasNativeArgon2()).toBe(true);
+      const sealed = await createEncryptedMailVault(SAMPLE_VAULT, "pw", FAST_KDF);
+      await expect(
+        unlockEncryptedMailVault(sealed.encryptedVaultB64, "pw", sealed.kdfParams),
+      ).resolves.toMatchObject({ userId: SAMPLE_VAULT.userId });
+      expect(quickCrypto.argon2Sync).toHaveBeenCalledTimes(2);
+      expect(quickCrypto.argon2Sync).toHaveBeenCalledWith(
+        "argon2id",
+        expect.objectContaining({
+          memory: FAST_KDF.memoryKiB,
+          passes: FAST_KDF.iterations,
+          parallelism: FAST_KDF.parallelism,
+          tagLength: 32,
+        }),
+      );
     });
 
-    it("falls back to noble when native argon2Sync is missing", () => {
-      const password = new TextEncoder().encode("pw");
-      const salt = new Uint8Array(16).fill(1);
-      expect(tryNativeArgon2id(password, salt, FAST_KDF)).toBeNull();
-      expect(deriveArgon2id(password, salt, FAST_KDF)).toHaveLength(32);
+    it.each<[string, (callback: Argon2Callback) => void]>([
+      ["fails", (callback: Argon2Callback) => callback(new Error("Argon2 operation failed"), new Uint8Array(0))],
+      ["returns a key of the wrong length", (callback: Argon2Callback) => callback(null, new Uint8Array(16).fill(9))],
+    ])("falls back to noble when native Argon2id %s", async (_name, answer) => {
+      const sealed = await createEncryptedMailVault(SAMPLE_VAULT, "pw", FAST_KDF);
+      quickCrypto.argon2 = jest.fn(
+        (_algorithm: string, _params: unknown, callback: Argon2Callback) => answer(callback),
+      );
+
+      await expect(
+        unlockEncryptedMailVault(sealed.encryptedVaultB64, "pw", sealed.kdfParams),
+      ).resolves.toMatchObject({ userId: SAMPLE_VAULT.userId });
+      expect(quickCrypto.argon2).toHaveBeenCalledTimes(1);
     });
   });
 });

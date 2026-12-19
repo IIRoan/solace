@@ -45,8 +45,8 @@ import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { sealedListStore } from "../lib/lists-sealed-store";
-import { useSheet } from "../providers/SheetProvider";
+import { sealedListStore } from "@/lib/lists-sealed-store";
+import { useSheet } from "@/providers/SheetProvider";
 
 function useListsPlatform(): ListsPlatform {
   const { toast } = useToast();
@@ -220,14 +220,18 @@ export function useNativeListsPreferences() {
 }
 
 /** Whether Done or On hold is hidden from the Lists page, how many ideas it holds, and a toggle saved with the account. */
-export function useNativeHideStage(stage: ListHideableStage) {
+export function useNativeStageVisibility() {
   const { preferences, save } = useNativeListsPreferences();
   const { ideas } = useNativeListIdeas();
   const { sections } = useNativeListSections();
-  const hidden = listStageHidden(preferences, stage);
-  return {
-    hidden,
-    count: groupListIdeas(ideas.data ?? [], null, sections)[stage].length,
-    toggle: () => save(listStageVisibility(stage, !hidden)),
+  const groups = groupListIdeas(ideas.data ?? [], null, sections);
+  const control = (stage: ListHideableStage) => {
+    const hidden = listStageHidden(preferences, stage);
+    return {
+      hidden,
+      count: groups[stage].length,
+      toggle: () => save(listStageVisibility(stage, !hidden)),
+    };
   };
+  return { hold: control("hold"), done: control("done") };
 }

@@ -1,16 +1,16 @@
 import React from "react";
 import { resolveTimeFormat } from "@workspace/calendar-core";
-import { SettingsPage, useSettingsNavigator } from "../SettingsPage";
+import { SettingsPage, useSettingsNavigator } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetCenteredState,
   SheetGroup,
   SheetItem,
   SheetScroll,
   SheetSection,
-} from "../../sheet/SheetSections";
-import { useNativeUserSettings } from "../../../hooks/use-native-user-settings";
-import { SETTINGS_TIMEZONE_ROUTE } from "../../../lib/auth-routing";
-import { TIME_FORMAT_OPTIONS } from "../../../lib/settings-options";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
+import { SETTINGS_TIMEZONE_ROUTE } from "@workspace/native-core/lib/auth-routing";
+import { TIME_FORMAT_OPTIONS } from "@workspace/native-core/lib/settings-options";
 
 export function TimeRegionSettingsContent() {
   const navigate = useSettingsNavigator();

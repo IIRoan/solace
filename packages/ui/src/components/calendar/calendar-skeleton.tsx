@@ -1,7 +1,7 @@
 "use client";
 
-import { Skeleton } from "../ui/skeleton";
-import { cn } from "../../lib/utils";
+import { Skeleton } from "@workspace/ui/components/ui/skeleton";
+import { cn } from "@workspace/ui/lib/utils";
 import type { CalendarView } from "./types";
 
 interface CalendarSkeletonProps {

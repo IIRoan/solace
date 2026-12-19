@@ -5,8 +5,8 @@ import { useNotificationExtensionSync } from "./use-notification-extension-sync"
 import {
   clearLegacyNotificationMailAuth,
   clearNotificationExtensionMailPreviewAuth,
-} from "../lib/notification-extension-store";
-import { syncNotificationMailPreviewAuth } from "../lib/notification-preview-auth";
+} from "@workspace/native-core/lib/notification-extension-store";
+import { syncNotificationMailPreviewAuth } from "@workspace/native-core/lib/notification-preview-auth";
 
 let mockAuth = {
   isAuthenticated: false,
@@ -25,8 +25,8 @@ jest.mock("react-native", () => ({
   Platform: { OS: "ios" },
   AppState: { addEventListener: () => ({ remove: mockRemove }) },
 }));
-jest.mock("../providers/AuthProvider", () => ({ useAuth: () => mockAuth }));
-jest.mock("../providers/E2eeProvider", () => ({
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => mockAuth }));
+jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({
   useE2ee: () => ({
     isEnabled: true,
     isReady: mockReady,
@@ -37,13 +37,13 @@ jest.mock("./use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
 jest.mock("./use-user-timezone", () => ({
   useUserTimezone: () => "Europe/Amsterdam",
 }));
-jest.mock("../lib/notification-title-crypto", () => ({
+jest.mock("@workspace/native-core/lib/notification-title-crypto", () => ({
   exportNotificationKeyRing: jest.fn(),
 }));
-jest.mock("../lib/notification-preview-auth", () => ({
+jest.mock("@workspace/native-core/lib/notification-preview-auth", () => ({
   syncNotificationMailPreviewAuth: jest.fn(async () => undefined),
 }));
-jest.mock("../lib/notification-extension-store", () => ({
+jest.mock("@workspace/native-core/lib/notification-extension-store", () => ({
   clearLegacyNotificationMailAuth: jest.fn(async () => undefined),
   clearNotificationExtensionMailPreviewAuth: jest.fn(async () => undefined),
   clearNotificationExtensionSecrets: jest.fn(async () => undefined),
@@ -51,13 +51,13 @@ jest.mock("../lib/notification-extension-store", () => ({
   writeNotificationExtensionKeyRing: jest.fn(),
   writeNotificationExtensionReminderFormat: jest.fn(),
 }));
-jest.mock("../lib/push-notifications", () => ({
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   subscribeNativePushRegistration: (listener: () => void) => {
     mockRegistrationListener = listener;
     return mockUnsubscribe;
   },
 }));
-jest.mock("../lib/session-data-lifecycle", () => ({
+jest.mock("@workspace/native-core/lib/session-data-lifecycle", () => ({
   subscribeSessionDataScope: (listener: () => void) => {
     mockScopeListener = listener;
     return () => {

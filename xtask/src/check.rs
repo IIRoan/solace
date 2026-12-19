@@ -8,6 +8,8 @@ pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     let skip_memory = args.contains(&"--skip-mem");
     cargo(&["fmt", "--all", "--check"])?;
     cargo(&["clippy", "--all-targets", "--", "-D", "warnings"])?;
+    crate::openapi::run(&["--check"])?;
+    crate::entities::run(&["--check"]).await?;
     cargo(&[
         "test",
         "--workspace",
@@ -19,8 +21,6 @@ pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     for mode in ["development", "production"] {
         suite(mode)?;
     }
-    crate::openapi::run(&["--check"])?;
-    crate::entities::run(&["--check"]).await?;
     if !skip_memory {
         crate::mem_budget::run(&[]).await?;
     }

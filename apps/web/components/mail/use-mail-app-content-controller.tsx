@@ -19,7 +19,6 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { toast } from "@workspace/ui/lib/toast";
 import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
@@ -40,7 +39,6 @@ import {
   useMailCompose,
 } from "./mail-compose-context";
 import type { JmapEmailMessage, JmapMailbox } from "@/lib/mail/types";
-import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 import { useRefreshGesture } from "@/hooks/use-refresh-gesture";
 import { getDraftsMailboxId, isDraftMessage } from "@/lib/mail/draft-utils";
 import { useScheduledMailSends } from "@/hooks/use-scheduled-mail-sends";

@@ -2,10 +2,10 @@
 import React from "react";
 import { expect, it, jest } from "@jest/globals";
 import { renderToStaticMarkup } from "react-dom/server.node";
-import LicensesPage from "../../app/licenses/page";
-import PrivacyPage from "../../app/privacy/page";
-import SupportPage from "../../app/support/page";
-import { AccountMoreLinks } from "../../components/command-palette/account-settings-more-links";
+import LicensesPage from "@/app/licenses/page";
+import PrivacyPage from "@/app/privacy/page";
+import SupportPage from "@/app/support/page";
+import { AccountMoreLinks } from "@/components/command-palette/account-settings-more-links";
 
 jest.mock("lucide-react", () => ({
   ArrowLeft: () => <svg aria-hidden="true" />,
@@ -29,7 +29,7 @@ jest.mock("next/image", () => ({
     />
   ),
 }));
-jest.mock("../../components/command-palette/palette-ui", () => ({
+jest.mock("@/components/command-palette/palette-ui", () => ({
   PaletteSection: ({
     label,
     children,

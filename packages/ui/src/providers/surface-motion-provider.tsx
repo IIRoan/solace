@@ -8,12 +8,12 @@ import {
   slideFadeIn,
   slideFadeOut,
   type MotionOffset,
-} from "../lib/motion";
+} from "@workspace/ui/lib/motion";
 import {
   getClassNames,
   shouldPreserveTransformAnimation,
-} from "../lib/surface-motion";
-import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
+} from "@workspace/ui/lib/surface-motion";
+import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
 
 const TARGET_SELECTOR = [
   "[class*='animate-']",

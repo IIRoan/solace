@@ -18,9 +18,9 @@ import { Feather } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { settingsSectionPath } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../providers/ThemeProvider";
-import { useAuth } from "../providers/AuthProvider";
-import { useToast } from "../providers/ToastProvider";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { BottomSheet } from "./BottomSheet";
 import { IdentityAvatar } from "./IdentityAvatar";
 import {
@@ -43,8 +43,8 @@ import {
   filterAccountSheetSearchEntries,
   type AccountSheetGroup,
   type AccountSheetSearchEntry,
-} from "../lib/account-sheet-model";
-import { useDeferredSheetAction } from "../hooks/use-deferred-sheet-action";
+} from "@workspace/native-core/lib/account-sheet-model";
+import { useDeferredSheetAction } from "@workspace/native-core/hooks/use-deferred-sheet-action";
 
 const ROOT_PAGE = "root";
 

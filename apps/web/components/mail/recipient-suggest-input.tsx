@@ -31,13 +31,6 @@ import { cn } from "@workspace/ui/lib/utils";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
 import { SenderAvatar } from "./mail-avatar";
 
-function getActiveRecipientToken(value: string): string {
-  const separatorIndex = Math.max(value.lastIndexOf(","), value.lastIndexOf(";"));
-  return separatorIndex >= 0
-    ? value.slice(separatorIndex + 1).trim()
-    : value.trim();
-}
-
 type RecipientSuggestionsListProps = {
   listboxId: string;
   suggestions: RecentContactEntry[];
@@ -223,7 +216,8 @@ export function RecipientSuggestInput({
   const containerRef = useRef<HTMLDivElement>(null);
   // Mail compose shows finished addresses as chips; the field value stays the same comma-separated text.
   const chips = appearance === "compose" && mode === "mail";
-  const field = chips ? splitRecipientField(value) : { tokens: [], draft: value };
+  const recipients = splitRecipientField(value);
+  const field = chips ? recipients : { tokens: [], draft: value };
   // The same address can be typed twice, so repeats get a count to keep their keys apart.
   const seenTokens = new Map<string, number>();
   const chipKeys = field.tokens.map((token) => {
@@ -239,7 +233,7 @@ export function RecipientSuggestInput({
     index: 0,
   });
 
-  const activeToken = getActiveRecipientToken(value);
+  const activeToken = recipients.draft.trim();
   const excludeEmails = new Set(
     parseAddressList(value).map((address) =>
       normalizeEmailAddress(address.email),

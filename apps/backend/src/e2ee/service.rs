@@ -192,7 +192,6 @@ pub async fn register_device(
         ));
     }
     let keys = DeviceKeys {
-        device_label: None,
         public_key,
         public_key_algorithm: LOCAL_DEVICE_WRAP.into(),
         wrap_algorithm: LOCAL_DEVICE_WRAP.into(),

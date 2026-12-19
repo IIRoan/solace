@@ -53,7 +53,7 @@ jest.mock("@/lib/native-passkey-bridge-action", () => ({
 }));
 
 import { runNativePasskeyBridgeAction } from "@/lib/native-passkey-bridge-action";
-import NativePasskeyBridgePage from "../../app/(app)/passkey/native/page";
+import NativePasskeyBridgePage from "@/app/(app)/passkey/native/page";
 
 const mockRunNativePasskeyBridgeAction = jest.mocked(
   runNativePasskeyBridgeAction,

@@ -12,7 +12,6 @@ use crate::db::entities::{
 use crate::instant;
 
 pub struct DeviceKeys {
-    pub device_label: Option<String>,
     pub public_key: String,
     pub public_key_algorithm: String,
     pub wrap_algorithm: String,
@@ -137,7 +136,7 @@ pub async fn upsert_device<C: ConnectionTrait>(
         id: Set(cuid()),
         user_id: Set(user_id.to_owned()),
         device_id: Set(device_id),
-        device_label: Set(keys.device_label),
+        device_label: Set(None),
         public_key: Set(keys.public_key),
         public_key_algorithm: Set(keys.public_key_algorithm),
         wrapped_account_key: Set(String::new()),

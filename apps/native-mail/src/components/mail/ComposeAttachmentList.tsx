@@ -13,7 +13,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   formatAttachmentSize,
   type PendingComposeAttachment,
-} from "../../lib/mail/compose-attachments";
+} from "@/lib/mail/compose-attachments";
 import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 
 type ComposeAttachmentListProps = {

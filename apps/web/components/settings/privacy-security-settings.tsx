@@ -6,16 +6,16 @@ import {
 } from "@workspace/calendar-core";
 import { usePasskeys } from "@/hooks/use-passkeys";
 import { usePrivateSearchIndexControls } from "@/hooks/use-private-search-index-controls";
-import { PasswordSection } from "../command-palette/password-section";
-import { RecoveryKitSettings } from "../command-palette/recovery-kit-settings";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { PasswordSection } from "@/components/command-palette/password-section";
+import { RecoveryKitSettings } from "@/components/command-palette/recovery-kit-settings";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import {
   PaletteButton,
   PaletteNavRow,
   PaletteSection,
   PaletteSettingRow,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import { confirmDeleteAccountToast } from "./settings-confirm-toast";
 
 export function PrivacySecuritySettings({

@@ -14,7 +14,7 @@ reqwest.workspace = true
 sea-orm-migration.workspace = true
 serde_json.workspace = true
 solace-api-tests.workspace = true
-solace-server.workspace = true
+solace-server = { workspace = true, features = ["test-support"] }
 sqlx.workspace = true
 tokio.workspace = true
 

@@ -1,5 +1,5 @@
 import { nativeDarkTheme, nativeLightTheme } from "@workspace/design-tokens";
-import { CALENDAR_COLORS } from "../components/event/color-picker-utils";
+import { CALENDAR_COLORS } from "@/components/event/color-picker-utils";
 import {
   isNamedCalendarColor,
   isValidCalendarColorValue,
@@ -181,4 +181,13 @@ describe("calendar-color-utils", () => {
       expect(lightness(fg)).toBeGreaterThan(lightness(bg));
     });
   });
+});
+
+it("reuses a colour only within its theme", () => {
+  const light = resolveEventBlockColor("blue", nativeLightTheme);
+  expect(resolveEventBlockColor("blue", nativeDarkTheme)).not.toEqual(light);
+  expect(resolveEventBlockColor("blue", nativeLightTheme)).toBe(light);
+  expect(resolveCalendarSwatchColor("blue", nativeDarkTheme)).not.toEqual(
+    resolveCalendarSwatchColor("blue", nativeLightTheme),
+  );
 });

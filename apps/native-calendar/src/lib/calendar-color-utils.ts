@@ -1,5 +1,5 @@
 import type { CalendarColor, ThemeTokens } from "@workspace/design-tokens";
-import { CALENDAR_COLORS } from "../components/event/color-picker-utils";
+import { CALENDAR_COLORS } from "@/components/event/color-picker-utils";
 
 const HEX_COLOR_PATTERN = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
 const VALID_NAMED_COLORS = new Set<string>(CALENDAR_COLORS);
@@ -20,12 +20,27 @@ function toNamedCalendarColor(value: string): CalendarColor | null {
   return NAMED_COLOR_ALIASES[value] ?? null;
 }
 
+function cachedColor<T>(resolve: (color: string, theme: ThemeTokens) => T) {
+  const themes = new WeakMap<ThemeTokens, Map<string, T>>();
+  return (value: string | null | undefined, theme: ThemeTokens): T => {
+    const color = value?.trim() || "blue";
+    let cache = themes.get(theme);
+    if (!cache) {
+      cache = new Map();
+      themes.set(theme, cache);
+    }
+    const cached = cache.get(color);
+    if (cached !== undefined) return cached;
+    const result = resolve(color, theme);
+    // Custom colours can grow without bound over the lifetime of a theme.
+    if (cache.size >= 256) cache.clear();
+    cache.set(color, result);
+    return result;
+  };
+}
+
 /** Event blocks are quiet tints, so small swatches keep only the palette hue and get 3:1 against the sheet. */
-export function resolveCalendarSwatchColor(
-  value: string | null | undefined,
-  theme: ThemeTokens,
-): string {
-  const color = value?.trim();
+export const resolveCalendarSwatchColor = cachedColor((color, theme) => {
   if (color && HEX_COLOR_PATTERN.test(color)) {
     return color;
   }
@@ -35,7 +50,7 @@ export function resolveCalendarSwatchColor(
   return oklchToHex(
     isDarkTheme(theme) ? { l: 0.73, c: 0.13, h } : { l: 0.6, c: 0.15, h },
   );
-}
+});
 
 /** Readable ink on top of a calendar swatch. */
 export function resolveCalendarSwatchForeground(
@@ -158,15 +173,11 @@ function resolveHexEventColor(hex: string, theme: ThemeTokens): ResolvedEventCol
   };
 }
 
-export function resolveEventBlockColor(
-  eventColor: string | undefined,
-  theme: ThemeTokens,
-): ResolvedEventColor {
-  const color = eventColor?.trim();
+export const resolveEventBlockColor = cachedColor<ResolvedEventColor>((color, theme) => {
   if (color && HEX_COLOR_PATTERN.test(color)) {
     return resolveHexEventColor(color, theme);
   }
   const named = color ? toNamedCalendarColor(color) : null;
   const { bg, fg } = theme.colors.calendar[named ?? "blue"];
   return { bg, fg, time: mixHexInOklch(bg, 0.15, hexToOklch(fg)) };
-}
+});

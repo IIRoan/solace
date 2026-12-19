@@ -1,9 +1,9 @@
+import { validateCalendarName } from "./calendar-name";
 import type { Calendar, CalendarSubscription } from "@workspace/calendar-core";
 import {
   buildCalendarsSheetModel,
   ownedCalendarDetail,
   readOnlyCalendarDetail,
-  validateCalendarName,
 } from "./calendars-sheet-model";
 
 function calendar(overrides: Partial<Calendar>): Calendar {

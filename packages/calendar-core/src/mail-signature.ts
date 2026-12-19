@@ -131,18 +131,3 @@ export function hasComposeHtmlBody(html: string): boolean {
   if (!trimmed) return false;
   return htmlToPlainText(trimmed).trim().length > 0;
 }
-
-/** Plaintext source of truth for compose/send, preferring rich-text HTML when present. */
-export function resolveComposePlainBody(input: {
-  body: string;
-  htmlBody: string;
-}): string {
-  const trimmedHtml = input.htmlBody.trim();
-  if (trimmedHtml) {
-    const fromHtml = htmlToPlainText(trimmedHtml).trim();
-    if (fromHtml) {
-      return fromHtml;
-    }
-  }
-  return input.body.trim();
-}

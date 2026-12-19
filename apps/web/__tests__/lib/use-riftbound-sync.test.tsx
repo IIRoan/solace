@@ -12,7 +12,8 @@ import {
   DEFAULT_RIFTBOUND_PREFERENCES,
   riftboundQueryAffected,
 } from "@workspace/calendar-core/riftbound-settings";
-import { getMonthQueryKey, monthKey } from "@/hooks/use-calendar-events-loader";
+import { monthKey } from "@/hooks/use-calendar-events-loader";
+import { webQueryKeys } from "@/lib/query-keys";
 
 const config = {
   ...DEFAULT_RIFTBOUND_PREFERENCES,
@@ -155,10 +156,10 @@ it("cancels the previous account's callback and does not sync while disabled", a
 
 it("invalidates the month grids web's key factory builds for an imported event", () => {
   const start = "2026-10-30T18:00:00.000Z";
-  const month = getMonthQueryKey(monthKey(new Date(start)));
+  const month = webQueryKeys.monthEvents(monthKey(new Date(start)));
   expect(riftboundQueryAffected(month, [{ start }], 240)).toBe(true);
   expect(
-    riftboundQueryAffected(getMonthQueryKey("2027-03"), [{ start }], 240),
+    riftboundQueryAffected(webQueryKeys.monthEvents("2027-03"), [{ start }], 240),
   ).toBe(false);
 });
 

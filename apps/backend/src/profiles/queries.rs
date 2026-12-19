@@ -1,39 +1,43 @@
 //! The avatar columns of `user`: the owner lookup by email, the row lock every avatar change takes, and its writes.
 
-use sea_orm::sea_query::Query;
+use sea_orm::sea_query::UnionType;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter,
+    QuerySelect, QueryTrait,
 };
 
 use crate::db::entities::{mail_directory_entry, user};
 use crate::instant;
 
-#[derive(Debug, sea_orm::FromQueryResult)]
+#[derive(Debug, FromQueryResult)]
 pub struct AvatarOwner {
+    pub email: String,
     pub avatar_id: String,
 }
 
-/// A user whose own address or mailbox alias is `email` and who has an uploaded picture.
-pub async fn avatar_owner<C: ConnectionTrait>(
+/// The uploaded pictures of users whose own address or mailbox alias is one of `emails`, each under the address that matched.
+pub async fn avatar_owners<C: ConnectionTrait>(
     db: &C,
-    email: &str,
-) -> Result<Option<AvatarOwner>, sea_orm::DbErr> {
-    let alias_owner = Query::select()
-        .column(mail_directory_entry::Column::UserId)
-        .from(mail_directory_entry::Entity)
-        .and_where(mail_directory_entry::Column::Email.eq(email))
-        .to_owned();
-    user::Entity::find()
+    emails: Vec<String>,
+) -> Result<Vec<AvatarOwner>, sea_orm::DbErr> {
+    let aliases = mail_directory_entry::Entity::find()
         .select_only()
+        .column(mail_directory_entry::Column::Email)
         .column(user::Column::AvatarId)
-        .filter(
-            Condition::any()
-                .add(user::Column::Email.eq(email))
-                .add(user::Column::Id.in_subquery(alias_owner)),
-        )
+        .inner_join(user::Entity)
+        .filter(mail_directory_entry::Column::Email.is_in(emails.clone()))
         .filter(user::Column::AvatarId.is_not_null())
-        .into_model::<AvatarOwner>()
-        .one(db)
+        .into_query();
+    let mut owners = user::Entity::find()
+        .select_only()
+        .column(user::Column::Email)
+        .column(user::Column::AvatarId)
+        .filter(user::Column::Email.is_in(emails))
+        .filter(user::Column::AvatarId.is_not_null())
+        .into_query();
+    owners.union(UnionType::All, aliases);
+    AvatarOwner::find_by_statement(db.get_database_backend().build(&owners))
+        .all(db)
         .await
 }
 

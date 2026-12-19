@@ -14,7 +14,7 @@ import type {
   CreateEventRequest,
   UpdateEventRequest,
 } from "@workspace/calendar-core";
-import { hydrateEncryptedName, openEncryptedEvent } from "@workspace/e2ee";
+import { hydrateEncryptedName, openEncryptedEvent, openEncryptedEvents } from "@workspace/e2ee";
 import {
   createBlindIndexTokens,
   decryptJsonPayload,
@@ -171,8 +171,12 @@ export class WebE2eeProvider implements E2eeProvider {
   async hydrateEncryptedEvents(
     events: CalendarEvent[],
   ): Promise<CalendarEvent[]> {
-    return Promise.all(
-      events.map((event) => this.hydrateEncryptedEvent(event)),
+    const session = events.some((event) => event.encryptedContent) ? await getE2eeSession() : null;
+    return openEncryptedEvents(
+      session ? contentDecrypter : null,
+      session,
+      events,
+      session ? await this.refusesUnboundContentFor(session) : false,
     );
   }
 

@@ -10,11 +10,11 @@ jest.mock("react-native", () => ({ Platform: { OS: "android" } }));
 let mockField: TextInputProps | undefined;
 let mockCreate: (() => void) | undefined;
 
-jest.mock("../../hooks/use-categories", () => ({
+jest.mock("@/hooks/use-categories", () => ({
   useCategories: () => ({ data: [] }),
   useCreateCategory: () => ({ mutate: mockMutate, isPending: false }),
 }));
-jest.mock("../event/ColorPicker", () => ({ ColorPicker: () => null }));
+jest.mock("@/components/event/ColorPicker", () => ({ ColorPicker: () => null }));
 jest.mock("@workspace/native-core/components/sheet/SheetPageStack", () => ({
   useSheetPageNavigator: () => ({ back: jest.fn() }),
 }));

@@ -8,7 +8,7 @@ import {
   resolveMailSwipeSpec,
   type MailSwipeHandlers,
   type MailSwipeRowState,
-} from "../../lib/mail/mail-swipe-actions";
+} from "@/lib/mail/mail-swipe-actions";
 import { MailSwipeRow } from "./MailSwipeRow";
 
 type A11yProps = {

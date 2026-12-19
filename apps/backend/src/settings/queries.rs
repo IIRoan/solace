@@ -6,7 +6,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelec
 use solace_api_types::settings::UpdateSettingsRequest;
 
 use crate::db::cuid;
-use crate::db::entities::{calendar, user_settings};
+use crate::db::entities::user_settings;
 
 /// The app-only columns the sealed preferences replace; the server never reads them.
 const SEALED_PREFERENCES: [user_settings::Column; 12] = [
@@ -62,19 +62,6 @@ pub async fn get_or_create<C: ConnectionTrait>(
         .ok_or_else(|| sea_orm::DbErr::RecordNotFound("user_settings".into()))
 }
 
-pub async fn own_calendar<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    calendar_id: &str,
-) -> Result<Option<calendar::Model>, sea_orm::DbErr> {
-    calendar::Entity::find()
-        .filter(calendar::Column::Id.eq(calendar_id))
-        .filter(calendar::Column::UserId.eq(user_id))
-        .one(db)
-        .await
-}
-
-/// Prisma's native upsert: insert the row, or update only the given fields.
 /// The stored sealed preferences, row-locked until the caller's transaction ends; `None` when there is no row yet.
 pub async fn sealed_preferences_for_update<C: ConnectionTrait>(
     db: &C,
@@ -88,6 +75,7 @@ pub async fn sealed_preferences_for_update<C: ConnectionTrait>(
         .and_then(|row| row.encrypted_preferences))
 }
 
+/// Prisma's native upsert: insert the row, or update only the given fields.
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     user_id: &str,

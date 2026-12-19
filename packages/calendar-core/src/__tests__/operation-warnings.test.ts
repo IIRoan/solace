@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
 import {
-  OPERATION_WARNING_CODES,
-  emailDeliveryFailedMessage,
   getInviteCreateFeedback,
   getOperationWarningMessages,
   getOperationWarnings,
@@ -18,8 +16,8 @@ describe("operation-warnings", () => {
       id: "event-1",
       warnings: [
         {
-          code: OPERATION_WARNING_CODES.EMAIL_DELIVERY_FAILED,
-          message: emailDeliveryFailedMessage("invite", "guest@example.com"),
+          code: "email_delivery_failed",
+          message: "Could not deliver the invite email to guest@example.com. Try again later or contact support.",
           target: "guest@example.com",
         },
       ],
@@ -27,7 +25,7 @@ describe("operation-warnings", () => {
 
     expect(getOperationWarnings(payload)).toHaveLength(1);
     expect(getOperationWarningMessages(payload)).toEqual([
-      emailDeliveryFailedMessage("invite", "guest@example.com"),
+      "Could not deliver the invite email to guest@example.com. Try again later or contact support.",
     ]);
   });
 
@@ -41,15 +39,15 @@ describe("operation-warnings", () => {
       getInviteCreateFeedback("friend@example.com", {
         warnings: [
           {
-            code: OPERATION_WARNING_CODES.EMAIL_DELIVERY_FAILED,
-            message: emailDeliveryFailedMessage("invite", "friend@example.com"),
+            code: "email_delivery_failed",
+            message: "Could not deliver the invite email to friend@example.com. Try again later or contact support.",
             target: "friend@example.com",
           },
         ],
       }),
     ).toEqual({
       tone: "warning",
-      text: `Invite created for friend@example.com. ${emailDeliveryFailedMessage("invite", "friend@example.com")}`,
+      text: `Invite created for friend@example.com. Could not deliver the invite email to friend@example.com. Try again later or contact support.`,
     });
   });
 });

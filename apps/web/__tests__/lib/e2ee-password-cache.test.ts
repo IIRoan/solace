@@ -9,7 +9,7 @@ import {
   peekPendingAuthEmail,
   peekPendingAuthPassword,
   storePendingAuthPassword,
-} from "../../lib/e2ee-password-cache";
+} from "@/lib/e2ee-password-cache";
 
 const EMAIL = "owner@solace.test";
 

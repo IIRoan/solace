@@ -1,3 +1,5 @@
+import { activateSessionData, suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
+import { loadPaletteCorpus } from "./calendar-search-corpus";
 import { rebuildNativeTitleIndex } from "./private-title-index";
 
 let mockGeneration = 0;
@@ -27,4 +29,25 @@ describe("Calendar private index collection lifetime", () => {
     expect(await rebuildNativeTitleIndex({ accountId: "u1" })).toEqual([]);
     expect(mockCommit).toHaveBeenCalledTimes(1);
   });
+});
+
+it("shares only a pending rebuild in the current session with palette search", async () => {
+  mockLoad.mockReset().mockResolvedValue([]);
+  const signal = new AbortController().signal;
+  activateSessionData("u1");
+  try {
+    const indexing = rebuildNativeTitleIndex({ accountId: "u1" });
+    const search = loadPaletteCorpus(signal);
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+    await Promise.all([indexing, search]);
+    await loadPaletteCorpus(signal);
+    expect(mockLoad).toHaveBeenCalledTimes(2);
+    const next = rebuildNativeTitleIndex({ accountId: "u1" });
+    suspendSessionData();
+    activateSessionData("u1");
+    await Promise.all([next, loadPaletteCorpus(signal)]);
+    expect(mockLoad).toHaveBeenCalledTimes(4);
+  } finally {
+    suspendSessionData();
+  }
 });

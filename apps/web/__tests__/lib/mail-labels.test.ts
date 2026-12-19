@@ -2,7 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 import {
   getAllMessageLabels,
   getMessageLabels,
-} from "@/lib/mail/mail-labels";
+} from "@workspace/calendar-core";
 import type { JmapEmailMessage, LabelDef } from "@/lib/mail/types";
 
 const knownLabels: LabelDef[] = [

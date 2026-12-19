@@ -79,6 +79,7 @@ const content = (overrides: Partial<ListItemContent> = {}): ListItemContent => (
 
 const idea = (id: string, at: string, value: ListItemContent | null): ListIdea => ({
   id,
+  shareId: null,
   createdAt: new Date(at),
   updatedAt: new Date(at),
   content: value,

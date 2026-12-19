@@ -25,6 +25,12 @@ const event = (
 });
 
 describe("title search index", () => {
+  it("scores an exact word and a longer prefix match in the same title", () => {
+    const document = mailToTitleIndexDocument({ id: "1", subject: "Team quarterly" });
+    const [hit] = searchTitleIndex([document], "quart team", 1);
+    expect(hit?.score).toBe(8 + 8 * 0.75 + 8);
+  });
+
   it("indexes decrypted calendar titles and skips locked placeholders", () => {
     expect(eventToTitleIndexDocument(event())?.title).toBe("Team standup");
     expect(

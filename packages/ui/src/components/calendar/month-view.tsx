@@ -10,15 +10,10 @@ import {
 import { addDays, format, getWeek, startOfWeek } from "date-fns";
 
 import { MonthDayCell } from "./month-day-cell";
-import {
-  getAllEventsForDay,
-  getEventsForDay,
-  getSpanningEventsForDay,
-  sortEvents,
-} from "./utils";
+import { getMonthDayBuckets } from "./utils";
 import { EventGap, EventHeight } from "./constants";
 import { CalendarEvent } from "./types";
-import { useEventVisibility } from "../../hooks/use-event-visibility";
+import { useEventVisibility } from "@workspace/ui/hooks/use-event-visibility";
 
 interface MonthViewProps {
   currentDate: Date;
@@ -31,9 +26,6 @@ interface MonthViewProps {
   weekStartDay?: number;
   workingDays?: number[];
   timezone?: string;
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 }
 
 const subscribeToNothing = () => () => {};
@@ -49,9 +41,6 @@ export function MonthView({
   weekStartDay = 0,
   workingDays = [1, 2, 3, 4, 5],
   timezone,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: MonthViewProps) {
   const resolvedTimezone = resolveTimezone(timezone);
   const calendarDay = useMemo(
@@ -85,37 +74,10 @@ export function MonthView({
     eventGap: compactView ? Math.round(EventGap * 0.5) : EventGap,
   });
 
-  type DayBuckets = {
-    dayEvents: CalendarEvent[];
-    spanningEvents: CalendarEvent[];
-    allEvents: CalendarEvent[];
-    sortedAllDay: CalendarEvent[];
-  };
-
-  const bucketsByDay = useMemo(() => {
-    const map = new Map<string, DayBuckets>();
-    for (const week of weeks) {
-      for (const day of week) {
-        if (!day) continue;
-        const dayEvents = getEventsForDay(events, day, resolvedTimezone);
-        const spanningEvents = getSpanningEventsForDay(
-          events,
-          day,
-          resolvedTimezone,
-        );
-        map.set(day.toISOString(), {
-          dayEvents,
-          spanningEvents,
-          allEvents: getAllEventsForDay(events, day, resolvedTimezone),
-          sortedAllDay: sortEvents(
-            [...spanningEvents, ...dayEvents],
-            resolvedTimezone,
-          ),
-        });
-      }
-    }
-    return map;
-  }, [events, resolvedTimezone, weeks]);
+  const bucketsByDay = useMemo(
+    () => getMonthDayBuckets(events, weeks.flat(), resolvedTimezone),
+    [events, resolvedTimezone, weeks],
+  );
 
   return (
     <div data-slot="month-view" className="contents">
@@ -175,9 +137,6 @@ export function MonthView({
                     getVisibleEventCount={getVisibleEventCount}
                     onEventSelect={onEventSelect}
                     onEventCreate={onEventCreate}
-                    onEventEdit={onEventEdit}
-                    onEventDelete={onEventDelete}
-                    onEventView={onEventView}
                   />
                 );
               })}

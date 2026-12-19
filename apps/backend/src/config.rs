@@ -273,7 +273,6 @@ fn apple_maps(
     }))
 }
 
-/// `Name <address>` → `address`.
 /// A sender's bare address, shared with the notifications worker: `Name <address>`, `address (comment)` or an address; `None` without an `@`.
 pub fn sender_address(raw: &str) -> Option<String> {
     let raw = raw.trim();

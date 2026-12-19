@@ -136,23 +136,6 @@ export function openMailboxNames<T extends { name: string }>(
   );
 }
 
-/** `Mailbox/set` updates sealing every custom folder still named in plaintext; empty when there are none. */
-export async function sealPlaintextMailboxNames(
-  mailboxes: Array<{ id: string; name: string; role?: string | null }>,
-  cipher: MailboxNameCipher,
-): Promise<Record<string, { name: string }>> {
-  const pending = mailboxes.filter(
-    (mailbox) => isCustomMailbox(mailbox) && !isSealedMailboxName(mailbox.name),
-  );
-  const entries = await Promise.all(
-    pending.map(
-      async (mailbox) =>
-        [mailbox.id, { name: await cipher.seal(mailbox.name) }] as const,
-    ),
-  );
-  return Object.fromEntries(entries);
-}
-
 function base64UrlLength(bytes: number): number {
   const rest = bytes % 3;
   return Math.floor(bytes / 3) * 4 + (rest === 0 ? 0 : rest + 1);

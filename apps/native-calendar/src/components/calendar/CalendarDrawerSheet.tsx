@@ -1,14 +1,14 @@
 import React, { useCallback, useMemo } from "react";
 import { StyleSheet, View, type ViewStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { NativeCalendarView } from "../../lib/calendar-views";
-import { useCalendarView } from "../../providers/CalendarViewProvider";
+import type { NativeCalendarView } from "@/lib/calendar-views";
+import { useCalendarView } from "@/providers/CalendarViewProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useDeferredSheetAction } from "@workspace/native-core/hooks/use-deferred-sheet-action";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { useUserWeekStartDay } from "@workspace/native-core/hooks/use-user-week-start-day";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
-import { SidebarMiniCalendar } from "../SidebarMiniCalendar";
+import { SidebarMiniCalendar } from "@/components/SidebarMiniCalendar";
 import { SheetButton, SheetScroll } from "@workspace/native-core/components/sheet/SheetSections";
 import { CalendarDateBar } from "./CalendarDateBar";
 import { CalendarViewToggle } from "./CalendarViewToggle";

@@ -24,7 +24,7 @@ import {
   formatAddressList,
   prefixSubject,
 } from "./compose-quote";
-import { decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
+import { type MailDecryptResult, decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
 import { formatReplyAllRecipientFields } from "./mail-helpers";
 import type { MailRuntime } from "./mail-runtime";
 import {
@@ -264,8 +264,11 @@ async function decryptMessageContent(
 export async function decryptMessagePlaintext(
   runtime: MailRuntime,
   message: JmapEmailMessage,
+  cached?: MailDecryptResult,
 ): Promise<string> {
-  const content = await decryptMessageContent(runtime, message, false);
+  const content = cached && !cached.offlinePreviewOnly
+    ? { text: cached.plaintext, truncated: cached.truncated }
+    : await decryptMessageContent(runtime, message, false);
   return limitMailQuoteContent({ text: content.text, truncated: content.truncated }).text ?? "";
 }
 

@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest -c jest.config.cts",
-    "test:coverage": "jest -c jest.config.cts --coverage --runInBand"
+    "test:coverage": "jest -c jest.config.cts --coverage"
   },
   "dependencies": {
     "@workspace/calendar-core": "workspace:*",

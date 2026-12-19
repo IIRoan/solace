@@ -5,7 +5,7 @@ import {
 } from "@workspace/calendar-client/use-event-trash";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { parseEventsQueryRange } from "../lib/optimistic-events";
+import { parseEventsQueryRange } from "@/lib/optimistic-events";
 
 function useTrashPlatform(): EventTrashPlatform {
   const { toast } = useToast();

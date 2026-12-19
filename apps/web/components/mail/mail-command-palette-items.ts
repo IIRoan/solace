@@ -11,7 +11,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { getBaseSettingsNavigationItems } from "../command-palette/base-navigation";
+import { getBaseSettingsNavigationItems } from "@/components/command-palette/base-navigation";
 import { MAIL_SETTINGS_NAV_ITEMS } from "./mail-settings-navigation";
 
 export interface MailPaletteItem {

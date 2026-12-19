@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { useAfterPaintProgress } from "../../hooks/use-after-paint-progress";
+import { useAfterPaintProgress } from "@/hooks/use-after-paint-progress";
 import type { KeyboardState } from "@workspace/native-core/hooks/use-keyboard";
 
 const ENTER_MS = 200;

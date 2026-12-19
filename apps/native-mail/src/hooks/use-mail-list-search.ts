@@ -9,8 +9,8 @@ import {
   type MailListFilters,
   type MailSearchFieldValues,
 } from "@workspace/calendar-core";
-import { useMailboxFieldSearch } from "../lib/mail/use-mail";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import { useMailboxFieldSearch } from "@/lib/mail/use-mail";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 
 interface MailListSearchParams {
   runtime: MailRuntime | undefined;

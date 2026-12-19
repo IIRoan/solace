@@ -12,6 +12,7 @@ import {
 } from "./http-client";
 import {
   NoopE2eeProvider,
+  hydrateEncryptedEventWithoutSession,
   hydrateEncryptedNameWithoutSession,
   parseEncryptedJsonPayload,
   type E2eeProvider,
@@ -19,9 +20,8 @@ import {
 import {
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
+  chunkArray,
   partitionCalendarsByKind,
-  validateEventData as coreValidateEventData,
-  validateCategoryData as coreValidateCategoryData,
   shouldSealImportedInvitationEncryption,
   parseMailCalendarInviteFromIcs,
   type InvitationImportEncryptionPayload,
@@ -87,8 +87,6 @@ import type {
   RecurrenceRule,
   EditRecurringEventRequest,
   CalendarDeleteResponse,
-  BulkEventRequest,
-  BulkEventResponse,
   CreateNotificationRequest,
   CalendarSubscription,
   RegisterPushDeviceRequest,
@@ -121,8 +119,59 @@ import {
   type RiftboundPublicEvent,
 } from "@workspace/calendar-core/riftbound-settings";
 
-const ENCRYPTED_EVENT_PLACEHOLDER_TITLE = "Encrypted event";
 const SETTINGS_WRITE_RETRIES = 2;
+const ICS_SEAL_BATCH_SIZE = 8;
+
+function hasSealedContent(event: CalendarEvent): boolean {
+  return (
+    event.encryptionState === "encrypted" &&
+    typeof event.encryptedContent === "string" &&
+    event.encryptedContent !== ""
+  );
+}
+
+function listItemVersion(item: {
+  id: string;
+  updatedAt: Date;
+}): Schema<"ListItemVersion"> {
+  return { id: item.id, updatedAt: item.updatedAt.toISOString() };
+}
+
+function incompleteEventData(): ApiError {
+  return {
+    error: "Incomplete Data",
+    message: "Event data appears incomplete. Please try again in a moment.",
+    statusCode: 502,
+    details: { reason: "validation_failed" },
+  };
+}
+
+function once<T>(
+  memo: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  let value = memo.get(key);
+  if (!value) {
+    value = load();
+    memo.set(key, value);
+  }
+  return value;
+}
+
+/** A list opens each distinct embedded row once; the whole row is the key, so a shared result is the one the event would have opened itself. */
+function openRowOnce<T>(
+  memo: Map<string, Promise<T>> | undefined,
+  row: T,
+  open: () => Promise<T>,
+): Promise<T> {
+  return memo ? once(memo, JSON.stringify(row), open) : open();
+}
+
+type RelationNames = {
+  calendars: Map<string, Promise<Calendar>>;
+  categories: Map<string, Promise<EventCategory>>;
+};
 
 /** The API answers 409 when sealed preferences changed since the write read them. */
 function isConflict(error: unknown): boolean {
@@ -248,8 +297,6 @@ export class CalendarApiService {
     return true;
   }
 
-  // ─── Normalization helpers ───────────────────────────────────────────────────
-
   private async hydrateCalendar(calendar: Calendar): Promise<Calendar> {
     const hydrated = await this.e2ee
       .hydrateEncryptedCalendar(calendar)
@@ -282,17 +329,29 @@ export class CalendarApiService {
     };
   }
 
-  private hydrateCalendars(calendars: Calendar[]): Promise<Calendar[]> {
+  private hydrateCalendars(
+    calendars: Calendar[],
+    names?: RelationNames,
+  ): Promise<Calendar[]> {
     return Promise.all(
-      calendars.map((calendar) => this.hydrateCalendar(calendar)),
+      calendars.map((calendar) =>
+        openRowOnce(names?.calendars, calendar, () =>
+          this.hydrateCalendar(calendar),
+        ),
+      ),
     );
   }
 
   private hydrateCategories(
     categories: EventCategory[],
+    names?: RelationNames,
   ): Promise<EventCategory[]> {
     return Promise.all(
-      categories.map((category) => this.hydrateCategory(category)),
+      categories.map((category) =>
+        openRowOnce(names?.categories, category, () =>
+          this.hydrateCategory(category),
+        ),
+      ),
     );
   }
 
@@ -307,19 +366,6 @@ export class CalendarApiService {
     };
   }
 
-  private normalizeUndecryptableEncryptedEvent(
-    event: CalendarEvent,
-  ): CalendarEvent {
-    return this.normalizeEventForUi({
-      ...event,
-      title: event.title?.trim() || ENCRYPTED_EVENT_PLACEHOLDER_TITLE,
-      description: null,
-      location: null,
-      encryptionState: "encrypted",
-      contentUnavailable: true,
-    });
-  }
-
   private async hydrateEncryptedEvent(
     event: CalendarEvent,
   ): Promise<CalendarEvent> {
@@ -330,14 +376,20 @@ export class CalendarApiService {
 
   private async hydrateEventRelations(
     event: CalendarEvent,
+    names?: RelationNames,
   ): Promise<CalendarEvent> {
+    const { calendar: sealedCalendar, category: sealedCategory } = event;
     const [calendar, category] = await Promise.all([
-      event.calendar?.encryptedName
-        ? this.hydrateCalendar(event.calendar)
-        : event.calendar,
-      event.category?.encryptedName
-        ? this.hydrateCategory(event.category)
-        : event.category,
+      sealedCalendar?.encryptedName
+        ? openRowOnce(names?.calendars, sealedCalendar, () =>
+            this.hydrateCalendar(sealedCalendar),
+          )
+        : sealedCalendar,
+      sealedCategory?.encryptedName
+        ? openRowOnce(names?.categories, sealedCategory, () =>
+            this.hydrateCategory(sealedCategory),
+          )
+        : sealedCategory,
     ]);
 
     if (calendar === event.calendar && category === event.category) {
@@ -354,11 +406,7 @@ export class CalendarApiService {
   private async hydrateEncryptedEventContent(
     event: CalendarEvent,
   ): Promise<CalendarEvent> {
-    if (
-      event.encryptionState !== "encrypted" ||
-      !event.encryptedContent ||
-      typeof event.encryptedContent !== "string"
-    ) {
+    if (!hasSealedContent(event)) {
       return this.normalizeEventForUi(event);
     }
 
@@ -367,19 +415,41 @@ export class CalendarApiService {
         await this.e2ee.hydrateEncryptedEvent(event),
       );
     } catch {
-      return this.normalizeUndecryptableEncryptedEvent(event);
+      return this.normalizeEventForUi(
+        hydrateEncryptedEventWithoutSession(event),
+      );
     }
   }
 
+  /** One provider call for the list, so the instances of a series and the events of a calendar are each opened once. */
   private async hydrateEncryptedEvents(
     events: CalendarEvent[],
+    names: RelationNames = { calendars: new Map(), categories: new Map() },
   ): Promise<CalendarEvent[]> {
+    const sealed = events.filter(hasSealedContent);
+    let opened: CalendarEvent[] = [];
+    try {
+      if (sealed.length > 0) {
+        opened = await this.e2ee.hydrateEncryptedEvents(sealed);
+      }
+    } catch {
+      // A provider that fails for the whole list leaves every sealed event its placeholder.
+    }
+    const openedBySealed = new Map(
+      sealed.map((event, index) => [event, opened[index]]),
+    );
     return Promise.all(
-      events.map((event) => this.hydrateEncryptedEvent(event)),
+      events.map((event) =>
+        this.hydrateEventRelations(
+          this.normalizeEventForUi(
+            openedBySealed.get(event) ??
+              hydrateEncryptedEventWithoutSession(event),
+          ),
+          names,
+        ),
+      ),
     );
   }
-
-  // ─── Events ──────────────────────────────────────────────────────────────────
 
   async getEvents(
     start: Date,
@@ -396,24 +466,12 @@ export class CalendarApiService {
       )) as EventsResponse;
 
       if (!response || !Array.isArray(response.events)) {
-        throw {
-          error: "Incomplete Data",
-          message:
-            "Event data appears incomplete. Please try again in a moment.",
-          statusCode: 502,
-          details: { reason: "validation_failed" },
-        };
+        throw incompleteEventData();
       }
 
       const events = response.events.map((event) => {
         if (!event) {
-          throw {
-            error: "Incomplete Data",
-            message:
-              "Event data appears incomplete. Please try again in a moment.",
-            statusCode: 502,
-            details: { reason: "validation_failed" },
-          };
+          throw incompleteEventData();
         }
 
         const start =
@@ -429,21 +487,20 @@ export class CalendarApiService {
               ? new Date(event.end)
               : new Date(NaN);
         if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-          throw {
-            error: "Incomplete Data",
-            message:
-              "Event data appears incomplete. Please try again in a moment.",
-            statusCode: 502,
-            details: { reason: "validation_failed" },
-          };
+          throw incompleteEventData();
         }
         return { ...event, start, end };
       });
 
+      // The list's own rows are the ones its events embed, so both read one memo.
+      const names: RelationNames = {
+        calendars: new Map(),
+        categories: new Map(),
+      };
       const [hydratedEvents, calendars, categories] = await Promise.all([
-        this.hydrateEncryptedEvents(events),
-        this.hydrateCalendars(response.calendars),
-        this.hydrateCategories(response.categories),
+        this.hydrateEncryptedEvents(events, names),
+        this.hydrateCalendars(response.calendars, names),
+        this.hydrateCategories(response.categories, names),
       ]);
 
       return {
@@ -740,9 +797,6 @@ export class CalendarApiService {
     if (params.limit != null) searchParams.set("limit", String(params.limit));
     if (params.offset != null)
       searchParams.set("offset", String(params.offset));
-    if (params.updatedAfter) {
-      searchParams.set("updatedAfter", params.updatedAfter);
-    }
     if (params.readableInvitations) {
       searchParams.set("readableInvitations", "true");
     }
@@ -847,8 +901,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Trash ───────────────────────────────────────────────────────────────────
-
   /** Deleted events of the last 30 days, newest first, with titles opened on this device. */
   async listTrashedEvents(): Promise<TrashedCalendarEvent[]> {
     try {
@@ -928,8 +980,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Calendars ───────────────────────────────────────────────────────────────
-
   async getCalendars(): Promise<Calendar[]> {
     try {
       const response =
@@ -999,8 +1049,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Categories ──────────────────────────────────────────────────────────────
-
   async getCategories(): Promise<EventCategory[]> {
     try {
       const response =
@@ -1052,17 +1100,20 @@ export class CalendarApiService {
     let offset = 0;
     do {
       const page = await this.fetchEventSearchCorpus({ limit: 200, offset });
-      for (const event of page.events as CalendarEvent[]) {
-        if (event.encryptionState !== "encrypted") continue;
-        // Without the column the category read back is the sealed one, and an event that does not open is left as it is.
-        const opened = await this.openStoredEvent({
-          ...event,
-          categoryId: null,
-        });
-        if (opened?.categoryId === id) assigned.push(opened);
+      // Without the column the category read back is the sealed one, and an event that does not open is left as it is.
+      const opened = await Promise.all(
+        (page.events as CalendarEvent[]).map((event) =>
+          event.encryptionState === "encrypted"
+            ? this.openStoredEvent({ ...event, categoryId: null })
+            : null,
+        ),
+      );
+      for (const event of opened) {
+        if (event?.categoryId === id) assigned.push(event);
       }
       offset = page.nextOffset ?? -1;
     } while (offset >= 0);
+    // Stop at the first failed write so later events stay untouched on a partial failure.
     for (const event of assigned) {
       await this.updateEvent(event.id, {
         title: event.title,
@@ -1084,8 +1135,6 @@ export class CalendarApiService {
       throw this.transformError(error, "Failed to delete category");
     }
   }
-
-  // ─── Settings ────────────────────────────────────────────────────────────────
 
   async getUserSettings(): Promise<UserSettings> {
     try {
@@ -1240,8 +1289,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Lists ───────────────────────────────────────────────────────────────────
-
   async getListsAccess(): Promise<boolean> {
     try {
       const { enabled } =
@@ -1290,14 +1337,8 @@ export class CalendarApiService {
         ? await readKeptListItems(store)
         : new Map<string, ApiResponse<"ListItem">>();
     const { ids, items, share } = await this.syncListItems([
-      ...[...held.values()].map((idea) => ({
-        id: idea.id,
-        updatedAt: idea.updatedAt.toISOString(),
-      })),
-      ...[...kept.values()].map((item) => ({
-        id: item.id,
-        updatedAt: item.updatedAt.toISOString(),
-      })),
+      ...[...held.values()].map(listItemVersion),
+      ...[...kept.values()].map(listItemVersion),
     ]);
     // Saving runs beside opening; a failed save only means those ideas are downloaded next launch.
     store?.keep(ids, items.map(sealedListItem)).catch(() => undefined);
@@ -1359,13 +1400,14 @@ export class CalendarApiService {
     return link && parseListInvite(link)?.inviteId === inviteId ? link : null;
   }
 
-  /** Saves the shared list's sections made by `change`; when the partner saved first, `change` is made again over theirs. */
+  /** Saves the shared list's sections made by `change`; when the partner saved first, `change` is made again over theirs, and naming the `held` ideas keeps that read from downloading them. */
   async saveListSections(
     share: ListShareView,
     change: (sections: ListSection[]) => ListSection[],
+    held: readonly Pick<ListIdea, "id" | "updatedAt">[] = [],
   ): Promise<ListShareView> {
     try {
-      return await this.writeListSections(share, change, 0);
+      return await this.writeListSections(share, change, held, 0);
     } catch (error) {
       throw this.transformError(error, "The sections could not be saved");
     }
@@ -1374,6 +1416,7 @@ export class CalendarApiService {
   private async writeListSections(
     share: ListShareView,
     change: (sections: ListSection[]) => ListSection[],
+    held: readonly Pick<ListIdea, "id" | "updatedAt">[],
     attempt: number,
   ): Promise<ListShareView> {
     const target = listWriteShare(share);
@@ -1388,11 +1431,14 @@ export class CalendarApiService {
       return { ...share, sections, encryptedSettings };
     } catch (error) {
       if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
-      const { share: fresh } = await this.syncListItems([]);
+      const { share: fresh } = await this.syncListItems(
+        held.slice(0, 10_000).map(listItemVersion),
+      );
       if (fresh?.id !== target.id) throw error;
       return this.writeListSections(
         await this.openListShare(fresh),
         change,
+        held,
         attempt + 1,
       );
     }
@@ -1420,10 +1466,13 @@ export class CalendarApiService {
       mergeListSections(shared, own).length === shared.length
     )
       return board;
-    const saved = await this.saveListSections(share, (current) =>
-      share.sections
-        ? mergeListSections(current, own)
-        : mergeListSections(own, current),
+    const saved = await this.saveListSections(
+      share,
+      (current) =>
+        share.sections
+          ? mergeListSections(current, own)
+          : mergeListSections(own, current),
+      board.ideas,
     );
     return { ...board, share: saved };
   }
@@ -1808,8 +1857,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Recent contacts ─────────────────────────────────────────────────────────
-
   async getRecentContacts(): Promise<ApiResponse<"RecentContacts"> | null> {
     try {
       return await this.client.get<Schema<"RecentContacts"> | null>(
@@ -1917,8 +1964,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Recurring Events ────────────────────────────────────────────────────────
-
   async validateRecurrence(
     rule: string | RecurrenceRule,
   ): Promise<Schema<"RecurrenceValidation">> {
@@ -1930,19 +1975,6 @@ export class CalendarApiService {
       );
     } catch (error) {
       throw this.transformError(error, "Failed to validate recurrence rule");
-    }
-  }
-
-  async getRecurrencePatterns(): Promise<
-    Schema<"RecurrencePatterns">["patterns"]
-  > {
-    try {
-      const response = await this.client.get<Schema<"RecurrencePatterns">>(
-        "/api/recurring/patterns",
-      );
-      return response.patterns;
-    } catch (error) {
-      throw this.transformError(error, "Failed to fetch recurrence patterns");
     }
   }
 
@@ -1994,8 +2026,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── ICS Import ──────────────────────────────────────────────────────────────
-
   async importICS(
     request: ImportICSRequest,
     isCurrent: () => boolean = () => true,
@@ -2021,36 +2051,48 @@ export class CalendarApiService {
         throw new Error("No supported events found in calendar file");
       const encryptedEvents: EncryptedIcsImportEvent[] = [];
       const errors = [...parsed.errors];
-      for (const event of parsed.events) {
-        checkCurrent();
-        const { sourceUid, occurrenceDate, excludedDates, ...content } = event;
-        const id = newClientEntityId();
-        const payload = await this.e2ee.attachEventEncryptionShadow({ ...content, calendarId: request.calendarId }, id);
-        if ((payload.encryptedContent?.length ?? 0) > MAX_EVENT_CONTENT_LENGTH) {
-          errors.push("An event is too long to import and was skipped.");
-          continue;
-        }
-        const externalId = await this.icsImportId(JSON.stringify([sourceUid, occurrenceDate ?? null]));
-        // Zod checked it; apps/web's non-strict build infers its keys as optional.
-        encryptedEvents.push(
-          encryptedIcsImportEventSchema.parse({
-            id,
-            externalId,
-            seriesExternalId: occurrenceDate
-              ? await this.icsImportId(JSON.stringify([sourceUid, null]))
-              : undefined,
-            occurrenceDate,
-            excludedDates,
-            start: content.start,
-            end: content.end,
-            allDay: Boolean(content.allDay),
-            timezone: content.timezone,
-            recurrence: content.recurrence,
-            participants: content.participants,
-            encryptedContent: payload.encryptedContent,
-            encryptionKeyVersion: payload.encryptionKeyVersion,
-          }) as EncryptedIcsImportEvent,
+      // A series and each of its overrides name the same series id, so it is keyed once.
+      const importIds = new Map<string, Promise<string>>();
+      const importId = (sourceUid: string, occurrenceDate: string | null) => {
+        const value = JSON.stringify([sourceUid, occurrenceDate]);
+        return once(importIds, value, () => this.icsImportId(value));
+      };
+      for (const batch of chunkArray(parsed.events, ICS_SEAL_BATCH_SIZE)) {
+        const sealed = await Promise.all(
+          batch.map(async (event) => {
+            checkCurrent();
+            const { sourceUid, occurrenceDate, excludedDates, ...content } = event;
+            const id = newClientEntityId();
+            const payload = await this.e2ee.attachEventEncryptionShadow({ ...content, calendarId: request.calendarId }, id);
+            checkCurrent();
+            if ((payload.encryptedContent?.length ?? 0) > MAX_EVENT_CONTENT_LENGTH) {
+              return null;
+            }
+            const externalId = await importId(sourceUid, occurrenceDate ?? null);
+            // Zod checked it; apps/web's non-strict build infers its keys as optional.
+            return encryptedIcsImportEventSchema.parse({
+              id,
+              externalId,
+              seriesExternalId: occurrenceDate
+                ? await importId(sourceUid, null)
+                : undefined,
+              occurrenceDate,
+              excludedDates,
+              start: content.start,
+              end: content.end,
+              allDay: Boolean(content.allDay),
+              timezone: content.timezone,
+              recurrence: content.recurrence,
+              participants: content.participants,
+              encryptedContent: payload.encryptedContent,
+              encryptionKeyVersion: payload.encryptionKeyVersion,
+            }) as EncryptedIcsImportEvent;
+          }),
         );
+        for (const event of sealed) {
+          if (event) encryptedEvents.push(event);
+          else errors.push("An event is too long to import and was skipped.");
+        }
       }
       encryptedEvents.sort(
         (left, right) =>
@@ -2199,8 +2241,6 @@ export class CalendarApiService {
       throw new Error("Unlock your account before importing a calendar");
     return token;
   }
-
-  // ─── Subscriptions ───────────────────────────────────────────────────────────
 
   /** A feed's name is sealed as its mirrored calendar's name, so both are opened from there; a sealed URL that does not open keeps its placeholder and is never synced. */
   private async hydrateSubscription<
@@ -2470,26 +2510,6 @@ export class CalendarApiService {
     return { attempted: due.length, changed };
   }
 
-  // ─── Bulk Operations ─────────────────────────────────────────────────────────
-
-  async bulkEventOperation(
-    request: BulkEventRequest,
-  ): Promise<BulkEventResponse> {
-    try {
-      return (await this.client.post<Schema<"BulkEventResult">>(
-        "/api/events/bulk",
-        request satisfies Schema<"BulkEventRequest">,
-      )) as BulkEventResponse;
-    } catch (error) {
-      throw this.transformError(
-        error,
-        "Failed to perform bulk event operation",
-      );
-    }
-  }
-
-  // ─── Notifications ───────────────────────────────────────────────────────────
-
   async getEventNotifications(
     eventId: string,
   ): Promise<ApiResponse<"EventNotifications">> {
@@ -2647,8 +2667,6 @@ export class CalendarApiService {
     }
   }
 
-  // ─── Utilities ───────────────────────────────────────────────────────────────
-
   private transformError(error: unknown, defaultMessage: string): ApiError {
     if (
       error &&
@@ -2691,21 +2709,5 @@ export class CalendarApiService {
           ? ((error as { status: number }).status ?? 500)
           : 500,
     };
-  }
-
-  static dateToISO(date: Date): string {
-    return date.toISOString();
-  }
-
-  static validateEventData(
-    event: CreateEventRequest | UpdateEventRequest,
-  ): string[] {
-    return coreValidateEventData(event);
-  }
-
-  static validateCategoryData(
-    category: CreateCategoryRequest | UpdateCategoryRequest,
-  ): string[] {
-    return coreValidateCategoryData(category);
   }
 }

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { CalendarBottomChrome } from "./CalendarBottomChrome";
 import { CalendarDateBar } from "./CalendarDateBar";
 import { CalendarTopToolbar } from "./CalendarTopToolbar";
-import type { ListsPageState } from "../../hooks/use-lists-page";
+import type { ListsPageState } from "@/hooks/use-lists-page";
 
 jest.mock("./useCurrentDateTime", () => ({
   useCurrentDateTime: () => new Date("2026-12-03T13:20:00.000Z"),
@@ -132,6 +132,7 @@ function listsPage(change: Partial<ListsPageState>): ListsPageState {
     setMode: jest.fn(),
     text: "",
     setText: jest.fn(),
+    clearText: jest.fn(),
     inputRef: { current: null },
     sheet: { root: "lists-settings", count: 0, open: false },
     openIdea: jest.fn(),

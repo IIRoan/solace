@@ -3,11 +3,9 @@ import {
   readSenderPublicKeys,
 } from "@workspace/calendar-core/mail-pgp-key-inspection";
 import * as openpgp from "openpgp";
-import { deriveVaultKeyB64 } from "../lib/mail/vault-kdf";
+import { deriveVaultKeyB64 } from "@/lib/mail/vault-kdf";
 import {
-  decryptPgpMessageLayers,
-  currentMailVerificationKeyIds,
-  MAX_PGP_DECRYPT_BYTES,
+  decryptMailLayers,
 } from "@workspace/calendar-core/mail-pgp-layers";
 import {
   clipMailText,
@@ -21,7 +19,7 @@ import {
   type ParsedMailContent,
 } from "@workspace/calendar-core/mail-mime-parser";
 import { resolveSignedMailContent } from "@workspace/calendar-core/mail-pgp-signature";
-import type { MailDecryptResult, MailVaultKdfParams } from "../lib/mail/types";
+import type { MailDecryptResult, MailVaultKdfParams } from "@/lib/mail/types";
 
 import {
   generatePostQuantumMailKey,
@@ -35,7 +33,7 @@ import {
   getActiveMailPrivateKey,
   loadActiveMailVault,
   signDetached,
-} from "../lib/mail/mail-encryption-engine";
+} from "@/lib/mail/mail-encryption-engine";
 
 async function handleGenerateKeyPair(payload: {
   name: string;
@@ -118,30 +116,16 @@ async function handleDecryptMessage(payload: ({ armoredMessage: string } | { raw
     payload.senderIsSelf === true,
   );
 
-  const decrypt = (source: string, keys: typeof verificationKeys) => decryptPgpMessageLayers({
-    armoredMessage: source,
-    currentVerificationKeyIds: currentMailVerificationKeyIds(keys),
-    extractMimeCiphertext: extractNestedPgpMimeCiphertext,
-    decryptLayer: async (armoredMessage) => {
-      const decrypted = await openpgp.decrypt({
-        message: await openpgp.readMessage({
-          armoredMessage,
-          config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
-        }),
+  const decrypt = (source: string, keys: typeof verificationKeys) =>
+    decryptMailLayers<openpgp.PrivateKey, openpgp.Key, openpgp.Message<string>>(
+      {
+        armoredMessage: source,
         decryptionKeys,
         verificationKeys: keys,
-        config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
-      });
-      return {
-        plaintext:
-          typeof decrypted.data === "string"
-            ? decrypted.data
-            : new TextDecoder().decode(decrypted.data),
-        signatures: decrypted.signatures,
-        hasVerificationKey: Boolean(keys),
-      };
-    },
-  });
+        extractMimeCiphertext: extractNestedPgpMimeCiphertext,
+      },
+      openpgp,
+    );
   const result = "rawMime" in payload
     ? { plaintext: payload.rawMime, signatureVerificationState: "not_signed" as const }
     : await decrypt(payload.armoredMessage, verificationKeys);

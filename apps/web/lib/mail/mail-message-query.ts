@@ -5,7 +5,7 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   messageHasLoadedBody,
-} from "@/lib/mail/mail-message-body";
+} from "@workspace/calendar-core";
 import {
   mailQueryKeys,
   type MailMailboxMessagesCache,
@@ -139,10 +139,32 @@ export function mergeMessageIntoMailboxCaches(
   }
 }
 
+const bodyBatches = new WeakMap<JmapSession, {
+  ids: Set<string>;
+  messages: Promise<Map<string, JmapEmailMessage>>;
+}>();
+
+// Thread previews and neighbour queries start together but keep separate TanStack cache entries.
+async function loadBody(client: Pick<StalwartJmapClient, "getMessagesByIds">, session: JmapSession, messageId: string) {
+  let batch = bodyBatches.get(session);
+  if (!batch) {
+    const ids = new Set<string>();
+    const messages = Promise.resolve().then(async () => {
+      bodyBatches.delete(session);
+      const rows = await client.getMessagesByIds(session, [...ids], { includeBodies: true });
+      return new Map(rows.map((message) => [message.id, message]));
+    });
+    batch = { ids, messages };
+    bodyBatches.set(session, batch);
+  }
+  batch.ids.add(messageId);
+  return (await batch.messages).get(messageId);
+}
+
 export async function fetchMailMessageById(
   queryClient: QueryClient,
   input: {
-    client: StalwartJmapClient;
+    client: Pick<StalwartJmapClient, "getMessagesByIds">;
     session: JmapSession;
     messageId: string;
     requireBody?: boolean;
@@ -157,11 +179,13 @@ export async function fetchMailMessageById(
   return queryClient.fetchQuery({
     queryKey: mailQueryKeys.messageWithBody(input.messageId, requireBody),
     queryFn: async () => {
-      const [message] = await input.client.getMessagesByIds(
-        input.session,
-        [input.messageId],
-        { includeBodies: requireBody },
-      );
+      const message = requireBody
+        ? await loadBody(input.client, input.session, input.messageId)
+        : (await input.client.getMessagesByIds(
+            input.session,
+            [input.messageId],
+            { includeBodies: requireBody },
+          ))[0];
       if (!message) {
         throw new Error("Message not found");
       }
@@ -179,12 +203,12 @@ export async function fetchMailMessageById(
 export async function prefetchMailMessageBodies(
   queryClient: QueryClient,
   input: {
-    client: StalwartJmapClient;
+    client: Pick<StalwartJmapClient, "getMessagesByIds">;
     session: JmapSession;
     messageIds: string[];
   },
 ): Promise<void> {
-  const idsToFetch = input.messageIds.filter((messageId) => {
+  const idsToFetch = [...new Set(input.messageIds)].filter((messageId) => {
     const cached = findCachedMailMessage(queryClient, messageId);
     return !cached || !messageHasLoadedBody(cached);
   });

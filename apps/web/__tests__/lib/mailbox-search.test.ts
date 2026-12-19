@@ -16,9 +16,9 @@ jest.mock("@/lib/e2ee-session", () => ({
   getActiveE2eeSession: () => ({ userId: "user-1" }),
 }));
 
-import { searchMailbox } from "../../lib/mail/mailbox-search";
-import type { StalwartJmapClient } from "../../lib/mail/jmap-client";
-import type { JmapSession } from "../../lib/mail/types";
+import { searchMailbox } from "@/lib/mail/mailbox-search";
+import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { JmapSession } from "@/lib/mail/types";
 
 const session = { accounts: {}, primaryAccounts: {} } as unknown as JmapSession;
 const documents = [

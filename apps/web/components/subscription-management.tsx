@@ -1,6 +1,6 @@
 "use client";
 
-import { useCalendarData } from "@/hooks/use-calendar-data";
+import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import {
   useCreateSubscriptionMutation,
   useDeleteSubscriptionMutation,
@@ -8,7 +8,7 @@ import {
   useSyncSubscriptionMutation,
   useUpdateSubscriptionMutation,
 } from "@/hooks/use-subscriptions";
-import type { CalendarSubscription } from "@/lib/types/calendar";
+import type { CalendarSubscription } from "@workspace/calendar-core";
 import {
   Dialog,
   DialogContent,
@@ -48,7 +48,7 @@ export function SubscriptionManagement({
   initialEditCalendarId,
 }: SubscriptionManagementProps) {
   const beside = usePaletteBesideSheet();
-  const { calendars, refetchCalendars } = useCalendarData();
+  const { calendars, refetchCalendars } = useSharedCalendarData();
   const {
     data: subscriptions = [],
     isLoading: isLoadingSubscriptions,

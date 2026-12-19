@@ -11,7 +11,7 @@ import {
   shouldEncryptOutgoingMail,
   SCHEDULED_SEND_EXTERNAL_NOTICE,
 } from "@workspace/calendar-core";
-import type { MailRuntime } from "../../lib/mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import {

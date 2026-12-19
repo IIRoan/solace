@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import type { WarpProps } from "@paper-design/shaders-react";
-import { WarpCta } from "../../components/landing/warp-cta";
+import { WarpCta } from "@/components/landing/warp-cta";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

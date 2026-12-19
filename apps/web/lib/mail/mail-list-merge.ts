@@ -1,17 +1,17 @@
-import { guardMailKeywords, type MailKeywordGuard } from "@workspace/calendar-core";
+import {
+  guardMailKeywords,
+  mergeMailMessage,
+  sortMessagesNewestFirst as sortMessagesByReceivedAt,
+  type MailKeywordGuard,
+} from "@workspace/calendar-core";
 import type { JmapEmailMessage } from "./types";
-import { mergeMailMessage } from "./mail-message-body";
 
-function getReceivedAtTime(message: JmapEmailMessage): number {
-  return message.receivedAt ? Date.parse(message.receivedAt) : 0;
-}
+export { sortMessagesByReceivedAt };
 
-export function sortMessagesByReceivedAt(
-  messages: JmapEmailMessage[],
-): JmapEmailMessage[] {
-  return [...messages].sort(
-    (left, right) => getReceivedAtTime(right) - getReceivedAtTime(left),
-  );
+export function restoreMailboxMessage(messages: JmapEmailMessage[], message: JmapEmailMessage) {
+  return messages.some((entry) => entry.id === message.id)
+    ? messages
+    : sortMessagesByReceivedAt([...messages, message]);
 }
 
 /** Merge a refreshed first page with loaded messages without discarding tail pages or reintroducing stale drafts. */

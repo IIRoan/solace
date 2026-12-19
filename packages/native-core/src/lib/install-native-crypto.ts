@@ -74,7 +74,9 @@ export function installNativeCrypto(): boolean {
   try {
     quickCrypto.install?.();
   } catch (error) {
-    log.warn("react-native-quick-crypto install() threw.", { error });
+    log.warn("react-native-quick-crypto install() threw.", {
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
   }
 
   if (!hasUsableWebCrypto() && quickCrypto.subtle) {

@@ -16,8 +16,8 @@ import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/
 import {
   COMPOSE_FORMAT_BAR_GAP,
   COMPOSE_FORMAT_BAR_HEIGHT,
-} from "../../lib/mail/compose-display";
-import { useAfterPaintProgress } from "../../hooks/use-after-paint-progress";
+} from "@/lib/mail/compose-display";
+import { useAfterPaintProgress } from "@/hooks/use-after-paint-progress";
 
 type FeatherName = keyof typeof Feather.glyphMap;
 type Glyph = { glyph: string; glyphStyle?: "bold" | "italic" | "underline" | "strike" | "large" };

@@ -21,9 +21,9 @@ import { toast } from "@workspace/ui/lib/toast";
 
 import { useListShareInvite, useListSharing, useListsPreferences } from "@/hooks/use-lists";
 
-import { PaletteButton } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+import { PaletteButton } from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 import { ListSectionsSettings } from "./list-sections-settings";
 
 type SiteField = "animeSite" | "watchSite";

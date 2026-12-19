@@ -13,6 +13,7 @@ import {
   useMailComposeChrome,
 } from "@/components/mail/mail-compose-context";
 import {
+  getPrimaryMailboxId,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
@@ -31,13 +32,6 @@ function clearPendingSave(
     clearTimeout(timeoutRef.current);
     timeoutRef.current = null;
   }
-}
-
-function getPrimaryMailboxId(
-  mailboxes: Array<{ id: string; role?: string | null }>,
-  role: string,
-): string | null {
-  return mailboxes.find((m) => m.role === role)?.id ?? mailboxes[0]?.id ?? null;
 }
 
 type ComposeDraftAutosaveInput = {

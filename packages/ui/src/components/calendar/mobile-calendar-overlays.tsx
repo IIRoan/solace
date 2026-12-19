@@ -1,7 +1,7 @@
-import { cn } from "../../lib/utils";
-import { CalendarList } from "../layout/calendar-list";
-import { SidebarCalendar } from "../navigation/sidebar-calendar";
-import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "../ui/drawer";
+import { cn } from "@workspace/ui/lib/utils";
+import { CalendarList } from "@workspace/ui/components/layout/calendar-list";
+import { SidebarCalendar } from "@workspace/ui/components/navigation/sidebar-calendar";
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@workspace/ui/components/ui/drawer";
 import { CALENDAR_VIEW_OPTIONS } from "./calendar-view-options";
 import type { Calendar, CalendarEvent, CalendarView } from "./types";
 
@@ -12,6 +12,7 @@ export function MobileCalendarOverlays({
   calendars,
   currentView,
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   isCalendarsOpen,
   isQuickNavOpen,
   onCalendarsOpenChange,
@@ -24,6 +25,7 @@ export function MobileCalendarOverlays({
 }: {
   calendars: Calendar[];
   currentView: CalendarView;
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   getCachedEventsForRange?: (range: {
     start: Date;
     end: Date;
@@ -70,6 +72,7 @@ export function MobileCalendarOverlays({
             </div>
             <SidebarCalendar
               getCachedEventsForRange={getCachedEventsForRange}
+              subscribeToCachedEvents={subscribeToCachedEvents}
               prefetchRange={prefetchRange}
               onDateSelect={() => onQuickNavOpenChange(false)}
               isMobile={true}

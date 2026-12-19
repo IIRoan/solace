@@ -29,12 +29,28 @@ impl Relations {
         events: &[&calendar_event::Model],
         with_exceptions: bool,
     ) -> Result<Self, sea_orm::DbErr> {
+        Self::load_beside(db, events, with_exceptions, &[]).await
+    }
+
+    /// `load` that reads only the calendars missing from `held`, rows of the same snapshot.
+    pub async fn load_beside<C: sea_orm::ConnectionTrait>(
+        db: &C,
+        events: &[&calendar_event::Model],
+        with_exceptions: bool,
+        held: &[calendar::Model],
+    ) -> Result<Self, sea_orm::DbErr> {
         if events.is_empty() {
             return Ok(Self::default());
         }
         let mut calendar_ids: Vec<String> = events.iter().map(|e| e.calendar_id.clone()).collect();
         calendar_ids.sort();
         calendar_ids.dedup();
+        let mut calendars: HashMap<String, calendar::Model> = held
+            .iter()
+            .filter(|row| calendar_ids.binary_search(&row.id).is_ok())
+            .map(|row| (row.id.clone(), row.clone()))
+            .collect();
+        calendar_ids.retain(|id| !calendars.contains_key(id));
         let mut category_ids: Vec<String> = events
             .iter()
             .filter_map(|e| e.category_id.clone())
@@ -43,7 +59,7 @@ impl Relations {
         category_ids.dedup();
         let event_ids: Vec<String> = events.iter().map(|e| e.id.clone()).collect();
         // Independent reads run concurrently on the pool; a transaction serializes them on its connection.
-        let (participant_rows, exception_rows, calendars, categories) = tokio::try_join!(
+        let (participant_rows, exception_rows, missing, categories) = tokio::try_join!(
             queries::participants_with_users(db, &event_ids),
             async {
                 if with_exceptions {
@@ -52,7 +68,13 @@ impl Relations {
                     Ok(Vec::new())
                 }
             },
-            queries::calendars_by_id(db, calendar_ids),
+            async {
+                if calendar_ids.is_empty() {
+                    Ok(HashMap::new())
+                } else {
+                    queries::calendars_by_id(db, calendar_ids).await
+                }
+            },
             async {
                 if category_ids.is_empty() {
                     Ok(HashMap::new())
@@ -61,6 +83,7 @@ impl Relations {
                 }
             },
         )?;
+        calendars.extend(missing);
         let mut participants: HashMap<String, Vec<_>> = HashMap::new();
         for entry in participant_rows {
             participants
@@ -80,6 +103,33 @@ impl Relations {
             categories,
             participants,
             exceptions,
+        })
+    }
+
+    /// One event's calendar and category from rows the caller holds; a category it lacks is read, participants are the caller's.
+    pub async fn held<C: sea_orm::ConnectionTrait>(
+        db: &C,
+        event: &calendar_event::Model,
+        calendar: calendar::Model,
+        category: Option<event_category::Model>,
+    ) -> Result<Self, sea_orm::DbErr> {
+        let categories = match (&event.category_id, category) {
+            (Some(id), Some(category)) if category.id == *id => {
+                HashMap::from([(category.id.clone(), category)])
+            }
+            (Some(id), _) => queries::categories_by_id(db, vec![id.clone()]).await?,
+            (None, _) => HashMap::new(),
+        };
+        // A concurrent edit can move a series between validation and UPDATE RETURNING.
+        let calendars = if calendar.id == event.calendar_id {
+            HashMap::from([(calendar.id.clone(), calendar)])
+        } else {
+            queries::calendars_by_id(db, vec![event.calendar_id.clone()]).await?
+        };
+        Ok(Self {
+            calendars,
+            categories,
+            ..Self::default()
         })
     }
 

@@ -45,7 +45,7 @@ import type {
   LabelDef,
   MailVaultKdfParams,
 } from "./types";
-import { looksLikeMimeMessage, decryptPgpMessageLayers, currentMailVerificationKeyIds, getErrorMessage, isApiError, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
+import { looksLikeMimeMessage, decryptMailLayers, getErrorMessage, isApiError } from "@workspace/calendar-core";
 import type { MailVaultBackup, MailTrustObservedKey, MailSenderKeyTrustState, PgpSignatureVerificationState } from "@workspace/calendar-core";
 import {
   encryptMailForRecipients,
@@ -63,10 +63,6 @@ const KEY_MATERIAL_KDF: Partial<MailVaultKdfParams> = {
   iterations: 1,
   parallelism: 1,
 };
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export type MailDecryptResult = {
   attachedSenderKey?: MailTrustObservedKey;
@@ -136,10 +132,6 @@ export function clearVaultCache(): void {
   releaseVaultUnlock();
 }
 
-// ---------------------------------------------------------------------------
-// Vault unlock helpers
-// ---------------------------------------------------------------------------
-
 /** Decrypts the vault's PGP private key and caches the unprotected key so later sessions skip the ~14 s Hermes S2K. */
 async function decryptVaultPrivateKey(
   vault: UserKeyVault,
@@ -208,10 +200,6 @@ async function loadCachedPrivateKeyForVault(
     return null;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 /** Loads and caches the vault for the session; the passphrase is sealed to the E2EE key, so it only works signed in. */
 export async function ensureVaultLoaded(): Promise<UnlockedVault> {
@@ -514,10 +502,6 @@ export async function decryptPgpMimeMessage(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Shared PGP decrypt core
-// ---------------------------------------------------------------------------
-
 /** Decrypts an armored PGP message with the vault key and returns raw plaintext, shared by the inline and PGP/MIME paths. */
 async function decryptArmoredMessage(
   messageId: string,
@@ -547,24 +531,16 @@ async function decryptArmoredMessage(
   const verificationKeys = mailVerificationKeys(senderKeys, unlockedVault.decryptionKeys, senderIsSelf);
 
   if (!isMailVaultCurrent(unlockedVault)) throw new Error("Mail encryption session changed.");
-  const decrypt = (keys: typeof verificationKeys) => decryptPgpMessageLayers({
-    armoredMessage,
-    currentVerificationKeyIds: currentMailVerificationKeyIds(keys),
-    extractMimeCiphertext: extractNestedPgpMimeCiphertext,
-    decryptLayer: async (currentArmored) => {
-      const decrypted = await openpgp.decrypt({
-        message: await openpgp.readMessage({ armoredMessage: currentArmored, config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES } }),
+  const decrypt = (keys: typeof verificationKeys) =>
+    decryptMailLayers<openpgp.PrivateKey, openpgp.Key, openpgp.Message<string>>(
+      {
+        armoredMessage,
         decryptionKeys: unlockedVault.decryptionKeys,
         verificationKeys: keys,
-        config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
-      });
-      return {
-        plaintext: typeof decrypted.data === "string" ? decrypted.data : new TextDecoder().decode(decrypted.data),
-        signatures: decrypted.signatures,
-        hasVerificationKey: Boolean(keys),
-      };
-    },
-  });
+        extractMimeCiphertext: extractNestedPgpMimeCiphertext,
+      },
+      openpgp,
+    );
   const result = await decrypt(verificationKeys);
   const signed = await resolveSignedMailContent<openpgp.Key, openpgp.Message<Uint8Array>, openpgp.Signature>(
     {

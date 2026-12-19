@@ -22,7 +22,7 @@ jest.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
-jest.mock("../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({
     theme: jest.requireActual("@workspace/design-tokens").nativeLightTheme,
   }),

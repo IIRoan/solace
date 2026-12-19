@@ -63,6 +63,9 @@ impl OriginPolicy {
 
     /// CORS and Better Auth's origin check; outside production any loopback, private or `.local` host of this server counts.
     pub fn is_allowed(&self, origin: &str, request_host: Option<&str>) -> bool {
+        if self.trusted.iter().any(|trusted| trusted == origin) {
+            return true;
+        }
         let Some(normalized) = normalize_trusted_origin(origin) else {
             return false;
         };

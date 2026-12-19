@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
+  decryptMailLayers,
   decryptPgpMessageLayers,
   getPgpMimeEnvelopeContentType,
   MAX_PGP_ENVELOPE_BYTES,
   MAX_PGP_DECRYPT_BYTES,
   containsArmoredPgpMessage,
   isCompleteArmoredPgpMessage,
-  isNestedArmoredPgpMessage,
   mergeSignatureVerificationState,
   PGP_MESSAGE_BEGIN,
   PGP_MESSAGE_END,
@@ -16,6 +16,30 @@ import {
 } from "../mail-pgp-layers";
 
 describe("mail pgp layer helpers", () => {
+  it("bounds both OpenPGP operations and decodes binary results", async () => {
+    const result = await decryptMailLayers(
+      {
+        armoredMessage: "sealed",
+        decryptionKeys: ["private"],
+        verificationKeys: undefined,
+        extractMimeCiphertext: () => null,
+      },
+      {
+        async readMessage({ armoredMessage, config }) {
+          expect(config.maxDecompressedMessageSize).toBe(MAX_PGP_DECRYPT_BYTES);
+          return armoredMessage;
+        },
+        async decrypt({ message, config, decryptionKeys }) {
+          expect(message).toBe("sealed");
+          expect(decryptionKeys).toEqual(["private"]);
+          expect(config.maxDecompressedMessageSize).toBe(MAX_PGP_DECRYPT_BYTES);
+          return { data: new Uint8Array([65]), signatures: [] };
+        },
+      },
+    );
+    expect(result.plaintext).toBe("A");
+  });
+
   it("bounds root-envelope header inspection before either MIME decoder is called", () => {
     const headers = 'Content-Type: multipart/encrypted; boundary="x"\n' + "X-Other: a\n".repeat(100_000);
     expect(getPgpMimeEnvelopeContentType(headers + "\n--x--")).toBeNull();
@@ -40,24 +64,6 @@ describe("mail pgp layer helpers", () => {
         `${PGP_MESSAGE_BEGIN}\nabc\n${PGP_MESSAGE_END}`,
       ),
     ).toBe(true);
-  });
-
-  it("detects nested armored envelopes", () => {
-    const nested = [
-      PGP_MESSAGE_BEGIN,
-      "outer",
-      PGP_MESSAGE_END,
-      PGP_MESSAGE_BEGIN,
-      "inner",
-      PGP_MESSAGE_END,
-    ].join("\n");
-
-    expect(isNestedArmoredPgpMessage(nested)).toBe(true);
-    expect(
-      isNestedArmoredPgpMessage(
-        `${PGP_MESSAGE_BEGIN}\nonly-one\n${PGP_MESSAGE_END}`,
-      ),
-    ).toBe(false);
   });
 
   it("merges signature states with failed taking priority", () => {

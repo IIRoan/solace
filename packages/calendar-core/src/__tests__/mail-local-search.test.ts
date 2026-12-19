@@ -41,6 +41,16 @@ describe("searchIndexedMailbox", () => {
     ]);
   });
 
+  it("applies account-zone date bounds before limiting ranked hits", () => {
+    expect(searchIndexedMailbox(documents, {
+      mailboxId: "inbox",
+      text: "invoice",
+      conditions: [{ after: "2026-03-05", before: "2026-03-06" }],
+      timezone: "America/Los_Angeles",
+      limit: 1,
+    })).toEqual(["m2"]);
+  });
+
   it("matches field conditions, recipients and dates without any text", () => {
     expect(
       searchIndexedMailbox(documents, {

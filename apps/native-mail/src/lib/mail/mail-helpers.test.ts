@@ -1,18 +1,14 @@
-import type { JmapEmailMessage, JmapMailbox, MailAddress } from "./types";
+import { isValidEmailAddress } from "@workspace/calendar-core";
+import type { JmapEmailMessage, JmapMailbox } from "./types";
 import {
   formatAddress,
-  formatAddressFull,
   formatMessageDate,
-  getInitials,
   getMailboxDisplayName,
   getMailboxIcon,
   getPrimaryMailboxId,
-  isLikelyEmail,
   isMessageFlagged,
   isMessageRead,
-  parseEmailList,
   formatReplyAllRecipientFields,
-  formatRecipientSummary,
   sortMailboxes,
   sortMessagesByDate,
   validateComposeInput,
@@ -41,32 +37,6 @@ describe("formatAddress", () => {
 
   it("ignores whitespace-only names", () => {
     expect(formatAddress([{ email: "a@b.com", name: "   " }])).toBe("a@b.com");
-  });
-});
-
-describe("formatAddressFull", () => {
-  const addresses: MailAddress[] = [
-    { email: "a@b.com", name: "Alice" },
-    { email: "c@d.com" },
-    { email: "e@f.com", name: "Eve" },
-    { email: "g@h.com" },
-  ];
-
-  it("formats up to maxCount addresses and summarizes the rest", () => {
-    expect(formatAddressFull(addresses, 2)).toBe(
-      "Alice <a@b.com>, c@d.com, +2 more",
-    );
-  });
-
-  it("does not add a summary when within maxCount", () => {
-    expect(formatAddressFull(addresses.slice(0, 2), 3)).toBe(
-      "Alice <a@b.com>, c@d.com",
-    );
-  });
-
-  it("returns Unknown when there are no addresses", () => {
-    expect(formatAddressFull([])).toBe("Unknown");
-    expect(formatAddressFull(undefined)).toBe("Unknown");
   });
 });
 
@@ -108,6 +78,21 @@ describe("formatMessageDate", () => {
     ).toMatch(/3:04 PM$/);
   });
 
+  it("changes compact labels when switching time zones at New Year", () => {
+    const nativeIntl = Intl;
+    jest.useFakeTimers().setSystemTime(new Date("2026-01-01T01:00:00Z"));
+    // Sinon assumes formatRange exists, but native Jest removes it to match Hermes.
+    Object.assign(globalThis, { Intl: nativeIntl });
+    try {
+      const received = "2025-12-31T23:00:00Z";
+      const options = { timeFormat: "24h" } as const;
+      expect(formatMessageDate(received, { ...options, timezone: "UTC" })).toContain("2025");
+      expect(formatMessageDate(received, { ...options, timezone: "America/New_York" })).toBe("18:00");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("shows only the clock time for messages received today", () => {
     const now = new Date();
     now.setUTCHours(18, 30, 0, 0);
@@ -117,44 +102,6 @@ describe("formatMessageDate", () => {
         timeFormat: "24h",
       }),
     ).toBe("18:30");
-  });
-});
-
-describe("formatRecipientSummary", () => {
-  it("returns an empty string when there are no recipients", () => {
-    expect(formatRecipientSummary(undefined)).toBe("");
-    expect(formatRecipientSummary([])).toBe("");
-  });
-
-  it("labels the current user as me", () => {
-    expect(
-      formatRecipientSummary(
-        [{ email: "me@solace.onl", name: "Avery" }],
-        "me@solace.onl",
-      ),
-    ).toBe("to me");
-  });
-
-  it("joins two recipients and summarizes longer lists", () => {
-    expect(
-      formatRecipientSummary(
-        [
-          { email: "me@solace.onl" },
-          { email: "a@b.com", name: "Alice" },
-        ],
-        "me@solace.onl",
-      ),
-    ).toBe("to me and Alice");
-    expect(
-      formatRecipientSummary(
-        [
-          { email: "a@b.com", name: "Alice" },
-          { email: "c@d.com", name: "Cara" },
-          { email: "e@f.com" },
-        ],
-        "me@solace.onl",
-      ),
-    ).toBe("to Alice, Cara +1");
   });
 });
 
@@ -275,68 +222,21 @@ describe("getMailboxIcon", () => {
   });
 });
 
-describe("getInitials", () => {
-  it("uses the first letters of the first two name parts", () => {
-    expect(getInitials([{ email: "x@y.com", name: "Alice Wonder" }])).toBe(
-      "AW",
-    );
-  });
-
-  it("derives initials from the email when no name is present", () => {
-    expect(getInitials([{ email: "john.doe@x.com" }])).toBe("JD");
-    expect(getInitials([{ email: "solo@x.com" }])).toBe("SX");
-    expect(getInitials([{ email: "solo" }])).toBe("S");
-  });
-
-  it("returns a question mark when nothing usable is provided", () => {
-    expect(getInitials(undefined)).toBe("?");
-    expect(getInitials([])).toBe("?");
-  });
-});
-
-describe("isLikelyEmail", () => {
+describe("isValidEmailAddress", () => {
   it("accepts well-formed addresses", () => {
-    expect(isLikelyEmail("user@example.com")).toBe(true);
-    expect(isLikelyEmail("  user.name+tag@sub.example.co  ")).toBe(true);
+    expect(isValidEmailAddress("user@example.com")).toBe(true);
+    expect(isValidEmailAddress("  user.name+tag@sub.example.co  ")).toBe(true);
   });
 
   it("accepts display-name addresses", () => {
-    expect(isLikelyEmail("User Two <user2@solace.onl>")).toBe(true);
+    expect(isValidEmailAddress("User Two <user2@solace.onl>")).toBe(true);
   });
 
   it("rejects malformed addresses", () => {
-    expect(isLikelyEmail("user")).toBe(false);
-    expect(isLikelyEmail("user@host")).toBe(false);
-    expect(isLikelyEmail("user @example.com")).toBe(false);
-    expect(isLikelyEmail("")).toBe(false);
-  });
-});
-
-describe("parseEmailList", () => {
-  it("splits on commas and semicolons", () => {
-    expect(parseEmailList("a@x.com, b@x.com; c@x.com")).toEqual([
-      "a@x.com",
-      "b@x.com",
-      "c@x.com",
-    ]);
-  });
-
-  it("parses display-name recipients", () => {
-    expect(parseEmailList("User Two <user2@solace.onl>")).toEqual([
-      "user2@solace.onl",
-    ]);
-  });
-
-  it("trims and de-duplicates case-insensitively", () => {
-    expect(parseEmailList("  A@x.com , a@X.com ,b@x.com")).toEqual([
-      "a@x.com",
-      "b@x.com",
-    ]);
-  });
-
-  it("returns an empty array for blank input", () => {
-    expect(parseEmailList("")).toEqual([]);
-    expect(parseEmailList("   ")).toEqual([]);
+    expect(isValidEmailAddress("user")).toBe(false);
+    expect(isValidEmailAddress("user@host")).toBe(false);
+    expect(isValidEmailAddress("user @example.com")).toBe(false);
+    expect(isValidEmailAddress("")).toBe(false);
   });
 });
 

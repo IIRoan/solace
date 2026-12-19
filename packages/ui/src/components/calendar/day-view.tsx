@@ -17,8 +17,8 @@ import { useTimeGridPointerRange } from "./use-time-grid-pointer-range";
 import { WeekCellsHeight, StartHour } from "./constants";
 import { useTimelineStartScroll } from "./use-timeline-start-scroll";
 import { CalendarEvent } from "./types";
-import { useCurrentTimeIndicator } from "../../hooks/use-current-time-indicator";
-import { cn } from "../../lib/utils";
+import { useCurrentTimeIndicator } from "@workspace/ui/hooks/use-current-time-indicator";
+import { cn } from "@workspace/ui/lib/utils";
 import { CurrentTimeIndicator } from "./current-time-indicator";
 import { layoutTimelineEvents } from "./timeline-layout";
 import { WeekViewDayHeaders } from "./week-view-day-headers";
@@ -33,13 +33,8 @@ interface DayViewProps {
     endTime?: Date,
     anchor?: { x: number; y: number },
   ) => void;
-  compactView?: boolean;
   timeFormat: TimeFormat;
   timezone?: string;
-  workingDays?: number[];
-  onEventEdit?: (event: CalendarEvent) => void;
-  onEventDelete?: (event: CalendarEvent) => void;
-  onEventView?: (event: CalendarEvent) => void;
 }
 
 export function DayView({
@@ -47,12 +42,8 @@ export function DayView({
   events,
   onEventSelect,
   onEventCreate,
-  compactView = false,
   timeFormat,
   timezone,
-  onEventEdit,
-  onEventDelete,
-  onEventView,
 }: DayViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const resolvedTimezone = resolveTimezone(timezone);
@@ -97,9 +88,6 @@ export function DayView({
   const handlers = {
     onEventClick: handleEventClick,
     onEventCreate,
-    onEventDelete,
-    onEventEdit,
-    onEventView,
   };
 
   return (
@@ -166,9 +154,6 @@ export function DayView({
                   height={positionedEvent.height}
                   timeFormat={timeFormat}
                   timezone={timezone}
-                  onEdit={onEventEdit}
-                  onDelete={onEventDelete}
-                  onView={onEventView}
                 />
               </div>
               <EventResizeHandles

@@ -114,6 +114,7 @@ export function expectBypassNeutralized(
 
 /** Both paths render these identically: a tag the input ends inside is dropped, and CSS never carries a raw `<`. */
 export const READER_PARITY = [
+  { html: "<style><!--p{color:red}--!></style>", output: "<style> p{color:red} </style>" },
   { html: '<p>kept</p><a href="https://e.test" title="cut off', output: "<p>kept</p>" },
   {
     html: '<style><!-- p::before{content:"<b>"} --></style><p>x</p>',

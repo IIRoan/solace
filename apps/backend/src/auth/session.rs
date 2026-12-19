@@ -20,6 +20,7 @@ pub struct ActiveSession {
 pub struct Lookup {
     pub session: Option<ActiveSession>,
     pub cookies: Vec<String>,
+    pub(super) step_up_expires: Option<i64>,
 }
 
 /// `auth.api.getSession` as app routes and `/get-session` call it: its hooks also renew a step-up cookie bound to the session.
@@ -55,6 +56,7 @@ async fn resolve(
     else {
         return Ok(Lookup {
             session: None,
+            step_up_expires: None,
             cookies: set,
         });
     };
@@ -78,6 +80,7 @@ async fn resolve(
             }
             return Ok(Lookup {
                 session: None,
+                step_up_expires: None,
                 cookies: set,
             });
         }
@@ -96,16 +99,19 @@ async fn resolve(
     } else {
         session
     };
+    let mut step_up_expires = None;
     if renew_step_up && let Some(raw) = cookies::cookie(&request_cookies, settings.step_up_name()) {
         let now_seconds = instant::unix_seconds(now);
-        if let Some(payload) = settings.verified_step_up(raw, &user.id, &session.id, now_seconds)
-            && payload.e - SESSION_LIFETIME_SECONDS + SESSION_UPDATE_AGE_SECONDS <= now_seconds
-        {
-            set.push(settings.step_up(&user.id, &session.id, now_seconds));
+        if let Some(payload) = settings.verified_step_up(raw, &user.id, &session.id, now_seconds) {
+            step_up_expires = Some(payload.e);
+            if payload.e - SESSION_LIFETIME_SECONDS + SESSION_UPDATE_AGE_SECONDS <= now_seconds {
+                set.push(settings.step_up(&user.id, &session.id, now_seconds));
+            }
         }
     }
     Ok(Lookup {
         session: Some(ActiveSession { session, user }),
+        step_up_expires,
         cookies: set,
     })
 }

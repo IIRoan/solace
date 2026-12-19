@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { useMailMutations } from "../lib/mail/use-mail";
-import type { JmapMailbox } from "../lib/mail/types";
+import type { useMailMutations } from "@/lib/mail/use-mail";
+import type { JmapMailbox } from "@/lib/mail/types";
 import type { useMailBulkActions } from "./use-mail-bulk-actions";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
 

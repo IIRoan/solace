@@ -7,12 +7,14 @@ export const API_URL = `http://localhost:${process.env.SOLACE_E2E_API_PORT || "4
 type Fixture = {
   email: string;
   password: string;
+  peerEmail: string;
+  peerPassword: string;
   inviteToken: string;
   inviteEmail: string;
   invitePassword: string;
 };
 
-const FIXTURE_KEYS = ["email", "password", "inviteToken", "inviteEmail", "invitePassword"] as const;
+const FIXTURE_KEYS = ["email", "password", "peerEmail", "peerPassword", "inviteToken", "inviteEmail", "invitePassword"] as const;
 
 /** The isolated run directory the native helpers also require; credentials and traces stay in its private/. */
 export function e2eDirectory(): string {

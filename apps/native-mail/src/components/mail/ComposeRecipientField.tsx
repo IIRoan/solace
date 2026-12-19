@@ -28,7 +28,7 @@ import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { RecipientSuggestionList } from "@workspace/native-core/components/mail/RecipientSuggestionList";
-import { collapseRecipientChips } from "../../lib/mail/compose-display";
+import { collapseRecipientChips } from "@/lib/mail/compose-display";
 import {
   addRecipientChip,
   consumeRecipientDraft,
@@ -37,7 +37,7 @@ import {
   removeRecipientChip,
   serializeRecipientField,
   shouldCommitDraftOnChange,
-} from "../../lib/mail/compose-recipients";
+} from "@/lib/mail/compose-recipients";
 
 const SUGGESTION_LIST_MAX_HEIGHT = 280;
 const CHIP_HEIGHT = 30;

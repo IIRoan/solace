@@ -2,7 +2,7 @@
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 use super::cookies;
 use super::session::{self, ActiveSession};
@@ -29,31 +29,41 @@ impl FromRequestParts<AppState> for RouteUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         // A failed lookup is no session, except an unreachable database: a 401 there would sign clients out during a failover.
-        let active = match lookup(parts, state).await {
+        let resolved = match lookup(
+            state,
+            &parts.headers,
+            parts.extensions.get::<ResponseCookies>(),
+        )
+        .await
+        {
             Ok(active) => active,
             Err(AppError::Unavailable) => return Err(AppError::Unavailable),
             Err(error) => {
                 tracing::debug!(error = %crate::telemetry::redact_pii(&error.to_string()), "Session resolution failed");
-                None
+                return Err(AppError::Unauthenticated);
             }
+        };
+        let active = resolved.session.ok_or(AppError::Unauthenticated)?;
+        let verified = resolved
+            .step_up_expires
+            .is_some_and(|expires| expires > instant::unix_seconds(instant::now()));
+        let facts = super::store::guard_facts(&state.db, &active.user.id).await?;
+        if !verified && facts.has_passkeys {
+            return Err(AppError::StepUpRequired);
         }
-        .ok_or(AppError::Unauthenticated)?;
-        step_up(state, &parts.headers, &active).await?;
         if !(parts.method == axum::http::Method::DELETE && parts.uri.path() == "/api/account")
-            && crate::account::service::deletion_pending(&state.db, &active.user.id).await?
+            && facts.deletion_pending
         {
             return Err(AppError::Conflict(
                 "Account deletion is pending. Retry deleting your account.".into(),
             ));
         }
-        encryption_protocol(
-            state,
+        check_protocol(
             &parts.headers,
-            &active.user.id,
             &parts.method,
             parts.uri.path(),
-        )
-        .await?;
+            facts.key_version,
+        )?;
         Ok(Self {
             id: active.user.id,
             email: active.user.email,
@@ -72,18 +82,28 @@ impl FromRequestParts<AppState> for MaybeSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        Ok(Self(lookup(parts, state).await))
+        Ok(Self(
+            optional_session(
+                state,
+                &parts.headers,
+                parts.extensions.get::<ResponseCookies>(),
+            )
+            .await,
+        ))
     }
 }
 
 /// Looks the session up and forwards its Set-Cookie values; a failed lookup forwards nothing.
-async fn lookup(parts: &mut Parts, state: &AppState) -> Result<Option<ActiveSession>, AppError> {
-    optional_session(
-        state,
-        &parts.headers,
-        parts.extensions.get::<ResponseCookies>(),
-    )
-    .await
+async fn lookup(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    response_cookies: Option<&ResponseCookies>,
+) -> Result<session::Lookup, AppError> {
+    let mut lookup = session::lookup(state, headers).await?;
+    if let Some(response_cookies) = response_cookies {
+        response_cookies.extend(std::mem::take(&mut lookup.cookies));
+    }
+    Ok(lookup)
 }
 
 /// `getRequestAuthSession` for a handler that needs the session only on some paths.
@@ -92,11 +112,7 @@ pub async fn optional_session(
     headers: &axum::http::HeaderMap,
     response_cookies: Option<&ResponseCookies>,
 ) -> Result<Option<ActiveSession>, AppError> {
-    let lookup = session::lookup(state, headers).await?;
-    if let Some(response_cookies) = response_cookies {
-        response_cookies.extend(lookup.cookies);
-    }
-    Ok(lookup.session)
+    Ok(lookup(state, headers, response_cookies).await?.session)
 }
 
 /// The guard's 403 for a session of an account with a passkey that has not used one.
@@ -132,11 +148,14 @@ pub fn step_up_verified(
 }
 
 pub async fn has_passkeys(state: &AppState, user_id: &str) -> Result<bool, AppError> {
-    let count = passkey::Entity::find()
+    let key = passkey::Entity::find()
+        .select_only()
+        .column(passkey::Column::Id)
         .filter(passkey::Column::UserId.eq(user_id))
-        .count(&state.db)
+        .into_tuple::<String>()
+        .one(&state.db)
         .await?;
-    Ok(count > 0)
+    Ok(key.is_some())
 }
 
 /// Legacy accounts keep working; a migrated account requires readers that understand both key generations.
@@ -147,6 +166,16 @@ pub async fn encryption_protocol(
     method: &axum::http::Method,
     path: &str,
 ) -> Result<(), AppError> {
+    let version = crate::e2ee::service::account_key_version(&state.db, user_id).await?;
+    check_protocol(headers, method, path, version)
+}
+
+fn check_protocol(
+    headers: &axum::http::HeaderMap,
+    method: &axum::http::Method,
+    path: &str,
+    version: i32,
+) -> Result<(), AppError> {
     let path = path.trim_end_matches('/');
     let writing = !method.is_safe();
     let issuing_mail_token = path == "/api/mail/oauth/access-token";
@@ -155,7 +184,6 @@ pub async fn encryption_protocol(
     {
         return Ok(());
     }
-    let version = crate::e2ee::service::account_key_version(&state.db, user_id).await?;
     if version < 2 {
         return Ok(());
     }
@@ -166,9 +194,7 @@ pub async fn encryption_protocol(
             .and_then(|value| value.parse::<i32>().ok())
             .unwrap_or(0)
     };
-    if (writing || issuing_mail_token || path.starts_with("/api/e2ee/"))
-        && header_version("x-solace-encryption-version") < 2
-    {
+    if header_version("x-solace-encryption-version") < 2 {
         return Err(AppError::Conflict(
             "Update Solace to open this account's encryption format.".into(),
         ));

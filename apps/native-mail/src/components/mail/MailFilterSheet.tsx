@@ -23,7 +23,7 @@ import {
   type MailSearchTextField,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { LabelDef } from "../../lib/mail/types";
+import type { LabelDef } from "@/lib/mail/types";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   BottomSheet,

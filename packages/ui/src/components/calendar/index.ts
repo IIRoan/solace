@@ -11,8 +11,6 @@ export type {
 } from "./event-calendar-mutations";
 export { EventItem } from "./event-item";
 export { SelectedEventProvider } from "./selected-event-context";
-export { EventDots } from "./event-dots";
-export { EventsPopup } from "./events-popup";
 export {
   NotificationManager,
   type EventNotification,
@@ -26,7 +24,6 @@ export {
 } from "./encryption-status-utils";
 export { formatEventDescription } from "./event-description-formatter";
 export { CalendarSkeleton } from "./calendar-skeleton";
-export { EventLoadingSkeleton } from "./event-loading-skeleton";
 
 // Context providers
 export { CalendarDndProvider, useCalendarDnd } from "./calendar-dnd-context";

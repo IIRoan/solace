@@ -26,7 +26,7 @@ import {
 } from "./palette-ui";
 import { PALETTE_INPUT_CLASS } from "./palette-styles";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 
 interface InviteSettingsProps {
   goBack: () => void;

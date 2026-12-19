@@ -3,10 +3,10 @@
 import { ChevronDown, Layers, Search } from "lucide-react";
 import { resolveTimezone } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
-import { getCalendarViewTitle } from "../calendar/calendar-view-title";
-import type { CalendarView } from "../calendar/types";
-import { Button } from "../ui/button";
+import { cn } from "@workspace/ui/lib/utils";
+import { getCalendarViewTitle } from "@workspace/ui/components/calendar/calendar-view-title";
+import type { CalendarView } from "@workspace/ui/components/calendar/types";
+import { Button } from "@workspace/ui/components/ui/button";
 
 interface MobileTopNavProps {
   currentDate: Date;

@@ -13,7 +13,7 @@ import {
   SETTINGS_MAIL_ICONS,
 } from "@workspace/native-core/lib/settings-nav-icons";
 import { SHARED_SETTINGS_SEARCH_ENTRIES } from "@workspace/native-core/lib/settings-search-entries";
-import { MAIL_SETTINGS_SEARCH_ENTRIES } from "../lib/settings-search-entries";
+import { MAIL_SETTINGS_SEARCH_ENTRIES } from "@/lib/settings-search-entries";
 import { ComposeSettingsContent } from "./settings/sections/ComposeSettingsContent";
 import { ContactsSettingsContent } from "./settings/sections/ContactsSettingsContent";
 import { LabelsSettingsContent } from "./settings/sections/LabelsSettingsContent";
@@ -30,7 +30,7 @@ import {
   MailTemplatePage,
   MailTemplatesSettingsContent,
 } from "./settings/sections/MailTemplatesSettingsContent";
-import { isMailSignaturePage, isMailTemplatePage } from "../lib/mail/mail-settings-pages";
+import { isMailSignaturePage, isMailTemplatePage } from "@/lib/mail/mail-settings-pages";
 import { VacationReplySettingsContent } from "./settings/sections/VacationReplySettingsContent";
 
 const MAIL_ACCOUNT_SHEET_CONFIG: AccountSheetConfig = {
