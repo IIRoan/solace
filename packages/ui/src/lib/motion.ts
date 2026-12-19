@@ -10,6 +10,8 @@ export const MOTION_EASING = {
   exit: "cubic-bezier(0, 0, 0.58, 1)",
   /** back.out(1.55) */
   overshoot: "cubic-bezier(0.34, 1.56, 0.64, 1)",
+  /** expo.out: a line slides up out of its mask quickly and settles slowly. */
+  expo: "cubic-bezier(0.16, 1, 0.3, 1)",
   /** sine.inOut */
   gentle: "cubic-bezier(0.37, 0, 0.63, 1)",
 } as const;

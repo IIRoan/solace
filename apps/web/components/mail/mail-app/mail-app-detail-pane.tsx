@@ -5,13 +5,20 @@ import { useLayoutEffect, useRef } from "react";
 import { createLogger } from "@workspace/logger";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import { LogoMark } from "@workspace/ui/components/layout";
+import { applyMailListViewFilter, resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
+import { resolveEventColorValue } from "@workspace/ui/components/calendar";
 import { Typography, TypographySize, TypographyWeight } from "@workspace/ui/solace";
+import { useNextEvent } from "@/hooks/use-next-event";
+import { useNow } from "@/hooks/use-now";
+import { describeUpNext, formatTimeOfDay } from "@/lib/greeting";
 import { MessageReader } from "../message-reader";
 import type { MailAppContentController } from "../use-mail-app-content-controller";
 import { MailReaderLayer, useMailReaderDrawer } from "./mail-reader-layer";
 
 const log = createLogger("mail-app-detail-pane");
+
+/** A line's own mask; the padding keeps descenders inside it. */
+const MASK = "-mt-[0.08em] -mb-[0.16em] overflow-hidden pt-[0.08em] pb-[0.16em]";
 
 const ComposeForm = dynamic(
   () => import("../compose-dialog").then((m) => m.ComposeForm),
@@ -79,6 +86,8 @@ export function MailAppDetailPane({
     accountEmail,
     accountDisplayName,
     composeMailPolicy,
+    activeLabelId,
+    selectedMailboxName,
   } = controller;
   // Each conversation gets its own surface; it shows at once with its header while the rest loads.
   const openKey = selectedMessage && !selectedIsDraft ? (selectedMessage.threadId ?? selectedMessage.id) : null;
@@ -109,7 +118,17 @@ export function MailAppDetailPane({
             )}
           />
         ) : drawer.showEmpty ? (
-          <MailReaderEmptyState />
+          <MailReaderEmptyState
+            name={accountDisplayName}
+            unread={
+              applyMailListViewFilter(activeMailbox.messages, "all", activeLabelId).filter(
+                (message) => !message.keywords?.["$seen"],
+              ).length
+            }
+            place={labels.find((label) => label.id === activeLabelId)?.name ?? selectedMailboxName}
+            timezone={resolveTimezone(timezone)}
+            timeFormat={timeFormat}
+          />
         ) : null}
         {drawer.layers.map(({ key, slideIn, leaving }) => (
           <MailReaderLayer
@@ -322,40 +341,68 @@ function MailFullComposeLayer({
   );
 }
 
-/** What the reader shows with nothing open: a small stack of envelopes sealed with the Solace mark. */
-function MailReaderEmptyState() {
+/** What the reader shows with nothing open: a greeting, what is unread here and, quietly, the next event. */
+function MailReaderEmptyState({
+  name,
+  unread,
+  place,
+  timezone,
+  timeFormat,
+}: {
+  name: string;
+  unread: number;
+  place: string;
+  timezone: string;
+  timeFormat: TimeFormat;
+}) {
   const rootRef = useRef<HTMLDivElement>(null);
-  // The envelopes, then the words, lift in once painted; each time a message closes the empty pane arrives the same way.
+  const now = useNow();
+  const next = useNextEvent(now);
+  // Each line slides up out of its own mask once painted, every time a message closes.
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     return revealSequence(root, [
-      { selector: "[data-empty-reveal]", offset: { y: 6 }, duration: 260, stagger: 60, easing: MOTION_EASING.soft },
+      { selector: "[data-empty-heading]", offset: { y: 44 }, duration: 760, easing: MOTION_EASING.expo },
+      { selector: "[data-empty-line]", offset: { y: 24 }, duration: 620, delay: 110, stagger: 190, easing: MOTION_EASING.expo },
     ]);
   }, []);
+  const firstName = name.split(" ")[0];
+  const color = next ? (next.event.color ?? next.calendar?.color) : undefined;
 
   return (
     <div ref={rootRef} className="absolute inset-0 flex flex-col items-center justify-center rounded-sheet bg-card p-8 text-center">
-      <div data-empty-reveal aria-hidden className="relative h-[104px] w-[150px]">
-        <span className="absolute top-1.5 left-4 h-[78px] w-[118px] -rotate-8 rounded-[10px] border-[1.5px] border-[var(--border-secondary)] bg-[var(--bg-l2-solid)]" />
-        <span className="absolute top-1.5 left-4 h-[78px] w-[118px] rotate-6 rounded-[10px] border-[1.5px] border-[var(--border-secondary)] bg-[var(--bg-l2-solid)]" />
-        <span className="absolute top-3.5 left-3 h-[84px] w-[126px] overflow-hidden rounded-[11px] border-[1.5px] border-[var(--border-primary)] bg-[var(--bg-l3-solid)]">
-          <svg viewBox="0 0 126 84" className="absolute inset-0 size-full text-[var(--border-primary)]">
-            <path d="M2 4 L63 46 L124 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          </svg>
-          <span className="absolute top-10 left-1/2 flex size-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent">
-            <LogoMark className="size-[15px] bg-accent-foreground" />
-          </span>
-        </span>
+      <div className={MASK}>
+        <h2 data-empty-heading>
+          <Typography size={TypographySize.H1} weight={TypographyWeight.BOLD}>
+            Good{formatTimeOfDay(now, timezone)}
+            {firstName ? `, ${firstName}` : ""}
+          </Typography>
+        </h2>
       </div>
-      <div data-empty-reveal className="mt-6 flex flex-col items-center gap-1">
-        <Typography size={TypographySize.MEDIUM} weight={TypographyWeight.MEDIUM}>
-          Select a conversation
-        </Typography>
-        <Typography color="tertiary" size={TypographySize.SMALL}>
-          Messages you open will appear here
-        </Typography>
+      <div className={cn(MASK, "mt-2.5")}>
+        <p data-empty-line>
+          <Typography color="secondary" size={TypographySize.MEDIUM}>
+            Nothing open
+            {unread > 0 ? (
+              <>
+                <span aria-hidden className="mx-2 text-[var(--text-tertiary)]">·</span>
+                <span className="font-medium text-foreground">{unread} unread</span>&nbsp;in {place}
+              </>
+            ) : null}
+          </Typography>
+        </p>
       </div>
+      {next ? (
+        <div className={cn(MASK, "mt-5")}>
+          <p data-empty-line className="flex items-center gap-2">
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: resolveEventColorValue(color) }} />
+            <Typography color="tertiary" size={TypographySize.SMALL}>
+              {describeUpNext(next.event, now, timezone, timeFormat)}
+            </Typography>
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
