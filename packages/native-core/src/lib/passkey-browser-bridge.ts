@@ -118,9 +118,7 @@ export async function signInWithBrowserPasskey(
 ): Promise<unknown> {
   if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
     const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
-    log.error("Refusing insecure passkey sign-in bridge", {
-      appBaseUrl: dependencies.appBaseUrl,
-    });
+    log.error("Refusing insecure passkey sign-in bridge");
     throw new Error(message);
   }
 
@@ -136,10 +134,7 @@ export async function signInWithBrowserPasskey(
     bridgeToken,
   });
 
-  log.info("Starting browser passkey verification", {
-    callbackUrl: summarizeUrl(callbackUrl),
-    startUrl: summarizeUrl(startUrl),
-  });
+  log.info("Starting browser passkey verification");
 
   const resultUrl = await resolveAuthSessionCallback(
     {
@@ -152,16 +147,13 @@ export async function signInWithBrowserPasskey(
   const parsed = parsePasskeyBridgeCallback(resultUrl);
 
   log.info("Received browser passkey callback", {
-    callbackUrl: summarizeUrl(resultUrl),
     hasOneTimeToken: Boolean(parsed.oneTimeToken),
     passkeyVerified: parsed.passkeyVerified,
     hasError: Boolean(parsed.error),
   });
 
   if (parsed.error) {
-    log.error("Browser passkey verification returned error", {
-      error: parsed.error,
-    });
+    log.error("Browser passkey verification returned error");
     throw new Error(parsed.error);
   }
 
@@ -184,9 +176,7 @@ export async function registerBrowserPasskey(
 ): Promise<void> {
   if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
     const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
-    log.error("Refusing insecure passkey registration bridge", {
-      appBaseUrl: dependencies.appBaseUrl,
-    });
+    log.error("Refusing insecure passkey registration bridge");
     throw new Error(message);
   }
 
@@ -203,11 +193,7 @@ export async function registerBrowserPasskey(
     passkeyName,
   });
 
-  log.info("Starting browser passkey registration", {
-    callbackUrl: summarizeUrl(callbackUrl),
-    startUrl: summarizeUrl(startUrl),
-    passkeyName,
-  });
+  log.info("Starting browser passkey registration");
 
   const resultUrl = await resolveAuthSessionCallback(
     {
@@ -220,15 +206,12 @@ export async function registerBrowserPasskey(
   const parsed = parsePasskeyBridgeCallback(resultUrl);
 
   log.info("Received browser passkey registration callback", {
-    callbackUrl: summarizeUrl(resultUrl),
     passkeyRegistered: parsed.passkeyRegistered,
     hasError: Boolean(parsed.error),
   });
 
   if (parsed.error) {
-    log.error("Browser passkey registration returned error", {
-      error: parsed.error,
-    });
+    log.error("Browser passkey registration returned error");
     throw new Error(parsed.error);
   }
 
@@ -282,15 +265,10 @@ async function resolveAuthSessionCallback(
     };
 
     subscription = dependencies.addUrlListener((url) => {
-      log.debug("Observed linking callback event", {
-        url: summarizeUrl(url),
-        expectedCallbackUrl: summarizeUrl(options.callbackUrl),
-      });
+      log.debug("Observed linking callback event");
 
       if (!matchesAuthCallbackUrl(url, options.callbackUrl)) {
-        log.debug("Ignoring unrelated linking callback event", {
-          url: summarizeUrl(url),
-        });
+        log.debug("Ignoring unrelated linking callback event");
         return;
       }
 
@@ -307,8 +285,6 @@ async function resolveAuthSessionCallback(
 
         log.info("Auth session finished", {
           type: result.type,
-          url: summarizeUrl(result.url),
-          expectedCallbackUrl: summarizeUrl(options.callbackUrl),
         });
 
         if (
@@ -325,7 +301,6 @@ async function resolveAuthSessionCallback(
           {
             graceMs: AUTH_SESSION_CALLBACK_GRACE_MS,
             type: result.type,
-            url: summarizeUrl(result.url),
           },
         );
 
@@ -338,12 +313,14 @@ async function resolveAuthSessionCallback(
           reject(new Error(options.cancelMessage));
         }, AUTH_SESSION_CALLBACK_GRACE_MS);
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         if (settled) {
           return;
         }
 
-        log.error("Auth session failed", error);
+        log.error("Auth session failed", {
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
         cleanup();
         reject(error);
       });
@@ -364,7 +341,7 @@ async function generateOneTimeToken(
   );
 
   if (!result.data?.token) {
-    log.error("Failed to generate browser passkey bridge token", result.error);
+    log.error("Failed to generate browser passkey bridge token");
     throw new Error(failureMessage);
   }
 
@@ -386,7 +363,7 @@ async function completePasskeyStepUpCookie(
   });
 
   if (!result.data) {
-    log.error("Failed to complete native passkey step-up", result.error);
+    log.error("Failed to complete native passkey step-up");
     throw new Error(
       result.error?.message ?? "Unable to finish passkey verification.",
     );
@@ -405,7 +382,7 @@ async function verifyOneTimeToken(
   });
 
   if (!result.data) {
-    log.error("Failed to verify browser passkey one-time token", result.error);
+    log.error("Failed to verify browser passkey one-time token");
     throw new Error(
       result.error?.message ?? "Unable to finish passkey verification.",
     );
@@ -434,20 +411,4 @@ function stripQueryAndHash(url: string): string {
         : Math.min(queryIndex, hashIndex);
 
   return endIndex === -1 ? url : url.slice(0, endIndex);
-}
-
-function summarizeUrl(url?: string | null): string | null {
-  if (!url) {
-    return null;
-  }
-
-  const baseUrl = stripQueryAndHash(url);
-
-  try {
-    const parsed = new URL(url);
-    const keys = Array.from(parsed.searchParams.keys());
-    return keys.length === 0 ? baseUrl : `${baseUrl}?${keys.join(",")}`;
-  } catch {
-    return baseUrl;
-  }
 }

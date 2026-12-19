@@ -1,4 +1,23 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
+
+import { API_URL } from "./fixture";
+
+/** The loopback harness shares one socket address; proxy metadata gives this journey its own real auth budget. */
+export async function independentClient(
+  context: BrowserContext,
+  address: string,
+  beforeSend?: (request: Request) => Promise<void>,
+) {
+  await context.route(`${API_URL}/api/**`, async (route) => {
+    await beforeSend?.(route.request());
+    await route.continue({
+      headers: {
+        ...route.request().headers(),
+        "x-forwarded-for": address,
+      },
+    });
+  });
+}
 
 /** Waits until no route, auth or encryption loading overlay covers the page and every finite animation ended. */
 export async function waitForWorkspace(page: Page) {

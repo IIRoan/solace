@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { formatCalendarDayKey } from "@workspace/calendar-core";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     deleteRecurringEvent: jest.fn(),
     getEventNotifications: jest.fn(),
@@ -22,11 +22,11 @@ jest.mock("../../lib/calendar-api-service", () => ({
   },
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: null }),
 }));
 
-jest.mock("../../lib/e2ee-notification-title", () => ({
+jest.mock("@/lib/e2ee-notification-title", () => ({
   encryptReminderTitle: jest.fn(
     async (eventId: string, title: string) => `enc:${eventId}:${title}`,
   ),
@@ -41,9 +41,9 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { useEventForm } from "../../hooks/use-event-form";
-import type { UseCalendarDataReturn } from "../../hooks/use-calendar-data";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { useEventForm } from "@/hooks/use-event-form";
+import type { UseCalendarDataReturn } from "@/hooks/use-calendar-data";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

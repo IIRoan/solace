@@ -1,3 +1,5 @@
+import { formatPickerDate } from "@workspace/calendar-core";
+
 export interface CalendarHeaderTitle {
   month: string;
   /** Null in the current year, which needs no naming. */
@@ -8,18 +10,9 @@ export interface CalendarHeaderTitle {
 export function formatCalendarHeaderTitle(
   date: Date,
   today: Date,
-  locale = "en-US",
 ): CalendarHeaderTitle {
-  const parts = new Intl.DateTimeFormat(locale, {
-    month: "long",
-    year: "numeric",
-  }).formatToParts(date);
-
   return {
-    month: parts.find((part) => part.type === "month")?.value ?? "",
-    year:
-      date.getFullYear() === today.getFullYear()
-        ? null
-        : (parts.find((part) => part.type === "year")?.value ?? null),
+    month: formatPickerDate(date, "MMMM"),
+    year: date.getFullYear() === today.getFullYear() ? null : String(date.getFullYear()),
   };
 }

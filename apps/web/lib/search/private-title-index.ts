@@ -1,9 +1,7 @@
 import { capturePrivateSearchRequest } from "./private-index-lifecycle";
-import type {
-  TitleIndexDocument,
-  TitleIndexShardPayload,
-} from "@workspace/calendar-core";
 import {
+  type TitleIndexDocument,
+  type TitleIndexShardPayload,
   buildMailBodyExcerpt,
   collectOwnMailAddresses,
   collectPrivateMailTitles,
@@ -13,15 +11,14 @@ import {
   type PrivateSearchCoverage,
   decryptSearchShard,
   encryptSearchShard,
-  eventToTitleIndexDocument,
-  mailToTitleIndexDocument,
+  calendarTitleDocuments,
   refreshMailBodyExcerpts,
   runTasksWithConcurrencyLimit,
 } from "@workspace/calendar-core";
-import { loadEventSearchCorpus } from "@workspace/calendar-client";
-import { calendarApiService } from "@/lib/calendar-api-service";
+import type { QueryClient } from "@tanstack/react-query";
+import { calendarCorpusQueryOptions } from "./calendar-corpus";
 import { mailDemoApiService } from "@/lib/mail/api-service";
-import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import { getEncryptionSession } from "@/lib/e2ee-payloads";
 import { getActiveE2eeSession } from "@/lib/e2ee-session";
@@ -35,7 +32,7 @@ import {
   classifyMessageEncryption,
   extractMessageBodies,
 } from "@/lib/mail/message-security";
-import { createMailOAuthTokenManager } from "@/lib/mail/oauth-client";
+import { getSearchMailClient } from "@/lib/mail/mail-open-prefetch";
 import type {
   JmapEmailMessage,
   JmapMailbox,
@@ -86,13 +83,11 @@ function sortMailboxes(mailboxes: JmapMailbox[]): JmapMailbox[] {
 }
 
 async function loadCalendarTitleDocuments(
-  signal?: AbortSignal,
+  queryClient: QueryClient,
+  accountId: string,
 ): Promise<TitleIndexDocument[]> {
-  const events = await loadEventSearchCorpus(calendarApiService, {}, signal);
-  return events.flatMap((event) => {
-    const document = eventToTitleIndexDocument(event);
-    return document ? [document] : [];
-  });
+  const events = await queryClient.fetchQuery(calendarCorpusQueryOptions(accountId));
+  return calendarTitleDocuments(events);
 }
 
 async function loadMailTitleDocuments(
@@ -104,16 +99,8 @@ async function loadMailTitleDocuments(
   return collectPrivateMailTitles({
     mailboxIds: mailboxes.map((mailbox) => mailbox.id),
     isCurrent,
-    loadPage: async (mailboxId, position, limit) => {
-      const page = await client.getMailboxMessageIds(session, mailboxId, {
-        limit,
-        position,
-      });
-      const messages = await client.getMessagesByIds(session, page.ids, {
-        includeBodies: false,
-      });
-      return { messages, total: page.total };
-    },
+    loadPage: (mailboxId, position, limit) =>
+      client.getMailboxMessages(session, mailboxId, { limit, position, calculateTotal: true }),
   });
 }
 
@@ -141,6 +128,8 @@ async function loadMailVault(accountId: string, client: StalwartJmapClient, sess
   if (encryptionSession?.userId !== accountId) {
     throw new Error("Account encryption key is unavailable.");
   }
+  const alreadyLoaded = () => mailCryptoWorkerClient.getVerificationContext()?.ownerUserId === accountId;
+  if (alreadyLoaded()) return;
   const remoteBackup = await mailDemoApiService
     .getAccountVaultBackup()
     .catch(() => null);
@@ -156,6 +145,7 @@ async function loadMailVault(accountId: string, client: StalwartJmapClient, sess
   }
   const identities = await client.getIdentities(session);
   if (getActiveE2eeSession() !== encryptionSession) throw new Error("Account encryption session changed.");
+  if (alreadyLoaded()) return;
   await mailCryptoWorkerClient.loadVault({
     ownerUserId: accountId,
     ownAddresses: collectOwnMailAddresses([vault.email, session.username, ...identities.map((identity) => identity.email)]),
@@ -197,65 +187,43 @@ function createBodyLoader(
   };
 }
 
-async function tryCreateMailClient(): Promise<{
-  client: StalwartJmapClient;
-  session: JmapSession;
-} | null> {
-  try {
-    const config = await mailDemoApiService.getConfig();
-    const tokenManager = createMailOAuthTokenManager(config.oauth);
-    const client = new StalwartJmapClient({
-      baseUrl: config.discoveryBaseUrl,
-      getAccessToken: () => tokenManager.getAccessToken(),
-      onUnauthorized: async () => {
-        tokenManager.clear();
-        try {
-          await tokenManager.getAccessToken();
-        } catch {
-          // Indexing can continue with calendar titles only.
-        }
-      },
-    });
-    const session = await client.discoverSession();
-    return { client, session };
-  } catch {
-    return null;
-  }
-}
-
-/** Stored mail documents while the index is switched on, so mailbox search stays on this device; null means search the server. */
-export async function loadLocalMailSearchDocuments(
-  accountId: string,
-): Promise<TitleIndexDocument[]> {
-  const { documents } = await loadPrivateTitleIndex(accountId);
-  return documents.filter((document) => document.source === "mail");
-}
-
 export async function loadPrivateTitleIndex(
   accountId: string,
 ): Promise<PrivateTitleIndexSnapshot> {
   try {
+    const owner = capturePrivateSearchRequest(accountId);
     const key = await store.readKey();
     if (!key) return EMPTY_SNAPSHOT;
     const record = await store.get(TITLE_INDEX_SHARD_ID);
     if (!record) return EMPTY_SNAPSHOT;
 
+    const cached = owner.session && owner.snapshots.get(owner.session);
+    if (owner.isCurrent() && cached &&
+        cached.shard.version === record.shard.version &&
+        cached.shard.algorithm === record.shard.algorithm &&
+        cached.shard.iv === record.shard.iv &&
+        cached.shard.ciphertext === record.shard.ciphertext) {
+      return cached.snapshot;
+    }
     const payload = await decryptSearchShard<TitleIndexShardPayload>(
       key,
       record.shard,
       { additionalData: titleIndexAdditionalData(accountId) },
     );
 
-    return {
+    const coverage = parsePrivateSearchCoverage(payload.coverage);
+    const snapshot = {
       documents: payload.documents,
       indexedAt: payload.indexedAt,
       itemCount: payload.documents.length,
-      pendingBodies:
-        parsePrivateSearchCoverage(payload.coverage).bodies.pendingMessages ??
-        0,
+      pendingBodies: coverage.bodies.pendingMessages ?? 0,
       loadedBodies: 0,
-      coverage: parsePrivateSearchCoverage(payload.coverage),
+      coverage,
     };
+    if (owner.session && owner.isCurrent()) owner.snapshots.set(owner.session, {
+      shard: record.shard, snapshot,
+    });
+    return snapshot;
   } catch {
     return EMPTY_SNAPSHOT;
   }
@@ -264,17 +232,24 @@ export async function loadPrivateTitleIndex(
 export async function rebuildPrivateTitleIndex(input: {
   accountId: string;
   isCurrent?: () => boolean;
-  signal?: AbortSignal;
+  queryClient: QueryClient;
+  bodiesOnly?: boolean;
 }): Promise<PrivateTitleIndexSnapshot> {
   const owner = capturePrivateSearchRequest(input.accountId);
   const request = { ...owner, isCurrent: () => owner.isCurrent() && (input.isCurrent?.() ?? true) };
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
+  const previous = await loadPrivateTitleIndex(input.accountId);
+  const cached = owner.session && owner.snapshots.get(owner.session);
+  const backfill = input.bodiesOnly && cached?.snapshot === previous ? cached : null;
   const [calendarDocuments, mailClient] = await Promise.all([
-    loadCalendarTitleDocuments(input.signal),
-    tryCreateMailClient(),
+    backfill ? previous.documents.filter((doc) => doc.source !== "mail") : loadCalendarTitleDocuments(input.queryClient, input.accountId),
+    getSearchMailClient(input.accountId).catch(() => null),
   ]);
 
-  const mailTitles = mailClient
+  if (backfill && !mailClient) return previous;
+  const mailTitles = backfill
+    ? { documents: previous.documents.filter((doc) => doc.source === "mail"), coverage: previous.coverage }
+    : mailClient
     ? await loadMailTitleDocuments(mailClient.client, mailClient.session, request.isCurrent)
     : { documents: [], coverage: unknownPrivateSearchCoverage() };
   const {
@@ -284,7 +259,7 @@ export async function rebuildPrivateTitleIndex(input: {
   } = mailClient
     ? await refreshMailBodyExcerpts({
         documents: mailTitles.documents,
-        previous: (await loadPrivateTitleIndex(input.accountId)).documents,
+        previous: previous.documents,
         loadBodies: createBodyLoader(
           mailClient.client,
           mailClient.session,
@@ -301,7 +276,7 @@ export async function rebuildPrivateTitleIndex(input: {
   const payload: TitleIndexShardPayload = {
     documents,
     coverage,
-    indexedAt: new Date().toISOString(),
+    indexedAt: (backfill && previous.indexedAt) || new Date().toISOString(),
   };
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   const key = await store.getOrCreateKey();
@@ -316,9 +291,9 @@ export async function rebuildPrivateTitleIndex(input: {
     source: "title",
     accountId: input.accountId,
     shard,
-  });
+  }, backfill?.shard.iv);
 
-  return {
+  const snapshot = {
     documents,
     indexedAt: payload.indexedAt,
     itemCount: documents.length,
@@ -326,6 +301,10 @@ export async function rebuildPrivateTitleIndex(input: {
     loadedBodies,
     coverage,
   };
+  if (owner.session && request.isCurrent()) {
+    owner.snapshots.set(owner.session, { shard, snapshot: { ...snapshot, loadedBodies: 0 } });
+  }
+  return snapshot;
 }
 
 export function mailDocumentToMessageStub(

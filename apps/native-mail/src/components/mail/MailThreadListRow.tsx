@@ -8,17 +8,17 @@ import {
   sameItems,
   sameMailConversation,
   type MailConversation,
-} from "../../lib/mail/conversation-thread";
+} from "@/lib/mail/conversation-thread";
 import type {
   JmapEmailMessage,
   JmapIdentity,
   LabelDef,
-} from "../../lib/mail/types";
+} from "@/lib/mail/types";
 import {
   resolveMailSwipeAccessibilityActions,
   resolveMailSwipeSpec,
   type MailSwipeHandlers,
-} from "../../lib/mail/mail-swipe-actions";
+} from "@/lib/mail/mail-swipe-actions";
 import { MailMessageRow } from "./MailMessageRow";
 import { MailSwipeRow } from "./MailSwipeRow";
 

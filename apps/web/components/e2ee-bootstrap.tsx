@@ -21,6 +21,7 @@ import {
 } from "@/lib/e2ee-password-cache";
 import { endLockedSession } from "@/lib/auth-local-state";
 import { isPasskeyBridgePath } from "@/lib/auth-navigation";
+import { webQueryKeys } from "@/lib/query-keys";
 import { LOGIN_PATH } from "@/lib/app-routes";
 
 const log = createLogger("e2ee-bootstrap");
@@ -32,6 +33,8 @@ function clearCalendarQueries(
   queryClient.removeQueries({ queryKey: CALENDARS_QUERY_KEY });
   queryClient.removeQueries({ queryKey: CATEGORIES_QUERY_KEY });
   queryClient.removeQueries({ queryKey: SETTINGS_QUERY_KEY });
+  queryClient.removeQueries({ queryKey: webQueryKeys.unifiedSearchCalendarCorpus() });
+  queryClient.removeQueries({ queryKey: webQueryKeys.unifiedSearchMailCorpus() });
 }
 
 async function ensureDefaultCalendars(

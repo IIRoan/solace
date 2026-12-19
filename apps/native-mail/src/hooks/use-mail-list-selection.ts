@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { MailConversation } from "../lib/mail/conversation-thread";
-import type { JmapEmailMessage } from "../lib/mail/types";
+import type { MailConversation } from "@/lib/mail/conversation-thread";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 interface MailListSelectionParams {
   mailboxMessages: JmapEmailMessage[];

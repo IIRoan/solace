@@ -10,19 +10,6 @@ export type UnifiedSearchEncryptionStatus =
   | "metadata-only"
   | "decrypt-failed";
 
-export interface UnifiedSearchQuery {
-  q: string;
-  sources?: UnifiedSearchSource[];
-  limit?: number;
-  dateFrom?: string;
-  dateTo?: string;
-  calendarId?: string;
-  mailboxId?: string;
-  hasAttachment?: boolean;
-  from?: string;
-  to?: string;
-}
-
 export interface UnifiedSearchResultBase {
   id: string;
   source: UnifiedSearchSource;

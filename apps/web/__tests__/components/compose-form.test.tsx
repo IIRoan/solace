@@ -23,7 +23,7 @@ jest.mock("@/hooks/use-compose-quoted-inline-images", () => ({
   useComposeQuotedInlineImages: () => undefined,
 }));
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: () => null,
 }));
 
@@ -49,7 +49,7 @@ jest.mock("@workspace/mail-editor", () => ({
   serializeEditorContent: () => "",
 }));
 
-jest.mock("../../components/mail/rich-text-editor", () => {
+jest.mock("@/components/mail/rich-text-editor", () => {
   const { useEffect, useRef } = jest.requireActual<typeof import("react")>("react");
   return {
     RichTextEditor: ({
@@ -71,10 +71,10 @@ jest.mock("../../components/mail/rich-text-editor", () => {
   };
 });
 
-import { ComposeForm } from "../../components/mail/compose-dialog";
-import { getMailComposeBridge } from "../../components/mail/mail-compose-bridge";
-import { MailComposeProvider, useMailComposeChrome } from "../../components/mail/mail-compose-context";
-import type { ComposeScheduling } from "../../components/mail/compose-schedule-popover";
+import { ComposeForm } from "@/components/mail/compose-dialog";
+import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
+import { MailComposeProvider, useMailComposeChrome } from "@/components/mail/mail-compose-context";
+import type { ComposeScheduling } from "@/components/mail/compose-schedule-popover";
 import type { JmapIdentity } from "@/lib/mail/types";
 
 let container: HTMLDivElement;

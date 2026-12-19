@@ -15,8 +15,8 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import type { ListsPageState } from "../../hooks/use-lists-page";
-import { ListsAddInput } from "../lists/ListsAddInput";
+import type { ListsPageState } from "@/hooks/use-lists-page";
+import { ListsAddInput } from "@/components/lists/ListsAddInput";
 import { CALENDAR_BAR_HEIGHT } from "./calendar-bottom-chrome-layout";
 
 export type CalendarScreenMode = "calendar" | "lists";

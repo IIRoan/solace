@@ -367,7 +367,7 @@ function convertColors(value: unknown): unknown {
   return value;
 }
 
-export function toNativeTheme(tokens: ThemeTokens): ThemeTokens {
+function toNativeTheme(tokens: ThemeTokens): ThemeTokens {
   return {
     ...tokens,
     colors: convertColors(tokens.colors) as ThemeTokens["colors"],
@@ -440,58 +440,3 @@ export const nativeMailDarkTheme: ThemeTokens = {
   ...nativeDarkTheme,
   colors: { ...nativeDarkTheme.colors, destructive: "#ff8f8f" },
 };
-
-/** Maps semantic colors to CSS custom property references because web theming is driven by CSS variables. */
-export function toTailwindTheme(tokens: ThemeTokens): Record<string, unknown> {
-  return {
-    colors: {
-      background: "var(--background)",
-      foreground: "var(--foreground)",
-      card: "var(--card)",
-      "card-foreground": "var(--card-foreground)",
-      popover: "var(--popover)",
-      "popover-foreground": "var(--popover-foreground)",
-      primary: "var(--primary)",
-      "primary-foreground": "var(--primary-foreground)",
-      secondary: "var(--secondary)",
-      "secondary-foreground": "var(--secondary-foreground)",
-      muted: "var(--muted)",
-      "muted-foreground": "var(--muted-foreground)",
-      accent: "var(--accent)",
-      "accent-foreground": "var(--accent-foreground)",
-      destructive: "var(--destructive)",
-      "destructive-foreground": "var(--destructive-foreground)",
-      border: "var(--border)",
-      input: "var(--input)",
-      ring: "var(--ring)",
-    },
-    spacing: Object.fromEntries(
-      Object.entries(tokens.spacing).map(([key, value]) => [key, `${value}px`]),
-    ),
-    fontFamily: {
-      sans: tokens.typography.fontFamily.sans,
-      mono: tokens.typography.fontFamily.mono,
-    },
-    fontSize: Object.fromEntries(
-      Object.entries(tokens.typography.fontSize).map(
-        ([key, { size, lineHeight }]) => [
-          key,
-          [`${size}px`, { lineHeight: `${lineHeight}px` }],
-        ],
-      ),
-    ),
-    fontWeight: tokens.typography.fontWeight,
-    borderRadius: Object.fromEntries(
-      Object.entries(tokens.borderRadius).map(([key, value]) => [
-        key,
-        value === 9999 ? "9999px" : `${value}px`,
-      ]),
-    ),
-    boxShadow: Object.fromEntries(
-      Object.entries(tokens.shadows).map(([key, s]) => [
-        key,
-        `${s.offsetX}px ${s.offsetY}px ${s.blurRadius}px ${s.spreadRadius}px ${s.color}`,
-      ]),
-    ),
-  };
-}

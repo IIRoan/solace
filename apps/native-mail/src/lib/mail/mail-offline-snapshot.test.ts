@@ -15,6 +15,7 @@ import {
   hydrateMailOfflineSnapshot,
   isMailOfflineSnapshot,
   isMailOfflineSnapshotKey,
+  subscribeToSnapshotChanges,
 } from "./mail-offline-snapshot";
 import type { MailDecryptResult } from "./mail-crypto";
 import type { JmapEmailMessage } from "./types";
@@ -720,3 +721,22 @@ it.each([
     expect(source.getQueryData(QUERY_KEYS.mailDecrypted("own"))).toEqual(own);
   },
 );
+
+it("coalesces unchanged detail successes but preserves invalidation, reconciliation and sync advances", async () => {
+  const client = new QueryClient();
+  let state = "s1";
+  const schedule = jest.fn();
+  const unsubscribe = subscribeToSnapshotChanges(client, () => state, schedule);
+  const key = QUERY_KEYS.mailMessage("a");
+  client.setQueryData(key, message("a"));
+  client.setQueryData(key, message("a"));
+  expect(schedule).toHaveBeenCalledTimes(1);
+  state = "s2";
+  client.setQueryData(key, message("a"));
+  expect(schedule).toHaveBeenCalledTimes(2);
+  await client.invalidateQueries({ queryKey: key });
+  client.setQueryData(key, message("a"));
+  expect(schedule).toHaveBeenCalledTimes(4);
+  unsubscribe();
+  client.clear();
+});

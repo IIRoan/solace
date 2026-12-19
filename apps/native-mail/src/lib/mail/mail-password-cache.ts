@@ -36,10 +36,6 @@ export async function clearDerivedVaultKey(): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Decrypted PGP private key cache (chunked — SecureStore limit is ~2 KB/item)
-// ---------------------------------------------------------------------------
-
 const PGP_KEY_CHUNK_SIZE = 1800;
 
 /** Caches the unprotected armored PGP key in 1 800-char chunks to fit SecureStore's ~2 KB item limit. */

@@ -1,13 +1,13 @@
 import { useMemo } from "react";
-import { StyleSheet, type TextStyle, type ViewStyle } from "react-native";
+import { type TextStyle } from "react-native";
 import {
   mailDarkPalette,
   mailLightPalette,
   type MailPaletteTokens,
   type ThemeTokens,
 } from "@workspace/design-tokens";
-import { LAYOUT_ICON } from "../../lib/app-layout";
-import { useTheme } from "../../providers/ThemeProvider";
+import { LAYOUT_ICON } from "@workspace/native-core/lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 export const MAIL_ICON = {
   headerMenu: LAYOUT_ICON.menu,
@@ -152,12 +152,5 @@ export function mailTypography(theme: ThemeTokens) {
       textTransform: "uppercase" as const,
       color: theme.colors.mutedForeground,
     },
-  };
-}
-
-export function createMailHairlineBorder(theme: ThemeTokens): ViewStyle {
-  return {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: mailColors(theme).border,
   };
 }

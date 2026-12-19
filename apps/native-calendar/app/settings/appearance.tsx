@@ -1,4 +1,4 @@
-import { CalendarAppearanceSettingsContent } from "../../src/components/settings/sections/CalendarAppearanceSettingsContent";
+import { CalendarAppearanceSettingsContent } from "@/components/settings/sections/CalendarAppearanceSettingsContent";
 
 export default function AppearanceSettingsScreen() {
   return <CalendarAppearanceSettingsContent />;

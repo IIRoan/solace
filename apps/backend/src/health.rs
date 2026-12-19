@@ -139,7 +139,12 @@ pub async fn root_redirect(State(state): State<AppState>, RawQuery(query): RawQu
         .filter(|value| !value.is_empty());
     let frontend = &state.config.frontend_url;
     let location = match error {
-        Some(error) => format!("{frontend}/login?error={error}"),
+        Some(error) => {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("error", &error)
+                .finish();
+            format!("{frontend}/login?{query}")
+        }
         None => frontend.clone(),
     };
     let mut response = StatusCode::FOUND.into_response();

@@ -6,7 +6,6 @@ import {
   planImageMetadataStrip,
   type ReencodedImageType,
 } from "@workspace/calendar-core";
-import { decodeBase64ToBytes } from "./binary-utils";
 
 export type PickedImageFile = { name: string; type: string | undefined; bytes: Uint8Array };
 
@@ -15,10 +14,10 @@ export type StrippedImageFile = PickedImageFile & { notice?: string };
 
 // Lazy so a JS update on an older binary without these native modules fails here, not at launch.
 const loadImageModules = () =>
-  Promise.all([import("expo-image-manipulator"), import("expo-file-system/legacy")]);
+  Promise.all([import("expo-image-manipulator"), import("expo-file-system/legacy"), import("expo-file-system")]);
 
 async function reencode(
-  [{ ImageManipulator, SaveFormat }, FileSystem]: Awaited<ReturnType<typeof loadImageModules>>,
+  [{ ImageManipulator, SaveFormat }, FileSystem, { File }]: Awaited<ReturnType<typeof loadImageModules>>,
   uri: string,
   outputType: ReencodedImageType,
 ): Promise<Uint8Array> {
@@ -36,12 +35,15 @@ async function reencode(
   const saved = await image.saveAsync({
     format,
     compress: IMAGE_REENCODE_JPEG_QUALITY,
-    base64: true,
   });
   // The saved copy is plaintext in the cache, so it never outlives this call.
-  await FileSystem.deleteAsync(saved.uri, { idempotent: true }).catch(() => undefined);
-  if (!saved.base64) throw new Error("Image encoding returned no data");
-  return decodeBase64ToBytes(saved.base64);
+  try {
+    const bytes = await new File(saved.uri).bytes();
+    if (!bytes.length) throw new Error("Image encoding returned no data");
+    return bytes;
+  } finally {
+    await FileSystem.deleteAsync(saved.uri, { idempotent: true }).catch(() => undefined);
+  }
 }
 
 /** Re-encodes a picked still photo so its location and camera metadata stay on this device; anything that fails is attached as is with a notice. */

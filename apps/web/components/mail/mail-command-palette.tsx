@@ -7,10 +7,10 @@ import {
 } from "@workspace/ui/components/ui/dialog";
 import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { usePaletteBeside } from "@/hooks/use-palette-beside";
-import { PaletteBesidePanes } from "../command-palette/palette-beside";
-import { PALETTE_BESIDE_DIALOG_CLASS } from "../command-palette/palette-styles";
-import { CommandPaletteSettingsList } from "../command-palette/settings-list";
-import { TransitionContainer } from "../command-palette/transition-container";
+import { PaletteBesidePanes } from "@/components/command-palette/palette-beside";
+import { PALETTE_BESIDE_DIALOG_CLASS } from "@/components/command-palette/palette-styles";
+import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
+import { TransitionContainer } from "@/components/command-palette/transition-container";
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import {
   MailCommandPaletteViewContent,

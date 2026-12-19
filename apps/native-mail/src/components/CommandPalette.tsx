@@ -31,16 +31,16 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { MailFilterPage, MailSearchFilterSection } from "./command-palette/MailSearchFilters";
-import { useMailSelection } from "../providers/MailSelectionProvider";
-import { useMailAccount, useMailRuntime } from "../lib/mail/use-mail";
-import { useLabels } from "../lib/mail/use-labels";
-import { formatMessageDate } from "../lib/mail/mail-helpers";
-import { mailMessageRoute } from "../lib/mail-routes";
-import { useNativeTitleIndex } from "../hooks/use-native-title-index";
+import { useMailSelection } from "@/providers/MailSelectionProvider";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
+import { useLabels } from "@/lib/mail/use-labels";
+import { formatMessageDate } from "@/lib/mail/mail-helpers";
+import { mailMessageRoute } from "@/lib/mail-routes";
+import { useNativeTitleIndex } from "@/hooks/use-native-title-index";
 import {
   mergePaletteSearchResults,
   type NativePaletteSearchResult,
-} from "../lib/search/palette-search";
+} from "@/lib/search/palette-search";
 import { usePaletteMailSearch } from "./command-palette/use-palette-mail-search";
 
 const SEARCH_MIN_LENGTH = 2;

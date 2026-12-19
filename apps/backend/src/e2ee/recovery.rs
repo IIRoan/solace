@@ -20,17 +20,11 @@ use crate::instant;
 use crate::state::AppState;
 
 const AUTH_KEY_PREFIX: &str = crate::crypto_policy::RECOVERY_AUTH_KEY_PREFIX;
-const AUTH_KEY_CHARS: usize = 43;
 const VERIFIER_SUFFIX: &str = "scrypt:";
 
 /// `rk2:` and 32 base64url bytes, as `deriveRecoveryAuthKey` in `@workspace/e2ee` writes it.
 fn is_auth_key(value: &str) -> bool {
-    value.strip_prefix(AUTH_KEY_PREFIX).is_some_and(|key| {
-        key.len() == AUTH_KEY_CHARS
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    })
+    password::has_key_format(value, AUTH_KEY_PREFIX)
 }
 
 fn stored_verifier(kit: &user_recovery_kit::Model) -> Option<&str> {
@@ -240,7 +234,8 @@ async fn verified<C: ConnectionTrait>(
     recovery_auth_key: &str,
     lock: bool,
 ) -> Result<Option<(user::Model, user_recovery_kit::Model)>, AppError> {
-    let lookup = user::Entity::find().filter(user::Column::Email.eq(email.trim().to_lowercase()));
+    let lookup =
+        user::Entity::find().filter(user::Column::Email.eq(crate::addresses::normalize(email)));
     let user = if lock {
         lookup.lock_exclusive()
     } else {

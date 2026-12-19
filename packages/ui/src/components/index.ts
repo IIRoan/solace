@@ -12,7 +12,6 @@ export { EventCalendar } from "./calendar/event-calendar";
 export { MobileEventCalendar } from "./calendar/mobile-event-calendar";
 export { MobileCalendarWrapper } from "./calendar/mobile-calendar-wrapper";
 export { EventItem } from "./calendar/event-item";
-export { EventsPopup } from "./calendar/events-popup";
 export { DraggableEvent } from "./calendar/draggable-event";
 export { DroppableCell } from "./calendar/droppable-cell";
 export { CalendarSkeleton } from "./calendar/calendar-skeleton";

@@ -84,10 +84,10 @@ jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
 jest.mock("./calendar/useCurrentDateTime", () => ({
   useCurrentDateTime: () => mockToday,
 }));
-jest.mock("../hooks/use-calendar-management", () => ({
+jest.mock("@/hooks/use-calendar-management", () => ({
   useCalendars: () => ({ data: [] }),
 }));
-jest.mock("../hooks/use-mini-calendar-pages", () => ({
+jest.mock("@/hooks/use-mini-calendar-pages", () => ({
   useMiniCalendarPages: ({ committedIndex }: { committedIndex: number }) => {
     if (mockSuspend && committedIndex === 1) throw mockPending;
     return { pages: [], windowStartIndex: 0 };

@@ -30,7 +30,7 @@ jest.mock("lucide-react", () => {
   };
 });
 
-jest.mock("../ui/popover", () => {
+jest.mock("@workspace/ui/components/ui/popover", () => {
   const React = require("react");
 
   return {

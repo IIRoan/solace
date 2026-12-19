@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { addDays, eachDayOfInterval, startOfMonth, startOfWeek } from "date-fns";
 import {
   buildPaddedCalendarMonthRanges,
   getCalendarMonthKey,
   getZonedDayUtcBounds,
 } from "@workspace/calendar-core";
-import type { CalendarEvent } from "../components/calendar/types";
+import type { CalendarEvent } from "@workspace/ui/components/calendar/types";
 import {
   buildMiniCalendarDayEventsMap,
   toMiniCalendarDayKey,
@@ -28,17 +28,22 @@ interface UseMiniCalendarMonthDataOptions {
   calendars?: CalendarEntry[];
   visibleCalendarIds?: ReadonlySet<string>;
   getCachedEventsForRange?: (range: DateRange) => CalendarEvent[] | undefined;
+  /** Calls back when cached events may have changed; returns the unsubscribe. */
+  subscribeToCachedEvents?: (onChange: () => void) => () => void;
   prefetchRange?: (range: DateRange) => void;
   rangeChangeDebounceMs?: number;
   weekStartDay?: number;
   timezone: string;
 }
 
+const subscribeToNothing = () => () => {};
+
 export function useMiniCalendarMonthData({
   calendarMonth,
   calendars,
   visibleCalendarIds,
   getCachedEventsForRange,
+  subscribeToCachedEvents,
   prefetchRange,
   rangeChangeDebounceMs = 120,
   weekStartDay = 1,
@@ -64,18 +69,11 @@ export function useMiniCalendarMonthData({
 
   const monthKey = getCalendarMonthKey(calendarMonth);
 
-  // Track which grid range we last fetched
-  const lastFetchedKeyRef = useRef<string | null>(null);
-
-  // When the grid changes, prefetch events for this range and adjacent months
   useEffect(() => {
     if (!prefetchRange) return;
-
-    const monthKey = getCalendarMonthKey(calendarMonth);
-    if (lastFetchedKeyRef.current === monthKey) return;
-    lastFetchedKeyRef.current = monthKey;
-
+    let cancelled = false;
     const run = () => {
+      if (cancelled) return;
       for (const range of buildPaddedCalendarMonthRanges(calendarMonth, {
         adjacentMonthDepth: 2,
         timezone,
@@ -92,75 +90,51 @@ export function useMiniCalendarMonthData({
       }
     }, rangeChangeDebounceMs);
 
-    return () => window.clearTimeout(timeoutId);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
   }, [calendarMonth, prefetchRange, rangeChangeDebounceMs, timezone]);
 
-  // Periodically check for new cached data to pick up prefetch results
-  const [cacheBuster, setCacheBuster] = useState(0);
-  const lastEventCountRef = useRef(0);
-
-  useEffect(() => {
-    if (!getCachedEventsForRange) return;
-
-    const check = () => {
-      const cached = getCachedEventsForRange(gridRange);
-      const count = cached?.length ?? 0;
-      if (count !== lastEventCountRef.current) {
-        lastEventCountRef.current = count;
-        setCacheBuster((v) => v + 1);
-      }
+  const readSnapshot = useMemo(() => {
+    let previous: CalendarEvent[] | undefined;
+    return () => {
+      const next = getCachedEventsForRange?.(gridRange);
+      // Merging padded months creates a fresh array even for unrelated cache writes.
+      if (
+        previous &&
+        next &&
+        previous.length === next.length &&
+        previous.every((event, index) => event === next[index])
+      ) return previous;
+      previous = next;
+      return next;
     };
-
-    // Check immediately
-    check();
-
-    // Then poll at a low frequency
-    const intervalId = window.setInterval(check, 1000);
-    return () => window.clearInterval(intervalId);
   }, [getCachedEventsForRange, gridRange]);
+  const cachedEvents = useSyncExternalStore(
+    subscribeToCachedEvents ?? subscribeToNothing,
+    readSnapshot,
+    () => undefined,
+  );
 
-  // Build a calendar color lookup map
   const calendarColorMap = useMemo(() => {
     if (!calendars) return new Map<string, string>();
     return new Map(calendars.map((cal) => [cal.id, cal.color || ""]));
   }, [calendars]);
 
-  // Build the day-to-events map from cached data
-  const dayEventsMap = useMemo(() => {
-    // Reference cacheBuster to trigger re-computation
-    void cacheBuster;
-
-    if (!getCachedEventsForRange) {
-      return buildMiniCalendarDayEventsMap({
+  const dayEventsMap = useMemo(
+    () =>
+      buildMiniCalendarDayEventsMap({
         days: grid.days,
         gridStart: grid.start,
         gridEnd: grid.end,
+        cachedEvents,
         calendarColorMap,
         visibleCalendarIds,
         timezone,
-      });
-    }
-
-    const cachedEvents = getCachedEventsForRange(gridRange);
-
-    return buildMiniCalendarDayEventsMap({
-      days: grid.days,
-      gridStart: grid.start,
-      gridEnd: grid.end,
-      cachedEvents,
-      calendarColorMap,
-      visibleCalendarIds,
-      timezone,
-    });
-  }, [
-    grid,
-    gridRange,
-    getCachedEventsForRange,
-    cacheBuster,
-    calendarColorMap,
-    visibleCalendarIds,
-    timezone,
-  ]);
+      }),
+    [grid, cachedEvents, calendarColorMap, visibleCalendarIds, timezone],
+  );
 
   return { grid, dayEventsMap, monthKey, toDayKey: toMiniCalendarDayKey };
 }

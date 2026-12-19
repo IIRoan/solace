@@ -210,7 +210,7 @@ jest.mock("@/components/calendar-with-data", () => ({
   CalendarWithData: () => null,
 }));
 jest.mock("@/components/settings-provider", () => ({
-  SettingsProvider: MockContainer,
+  SettingsProvider: jest.fn(MockContainer),
 }));
 jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: null }),
@@ -233,11 +233,12 @@ import { completeAuthNavigation } from "@/lib/auth-navigation";
 import { signOutAndClearLocalState } from "@/lib/auth-local-state";
 import { renderToString } from "react-dom/server";
 import { CalendarShell } from "@/app/(app)/calendar/_client";
+import { SettingsProvider } from "@/components/settings-provider";
 import { HomeAppClient } from "@/app/(app)/home/home-client";
 import { HomePageClient } from "@/app/home-page-client";
 import { LandingSessionRedirect } from "@/components/landing/landing-session-redirect";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
-import { authSessionDataFixture } from "../mocks/auth-session";
+import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 
 const mockUseSession = jest.mocked(useSession);
 const mockCompleteAuthNavigation = jest.mocked(completeAuthNavigation);
@@ -449,6 +450,7 @@ describe("auth redirects with route transitions", () => {
       true,
     );
     expect(mockCompleteAuthNavigation).not.toHaveBeenCalled();
+    expect(SettingsProvider).not.toHaveBeenCalled();
 
     setSession(null);
     renderPage(

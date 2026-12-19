@@ -4,8 +4,8 @@ import {
   createMailboxNameCipher,
   isSealedMailboxName,
 } from "@workspace/calendar-core";
-import { StalwartJmapClient } from "../../lib/mail/jmap-client";
-import type { JmapSession } from "../../lib/mail/types";
+import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { JmapSession } from "@/lib/mail/types";
 
 const session: JmapSession = {
   apiUrl: "http://localhost:4001/api/mail/jmap/",

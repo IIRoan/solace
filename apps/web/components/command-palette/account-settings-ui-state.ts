@@ -108,37 +108,3 @@ export function profileUiReducer(
       return state;
   }
 }
-
-export type DangerZoneUiState = {
-  showResetConfirm: boolean;
-  showDeleteConfirm: boolean;
-};
-
-export type DangerZoneUiAction =
-  | { type: "openResetConfirm" }
-  | { type: "openDeleteConfirm" }
-  | { type: "closeResetConfirm" }
-  | { type: "closeDeleteConfirm" };
-
-export const initialDangerZoneUiState: DangerZoneUiState = {
-  showResetConfirm: false,
-  showDeleteConfirm: false,
-};
-
-export function dangerZoneUiReducer(
-  state: DangerZoneUiState,
-  action: DangerZoneUiAction,
-): DangerZoneUiState {
-  switch (action.type) {
-    case "openResetConfirm":
-      return { showResetConfirm: true, showDeleteConfirm: false };
-    case "openDeleteConfirm":
-      return { showResetConfirm: false, showDeleteConfirm: true };
-    case "closeResetConfirm":
-      return { ...state, showResetConfirm: false };
-    case "closeDeleteConfirm":
-      return { ...state, showDeleteConfirm: false };
-    default:
-      return state;
-  }
-}

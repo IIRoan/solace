@@ -24,9 +24,6 @@ export const LAYOUT_METRICS = {
   headerMinHeight: 48,
 } as const;
 
-/** @deprecated Use {@link LAYOUT_ICON}. */
-export const SURFACE_ICON = LAYOUT_ICON;
-
 export function layoutScreen(theme: ThemeTokens): ViewStyle {
   return {
     flex: 1,
@@ -45,9 +42,6 @@ export function layoutHeaderInsets(theme: ThemeTokens) {
     paddingVertical: theme.spacing["2"],
   };
 }
-
-/** @deprecated Use {@link layoutHeaderInsets}. */
-export const surfaceHeaderInsets = layoutHeaderInsets;
 
 export function layoutHeaderShell(
   theme: ThemeTokens,
@@ -69,52 +63,12 @@ export function layoutHairlineBorder(theme: ThemeTokens) {
   };
 }
 
-/** @deprecated Use {@link layoutHairlineBorder}. */
-export const surfaceHeaderBorder = layoutHairlineBorder;
-
-export function layoutSectionSeparator(theme: ThemeTokens): ViewStyle {
-  return {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: theme.colors.border,
-  };
-}
-
-/** @deprecated Use {@link layoutSectionSeparator}. */
-export const surfaceSectionSeparator = layoutSectionSeparator;
-
-export function layoutListSeparator(theme: ThemeTokens): ViewStyle {
-  return {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: theme.colors.border + "80",
-  };
-}
-
-/** @deprecated Use {@link layoutListSeparator}. */
-export const surfaceListSeparator = layoutListSeparator;
-
 /** Default padding for stack scroll areas (settings, CRUD lists). */
 export function layoutScrollContent(theme: ThemeTokens): ViewStyle {
   return {
     paddingHorizontal: theme.spacing["4"],
     paddingBottom: theme.spacing["8"],
     gap: theme.spacing["3"],
-  };
-}
-
-/** Padding for full-screen forms (event editor, compose body). */
-export function layoutFormContent(theme: ThemeTokens): ViewStyle {
-  return {
-    paddingHorizontal: theme.spacing["4"],
-    paddingBottom: theme.spacing["6"],
-    gap: theme.spacing["3"],
-  };
-}
-
-/** Hairline row separator inside forms (compose fields). */
-export function layoutFormFieldBorder(theme: ThemeTokens): ViewStyle {
-  return {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
   };
 }
 

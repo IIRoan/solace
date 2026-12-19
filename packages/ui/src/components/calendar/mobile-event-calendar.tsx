@@ -3,11 +3,11 @@
 import { createLogger } from "@workspace/logger";
 import { resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
 import { RefreshCw } from "lucide-react";
-import { toast } from "../../lib/toast";
+import { toast } from "@workspace/ui/lib/toast";
 
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { ErrorBoundary } from "../ui/error-boundary";
+import { cn } from "@workspace/ui/lib/utils";
+import { Button } from "@workspace/ui/components/ui/button";
+import { ErrorBoundary } from "@workspace/ui/components/ui/error-boundary";
 import { useCalendarContext } from "./calendar-context";
 import { CalendarDndProvider } from "./calendar-dnd-context";
 import { CalendarSkeleton } from "./calendar-skeleton";
@@ -22,7 +22,6 @@ import {
 } from "./event-calendar-mutations";
 import { MobileEventCalendarViews } from "./mobile-event-calendar-views";
 import { useCalendarShortcuts } from "./use-calendar-view-shortcuts";
-import type { EventNotification } from "./notification-manager";
 import type { CalendarEvent, CalendarView } from "./types";
 import { addMinutesToDate } from "./utils";
 
@@ -37,18 +36,13 @@ function reloadWindow() {
 
 export interface MobileEventCalendarProps {
   className?: string;
-  initialView?: CalendarView;
   currentDateOverride?: Date;
   events?: CalendarEvent[];
-  categories?: unknown[];
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onCreateEvent?: (event: unknown) => Promise<unknown>;
   onUpdateEvent?: (id: string, event: unknown) => Promise<unknown>;
   onMoveRecurringEvent?: MoveRecurringCalendarEvent;
-  onCreateCategory?: (category: unknown) => Promise<unknown>;
-  onDateRangeChange?: (dateRange: { start: Date; end: Date }) => void;
   showWeekNumbers?: boolean;
   compactView?: boolean;
   timeFormat: TimeFormat;
@@ -57,11 +51,6 @@ export interface MobileEventCalendarProps {
   weekStartDay?: number;
   workingDays?: number[];
   timezone?: string;
-  onLoadNotifications?: (eventId: string) => Promise<EventNotification[]>;
-  onUpdateNotifications?: (
-    eventId: string,
-    notifications: EventNotification[],
-  ) => Promise<void>;
   onEventEdit?: (
     event: CalendarEvent,
     options?: {

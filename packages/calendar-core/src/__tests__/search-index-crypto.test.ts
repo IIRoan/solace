@@ -1,5 +1,7 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
+import { base64UrlToBytes, setBase64Decoder } from "../byte-encoding";
 import {
+  bytesToBase64Url,
   decryptSearchShard,
   encryptSearchShard,
   exportLocalSearchIndexKey,
@@ -8,6 +10,35 @@ import {
 } from "../search-index-crypto";
 
 describe("private search shard crypto", () => {
+  it.each([0, 1, 2, 3, 0x8001, 0x10003])("preserves base64url bytes across chunks (%i)", (size) => {
+    const bytes = new Uint8Array(size);
+    for (let offset = 0; offset < size; offset += 32768) crypto.getRandomValues(bytes.subarray(offset, offset + 32768));
+    const encoded = bytesToBase64Url(bytes);
+    expect(encoded).toBe(Buffer.from(bytes).toString("base64url"));
+    expect(Buffer.from(base64UrlToBytes(encoded)).equals(bytes)).toBe(true);
+  });
+
+  it("uses the native decoder for base64url and keeps rejecting malformed input", () => {
+    const decode = jest.fn((_value: string) => new Uint8Array([251, 255]).buffer);
+    setBase64Decoder(decode);
+    try {
+      expect(base64UrlToBytes("-_8")).toEqual(new Uint8Array([251, 255]));
+      expect(decode).toHaveBeenCalledWith("+/8=");
+      expect(() => base64UrlToBytes("-@8")).toThrow();
+      expect(decode).toHaveBeenCalledTimes(1);
+    } finally {
+      setBase64Decoder(null);
+    }
+  });
+
+  it("round-trips a shard spanning multiple base64 encoding chunks", async () => {
+    const key = await generateLocalSearchIndexKey();
+    const payload = { body: "café".repeat(18_000) };
+    const shard = await encryptSearchShard(key, payload);
+    expect(shard.ciphertext).toMatch(/^[A-Za-z0-9_-]+$/);
+    await expect(decryptSearchShard(key, shard)).resolves.toEqual(payload);
+  });
+
   it("round-trips a title shard without storing plaintext", async () => {
     const key = await generateLocalSearchIndexKey();
     const payload = {

@@ -10,20 +10,20 @@ import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone"
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserWeekStartDay } from "@workspace/native-core/hooks/use-user-week-start-day";
 import { sheetCompactBottomPadding } from "@workspace/native-core/components/sheet/sheet-padding";
-import { useMailCompose } from "../providers/MailComposeProvider";
-import { useMailSelection } from "../providers/MailSelectionProvider";
-import { useMailMutations } from "../lib/mail/use-mail";
-import { useLabels } from "../lib/mail/use-labels";
-import { mailDayHeadings } from "../lib/mail/list-day-headings";
+import { useMailCompose } from "@/providers/MailComposeProvider";
+import { useMailSelection } from "@/providers/MailSelectionProvider";
+import { useMailMutations } from "@/lib/mail/use-mail";
+import { useLabels } from "@/lib/mail/use-labels";
+import { mailDayHeadings } from "@/lib/mail/list-day-headings";
 import {
   getMailboxDisplayName,
   getPrimaryMailboxId,
   isSpamMailboxRole,
   sortMailboxes,
-} from "../lib/mail/mail-helpers";
-import { emptyMailboxResultMessage } from "../lib/mail/mail-action-messages";
-import { filterVisibleMailboxes } from "../lib/mail/mailbox-management";
-import { mailBottomBarTotalHeight } from "../components/mail/mail-bottom-action-bar-layout";
+} from "@/lib/mail/mail-helpers";
+import { emptyMailboxResultMessage } from "@/lib/mail/mail-action-messages";
+import { filterVisibleMailboxes } from "@/lib/mail/mailbox-management";
+import { mailBottomBarTotalHeight } from "@/components/mail/mail-bottom-action-bar-layout";
 import { useHiddenMailboxIds } from "./use-hidden-mailbox-ids";
 import { useMailAccountState } from "./use-mail-account-state";
 import { useMailBulkActions } from "./use-mail-bulk-actions";
@@ -34,8 +34,9 @@ import { useScheduledMailSends } from "./use-scheduled-mail-sends";
 import { useMailRowHandlers } from "./use-mail-row-handlers";
 import { useMailSwipeMove } from "./use-mail-swipe-move";
 import { useMailUndoToast } from "./use-mail-undo-toast";
+import { useZonedDayKey, zonedDayKeyInstant } from "./use-zoned-day-key";
 import { useMailboxThreadRows } from "./use-mailbox-thread-rows";
-import type { JmapIdentity, JmapMailbox } from "../lib/mail/types";
+import type { JmapIdentity, JmapMailbox } from "@/lib/mail/types";
 
 type ListSheetView = "bulkMore" | "bulkMove" | "bulkLabel" | "swipeMove" | null;
 
@@ -84,7 +85,9 @@ export function useMailListController() {
     timezone,
   });
 
+  const dayKey = useZonedDayKey(timezone);
   const list = useMailboxThreadRows({
+    dayKey,
     runtime,
     mailboxId: resolvedMailboxId,
     searchActive: search.fieldSearchActive,
@@ -116,7 +119,7 @@ export function useMailListController() {
 
   const mailboxes = runtime?.mailboxes ?? NO_MAILBOXES;
   const selectedMailbox = mailboxes.find((m) => m.id === resolvedMailboxId);
-  const trashMailboxId = mailboxes.find((m) => m.role === "trash")?.id ?? null;
+  const trashMailboxId = getPrimaryMailboxId(mailboxes, "trash");
   const isInTrash = resolvedMailboxId === trashMailboxId;
 
   const bulk = useMailBulkActions({
@@ -216,7 +219,7 @@ export function useMailListController() {
 
   const dayHeadings = mailDayHeadings(
     list.threadRows,
-    new Date(),
+    zonedDayKeyInstant(dayKey, timezone),
     timezone,
     weekStartDay,
   );

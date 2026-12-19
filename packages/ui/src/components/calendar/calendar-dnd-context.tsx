@@ -46,8 +46,6 @@ type CalendarDndContextType = {
   activeView: CalendarView | null;
   currentTime: Date | null;
   eventHeight: number | null;
-  isMultiDay: boolean;
-  multiDayWidth: number | null;
   dragHandlePosition: {
     x?: number;
     y?: number;
@@ -66,8 +64,6 @@ const CalendarDndContext = createContext<CalendarDndContextType>({
   activeView: null,
   currentTime: null,
   eventHeight: null,
-  isMultiDay: false,
-  multiDayWidth: null,
   dragHandlePosition: null,
   updateEvent: () => {},
 });
@@ -93,8 +89,6 @@ export function CalendarDndProvider({
   const [activeView, setActiveView] = useState<CalendarView | null>(null);
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
   const [eventHeight, setEventHeight] = useState<number | null>(null);
-  const [isMultiDay, setIsMultiDay] = useState(false);
-  const [multiDayWidth, setMultiDayWidth] = useState<number | null>(null);
   const [dragHandlePosition, setDragHandlePosition] = useState<{
     x?: number;
     y?: number;
@@ -139,15 +133,11 @@ export function CalendarDndProvider({
       event: calendarEvent,
       view,
       height,
-      isMultiDay: eventIsMultiDay,
-      multiDayWidth: eventMultiDayWidth,
       dragHandlePosition: eventDragHandlePosition,
     } = active.data.current as {
       event: CalendarEvent;
       view: CalendarView;
       height?: number;
-      isMultiDay?: boolean;
-      multiDayWidth?: number;
       dragHandlePosition?: {
         x?: number;
         y?: number;
@@ -162,8 +152,6 @@ export function CalendarDndProvider({
     setActiveId(active.id);
     setActiveView(view);
     setCurrentTime(new Date(calendarEvent.start));
-    setIsMultiDay(eventIsMultiDay || false);
-    setMultiDayWidth(eventMultiDayWidth || null);
     setDragHandlePosition(eventDragHandlePosition || null);
 
     if (height) {
@@ -234,8 +222,6 @@ export function CalendarDndProvider({
       setActiveView(null);
       setCurrentTime(null);
       setEventHeight(null);
-      setIsMultiDay(false);
-      setMultiDayWidth(null);
       setDragHandlePosition(null);
       return;
     }
@@ -325,8 +311,6 @@ export function CalendarDndProvider({
       setActiveView(null);
       setCurrentTime(null);
       setEventHeight(null);
-      setIsMultiDay(false);
-      setMultiDayWidth(null);
       setDragHandlePosition(null);
     }
   };
@@ -338,8 +322,6 @@ export function CalendarDndProvider({
       activeView,
       currentTime,
       eventHeight,
-      isMultiDay,
-      multiDayWidth,
       dragHandlePosition,
       updateEvent: onEventUpdate,
     }),
@@ -349,8 +331,6 @@ export function CalendarDndProvider({
       activeView,
       currentTime,
       eventHeight,
-      isMultiDay,
-      multiDayWidth,
       dragHandlePosition,
       onEventUpdate,
     ],
@@ -372,8 +352,7 @@ export function CalendarDndProvider({
             <div
               style={{
                 height: eventHeight ? `${eventHeight}px` : "auto",
-                width:
-                  isMultiDay && multiDayWidth ? `${multiDayWidth}%` : "100%",
+                width: "100%",
               }}
             >
               <EventItem

@@ -6,11 +6,11 @@ import {
 } from "@workspace/calendar-core";
 import { Clock } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
-import { SenderAvatar } from "../mail-avatar";
-import { RecipientPopover } from "../recipient-popover";
+import { SenderAvatar } from "@/components/mail/mail-avatar";
+import { RecipientPopover } from "@/components/mail/recipient-popover";
 import { MailSignatureBadge, MailSignerPrompt } from "./mail-signature-badge";
-import { AuthResultsBadge } from "../auth-results-badge";
-import { formatMessageDate } from "../mail-helpers";
+import { AuthResultsBadge } from "@/components/mail/auth-results-badge";
+import { formatMessageDate } from "@/components/mail/mail-helpers";
 import { READER_COLUMN_CLASS } from "./constants";
 import { MessageReaderMobileActionsDrawer } from "./message-reader-mobile-actions-drawer";
 import { MessageReaderRecipients } from "./message-reader-recipients";
@@ -18,7 +18,7 @@ import { MessageReaderUnsubscribeLine } from "./message-reader-unsubscribe";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 
 export function MessageReaderHeader({
   controller,

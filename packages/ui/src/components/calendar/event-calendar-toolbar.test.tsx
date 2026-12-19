@@ -11,7 +11,7 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 
 import { EventCalendarToolbar } from "./event-calendar-toolbar";
-import { MobileTopNav } from "../navigation/mobile-top-nav";
+import { MobileTopNav } from "@workspace/ui/components/navigation/mobile-top-nav";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

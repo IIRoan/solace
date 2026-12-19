@@ -10,9 +10,9 @@ import {
 } from "@workspace/ui/components/ui/select";
 import { cn } from "@workspace/ui/lib/utils";
 import { format } from "date-fns";
-import type { RecurrenceRule, RecurrenceFrequency } from "@/lib/types/calendar";
+import type { RecurrenceRule, RecurrenceFrequency } from "@workspace/calendar-core";
 
-import { chipClass, fieldClass } from "../event-editor/event-editor-styles";
+import { chipClass, fieldClass } from "@/components/event-editor/event-editor-styles";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 
 const WEEKDAYS = [

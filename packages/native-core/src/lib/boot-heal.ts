@@ -1,9 +1,5 @@
+import { COOKIE_STORE_KEY, BA_CHUNK_MARKER } from "./auth-storage-keys";
 import * as SecureStore from "expo-secure-store";
-import { AUTH_STORAGE_PREFIX } from "./constants";
-
-/** Matches `@better-auth/expo` storageAdapter chunking. */
-const BA_CHUNK_MARKER = "\u0001ba-chunks:";
-const COOKIE_STORE_KEY = `${AUTH_STORAGE_PREFIX}_cookie`;
 
 function isLegacyChunkMeta(raw: string): boolean {
   return /^\d+$/.test(raw);

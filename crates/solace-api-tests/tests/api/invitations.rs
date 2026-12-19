@@ -380,13 +380,16 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
             "When: Mon Mar 2, 2099 · 10:00 AM – 11:00 AM (CET)"
         );
         assert_eq!(lines[4], "Location: Room 1");
-        assert!(mail.text.contains("\n\nAgenda\nItems\n\n"));
+        assert!(
+            mail.text.contains("\n\nAgenda\nItems\n\n"),
+            "missing invitation agenda"
+        );
         assert!(
             mail.text.ends_with(&format!(
                 "Open event: {}/calendar?eventId={}\n\nAn ICS calendar invite is attached.",
                 app.origin, event.id
             )),
-            "invitation must end with the event link and attachment notice"
+            "missing invitation link or attachment notice"
         );
         assert_eq!(mail.attachment_name.as_deref(), Some("invite.ics"));
         let ics = unfold(mail.ics.as_deref().expect("ics"));
@@ -408,7 +411,7 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         ] {
             assert!(
                 ics.split("\r\n").any(|l| l == line),
-                "missing invitation property"
+                "expected ICS property missing"
             );
         }
     }
@@ -768,6 +771,29 @@ async fn participant_pictures_never_expose_remote_urls() {
 }
 
 #[tokio::test]
+async fn concurrent_imports_of_one_invitation_keep_separate_copies() {
+    let app = TestApp::spawn().await;
+    let mut first = app.user().await;
+    let mut second = app.user().await;
+    let organizer = guest();
+    let uid = hex(16);
+    let request =
+        |email: &str| import_request(request_ics(&uid, "REQUEST", &organizer, email), None);
+    let first_request = request(&first.email);
+    let second_request = request(&second.email);
+    let (a, b) = tokio::join!(
+        import(&mut first, &first_request),
+        import(&mut second, &second_request)
+    );
+    assert_eq!(a, summary(1, 0, &[]));
+    assert_eq!(b, summary(1, 0, &[]));
+    for user in [&mut first, &mut second] {
+        let copy = lookup(user, &uid).await.expect("staged invitation");
+        assert_eq!(copy.user_id.0, user.id);
+    }
+}
+
+#[tokio::test]
 async fn staged_invitations_land_in_the_hidden_invitations_calendar() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
@@ -960,7 +986,7 @@ async fn accepting_moves_the_copy_to_the_default_calendar_and_replies() {
     ] {
         assert!(
             ics.split("\r\n").any(|l| l == line),
-            "missing RSVP property"
+            "expected ICS property missing"
         );
     }
 
@@ -1261,6 +1287,37 @@ async fn attendee_copies_are_read_only_and_deleting_declines() {
 }
 
 #[tokio::test]
+async fn cancellation_counts_each_distinct_uid_once_and_leaves_other_copies_alone() {
+    let app = TestApp::spawn().await;
+    let owner = app.user().await;
+    let mut attendee = app.user().await;
+    for uid in ["one", "two", "three"] {
+        let ics = request_ics(uid, "REQUEST", &owner.email, &attendee.email);
+        assert_eq!(
+            import(&mut attendee, &import_request(ics, None)).await,
+            summary(1, 0, &[])
+        );
+    }
+    let cancel = request_ics("one", "CANCEL", &owner.email, &attendee.email);
+    let (header, body) = cancel.split_once("BEGIN:VEVENT").unwrap();
+    let event = body.split_once("END:VCALENDAR").unwrap().0;
+    let second = event.replace("UID:one", "UID:two");
+    let payload = format!(
+        "{header}BEGIN:VEVENT{event}BEGIN:VEVENT{second}BEGIN:VEVENT{event}END:VCALENDAR\r\n"
+    );
+    assert_eq!(
+        import(&mut attendee, &import_request(payload, None)).await,
+        summary(0, 2, &[])
+    );
+    for uid in ["one", "two", "three"] {
+        assert_eq!(
+            lookup(&mut attendee, uid).await.unwrap().is_cancelled,
+            uid != "three"
+        );
+    }
+}
+
+#[tokio::test]
 async fn cancelled_copies_can_be_edited_and_removed() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
@@ -1474,14 +1531,14 @@ async fn declining_from_mail_replies_and_records_a_tombstone() {
     let reply = unfold(replies[0].ics.as_deref().expect("ics"));
     assert!(
         reply.contains(&format!("UID:{uid}\r\n")),
-        "missing reply UID"
+        "reply is missing the event UID"
     );
     assert!(
         reply.contains(&format!(
             "ATTENDEE;PARTSTAT=DECLINED:mailto:{}\r\n",
             attendee.email
         )),
-        "missing declined attendee"
+        "reply is missing the declining attendee"
     );
 
     let tombstone = lookup(&mut attendee, &uid).await.expect("tombstone");

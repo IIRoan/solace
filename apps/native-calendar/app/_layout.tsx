@@ -24,15 +24,15 @@ import {
   NATIVE_ROOT_NON_GESTURE_SCREEN_OPTIONS,
   NATIVE_STACK_SCREEN_OPTIONS,
 } from "@workspace/native-core/lib/navigation-routes";
-import { SheetProvider } from "../src/providers/SheetProvider";
-import { CalendarViewProvider } from "../src/providers/CalendarViewProvider";
-import { CommandPalette } from "../src/components/CommandPalette";
+import { SheetProvider } from "@/providers/SheetProvider";
+import { CalendarViewProvider } from "@/providers/CalendarViewProvider";
+import { CommandPalette } from "@/components/CommandPalette";
 import {
   CALENDAR_HOME_ROUTE,
   CALENDAR_PUSH_TAP_HANDLER,
-} from "../src/lib/calendar-routes";
-import { clearIcsExportCache } from "../src/lib/event-ics-share";
-import { clearSealedLists, openSealedLists } from "../src/lib/lists-sealed-store";
+} from "@/lib/calendar-routes";
+import { clearIcsExportCache } from "@/lib/event-ics-share";
+import { clearSealedLists, openSealedLists } from "@/lib/lists-sealed-store";
 
 /** Calendar pushes are reminders, so the extension only needs the title key, never the session cookie. */
 const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {

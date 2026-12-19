@@ -12,19 +12,19 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../components/calendar-data-provider", () => ({
+jest.mock("@/components/calendar-data-provider", () => ({
   useSharedCalendarData: jest.fn(),
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: null }),
 }));
 
-jest.mock("../../components/command-palette/recurring-scope-modal", () => ({
+jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
   RecurringScopeModal: () => null,
 }));
 
-jest.mock("../../components/event-editor/event-editor-body", () => ({
+jest.mock("@/components/event-editor/event-editor-body", () => ({
   EventEditorBody: ({
     eventForm,
     isViewMode,
@@ -49,7 +49,7 @@ jest.mock("../../components/event-editor/event-editor-body", () => ({
   ),
 }));
 
-jest.mock("../../components/event-editor/event-editor-footer", () => ({
+jest.mock("@/components/event-editor/event-editor-footer", () => ({
   EventEditorFooter: ({ onCancel }: { onCancel: () => void }) => (
     <button type="button" onClick={onCancel}>
       Cancel
@@ -57,7 +57,7 @@ jest.mock("../../components/event-editor/event-editor-footer", () => ({
   ),
 }));
 
-jest.mock("../../components/event-editor/event-editor-read-header", () => ({
+jest.mock("@/components/event-editor/event-editor-read-header", () => ({
   EventEditorReadHeader: ({ onDelete }: { onDelete: () => void }) => (
     <button type="button" onClick={onDelete}>
       Delete
@@ -65,7 +65,7 @@ jest.mock("../../components/event-editor/event-editor-read-header", () => ({
   ),
 }));
 
-jest.mock("../../components/event-editor/event-confirm-dialog", () => ({
+jest.mock("@/components/event-editor/event-confirm-dialog", () => ({
   EventConfirmDialog: ({
     confirmLabel,
     open,
@@ -82,17 +82,17 @@ jest.mock("../../components/event-editor/event-confirm-dialog", () => ({
     ) : null,
 }));
 
-jest.mock("../../components/event-editor/event-editor-header", () => ({
+jest.mock("@/components/event-editor/event-editor-header", () => ({
   EventEditorFormHeader: ({ dialogTitle }: { dialogTitle: string }) => (
     <div data-testid="event-editor-header">{dialogTitle}</div>
   ),
 }));
 
-jest.mock("../../components/event-editor/event-editor-popover", () => ({
+jest.mock("@/components/event-editor/event-editor-popover", () => ({
   EventEditorPopover: () => <div data-testid="event-editor-popover" />,
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     deleteRecurringEvent: jest.fn(),
     getCategories: jest.fn(async () => []),
@@ -187,12 +187,12 @@ jest.mock("sonner", () => ({
   },
 }));
 
-import { useSharedCalendarData } from "../../components/calendar-data-provider";
+import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import {
   EventEditor,
   type EventEditorCloseHandle,
-} from "../../components/event-editor";
-import { calendarApiService } from "../../lib/calendar-api-service";
+} from "@/components/event-editor";
+import { calendarApiService } from "@/lib/calendar-api-service";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
 
 (

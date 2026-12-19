@@ -27,7 +27,7 @@ describe("list invites", () => {
   });
 
   it("writes into a shared list only while it is open and not ended", () => {
-    const share = { id: INVITE_ID, ended: false, members: [], key: SECRET };
+    const share = { id: INVITE_ID, ended: false, members: [], key: SECRET, sections: null, encryptedSettings: null, inviteLink: null };
     expect(listWriteShare(share)).toEqual({ id: INVITE_ID, key: SECRET });
     expect(listWriteShare({ ...share, ended: true })).toBeNull();
     expect(listWriteShare({ ...share, key: null })).toBeNull();

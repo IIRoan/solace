@@ -3,13 +3,13 @@ import {
   useSyncSubscriptionMutation,
   useUpdateSubscriptionMutation,
 } from "@/hooks/use-subscriptions";
-import type { Calendar, CalendarSubscription } from "@/lib/types/calendar";
+import type { Calendar, CalendarSubscription } from "@workspace/calendar-core";
 import * as z from "@workspace/calendar-core/zod";
 import {
   NATIONAL_HOLIDAY_CALENDARS,
   isLikelyIcsFeedUrl,
 } from "@workspace/calendar-ics";
-import { PRESET_COLORS } from "../command-palette/navigation-config";
+import { PRESET_COLORS } from "@/components/command-palette/navigation-config";
 
 const ALLOWED_COLOR_VALUES = PRESET_COLORS.map((c) => c.value);
 const LAST_SYNC_RELATIVE = new Intl.RelativeTimeFormat(undefined, {

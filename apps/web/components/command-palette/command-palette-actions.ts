@@ -1,8 +1,11 @@
 import { createLogger } from "@workspace/logger";
 import type { QueryClient } from "@tanstack/react-query";
-import { solaceProfileImageQueryKey } from "@workspace/calendar-core";
+import {
+  solaceProfileImageQueryKey,
+  type UpdateSettingsRequest,
+  type UserSettings,
+} from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
-import type { UpdateSettingsRequest, UserSettings } from "@/lib/types/calendar";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { changePasswordWithEnvelope } from "@workspace/calendar-client";
 import { authClient, signOut } from "@/lib/auth-client";

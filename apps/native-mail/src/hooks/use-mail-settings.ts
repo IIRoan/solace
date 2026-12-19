@@ -21,7 +21,7 @@ import {
   readLocalMailSyncedSettings,
   saveMailSyncedSettingsCrypto,
   writeLocalMailSyncedSettings,
-} from "../lib/mail/e2ee-mail-settings";
+} from "@/lib/mail/e2ee-mail-settings";
 
 const SYNCED_KEY = QUERY_KEYS.mailSyncedSettings();
 const SAVE_SCOPE = { id: "mail-synced-settings" };

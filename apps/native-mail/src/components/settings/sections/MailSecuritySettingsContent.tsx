@@ -5,7 +5,7 @@ import {
   SheetSection,
   SheetSwitchItem,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useMailComposeSettings } from "../../../hooks/use-mail-settings";
+import { useMailComposeSettings } from "@/hooks/use-mail-settings";
 
 export function MailSecuritySettingsContent() {
   const { settings, isLoaded, updateSettings } = useMailComposeSettings();

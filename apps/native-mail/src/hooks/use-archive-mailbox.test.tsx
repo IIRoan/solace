@@ -4,8 +4,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapMailbox } from "../lib/mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapMailbox } from "@/lib/mail/types";
 import { useArchiveMailbox } from "./use-archive-mailbox";
 
 const inbox: JmapMailbox = { id: "inbox", name: "Inbox", role: "inbox" };

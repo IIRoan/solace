@@ -10,6 +10,7 @@ import {
   encryptNameRequest,
   hydrateEncryptedName,
   openEncryptedEvent,
+  openEncryptedEvents,
   parseEncryptedJsonPayload,
   resealNotificationValue,
   unwrapSignInPasswordEnvelope,
@@ -167,7 +168,6 @@ export async function fetchE2eeBootstrap(
     if (!response.ok) {
       log.warn("E2EE bootstrap endpoint returned a non-OK response", {
         status: response.status,
-        url: bootstrapUrl,
       });
       if (response.status === 401 || response.status === 403) return null;
       throw new Error("Encryption setup is temporarily unavailable.");
@@ -187,15 +187,12 @@ export async function readStoredDevice(
 ) {
   await deviceStorageQueue;
   assertCurrent(isCurrent);
-  const deviceId = await SecureStore.getItemAsync(
-    SECURE_STORE_KEYS.E2EE_DEVICE_ID,
-  );
-  const privateKeyJwk = await readChunkedSecureValue(
-    SECURE_STORE_KEYS.E2EE_PRIVATE_KEY,
-  );
-  let envelopeSalt = await SecureStore.getItemAsync(
-    SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT,
-  );
+  const [deviceId, privateKeyJwk, storedSalt] = await Promise.all([
+    SecureStore.getItemAsync(SECURE_STORE_KEYS.E2EE_DEVICE_ID),
+    readChunkedSecureValue(SECURE_STORE_KEYS.E2EE_PRIVATE_KEY),
+    SecureStore.getItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT),
+  ]);
+  let envelopeSalt = storedSalt;
   const existingDevice = bootstrapData.devices.find(
     (device) => device.deviceId === deviceId,
   );
@@ -257,9 +254,6 @@ export async function registerDeviceForSession({
   const deviceId = e2ee.generateDeviceId();
 
   const crypto = createNativeCryptoProvider();
-  if (!crypto) {
-    throw new Error("Native crypto is unavailable for E2EE device export.");
-  }
 
   const exportedPrivateKey = await crypto.subtle.exportKey("jwk", wrappingKey);
   const exportedPrivateKeyJson = JSON.stringify(exportedPrivateKey);
@@ -361,18 +355,20 @@ const ownDeviceKeysSchema = z.object({
   deviceId: z.string(),
   wrappedAccountKey: z.string(),
   wrappedSearchKey: z.string(),
-});
+}).brand<"LocalDeviceKeys">();
 
 type OwnDeviceKeys = z.infer<typeof ownDeviceKeysSchema>;
 
-async function rememberOwnDeviceKeys(keys: OwnDeviceKeys): Promise<void> {
+async function rememberOwnDeviceKeys(
+  keys: z.input<typeof ownDeviceKeysSchema>,
+): Promise<void> {
   await writeChunkedSecureValue(
     SECURE_STORE_KEYS.E2EE_DEVICE_KEYS,
     JSON.stringify(keys),
   );
 }
 
-async function readOwnDeviceKeys(
+export async function readOwnDeviceKeys(
   deviceId: string,
 ): Promise<OwnDeviceKeys | null> {
   const raw = await readChunkedSecureValue(SECURE_STORE_KEYS.E2EE_DEVICE_KEYS);
@@ -391,16 +387,12 @@ async function readOwnDeviceKeys(
 export async function unwrapStoredDeviceKeys(
   e2ee: E2eeModule,
   privateKeyJwk: string,
-  deviceId: string,
+  own: OwnDeviceKeys | null,
   isCurrent: () => boolean = () => true,
 ): Promise<{ accountKey: CryptoKey; blindIndexKey: CryptoKey } | null> {
-  const own = await readOwnDeviceKeys(deviceId);
   if (!own) return null;
   assertCurrent(isCurrent);
   const crypto = createNativeCryptoProvider();
-  if (!crypto) {
-    throw new Error("Native crypto is unavailable for E2EE unwrap.");
-  }
 
   const parsed: unknown = JSON.parse(privateKeyJwk);
   const jwk = z.object({ kty: z.string() }).passthrough().parse(parsed);
@@ -413,14 +405,10 @@ export async function unwrapStoredDeviceKeys(
     local ? ["encrypt", "decrypt"] : ["unwrapKey"],
   );
 
-  const accountKey = await e2ee.unwrapAccountKey(
-    own.wrappedAccountKey,
-    privateKey,
-  );
-  const blindIndexKey = await e2ee.unwrapBlindIndexKey(
-    own.wrappedSearchKey,
-    privateKey,
-  );
+  const [accountKey, blindIndexKey] = await Promise.all([
+    e2ee.unwrapAccountKey(own.wrappedAccountKey, privateKey),
+    e2ee.unwrapBlindIndexKey(own.wrappedSearchKey, privateKey),
+  ]);
   assertCurrent(isCurrent);
   return { accountKey, blindIndexKey };
 }
@@ -546,7 +534,9 @@ export function createNativeE2eeProvider({
       const e2ee = session ? await getModule() : null;
       return session && e2ee ? await encrypt(e2ee, session) : withoutSession();
     } catch (error) {
-      log.error(`Failed to encrypt ${kind}:`, error);
+      log.error(`Failed to encrypt ${kind}`, {
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
       throw error;
     }
   };
@@ -707,8 +697,13 @@ export function createNativeE2eeProvider({
     async hydrateEncryptedEvents(
       events: CalendarEvent[],
     ): Promise<CalendarEvent[]> {
-      return Promise.all(
-        events.map((event) => provider.hydrateEncryptedEvent(event)),
+      const session = events.some((event) => event.encryptedContent) ? await waitForSession() : null;
+      const e2ee = session ? await getModule().catch(() => null) : null;
+      return openEncryptedEvents(
+        e2ee,
+        session,
+        events,
+        session ? await refusesUnboundContent(session) : false,
       );
     },
 

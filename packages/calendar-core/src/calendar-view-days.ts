@@ -14,7 +14,11 @@ import {
   getEventCalendarDayRange,
   type EventDateInput,
 } from "./event-date";
-import { comparePickerDays, formatCalendarDayKey } from "./timezone";
+import {
+  comparePickerDays,
+  formatCalendarDayKey,
+  isSamePickerDay,
+} from "./timezone";
 
 type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -98,18 +102,9 @@ export function getWeekdayLabels(
   );
 }
 
-/** All-day and multi-day events first, then by start instant. */
-export function sortCalendarDayEvents<T extends EventDateInput>(
-  events: readonly T[],
-  timezone: string,
-): T[] {
-  const ranked = events.map((event) => ({
-    event,
-    spanning:
-      event.allDay === true || eventSpansMultipleCalendarDays(event, timezone),
-    start: new Date(event.start).getTime(),
-  }));
+type RankedDayEvent<T> = { event: T; spanning: boolean; start: number };
 
+function sortRankedDayEvents<T>(ranked: RankedDayEvent<T>[]): T[] {
   ranked.sort((a, b) => {
     if (a.spanning !== b.spanning) return a.spanning ? -1 : 1;
     return a.start - b.start;
@@ -118,36 +113,57 @@ export function sortCalendarDayEvents<T extends EventDateInput>(
   return ranked.map((entry) => entry.event);
 }
 
+/** All-day and multi-day events first, then by start instant. */
+export function sortCalendarDayEvents<T extends EventDateInput>(
+  events: readonly T[],
+  timezone: string,
+): T[] {
+  return sortRankedDayEvents(
+    events.map((event) => ({
+      event,
+      spanning:
+        event.allDay === true || eventSpansMultipleCalendarDays(event, timezone),
+      start: new Date(event.start).getTime(),
+    })),
+  );
+}
+
 /** Buckets events under every picker day (yyyy-MM-dd) they cover inside `span`, each bucket sorted for display. */
 export function groupEventsByCalendarDay<T extends EventDateInput>(
   events: readonly T[],
   span: CalendarDaySpan,
   timezone: string,
 ): Map<string, T[]> {
-  const buckets = new Map<string, T[]>();
+  const ranked = new Map<string, RankedDayEvent<T>[]>();
   const spanStart = toPickerDay(span.firstDay);
   const spanEnd = toPickerDay(span.lastDay);
 
   for (const event of events) {
     if (!hasValidInstants(event)) continue;
     const { firstDay, lastDay } = getEventCalendarDayRange(event, timezone);
+    const entry = {
+      event,
+      spanning: event.allDay === true || !isSamePickerDay(firstDay, lastDay),
+      start: new Date(event.start).getTime(),
+    };
     const end = comparePickerDays(lastDay, spanEnd) > 0 ? spanEnd : lastDay;
     let day = comparePickerDays(firstDay, spanStart) < 0 ? spanStart : firstDay;
 
     while (comparePickerDays(day, end) <= 0) {
       const key = formatCalendarDayKey(day);
-      const bucket = buckets.get(key);
+      const bucket = ranked.get(key);
       if (bucket) {
-        bucket.push(event);
+        bucket.push(entry);
       } else {
-        buckets.set(key, [event]);
+        ranked.set(key, [entry]);
       }
       day = addDays(day, 1);
     }
   }
 
-  for (const [key, bucket] of buckets) {
-    buckets.set(key, sortCalendarDayEvents(bucket, timezone));
+  const buckets = new Map<string, T[]>();
+  for (const [key, bucket] of ranked) {
+    buckets.set(key, sortRankedDayEvents(bucket));
   }
 
   return buckets;

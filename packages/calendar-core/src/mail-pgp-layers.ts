@@ -58,21 +58,6 @@ export function isCompleteArmoredPgpMessage(
   );
 }
 
-/** True when ciphertext appears to contain multiple armored PGP envelopes. */
-export function isNestedArmoredPgpMessage(value: string): boolean {
-  if (!containsArmoredPgpMessage(value)) {
-    return false;
-  }
-
-  const firstEnd = value.indexOf(PGP_MESSAGE_END);
-  if (firstEnd < 0) {
-    return false;
-  }
-
-  const remainder = value.slice(firstEnd + PGP_MESSAGE_END.length);
-  return containsArmoredPgpMessage(remainder);
-}
-
 export async function resolveLayerSignatureVerificationState(input: {
   signatures: PgpSignatureVerification[] | undefined;
   hasVerificationKey: boolean;
@@ -232,4 +217,46 @@ export async function decryptPgpMessageLayers(input: {
     current = nested;
   }
   throw new Error("Encrypted message exceeds the decryption layer limit.");
+}
+
+type DecompressionLimit = { maxDecompressedMessageSize: number };
+
+export function decryptMailLayers<PrivateKey, Key extends VerificationKey, Message>(
+  input: {
+    armoredMessage: string;
+    decryptionKeys: PrivateKey[];
+    verificationKeys: Key | Key[] | undefined;
+    extractMimeCiphertext: (plaintext: string) => string | null;
+  },
+  openpgp: {
+    readMessage(options: { armoredMessage: string; config: DecompressionLimit }): Promise<Message>;
+    decrypt(options: {
+      message: Message;
+      decryptionKeys: PrivateKey[];
+      verificationKeys: Key | Key[] | undefined;
+      config: DecompressionLimit;
+    }): Promise<{ data: string | Uint8Array; signatures: PgpSignatureVerification[] }>;
+  },
+) {
+  return decryptPgpMessageLayers({
+    armoredMessage: input.armoredMessage,
+    currentVerificationKeyIds: currentMailVerificationKeyIds(input.verificationKeys),
+    extractMimeCiphertext: input.extractMimeCiphertext,
+    decryptLayer: async (armoredMessage) => {
+      const decrypted = await openpgp.decrypt({
+        message: await openpgp.readMessage({
+          armoredMessage,
+          config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
+        }),
+        decryptionKeys: input.decryptionKeys,
+        verificationKeys: input.verificationKeys,
+        config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
+      });
+      return {
+        plaintext: typeof decrypted.data === "string" ? decrypted.data : new TextDecoder().decode(decrypted.data),
+        signatures: decrypted.signatures,
+        hasVerificationKey: Boolean(input.verificationKeys),
+      };
+    },
+  });
 }

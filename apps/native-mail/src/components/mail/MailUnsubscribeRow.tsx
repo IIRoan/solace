@@ -16,7 +16,7 @@ import {
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { READER_LINK_HEIGHT, READER_LINK_HIT_SLOP } from "./mail-reader-links";
 
 /** Gmail-style "Unsubscribe" link beside the recipients; confirms before running on the device. */

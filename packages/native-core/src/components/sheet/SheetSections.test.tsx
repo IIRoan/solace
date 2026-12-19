@@ -26,16 +26,16 @@ jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
-jest.mock("../../providers/ThemeProvider", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({
     theme: jest.requireActual<typeof import("@workspace/design-tokens")>(
       "@workspace/design-tokens",
     ).nativeLightTheme,
   }),
 }));
-jest.mock("../BottomSheet", () => ({ BottomSheetScrollView: () => null }));
-jest.mock("../ui/Switch", () => ({ Switch: () => null }));
-jest.mock("../mail/mail-ui", () => ({
+jest.mock("@workspace/native-core/components/BottomSheet", () => ({ BottomSheetScrollView: () => null }));
+jest.mock("@workspace/native-core/components/ui/Switch", () => ({ Switch: () => null }));
+jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
   MAIL_ICON: { sheet: 20, sheetAccessory: 16 },
   useMailSkin: () => ({}),
 }));

@@ -2,7 +2,7 @@
 
 import { useEffect, useReducer, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { summarizeLinkedAuthAccounts } from "@workspace/calendar-core";
+import { summarizeLinkedAuthAccounts, type UserSettings } from "@workspace/calendar-core";
 import { authClient, useSession } from "@/lib/auth-client";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
 import { useSettings } from "@/hooks/use-settings";
@@ -11,11 +11,10 @@ import { useListsHref } from "@/hooks/use-lists";
 import { useMailVacationResponse, type MailConnection } from "@/hooks/use-mail-vacation-response";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
-import type { UserSettings } from "@/lib/types/calendar";
 import {
   initialBusyState,
   paletteBusyReducer,
-} from "../command-palette/command-palette-ui-state";
+} from "@/components/command-palette/command-palette-ui-state";
 import {
   runMailAccountDeletion,
   runMailPasswordChange,

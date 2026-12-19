@@ -37,8 +37,3 @@ export function useMailComposeChrome() {
   }
   return context;
 }
-
-export function useComposeActive(): boolean {
-  const { isComposeOpen, isFullCompose } = useMailComposeChrome();
-  return isComposeOpen || isFullCompose;
-}

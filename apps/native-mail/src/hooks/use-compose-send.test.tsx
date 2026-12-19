@@ -11,15 +11,15 @@ import {
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
 } from "@workspace/calendar-core";
-import { buildMailRuntime } from "../lib/mail/mail-runtime";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { INITIAL_COMPOSE_FORM } from "../lib/mail/compose-form";
-import type { ComposeMode } from "../lib/mail/compose-request";
-import type { JmapEmailMessage } from "../lib/mail/types";
-import { resolveComposeContext } from "../lib/mail/use-mail";
+import { buildMailRuntime } from "@/lib/mail/mail-runtime";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { INITIAL_COMPOSE_FORM } from "@/lib/mail/compose-form";
+import type { ComposeMode } from "@/lib/mail/compose-request";
+import type { JmapEmailMessage } from "@/lib/mail/types";
+import { resolveComposeContext } from "@/lib/mail/use-mail";
 import { useComposeSend } from "./use-compose-send";
-import { resolveOutgoingMessageBody } from "../lib/mail/outgoing-message-crypto";
-import type { PendingComposeAttachment } from "../lib/mail/compose-attachments";
+import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
+import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 
 const mockSetError = jest.fn();
 const mockOnSent = jest.fn();
@@ -49,12 +49,12 @@ jest.mock("./use-mail-list-settings", () => ({ useMailListSettings: () => ({ set
 jest.mock("@workspace/native-core/hooks/use-recent-contacts", () => ({
   useRecentContacts: () => ({ recordUsage: jest.fn() }),
 }));
-jest.mock("../lib/mail/mail-api", () => ({}));
+jest.mock("@/lib/mail/mail-api", () => ({}));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
-jest.mock("../lib/mail/account-bootstrap", () => ({}));
-jest.mock("../lib/search/local-mail-search", () => ({}));
+jest.mock("@/lib/mail/account-bootstrap", () => ({}));
+jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
-jest.mock("../lib/mail/outgoing-message-crypto", () => ({
+jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   resolveOutgoingMessageBody: jest.fn(async () => ({
     kind: "inline",
     textBody: "-----BEGIN PGP MESSAGE-----sealed",
@@ -64,7 +64,7 @@ jest.mock("../lib/mail/outgoing-message-crypto", () => ({
     sentCopyCiphertext: null,
   })),
 }));
-jest.mock("../lib/mail/mail-runtime", () => ({
+jest.mock("@/lib/mail/mail-runtime", () => ({
   buildMailRuntime: jest.fn(async () => ({
     config: { defaultDomain: "solace.test" },
     client: {

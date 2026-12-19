@@ -30,16 +30,16 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { SheetScrollFocusProvider } from "../BottomSheet";
-import { HeaderIconButton } from "../layout/HeaderIconButton";
-import { LAYOUT_METRICS } from "../../lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { SheetScrollFocusProvider } from "@workspace/native-core/components/BottomSheet";
+import { HeaderIconButton } from "@workspace/native-core/components/layout/HeaderIconButton";
+import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import {
   popSheetPage,
   pushSheetPage,
   sheetPageTranslateX,
   topSheetPage,
-} from "../../lib/settings-sheet-stack";
+} from "@workspace/native-core/lib/settings-sheet-stack";
 
 const PAGE_SLIDE_MS = 260;
 const PAGE_SLIDE_EASING = Easing.out(Easing.cubic);

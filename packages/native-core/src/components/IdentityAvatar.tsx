@@ -9,10 +9,10 @@ import {
   senderStamp,
 } from "@workspace/calendar-core";
 import { useSenderLogo } from "@workspace/calendar-client/use-sender-logo";
-import { useSolaceProfileImage } from "../hooks/use-solace-profile-image";
-import { calendarApiService, getAuthHeaders } from "../lib/api";
-import { API_BASE_URL } from "../lib/constants";
-import { useTheme } from "../providers/ThemeProvider";
+import { useSolaceProfileImage } from "@workspace/native-core/hooks/use-solace-profile-image";
+import { calendarApiService, getAuthHeaders } from "@workspace/native-core/lib/api";
+import { API_BASE_URL } from "@workspace/native-core/lib/constants";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 /** A profile picture, else a verified brand logo or letter tile for organisations, else a person's stamp. */
 export function IdentityAvatar({

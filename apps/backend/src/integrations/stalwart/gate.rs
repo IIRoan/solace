@@ -13,7 +13,8 @@ pub struct StalwartGate {
 impl StalwartGate {
     pub fn new(stalwart_base_url: &str, key: Option<&str>) -> Self {
         Self {
-            origin: origin_of(stalwart_base_url),
+            origin: origin_of(stalwart_base_url)
+                .filter(|origin| origin.starts_with("https://") || is_private_origin(origin)),
             key: key
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
@@ -24,10 +25,7 @@ impl StalwartGate {
     /// The key to send with a request to `url`, if any.
     pub fn key_for(&self, url: &str) -> Option<&str> {
         let key = self.key.as_deref()?;
-        let origin = self
-            .origin
-            .as_deref()
-            .filter(|origin| origin.starts_with("https://") || is_private_origin(origin))?;
+        let origin = self.origin.as_deref()?;
         (origin_of(url).as_deref() == Some(origin)).then_some(key)
     }
 

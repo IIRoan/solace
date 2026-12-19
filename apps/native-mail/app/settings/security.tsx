@@ -1,4 +1,4 @@
-import { MailSecuritySettingsContent } from "../../src/components/settings/sections/MailSecuritySettingsContent";
+import { MailSecuritySettingsContent } from "@/components/settings/sections/MailSecuritySettingsContent";
 
 export default function SecuritySettingsScreen() {
   return <MailSecuritySettingsContent />;

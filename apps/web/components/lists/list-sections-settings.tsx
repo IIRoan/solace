@@ -28,8 +28,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/component
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "@workspace/ui/lib/toast";
 
-import { PaletteButton } from "../command-palette/palette-ui";
-import { PALETTE_INPUT_CLASS } from "../command-palette/palette-styles";
+import { PaletteButton } from "@/components/command-palette/palette-ui";
+import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import { SectionGlyph } from "./section-glyph";
 
 const FIELD_CLASS = PALETTE_INPUT_CLASS;

@@ -116,17 +116,15 @@ pub fn timezone_schema() -> Schema {
     )
 }
 
-/// `recurrenceRuleSchema`: a rule object, or the JSON text of one.
+/// A rule object, or the JSON text of one.
 pub fn recurrence_rule_schema() -> Schema {
     zod::union(vec![zod::string(), recurrence_rule_object_schema()])
 }
 
-/// `recurrenceScopeSchema`.
 pub fn recurrence_scope_schema() -> Schema {
     zod::enumeration(&["this_only", "this_and_future", "all"])
 }
 
-/// `invitationImportStatusSchema`.
 pub fn invitation_import_status_schema() -> Schema {
     zod::enumeration(&["accepted", "tentative"])
 }
@@ -136,12 +134,11 @@ pub fn theme_schema() -> Schema {
     zod::enumeration(&["light", "dark", "system"])
 }
 
-/// `defaultViewSchema` plus `3day`, which web and native both render and offer as the default.
+/// Includes `3day`, which web and native both render and offer as the default.
 pub fn default_view_schema() -> Schema {
     zod::enumeration(&["month", "week", "3day", "day", "agenda"])
 }
 
-/// `timeFormatSchema`.
 pub fn time_format_schema() -> Schema {
     zod::enumeration(&["12h", "24h"])
 }
@@ -296,7 +293,6 @@ pub fn encrypted_ics_import_event_schema() -> Schema {
     })
 }
 
-/// `encryptedIcsImportBodySchema`.
 pub fn encrypted_ics_import_body_schema() -> Schema {
     zod::object([
         ("calendarId", zod::string().min(1)),

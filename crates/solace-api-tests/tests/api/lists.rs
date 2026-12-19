@@ -1216,6 +1216,9 @@ async fn list_updates_compare_the_opened_version() {
     let path = format!("/api/lists/items/{}", opened.id);
     let request = json!({"shareId": share.id, "encryptedContent": fake_envelope(), "encryptionKeyVersion": 1, "expectedUpdatedAt": opened.updated_at.0});
     let saved: ListItem = ok(user.put(&path, request.clone()).await.dto());
+    assert_eq!(saved.share_id, opened.share_id);
+    assert_eq!(saved.encrypted_content, request["encryptedContent"]);
+    assert_ne!(saved.updated_at, opened.updated_at);
     ok(user.put(&path, request).await.expect_status(409));
     let board: ListItemList = ok(user
         .post("/api/lists/sync", json!({"known": []}))

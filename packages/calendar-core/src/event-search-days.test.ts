@@ -1,4 +1,3 @@
-import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 
 import { groupEventSearchResultsByDay } from "./event-search-days";
 import type { CalendarEvent } from "./types";
@@ -54,7 +53,7 @@ describe("groupEventSearchResultsByDay", () => {
     const [day] = groupEventSearchResultsByDay(
       [
         found("standup", "2026-09-07T08:30:00.000Z", "2026-09-07T08:45:00.000Z", {
-          recurrence: RecurrenceEngine.createRecurrenceRule({ frequency: "weekly", interval: 1, timezone: TIMEZONE }),
+          recurrence: JSON.stringify({ frequency: "weekly", interval: 1, timezone: TIMEZONE }),
         }),
       ],
       NOW,
@@ -70,7 +69,7 @@ describe("groupEventSearchResultsByDay", () => {
     const [day] = groupEventSearchResultsByDay(
       [
         found("journal", "2020-01-01T20:00:00.000Z", "2020-01-01T20:30:00.000Z", {
-          recurrence: RecurrenceEngine.createRecurrenceRule({ frequency: "daily", interval: 1, timezone: TIMEZONE }),
+          recurrence: JSON.stringify({ frequency: "daily", interval: 1, timezone: TIMEZONE }),
         }),
       ],
       NOW,

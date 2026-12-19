@@ -12,7 +12,6 @@ on:
       - Web end-to-end
       - CodeQL
       - Security
-      - Native release checks
     types: [completed]
   # Hourly recovery for missed completion events and jobs no runner picked up.
   schedule:

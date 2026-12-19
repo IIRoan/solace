@@ -33,10 +33,10 @@ import {
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useMailComposeSettings } from "../../../hooks/use-mail-settings";
-import { useMailAccount, useMailRuntime } from "../../../lib/mail/use-mail";
-import type { JmapIdentity } from "../../../lib/mail/types";
-import { EDIT_SIGNATURE_PREFIX, NEW_SIGNATURE_PAGE, SIGNATURE_DEFAULTS_PREFIX } from "../../../lib/mail/mail-settings-pages";
+import { useMailComposeSettings } from "@/hooks/use-mail-settings";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
+import type { JmapIdentity } from "@/lib/mail/types";
+import { EDIT_SIGNATURE_PREFIX, NEW_SIGNATURE_PAGE, SIGNATURE_DEFAULTS_PREFIX } from "@/lib/mail/mail-settings-pages";
 
 const NO_IDENTITIES: JmapIdentity[] = [];
 

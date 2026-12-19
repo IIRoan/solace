@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { useEventEditorPopoverPosition } from "../../components/event-editor/use-event-editor-popover-position";
+import { useEventEditorPopoverPosition } from "@/components/event-editor/use-event-editor-popover-position";
 
 const anchorPosition = { x: 200, y: 200 };
 function Popover({ open }: { open: boolean }) {

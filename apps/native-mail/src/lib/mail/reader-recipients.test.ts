@@ -1,6 +1,5 @@
 import {
   formatAttachmentCount,
-  formatFileCount,
   readerAttachmentIcon,
   replyTargetName,
 } from "./reader-recipients";
@@ -21,13 +20,6 @@ describe("formatAttachmentCount", () => {
   it("pluralizes", () => {
     expect(formatAttachmentCount(1)).toBe("1 Attachment");
     expect(formatAttachmentCount(2)).toBe("2 Attachments");
-  });
-});
-
-describe("formatFileCount", () => {
-  it("pluralizes", () => {
-    expect(formatFileCount(1)).toBe("1 file");
-    expect(formatFileCount(3)).toBe("3 files");
   });
 });
 

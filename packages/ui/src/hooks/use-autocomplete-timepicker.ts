@@ -27,17 +27,15 @@ export function useAutocompleteTimepicker({
 
   const timeOptions = generateTimeOptions();
 
-  const formatTime = (date: Date) => {
-    return new Intl.DateTimeFormat(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: timeFormat === "12h",
-      timeZone: timeZone,
-    }).format(date);
-  };
+  const formatter = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: timeFormat === "12h",
+    timeZone,
+  });
 
   return {
     timeOptions,
-    formatTime,
+    formatTime: (date: Date) => formatter.format(date),
   };
 }

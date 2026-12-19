@@ -10,7 +10,7 @@ import { AUTH_RESULTS_JMAP_PROPERTY } from "@workspace/calendar-core";
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-import { AuthResultsBadge } from "../../components/mail/auth-results-badge";
+import { AuthResultsBadge } from "@/components/mail/auth-results-badge";
 
 let container: HTMLDivElement;
 let root: Root;

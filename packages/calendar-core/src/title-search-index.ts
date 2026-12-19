@@ -96,16 +96,6 @@ function calendarEncryptionStatus(
   return event.encryptionState === "encrypted" ? "encrypted-indexed" : "plaintext";
 }
 
-function tokenMatches(normalizedValue: string, token: string): boolean {
-  return ` ${normalizedValue} `.includes(` ${token} `);
-}
-
-function prefixMatches(normalizedValue: string, token: string): boolean {
-  return normalizedValue
-    .split(" ")
-    .some((word) => word.length > token.length && word.startsWith(token));
-}
-
 function scoreText(
   value: string,
   queryTokens: string[],
@@ -115,11 +105,13 @@ function scoreText(
   const normalizedValue = normalizeSearchText(value);
   if (!normalizedValue) return 0;
 
+  const spaced = ` ${normalizedValue} `;
   let exact = 0;
   let prefix = 0;
   for (const token of queryTokens) {
-    if (tokenMatches(normalizedValue, token)) exact += 1;
-    else if (prefixMatches(normalizedValue, token)) prefix += 1;
+    if (spaced.includes(` ${token} `)) exact += 1;
+    // Past the exact test, a word that starts with the token is longer than it.
+    else if (spaced.includes(` ${token}`)) prefix += 1;
   }
 
   if (exact + prefix === 0) return 0;
@@ -129,6 +121,13 @@ function scoreText(
   if (phrase && normalizedValue.includes(phrase)) score += weight * 2;
   if (phrase && normalizedValue === phrase) score += weight * 5;
   return score;
+}
+
+export function calendarTitleDocuments(events: CalendarEvent[]): TitleIndexDocument[] {
+  return events.flatMap((event) => {
+    const document = eventToTitleIndexDocument(event);
+    return document ? [document] : [];
+  });
 }
 
 export function eventToTitleIndexDocument(
@@ -170,14 +169,13 @@ export function mailToTitleIndexDocument(
   };
 }
 
-export function scoreTitleIndexDocument(
+function scoreDocument(
   document: TitleIndexDocument,
-  query: string,
+  queryTokens: string[],
+  phrase: string,
 ): TitleIndexHit | null {
-  const queryTokens = tokenizeSearchQuery(query);
   if (queryTokens.length === 0) return null;
 
-  const phrase = normalizeSearchText(query);
   const matchedFields: string[] = [];
   let score = 0;
 
@@ -232,6 +230,17 @@ export function scoreTitleIndexDocument(
   };
 }
 
+export function scoreTitleIndexDocument(
+  document: TitleIndexDocument,
+  query: string,
+): TitleIndexHit | null {
+  return scoreDocument(
+    document,
+    tokenizeSearchQuery(query),
+    normalizeSearchText(query),
+  );
+}
+
 function rankTitleIndexHits(hits: TitleIndexHit[], limit: number): TitleIndexHit[] {
   return hits
     .sort((left, right) => {
@@ -247,8 +256,10 @@ function scoreTitleIndexDocuments(
   documents: TitleIndexDocument[],
   query: string,
 ): TitleIndexHit[] {
+  const queryTokens = tokenizeSearchQuery(query);
+  const phrase = normalizeSearchText(query);
   return documents.flatMap((document) => {
-    const scored = scoreTitleIndexDocument(document, query);
+    const scored = scoreDocument(document, queryTokens, phrase);
     return scored ? [scored] : [];
   });
 }
@@ -262,6 +273,7 @@ export function searchTitleIndex(
 }
 
 function containsPhrases(event: CalendarEvent, phrases: string[]): boolean {
+  if (phrases.length === 0) return true;
   const fields = [event.title, event.location, event.description].map((value) =>
     normalizeSearchText(value ?? ""),
   );

@@ -4,8 +4,8 @@ import { addDays, differenceInCalendarDays, format } from "date-fns";
 import type { CalendarEvent } from "./types";
 import {
   eventOverlapsZonedCalendarDay,
-  formatInUserTimezone,
   getInclusiveCalendarDayRange,
+  getZonedDayUtcBounds,
   isSamePickerDay,
   pickerDateToAllDayUtcRange,
   resolveTimezone,
@@ -117,21 +117,6 @@ export function formatEventSpanLabel(
   return `${formatPickerDate(startDate, "MMM d, yyyy")} – ${formatPickerDate(endDate, "MMM d, yyyy")}`;
 }
 
-export function formatEventCalendarDate(
-  event: EventDateInput,
-  timezone?: string | null,
-  pattern = "EEEE, MMMM d, yyyy",
-): string {
-  const resolvedTimezone = resolveTimezone(timezone ?? event.timezone);
-
-  if (event.allDay) {
-    const { firstDay } = getEventCalendarDayRange(event, resolvedTimezone);
-    return formatPickerDate(firstDay, pattern);
-  }
-
-  return formatInUserTimezone(new Date(event.start), resolvedTimezone, pattern);
-}
-
 export function eventOverlapsCalendarDay(
   event: EventDateInput,
   calendarDay: Date,
@@ -159,27 +144,21 @@ export function getTimedTimelineEventsForDay<T extends EventDateInput>(
   options?: TimedTimelineEventsOptions,
 ): T[] {
   const resolvedTimezone = resolveTimezone(timezone);
+  const { start: dayStart, end: dayEnd } = getZonedDayUtcBounds(
+    day,
+    resolvedTimezone,
+  );
 
   return events.filter((event) => {
     if (event.allDay) return false;
 
-    if (
-      options?.excludeMultiDay &&
-      spansMultipleCalendarDays(
-        new Date(event.start),
-        new Date(event.end),
-        resolvedTimezone,
-        { allDay: false },
-      )
-    ) {
-      return false;
-    }
+    const start = new Date(event.start);
+    const end = new Date(event.end);
+    if (!(start < dayEnd && end > dayStart)) return false;
 
-    return eventOverlapsZonedCalendarDay(
-      new Date(event.start),
-      new Date(event.end),
-      day,
-      resolvedTimezone,
+    return !(
+      options?.excludeMultiDay &&
+      spansMultipleCalendarDays(start, end, resolvedTimezone, { allDay: false })
     );
   });
 }

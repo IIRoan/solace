@@ -1,15 +1,7 @@
-import type {
-  CalendarSubscription,
-  EventColor,
-} from "@workspace/calendar-core";
-import {
-  isLikelyIcsFeedUrl,
-  normalizeSubscriptionFeedUrl,
-} from "@workspace/calendar-ics";
-import {
-  isNamedCalendarColor as isNamedCalendarColorValue,
-  isValidCalendarColorValue,
-} from "./calendar-color-utils";
+import type { CalendarSubscription } from "@workspace/calendar-core";
+import { isLikelyIcsFeedUrl } from "@workspace/calendar-ics";
+import { isValidCalendarColorValue } from "./calendar-color-utils";
+import { validateCalendarName } from "./calendar-name";
 
 export interface SubscriptionFieldErrors {
   name?: string;
@@ -17,30 +9,17 @@ export interface SubscriptionFieldErrors {
   color?: string;
 }
 
-export function isNamedCalendarColor(value: string): value is EventColor {
-  return isNamedCalendarColorValue(value);
-}
-
-export {
-  isValidCalendarColorValue,
-  resolveCalendarSwatchColor,
-} from "./calendar-color-utils";
-
 export function validateCreateSubscriptionInput(input: {
   name: string;
   url: string;
   color: string;
 }): SubscriptionFieldErrors {
   const errors: SubscriptionFieldErrors = {};
-  const name = input.name.trim();
+  const nameError = validateCalendarName(input.name);
   const url = input.url.trim();
   const color = input.color.trim();
 
-  if (!name) {
-    errors.name = "Calendar name is required";
-  } else if (name.length > 100) {
-    errors.name = "Calendar name must be 100 characters or less";
-  }
+  if (nameError) errors.name = nameError;
 
   if (!url) {
     errors.url = "Calendar URL is required";
@@ -60,24 +39,16 @@ export function validateEditableSubscriptionInput(input: {
   color: string;
 }): SubscriptionFieldErrors {
   const errors: SubscriptionFieldErrors = {};
-  const name = input.name.trim();
+  const nameError = validateCalendarName(input.name);
   const color = input.color.trim();
 
-  if (!name) {
-    errors.name = "Calendar name is required";
-  } else if (name.length > 100) {
-    errors.name = "Calendar name must be 100 characters or less";
-  }
+  if (nameError) errors.name = nameError;
 
   if (!isValidCalendarColorValue(color)) {
     errors.color = "Please select a valid color";
   }
 
   return errors;
-}
-
-export function normalizeSubscriptionUrl(value: string): string {
-  return normalizeSubscriptionFeedUrl(value);
 }
 
 export function formatLastSync(lastSyncAt?: string | Date | null): string {

@@ -65,13 +65,27 @@ request_schema!(RetainedContentEnvelope => zod::object([
     ("ciphertext", zod::string().min(1).max(65_536)),
 ]).strict());
 
+const RETAINED_KINDS: &[&str] = &[
+    "calendarName",
+    "categoryName",
+    "appSettings",
+    "mailSettings",
+    "recentContacts",
+    "subscriptionUrl",
+    "trashEvent",
+    "reminderTitle",
+    "reminderLead",
+    "trashReminderTitle",
+    "trashReminderLead",
+];
+
 request_schema!(RetainedContentQuery => zod::object([
-    ("afterKind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts", "subscriptionUrl", "trashEvent", "reminderTitle", "reminderLead", "trashReminderTitle", "trashReminderLead"]).optional()),
+    ("afterKind", zod::enumeration(RETAINED_KINDS).optional()),
     ("afterId", zod::string().min(1).max(128).optional()),
 ]).strict());
 
 request_schema!(ResealRetainedContentRequest => zod::object([
-    ("kind", zod::enumeration(&["calendarName", "categoryName", "appSettings", "mailSettings", "recentContacts", "subscriptionUrl", "trashEvent", "reminderTitle", "reminderLead", "trashReminderTitle", "trashReminderLead"])),
+    ("kind", zod::enumeration(RETAINED_KINDS)),
     ("id", zod::string().min(1).max(128)),
     ("expectedEncryptedContent", zod::string().min(1).max(65_536)),
     ("encryptionKeyVersion", zod::number().int().min(1).max(1000)),

@@ -5,8 +5,8 @@ import {
   getAppBaseUrl,
   getSafeAuthCallbackUrl,
   resolveAuthRedirectTarget,
-} from "../../lib/api-url";
-import { HOME_PATH } from "../../lib/app-routes";
+} from "@/lib/api-url";
+import { HOME_PATH } from "@/lib/app-routes";
 
 const originalEnv = {
   SOLACE_API_URL: process.env.SOLACE_API_URL,

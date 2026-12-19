@@ -2,7 +2,7 @@ import { useState } from "react";
 import { getErrorMessage, type CalendarEvent } from "@workspace/calendar-core";
 import { EventIcsExportError } from "@workspace/calendar-core/event-ics-export";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { shareEventIcs } from "../lib/event-ics-share";
+import { shareEventIcs } from "@/lib/event-ics-share";
 
 export function useEventIcsExport(
   event: CalendarEvent | undefined,

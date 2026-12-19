@@ -6,6 +6,8 @@ Black-box API suite for the Solace backend (`apps/backend`). Tests only talk HTT
 
 When a pull request changes this crate, the [Rust job](../../.github/workflows/pr-tests.yml) runs `cargo xtask check --skip-mem`. It runs the full API suite in-process twice, once in development mode and once in production mode. Only the memory budget checks are skipped on shared runners.
 
+After an interrupted run, stop all local test and memory-budget runs before using `cargo xtask test-env prune` to remove disconnected scratch databases.
+
 By default the suite starts the server in-process on a fresh clone of the template database:
 
 ```sh

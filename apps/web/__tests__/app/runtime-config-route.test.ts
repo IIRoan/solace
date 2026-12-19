@@ -6,7 +6,7 @@ const mockConnection = jest.fn(async () => undefined);
 
 jest.mock("next/server", () => ({ connection: () => mockConnection() }));
 
-import { GET } from "../../app/runtime-config.js/route";
+import { GET } from "@/app/runtime-config.js/route";
 
 const previous = {
   SOLACE_API_URL: process.env.SOLACE_API_URL,

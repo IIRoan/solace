@@ -5,9 +5,7 @@ import {
   extractEncryptedBodyBlobId,
   extractMessageBodies,
   resolveInlinePgpArmoredCiphertext,
-  resolveMessageSecurityLabel,
-  resolveSecurityLabels,
-} from "../../lib/mail/message-security";
+} from "@/lib/mail/message-security";
 
 describe("mail message security helpers", () => {
   it("detects inline PGP messages from text bodies", () => {
@@ -116,51 +114,5 @@ describe("mail message security helpers", () => {
         } as never,
       }),
     ).toBeNull();
-  });
-
-  it("resolves encrypted-at-rest and verified signature labels", () => {
-    expect(
-      resolveSecurityLabels({
-        messageState: "inline_pgp",
-        accountEncryptedAtRest: true,
-        hasVerifiedSignature: true,
-        decryptionFailed: false,
-      }),
-    ).toEqual([
-      "PGP content detected",
-      "Mailbox encryption enabled",
-      "Signature verified",
-    ]);
-  });
-
-  it("resolves clean failure labels when local decryption fails", () => {
-    expect(
-      resolveSecurityLabels({
-        messageState: "inline_pgp",
-        accountEncryptedAtRest: false,
-        hasVerifiedSignature: false,
-        decryptionFailed: true,
-      }),
-    ).toEqual(["PGP content detected", "Decryption failed"]);
-  });
-
-  it("distinguishes unverifiable and failed PGP signatures", () => {
-    expect(
-      resolveMessageSecurityLabel({
-        messageState: "inline_pgp",
-        accountEncryptedAtRest: false,
-        signatureVerificationState: "unverified",
-        readState: "decrypted",
-      }),
-    ).toBe("PGP encrypted, signature not verified");
-
-    expect(
-      resolveMessageSecurityLabel({
-        messageState: "inline_pgp",
-        accountEncryptedAtRest: false,
-        signatureVerificationState: "failed",
-        readState: "decrypted",
-      }),
-    ).toBe("PGP encrypted, signature check failed");
   });
 });

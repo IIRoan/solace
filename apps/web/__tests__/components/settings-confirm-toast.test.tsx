@@ -50,7 +50,7 @@ jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 import {
   confirmActionToast,
   confirmDeleteAccountToast,
-} from "../../components/settings/settings-confirm-toast";
+} from "@/components/settings/settings-confirm-toast";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

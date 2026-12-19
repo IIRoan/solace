@@ -62,8 +62,8 @@ tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true
 
 [features]
-# The scratch test databases and the fake HTTP server, for other workspace crates' tests.
-test-support = []
+# Test helpers for other crates also match the server tests' Tokio features so both suites reuse the build.
+test-support = ["tokio/test-util"]
 
 [lints]
 workspace = true

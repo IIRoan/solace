@@ -25,12 +25,11 @@ use crate::request_schema;
 use crate::state::AppState;
 
 const AVATAR_WRITE_LIMIT: Limit = Limit::per_minute(10);
-/// Base64 of `SOLACE_AVATAR_UPLOAD_MAX_BYTES` (512 KiB).
+/// Base64 length of a 512 KiB avatar.
 const MAX_AVATAR_BASE64_LENGTH: usize = (512 * 1024usize).div_ceil(3) * 4;
 /// Ids change on every upload, so a served variant never changes.
 const UPLOADED_CACHE: &str = "private, max-age=86400, immutable";
 
-/// `SOLACE_AVATAR_ID_PATTERN`.
 static AVATAR_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z0-9_-]{22}$").unwrap_or_else(|error| panic!("avatar id pattern: {error}"))
 });

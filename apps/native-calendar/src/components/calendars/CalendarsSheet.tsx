@@ -1,7 +1,7 @@
 import React from "react";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { SheetPageStack, SheetSubPage, useSheetPageStack } from "@workspace/native-core/components/sheet/SheetPageStack";
-import { CALENDARS_ROOT_PAGE, parseCalendarsSheetPage } from "../../lib/calendars-sheet-pages";
+import { CALENDARS_ROOT_PAGE, parseCalendarsSheetPage } from "@/lib/calendars-sheet-pages";
 import { CalendarsListPage } from "./CalendarsListPage";
 import { CalendarCreatePage } from "./CalendarCreatePage";
 import { CalendarEditPage } from "./CalendarEditPage";

@@ -48,7 +48,7 @@ jest.mock("@/hooks/use-solace-profile-image", () => ({
       : null,
 }));
 
-import { SenderAvatar } from "../../components/mail/mail-avatar";
+import { SenderAvatar } from "@/components/mail/mail-avatar";
 
 let container: HTMLDivElement;
 let root: Root;

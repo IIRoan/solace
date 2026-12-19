@@ -3,6 +3,7 @@ import * as z from "./zod";
 import { CALENDAR_COLORS, isValidCalendarColor } from "./color-utils";
 import { isReservedSystemEmail } from "./mail-addresses";
 import { CLIENT_ENTITY_ID_PATTERN } from "./content-encryption";
+import { isRuntimeTimezone } from "./timezone";
 
 const PARTICIPANT_EMAIL_REGEX =
   /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/;
@@ -21,11 +22,6 @@ export const eventParticipantStatusSchema = z.enum([
 ]);
 export type EventParticipantStatus = z.infer<typeof eventParticipantStatusSchema>;
 
-export const rsvpStatusSchema = z.enum(["accepted", "declined", "tentative"]);
-export type RsvpStatus = z.infer<typeof rsvpStatusSchema>;
-
-export const invitationImportStatusSchema = z.enum(["accepted", "tentative"]);
-
 export const recurrenceFrequencySchema = z.enum([
   "daily",
   "weekly",
@@ -33,17 +29,9 @@ export const recurrenceFrequencySchema = z.enum([
   "yearly",
 ]);
 
-export const timezoneSchema = z.string().refine(
-  (timezone) => {
-    try {
-      Intl.DateTimeFormat(undefined, { timeZone: timezone });
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  { error: "Invalid timezone identifier" },
-);
+export const timezoneSchema = z.string().refine(isRuntimeTimezone, {
+  error: "Invalid timezone identifier",
+});
 
 export const recurrenceRuleObjectSchema = z
   .object({
@@ -57,18 +45,6 @@ export const recurrenceRuleObjectSchema = z
     byMonth: z.array(z.number().int().min(1).max(12)).optional(),
   })
   .strict();
-
-export const recurrenceRuleSchema = z.union([
-  z.string(),
-  recurrenceRuleObjectSchema,
-]);
-
-export const recurrenceScopeSchema = z.enum([
-  "this_only",
-  "this_and_future",
-  "all",
-]);
-export type RecurrenceScope = z.infer<typeof recurrenceScopeSchema>;
 
 export const eventParticipantInputSchema = z
   .object({
@@ -116,20 +92,6 @@ export const encryptedIcsImportEventSchema = z.object({
 });
 export type EncryptedIcsImportEvent = z.infer<typeof encryptedIcsImportEventSchema> &
   Schema<"EncryptedIcsEvent">;
-export const encryptedIcsImportBodySchema = z.object({
-  calendarId: z.string().min(1),
-  skipExisting: z.boolean().optional(),
-  encryptedEvents: z.array(encryptedIcsImportEventSchema).min(1).max(100),
-}).strict();
-
-export const calendarDeleteActionSchema = z.enum([
-  "delete_events",
-  "move_events",
-]);
-
-export const bulkEventActionSchema = z.enum(["move", "delete", "duplicate"]);
-
-export const notificationTypeSchema = z.enum(["browser", "email"]);
 
 /** Wire format "v1.<iv b64url>.<ciphertext+tag b64url>"; the server stores it opaquely. */
 export const MAX_ENCRYPTED_NOTIFICATION_TITLE_LENGTH = 1200;
@@ -139,8 +101,6 @@ export const encryptedNotificationTitleSchema = z
   .regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{23,}$/);
 
 export const themeSchema = z.enum(["light", "dark", "system"]);
-export const defaultViewSchema = z.enum(["month", "week", "day", "agenda"]);
-export const timeFormatSchema = z.enum(["12h", "24h"]);
 
 const calendarColorMessage = `Color must be one of: ${CALENDAR_COLORS.join(", ")} or a valid hex color (e.g., #FF0000)`;
 
@@ -148,31 +108,10 @@ export const calendarColorSchema = z
   .string()
   .refine(isValidCalendarColor, { error: calendarColorMessage });
 
-export const optionalCalendarColorSchema = calendarColorSchema.optional();
+export type PutRecentContactsRequest = Schema<"PutRecentContactsRequest">;
 
-export const putRecentContactsBodySchema = z
-  .object({
-    encryptedContent: z.string().min(1).max(65_536),
-    encryptionKeyVersion: z.number().int().min(1).max(1000).optional(),
-  })
-  .strict();
-export type PutRecentContactsRequest = z.infer<typeof putRecentContactsBodySchema> &
-  Schema<"PutRecentContactsRequest">;
+export type PutMailSettingsRequest = Schema<"PutMailSettingsRequest">;
 
-export const putMailSettingsBodySchema = z
-  .object({
-    encryptedContent: z.string().min(1).max(65_536),
-    encryptionKeyVersion: z.number().int().min(1).max(1000).optional(),
-  })
-  .strict();
-export type PutMailSettingsRequest = z.infer<typeof putMailSettingsBodySchema> &
-  Schema<"PutMailSettingsRequest">;
-
-export const bulkEventBodySchema = z
-  .object({
-    action: bulkEventActionSchema,
-    eventIds: z.array(z.string()).min(1),
-    targetCalendarId: z.string().optional(),
-  })
-  .strict();
-export type BulkEventRequest = z.infer<typeof bulkEventBodySchema> & Schema<"BulkEventRequest">;
+export type BulkEventRequest = Schema<"BulkEventRequest"> & {
+  action: "move" | "delete" | "duplicate";
+};

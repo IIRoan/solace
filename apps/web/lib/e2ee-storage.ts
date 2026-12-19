@@ -1,3 +1,5 @@
+import { createIdbStore } from "./idb-store";
+
 export const E2EE_DATABASE_NAME = "solace-e2ee";
 const DATABASE_VERSION = 1;
 const STORE_NAME = "device-bootstrap";
@@ -21,61 +23,9 @@ export interface StoredE2eeDeviceRecord {
   retainedContentProgress?: string;
 }
 
-function openDatabase(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === "undefined") {
-    return Promise.resolve(null);
-  }
-
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(E2EE_DATABASE_NAME, DATABASE_VERSION);
-
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(STORE_NAME)) {
-        database.createObjectStore(STORE_NAME, { keyPath: "userId" });
-      }
-    };
-
-    request.onsuccess = () => {
-      resolve(request.result);
-    };
-
-    request.onerror = () => {
-      reject(request.error ?? new Error("Failed to open E2EE storage"));
-    };
-  });
-}
-
-async function withStore<T>(
-  mode: IDBTransactionMode,
-  callback: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T | null> {
-  const database = await openDatabase();
-
-  if (!database) {
-    return null;
-  }
-
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = database.transaction(STORE_NAME, mode);
-      let result: T | null = null;
-      transaction.oncomplete = () => resolve(result);
-      const failed = () =>
-        reject(transaction.error ?? new Error("IndexedDB transaction failed"));
-      transaction.onerror = failed;
-      transaction.onabort = failed;
-      const request = callback(transaction.objectStore(STORE_NAME));
-      request.onsuccess = () => {
-        result = (request.result as T | undefined) ?? null;
-      };
-      request.onerror = () =>
-        reject(request.error ?? new Error("IndexedDB request failed"));
-    });
-  } finally {
-    database.close();
-  }
-}
+const { openDatabase, withStore } = createIdbStore(
+  E2EE_DATABASE_NAME, DATABASE_VERSION, { [STORE_NAME]: "userId" }, STORE_NAME, "Failed to open E2EE storage",
+);
 
 export async function getStoredE2eeDevice(
   userId: string,

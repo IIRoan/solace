@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { webQueryKeys } from "@/lib/query-keys";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  EVENTS_QUERY_KEY,
+  type CalendarEvent,
+  type ApiError,
   buildPaddedCalendarMonthRanges,
   formatInstantCalendarMonthKey,
   getCalendarMonthKey,
@@ -11,8 +15,7 @@ import {
   utcToPickerDate,
   wallClockToUtc,
 } from "@workspace/calendar-core";
-import { calendarApiService } from "../lib/calendar-api-service";
-import { CalendarEvent, ApiError } from "../lib/types/calendar";
+import { calendarApiService } from "@/lib/calendar-api-service";
 
 export interface DateRange {
   start: Date;
@@ -57,7 +60,6 @@ export function monthKey(date: Date): string {
 /** Prefetch ranges for the account-zone months adjacent to the instant `center`. */
 export function buildViewPrefetchRanges(
   center: Date,
-  _view: string,
   timezone?: string | null,
 ): DateRange[] {
   const resolvedTimezone = resolveTimezone(timezone);
@@ -70,19 +72,6 @@ export function buildViewPrefetchRanges(
       timezone: resolvedTimezone,
     },
   );
-}
-
-// ---------------------------------------------------------------------------
-// Query helpers
-// ---------------------------------------------------------------------------
-
-export const EVENTS_QUERY_KEY = ["events"] as const;
-
-/** Keyed by zone because fetch bounds are account-zone days; without one it is a prefix that invalidates the month in every zone. */
-export function getMonthQueryKey(month: string | null, timezone?: string) {
-  if (!month) return [...EVENTS_QUERY_KEY, "none"] as const;
-  if (timezone) return [...EVENTS_QUERY_KEY, month, timezone] as const;
-  return [...EVENTS_QUERY_KEY, month] as const;
 }
 
 /** Validate, deduplicate, and keep events intersecting `range`, dropping entries without proper Date objects. */
@@ -114,9 +103,19 @@ function validateAndCleanEvents(
   return cleaned;
 }
 
-// ---------------------------------------------------------------------------
-// Hook
-// ---------------------------------------------------------------------------
+function monthEventsQueryOptions(month: string | null, timezone: string, staleTime: number) {
+  return queryOptions<CalendarEvent[], ApiError>({
+    queryKey: webQueryKeys.monthEvents(month, timezone),
+    queryFn: async () => {
+      if (!month) return [];
+      const range = monthFetchRange(month, timezone);
+      const res = await calendarApiService.getEvents(range.start, range.end);
+      return validateAndCleanEvents(res.events, range);
+    },
+    staleTime,
+    gcTime: GC_TIME,
+  });
+}
 
 export function useCalendarEventsLoader(
   options: UseCalendarEventsLoaderOptions = {},
@@ -137,26 +136,10 @@ export function useCalendarEventsLoader(
   const monthAnchor = anchorDate ?? initialDate ?? null;
   const activeMonth = monthAnchor ? instantMonthKey(monthAnchor) : null;
 
-  // Stable fetch range derived from the active month string.
-  const fetchRange: DateRange | null = activeMonth
-    ? monthFetchRange(activeMonth, resolvedTimezone)
-    : null;
-
   const queryClient = useQueryClient();
-
-  const eventsQuery = useQuery<CalendarEvent[], ApiError>({
-    queryKey: getMonthQueryKey(activeMonth, resolvedTimezone),
-    queryFn: async () => {
-      if (!fetchRange) return [];
-      const res = await calendarApiService.getEvents(
-        fetchRange.start,
-        fetchRange.end,
-      );
-      return validateAndCleanEvents(res.events, fetchRange);
-    },
-    enabled: autoRefetch && !!fetchRange,
-    staleTime: cacheTimeout,
-    gcTime: GC_TIME,
+  const eventsQuery = useQuery({
+    ...monthEventsQueryOptions(activeMonth, resolvedTimezone, cacheTimeout),
+    enabled: autoRefetch && !!activeMonth,
   });
 
   // Prefetch adjacent months on idle.
@@ -174,7 +157,6 @@ export function useCalendarEventsLoader(
     const runPrefetch = () => {
       for (const range of buildViewPrefetchRanges(
         center,
-        "month",
         resolvedTimezone,
       )) {
         const midpoint = new Date(
@@ -182,18 +164,9 @@ export function useCalendarEventsLoader(
         );
         const key = formatInstantCalendarMonthKey(midpoint, resolvedTimezone);
 
-        queryClient.prefetchQuery({
-          queryKey: getMonthQueryKey(key, resolvedTimezone),
-          queryFn: async () => {
-            const res = await calendarApiService.getEvents(
-              range.start,
-              range.end,
-            );
-            return validateAndCleanEvents(res.events, range);
-          },
-          staleTime: cacheTimeout,
-          gcTime: GC_TIME,
-        });
+        void queryClient.prefetchQuery(
+          monthEventsQueryOptions(key, resolvedTimezone, cacheTimeout),
+        );
       }
     };
 
@@ -215,9 +188,6 @@ export function useCalendarEventsLoader(
   /** Follows the calendar's date (CalendarProvider's onCurrentDateChange); the latest date decides the month, also after a zone change. */
   const setMonth = (date: Date) => setAnchorDate(date);
 
-  /** No-op kept for EventCalendar's onDateRangeChange; month selection follows the calendar date through setMonth. */
-  const setDateRange = (_dateRange: DateRange) => {};
-
   const refetchEvents = async (dateRange?: DateRange) => {
     if (dateRange) {
       const midpoint = new Date(
@@ -234,20 +204,17 @@ export function useCalendarEventsLoader(
       (range.start.getTime() + range.end.getTime()) / 2,
     );
     const key = instantMonthKey(midpoint);
-    const fetchRangeForMonth = monthFetchRange(key, resolvedTimezone);
-
-    queryClient.prefetchQuery({
-      queryKey: getMonthQueryKey(key, resolvedTimezone),
-      queryFn: async () => {
-        const res = await calendarApiService.getEvents(
-          fetchRangeForMonth.start,
-          fetchRangeForMonth.end,
-        );
-        return validateAndCleanEvents(res.events, fetchRangeForMonth);
-      },
-      staleTime: cacheTimeout,
-    });
+    void queryClient.prefetchQuery(
+      monthEventsQueryOptions(key, resolvedTimezone, cacheTimeout),
+    );
   };
+
+  const subscribeToCachedEvents = (onChange: () => void) =>
+    queryClient.getQueryCache().subscribe(({ type, query }) => {
+      if (type !== "updated" && type !== "removed" && type !== "added") return;
+      const [root, , zone] = query.queryKey;
+      if (root === EVENTS_QUERY_KEY[0] && zone === resolvedTimezone) onChange();
+    });
 
   /** Merges every cached month the range touches (a six-week grid spans up to three), so each month query stays narrow. */
   const getCachedEventsForRange = (range: DateRange): CalendarEvent[] | undefined => {
@@ -260,7 +227,7 @@ export function useCalendarEventsLoader(
     const byId = new Map<string, CalendarEvent>();
     for (const month of months) {
       const cached = queryClient.getQueryData<CalendarEvent[]>(
-        getMonthQueryKey(month, resolvedTimezone),
+        webQueryKeys.monthEvents(month, resolvedTimezone),
       );
       for (const event of cached ?? []) byId.set(event.id, event);
     }
@@ -270,10 +237,9 @@ export function useCalendarEventsLoader(
   return {
     events: eventsQuery.data ?? [],
     // isLoading is false for disabled queries, so the overlay would dismiss before the first month fetch starts.
-    eventsLoading: !fetchRange || eventsQuery.isPending,
+    eventsLoading: !activeMonth || eventsQuery.isPending,
     eventsError: eventsQuery.error,
-    currentDateRange: fetchRange,
-    setDateRange,
+    subscribeToCachedEvents,
     setMonth,
     refetchEvents,
     prefetchRange,

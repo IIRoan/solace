@@ -33,8 +33,8 @@ jest.mock("react-native-reanimated", () => {
 
 jest.mock("react-native-worklets", () => ({ scheduleOnRN: jest.fn() }));
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
-jest.mock("../../providers/ThemeProvider", () => ({ useTheme: () => ({ theme: {} }) }));
-jest.mock("../BottomSheet", () => ({
+jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: {} }) }));
+jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   SheetScrollFocusProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 

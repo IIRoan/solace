@@ -15,4 +15,3 @@ export const EndHour = 23; // End at 11 PM
 
 // Default start and end times
 export const DefaultStartHour = 9; // 9 AM
-export const DefaultEndHour = 10; // 10 AM

@@ -3,7 +3,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MailMessageHeader } from "./MailMessageHeader";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 type PressableProps = { children?: ReactNode; onPress?: () => void; accessibilityLabel?: string };
 
@@ -49,7 +49,7 @@ jest.mock("./RecipientSheet", () => ({
 }));
 jest.mock("./MailAuthResultsBadge", () => ({ MailAuthResultsBadge: () => null }));
 jest.mock("./MailUnsubscribeRow", () => ({ MailUnsubscribeRow: () => null }));
-jest.mock("../../lib/mail/mail-helpers", () => ({
+jest.mock("@/lib/mail/mail-helpers", () => ({
   formatMessageDate: (_date: string, options: { style?: string }) => (options.style === "full" ? "Wed, Nov 26, 2026 at 17:16" : "17:16"),
 }));
 

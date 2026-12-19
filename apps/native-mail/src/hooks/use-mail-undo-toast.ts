@@ -3,8 +3,8 @@ import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
   useUndoMailMove,
   type MailMoveSnapshot,
-} from "../lib/mail/use-mail";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+} from "@/lib/mail/use-mail";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useMailListSettings } from "./use-mail-list-settings";
 
 /** Success toast for a finished move with an Undo action that restores the original mailboxes. */

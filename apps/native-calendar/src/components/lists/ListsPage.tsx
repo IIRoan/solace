@@ -1,19 +1,18 @@
-import React, { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import React, { memo, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useNativeHideStage } from "../../hooks/use-lists";
-import type { ListsPageState } from "../../hooks/use-lists-page";
-import { CalendarTopToolbar } from "../calendar/CalendarTopToolbar";
+import { useNativeStageVisibility } from "@/hooks/use-lists";
+import type { ListsPageState } from "@/hooks/use-lists-page";
+import { CalendarTopToolbar } from "@/components/calendar/CalendarTopToolbar";
 import { ListsBoardPage } from "./ListsBoardPage";
 
 type ToolbarProps = Omit<ComponentProps<typeof CalendarTopToolbar>, "lists">;
 
 function ListsToolbar({ lists, ...toolbar }: ToolbarProps & { lists: ListsPageState }) {
-  const hold = useNativeHideStage("hold");
-  const done = useNativeHideStage("done");
+  const { hold, done } = useNativeStageVisibility();
   return <CalendarTopToolbar {...toolbar} lists={{ hold, done, onOpenSettings: lists.openSettings }} />;
 }
 
@@ -22,6 +21,7 @@ export function CalendarScreenToolbar({ lists, ...toolbar }: ToolbarProps & { li
   return lists.shown ? <ListsToolbar lists={lists} {...toolbar} /> : <CalendarTopToolbar {...toolbar} />;
 }
 
+const Board = memo(ListsBoardPage);
 const PUSH = { duration: 240, easing: Easing.out(Easing.cubic) };
 
 /** The calendar's card with the Lists page beside it: both are pushed across together from the frame after the switch paints, and back the same way; both stay mounted, so each is ready as it was left. */
@@ -58,7 +58,7 @@ export function ListsCard({ lists, style, children }: { lists: ListsPageState; s
           accessibilityElementsHidden={!shown}
           importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
         >
-          <ListsBoardPage text={lists.text} onAdded={() => lists.setText("")} onOpenIdea={lists.openIdea} />
+          <Board text={lists.text} onAdded={lists.clearText} onOpenIdea={lists.openIdea} />
         </Animated.View>
       ) : null}
     </View>

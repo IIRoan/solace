@@ -4,11 +4,11 @@ import {
   INLINE_IMAGE_PLACEHOLDER,
   replaceInlineImagePlaceholders,
 } from "@workspace/calendar-core";
-import { bytesToBase64 } from "../lib/mail/binary-utils";
-import type { ComposeFormAction } from "../lib/mail/compose-form";
-import { INLINE_IMAGE_TYPE } from "../lib/mail/compose-attachments";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapEmailMessage } from "../lib/mail/types";
+import { bytesToBase64 } from "@/lib/mail/binary-utils";
+import type { ComposeFormAction } from "@/lib/mail/compose-form";
+import { INLINE_IMAGE_TYPE } from "@/lib/mail/compose-attachments";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 export type QuotedImages = {
   loaded: ReadonlyMap<string, string>;

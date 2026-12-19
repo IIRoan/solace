@@ -6,7 +6,7 @@ import {
   type RecurrenceDeleteScope,
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
-import type { RecurringScope } from "../components/event/RecurringScopeModal";
+import type { RecurringScope } from "@/components/event/RecurringScopeModal";
 
 function confirmDelete(
   event: CalendarEvent,

@@ -29,7 +29,7 @@ describe("passkey step-up login navigation", () => {
 });
 
 describe("auth navigation ownership", () => {
-  let navigation: typeof import("../../lib/auth-navigation");
+  let navigation: typeof import("@/lib/auth-navigation");
   let previousWindow: PropertyDescriptor | undefined;
   let events: EventTarget;
   const replace = jest.fn<(href: string) => void>();
@@ -46,7 +46,7 @@ describe("auth navigation ownership", () => {
       },
     });
     jest.isolateModules(() => {
-      navigation = jest.requireActual("../../lib/auth-navigation");
+      navigation = jest.requireActual("@/lib/auth-navigation");
     });
   });
 

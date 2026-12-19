@@ -20,12 +20,12 @@ import { mailSpacing } from "@workspace/native-core/components/mail/mail-ui";
 import {
   getMailboxDisplayName,
   isSpamMailboxRole,
-} from "../../lib/mail/mail-helpers";
-import type { JmapEmailMessage, LabelDef } from "../../lib/mail/types";
+} from "@/lib/mail/mail-helpers";
+import type { JmapEmailMessage, LabelDef } from "@/lib/mail/types";
 import type {
   MailMessageActions,
   MessageSheetView,
-} from "../../hooks/use-mail-message-actions";
+} from "@/hooks/use-mail-message-actions";
 
 const SHEET_TITLES: Record<Exclude<MessageSheetView, null>, string> = {
   menu: "Actions",

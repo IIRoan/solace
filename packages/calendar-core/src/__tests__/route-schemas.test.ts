@@ -2,7 +2,6 @@ import { describe, expect, it } from "@jest/globals";
 import {
   calendarColorSchema,
   eventParticipantInputSchema,
-  optionalCalendarColorSchema,
   timezoneSchema,
 } from "../route-schemas";
 
@@ -23,9 +22,6 @@ describe("calendarColorSchema", () => {
     );
   });
 
-  it("allows optional omission", () => {
-    expect(optionalCalendarColorSchema.parse(undefined)).toBeUndefined();
-  });
 });
 
 describe("timezoneSchema", () => {

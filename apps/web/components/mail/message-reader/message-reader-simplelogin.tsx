@@ -18,7 +18,7 @@ import {
   Dialog,
 } from "@workspace/ui/components/ui/dialog";
 import { cn } from "@workspace/ui/lib/utils";
-import type { MessageReaderController } from "../use-message-reader-controller";
+import type { MessageReaderController } from "@/components/mail/use-message-reader-controller";
 import { MAIL_PAGE_BUTTON_CLASS, MailPageSection, MailPageTile } from "./mail-page";
 import { DetailsSection } from "./message-reader-details-section";
 

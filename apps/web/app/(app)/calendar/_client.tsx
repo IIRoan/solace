@@ -29,7 +29,6 @@ import {
   CalendarWorkspaceReadyProvider,
   useCalendarWorkspaceReady,
 } from "@/components/calendar-workspace-ready";
-import { SettingsProvider } from "@/components/settings-provider";
 import { useCommandPalette } from "@/hooks/use-command-palette";
 import { useCommandPalette as useCommandPaletteContext } from "@/components/command-palette-context";
 import { useCalendarContext } from "@workspace/ui/components/calendar";
@@ -203,13 +202,12 @@ function NewEventSeedHandler() {
 function MobileLayoutContent() {
   const { openCalendarManagement, openEventEditor } = useCommandPaletteContext();
   const [searchOpen, setSearchOpen] = useState(false);
-  const { isCalendarVisible, currentDate, currentView } = useCalendarContext();
+  const { isCalendarVisible } = useCalendarContext();
   const { settings, loading: settingsLoading } = useSettings();
   const timeFormat = useUserTimeFormat();
   const calendarData = useSharedCalendarData();
   const {
     defaultCalendarId,
-    initialView,
     isAllInitialLoading,
     overlayContext,
     transformedEvents,
@@ -219,8 +217,6 @@ function MobileLayoutContent() {
     settings,
     settingsLoading,
     isCalendarVisible,
-    currentDate,
-    currentView,
   });
   const workspace = useCalendarWorkspaceReady();
   const { moveRecurringEvent, scopePrompt } = useRecurringMovePrompt(
@@ -254,17 +250,12 @@ function MobileLayoutContent() {
         }
         onOpenCalendarManagement={openCalendarManagement}
         onOpenSearch={() => setSearchOpen(true)}
-        initialView={initialView}
         events={transformedEvents}
-        categories={calendarData.categories}
         loading={settingsLoading}
         eventsLoading={calendarData.eventsLoading}
         error={calendarData.error}
-        onCreateEvent={calendarData.createEvent}
         onUpdateEvent={calendarData.updateEvent}
         onMoveRecurringEvent={moveRecurringEvent}
-        onCreateCategory={calendarData.createCategory}
-        onDateRangeChange={calendarData.setDateRange}
         showWeekNumbers={settings?.showWeekNumbers}
         compactView={settings?.compactView}
         timeFormat={timeFormat}
@@ -273,10 +264,9 @@ function MobileLayoutContent() {
         weekStartDay={settings?.weekStartDay}
         workingDays={workingDays}
         timezone={settings?.timezone}
-        onLoadNotifications={calendarData.loadNotifications}
-        onUpdateNotifications={calendarData.updateNotifications}
         onEventEdit={openEventEditor}
         getCachedEventsForRange={calendarData.getCachedEventsForRange}
+        subscribeToCachedEvents={calendarData.subscribeToCachedEvents}
         prefetchRange={calendarData.prefetchRange}
         keyboardShortcuts={settings?.keyboardShortcuts !== false}
       />
@@ -353,27 +343,25 @@ export function CalendarShell({ children }: { children: ReactNode }) {
             <div className="hidden">{children}</div>
           </>
         ) : (
-          <SettingsProvider>
-            <CalendarDataProvider>
-              <CalendarProviderWrapper>
-                <RiftboundCalendarSync />
-                <CommandPaletteProvider CommandPaletteComponent={CommandPalette}>
-                  <Suspense fallback={null}>
-                    <CalendarUrlSyncWrapper />
-                    <CalendarSearchParamHandlers />
-                    <NewEventSeedHandler />
-                  </Suspense>
+          <CalendarDataProvider>
+            <CalendarProviderWrapper>
+              <RiftboundCalendarSync />
+              <CommandPaletteProvider CommandPaletteComponent={CommandPalette}>
+                <Suspense fallback={null}>
+                  <CalendarUrlSyncWrapper />
+                  <CalendarSearchParamHandlers />
+                  <NewEventSeedHandler />
+                </Suspense>
 
-                  {children}
-                </CommandPaletteProvider>
+                {children}
+              </CommandPaletteProvider>
 
-                <CommandPalette
-                  open={commandPaletteOpen}
-                  onOpenChange={setCommandPaletteOpen}
-                />
-              </CalendarProviderWrapper>
-            </CalendarDataProvider>
-          </SettingsProvider>
+              <CommandPalette
+                open={commandPaletteOpen}
+                onOpenChange={setCommandPaletteOpen}
+              />
+            </CalendarProviderWrapper>
+          </CalendarDataProvider>
         )}
         <CalendarWorkspaceLoadingOverlay authPending={showAuthGate} />
       </KeyboardPaletteContext.Provider>

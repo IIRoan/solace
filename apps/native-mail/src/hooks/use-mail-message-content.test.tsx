@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getMailSecurityNotice } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailDecryptResult } from "../lib/mail/mail-crypto";
+import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
 import { useMailMessageContent } from "./use-mail-message-content";
 
 let mockSigned = false;
@@ -12,11 +12,11 @@ let mockUnsigned = false;
 let mockSize = 1024;
 const mockRecheckError = jest.fn();
 const mockDecrypt = jest.fn<Promise<MailDecryptResult>, []>();
-jest.mock("../lib/mail/mail-sender-key", () => ({
+jest.mock("@/lib/mail/mail-sender-key", () => ({
   decryptEncryptedMessage: () => mockDecrypt(),
   hasSavedExternalSigner: async () => true,
 }));
-jest.mock("../lib/mail/use-mail", () => ({
+jest.mock("@/lib/mail/use-mail", () => ({
   useMailRuntime: () => ({ data: { mailboxes: [] } }),
   useMailMessage: () => ({
     data: mockSigned
@@ -30,15 +30,15 @@ jest.mock("../lib/mail/use-mail", () => ({
     isError: false,
   }),
 }));
-jest.mock("../lib/mail/message-security", () => ({
+jest.mock("@/lib/mail/message-security", () => ({
   classifyMessageEncryption: () => mockSigned || mockUnsigned ? "plain" : "pgp_mime",
   extractMessageBodies: () => ({ html: null, text: mockSigned ? "Unverified preview" : null }),
   resolveDisplayAttachments: () => [],
 }));
-jest.mock("../lib/mail/use-conversation-thread", () => ({
+jest.mock("@/lib/mail/use-conversation-thread", () => ({
   useConversationThread: () => ({ conversationMessages: [], isLoading: false }),
 }));
-jest.mock("../lib/mail/use-conversation-decrypted-previews", () => ({
+jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
   useConversationDecryptedPreviews: () => ({ previews: {}, attachments: {} }),
 }));
 

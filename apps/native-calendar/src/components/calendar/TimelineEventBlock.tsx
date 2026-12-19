@@ -8,7 +8,7 @@ import {
   isCancelledCalendarEvent,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import { AllDayEventContent } from "./AllDayEventContent";
 import { TimelineEventContent } from "./TimelineEventContent";
 

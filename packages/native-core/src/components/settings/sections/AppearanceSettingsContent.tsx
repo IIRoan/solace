@@ -1,15 +1,15 @@
 import React, { useCallback, type ReactNode } from "react";
-import { SettingsPage } from "../SettingsPage";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetCenteredState,
   SheetGroup,
   SheetItem,
   SheetScroll,
   SheetSection,
-} from "../../sheet/SheetSections";
-import { useNativeUserSettings } from "../../../hooks/use-native-user-settings";
-import { useTheme, type ThemePreference } from "../../../providers/ThemeProvider";
-import { THEME_OPTIONS } from "../../../lib/settings-options";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
+import { useTheme, type ThemePreference } from "@workspace/native-core/providers/ThemeProvider";
+import { THEME_OPTIONS } from "@workspace/native-core/lib/settings-options";
 
 /** Theme on this device; apps append synced appearance sections as children. */
 export function AppearanceSettingsContent({

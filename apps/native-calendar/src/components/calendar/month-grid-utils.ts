@@ -4,7 +4,7 @@ import {
   type DecoratedCalendarEvent,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 
 export const MAX_DOTS = 3;
 

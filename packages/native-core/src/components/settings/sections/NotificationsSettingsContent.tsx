@@ -15,7 +15,7 @@ import {
   getErrorMessage,
   getPushDevicesListStatus,
 } from "@workspace/calendar-core";
-import { SettingsPage } from "../SettingsPage";
+import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetGroup,
   SheetItem,
@@ -23,13 +23,13 @@ import {
   SheetScroll,
   SheetSection,
   SheetSwitchItem,
-} from "../../sheet/SheetSections";
-import { calendarApiService } from "../../../lib/api";
-import { QUERY_KEYS } from "../../../lib/query-keys";
-import { useNativeUserSettings } from "../../../hooks/use-native-user-settings";
-import { usePushDevices } from "../../../hooks/use-push-devices";
-import { usePushNotifications } from "../../../providers/PushProvider";
-import { useToast } from "../../../providers/ToastProvider";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
+import { usePushDevices } from "@workspace/native-core/hooks/use-push-devices";
+import { usePushNotifications } from "@workspace/native-core/providers/PushProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 export function NotificationsSettingsContent() {
   const queryClient = useQueryClient();

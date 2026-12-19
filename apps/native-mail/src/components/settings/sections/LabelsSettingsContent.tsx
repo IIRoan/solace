@@ -18,11 +18,11 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useMailAccount, useMailRuntime } from "../../../lib/mail/use-mail";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
 import {
   LABEL_COLOR_OPTIONS,
   useLabels,
-} from "../../../lib/mail/use-labels";
+} from "@/lib/mail/use-labels";
 
 export function LabelsSettingsContent() {
   const { theme } = useTheme();

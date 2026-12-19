@@ -2,7 +2,7 @@
 
 import { Keyboard, ListFilter } from "lucide-react";
 import { MAIL_AUTO_ADVANCE_OPTIONS } from "@workspace/calendar-core";
-import { SettingToggleRow } from "../command-palette/setting-toggle-row";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailListSettings } from "@/lib/mail/mail-list-settings";
 import { getMailShortcutHelpItems } from "@/hooks/use-mail-keyboard-shortcuts";
 import {
@@ -11,7 +11,7 @@ import {
   PaletteSectionLabel,
   PaletteSelect,
   PaletteView,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 
 const DENSITY_OPTIONS = [
   { value: "compact", label: "Compact (more messages per screen)" },

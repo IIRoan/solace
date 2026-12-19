@@ -7,7 +7,7 @@ import {
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
-import { RecoveryKitSettings } from "../../components/command-palette/recovery-kit-settings";
+import { RecoveryKitSettings } from "@/components/command-palette/recovery-kit-settings";
 
 const MOCK_RECOVERY_KEY = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789";
 let mockRequiresRenewal = false;
@@ -15,7 +15,7 @@ const mockCreate = jest.fn(async (_password: string) => MOCK_RECOVERY_KEY);
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-jest.mock("../../hooks/use-recovery-kit", () => ({
+jest.mock("@/hooks/use-recovery-kit", () => ({
   useRecoveryKit: () => ({
     status: {
       isPending: false,

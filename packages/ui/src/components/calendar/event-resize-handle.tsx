@@ -1,7 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { canCurrentUserEditEvent } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
+import { cn } from "@workspace/ui/lib/utils";
 import type { CalendarEvent } from "./types";
 import type { TimeGridResizeEdge } from "./use-time-grid-pointer-range";
 import { isPreviewEvent } from "./utils";

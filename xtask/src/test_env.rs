@@ -1,5 +1,7 @@
 //! Local test environment: podman containers, the template database, and the Stalwart provisioning key.
 
+mod scratch;
+
 use std::process::Command;
 use std::time::Duration;
 
@@ -24,6 +26,7 @@ pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
         ["up"] => up().await,
         ["down"] => down(),
+        ["prune"] => prune(&TestEnv::from_env()?).await,
         ["template"] => template(&TestEnv::from_env()?).await,
         ["clone", name] => clone_template(&TestEnv::from_env()?, name).await,
         ["seed", api, database] => seed(&TestEnv::from_env()?, api, database).await,
@@ -39,27 +42,42 @@ pub async fn run(args: &[&str]) -> anyhow::Result<()> {
 /// Starts whichever local service is not running, then waits until all three answer.
 pub async fn up() -> anyhow::Result<()> {
     if !container_running(POSTGRES_CONTAINER)? {
-        podman(&[
+        let port = format!("127.0.0.1:{LOCAL_POSTGRES_PORT}:5432");
+        let user = format!("POSTGRES_USER={LOCAL_POSTGRES_USER}");
+        let password = format!("POSTGRES_PASSWORD={LOCAL_POSTGRES_PASSWORD}");
+        let mut args = vec![
             "run",
             "-d",
             "--replace",
             "--name",
             POSTGRES_CONTAINER,
             "-p",
-            &format!("127.0.0.1:{LOCAL_POSTGRES_PORT}:5432"),
+            &port,
             // A named volume keeps the dev database of `cargo xtask dev` across restarts.
             "-v",
             "solace-test-pg:/var/lib/postgresql",
             "-e",
-            &format!("POSTGRES_USER={LOCAL_POSTGRES_USER}"),
+            &user,
             "-e",
-            &format!("POSTGRES_PASSWORD={LOCAL_POSTGRES_PASSWORD}"),
+            &password,
             "-e",
             "POSTGRES_DB=solace_test",
             POSTGRES_IMAGE,
             "-c",
             "max_connections=300",
-        ])?;
+        ];
+        // Only hosted CI has a disposable volume without a persistent dev database.
+        if std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted") {
+            args.extend([
+                "-c",
+                "fsync=off",
+                "-c",
+                "synchronous_commit=off",
+                "-c",
+                "full_page_writes=off",
+            ]);
+        }
+        podman(&args)?;
     }
     if !container_running(STALWART_CONTAINER)? {
         let context = crate::repo_root().join("apps/stalwart");
@@ -123,6 +141,26 @@ fn down() -> anyhow::Result<()> {
         STALWART_CONTAINER,
         S3_CONTAINER,
     ])
+}
+
+/// Only run between suites. A connected database must never be forcibly disconnected.
+async fn prune(env: &TestEnv) -> anyhow::Result<()> {
+    let mut admin = PgConnection::connect(&env.database_url).await?;
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database WHERE pg_get_userbyid(datdba) = current_user
+         AND datname <> current_database() AND NOT datistemplate
+         AND NOT EXISTS (SELECT FROM pg_stat_activity WHERE datid = pg_database.oid)",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    for name in names {
+        if scratch::is_scratch(&name) {
+            admin
+                .execute(format!("DROP DATABASE IF EXISTS {name}").as_str())
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Builds a fresh template database with the API's migrations.

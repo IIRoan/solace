@@ -16,7 +16,6 @@ import {
   JmapHttpStatusError,
   type JmapAttachmentInput,
   resolveMailboxMessagesPageSize,
-  extractTextQueryFromJmapFilter,
   buildEmailRestoreMailboxesMethodCall,
   type MailMailboxRestore,
   parseJmapBlobUploadResponse,
@@ -30,7 +29,7 @@ import { createLogger } from "@workspace/logger";
 import { trimTrailingSlashes } from "@workspace/runtime";
 import { getMailboxNameCipher } from "./mailbox-name-cipher";
 
-export { buildBearerAuthHeader, getPrimaryMailAccountId, normalizeJmapSession } from "@workspace/calendar-core";
+export { getPrimaryMailAccountId, normalizeJmapSession } from "@workspace/calendar-core";
 
 const log = createLogger("native-mail-jmap");
 
@@ -115,13 +114,7 @@ const EMAIL_ROW_GET_PROPERTIES = [
   ...SENDER_LOGO_JMAP_PROPERTIES,
 ] as const;
 
-type EmailGetView = "detail" | "row" | "index";
-
-const EMAIL_GET_VIEW_PROPERTIES: Record<EmailGetView, readonly string[]> = {
-  detail: EMAIL_DETAIL_GET_PROPERTIES,
-  row: EMAIL_ROW_GET_PROPERTIES,
-  index: EMAIL_LIST_GET_PROPERTIES,
-};
+type EmailGetView = "detail" | "row";
 
 export class StalwartJmapClient extends JmapMailClient {
   constructor({
@@ -213,91 +206,19 @@ export class StalwartJmapClient extends JmapMailClient {
     };
   }
 
-  async getMailboxMessages(
-    session: JmapSession,
-    mailboxId: string,
-    options: { limit?: number; position?: number } = {},
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
-    return this.queryMessages(
-      session,
-      { filter: { inMailbox: mailboxId }, limit, position },
-      { properties: EMAIL_ROW_GET_PROPERTIES },
-    );
-  }
-
-  async searchMailboxMessages(
-    session: JmapSession,
-    mailboxId: string,
-    query: string,
-    limit = this.getDefaultSearchPageSize(),
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    return this.queryMessages(
-      session,
-      { filter: { inMailbox: mailboxId, text: query }, limit, position: 0 },
-      { properties: EMAIL_GET_PROPERTIES, includeBodies: true },
-      query,
-    );
-  }
-
-  /** Field search (from/to/subject/body/dates/keywords) with a FilterCondition from `buildJmapFilter`. */
-  async searchMailboxMessagesWithFilter(
-    session: JmapSession,
-    mailboxId: string,
-    filter: Record<string, unknown>,
-    limit = this.getDefaultSearchPageSize(),
-    position = 0,
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    return this.queryMessages(
-      session,
-      {
-        filter: filter.inMailbox || filter.operator ? filter : { inMailbox: mailboxId, ...filter },
-        limit,
-        position,
-        calculateTotal: true,
-      },
-      { properties: EMAIL_GET_PROPERTIES, includeBodies: true },
-      extractTextQueryFromJmapFilter(filter),
-    );
-  }
-
-  async getMailboxMessagesForIndex(
-    session: JmapSession,
-    mailboxId: string,
-    options: { limit?: number; position?: number } = {},
-  ): Promise<{
-    messages: JmapEmailMessage[];
-    total: number;
-    queryState?: string;
-  }> {
-    const { ids, total, queryState } = await this.getMailboxMessageIds(
-      session,
-      mailboxId,
-      options,
-    );
-    const messages = await this.getMessagesByIds(session, ids, {
-      view: "index",
-    });
-    return { messages, total, queryState };
-  }
+  protected readonly emailViews = {
+    row: { properties: EMAIL_ROW_GET_PROPERTIES },
+    search: { properties: EMAIL_GET_PROPERTIES, bodies: "all" },
+    index: { properties: EMAIL_LIST_GET_PROPERTIES },
+    detail: { properties: EMAIL_DETAIL_GET_PROPERTIES, bodies: "all" },
+  } as const;
 
   async getMessagesByIds(
     session: JmapSession,
     ids: string[],
     options: { view?: EmailGetView } = {},
   ): Promise<JmapEmailMessage[]> {
-    const view = options.view ?? "detail";
-    const { list } = await this.getEmails<JmapEmailMessage>(session, ids, {
-      properties: [...EMAIL_GET_VIEW_PROPERTIES[view]],
-      ...(view === "detail"
-        ? {
-            fetchTextBodyValues: true,
-            fetchHTMLBodyValues: true,
-            fetchAllBodyValues: true,
-          }
-        : {}),
-    });
-    return list;
+    return this.readMessages(session, ids, options.view ?? "detail");
   }
 
   /** Only the fields other devices change when they move, delete, read or flag mail. */
@@ -308,51 +229,6 @@ export class StalwartJmapClient extends JmapMailClient {
     return this.getEmails<JmapEmailPlacement>(session, ids, {
       properties: ["id", "mailboxIds", "keywords"],
     });
-  }
-
-  async getThreadMessages(
-    session: JmapSession,
-    threadId: string,
-  ): Promise<JmapEmailMessage[]> {
-    const emailIds = await this.getThreadMessageIds(session, threadId);
-    return this.getMessagesByIds(session, emailIds, { view: "row" });
-  }
-
-  /** Loads several threads in two round trips instead of two per thread. */
-  async getThreadsMessages(
-    session: JmapSession,
-    threadIds: string[],
-  ): Promise<Map<string, JmapEmailMessage[]>> {
-    const byThread = new Map<string, JmapEmailMessage[]>();
-    if (threadIds.length === 0) {
-      return byThread;
-    }
-    const accountId = this.requirePrimaryAccountId(session);
-    const threadEnvelope = await this.call(
-      session,
-      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      [["Thread/get", { accountId, ids: threadIds }, "c1"]],
-    );
-    const threads =
-      this.getMethodResult<{
-        list?: { id: string; emailIds?: string[] }[];
-      }>(threadEnvelope, "Thread/get").list ?? [];
-    const messages = await this.getMessagesByIds(
-      session,
-      threads.flatMap((thread) => thread.emailIds ?? []),
-      { view: "row" },
-    );
-    const byId = new Map(messages.map((message) => [message.id, message]));
-    for (const thread of threads) {
-      byThread.set(
-        thread.id,
-        (thread.emailIds ?? []).flatMap((id) => {
-          const message = byId.get(id);
-          return message ? [message] : [];
-        }),
-      );
-    }
-    return byThread;
   }
 
   async getEmailState(session: JmapSession): Promise<string> {
@@ -420,7 +296,7 @@ export class StalwartJmapClient extends JmapMailClient {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  async getBlobDownloadInfo(
+  private async getBlobDownloadInfo(
     session: JmapSession,
     blobId: string,
     name: string,

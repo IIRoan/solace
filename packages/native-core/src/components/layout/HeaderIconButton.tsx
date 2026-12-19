@@ -2,8 +2,8 @@ import React, { useMemo } from "react";
 import { Pressable, StyleSheet, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { LAYOUT_ICON, layoutSideSlot } from "../../lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { LAYOUT_ICON, layoutSideSlot } from "@workspace/native-core/lib/app-layout";
 
 type HeaderIconName = keyof typeof Feather.glyphMap;
 

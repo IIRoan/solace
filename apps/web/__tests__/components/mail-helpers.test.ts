@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { formatMessageDate } from "../../components/mail/mail-helpers";
+import { formatMessageDate } from "@/components/mail/mail-helpers";
 
 describe("formatMessageDate", () => {
   beforeEach(() => {

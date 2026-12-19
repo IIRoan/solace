@@ -94,7 +94,6 @@ import {
 } from "@/lib/mail/mail-trust";
 import {
   resolveMailSenderVerification,
-  resolveMailSenderVerificationKey,
 } from "@/lib/mail/mail-sender-verification";
 
 const fixtures = loadStalwart110MailFixtures();
@@ -240,7 +239,7 @@ it("establishes a parsed primary pin before releasing a web send key and ignores
 });
 it("verifies received mail with the retained pin despite directory substitution and never establishes a pin by reading", async () => {
   const sender = fixtures.keyFor("sender");
-  const unseen = await resolveMailSenderVerificationKey({
+  const { senderPublicKeyArmored: unseen } = await resolveMailSenderVerification({
     senderEmail: sender.email,
     internalDomain: "mime-probe-6e3bc9.solace.test",
     context: context(),

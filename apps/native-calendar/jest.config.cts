@@ -19,6 +19,6 @@ module.exports = {
   moduleFileExtensions: ["ts", "tsx", "js", "jsx", "mjs", "json", "node"],
   moduleNameMapper: {
     ...nativeJestModuleNameMapper("<rootDir>/../.."),
-    "^@/(.*)$": "<rootDir>/$1",
+    "^@/(.*)$": "<rootDir>/src/$1",
   },
 };

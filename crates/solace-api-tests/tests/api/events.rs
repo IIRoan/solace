@@ -2120,6 +2120,110 @@ async fn a_client_proposed_id_is_kept_and_must_be_new() {
     }
 }
 
+async fn create_with_insert_failure(
+    app: &TestApp,
+    owner: &mut TestUser,
+    request: &solace_api_types::events::CreateEventRequest,
+    table: &str,
+) -> solace_api_tests::client::ApiResponse {
+    let id = &request.id.0;
+    let trigger = format!("fail_insert_{}", hex(8));
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'synthetic insert failure'; END $$;
+         CREATE TRIGGER {trigger} BEFORE INSERT ON {table} FOR EACH ROW
+         WHEN (NEW.event_id = '{id}') EXECUTE FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let response = owner.post("/api/events", to_json(request)).await;
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {trigger} ON {table}; DROP FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    response
+}
+
+#[tokio::test]
+async fn a_create_that_fails_midway_stores_nothing_and_can_be_retried() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    request.reminder = Some(Some(15));
+    let id = request.id.0.clone();
+    let failed = create_with_insert_failure(&app, &mut owner, &request, "event_participant").await;
+    assert_eq!(failed.status.as_u16(), 500);
+    for table in [
+        "calendar_event WHERE id",
+        "event_notification WHERE event_id",
+    ] {
+        assert_eq!(
+            count(&app.db, &format!("SELECT count(*) FROM {table} = $1"), &id).await,
+            0,
+            "{table}"
+        );
+    }
+
+    let created: Event = ok(owner
+        .post("/api/events", to_json(&request))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(created.id.0, id);
+    for table in ["event_participant", "event_notification"] {
+        assert_eq!(
+            count(
+                &app.db,
+                &format!("SELECT count(*) FROM {table} WHERE event_id = $1"),
+                &id
+            )
+            .await,
+            1,
+            "{table}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reminder_insert_failure_keeps_the_event_and_returns_a_warning() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    request.reminder = Some(Some(15));
+    let id = request.id.0.clone();
+    let response =
+        create_with_insert_failure(&app, &mut owner, &request, "event_notification").await;
+    let created: Event = ok(response.expect_status(200).and_then(|r| r.dto()));
+    assert_eq!(created.id.0, id);
+    assert_eq!(
+        created.warnings.unwrap()[0].code,
+        "reminder_schedule_failed"
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM event_participant WHERE event_id = $1",
+            &id
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM event_notification WHERE event_id = $1",
+            &id
+        )
+        .await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn event_content_is_only_ever_written_bound_to_its_row_id() {
     let app = TestApp::spawn().await;

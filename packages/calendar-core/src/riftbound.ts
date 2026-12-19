@@ -20,6 +20,8 @@ const eventSchema = z.strictObject({
   location: textSchema,
 });
 
+const eventsSchema = z.array(eventSchema).max(2000);
+
 export type RiftboundEvent = z.infer<typeof eventSchema>;
 
 function riftboundEventUrl(id: string): string {
@@ -49,7 +51,7 @@ export function buildRiftboundIcs(
   input: RiftboundEvent[],
   durationMinutes: number,
 ): string {
-  const events = z.array(eventSchema).max(2000).parse(input);
+  const events = eventsSchema.parse(input);
   const duration = riftboundDurationSchema.parse(durationMinutes);
   const unique = new Map<string, RiftboundEvent>();
   for (const event of events) {

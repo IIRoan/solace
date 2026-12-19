@@ -19,9 +19,9 @@ jest.mock("@workspace/ui/components/ui/dropdown-menu", () => ({
   DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-import { EventEditorReadHeader } from "../../components/event-editor/event-editor-read-header";
-import { EventInvitationAnswer } from "../../components/event-editor/event-invitation-answer";
-import type { EventEditorFormState } from "../../components/event-editor/types";
+import { EventEditorReadHeader } from "@/components/event-editor/event-editor-read-header";
+import { EventInvitationAnswer } from "@/components/event-editor/event-invitation-answer";
+import type { EventEditorFormState } from "@/components/event-editor/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

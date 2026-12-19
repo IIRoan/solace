@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { resolveMessageReplyFrom } from "@workspace/calendar-core";
-import type { ComposeMode } from "../lib/mail/compose-request";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapEmailMessage, JmapIdentity } from "../lib/mail/types";
-import { resolveComposeContext } from "../lib/mail/use-mail";
+import type { ComposeMode } from "@/lib/mail/compose-request";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
+import { resolveComposeContext } from "@/lib/mail/use-mail";
 
 const NO_IDENTITIES: JmapIdentity[] = [];
 

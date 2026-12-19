@@ -10,7 +10,7 @@ import {
   createMailLinkRewriter,
   registerMailLinks,
 } from "@/lib/mail/mail-link-handoff";
-import { fadeInMailReaderContent } from "../mail-app/mail-reader-transition";
+import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-transition";
 import { READER_PAGE_PADDING } from "./constants";
 
 /** The mail's own height plus a sideways scrollbar, which takes its room from the frame. */

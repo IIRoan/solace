@@ -71,7 +71,7 @@ pub async fn sign_up(
         .as_ref()
         .and_then(|b| b.get("email"))
         .and_then(Value::as_str)
-        .map(|email| email.trim().to_lowercase())
+        .map(addresses::normalize)
         .filter(|email| !email.is_empty());
     let Some(email) = email else {
         return ApiError::message(StatusCode::FORBIDDEN, INVITE_REQUIRED).into_response();
@@ -202,7 +202,7 @@ pub fn require_auth_key(presented: &str) -> Result<(), ApiError> {
 
 /// A derived key is salted with the email it was typed with, so that must be this account's or no sign-in would match it.
 pub fn check_auth_key_email(email: Option<&str>, account_email: &str) -> Result<(), ApiError> {
-    if email.is_some_and(|email| email.trim().to_lowercase() == account_email) {
+    if email.is_some_and(|email| addresses::normalize(email) == account_email) {
         Ok(())
     } else {
         Err(codes::auth_key_email_mismatch())

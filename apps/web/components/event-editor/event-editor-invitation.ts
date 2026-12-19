@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  getCurrentUserInvitationStatus,
   invitationByExternalIdQueryKey,
 } from "@workspace/calendar-core";
 import {
@@ -14,22 +13,6 @@ import { calendarApiService } from "@/lib/calendar-api-service";
 import { saveIcsFile } from "@/lib/ics-download";
 
 import type { EventEditorInvitationResponseStatus } from "./types";
-
-export function getInvitationResponseStatus(
-  event: CalendarEvent | null | undefined,
-  canEdit: boolean,
-): EventEditorInvitationResponseStatus | null {
-  if (!event || canEdit) {
-    return null;
-  }
-
-  const status = getCurrentUserInvitationStatus(event);
-  return status === "accepted" ||
-    status === "declined" ||
-    status === "tentative"
-    ? status
-    : null;
-}
 
 /** Builds the .ics from the decrypted event in the browser, so the server never sees its content. */
 export function downloadEventIcs(

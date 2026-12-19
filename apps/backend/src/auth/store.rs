@@ -89,7 +89,7 @@ pub async fn change_password(
         e2ee::service::store_password_keys(&transaction, &user_id, keys).await?;
     }
     if let Some(token) = current_token {
-        delete_other_user_sessions(&transaction, &user_id, token).await?;
+        delete_other_user_sessions(&transaction, &user_id, token, None).await?;
     }
     transaction.commit().await?;
     Ok(PasswordChange::Changed)
@@ -194,6 +194,31 @@ pub async fn create_session<C: ConnectionTrait>(
     .await
 }
 
+pub(super) struct GuardFacts {
+    pub has_passkeys: bool,
+    pub deletion_pending: bool,
+    pub key_version: i32,
+}
+
+/// Read all guard decisions from one snapshot after session renewal.
+pub(super) async fn guard_facts<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<GuardFacts, sea_orm::DbErr> {
+    let row = db.query_one_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        r#"SELECT EXISTS(SELECT 1 FROM passkey WHERE "userId" = $1) AS has_passkeys,
+                  EXISTS(SELECT 1 FROM account_deletion WHERE user_id = $1) AS deletion_pending,
+                  COALESCE((SELECT key_version FROM user_encryption_password WHERE user_id = $1), 1) AS key_version"#,
+        [user_id.into()],
+    )).await?.ok_or_else(|| sea_orm::DbErr::RecordNotFound("guard facts".into()))?;
+    Ok(GuardFacts {
+        has_passkeys: row.try_get("", "has_passkeys")?,
+        deletion_pending: row.try_get("", "deletion_pending")?,
+        key_version: row.try_get("", "key_version")?,
+    })
+}
+
 /// `findSession`: the session row and its user, expired or not.
 pub async fn find_session_with_user<C: ConnectionTrait>(
     db: &C,
@@ -235,17 +260,19 @@ pub async fn delete_user_sessions<C: ConnectionTrait>(
         .map(|_| ())
 }
 
-pub async fn delete_other_user_sessions<C: ConnectionTrait>(
+pub(super) async fn delete_other_user_sessions<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     current_token: &str,
+    active_at: Option<time::PrimitiveDateTime>,
 ) -> Result<(), sea_orm::DbErr> {
-    session::Entity::delete_many()
+    let mut others = session::Entity::delete_many()
         .filter(session::Column::UserId.eq(user_id))
-        .filter(session::Column::Token.ne(current_token))
-        .exec(db)
-        .await
-        .map(|_| ())
+        .filter(session::Column::Token.ne(current_token));
+    if let Some(now) = active_at {
+        others = others.filter(session::Column::ExpiresAt.gt(now));
+    }
+    others.exec(db).await.map(|_| ())
 }
 
 /// The user's sessions that have not expired.
@@ -254,14 +281,12 @@ pub async fn active_sessions<C: ConnectionTrait>(
     user_id: &str,
 ) -> Result<Vec<session::Model>, sea_orm::DbErr> {
     let now = instant::now();
-    Ok(session::Entity::find()
+    session::Entity::find()
         .filter(session::Column::UserId.eq(user_id))
+        .filter(session::Column::ExpiresAt.gt(now))
         .order_by_asc(session::Column::CreatedAt)
         .all(db)
-        .await?
-        .into_iter()
-        .filter(|session| session.expires_at > now)
-        .collect())
+        .await
 }
 
 pub async fn create_verification<C: ConnectionTrait>(
@@ -330,11 +355,37 @@ pub async fn passkey_by_credential<C: ConnectionTrait>(
         .await
 }
 
-pub async fn insert_passkey<C: ConnectionTrait>(
+pub(super) struct Registered {
+    pub credential_id: String,
+    pub public_key: String,
+    pub counter: u32,
+    pub device_type: &'static str,
+    pub backed_up: bool,
+    pub aaguid: String,
+    pub transports: String,
+}
+
+pub(super) async fn insert_passkey<C: ConnectionTrait>(
     db: &C,
-    row: passkey::ActiveModel,
+    user_id: &str,
+    name: Option<String>,
+    registered: Registered,
 ) -> Result<passkey::Model, sea_orm::DbErr> {
-    row.insert(db).await
+    passkey::ActiveModel {
+        id: Set(generate_id()),
+        name: Set(name.filter(|name| !name.is_empty())),
+        public_key: Set(registered.public_key),
+        user_id: Set(user_id.to_owned()),
+        credential_id: Set(registered.credential_id),
+        counter: Set(i32::try_from(registered.counter).unwrap_or(i32::MAX)),
+        device_type: Set(registered.device_type.into()),
+        backed_up: Set(registered.backed_up),
+        transports: Set(Some(registered.transports)),
+        created_at: Set(Some(instant::now())),
+        aaguid: Set(Some(registered.aaguid)),
+    }
+    .insert(db)
+    .await
 }
 
 pub async fn set_passkey_counter<C: ConnectionTrait>(

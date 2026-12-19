@@ -1,6 +1,4 @@
-import { wallClockToUtc } from "@workspace/calendar-core";
 import {
-  formatTimelineEventTime,
   resolveTimelineEventDensity,
   TIMELINE_MIN_EVENT_HEIGHT_PX,
   timelineDisplayMinutes,
@@ -9,8 +7,6 @@ import {
   timelineMinEventMinutes,
   wideTimelineEventLayout,
 } from "./timeline-event-content";
-
-const TIMEZONE = "Europe/Amsterdam";
 
 describe("resolveTimelineEventDensity", () => {
   it("stacks hour-long timed events so the title can use the block", () => {
@@ -35,21 +31,6 @@ describe("resolveTimelineEventDensity", () => {
     expect(
       resolveTimelineEventDensity({ durationMinutes: 1440, allDay: true }),
     ).toBe("compact");
-  });
-});
-
-describe("formatTimelineEventTime", () => {
-  it("omits :00 in 24-hour labels and keeps minutes otherwise", () => {
-    const nine = wallClockToUtc(new Date(2026, 7, 18), 9, 0, TIMEZONE);
-    const nineThirty = wallClockToUtc(new Date(2026, 7, 18), 9, 30, TIMEZONE);
-
-    expect(formatTimelineEventTime(nine, "24h", TIMEZONE)).toBe("9");
-    expect(formatTimelineEventTime(nineThirty, "24h", TIMEZONE)).toBe("9:30");
-  });
-
-  it("formats 12-hour labels in the user timezone, not the device zone", () => {
-    const instant = wallClockToUtc(new Date(2026, 7, 18), 14, 0, TIMEZONE);
-    expect(formatTimelineEventTime(instant, "12h", TIMEZONE)).toBe("2pm");
   });
 });
 

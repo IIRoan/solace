@@ -1,8 +1,6 @@
-// Constants
 export {
   LOADING_MESSAGES,
   COMBINED_MESSAGES,
   MESSAGE_CYCLE_CONFIG,
   getRandomMessage,
-  getLoadingMessage,
 } from "./loading-messages";

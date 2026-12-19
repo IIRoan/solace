@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [master, main, testing]
     types: [opened, synchronize, reopened]
-    paths:
+    paths: &paths
       - "apps/native-calendar/**"
       - "apps/native-mail/**"
       - "packages/**"
@@ -18,18 +18,7 @@ on:
       - ".github/workflows/mobile-internal-build.yml"
   push:
     branches: [master, main, testing]
-    paths:
-      - "apps/native-calendar/**"
-      - "apps/native-mail/**"
-      - "packages/**"
-      - "package.json"
-      - "bun.lock"
-      - "babel.config.cts"
-      - "scripts/native-*.ts"
-      - "scripts/eas-build-profile.ts"
-      - "scripts/eas-build-log.ts"
-      - ".github/workflows/native-checks.yml"
-      - ".github/workflows/mobile-internal-build.yml"
+    paths: *paths
   workflow_dispatch:
     inputs:
       profile:

@@ -3,8 +3,8 @@ import {
   buildMessageListItems,
   getThreadAvatarSenders,
   type MessageListThreadRow,
-} from "../../components/mail/message-list/message-list-utils";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+} from "@/components/mail/message-list/message-list-utils";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 describe("list items", () => {
   const message = (id: string, email: string, receivedAt: string) =>

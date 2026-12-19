@@ -5,7 +5,7 @@ import {
   BottomSheetClose,
   BottomSheetHeader,
 } from "@workspace/native-core/components/BottomSheet";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import type { EventSheetStyles } from "./event-sheet-styles";
 import type { EventSheetViewActions } from "./event-sheet-view-actions";
 

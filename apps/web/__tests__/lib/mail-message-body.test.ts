@@ -3,7 +3,7 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   messageHasLoadedBody,
-} from "@/lib/mail/mail-message-body";
+} from "@workspace/calendar-core";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 function previewMessage(id: string): JmapEmailMessage {

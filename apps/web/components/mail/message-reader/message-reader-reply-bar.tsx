@@ -11,7 +11,7 @@ import {
 import type {
   MessageReaderController,
   MessageReaderViewModel,
-} from "../use-message-reader-controller";
+} from "@/components/mail/use-message-reader-controller";
 import { cn } from "@workspace/ui/lib/utils";
 import { COMMON_EMOJI, READER_BLOCK_CLASS, READER_COLUMN_CLASS } from "./constants";
 import { ReaderActionButton, ReaderActionIcon } from "./message-reader-action-button";

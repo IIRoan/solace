@@ -15,6 +15,7 @@ import {
   utcToPickerDate,
   type EventCategory,
   type EventParticipantInput,
+  type UserSettings,
 } from "@workspace/calendar-core";
 import { formatEventDescription, getColorSwatchValue } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
@@ -36,8 +37,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { useNow } from "@/hooks/use-now";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import { formatReminderMinutes } from "@/lib/event-editor-view-model";
-import type { UserSettings } from "@/lib/types/calendar";
-import { SolaceAvatar } from "../solace-avatar";
+import { SolaceAvatar } from "@/components/solace-avatar";
 import type { EventEditorFormState } from "./types";
 
 function SyncedEventInfoBadge() {

@@ -5,7 +5,7 @@ import {
 } from "@workspace/calendar-core";
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
 
-import type { EventEditorMode } from "../command-palette-context";
+import type { EventEditorMode } from "@/components/command-palette-context";
 
 type EventEditorLivePreviewInput = {
   editorMode: EventEditorMode;

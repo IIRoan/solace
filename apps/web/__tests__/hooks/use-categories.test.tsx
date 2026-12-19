@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { CATEGORIES_QUERY_KEY, type EventCategory } from "@workspace/calendar-core";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getCategories: jest.fn(),
     createCategory: jest.fn(),
@@ -29,15 +29,15 @@ jest.mock("sonner", () => ({
   },
 }));
 
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { EVENTS_QUERY_KEY } from "../../hooks/use-calendar-events-loader";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { EVENTS_QUERY_KEY } from "@workspace/calendar-core";
 import {
   useCategories,
   useCategoryDeletePending,
   useCreateCategory,
   useDeleteCategory,
   useUpdateCategory,
-} from "../../hooks/use-categories";
+} from "@/hooks/use-categories";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

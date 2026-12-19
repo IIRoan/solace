@@ -8,7 +8,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use sea_orm::Set;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use solace_api_types::auth::{OkFlag, Passkey, PasskeyUpdated, StatusFlag};
@@ -20,9 +19,7 @@ use webauthn_rs_core::proto::{
     RegisterPublicKeyCredential, RegisteredExtensions, RegistrationState, UserVerificationPolicy,
 };
 
-use super::api::{
-    ApiError, LOWER_ALPHANUMERIC, URL_SAFE, generate_id, json, random_string, validate,
-};
+use super::api::{ApiError, LOWER_ALPHANUMERIC, URL_SAFE, json, random_string, validate};
 use super::guard;
 use super::hooks::{self, Reply};
 use super::pipeline::AuthBody;
@@ -37,7 +34,7 @@ use crate::state::AppState;
 
 const CHALLENGE_SECONDS: i64 = 300;
 const TIMEOUT_MS: u64 = 60_000;
-const RP_NAME: &str = "Rocani";
+const RP_NAME: &str = "Solace";
 /// Offered and verified alike: webauthn-rs-core 0.6 cannot verify EdDSA, and a P-521 signature never verifies.
 const ALGORITHMS: [COSEAlgorithm; 2] = [COSEAlgorithm::ES256, COSEAlgorithm::RS256];
 
@@ -367,31 +364,24 @@ pub async fn verify_registration(
         if challenge.user_data.id != active.user.id {
             return Err(not_allowed());
         }
-        let registered =
-            verify_attestation(&state.config.passkey_origin, &body.response, &challenge.expected_challenge).map_err(
-                |error| {
-                    tracing::error!(error, "Failed to verify registration");
-                    registration_failed()
-                },
-            )?;
-        let row = store::insert_passkey(&state.db, passkey::ActiveModel {
-            id: Set(generate_id()),
-            name: Set(body.name.filter(|name| !name.is_empty())),
-            public_key: Set(registered.public_key),
-            user_id: Set(active.user.id.clone()),
-            credential_id: Set(registered.credential_id),
-            counter: Set(i32::try_from(registered.counter).unwrap_or(i32::MAX)),
-            device_type: Set(registered.device_type.into()),
-            backed_up: Set(registered.backed_up),
-            transports: Set(Some(registered.transports)),
-            created_at: Set(Some(instant::now())),
-            aaguid: Set(Some(registered.aaguid)),
-        })
-        .await
+        let registered = verify_attestation(
+            &state.config.passkey_origin,
+            &body.response,
+            &challenge.expected_challenge,
+        )
         .map_err(|error| {
-            tracing::error!(error = %crate::telemetry::redact_pii(&error.to_string()), "Failed to store a passkey");
+            tracing::error!(error, "Failed to verify registration");
             registration_failed()
         })?;
+        let row = store::insert_passkey(&state.db, &active.user.id, body.name, registered)
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    error = %crate::telemetry::redact_pii(&error.to_string()),
+                    "Failed to store a passkey"
+                );
+                registration_failed()
+            })?;
         let created = passkey_dto(&row);
         if body.create_session != Some(true) {
             return Ok(Reply::new(json(&created), vec![step_up(&state, &active)]));
@@ -400,8 +390,8 @@ pub async fn verify_registration(
         let fresh = new_session(&state, &headers, active.user, &mut set).await?;
         set.push(step_up(&state, &fresh));
         let mut body = serde_json::to_value(&created).map_err(|_| ApiError::internal())?;
-        let with_user = serde_json::to_value(session::session_dto(&fresh))
-            .map_err(|_| ApiError::internal())?;
+        let with_user =
+            serde_json::to_value(session::session_dto(&fresh)).map_err(|_| ApiError::internal())?;
         if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), with_user) {
             body.extend(extra);
         }
@@ -411,22 +401,12 @@ pub async fn verify_registration(
     hooks::with_cookies(outcome, cookies)
 }
 
-struct Registered {
-    credential_id: String,
-    public_key: String,
-    counter: u32,
-    device_type: &'static str,
-    backed_up: bool,
-    aaguid: String,
-    transports: String,
-}
-
 /// `verifyRegistrationResponse` without required user verification, plus the fields the passkey row keeps; errors are fixed text, never the submitted response.
 fn verify_attestation(
     origin: &str,
     response: &Value,
     expected_challenge: &str,
-) -> Result<Registered, String> {
+) -> Result<store::Registered, String> {
     check_credential(response)?;
     let transports = match response["response"].get("transports") {
         None | Some(Value::Null) => String::new(),
@@ -457,7 +437,7 @@ fn verify_attestation(
         .register_credential(&credential, &ceremony, None)
         .map_err(|e| e.to_string())?;
     let (aaguid, public_key) = attested_key(credential.response.attestation_object.as_slice())?;
-    Ok(Registered {
+    Ok(store::Registered {
         credential_id: URL_SAFE_NO_PAD.encode(verified.cred_id.as_slice()),
         public_key: STANDARD.encode(public_key),
         counter: verified.counter,

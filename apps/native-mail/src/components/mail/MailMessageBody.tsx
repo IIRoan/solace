@@ -17,8 +17,8 @@ import {
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { useMailMessageContent } from "../../hooks/use-mail-message-content";
-import type { useMailMessageCalendar } from "../../hooks/use-mail-message-calendar";
+import type { useMailMessageContent } from "@/hooks/use-mail-message-content";
+import type { useMailMessageCalendar } from "@/hooks/use-mail-message-calendar";
 import { HtmlEmailView } from "./HtmlEmailView";
 import { EventReminderSection } from "./EventReminderSection";
 import { CalendarInviteSection } from "./CalendarInviteSection";
@@ -33,10 +33,10 @@ import {
   useMailSkin,
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
-import type { JmapEmailMessage, JmapIdentity } from "../../lib/mail/types";
-import { useMailDisplaySettings } from "../../hooks/use-mail-settings";
-import { useMailLinkPress } from "../../hooks/use-mail-link-press";
-import type { MailReaderBody } from "../../hooks/use-mail-reader-body";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
+import { useMailDisplaySettings } from "@/hooks/use-mail-settings";
+import { useMailLinkPress } from "@/hooks/use-mail-link-press";
+import type { MailReaderBody } from "@/hooks/use-mail-reader-body";
 
 const QUOTE_DOTS_HEIGHT = 22;
 

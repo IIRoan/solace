@@ -7,7 +7,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from "../components/ui/tooltip";
+} from "@workspace/ui/components/ui/tooltip";
 
 import { Size, Type } from "./types";
 import Icons from "./icons";

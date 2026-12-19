@@ -1,7 +1,7 @@
 "use client";
 
 import { Icon } from "@workspace/ui/solace";
-import type { MessageReaderController } from "../use-message-reader-controller";
+import type { MessageReaderController } from "@/components/mail/use-message-reader-controller";
 import { ReaderActionIcon } from "./message-reader-action-button";
 import { ReaderStarButton } from "./message-reader-desktop-toolbar";
 

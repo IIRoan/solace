@@ -1,9 +1,9 @@
 "use client";
 
-import { getErrorMessage } from "@/lib/calendar-ui-helpers";
+import { getErrorMessage } from "@workspace/calendar-core";
 import { Badge } from "@workspace/ui/components/ui/badge";
 import { Button } from "@workspace/ui/components/ui/button";
-import { PaletteView } from "../command-palette/palette-ui";
+import { PaletteView } from "@/components/command-palette/palette-ui";
 
 import { Alert, AlertDescription } from "@workspace/ui/components/ui/alert";
 import type { ComponentProps } from "react";

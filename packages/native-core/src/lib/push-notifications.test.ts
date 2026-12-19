@@ -158,22 +158,12 @@ describe("push device registration", () => {
     expect(mockSecureStore[SECURE_STORE_KEYS.PUSH_TOKEN]).toBeUndefined();
   });
 
-  it("skips the network when the same token is already registered", async () => {
-    await registerNativePushDevice({ token, meta });
-    jest.clearAllMocks();
-
-    await expect(registerNativePushDevice({ token, meta })).resolves.toBe(
-      "unchanged",
-    );
-    expect(calendarApiService.registerPushDevice).not.toHaveBeenCalled();
-  });
-
-  it("re-registers when force is set even if the token is already stored", async () => {
+  it("re-registers even if the token is already stored", async () => {
     await registerNativePushDevice({ token, meta });
     jest.clearAllMocks();
 
     await expect(
-      registerNativePushDevice({ token, meta, force: true }),
+      registerNativePushDevice({ token, meta }),
     ).resolves.toBe("registered");
     expect(calendarApiService.registerPushDevice).toHaveBeenCalledTimes(1);
   });
@@ -229,7 +219,6 @@ describe("push device registration", () => {
     const registration = registerNativePushDevice({
       token,
       meta,
-      force: true,
       isCurrent: () => valid,
     });
     await began;
@@ -270,7 +259,6 @@ describe("push device registration", () => {
     const old = registerNativePushDevice({
       token,
       meta,
-      force: true,
       isCurrent: () => oldCurrent,
     });
     await started;
@@ -283,7 +271,6 @@ describe("push device registration", () => {
     const renewed = registerNativePushDevice({
       token,
       meta,
-      force: true,
       isCurrent: () => true,
     });
     expect(calendarApiService.registerPushDevice).toHaveBeenCalledTimes(1);

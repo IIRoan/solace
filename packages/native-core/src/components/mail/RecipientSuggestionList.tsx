@@ -13,9 +13,9 @@ import {
   type RecentContactEntry,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { IdentityAvatar } from "../IdentityAvatar";
-import { LAYOUT_METRICS } from "../../lib/app-layout";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
+import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import { mailSpacing, mailTypography } from "./mail-ui";
 
 export type RecipientSuggestionListProps = {

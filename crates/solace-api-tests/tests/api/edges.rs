@@ -59,6 +59,11 @@ async fn health_and_root_routes() {
         header(&error, "location"),
         Some(format!("{frontend}/login?error=access_denied").as_str())
     );
+    let escaped = ok(agent.get("/api?error=a%26b%3Dc%23d%2Be+f").await);
+    assert_eq!(
+        header(&escaped, "location"),
+        Some(format!("{frontend}/login?error=a%26b%3Dc%23d%2Be+f").as_str())
+    );
 }
 
 #[tokio::test]

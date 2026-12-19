@@ -9,7 +9,9 @@ let mockNativeAvailable = true;
 
 jest.mock("./load-quick-crypto", () => ({
   loadQuickCrypto: () =>
-    mockNativeAvailable ? { argon2Sync: mockNativeArgon2 } : null,
+    mockNativeAvailable
+      ? { argon2: mockNativeArgon2, argon2Sync: mockNativeArgon2 }
+      : null,
 }));
 jest.mock("@noble/hashes/argon2.js", () => ({
   argon2id: jest.fn(),

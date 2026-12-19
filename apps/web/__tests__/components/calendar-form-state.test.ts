@@ -4,7 +4,7 @@ import type { Calendar } from "@workspace/calendar-core";
 import {
   calendarFormReducer,
   initialCalendarFormState,
-} from "../../components/calendar-manager/calendar-form-state";
+} from "@/components/calendar-manager/calendar-form-state";
 
 describe("calendarFormReducer", () => {
   it("edit loads the calendar into the form and clears errors", () => {

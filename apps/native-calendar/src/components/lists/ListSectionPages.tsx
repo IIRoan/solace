@@ -36,11 +36,11 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { useNativeListIdeas, useNativeListSections } from "../../hooks/use-lists";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER } from "../../lib/list-section-icons";
-import { LISTS_NEW_SECTION_PAGE, listSectionPage } from "../../lib/lists-sheet";
-import { ColorPicker } from "../event/ColorPicker";
+import { useNativeListIdeas, useNativeListSections } from "@/hooks/use-lists";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER } from "@/lib/list-section-icons";
+import { LISTS_NEW_SECTION_PAGE, listSectionPage } from "@/lib/lists-sheet";
+import { ColorPicker } from "@/components/event/ColorPicker";
 
 function useSectionStyles() {
   const { theme } = useTheme();
@@ -66,6 +66,7 @@ function SectionPill({
     <Pressable
       onPress={onPress}
       disabled={!onPress}
+      testID={onPress ? "list-section-edit" : undefined}
       style={({ pressed }) => [styles.pill, { backgroundColor: block.bg }, pressed && styles.pressed]}
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={label}
@@ -157,6 +158,7 @@ function SectionFields({
             returnKeyType="done"
             onSubmitEditing={onSubmit}
             accessibilityLabel="Section name"
+            testID="list-section-name"
           />
         </SheetGroup>
       </SheetSection>

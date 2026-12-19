@@ -31,6 +31,7 @@ module.exports = {
   },
   moduleFileExtensions: ["ts", "tsx", "js", "jsx", "json", "node"],
   moduleNameMapper: {
+    "^@workspace/ui/(.*)$": "<rootDir>/src/$1",
     ...createReactDedupeMapper(repoRoot),
     "^\\./solace-mark\\.png$": path.join(repoRoot, "jest.image-mock.cts"),
     // jsdom tests resolve the "browser" export condition, which is lucide's untransformed ESM build.

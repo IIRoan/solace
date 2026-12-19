@@ -10,7 +10,7 @@ import {
 } from "@workspace/native-core/lib/account-sheet-model";
 import { SETTINGS_HUB_ICONS } from "@workspace/native-core/lib/settings-nav-icons";
 import { SHARED_SETTINGS_SEARCH_ENTRIES } from "@workspace/native-core/lib/settings-search-entries";
-import { CALENDAR_SETTINGS_SEARCH_ENTRIES } from "../lib/settings-search-entries";
+import { CALENDAR_SETTINGS_SEARCH_ENTRIES } from "@/lib/settings-search-entries";
 import { CalendarsSheetContent } from "./calendars/CalendarsSheet";
 import { RiftboundSettingsContent } from "./settings/sections/RiftboundSettingsContent";
 import { SpecialSettingsContent } from "./settings/sections/SpecialSettingsContent";
@@ -19,7 +19,7 @@ import { CalendarAppearanceSettingsContent } from "./settings/sections/CalendarA
 import {
   CALENDARS_ROOT_PAGE,
   isCalendarsSheetPage,
-} from "../lib/calendars-sheet-pages";
+} from "@/lib/calendars-sheet-pages";
 
 const LABELS: Readonly<Record<string, string | undefined>> = {
   [CALENDARS_ROOT_PAGE]: "Calendars",

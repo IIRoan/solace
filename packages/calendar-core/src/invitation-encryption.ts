@@ -42,21 +42,3 @@ export function shouldSealImportedInvitationEncryption(
 
   return true;
 }
-
-export function indexInvitationImportEncryption(
-  payloads: InvitationImportEncryptionPayload[] | undefined,
-): Map<string, InvitationImportEncryptionPayload> {
-  const map = new Map<string, InvitationImportEncryptionPayload>();
-  for (const payload of payloads ?? []) {
-    const externalId = payload.externalId.trim();
-    if (!externalId || !payload.encryptedContent.trim()) {
-      continue;
-    }
-    map.set(externalId, {
-      ...payload,
-      externalId,
-      encryptedContent: payload.encryptedContent.trim(),
-    });
-  }
-  return map;
-}

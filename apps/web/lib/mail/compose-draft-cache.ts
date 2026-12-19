@@ -64,30 +64,3 @@ export function replaceSavedDraftInMailboxList(
     });
   }
 }
-
-export function buildDraftListPreview(input: {
-  id: string;
-  draftsMailboxId: string;
-  subject: string;
-  preview: string;
-  fromEmail: string;
-  fromName?: string | null;
-  to: string[];
-  receivedAt?: string;
-}): JmapEmailMessage {
-  return {
-    id: input.id,
-    subject: input.subject,
-    preview: input.preview,
-    receivedAt: input.receivedAt ?? new Date().toISOString(),
-    keywords: { $draft: true },
-    mailboxIds: { [input.draftsMailboxId]: true },
-    from: [
-      {
-        email: input.fromEmail,
-        ...(input.fromName ? { name: input.fromName } : {}),
-      },
-    ],
-    to: input.to.map((email) => ({ email })),
-  };
-}

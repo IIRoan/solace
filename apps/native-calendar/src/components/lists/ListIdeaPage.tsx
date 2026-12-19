@@ -95,10 +95,10 @@ import {
   useNativeListWhereToWatch,
   useNativeListsPreferences,
   useNativeSaveListIdea,
-} from "../../hooks/use-lists";
-import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "../../lib/calendar-color-utils";
-import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "../../lib/list-section-icons";
-import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "../../lib/lists-sheet";
+} from "@/hooks/use-lists";
+import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "@/lib/calendar-color-utils";
+import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "@/lib/list-section-icons";
+import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "@/lib/lists-sheet";
 import { ListDetailTabs } from "./ListControls";
 import { LIST_UNAVAILABLE_MESSAGE } from "./ListIdeaTile";
 import { ListPlaceDirections, useOpenListMaps, useOpenListPlaceSearch } from "./ListPlaceSheet";

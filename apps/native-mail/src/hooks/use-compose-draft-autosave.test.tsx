@@ -3,13 +3,13 @@
 import React, { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { encryptForRecipients } from "../lib/mail/mail-crypto";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
+import { encryptForRecipients } from "@/lib/mail/mail-crypto";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { hasDraftContent, useComposeDraftAutosave, type DraftSaveResult } from "./use-compose-draft-autosave";
 
 const ARMORED = "-----BEGIN PGP MESSAGE-----\nsealed\n-----END PGP MESSAGE-----";
 
-jest.mock("../lib/mail/mail-crypto", () => ({
+jest.mock("@/lib/mail/mail-crypto", () => ({
   ensureVaultLoaded: jest.fn(async () => ({ vault: { publicKeyArmored: "self-key" } })),
   isMailVaultCurrent: jest.fn(() => true),
   encryptForRecipients: jest.fn(async () => ({

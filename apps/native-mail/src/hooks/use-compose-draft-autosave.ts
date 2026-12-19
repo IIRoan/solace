@@ -7,9 +7,9 @@ import {
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
-import { getPrimaryMailboxId } from "../lib/mail/mail-helpers";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { createMailSealer } from "../lib/mail/outgoing-message-crypto";
+import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { createMailSealer } from "@/lib/mail/outgoing-message-crypto";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 const log = createLogger("native-compose-draft-autosave");

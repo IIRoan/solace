@@ -3,7 +3,7 @@ import type {
   SettingsNavItem,
   SettingsSectionId,
 } from "@workspace/calendar-core";
-import type { ThemePreference } from "../providers/ThemeProvider";
+import type { ThemePreference } from "@workspace/native-core/providers/ThemeProvider";
 
 type FeatherIcon = keyof typeof Feather.glyphMap;
 

@@ -11,8 +11,8 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { MAIL_LABEL_CUSTOM_DEFAULT_COLOR } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import type { LabelDef } from "../../lib/mail/types";
-import { LABEL_COLOR_OPTIONS } from "../../lib/mail/use-labels";
+import type { LabelDef } from "@/lib/mail/types";
+import { LABEL_COLOR_OPTIONS } from "@/lib/mail/use-labels";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { SheetNavButton } from "@workspace/native-core/components/sheet";
 import { MailSheetList } from "./MailSheetList";

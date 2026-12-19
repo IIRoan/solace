@@ -20,7 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import type { PaletteListItem } from "@/hooks/use-command-palette-list";
-import type { SettingsListSection } from "../command-palette/settings-list";
+import type { SettingsListSection } from "@/components/command-palette/settings-list";
 
 export type UnifiedSettingsView =
   | "main"

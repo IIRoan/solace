@@ -9,7 +9,7 @@ import {
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 type MailIdentityBadgeProps = {
   message: JmapEmailMessage;

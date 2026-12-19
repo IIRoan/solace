@@ -26,7 +26,7 @@ import type {
 } from "@workspace/calendar-core";
 import { resolveTimezone } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "../../lib/calendar-color-utils";
+import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import {
   KIT_DRAG_STEP_MINUTES,
   KIT_HOUR_HEIGHT,

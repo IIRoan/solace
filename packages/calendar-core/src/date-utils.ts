@@ -133,28 +133,3 @@ export function toLocalISOString(date: Date): string {
   const min = String(date.getMinutes()).padStart(2, "0");
   return `${y}-${m}-${d}T${h}:${min}`;
 }
-
-export function startOfLocalDay(date: Date): Date {
-  const d = new Date(date);
-  // repo-rules-allow timezone-safe-calendar-code: documented local-day helper; callers pass wall-clock picker dates.
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-export function endOfLocalDay(date: Date): Date {
-  const d = new Date(date);
-  // repo-rules-allow timezone-safe-calendar-code: documented local-day helper; callers pass wall-clock picker dates.
-  d.setHours(23, 59, 0, 0);
-  return d;
-}
-
-export function mapEventErrorToField(error: string): string | null {
-  const lower = error.toLowerCase();
-  if (lower.includes("title")) return "title";
-  if (lower.includes("calendar")) return "calendarId";
-  if (lower.includes("description")) return "description";
-  if (lower.includes("location")) return "location";
-  if (lower.includes("end time") || lower.includes("start")) return "end";
-  if (lower.includes("color")) return "color";
-  return null;
-}

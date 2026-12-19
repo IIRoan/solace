@@ -3,14 +3,11 @@ import { getErrorMessage, type Calendar } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 
 /** Calendars for the settings list; the longer stale time keeps the list stable while editing. */
 export function useSettingsCalendars() {
-  return useQuery({
-    queryKey: QUERY_KEYS.calendars(),
-    queryFn: () => calendarApiService.getCalendars(),
-    staleTime: 5 * 60 * 1000,
-  });
+  return useQuery({ ...calendarsQueryOptions, staleTime: 5 * 60 * 1000 });
 }
 
 export function useSetDefaultCalendar(
@@ -52,7 +49,6 @@ export function useSetDefaultCalendar(
       onPendingChange(null);
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.calendars() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings() });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
     },
   });
 }

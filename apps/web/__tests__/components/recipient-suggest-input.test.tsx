@@ -45,7 +45,7 @@ jest.mock("@/hooks/use-recent-contacts", () => ({
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: ({ email }: { email: string }) => <span>{email}</span>,
 }));
 
@@ -67,7 +67,7 @@ jest.mock("@workspace/ui/lib/utils", () => ({
   cn: (...args: string[]) => args.filter(Boolean).join(" "),
 }));
 
-import { RecipientSuggestInput } from "../../components/mail/recipient-suggest-input";
+import { RecipientSuggestInput } from "@/components/mail/recipient-suggest-input";
 
 let container: HTMLDivElement;
 let root: Root;

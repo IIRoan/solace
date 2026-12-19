@@ -1,14 +1,21 @@
-import type { JmapEmailMessage, JmapMailbox, MailAddress } from "./types";
+import type { JmapEmailMessage, JmapMailbox } from "./types";
 import {
   formatClockTime,
   formatDateTimeLabel,
-  isCurrentUserMailAddress,
-  isValidEmailAddress,
-  parseAddressList,
   resolveMessageReplyRecipients,
   resolveTimezone,
   validateComposeRecipients,
   type TimeFormat,
+} from "@workspace/calendar-core";
+
+export {
+  formatAddress,
+  sortMessagesNewestFirst as sortMessagesByDate,
+  formatThreadSenders,
+  getMailboxDisplayName,
+  getPrimaryMailboxId,
+  isDraftMessage,
+  isSpamMailboxRole,
 } from "@workspace/calendar-core";
 
 const MAILBOX_ROLE_ORDER: Record<string, number> = {
@@ -21,43 +28,22 @@ const MAILBOX_ROLE_ORDER: Record<string, number> = {
   trash: 5,
 };
 
-export function formatThreadSenders(messages: JmapEmailMessage[]): string {
-  const uniqueSenders = Array.from(
-    new Set(messages.map((message) => formatAddress(message.from))),
-  );
-
-  if (uniqueSenders.length <= 2) {
-    return uniqueSenders.join(", ");
-  }
-
-  return `${uniqueSenders.slice(0, 2).join(", ")} +${uniqueSenders.length - 2}`;
-}
-
-export function formatAddress(addresses: MailAddress[] | undefined): string {
-  const first = addresses?.[0];
-  if (!first) return "Unknown";
-  return first.name?.trim() || first.email;
-}
-
-export function formatAddressFull(
-  addresses: MailAddress[] | undefined,
-  maxCount = 3,
-): string {
-  if (!addresses?.length) return "Unknown";
-  const formatted = addresses.slice(0, maxCount).map((a) => {
-    const name = a.name?.trim();
-    return name ? `${name} <${a.email}>` : a.email;
-  });
-  const rest = addresses.length - maxCount;
-  if (rest > 0) formatted.push(`+${rest} more`);
-  return formatted.join(", ");
-}
-
 export type FormatMessageDateOptions = {
   timeFormat: TimeFormat;
   timezone?: string;
   style?: "compact" | "full";
 };
+
+// Keep the device calendar for year boundaries, including locales that do not use Gregorian years.
+function dateComparisons(timeZone: string) {
+  return {
+    timeZone,
+    day: new Intl.DateTimeFormat(undefined, { timeZone }),
+    year: new Intl.DateTimeFormat(undefined, { timeZone, year: "numeric" }),
+  };
+}
+
+let comparisons: ReturnType<typeof dateComparisons> | undefined;
 
 export function formatMessageDate(
   receivedAt: string | undefined,
@@ -74,50 +60,19 @@ export function formatMessageDate(
     return formatDateTimeLabel(date, timeZone, options.timeFormat);
   }
 
+  if (comparisons?.timeZone !== timeZone) comparisons = dateComparisons(timeZone);
+  const { day, year } = comparisons;
   const now = new Date();
-  const dateStr = date.toLocaleDateString(undefined, localeOptions);
-  const todayStr = now.toLocaleDateString(undefined, localeOptions);
-  if (dateStr === todayStr) {
+  if (day.format(date) === day.format(now)) {
     return formatClockTime(date, timeZone, options.timeFormat);
   }
 
-  const yearStr = date.toLocaleDateString(undefined, {
-    year: "numeric",
-    ...localeOptions,
-  });
-  const thisYearStr = now.toLocaleDateString(undefined, {
-    year: "numeric",
-    ...localeOptions,
-  });
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
-    ...(yearStr === thisYearStr ? {} : { year: "numeric" }),
+    ...(year.format(date) === year.format(now) ? {} : { year: "numeric" }),
     ...localeOptions,
   });
-}
-
-/** Collapsed "to me, Alice" line used by the native message reader. */
-export function formatRecipientSummary(
-  recipients: MailAddress[] | undefined,
-  currentUserEmail?: string | null,
-): string {
-  if (!recipients?.length) return "";
-
-  const names = recipients.map((recipient) => {
-    if (isCurrentUserMailAddress(recipient.email, currentUserEmail)) {
-      return "me";
-    }
-    return recipient.name?.trim() || recipient.email;
-  });
-
-  if (names.length === 1) {
-    return `to ${names[0]}`;
-  }
-  if (names.length === 2) {
-    return `to ${names[0]} and ${names[1]}`;
-  }
-  return `to ${names[0]}, ${names[1]} +${names.length - 2}`;
 }
 
 export function isMessageRead(message: JmapEmailMessage): boolean {
@@ -126,27 +81,6 @@ export function isMessageRead(message: JmapEmailMessage): boolean {
 
 export function isMessageFlagged(message: JmapEmailMessage): boolean {
   return message.keywords?.["$flagged"] === true;
-}
-
-export function isDraftMessage(
-  message: JmapEmailMessage,
-  selectedMailboxId: string | null,
-  mailboxes: JmapMailbox[],
-): boolean {
-  if (message.keywords?.["$draft"] === true) {
-    return true;
-  }
-
-  const draftsMailboxId = getPrimaryMailboxId(mailboxes, "drafts");
-  if (!draftsMailboxId) {
-    return false;
-  }
-
-  if (selectedMailboxId === draftsMailboxId) {
-    return true;
-  }
-
-  return Boolean(message.mailboxIds?.[draftsMailboxId]);
 }
 
 /** Keeps the first occurrence of each message id, preserving order. */
@@ -159,23 +93,6 @@ export function uniqueMessagesById(
     seen.add(message.id);
     return true;
   });
-}
-
-export function sortMessagesByDate(
-  messages: JmapEmailMessage[],
-): JmapEmailMessage[] {
-  return [...messages].sort((a, b) => {
-    const aTime = a.receivedAt ? new Date(a.receivedAt).getTime() : 0;
-    const bTime = b.receivedAt ? new Date(b.receivedAt).getTime() : 0;
-    return bTime - aTime;
-  });
-}
-
-export function getPrimaryMailboxId(
-  mailboxes: JmapMailbox[],
-  role: string,
-): string | null {
-  return mailboxes.find((mailbox) => mailbox.role === role)?.id ?? null;
 }
 
 /** Sorts mailboxes by JMAP sortOrder when set, then well-known roles, then name. */
@@ -192,18 +109,6 @@ export function sortMailboxes(mailboxes: JmapMailbox[]): JmapMailbox[] {
     if (aRole !== bRole) return aRole - bRole;
     return a.name.localeCompare(b.name);
   });
-}
-
-export function isSpamMailboxRole(role: string | null | undefined): boolean {
-  const normalized = role?.toLowerCase() ?? "";
-  return normalized === "junk" || normalized === "spam";
-}
-
-export function getMailboxDisplayName(mailbox: JmapMailbox): string {
-  if (isSpamMailboxRole(mailbox.role)) {
-    return "Spam";
-  }
-  return mailbox.name;
 }
 
 export function getMailboxIcon(mailbox: JmapMailbox): string {
@@ -224,24 +129,6 @@ export function getMailboxIcon(mailbox: JmapMailbox): string {
     default:
       return "folder";
   }
-}
-
-export function getInitials(address: MailAddress[] | undefined): string {
-  const first = address?.[0];
-  const source = first?.name?.trim() || first?.email || "?";
-  const [firstPart, secondPart] = source.split(/[\s@.]+/).filter(Boolean);
-  if (!firstPart) return "?";
-  if (!secondPart) return firstPart.charAt(0).toUpperCase();
-  return (firstPart.charAt(0) + secondPart.charAt(0)).toUpperCase();
-}
-
-export { isValidEmailAddress };
-
-/** @deprecated Use isValidEmailAddress */
-export const isLikelyEmail = isValidEmailAddress;
-
-export function parseEmailList(value: string): string[] {
-  return parseAddressList(value).map((address) => address.email);
 }
 
 export type ComposeValidationResult = {

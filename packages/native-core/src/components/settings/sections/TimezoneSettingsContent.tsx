@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { SettingsPage, useSettingsBack } from "../SettingsPage";
+import { SettingsPage, useSettingsBack } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetGroup,
   SheetItem,
@@ -7,8 +7,8 @@ import {
   SheetScroll,
   SheetSearchField,
   SheetSection,
-} from "../../sheet/SheetSections";
-import { useNativeUserSettings } from "../../../hooks/use-native-user-settings";
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
 import { TIMEZONE_GROUPS, type TimezoneEntry } from "./timezone-options";
 
 const ALL_TIMEZONES = Object.values(TIMEZONE_GROUPS).flat();

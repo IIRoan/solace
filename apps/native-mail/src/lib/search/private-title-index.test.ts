@@ -1,7 +1,7 @@
 import type { TitleIndexDocument } from "@workspace/calendar-core";
 import { searchTitleIndex } from "@workspace/calendar-core";
-import type { MailRuntime } from "../mail/mail-runtime";
-import type { JmapEmailMessage } from "../mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { rebuildNativeTitleIndex } from "./private-title-index";
 
 const mockSave = jest.fn(async (_input: unknown) => undefined);
@@ -14,7 +14,7 @@ jest.mock("@workspace/native-core/lib/search/title-index-store", () => ({
 }));
 
 const mockDecrypt = jest.fn();
-jest.mock("../mail/mail-crypto", () => ({
+jest.mock("@/lib/mail/mail-crypto", () => ({
   decryptMailMessage: (...args: unknown[]) => mockDecrypt(...args),
   decryptPgpMimeMessage: (...args: unknown[]) => mockDecrypt(...args),
 }));

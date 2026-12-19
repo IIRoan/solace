@@ -294,36 +294,56 @@ fn prioritize(mut events: Vec<RiftboundPublicEvent>, now: &str) -> Vec<Riftbound
     events
 }
 
+/// Runs upstream lookups four at a time; the answers arrive as they finish, with whether any lookup failed.
+async fn four_at_a_time<T, F>(lookups: impl IntoIterator<Item = F>) -> (Vec<T>, bool)
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, AppError>> + Send + 'static,
+{
+    let mut pending = lookups.into_iter();
+    let mut tasks = JoinSet::new();
+    for lookup in pending.by_ref().take(4) {
+        tasks.spawn(lookup);
+    }
+    let (mut found, mut failed) = (Vec::new(), false);
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(answer)) => found.push(answer),
+            _ => failed = true,
+        }
+        if let Some(lookup) = pending.next() {
+            tasks.spawn(lookup);
+        }
+    }
+    (found, failed)
+}
+
 async fn load_events(
     state: &AppState,
     ids: &[String],
     include_registrations: bool,
 ) -> Result<Vec<RiftboundPublicEvent>, AppError> {
     // A failing store or roster is skipped; only a sync left with nothing fails.
-    let mut failed = false;
-    let mut events = Vec::new();
-    for store_id in ids.iter().collect::<BTreeSet<_>>() {
-        match store_events(state, store_id).await {
-            Ok(found) => events.extend(found.iter().cloned()),
-            Err(_) => failed = true,
-        }
-    }
-    let mut output = prioritize(events, &crate::instant::iso(crate::instant::now()).0);
+    let stores = ids.iter().cloned().collect::<BTreeSet<_>>();
+    let crawls = stores.into_iter().map(|id| {
+        let state = state.clone();
+        async move { store_events(&state, &id).await.map(|events| (id, events)) }
+    });
+    let (mut stores, mut failed) = four_at_a_time(crawls).await;
+    // The first store wins when two stores list the same event.
+    stores.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let events = stores.iter().flat_map(|(_, events)| events.iter().cloned());
+    let mut output = prioritize(
+        events.collect(),
+        &crate::instant::iso(crate::instant::now()).0,
+    );
     if include_registrations {
-        let mut pending = std::mem::take(&mut output).into_iter();
-        let mut tasks = JoinSet::new();
-        for event in pending.by_ref().take(4) {
-            tasks.spawn(with_roster(state.clone(), event));
-        }
-        while let Some(result) = tasks.join_next().await {
-            match result {
-                Ok(Ok(found)) => output.extend(found),
-                _ => failed = true,
-            }
-            if let Some(event) = pending.next() {
-                tasks.spawn(with_roster(state.clone(), event));
-            }
-        }
+        let rosters = output
+            .into_iter()
+            .map(|event| with_roster(state.clone(), event));
+        let (rostered, roster_failed) = four_at_a_time(rosters).await;
+        output = rostered.into_iter().flatten().collect();
+        failed |= roster_failed;
     }
     if failed && output.is_empty() {
         return Err(unavailable("partial"));
@@ -334,6 +354,32 @@ async fn load_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn lookups_run_four_at_a_time_and_a_failure_only_drops_its_own_answer() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let lookups = (0..10).map(|n| async move {
+            MOST.fetch_max(RUNNING.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+            if n == 3 {
+                Err(AppError::validation("fixture"))
+            } else {
+                Ok(n)
+            }
+        });
+        let (mut found, failed) = four_at_a_time(lookups).await;
+        found.sort_unstable();
+        assert_eq!(found, [0, 1, 2, 4, 5, 6, 7, 8, 9]);
+        assert!(failed);
+        assert_eq!(MOST.load(Ordering::SeqCst), 4);
+        let (none, failed) =
+            four_at_a_time(Vec::<std::future::Ready<Result<u8, AppError>>>::new()).await;
+        assert!(none.is_empty() && !failed);
+    }
 
     #[test]
     fn discovery_includes_recent_registrations_not_only_upcoming_events() {

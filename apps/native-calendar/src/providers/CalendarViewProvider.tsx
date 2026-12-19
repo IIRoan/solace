@@ -1,11 +1,11 @@
 import React, {
   createContext,
-  useCallback,
   useContext,
   useMemo,
   useState,
 } from "react";
-import type { NativeCalendarView } from "../lib/calendar-views";
+import { useCachedDefaultView } from "@/hooks/use-calendar-screen-queries";
+import type { NativeCalendarView } from "@/lib/calendar-views";
 
 export type DetailCalendarView = NativeCalendarView;
 
@@ -27,21 +27,15 @@ export function CalendarViewProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [activeView, setActiveViewState] = useState<DetailCalendarView>("day");
-  const [currentDate, setCurrentDateState] = useState<Date>(() => new Date());
-  const [selectedDate, setSelectedDateState] = useState<Date>(() => new Date());
-
-  const setActiveView = useCallback((view: DetailCalendarView) => {
-    setActiveViewState(view);
-  }, []);
-
-  const setCurrentDate = useCallback((date: React.SetStateAction<Date>) => {
-    setCurrentDateState(date);
-  }, []);
-
-  const setSelectedDate = useCallback((date: React.SetStateAction<Date>) => {
-    setSelectedDateState(date);
-  }, []);
+  const defaultView = useCachedDefaultView();
+  const [seenDefault, setSeenDefault] = useState(defaultView);
+  const [activeView, setActiveView] = useState<DetailCalendarView>(defaultView ?? "day");
+  if (seenDefault !== defaultView) {
+    setSeenDefault(defaultView);
+    if (defaultView) setActiveView(defaultView);
+  }
+  const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
+  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
 
   const value = useMemo<CalendarViewContextValue>(
     () => ({

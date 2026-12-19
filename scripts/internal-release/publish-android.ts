@@ -2,9 +2,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  PROFILES,
   getArg,
-  isProfile,
+  publishOptions,
   releaseKeys,
   type ReleaseApp,
 } from "./install-artifacts";
@@ -14,12 +13,8 @@ const USAGE =
   "Usage: publish-android --profile <development|preview|testing> --apk <path> [--out-dir <dir>]";
 
 function parseArgs(argv: string[]) {
-  const profile = getArg(argv, "--profile");
-  if (!isProfile(profile)) {
-    throw new Error(`--profile must be one of: ${PROFILES.join(", ")}`);
-  }
+  const { profile, outDir } = publishOptions(argv);
   const apkPath = getArg(argv, "--apk");
-  const outDir = getArg(argv, "--out-dir") ?? process.env.RUNNER_TEMP ?? "/tmp";
   if (!apkPath) {
     throw new Error(USAGE);
   }

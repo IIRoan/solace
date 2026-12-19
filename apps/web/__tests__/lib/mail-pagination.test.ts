@@ -1,11 +1,11 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
-import { StalwartJmapClient } from "../../lib/mail/jmap-client";
+import { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import {
   appendMailboxMessages,
   hasMoreMailboxMessages,
 } from "@workspace/calendar-core";
-import { MAILBOX_MESSAGES_PAGE_SIZE } from "../../lib/mail/mail-pagination";
-import type { JmapSession } from "../../lib/mail/types";
+import { MAILBOX_MESSAGES_PAGE_SIZE } from "@/lib/mail/mail-pagination";
+import type { JmapSession } from "@/lib/mail/types";
 
 const mockSession: JmapSession = {
   apiUrl: "https://mail.example.com/jmap/",

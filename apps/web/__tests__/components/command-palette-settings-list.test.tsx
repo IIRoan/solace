@@ -13,13 +13,13 @@ import {
   searchSettingsPages,
   useCommandPaletteList,
   type PaletteListItem,
-} from "../../hooks/use-command-palette-list";
-import { CommandPaletteSettingsList } from "../../components/command-palette/settings-list";
+} from "@/hooks/use-command-palette-list";
+import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
 import {
   buildMailPaletteSearchItems,
   buildMailPaletteSections,
-} from "../../components/mail/mail-command-palette-items";
-import { MAIL_SETTINGS_NAV_ITEMS } from "../../components/mail/mail-settings-navigation";
+} from "@/components/mail/mail-command-palette-items";
+import { MAIL_SETTINGS_NAV_ITEMS } from "@/components/mail/mail-settings-navigation";
 
 const Icon = () => null;
 const ITEMS: PaletteListItem[] = ["labels", "contacts", "account"].map((id) => ({

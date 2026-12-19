@@ -12,11 +12,11 @@ import {
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "../../providers/ThemeProvider";
-import { useMailSkin, type MailSkin } from "../mail/mail-ui";
-import { SheetGroup, SheetItem } from "../sheet/SheetSections";
-import { useAppUpdate } from "../../providers/AppUpdateProvider";
-import { SHOW_DEBUG_TOOLS } from "../../lib/constants";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import { SheetGroup, SheetItem } from "@workspace/native-core/components/sheet/SheetSections";
+import { useAppUpdate } from "@workspace/native-core/providers/AppUpdateProvider";
+import { SHOW_DEBUG_TOOLS } from "@workspace/native-core/lib/constants";
 import {
   actionLabel,
   checkStatusDetail,
@@ -29,7 +29,7 @@ import {
   updateDiagnosticsBody,
   updateDiagnosticsTitle,
   visibleChannelLabel,
-} from "../../lib/app-update";
+} from "@workspace/native-core/lib/app-update";
 
 export function AppUpdateSettingsSection() {
   const { theme } = useTheme();

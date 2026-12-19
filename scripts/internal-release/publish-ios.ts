@@ -2,10 +2,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  PROFILES,
   buildManifestPlist,
   getArg,
-  isProfile,
+  publishOptions,
   releaseKeys,
   type ReleaseApp,
 } from "./install-artifacts";
@@ -15,15 +14,11 @@ const USAGE =
   "Usage: publish-ios --profile <development|preview|testing> --ipa <path> --bundle-id <id> --bundle-version <v> --title <title> [--out-dir <dir>]";
 
 function parseArgs(argv: string[]) {
-  const profile = getArg(argv, "--profile");
-  if (!isProfile(profile)) {
-    throw new Error(`--profile must be one of: ${PROFILES.join(", ")}`);
-  }
+  const { profile, outDir } = publishOptions(argv);
   const ipaPath = getArg(argv, "--ipa");
   const bundleId = getArg(argv, "--bundle-id");
   const bundleVersion = getArg(argv, "--bundle-version");
   const title = getArg(argv, "--title");
-  const outDir = getArg(argv, "--out-dir") ?? process.env.RUNNER_TEMP ?? "/tmp";
   if (!ipaPath || !bundleId || !bundleVersion || !title) {
     throw new Error(USAGE);
   }

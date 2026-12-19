@@ -16,11 +16,11 @@ import {
   PaletteField,
   PaletteIconBox,
   PaletteSection,
-} from "../command-palette/palette-ui";
+} from "@/components/command-palette/palette-ui";
 import {
   PALETTE_INPUT_CLASS,
   PALETTE_STATIC_ROW_CLASS,
-} from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-styles";
 
 export function TrustedSendersPanel() {
   const { settings } = useMailDisplaySettings();

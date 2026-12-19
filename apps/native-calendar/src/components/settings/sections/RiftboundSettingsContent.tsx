@@ -30,9 +30,9 @@ import {
   SheetSwitchItem,
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { useSettingsCalendars } from "../../../hooks/use-calendar-settings";
-import { useNativeRiftboundForm } from "../../../hooks/use-riftbound";
-import { resolveCalendarSwatchColor } from "../../../lib/calendar-color-utils";
+import { useSettingsCalendars } from "@/hooks/use-calendar-settings";
+import { useNativeRiftboundForm } from "@/hooks/use-riftbound";
+import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 
 export function RiftboundSettingsContent() {
   const { settings, isLoading, isError, saveSetting } = useNativeUserSettings();

@@ -12,7 +12,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: { importICS: jest.fn() },
 }));
 
@@ -38,9 +38,9 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 }));
 
 import { toast } from "sonner";
-import { IcsImportPanel } from "../../components/ics-import-panel";
-import { calendarApiService } from "../../lib/calendar-api-service";
-import type { Calendar } from "../../lib/types/calendar";
+import { IcsImportPanel } from "@/components/ics-import-panel";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import type { Calendar } from "@workspace/calendar-core";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

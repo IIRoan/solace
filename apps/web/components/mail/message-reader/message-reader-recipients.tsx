@@ -9,8 +9,8 @@ import {
 } from "@workspace/calendar-core";
 import { DROPDOWN_PANEL_ROW_CLASS, DropdownPanel } from "@workspace/ui/solace";
 import { cn } from "@workspace/ui/lib/utils";
-import { SenderAvatar } from "../mail-avatar";
-import { RecipientActions } from "../recipient-popover";
+import { SenderAvatar } from "@/components/mail/mail-avatar";
+import { RecipientActions } from "@/components/mail/recipient-popover";
 
 const GROUP_LABELS = { to: "To", cc: "Cc", bcc: "Bcc" } as const;
 

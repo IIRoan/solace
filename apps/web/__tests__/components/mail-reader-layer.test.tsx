@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   MailReaderLayer,
   useMailReaderDrawer,
-} from "../../components/mail/mail-app/mail-reader-layer";
+} from "@/components/mail/mail-app/mail-reader-layer";
 
 let slides: Array<{ finish: () => void }> = [];
 

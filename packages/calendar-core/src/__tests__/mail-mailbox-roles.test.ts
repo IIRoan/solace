@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { canArchiveFromMailboxRole } from "../mail-mailbox-roles";
+import { canArchiveFromMailboxRole, getPrimaryMailboxId } from "../mail-mailbox-roles";
 
 describe("canArchiveFromMailboxRole", () => {
   it("offers Archive from the inbox, sent mail and custom folders", () => {
@@ -13,4 +13,10 @@ describe("canArchiveFromMailboxRole", () => {
       expect(canArchiveFromMailboxRole(role)).toBe(false);
     }
   });
+});
+
+it("never substitutes another mailbox for a missing send destination", () => {
+  const boxes = [{ id: "inbox-1", role: "inbox" }];
+  expect(getPrimaryMailboxId(boxes, "drafts")).toBeNull();
+  expect(getPrimaryMailboxId(boxes, "sent")).toBeNull();
 });

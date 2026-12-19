@@ -3,18 +3,18 @@ import { AppState } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { getMailSyncState, syncMailboxChanges } from "../lib/mail/mail-sync";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { getMailSyncState, syncMailboxChanges } from "@/lib/mail/mail-sync";
 import {
   captureMailOfflineSnapshot,
-  isMailOfflineSnapshotKey,
-} from "../lib/mail/mail-offline-snapshot";
+  subscribeToSnapshotChanges,
+} from "@/lib/mail/mail-offline-snapshot";
 import {
   captureSessionDataScope,
   isSessionDataScopeCurrent,
 } from "@workspace/native-core/lib/session-data-lifecycle";
-import { pruneAttachmentCache } from "../lib/mail/attachment-cache";
-import { saveMailOfflineSnapshot } from "../lib/mail/mail-offline-store";
+import { pruneAttachmentCache } from "@/lib/mail/attachment-cache";
+import { saveMailOfflineSnapshot } from "@/lib/mail/mail-offline-store";
 
 const SYNC_INTERVAL_MS = 30_000;
 const SNAPSHOT_WRITE_DELAY_MS = 1_500;
@@ -88,14 +88,7 @@ export function useMailOfflineSync(runtime: MailRuntime | undefined) {
       }
     }, SNAPSHOT_WRITE_DELAY_MS);
 
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated") return;
-      if (event.action.type !== "success" && event.action.type !== "invalidate") {
-        return;
-      }
-      if (!isMailOfflineSnapshotKey(event.query.queryKey)) return;
-      writer.schedule();
-    });
+    const unsubscribe = subscribeToSnapshotChanges(queryClient, getMailSyncState, writer.schedule);
     // Flush right away when leaving the foreground; iOS may suspend the JS thread before the timer fires.
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") writer.flush();

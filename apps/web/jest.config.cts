@@ -30,8 +30,6 @@ module.exports = {
     ...createReactDedupeMapper(repoRoot),
     "^\\./solace-mark\\.png$": path.join(repoRoot, "jest.image-mock.cts"),
     "^@/lib/auth-client$": "<rootDir>/__tests__/mocks/auth-client.ts",
-    "^\\.\\./auth-client$": "<rootDir>/__tests__/mocks/auth-client.ts",
-    "^(\\.\\./)+lib/auth-client$": "<rootDir>/__tests__/mocks/auth-client.ts",
     "^@/(.*)$": "<rootDir>/$1",
     "^@workspace/logger$": "<rootDir>/../../packages/logger/src/index.ts",
     "^@workspace/calendar-core$":

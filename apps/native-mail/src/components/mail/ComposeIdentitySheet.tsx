@@ -9,7 +9,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import type { JmapIdentity } from "../../lib/mail/types";
+import type { JmapIdentity } from "@/lib/mail/types";
 import {
   BottomSheet,
   BottomSheetHeader,

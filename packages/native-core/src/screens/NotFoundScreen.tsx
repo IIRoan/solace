@@ -47,7 +47,6 @@ export function NotFoundScreen({
   return (
     <SafeAreaView style={styles.flex} edges={["top", "bottom"]}>
       <View style={styles.container}>
-        {/* Header */}
         <View style={styles.header}>
           <Text style={styles.errorCode}>404</Text>
           <Text style={styles.title}>Screen not found</Text>
@@ -56,7 +55,6 @@ export function NotFoundScreen({
           </Text>
         </View>
 
-        {/* Navigation buttons */}
         <View style={styles.actions}>
           <Pressable
             style={({ pressed }) => [
@@ -70,7 +68,6 @@ export function NotFoundScreen({
             <Text style={styles.primaryButtonText}>Go to {homeLabel}</Text>
           </Pressable>
 
-          {/* Go to Settings */}
           <Pressable
             style={({ pressed }) => [
               styles.secondaryButton,
@@ -83,7 +80,6 @@ export function NotFoundScreen({
             <Text style={styles.secondaryButtonText}>Settings</Text>
           </Pressable>
 
-          {/* Sign out */}
           {isAuthenticated && (
             <>
               <View style={styles.divider}>
@@ -115,10 +111,6 @@ export function NotFoundScreen({
     </SafeAreaView>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
 
 function createStyles(theme: ThemeTokens) {
   const view = {

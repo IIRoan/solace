@@ -167,11 +167,8 @@ pub async fn change_password(
                 ));
             }
         }
-        let mut token = None;
-        if body.revoke_other_sessions == Some(true) {
-            // Native fallback auth and the notification extension keep this session's cookie.
-            token = Some(active.session.token.clone());
-        }
+        // Native fallback auth and the notification extension keep this session's cookie.
+        let token = current_token.map(str::to_owned);
         notify_password_updated(&state, &active.user).await;
         let user: AuthUser = session::user_dto(&active.user);
         // Clients fall back to `PUT /api/e2ee/password` when an API that predates the envelope leaves this out.

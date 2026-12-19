@@ -5,11 +5,6 @@ import {
   type ReactNode,
 } from "react";
 
-export const SHEET_CHROME_DISPLAY_NAMES = [
-  "BottomSheetHeader",
-  "BottomSheetFooter",
-] as const;
-
 function getSheetChildName(child: ReactNode): string | undefined {
   if (!isValidElement(child)) {
     return undefined;
@@ -38,13 +33,6 @@ function flattenSheetChildren(children: ReactNode): ReactNode[] {
   });
 
   return flattened;
-}
-
-export function isSheetContentPanTarget(child: ReactNode): boolean {
-  const name = getSheetChildName(child);
-  return (
-    name !== "BottomSheetHeader" && name !== "BottomSheetFooter"
-  );
 }
 
 export function splitSheetChildren(children: ReactNode) {

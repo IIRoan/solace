@@ -1,3 +1,4 @@
+import { createAuthScreenStyles } from "./auth-screen-styles";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -161,7 +162,9 @@ export function SignUpScreen() {
         err instanceof Error && err.message
           ? err.message
           : "Sign-up failed. Please try again.";
-      log.error("Sign-up failed", err);
+      log.error("Sign-up failed", {
+        errorName: err instanceof Error ? err.name : typeof err,
+      });
       setServerError(message);
     } finally {
       setIsSubmitting(false);
@@ -190,7 +193,6 @@ export function SignUpScreen() {
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {/* Theme toggle — top right */}
         <View style={styles.topBar}>
           <ThemeToggle />
         </View>
@@ -200,7 +202,6 @@ export function SignUpScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.container}>
-            {/* Header */}
             <View style={styles.header}>
               <Text style={styles.appName}>Solace</Text>
               <Text style={styles.title}>Create your account</Text>
@@ -211,14 +212,12 @@ export function SignUpScreen() {
               </Text>
             </View>
 
-            {/* Server error */}
             {serverError && (
               <View style={styles.serverErrorContainer}>
                 <Text style={styles.serverErrorText}>{serverError}</Text>
               </View>
             )}
 
-            {/* Name field */}
             <View style={styles.fieldContainer}>
               <Text style={styles.label}>Name</Text>
               <TextInput
@@ -243,7 +242,6 @@ export function SignUpScreen() {
               {nameError && <Text style={styles.fieldError}>{nameError}</Text>}
             </View>
 
-            {/* Solace email field */}
             <View style={styles.fieldContainer}>
               <Text style={styles.label}>Solace email</Text>
               <View
@@ -335,7 +333,6 @@ export function SignUpScreen() {
               <Text style={inviteMessageStyle}>{inviteMessage}</Text>
             </View>
 
-            {/* Password field */}
             <View style={styles.fieldContainer}>
               <Text style={styles.label}>Password</Text>
               <TextInput
@@ -364,7 +361,6 @@ export function SignUpScreen() {
               )}
             </View>
 
-            {/* Sign up button */}
             <Pressable
               style={({ pressed }) => [
                 styles.primaryButton,
@@ -384,7 +380,6 @@ export function SignUpScreen() {
               )}
             </Pressable>
 
-            {/* Footer link */}
             <View style={styles.footer}>
               <Text style={styles.footerText}>Already have an account? </Text>
               <Link href={AUTH_SIGN_IN_ROUTE} asChild>
@@ -403,42 +398,6 @@ export function SignUpScreen() {
 
 function createStyles(theme: ThemeTokens) {
   const view = {
-    flex: {
-      flex: 1,
-      backgroundColor: theme.colors.background,
-    },
-    topBar: {
-      flexDirection: "row" as const,
-      justifyContent: "flex-end" as const,
-      paddingHorizontal: theme.spacing["4"],
-      paddingVertical: theme.spacing["2"],
-    },
-    scrollContent: {
-      flexGrow: 1,
-      justifyContent: "center" as const,
-    },
-    container: {
-      paddingHorizontal: theme.spacing["6"],
-      paddingVertical: theme.spacing["8"],
-      maxWidth: 400,
-      width: "100%" as const,
-      alignSelf: "center" as const,
-    },
-    header: {
-      alignItems: "center" as const,
-      marginBottom: theme.spacing["8"],
-    },
-    serverErrorContainer: {
-      backgroundColor: theme.colors.destructive + "18",
-      borderWidth: 1,
-      borderColor: theme.colors.destructive + "40",
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing["3"],
-      marginBottom: theme.spacing["4"],
-    },
-    fieldContainer: {
-      marginBottom: theme.spacing["4"],
-    },
     inputWithSuffix: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
@@ -448,53 +407,10 @@ function createStyles(theme: ThemeTokens) {
       backgroundColor: theme.colors.background,
       overflow: "hidden" as const,
     },
-    inputError: {
-      borderColor: theme.colors.destructive,
-    },
     inputStatusIcon: {
       width: 44,
       alignItems: "center" as const,
       justifyContent: "center" as const,
-    },
-    primaryButton: {
-      backgroundColor: theme.colors.primaryBase,
-      borderRadius: theme.borderRadius.lg,
-      paddingVertical: theme.spacing["3"],
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      minHeight: 48,
-      marginTop: theme.spacing["2"],
-    },
-    primaryButtonPressed: {
-      opacity: 0.85,
-    },
-    buttonDisabled: {
-      opacity: 0.6,
-    },
-    divider: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      marginVertical: theme.spacing["5"],
-    },
-    dividerLine: {
-      flex: 1,
-      height: 1,
-      backgroundColor: theme.colors.border,
-    },
-    secondaryButton: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      gap: theme.spacing["2"],
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      borderRadius: theme.borderRadius.lg,
-      paddingVertical: theme.spacing["3"],
-      minHeight: 48,
-      backgroundColor: theme.colors.background,
-    },
-    secondaryButtonPressed: {
-      backgroundColor: theme.colors.accent,
     },
     footer: {
       flexDirection: "row" as const,
@@ -505,49 +421,6 @@ function createStyles(theme: ThemeTokens) {
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    appName: {
-      fontSize: theme.typography.fontSize["3xl"].size,
-      lineHeight: theme.typography.fontSize["3xl"].lineHeight,
-      fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
-      color: theme.colors.primaryBase,
-      marginBottom: theme.spacing["2"],
-    },
-    title: {
-      fontSize: theme.typography.fontSize["2xl"].size,
-      lineHeight: theme.typography.fontSize["2xl"].lineHeight,
-      fontWeight: theme.typography.fontWeight
-        .semibold as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
-      marginBottom: theme.spacing["1"],
-    },
-    subtitle: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      color: theme.colors.mutedForeground,
-    },
-    serverErrorText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      color: theme.colors.destructive,
-      textAlign: "center" as const,
-    },
-    label: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
-      marginBottom: theme.spacing["1"],
-    },
-    input: {
-      borderWidth: 1,
-      borderColor: theme.colors.input,
-      borderRadius: theme.borderRadius.lg,
-      paddingHorizontal: theme.spacing["3"],
-      paddingVertical: theme.spacing["3"],
-      fontSize: theme.typography.fontSize.base.size,
-      color: theme.colors.foreground,
-      backgroundColor: theme.colors.background,
-    },
     inputInner: {
       flex: 1,
       paddingHorizontal: theme.spacing["3"],
@@ -566,12 +439,6 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.mutedForeground,
       backgroundColor: theme.colors.background,
     },
-    fieldError: {
-      fontSize: theme.typography.fontSize.xs.size,
-      lineHeight: theme.typography.fontSize.xs.lineHeight,
-      color: theme.colors.destructive,
-      marginTop: theme.spacing["1"],
-    },
     fieldHint: {
       fontSize: theme.typography.fontSize.xs.size,
       lineHeight: theme.typography.fontSize.xs.lineHeight,
@@ -584,37 +451,11 @@ function createStyles(theme: ThemeTokens) {
       color: theme.colors.primaryBase,
       marginTop: theme.spacing["1"],
     },
-    primaryButtonText: {
-      fontSize: theme.typography.fontSize.base.size,
-      lineHeight: theme.typography.fontSize.base.lineHeight,
-      fontWeight: theme.typography.fontWeight
-        .semibold as TextStyle["fontWeight"],
-      color: theme.colors.primaryForeground,
-    },
-    dividerText: {
-      marginHorizontal: theme.spacing["3"],
-      fontSize: theme.typography.fontSize.sm.size,
-      color: theme.colors.mutedForeground,
-    },
-    secondaryButtonText: {
-      fontSize: theme.typography.fontSize.base.size,
-      lineHeight: theme.typography.fontSize.base.lineHeight,
-      fontWeight: theme.typography.fontWeight.medium as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
-    },
-    footerText: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      color: theme.colors.mutedForeground,
-    },
-    footerLink: {
-      fontSize: theme.typography.fontSize.sm.size,
-      lineHeight: theme.typography.fontSize.sm.lineHeight,
-      fontWeight: theme.typography.fontWeight
-        .semibold as TextStyle["fontWeight"],
-      color: theme.colors.primaryBase,
-    },
   } satisfies Record<string, TextStyle>;
 
-  return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
+  return {
+    ...createAuthScreenStyles(theme),
+    ...StyleSheet.create(view),
+    ...StyleSheet.create(text),
+  };
 }

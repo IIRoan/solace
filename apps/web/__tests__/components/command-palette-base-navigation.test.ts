@@ -2,10 +2,9 @@ import { describe, expect, it } from "@jest/globals";
 import {
   BASE_SETTINGS_NAVIGATION_ITEMS,
   getBaseSettingsNavigationItems,
-  getRootBaseSettingsNavigationItems,
-} from "../../components/command-palette/base-navigation";
-import { NAVIGATION_ITEMS } from "../../components/command-palette/navigation-config";
-import { buildInitialHistory } from "../../components/command-palette/command-palette-nav";
+} from "@/components/command-palette/base-navigation";
+import { NAVIGATION_ITEMS } from "@/components/command-palette/navigation-config";
+import { buildInitialHistory } from "@/components/command-palette/command-palette-nav";
 
 describe("base command palette navigation", () => {
   it("defines shared settings used by app-specific palettes", () => {
@@ -60,7 +59,7 @@ describe("base command palette navigation", () => {
 
   it("exposes only root settings for top-level palette navigation", () => {
     expect(
-      getRootBaseSettingsNavigationItems().map((item) => item.id),
+      getBaseSettingsNavigationItems().filter((item) => item.parent === null).map((item) => item.id),
     ).toEqual(["appearance", "time-region", "notifications", "account"]);
   });
 });

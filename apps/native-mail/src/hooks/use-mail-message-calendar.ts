@@ -11,8 +11,8 @@ import {
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { calendarApiService } from "@workspace/native-core/lib/api";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import type { JmapAttachment, JmapEmailMessage } from "../lib/mail/types";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import type { JmapAttachment, JmapEmailMessage } from "@/lib/mail/types";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useMailCalendarInvitation } from "./use-mail-calendar-invitation";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";

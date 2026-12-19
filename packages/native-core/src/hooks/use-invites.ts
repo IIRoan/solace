@@ -6,8 +6,8 @@ import {
   revokeInviteMutationOptions,
   type InviteFeedback,
 } from "@workspace/calendar-client/account-query-options";
-import { inviteApiService } from "../lib/api";
-import { useToast } from "../providers/ToastProvider";
+import { inviteApiService } from "@workspace/native-core/lib/api";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
 export type { InviteFeedback } from "@workspace/calendar-client/account-query-options";
 

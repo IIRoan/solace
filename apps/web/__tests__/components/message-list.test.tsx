@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { MessageList } from "../../components/mail/message-list";
+import { MessageList } from "@/components/mail/message-list";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 (
@@ -94,7 +94,7 @@ jest.mock("@workspace/ui/components/ui", () => ({
   AppLoadingState: () => <div>Loading...</div>,
 }));
 
-jest.mock("../../components/mail/mail-avatar", () => ({
+jest.mock("@/components/mail/mail-avatar", () => ({
   SenderAvatar: () => <div data-testid="sender-avatar" />,
 }));
 
@@ -167,6 +167,36 @@ describe("MessageList", () => {
     }
     container?.remove();
     container = null;
+  });
+
+  it("resumes pagination after search even when the row count stays the same", () => {
+    jest.useFakeTimers();
+    try {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const renderedRoot = root;
+      const render = (onLoadMore?: () => void) => act(() => renderedRoot.render(
+        <MessageList
+          messages={[message]}
+          selectedMessageId={null}
+          timeFormat="24h"
+          onSelect={jest.fn()}
+          hasMore={Boolean(onLoadMore)}
+          onLoadMore={onLoadMore}
+        />,
+      ));
+      const first = jest.fn();
+      const latest = jest.fn();
+      render();
+      render(first);
+      render(latest);
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(first).not.toHaveBeenCalled();
+      expect(latest).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("avoids nested buttons while keeping row and selection controls interactive", () => {

@@ -26,16 +26,16 @@ import { useHeldSendToast } from "./use-held-send-toast";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { extractRecentContactEntries } from "@workspace/native-core/lib/record-recent-contacts";
-import type { ComposeFormState } from "../lib/mail/compose-form";
-import { validateComposeInput } from "../lib/mail/mail-helpers";
-import type { MailRuntime } from "../lib/mail/mail-runtime";
-import { resolveOutgoingMessageBody } from "../lib/mail/outgoing-message-crypto";
-import type { JmapEmailMessage } from "../lib/mail/types";
-import type { ComposeMode, ComposeRequest } from "../lib/mail/compose-request";
+import type { ComposeFormState } from "@/lib/mail/compose-form";
+import { validateComposeInput } from "@/lib/mail/mail-helpers";
+import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
+import type { JmapEmailMessage } from "@/lib/mail/types";
+import type { ComposeMode, ComposeRequest } from "@/lib/mail/compose-request";
 import {
   useSendMessage,
   type resolveComposeContext,
-} from "../lib/mail/use-mail";
+} from "@/lib/mail/use-mail";
 
 type ComposeSendInput = {
   sendScope: string;

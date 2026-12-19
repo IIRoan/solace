@@ -29,8 +29,8 @@ import {
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useMailComposeSettings } from "../../../hooks/use-mail-settings";
-import { EDIT_TEMPLATE_PREFIX, NEW_TEMPLATE_PAGE } from "../../../lib/mail/mail-settings-pages";
+import { useMailComposeSettings } from "@/hooks/use-mail-settings";
+import { EDIT_TEMPLATE_PREFIX, NEW_TEMPLATE_PAGE } from "@/lib/mail/mail-settings-pages";
 
 
 export function MailTemplatePage({ pageId }: { pageId: string }) {

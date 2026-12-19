@@ -10,7 +10,7 @@ import {
 } from "@jest/globals";
 import { NATIONAL_HOLIDAY_CALENDARS } from "@workspace/calendar-ics";
 import { SubscriptionManagement } from "@/components/subscription-management";
-import type { CalendarSubscription } from "@/lib/types/calendar";
+import type { CalendarSubscription } from "@workspace/calendar-core";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -25,8 +25,8 @@ const mockRefetch = jest.fn(async () => undefined);
 let mockSubscriptions: CalendarSubscription[] = [];
 let mockQueryError: Error | null = null;
 
-jest.mock("@/hooks/use-calendar-data", () => ({
-  useCalendarData: () => ({ calendars: [], refetchCalendars: mockRefetch }),
+jest.mock("@/components/calendar-data-provider", () => ({
+  useSharedCalendarData: () => ({ calendars: [], refetchCalendars: mockRefetch }),
 }));
 jest.mock("@/hooks/use-subscriptions", () => ({
   useSubscriptions: () => ({

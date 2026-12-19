@@ -2,7 +2,6 @@ import { describe, expect, it } from "@jest/globals";
 import { pickerDateToAllDayUtcRange } from "../timezone";
 import {
   eventOverlapsCalendarDay,
-  formatEventCalendarDate,
   formatEventDayLine,
   formatEventSpanLabel,
   formatPickerDate,
@@ -156,47 +155,6 @@ describe("getEventPickerDateRange", () => {
   });
 });
 
-describe("formatEventCalendarDate", () => {
-  it("formats timed events in the configured timezone", () => {
-    expect(
-      formatEventCalendarDate(
-        {
-          start: "2026-06-16T10:00:00.000Z",
-          end: "2026-06-16T11:00:00.000Z",
-          allDay: false,
-        },
-        timezone,
-      ),
-    ).toBe("Tuesday, June 16, 2026");
-  });
-
-  it("formats all-day events from inclusive calendar days", () => {
-    expect(
-      formatEventCalendarDate(
-        {
-          start: "2026-06-19T00:00:00.000Z",
-          end: "2026-06-20T00:00:00.000Z",
-          allDay: true,
-        },
-        timezone,
-      ),
-    ).toBe("Friday, June 19, 2026");
-  });
-
-  it("shows Saturday for a Saturday all-day event, not the previous day", () => {
-    expect(
-      formatEventCalendarDate(
-        {
-          start: "2026-06-12T22:00:00.000Z",
-          end: "2026-06-13T21:59:59.000Z",
-          allDay: true,
-        },
-        timezone,
-      ),
-    ).toBe("Saturday, June 13, 2026");
-  });
-});
-
 describe("eventOverlapsCalendarDay", () => {
   const fridayAllDayUtc = {
     start: "2026-06-19T00:00:00.000Z",
@@ -305,8 +263,5 @@ describe("create-to-view round trip", () => {
     expect(pickerRange.startDate).toEqual(saturday);
     expect(pickerRange.endDate).toEqual(saturday);
     expect(line).toBe("Saturday 13 June");
-    expect(formatEventCalendarDate(stored, timezone)).toBe(
-      "Saturday, June 13, 2026",
-    );
   });
 });

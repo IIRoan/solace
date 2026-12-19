@@ -1,6 +1,6 @@
 import {
   buildEmailDestroyMethodCall,
-  buildEmailMarkReadMethodCall,
+  buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
   buildEmailRestoreMailboxesMethodCall,
   buildUnreadMailboxQueryMethodCall,
@@ -96,7 +96,7 @@ describe("drainMailboxInBatches, marking a mailbox read", () => {
       },
       "q1",
     ]);
-    expect(buildEmailMarkReadMethodCall("acc", ["m1"])).toEqual([
+    expect(buildEmailKeywordMethodCall("acc", ["m1"], "$seen", true)).toEqual([
       "Email/set",
       { accountId: "acc", update: { m1: { "keywords/$seen": true } } },
       "c1",

@@ -1,4 +1,4 @@
-import { applyHermesPacketListPatch } from "../lib/mail/openpgp-hermes-patch";
+import { applyHermesPacketListPatch } from "@workspace/native-core/lib/openpgp-hermes-patch";
 
 // Minimal stand-in for openpgp's PacketList: an Array subclass with a custom
 // method that plain Arrays do not have.

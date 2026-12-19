@@ -9,7 +9,7 @@ import {
 import { Checkbox } from "@workspace/ui/components/ui/checkbox";
 import { toast } from "@workspace/ui/lib/toast";
 import { useRecoveryKit } from "@/hooks/use-recovery-kit";
-import { confirmActionToast } from "../settings/settings-confirm-toast";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 import { getAccountSettingsErrorMessage } from "./account-settings-utils";
 import {
   PaletteButton,

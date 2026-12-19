@@ -12,41 +12,29 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
-jest.mock("../../components/calendar-data-provider", () => ({
+jest.mock("@/components/calendar-data-provider", () => ({
   useSharedCalendarData: jest.fn(),
 }));
 
-jest.mock("../../components/command-palette/index", () => ({
-  PRESET_COLORS: ["blue", "red"],
-  resetCalendarForm: jest.fn(),
-  validateCalendarForm: jest.fn(() => ({})),
-  handleCalendarCreate: jest.fn(),
-  handleCalendarUpdate: jest.fn(),
-  handleCalendarDelete: jest.fn(),
-  SettingToggleRow: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  ToggleIndicator: () => <span />,
-}));
 
-jest.mock("../../components/command-palette/calendar-utils", () => ({
+jest.mock("@/components/command-palette/calendar-utils", () => ({
   resetCalendarForm: jest.fn(),
   handleCalendarCreate: jest.fn(),
   handleCalendarUpdate: jest.fn(),
   handleCalendarDelete: jest.fn(),
 }));
 
-jest.mock("../../lib/calendar-api-service", () => ({
+jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getSubscriptions: jest.fn(async () => []),
   },
 }));
 
-jest.mock("../../hooks/use-settings", () => ({
+jest.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({ settings: { timezone: "Europe/Amsterdam" } }),
 }));
 
-jest.mock("../../lib/ics-download", () => ({ saveIcsFile: jest.fn() }));
+jest.mock("@/lib/ics-download", () => ({ saveIcsFile: jest.fn() }));
 
 jest.mock("@workspace/calendar-client", () => ({
   ...jest.requireActual<object>("@workspace/calendar-client"),
@@ -55,7 +43,7 @@ jest.mock("@workspace/calendar-client", () => ({
 
 const mockConfirmActionToast = jest.fn();
 
-jest.mock("../../components/settings/settings-confirm-toast", () => ({
+jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: (...args: unknown[]) => mockConfirmActionToast(...args),
 }));
 
@@ -121,11 +109,11 @@ jest.mock("lucide-react", () => {
 });
 
 import { loadCalendarIcsExport } from "@workspace/calendar-client";
-import { useSharedCalendarData } from "../../components/calendar-data-provider";
-import { saveIcsFile } from "../../lib/ics-download";
-import { handleCalendarDelete } from "../../components/command-palette/calendar-utils";
-import { calendarApiService } from "../../lib/calendar-api-service";
-import { CalendarManager } from "../../components/calendar-manager";
+import { useSharedCalendarData } from "@/components/calendar-data-provider";
+import { saveIcsFile } from "@/lib/ics-download";
+import { handleCalendarDelete } from "@/components/command-palette/calendar-utils";
+import { calendarApiService } from "@/lib/calendar-api-service";
+import { CalendarManager } from "@/components/calendar-manager";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

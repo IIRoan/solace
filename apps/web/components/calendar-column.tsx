@@ -68,6 +68,7 @@ export function CalendarColumn({ className }: { className?: string }) {
         <SidebarCalendar
           className="px-3.5 pb-2"
           getCachedEventsForRange={calendarData.getCachedEventsForRange}
+          subscribeToCachedEvents={calendarData.subscribeToCachedEvents}
           prefetchRange={calendarData.prefetchRange}
           weekStartDay={settings?.weekStartDay}
           timezone={settings?.timezone}

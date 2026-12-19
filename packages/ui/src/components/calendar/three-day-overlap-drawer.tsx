@@ -7,8 +7,8 @@ import {
   type TimeFormat,
 } from "@workspace/calendar-core";
 
-import { cn } from "../../lib/utils";
-import { Drawer, DrawerContent, DrawerShell, DrawerTitle } from "../ui/drawer";
+import { cn } from "@workspace/ui/lib/utils";
+import { Drawer, DrawerContent, DrawerShell, DrawerTitle } from "@workspace/ui/components/ui/drawer";
 import { resolveInlineColorValue } from "./utils";
 import type { CalendarEvent } from "./types";
 

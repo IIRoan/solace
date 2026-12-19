@@ -1,3 +1,4 @@
+const LOGGER_NAMES = new Set(["logger", "log"]);
 const LOGGER_METHODS = new Set(["error", "warn", "info", "debug"]);
 const SANITIZE_CONTEXT_CALLEES = new Set(["sanitizeLogContext", "errorLogDetails"]);
 
@@ -10,7 +11,7 @@ function isLoggerCall(node) {
     node.type === "CallExpression" &&
     node.callee.type === "MemberExpression" &&
     node.callee.object.type === "Identifier" &&
-    node.callee.object.name === "logger" &&
+    LOGGER_NAMES.has(node.callee.object.name) &&
     node.callee.property.type === "Identifier" &&
     LOGGER_METHODS.has(node.callee.property.name)
   );
@@ -24,7 +25,7 @@ function isLoggerMemberReference(node) {
   return (
     node?.type === "MemberExpression" &&
     node.object.type === "Identifier" &&
-    node.object.name === "logger" &&
+    LOGGER_NAMES.has(node.object.name) &&
     node.property.type === "Identifier" &&
     LOGGER_METHODS.has(node.property.name)
   );
@@ -156,7 +157,7 @@ function createSafeLoggingRules(options = {}) {
             for (const argument of node.arguments) {
               if (
                 argument.type === "Identifier" &&
-                argument.name === "error"
+                (argument.name === "error" || argument.name === "err")
               ) {
                 context.report({
                   node: argument,

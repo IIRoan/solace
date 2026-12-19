@@ -4,6 +4,7 @@ import { File } from "expo-file-system";
 import { getErrorMessage, partitionCalendarsByKind } from "@workspace/calendar-core";
 import {
   NATIONAL_HOLIDAY_CALENDARS,
+  normalizeSubscriptionFeedUrl,
   SUBSCRIPTION_FEED_URL_HELP_TEXT,
 } from "@workspace/calendar-ics";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -13,15 +14,13 @@ import {
   useCalendars,
   useCreateSubscription,
   useImportIcs,
-} from "../../hooks/use-calendar-management";
-import { resolveCalendarSwatchColor } from "../../lib/calendar-color-utils";
+} from "@/hooks/use-calendar-management";
+import { isNamedCalendarColor, resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import {
-  isNamedCalendarColor,
-  normalizeSubscriptionUrl,
   validateCreateSubscriptionInput,
   type SubscriptionFieldErrors,
-} from "../../lib/subscription-utils";
-import { ColorPicker } from "../event/ColorPicker";
+} from "@/lib/subscription-utils";
+import { ColorPicker } from "@/components/event/ColorPicker";
 import { useSheetPageNavigator } from "@workspace/native-core/components/sheet/SheetPageStack";
 import {
   SheetButton,
@@ -90,21 +89,28 @@ export function SubscriptionCreatePage() {
     (ownedCalendars.find((calendar) => calendar.isDefault) ?? ownedCalendars[0])?.id;
 
   const subscribedUrls = useMemo(
-    () => new Set(subscriptions.map((subscription) => normalizeSubscriptionUrl(subscription.url))),
+    () => new Set(subscriptions.map((subscription) => normalizeSubscriptionFeedUrl(subscription.url))),
     [subscriptions],
   );
 
+  const holidays = useMemo(
+    () => NATIONAL_HOLIDAY_CALENDARS.map((holiday) => ({
+      ...holiday,
+      normalizedUrl: normalizeSubscriptionFeedUrl(holiday.url),
+    })),
+    [],
+  );
   const filteredHolidays = useMemo(() => {
     const search = holidaySearch.trim().toLowerCase();
-    if (!search) return NATIONAL_HOLIDAY_CALENDARS;
-    return NATIONAL_HOLIDAY_CALENDARS.filter((holiday) =>
+    if (!search) return holidays;
+    return holidays.filter((holiday) =>
       [holiday.label, holiday.countryName, holiday.language]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
         .includes(search),
     );
-  }, [holidaySearch]);
+  }, [holidaySearch, holidays]);
 
   const pendingSubscriptionUrl = createSubscription.isPending
     ? createSubscription.variables?.url
@@ -120,7 +126,7 @@ export function SubscriptionCreatePage() {
     if (errors.name || errors.url || errors.color) return;
 
     createSubscription.mutate(
-      { name: feed.name.trim(), url: normalizeSubscriptionUrl(feed.url), color: feed.color.trim() },
+      { name: feed.name.trim(), url: normalizeSubscriptionFeedUrl(feed.url), color: feed.color.trim() },
       { onSuccess: back },
     );
   };
@@ -210,7 +216,7 @@ export function SubscriptionCreatePage() {
       <SheetButton
         label="Add feed"
         onPress={handleAddFeed}
-        pending={pendingSubscriptionUrl === normalizeSubscriptionUrl(feed.url)}
+        pending={pendingSubscriptionUrl === normalizeSubscriptionFeedUrl(feed.url)}
         disabled={createSubscription.isPending}
       />
 
@@ -275,7 +281,7 @@ export function SubscriptionCreatePage() {
         ) : (
           <SheetGroup>
             {filteredHolidays.map((holiday) => {
-              const added = subscribedUrls.has(normalizeSubscriptionUrl(holiday.url));
+              const added = subscribedUrls.has(holiday.normalizedUrl);
               return (
                 <SheetItem
                   key={holiday.id}

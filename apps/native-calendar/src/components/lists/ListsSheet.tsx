@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from "react";
 import { BottomSheet } from "@workspace/native-core/components/BottomSheet";
 import { SheetPageStack, useSheetPageStack } from "@workspace/native-core/components/sheet/SheetPageStack";
-import type { ListsPageState } from "../../hooks/use-lists-page";
+import type { ListsPageState } from "@/hooks/use-lists-page";
 import {
   LISTS_COUNTRY_PAGE,
   LISTS_NEW_SECTION_PAGE,
@@ -10,7 +10,7 @@ import {
   listMorePageId,
   listSectionPageId,
   listStagePageId,
-} from "../../lib/lists-sheet";
+} from "@/lib/lists-sheet";
 import { ListIdeaPage, ListMorePage, ListStagePage } from "./ListIdeaPage";
 import type { ListPlace } from "@workspace/calendar-core";
 import { ListMapsProvider, ListMapsSheet, ListPlaceSearchProvider, ListPlaceSheet, type ListPlaceSearchTarget } from "./ListPlaceSheet";

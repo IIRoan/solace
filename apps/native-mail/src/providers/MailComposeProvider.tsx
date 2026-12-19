@@ -5,8 +5,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ComposeSheet } from "../components/mail/ComposeSheet";
-import type { ComposeRequest } from "../lib/mail/compose-request";
+import { ComposeSheet } from "@/components/mail/ComposeSheet";
+import type { ComposeRequest } from "@/lib/mail/compose-request";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { WorkspaceThemeScope } from "@workspace/native-core/providers/ThemeProvider";
 

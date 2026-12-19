@@ -5,7 +5,7 @@ import {
   vacationResponseQueryOptions,
 } from "@workspace/calendar-client/mail-vacation-response-query-options";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-import { useMailAccount, useMailRuntime } from "../lib/mail/use-mail";
+import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
 
 /** The account's auto-reply, read and saved over JMAP when the mail server offers it. */
 export function useMailVacationResponse() {

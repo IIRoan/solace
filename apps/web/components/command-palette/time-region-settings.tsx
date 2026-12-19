@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Globe, Clock } from "lucide-react";
-import type { UserSettings } from "@/lib/types/calendar";
+import type { UserSettings } from "@workspace/calendar-core";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import {
   getAllTimezonePickerOptions,

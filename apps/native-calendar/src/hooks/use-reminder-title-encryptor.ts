@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
-import type { ReminderTitleEncryptor } from "../lib/event-reminder-notifications";
+import type { ReminderTitleEncryptor } from "@/lib/event-reminder-notifications";
 import { encryptReminderTitle } from "@workspace/native-core/lib/notification-title-crypto";
 
 /** Encrypts reminder titles under the notification key derived on-device. */

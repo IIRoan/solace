@@ -4,7 +4,7 @@ import {
   MAIL_SETTINGS_NAV_ITEMS,
   type MailSettingsView,
 } from "./mail-settings-navigation";
-import { PaletteNavRow, PaletteView } from "../command-palette/palette-ui";
+import { PaletteNavRow, PaletteView } from "@/components/command-palette/palette-ui";
 
 export function MailSettingsHub({
   goBack,

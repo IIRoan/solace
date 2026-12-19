@@ -1,18 +1,17 @@
-import type { Calendar } from "@workspace/calendar-core";
+import { type Calendar, partitionCalendarsByKind } from "@workspace/calendar-core";
 import {
   getColorSwatchValue,
   useCalendarContext,
 } from "@workspace/ui/components/calendar";
 import { ChevronRight, Eye, EyeOff, Globe, Plus } from "lucide-react";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
-import { partitionCalendarsByKind } from "@/lib/calendar-ui-helpers";
 import {
   PaletteEmptyState,
   PaletteNavRow,
   PaletteSection,
   PaletteView,
-} from "../command-palette/palette-ui";
-import { PALETTE_ROW_CLASS } from "../command-palette/palette-styles";
+} from "@/components/command-palette/palette-ui";
+import { PALETTE_ROW_CLASS } from "@/components/command-palette/palette-styles";
 
 function ownedCalendarSubtitle(calendar: Calendar) {
   if (calendar.isSyncOnly) return "Synced (read-only)";

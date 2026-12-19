@@ -7,7 +7,7 @@ use solace_api_tests::Result;
 use solace_api_tests::client::{Agent, ApiResponse, ClientKind};
 use solace_api_tests::env::{
     BackendTarget, DEVELOPMENT_FRONTEND_URL, PRODUCTION_BACKEND_URL, PRODUCTION_FRONTEND_URL,
-    TEMPLATE_DATABASE, TestEnv,
+    TestEnv,
 };
 use solace_api_tests::guard;
 use solace_api_tests::seed::insert_invite;
@@ -15,8 +15,9 @@ pub use solace_api_tests::seed::{auth_key, hex};
 use solace_api_tests::stalwart::{REGISTRY, admin_jmap};
 use solace_api_types::auth::AuthError;
 use solace_server::config::Config;
+use solace_server::db::scratch::ScratchDatabase;
+use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, Executor, PgPool};
 
 /// `NODE_ENV` of the backend under test (`TEST_BACKEND_MODE`); production changes cookie names and attributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,36 +42,6 @@ pub struct TestApp {
     scratch: Option<ScratchDatabase>,
 }
 
-/// A database cloned from the template for one in-process test.
-struct ScratchDatabase {
-    admin_url: String,
-    name: String,
-}
-
-impl Drop for ScratchDatabase {
-    fn drop(&mut self) {
-        let (admin_url, name) = (self.admin_url.clone(), self.name.clone());
-        // Drop runs inside the test's runtime, so the cleanup gets a thread and runtime of its own.
-        let cleanup = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            if let Ok(runtime) = runtime {
-                runtime.block_on(async {
-                    if let Ok(mut admin) = sqlx::PgConnection::connect(&admin_url).await {
-                        let _ = admin
-                            .execute(
-                                format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)").as_str(),
-                            )
-                            .await;
-                    }
-                });
-            }
-        });
-        let _ = cleanup.join();
-    }
-}
-
 fn mode() -> Mode {
     match std::env::var("TEST_BACKEND_MODE").as_deref() {
         Ok("production") => Mode::Production,
@@ -85,20 +56,9 @@ async fn in_process(
     configure: impl FnOnce(&mut Config),
     local_feed: bool,
 ) -> (String, String, ScratchDatabase) {
-    let name = format!("solace_test_run_{}", hex(8));
-    let mut admin = sqlx::PgConnection::connect(&env.database_url)
-        .await
-        .expect("connect to the test Postgres");
-    admin
-        .execute(format!("CREATE DATABASE {name} TEMPLATE {TEMPLATE_DATABASE}").as_str())
-        .await
-        .expect("clone the template database (run `cargo xtask test-env template`)");
-    let database_url = env.database_url_for(&name).expect("scratch database url");
+    let scratch = ScratchDatabase::create().await;
+    let database_url = scratch.url.clone();
     let base_url = serve_rust(env, mode, &database_url, configure, local_feed).await;
-    let scratch = ScratchDatabase {
-        admin_url: env.database_url.clone(),
-        name,
-    };
     (base_url, database_url, scratch)
 }
 
@@ -153,7 +113,7 @@ pub struct TestUser {
     pub agent: Agent,
     pub id: String,
     pub email: String,
-    /// The auth key the account signs in with, derived from a password as clients derive it.
+    /// The random auth key the disposable account signs in with.
     pub password: String,
     pub name: String,
 }
@@ -370,7 +330,10 @@ impl TestApp {
     pub async fn user(&self) -> TestUser {
         let handle = format!("u{}", hex(6));
         let email = format!("{handle}@{}", self.env.mail_domain);
-        let password = auth_key(&format!("solace-test-{}", hex(8)), &email);
+        let password = format!(
+            "solace-ak1:{}",
+            URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+        );
         let name = format!("Test {handle}");
         let mut agent = self.anonymous();
         let token = self.invite_token().await;

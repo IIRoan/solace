@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { buildMailPreviewSnippet } from "../../lib/mail/mail-preview";
-import type { JmapEmailMessage } from "../../lib/mail/types";
+import { buildMailPreviewSnippet } from "@/lib/mail/mail-preview";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 function message(partial: Partial<JmapEmailMessage>): JmapEmailMessage {
   return {

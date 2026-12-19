@@ -24,9 +24,9 @@ jest.mock("@/hooks/use-lists", () => ({
   },
   useAddListIdea: () => ({ adding: null, addResult: mockAddResult, addLink: jest.fn(), addTitle: mockAddTitle }),
 }));
-jest.mock("../../components/lists/list-tile", () => ({ ListPicture: () => null }));
+jest.mock("@/components/lists/list-tile", () => ({ ListPicture: () => null }));
 
-import { ListsSearch } from "../../components/lists/lists-search";
+import { ListsSearch } from "@/components/lists/lists-search";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
