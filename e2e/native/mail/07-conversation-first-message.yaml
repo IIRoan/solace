@@ -10,17 +10,7 @@ appId: ${APP_ID}
     visible: "No messages (here|match this filter)"
     timeout: 120000
 - assertNotVisible: ".*Maestro round trip.*"
-- tapOn: Compose message
-- assertVisible: Send
-- waitForAnimationToEnd
-- tapOn:
-    id: compose-recipient-to
-- runFlow:
-    file: ../common/type.yaml
-    env:
-      TEXT: ${EMAIL}
-      VERIFY_TEXT: "true"
-- pressKey: Enter
+- runFlow: ../common/start-message.yaml
 - tapOn:
     id: compose-subject
 - runFlow:

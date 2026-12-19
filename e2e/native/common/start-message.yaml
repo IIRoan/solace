@@ -1,0 +1,17 @@
+appId: ${APP_ID}
+---
+- tapOn: Compose message
+- assertVisible: Send
+- waitForAnimationToEnd
+- runFlow:
+    file: focus-input.yaml
+    env:
+      INPUT_ID: compose-recipient-to
+- runFlow:
+    file: type.yaml
+    env:
+      TEXT: ${EMAIL}
+      VERIFY_TEXT: "true"
+      VERIFY_ID: compose-recipient-to
+- pressKey: Enter
+- waitForAnimationToEnd

@@ -9,16 +9,7 @@ appId: ${APP_ID}
     timeout: 120000
 - runFlow: ../common/sign-in.yaml
 - assertNotVisible: Welcome back
-- tapOn: Compose message
-- assertVisible: Send
-- tapOn:
-    id: compose-recipient-to
-- runFlow:
-    file: ../common/type.yaml
-    env:
-      TEXT: ${EMAIL}
-      VERIFY_TEXT: "true"
-- pressKey: Enter
+- runFlow: ../common/start-message.yaml
 - tapOn:
     id: compose-subject
 - runFlow:
