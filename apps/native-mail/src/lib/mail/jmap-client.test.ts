@@ -770,6 +770,27 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
   });
 
+  it("splits oversized search results without losing body fields or query order", async () => {
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const calls = parseJmapRequest(init).methodCalls;
+      expect(calls).toHaveLength(1);
+      const [method, args, id] = calls[0];
+      if (method === "Email/query") {
+        return jsonOk({ methodResponses: [[method, { ids: ["b", "a", "c"], total: 9 }, id]] });
+      }
+      expect(args).toMatchObject({ fetchTextBodyValues: true, fetchHTMLBodyValues: true, fetchAllBodyValues: true });
+      const ids: string[] = args.ids;
+      expect(ids.length).toBeLessThanOrEqual(2);
+      return jsonOk({ methodResponses: [[method, { list: ids.reverse().map((id) => ({ id })) }, id]] });
+    });
+    const client = createClient(fetcher);
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { getMaxResults: 2 } }));
+    const page = await client.searchMailboxMessagesWithFilter(session, "inbox", { hasAttachment: true }, 3);
+    expect(page.total).toBe(9);
+    expect(page.messages.map((message) => message.id)).toEqual(["b", "a", "c"]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it("loads mailbox pages as metadata rows without reading message bodies", async () => {
     const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
       jsonOk({
@@ -853,6 +874,20 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     ]);
   });
 
+  it.each([true, false])("respects the write limit when setting read state to %s", async (read) => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
+      jsonOk({ methodResponses: [["Email/set", {}, "c1"]] }),
+    );
+    const client = createClient(fetcher);
+    const limited = { ...session, capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInSet: 1 } } };
+    if (read) await client.bulkMarkAsRead(limited, ["a", "b"]);
+    else await client.bulkMarkAsUnread(limited, ["a", "b"]);
+    expect(fetcher.mock.calls.map(([, init]) => parseJmapRequest(init).methodCalls[0][1].update)).toEqual([
+      { a: { "keywords/$seen": read || null } },
+      { b: { "keywords/$seen": read || null } },
+    ]);
+  });
+
   it("waits for other keyword writes before reporting a partial failure", async () => {
     const order: string[] = [];
     const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
@@ -924,22 +959,24 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     expect(threads.get("t2")?.map((message) => message.id)).toEqual(["m3"]);
   });
 
-  it("loads thread rows separately when the server allows one call per request", async () => {
+  it("limits both thread ids and method calls when prefetching conversations", async () => {
     const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
       const calls = parseJmapRequest(init).methodCalls;
       expect(calls).toHaveLength(1);
       const [[method, args, id]] = calls;
-      if (method === "Thread/get") {
-        return jsonOk({ methodResponses: [[method, { list: [{ id: "t1", emailIds: ["m1"] }] }, id]] });
-      }
-      expect(args.ids).toEqual(["m1"]);
-      return jsonOk({ methodResponses: [[method, { list: [{ id: "m1" }] }, id]] });
+      expect(args.ids).toHaveLength(1);
+      const [item] = args.ids;
+      const list = method === "Thread/get"
+        ? [{ id: item, emailIds: [`m-${item}`] }]
+        : [{ id: item }];
+      return jsonOk({ methodResponses: [[method, { list }, id]] });
     });
     const client = createClient(fetcher);
-    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
-    const rows = await client.getThreadsMessages(session, ["t1"]);
-    expect(rows.get("t1")).toEqual([{ id: "m1" }]);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1, getMaxResults: 1 } }));
+    const rows = await client.getThreadsMessages(session, ["t1", "t2"]);
+    expect(rows.get("t1")).toEqual([{ id: "m-t1" }]);
+    expect(rows.get("t2")).toEqual([{ id: "m-t2" }]);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
   it("skips the network for an empty thread list", async () => {

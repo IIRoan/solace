@@ -169,6 +169,36 @@ describe("MessageList", () => {
     container = null;
   });
 
+  it("resumes pagination after search even when the row count stays the same", () => {
+    jest.useFakeTimers();
+    try {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const renderedRoot = root;
+      const render = (onLoadMore?: () => void) => act(() => renderedRoot.render(
+        <MessageList
+          messages={[message]}
+          selectedMessageId={null}
+          timeFormat="24h"
+          onSelect={jest.fn()}
+          hasMore={Boolean(onLoadMore)}
+          onLoadMore={onLoadMore}
+        />,
+      ));
+      const first = jest.fn();
+      const latest = jest.fn();
+      render();
+      render(first);
+      render(latest);
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(first).not.toHaveBeenCalled();
+      expect(latest).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("avoids nested buttons while keeping row and selection controls interactive", () => {
     const onSelect = jest.fn();
 

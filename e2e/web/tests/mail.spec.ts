@@ -76,4 +76,12 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
   await expect(
     page.getByRole("heading", { name: /^Playwright message/, level: 2 }),
   ).toBeVisible();
+
+  const saved = page.waitForResponse((response) =>
+    response.request().postData()?.includes('"keywords/$seen":null') === true,
+  );
+  await page.getByRole("button", { name: "Mark as unread", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  await page.goto("/mail");
+  await expect(row).toHaveAccessibleName(/Playwright message.*Unread/);
 });

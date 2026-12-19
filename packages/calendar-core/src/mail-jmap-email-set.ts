@@ -1275,12 +1275,13 @@ export function buildUnreadMailboxQueryMethodCall(
   ];
 }
 
-export function buildEmailMarkReadMethodCall(
+export function buildEmailKeywordMethodCall(
   accountId: string,
   messageIds: readonly string[],
+  keyword: string,
+  enabled: boolean,
 ): JmapEmailSetMethodCall {
-  const update = Object.fromEntries(
-    messageIds.map((id) => [id, { "keywords/$seen": true }]),
-  );
+  const patch = { [`keywords/${keyword}`]: enabled ? true : null };
+  const update = Object.fromEntries(messageIds.map((id) => [id, patch]));
   return ["Email/set", { accountId, update }, "c1"];
 }

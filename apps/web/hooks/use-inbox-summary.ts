@@ -14,7 +14,7 @@ async function loadInboxSummary(userId: string, config: MailDemoConfig) {
   const mailboxes = await client.getMailboxes(session);
   const inbox = mailboxes.find((mailbox) => mailbox.role?.toLowerCase() === "inbox");
   if (!inbox) return [];
-  const { messages } = await client.getMailboxMessagesByIds(session, [inbox.id], { limit: RECENT_MESSAGES });
+  const { messages } = await client.getMailboxMessages(session, inbox.id, { limit: RECENT_MESSAGES });
   return messages.filter((message) => !message.keywords?.["$seen"]);
 }
 

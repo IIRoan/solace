@@ -518,10 +518,10 @@ export function E2eeProvider({
         await pendingBootstrapRef.current;
       }
       const session = sessionRef.current;
-      const e2ee = await getModule();
       if (!session) {
         throw new Error("Your encrypted data is not unlocked on this device.");
       }
+      const e2ee = await getModule();
       return e2ee.createPasswordEnvelope(
         session.accountKey,
         session.blindIndexKey,
@@ -564,12 +564,11 @@ export function E2eeProvider({
         await pendingBootstrapRef.current;
       }
       const session = sessionRef.current;
-      const e2ee = await getModule();
       if (!session) {
         return null;
       }
 
-      return fn(session.accountKey, e2ee, session.blindIndexKey);
+      return fn(session.accountKey, await getModule(), session.blindIndexKey);
     },
     [getModule],
   );

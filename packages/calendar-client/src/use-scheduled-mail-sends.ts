@@ -23,8 +23,7 @@ export function useScheduledMailSends(
   draftsMailboxId: string | null,
   enabled: boolean,
   queryKey: QueryKey,
-  afterCancel: () => void | Promise<void>,
-  afterMove: () => void | Promise<void>,
+  messagesKey?: QueryKey,
 ) {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -59,7 +58,12 @@ export function useScheduledMailSends(
     },
     onError: (_error, _send, context) =>
       queryClient.setQueryData(queryKey, context?.previous),
-    onSettled: afterCancel,
+    onSettled: () => {
+      const refresh = queryClient.invalidateQueries({ queryKey });
+      if (!messagesKey) return refresh;
+      refresh.catch(() => undefined);
+      return queryClient.invalidateQueries({ queryKey: messagesKey }).catch(() => undefined);
+    },
   });
 
   const moveToDrafts = useMutation({
@@ -71,7 +75,10 @@ export function useScheduledMailSends(
         draftsMailboxId,
       });
     },
-    onSettled: afterMove,
+    onSettled: () => {
+      const refresh = queryClient.invalidateQueries({ queryKey: messagesKey ?? queryKey });
+      return messagesKey ? refresh.catch(() => undefined) : refresh;
+    },
   });
 
   return {

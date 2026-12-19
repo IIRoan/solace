@@ -501,103 +501,22 @@ export class StalwartJmapClient extends JmapMailClient {
     };
   }
 
-  async getMailboxMessagesByIds(
-    session: JmapSession,
-    mailboxIds: string[],
-    options: { limit?: number; position?: number } = {},
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    if (mailboxIds.length === 0) return { messages: [], total: 0 };
-    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
-    const accountId = this.requirePrimaryAccountId(session);
-
-    const conditions = mailboxIds.map((id) => ({ inMailbox: id }));
-
-    const envelope = await this.call(
-      session,
-      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      [
-        [
-          "Email/query",
-          {
-            accountId,
-            filter:
-              conditions.length === 1
-                ? conditions[0]
-                : { operator: "OR", conditions },
-            sort: [{ property: "receivedAt", isAscending: false }],
-            limit,
-            position,
-          },
-          "q1",
-        ],
-        [
-          "Email/get",
-          {
-            accountId,
-            "#ids": {
-              resultOf: "q1",
-              name: "Email/query",
-              path: "/ids",
-            },
-            properties: [...EMAIL_LIST_GET_PROPERTIES],
-          },
-          "g1",
-        ],
-      ],
-    );
-    const queryResult = this.getMethodResult<{
-      ids?: string[];
-      total?: number;
-    }>(envelope, "Email/query");
-    const result = this.getMethodResult<{ list?: JmapEmailMessage[] }>(
-      envelope,
-      "Email/get",
-    );
-    return { messages: result.list ?? [], total: queryResult.total ?? 0 };
-  }
-
   /** A mailbox's newest ids with only their read, flag and folder state, so a list already held refreshes without downloading it again. */
   async getMailboxMessageFlags(
     session: JmapSession,
     mailboxId: string,
     options: { limit: number },
   ): Promise<{ flags: MailMessageFlags[]; total: number }> {
-    const accountId = this.requirePrimaryAccountId(session);
-    const limit = Math.min(options.limit, this.getEmailGetChunkSize());
-    const envelope = await this.call(
+    const { messages, total } = await this.queryMessages(
       session,
-      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      [
-        [
-          "Email/query",
-          {
-            accountId,
-            filter: { inMailbox: mailboxId },
-            sort: [{ property: "receivedAt", isAscending: false }],
-            limit,
-            position: 0,
-          },
-          "q1",
-        ],
-        [
-          "Email/get",
-          {
-            accountId,
-            "#ids": { resultOf: "q1", name: "Email/query", path: "/ids" },
-            properties: ["id", "keywords", "mailboxIds"],
-          },
-          "g1",
-        ],
-      ],
+      {
+        filter: { inMailbox: mailboxId },
+        limit: Math.min(options.limit, this.getEmailGetChunkSize()),
+        position: 0,
+      },
+      { properties: ["id", "keywords", "mailboxIds"] },
     );
-    const query = this.getMethodResult<{ ids?: string[]; total?: number }>(envelope, "Email/query");
-    const got = this.getMethodResult<{ list?: MailMessageFlags[] }>(envelope, "Email/get");
-    const byId = new Map((got.list ?? []).map((entry) => [entry.id, entry]));
-    const flags = (query.ids ?? []).flatMap((id) => {
-      const entry = byId.get(id);
-      return entry ? [entry] : [];
-    });
-    return { flags, total: query.total ?? 0 };
+    return { flags: messages, total };
   }
 
   protected readonly emailViews = {

@@ -18,7 +18,7 @@ import { useCommandPalette } from "./command-palette-context";
 import { RecurringScopeModal } from "./command-palette/recurring-scope-modal";
 import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
 import { useCalendarWorkspaceReady } from "@/components/calendar-workspace-ready";
-import { CalendarSearchCard, preloadCalendarSearch } from "./calendar-search";
+import { CalendarSearchCard, preloadCalendarSearch } from "./lazy-calendar-search";
 import {
   FORCE_LOADING_DESIGN_PREVIEW,
   PageLoadingOverlay,

@@ -1091,39 +1091,29 @@ describe("StalwartJmapClient", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("does not split dependent JMAP method calls when maxMethodCalls is low", async () => {
-    let requestCount = 0;
+  it("resolves query ids before reading rows when only one method is allowed", async () => {
+    const calls: string[] = [];
     const client = new StalwartJmapClient({
-      baseUrl: "http://localhost:4001/api/mail/jmap",
-      accessToken: "mail-access-token",
-      fetcher: async () => {
-        requestCount += 1;
-        return new Response(
-          JSON.stringify({
-            methodResponses: [
-              ["Email/query", { ids: ["m1"], total: 1 }, "q1"],
-              ["Email/get", { list: [] }, "g1"],
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+      baseUrl: "http://localhost",
+      accessToken: "test-token",
+      fetcher: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ methodResponses: calls.length === 1
+          ? [["Email/query", { ids: ["m1"], total: 1 }, "q1"]]
+          : [["Email/get", { list: [{ id: "m1" }] }, "c1"]],
+        });
       },
     });
-    client.setMailServerPolicy(
-      resolveMailServerPolicy({
-        jmapSettings: { maxMethodCalls: 1 },
-      }),
-    );
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
+    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
+    const page = await client.getMailboxMessages(session, "inbox-1", { limit: 5 });
 
-    const session: JmapSession = {
-      apiUrl: "http://localhost:4001/api/mail/jmap/",
-      accounts: { acc1: { name: "alice@solace.onl" } },
-      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1" },
-    };
-
-    await client.getMailboxMessages(session, "inbox-1", { limit: 5 });
-
-    expect(requestCount).toBe(1);
+    expect(page.messages).toEqual([{ id: "m1" }]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).not.toContain("Email/get");
+    expect(calls[1]).toContain('"ids":["m1"]');
+    expect(calls[1]).not.toContain("#ids");
+    expect(calls[1]).not.toContain("fetchAllBodyValues");
   });
 
   it("retries blob uploads once after clearing stale auth", async () => {

@@ -208,7 +208,7 @@ export class StalwartJmapClient extends JmapMailClient {
 
   protected readonly emailViews = {
     row: { properties: EMAIL_ROW_GET_PROPERTIES },
-    search: { properties: EMAIL_GET_PROPERTIES, includeBodies: true },
+    search: { properties: EMAIL_GET_PROPERTIES, bodies: "all" },
     index: { properties: EMAIL_LIST_GET_PROPERTIES },
     detail: { properties: EMAIL_DETAIL_GET_PROPERTIES, bodies: "all" },
   } as const;

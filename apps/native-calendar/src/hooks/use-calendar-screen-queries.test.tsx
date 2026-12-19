@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import React, { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { EventsResponse } from "@workspace/calendar-core";
@@ -54,7 +54,7 @@ it("retains the range on an identical refetch but publishes a changed event", as
 
 function ViewProbe({ observe }: { observe: (view: string) => void }) {
   const { activeView } = useCalendarView();
-  observe(activeView);
+  useLayoutEffect(() => observe(activeView), [activeView, observe]);
   return null;
 }
 

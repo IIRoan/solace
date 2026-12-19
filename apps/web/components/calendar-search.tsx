@@ -1,17 +1,8 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { Drawer, DrawerContent, DrawerTitle } from "@workspace/ui/components/ui/drawer";
 import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
-
-const loadSearchCard = () =>
-  import("./calendar-search-card").then((module) => module.CalendarSearchCard);
-
-export const CalendarSearchCard = dynamic(loadSearchCard, { ssr: false });
-
-export function preloadCalendarSearch() {
-  void loadSearchCard().catch(() => undefined);
-}
+import { CalendarSearchCard } from "./lazy-calendar-search";
 
 /** The same search on phones, where the toolbar has no room for a card. */
 export function CalendarSearchDrawer({
