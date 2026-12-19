@@ -26,8 +26,9 @@ const startsMail = (args: string[]) => args[0] === "run" && args.at(-1) === TEST
 const neverUse = async () => assert.fail("The target must not be used");
 
 describe("SubjectProbeCleanupIntegrationTests", { skip: IMAGE ? false : "Set STALWART_SUBJECT_TEST_IMAGE to the built test mail image" }, () => {
-  it("owned anonymous volumes are removed", async () => {
+  it("runs the mail fixture as a non-root user and removes its anonymous volumes", async () => {
     const volumes = await withTarget(IMAGE ?? "", async ({ database, server }) => {
+      assert.match(podman("exec", server, "id", "-u"), /^[1-9]\d*$/);
       const containers: { Mounts: { Type: string; Name: string }[] }[] = JSON.parse(podman("inspect", database, server));
       const mounts = containers.flatMap(({ Mounts }) => Mounts);
       return mounts.filter(({ Type }) => Type === "volume").map(({ Name }) => Name);

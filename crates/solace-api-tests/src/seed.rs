@@ -420,7 +420,7 @@ pub fn current_mail_key(index: usize) -> Result<&'static SignedSecretKey> {
                     .subkey(subkey)
                     .build()
                     .map_err(|_| "invalid synthetic mail key parameters")?
-                    .generate(rand08::thread_rng())
+                    .generate(&mut rand::rng())
                     .map_err(|_| "synthetic mail key generation failed")
             })
             .collect()
@@ -438,7 +438,7 @@ pub fn current_mail_public_key(index: usize, email: &str) -> Result<(String, Str
         .map_err(|_| Error::Unexpected("invalid synthetic mail address".into()))?;
     public.details.users.push(
         id.sign(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             &secret.primary_key,
             &public.primary_key,
             &Password::empty(),

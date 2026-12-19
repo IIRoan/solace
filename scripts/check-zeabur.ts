@@ -88,7 +88,14 @@ function checkApplicationScope(): void {
         namespace === "builder-system" &&
         name === "solace-production-status" &&
         ["ServiceAccount", "Deployment", "NetworkPolicy"].includes(kind);
-      const publicRoute = namespace === PUBLIC_EDGE && (["Ingress", "Certificate"].includes(kind) || spec?.type === "ExternalName");
+      const alias = kind === "Service" && spec?.type === "ExternalName";
+      if (kind === "Service") assert.equal(spec.externalIPs, undefined, path);
+      if (alias) {
+        assert.equal(namespace, PUBLIC_EDGE, path);
+        assert.ok(["solace-api-direct", "mail-public-direct", "solace-status"].includes(name), path);
+        assert.equal(spec.externalName, `${name}.${NAMESPACE}.svc.cluster.local`, path);
+      }
+      const publicRoute = namespace === PUBLIC_EDGE && (["Ingress", "Certificate"].includes(kind) || alias);
       assert.ok([undefined, NAMESPACE, "solace-gitops"].includes(namespace) || reporterUsesBuilderSecret || publicRoute, path);
       if (kind === "Namespace") assert.equal(name, NAMESPACE, path);
       if (kind === "NetworkPolicy") {
@@ -105,8 +112,24 @@ function checkApplicationScope(): void {
   }
 }
 
+function checkReleasePermissions(): void {
+  const releases = read("prerequisites/production-releases.yaml");
+  const writes = (namespace: string) => findResource(releases, "Role", "solace-release-controller", namespace).rules
+    .map((rule: Manifest) => ({ ...rule, verbs: rule.verbs.filter((verb: string) => !["get", "watch"].includes(verb)) }))
+    .filter((rule: Manifest) => rule.verbs.length);
+  assert.deepEqual(writes(NAMESPACE), [
+    { apiGroups: ["builder.zeabur.com"], resources: ["builds"], resourceNames: ["stalwart"], verbs: ["patch"] },
+    { apiGroups: ["apps"], resources: ["statefulsets"], resourceNames: ["solace-web"], verbs: ["patch"] },
+    { apiGroups: ["batch"], resources: ["jobs"], verbs: ["create"] },
+  ]);
+  assert.deepEqual(writes("solace-gitops"), [
+    { apiGroups: [""], resources: ["configmaps"], resourceNames: ["solace-release-images"], verbs: ["patch"] },
+  ]);
+}
+
 function check(flux: string, gatewayDir?: string): void {
   checkApplicationScope();
+  checkReleasePermissions();
   const network = render(flux, "solace", join(ROOT, "prerequisites/networking"));
   const prerequisites = read("prerequisites/project.yaml");
   assert.deepEqual(new Set(prerequisites.map((doc) => doc.kind)), new Set(["Namespace"]));
@@ -135,7 +158,9 @@ function check(flux: string, gatewayDir?: string): void {
       checkGateway(findResource(docs, "Deployment", "notifications"), docs, "mail-gate");
       checkGateway(findResource(docs, "Deployment", "solace-api-jobs"), docs, "mail-gate");
       for (const [name, container, command] of PROCESS_TYPES) {
-        assert.deepEqual(findContainer(findResource(docs, "Deployment", name), container).args, [command], name);
+        const deployment = findResource(docs, "Deployment", name);
+        assert.deepEqual(findContainer(deployment, container).args, [command], name);
+        assert.deepEqual(deployment.spec.template.spec.hostAliases, [{ ip: "127.0.0.1", hostnames: ["stalwart-gate.railway.internal"] }], name);
       }
       for (const name of ["stalwart-a-log-retention", "stalwart-b-log-retention"]) {
         const { spec } = findResource(docs, "CronJob", name);
@@ -144,6 +169,7 @@ function check(flux: string, gatewayDir?: string): void {
         assert.equal(spec.concurrencyPolicy, "Forbid", name);
       }
       checkRedis(docs, network);
+      checkPodSecurity(findResource(docs, "StatefulSet", "mail-s3"), 1000);
       for (const name of ["app-database", "mail-database"]) {
         const { parameters } = findResource(docs, "Cluster", name).spec.postgresql;
         assert.equal(parameters.ssl_min_protocol_version, "TLSv1.3", name);
@@ -157,7 +183,7 @@ function check(flux: string, gatewayDir?: string): void {
       const [deployment] = deployments;
       assert.ok(deployment.spec.minReadySeconds >= 60, replica);
       assert.deepEqual(deployment.spec.strategy, { type: "Recreate" }, replica);
-      checkStalwartSecurity(deployment);
+      checkPodSecurity(deployment);
       checkMailDatabaseTls(deployment, docs);
       checkServiceTargets(network, deployment, "mail-live", "mail-inbound", "mail-public-direct");
       const gateway = findContainer(deployment, "gateway");
@@ -319,7 +345,7 @@ function checkGateway(deployment: Manifest, docs: Manifest[], volume: string): R
 
 function checkStalwartConfig(network: Manifest[], docs: Manifest[]): void {
   const deployment = findResource(docs, "Deployment", "stalwart-config");
-  checkStalwartSecurity(deployment);
+  checkPodSecurity(deployment);
   // Two plans must never be applied at the same time.
   assert.deepEqual(deployment.spec.strategy, { type: "Recreate" });
   const { containers, initContainers, volumes } = deployment.spec.template.spec;
@@ -333,13 +359,20 @@ function checkStalwartConfig(network: Manifest[], docs: Manifest[]): void {
   assert.deepEqual(selector, findResource(network, "Service", "mail-live").spec.selector);
 }
 
-function checkStalwartSecurity(workload: Manifest): void {
+function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
   const pod = workload.spec.template.spec;
   for (const { name, resources, securityContext } of [...(pod.initContainers ?? []), ...pod.containers]) {
     const label = `${workload.metadata.name}/${name}`;
     const effective = { ...pod.securityContext, ...securityContext };
     assert.equal(effective.runAsNonRoot, true, label);
-    assert.ok(effective.runAsUser > 10000 && effective.runAsGroup > 10000, label);
+    if (volumeOwner === undefined) {
+      assert.ok(effective.runAsUser > 10000 && effective.runAsGroup > 10000, label);
+    } else {
+      // Changing the owner of existing Sentinel and SeaweedFS data requires a volume migration.
+      assert.equal(effective.runAsUser, volumeOwner, label);
+      assert.equal(effective.runAsGroup, volumeOwner, label);
+      assert.equal(pod.securityContext.fsGroup, volumeOwner, label);
+    }
     assert.equal(effective.seccompProfile.type, "RuntimeDefault", label);
     assert.equal(securityContext.allowPrivilegeEscalation, false, label);
     assert.equal(securityContext.readOnlyRootFilesystem, true, label);
@@ -384,8 +417,10 @@ function checkRedis(docs: Manifest[], network: Manifest[]): void {
     const workload = findResource(docs, "StatefulSet", name);
     const command: string = workload.spec.template.spec.containers[0].command.at(-1);
     assert.ok(command.includes(ips[name]), name);
-    if (sentinels.includes(name)) assert.ok(command.includes(`sentinel monitor solace ${ips["mail-redis"]} 6379`), name);
-    else assert.ok(sentinels.every((sentinel) => command.includes(ips[sentinel])), name);
+    if (sentinels.includes(name)) {
+      checkPodSecurity(workload, 999);
+      assert.ok(command.includes(`sentinel monitor solace ${ips["mail-redis"]} 6379`), name);
+    } else assert.ok(sentinels.every((sentinel) => command.includes(ips[sentinel])), name);
   }
 }
 

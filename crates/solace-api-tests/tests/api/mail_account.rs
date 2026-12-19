@@ -12,7 +12,8 @@ use pgp::packet::{
 };
 use pgp::ser::Serialize;
 use pgp::types::{
-    Duration, KeyDetails, KeyVersion, PacketHeaderVersion, Password, SigningKey, Tag, Timestamp,
+    ExpirationDuration, KeyDetails, KeyVersion, PacketHeaderVersion, Password, SigningKey, Tag,
+    Timestamp,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -1774,15 +1775,15 @@ fn now() -> u32 {
     Timestamp::now().as_secs()
 }
 
-/// A v4 signature config by `signer`, created at `created` and expiring `lifetime` seconds later when given.
+/// A signature by `signer` with an optional expiration subpacket.
 fn signature_config(
     signer: &SecretKey,
     typ: SignatureType,
     created: u32,
-    lifetime: Option<u32>,
+    lifetime: Option<ExpirationDuration>,
 ) -> SignatureConfig {
     let mut config =
-        SignatureConfig::from_key(rand08::thread_rng(), signer, typ).expect("signature config");
+        SignatureConfig::from_key(&mut rand::rng(), signer, typ).expect("signature config");
     config.hashed_subpackets = vec![
         Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::from_secs(
             created,
@@ -1792,10 +1793,8 @@ fn signature_config(
     ];
     if let Some(lifetime) = lifetime {
         config.hashed_subpackets.push(
-            Subpacket::regular(SubpacketData::SignatureExpirationTime(Duration::from_secs(
-                lifetime,
-            )))
-            .expect("signature expiration"),
+            Subpacket::regular(SubpacketData::SignatureExpirationTime(lifetime))
+                .expect("signature expiration"),
         );
     }
     config
@@ -1814,7 +1813,7 @@ fn candidate(index: usize, uid: &str) -> Candidate {
     let id = UserId::from_str(PacketHeaderVersion::New, uid).expect("user ID");
     let user = id
         .sign(
-            rand08::thread_rng(),
+            &mut rand::rng(),
             &secret.primary_key,
             &key.primary_key,
             &Password::empty(),
@@ -1846,7 +1845,7 @@ impl Candidate {
         signer: &SignedSecretKey,
         typ: SignatureType,
         created: u32,
-        lifetime: Option<u32>,
+        lifetime: Option<ExpirationDuration>,
     ) -> Self {
         let signature = signature_config(&signer.primary_key, typ, created, lifetime)
             .sign_certification_third_party(
@@ -1926,7 +1925,7 @@ fn classical_key() -> SignedSecretKey {
         .primary_user_id("Synthetic Fixture <fixture@solace.test>".into())
         .build()
         .expect("classical key parameters")
-        .generate(rand08::thread_rng())
+        .generate(&mut rand::rng())
         .expect("classical key")
 }
 
@@ -2127,7 +2126,7 @@ async fn hybrid_signing_rotation_preserves_the_mailbox_and_resumes_the_committed
         &rotation_secret(0),
         SignatureType::CertGeneric,
         now(),
-        None,
+        Some(ExpirationDuration::NoExpiration),
     );
     let mut request = rotation_request(&owner.signup.email, 0, &before.encrypted_vault_b64);
     request.public_key_armored = next.armored();
@@ -2601,7 +2600,12 @@ async fn key_rotation_needs_a_current_certification_by_the_live_key_it_replaces(
             .certify(&origin, SignatureType::CertRevocation, now(), None)
             .armored(),
         candidate(0, &uid)
-            .certify(&origin, generic, now() - 2 * DAY, Some(DAY))
+            .certify(
+                &origin,
+                generic,
+                now() - 2 * DAY,
+                Some(ExpirationDuration::from_secs(DAY.try_into().unwrap())),
+            )
             .armored(),
         candidate(0, &uid)
             .certify(&origin, generic, now() + DAY, None)

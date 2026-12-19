@@ -2,7 +2,7 @@
 # Test-only Stalwart boot: store config, Stalwart, test plan, optional backend gate; refuses anything that is not a test secret.
 set -eu
 
-export HOME="${HOME:-/tmp}"
+export HOME=/var/lib/stalwart
 STALWART_HTTP_PORT="${STALWART_HTTP_PORT:-8080}"
 STALWART_GATE_PORT="${STALWART_GATE_PORT:-8081}"
 STALWART_PUBLIC_PORT="${STALWART_PUBLIC_PORT:-8082}"
@@ -31,10 +31,9 @@ EOF
 else
 	echo '{"@type":"RocksDb","path":"/var/lib/stalwart/data"}' > /etc/stalwart/config.json
 fi
-chown -R stalwart:stalwart /etc/stalwart /var/lib/stalwart
 
 start_stalwart() {
-	runuser -u stalwart -- /usr/local/bin/stalwart --config /etc/stalwart/config.json &
+	/usr/local/bin/stalwart --config /etc/stalwart/config.json &
 	STALWART_PID=$!
 	i=0
 	until curl -fsS --max-time 2 -u "${STALWART_RECOVERY_ADMIN}" "${ADMIN_URL}/jmap/session" >/dev/null 2>&1; do
@@ -80,7 +79,7 @@ if [ -n "${STALWART_GATE_KEY:-}" ]; then
 	STALWART_GATE_KEY_SHA256="$(printf '%s' "$STALWART_GATE_KEY" | sha256sum | cut -d' ' -f1)"
 	unset STALWART_GATE_KEY
 	export STALWART_GATE_KEY_SHA256 STALWART_GATE_PORT STALWART_HTTP_PORT STALWART_PUBLIC_PORT
-	runuser -u stalwart -- haproxy -db -f /usr/local/share/stalwart/backend-gate.cfg &
+	/usr/sbin/haproxy -db -f /usr/local/share/stalwart/backend-gate.cfg &
 	GATE_PID=$!
 	log info "Backend gate on :${STALWART_GATE_PORT}."
 fi

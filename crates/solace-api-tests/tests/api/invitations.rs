@@ -363,7 +363,7 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         (outsider.as_str(), outsider.as_str()),
     ] {
         let mail = sent_mail(&app, email, 1).await;
-        assert_eq!(mail.len(), 1, "{email}");
+        assert_eq!(mail.len(), 1);
         let mail = &mail[0];
         assert_eq!(
             mail.subject, "Invitation: Planning @ Mon Mar 2, 2099 · 10:00 AM – 11:00 AM (CET)",
@@ -380,14 +380,13 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
             "When: Mon Mar 2, 2099 · 10:00 AM – 11:00 AM (CET)"
         );
         assert_eq!(lines[4], "Location: Room 1");
-        assert!(mail.text.contains("\n\nAgenda\nItems\n\n"), "{}", mail.text);
+        assert!(mail.text.contains("\n\nAgenda\nItems\n\n"));
         assert!(
             mail.text.ends_with(&format!(
                 "Open event: {}/calendar?eventId={}\n\nAn ICS calendar invite is attached.",
                 app.origin, event.id
             )),
-            "{}",
-            mail.text
+            "invitation must end with the event link and attachment notice"
         );
         assert_eq!(mail.attachment_name.as_deref(), Some("invite.ics"));
         let ics = unfold(mail.ics.as_deref().expect("ics"));
@@ -409,7 +408,7 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         ] {
             assert!(
                 ics.split("\r\n").any(|l| l == line),
-                "missing {line}: {ics}"
+                "missing invitation property"
             );
         }
     }
@@ -961,7 +960,7 @@ async fn accepting_moves_the_copy_to_the_default_calendar_and_replies() {
     ] {
         assert!(
             ics.split("\r\n").any(|l| l == line),
-            "missing {line}: {ics}"
+            "missing RSVP property"
         );
     }
 
@@ -1473,13 +1472,16 @@ async fn declining_from_mail_replies_and_records_a_tombstone() {
         "a mail decline names the address"
     );
     let reply = unfold(replies[0].ics.as_deref().expect("ics"));
-    assert!(reply.contains(&format!("UID:{uid}\r\n")), "{reply}");
+    assert!(
+        reply.contains(&format!("UID:{uid}\r\n")),
+        "missing reply UID"
+    );
     assert!(
         reply.contains(&format!(
             "ATTENDEE;PARTSTAT=DECLINED:mailto:{}\r\n",
             attendee.email
         )),
-        "{reply}"
+        "missing declined attendee"
     );
 
     let tombstone = lookup(&mut attendee, &uid).await.expect("tombstone");
