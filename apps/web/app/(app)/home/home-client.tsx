@@ -17,6 +17,7 @@ import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
 import { formatAddress } from "@/components/mail/mail-helpers";
 import { useInboxSummary } from "@/hooks/use-inbox-summary";
+
 import { useListsAccessChecking, useListsHref } from "@/hooks/use-lists";
 import { useNextEvent } from "@/hooks/use-next-event";
 import { useNow } from "@/hooks/use-now";
@@ -31,6 +32,7 @@ import {
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
+import { formatTimeOfDay } from "@/lib/greeting";
 import { resolveAvatarUrl } from "@/lib/profile-picture";
 
 interface HomeWorkspaceItem {
@@ -49,13 +51,6 @@ const DESKTOP_WALLPAPER_SCRIM_STYLE: CSSProperties = {
   // repo-rules-allow theme-tokens-only: photo scrim over /assets/wallpaper3.jpeg for date legibility, not a styled UI surface.
   backgroundImage: "linear-gradient(to top, color-mix(in oklch, var(--background) 62%, transparent) 0%, color-mix(in oklch, var(--background) 6%, transparent) 45%, color-mix(in oklch, var(--background) 14%, transparent) 100%)",
 };
-
-function formatTimeOfDay(now: Date, timezone: string): string {
-  const hour = Number(formatInUserTimezone(now, timezone, "H"));
-  if (hour < 12) return " morning";
-  if (hour < 17) return " afternoon";
-  return " evening";
-}
 
 function formatNextEventSummary(
   event: CalendarEvent,

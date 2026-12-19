@@ -21,7 +21,7 @@ How the list and the reader sheet are laid out, how a conversation slides in lik
 
 - On desktop the list and the reader are always both on screen: the list on the bare canvas, the reader as rounded `bg-card` sheets beside it, with space instead of a divider. The list keeps its width and the reader fills the rest of the row, so opening, switching or closing a message never moves the list.
 - From 1400px the reader is two sheets: the mail, and its details at `clamp(320px, 28.5%, 372px)`. Both lie in the conversation's layer, which paints the canvas between them and slides as one block.
-- With nothing open the reader shows its empty state (the Solace mark and "Select a conversation"). A closing conversation slides off over it.
+- With nothing open the reader shows its empty state (a greeting, "Nothing open" with what is unread there, and the next event). A closing conversation slides off over it.
 - Phones show the list; an open message is a sheet over it that stops short of the top, so the edge of the list stays visible. The list is inert behind it.
 
 ## Text easing in without layout shift

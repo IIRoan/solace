@@ -2097,7 +2097,7 @@ describe("MailApp", () => {
     await waitForExpectation(() => {
       expect(container.textContent).toContain("Encrypted hello");
     });
-    expect(container.textContent).toContain("Select a conversation");
+    expect(container.textContent).toContain("Nothing open");
 
     const messageButton = Array.from(container.querySelectorAll("button")).find(
       (element) => element.textContent === "Encrypted hello",
@@ -2114,14 +2114,14 @@ describe("MailApp", () => {
     await waitForExpectation(() => {
       expect(findCloseButton()).not.toBeNull();
     });
-    expect(container.textContent).not.toContain("Select a conversation");
+    expect(container.textContent).not.toContain("Nothing open");
 
     act(() => {
       findCloseButton()?.click();
     });
 
     expect(container.querySelector('button[aria-label="Reply"]')).toBeNull();
-    expect(container.textContent).toContain("Select a conversation");
+    expect(container.textContent).toContain("Nothing open");
   });
 
   it("shows a conversation's header at once and its body once the thread has loaded", async () => {
