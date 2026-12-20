@@ -25,6 +25,15 @@ describe("sender logo lookup", () => {
     expect(api.getMailSenderLogo).not.toHaveBeenCalled();
   });
 
+  it("uses the same artwork for BoardGameGeek's authenticated mail subdomain and main domain", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => null) };
+    const mail = domainFor("noreply@mail.boardgamegeek.com", "pass header.from=mail.boardgamegeek.com");
+    const logo = await resolveSenderLogo(api, mail);
+    expect(logo).toBeTruthy();
+    expect(logo).toBe(await resolveSenderLogo(api, "boardgamegeek.com"));
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
   it("does not grant a bundled logo to a failed, unrelated or forwarded sender", async () => {
     const api = { getMailSenderLogo: jest.fn(async () => null) };
     const email = "noreply@github.com";
@@ -40,7 +49,14 @@ describe("sender logo lookup", () => {
 
   it("keeps BIMI for domains outside the exact list, including unlisted subdomains", async () => {
     const api = { getMailSenderLogo: jest.fn(async (domain: string) => domain === "wise.com" ? "verified" : null) };
-    for (const domain of ["tenant.github.com", "github.com.example", "notgithub.com", "gmail.com"]) {
+    for (const domain of [
+      "tenant.github.com",
+      "github.com.example",
+      "notgithub.com",
+      "other.boardgamegeek.com",
+      "mail.boardgamegeek.com.example",
+      "gmail.com",
+    ]) {
       expect(await resolveSenderLogo(api, domain)).toBeNull();
       expect(api.getMailSenderLogo).toHaveBeenLastCalledWith(domain);
     }
