@@ -4,15 +4,15 @@ on:
   push:
     branches: [master]
 
-permissions:
-  contents: write
-
-concurrency:
-  group: solace-production-images
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
   request-images:
+    permissions:
+      contents: write
+    concurrency:
+      group: solace-production-images
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -54,3 +54,25 @@ jobs:
             refs+=("$GITHUB_SHA:refs/tags/solace-build-$GITHUB_SHA")
           fi
           git -C "$release_tree" push --atomic origin "${refs[@]}"
+
+  production-rollout:
+    name: Zeabur production rollout
+    if: github.repository == 'IIRoan/solace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Check out the protected revision
+        uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: chainguard-actions/oven-sh-setup-bun@5817dfcd47d1008cf4cce29ca319c0bdd77e2eed # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Wait for Zeabur to deploy this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun --no-env-file scripts/wait-for-solace-production.mts
