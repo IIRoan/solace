@@ -87,9 +87,8 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
 
   // The monitor opens only an already-read message, so leave that fixture in its final state.
   const read = page.waitForResponse((response) =>
-    response.request().postData()?.includes('"keywords/$seen":true') === true && response.ok(),
+    response.request().postData()?.includes('"keywords/$seen":true') === true,
   );
-  await row.hover();
-  await page.getByRole("button", { name: "Mark as read", exact: true }).click();
-  await read;
+  await row.press("Enter");
+  expect((await read).ok()).toBe(true);
 });

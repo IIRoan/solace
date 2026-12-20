@@ -1,5 +1,5 @@
 diff --git a/base/entrypoint.sh b/new/entrypoint.sh
-index b80bc90..962642e 100755
+index b80bc90..fba6f85 100755
 --- a/base/entrypoint.sh
 +++ b/new/entrypoint.sh
 @@ -1,4 +1,4 @@
@@ -71,7 +71,7 @@ index b80bc90..962642e 100755
 +chmod 600 /run/gatus/config.yaml
  inject_basic_auth
  inject_prometheus_auth
-@@ -103,10 +103,51 @@ fi
+@@ -103,10 +103,54 @@ fi
  append_vps_ssh_endpoints
  
 -export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/data/config.yaml}"
@@ -98,9 +98,12 @@ index b80bc90..962642e 100755
 +        endpoint["interval"] = intervals[endpoint["name"]]
 +    if endpoint["name"] == "website" and endpoint["group"] == "Application" and endpoint["url"] == "https://solace.onl/":
 +        endpoint.setdefault("headers", {})["Connection"] = "close"
++checks = ("sign-in", "calendar", "search", "inbox", "reader")
++# Gatus deletes removed endpoints on startup, including their history.
++config["storage"].setdefault("preserve-endpoint-keys", []).extend("web_" + name for name in (*checks, "heartbeat"))
 +if token := os.environ.get("GATUS_TOKEN"):
 +    external = config.setdefault("external-endpoints", [])
-+    for name in ("sign-in", "calendar", "search", "inbox", "reader"):
++    for name in checks:
 +        external.append({"group": "Web", "name": name, "token": token, "alerts": [{"type": "discord"}]})
 +    external.append({
 +        "group": "Web", "name": "heartbeat", "token": token,
@@ -126,7 +129,7 @@ index b80bc90..962642e 100755
  BRIDGE_PID=$!
  
 diff --git a/base/stalwart-discord-bridge.py b/new/stalwart-discord-bridge.py
-index 46dad0a..078843a 100644
+index 46dad0a..b13271f 100644
 --- a/base/stalwart-discord-bridge.py
 +++ b/new/stalwart-discord-bridge.py
 @@ -38,5 +38,5 @@ GATUS_DB = "/data/gatus.db"
@@ -152,7 +155,7 @@ index 46dad0a..078843a 100644
 +
  def _proxy(handler: BaseHTTPRequestHandler) -> None:
      length = int(handler.headers.get("Content-Length") or 0)
-@@ -220,12 +231,19 @@ def _proxy(handler: BaseHTTPRequestHandler) -> None:
+@@ -220,12 +231,20 @@ def _proxy(handler: BaseHTTPRequestHandler) -> None:
              path = urllib.parse.unquote(handler.path.split("?", 1)[0]).lower().rstrip("/")
              public_statuses = path == STATUS_API_PATH + "statuses"
 +            rewritten = False
@@ -160,7 +163,9 @@ index 46dad0a..078843a 100644
 +                rewritten = True
                  statuses = json.loads(payload)
                  hidden_keys = INTERNAL_STATUS_KEYS | {RETIRED_JMAP_KEY}
-                 payload = json.dumps([row for row in statuses if row["key"] not in hidden_keys],
+-                payload = json.dumps([row for row in statuses if row["key"] not in hidden_keys],
++                payload = json.dumps([row for row in statuses if row["key"] not in hidden_keys
++                                      and (row.get("group") != "Web" or os.environ.get("GATUS_TOKEN"))],
                                       separators=(",", ":")).encode()
 +            elif resp.status == 200 and handler.command == "GET" and re.fullmatch(r"/api/v1/endpoints/[^/]+/statuses", path):
 +                status = json.loads(payload)
@@ -173,7 +178,7 @@ index 46dad0a..078843a 100644
 +                if key.lower() in _SKIP_RESPONSE_HEADERS or (rewritten and key.lower() == "etag"):
                      continue
                  handler.send_header(key, value)
-@@ -346,4 +364,6 @@ class Handler(BaseHTTPRequestHandler):
+@@ -346,4 +365,6 @@ class Handler(BaseHTTPRequestHandler):
              if public_path.startswith(prefix):
                  key = public_path[len(prefix):].split("/", 1)[0]
 +                if self.command == "POST" and public_path == STATUS_API_PATH + "web_heartbeat/external":

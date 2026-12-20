@@ -73,8 +73,9 @@ test("the overlay only registers web checks with a token and watches the runner 
   const run = (token: string) => {
     const output = execFileSync("python3", ["-c", `
 import json, os
-config = {"alerting": {"discord": {"default-alert": {}}}, "endpoints": []}
+config = {"storage": {}, "alerting": {"discord": {"default-alert": {}}}, "endpoints": []}
 ${fragment}
+assert "web_reader" in config["storage"]["preserve-endpoint-keys"]
 print(json.dumps(config.get("external-endpoints", [])))
 `], { env: { PATH: process.env.PATH, GATUS_TOKEN: token }, encoding: "utf8" });
     return JSON.parse(output) as { name: string; group: string; heartbeat?: { interval: string }; token: string }[];

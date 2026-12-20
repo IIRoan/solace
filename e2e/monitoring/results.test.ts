@@ -12,7 +12,14 @@ const blocked: Sample[] = [
 
 test("a failed sign-in sends one observation and a heartbeat without raw diagnostics", async () => {
   const calls: string[] = [];
-  const samples = blocked.map((sample) => ({ ...sample, error: "private" }));
+  const raw = blocked.map(({ check, status, ms }) => ({
+    name: check,
+    status,
+    duration: ms / 1000,
+    error: "private",
+  }));
+  const samples = samplesOf(raw);
+  assert.deepEqual(samples, blocked);
   await publish(samples, "test-only", async (url, init) => {
     assert.equal(init?.method, "POST");
     assert.equal(init?.redirect, "error");

@@ -1,5 +1,3 @@
-import type { JourneyResult } from "@elastic/synthetics";
-
 export const checks = [
   "sign-in",
   "calendar",
@@ -15,14 +13,18 @@ export type Sample = {
   ms: number;
 };
 
+type Step = { name: string; status: string; duration: number };
+
 // Elastic results can contain page text, URLs, source and errors. Only project these three fields.
-export function samplesOf(journey: JourneyResult | undefined): Sample[] {
+export function samplesOf(steps: readonly Step[] | undefined): Sample[] {
   return checks.map((check, index) => {
-    const point = journey?.steps?.[index];
+    const point = steps?.[index];
     if (
       !point ||
       point.name !== check ||
-      point.status === "pending" ||
+      (point.status !== "succeeded" &&
+        point.status !== "failed" &&
+        point.status !== "skipped") ||
       !Number.isFinite(point.duration)
     ) {
       throw new Error("Incomplete journey");

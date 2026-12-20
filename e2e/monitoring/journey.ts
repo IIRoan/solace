@@ -82,7 +82,7 @@ export async function probe(
 
     step("reader", async () => {
       await expect(message).not.toHaveAccessibleName(/, Unread$/);
-      await message.click();
+      await message.press("Enter");
       await expect(
         page.getByRole("heading", { name: fixture.subject, level: 2 }),
       ).toBeVisible(wait);
@@ -124,7 +124,7 @@ export async function probe(
       locale: "en-US",
     },
   });
-  const samples = samplesOf(Solace);
+  const samples = samplesOf(Solace?.steps);
   const passed =
     cleanup &&
     Solace?.status === "succeeded" &&
