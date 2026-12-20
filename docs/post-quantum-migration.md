@@ -27,7 +27,17 @@ Retired keys remain while any unreadable/unclassified trash, feed URL, reminder,
 
 ## Release and verification
 
-Both Calendar and Mail require **app/runtime 1.0.9**. Installations on an older runtime need new binaries because an OTA update cannot replace the Swift extension or its generated policy. This cleanup adds no native runtime changes. Test enrollment and recovery on a second device, Hermes signing, old and new mail and attachments, notification previews and reminders, account switching, sign-out and offline restarts against the exact deployed Stalwart binary. Do not roll back to code that cannot read the current format.
+Both Calendar and Mail require **app/runtime 1.0.10**. Rebuild and install both apps with their Swift notification extensions. An OTA update cannot replace the extension. An older installation must open the updated app after installation to refresh the shared Keychain. Until it does, an unavailable key or grant leaves the push generic.
+
+Calendar writes only `notification_keys_v2`, including derived keys for older reminders. Mail uses only `mail_preview_auth_v1`. The app deletes the obsolete single key and full session cookie on launch, even offline. Neither extension reads those items. No account root, mailbox, message, reminder or recovery kit is deleted by the upgrade.
+
+### Release evidence for #263 and #264
+
+1. Before and after rollout, record the running API, jobs, notifications and web revisions and ready replica counts. Confirm both installed builds and their extension versions match the release. Keep only revisions, aggregate counts and generic outcomes.
+2. With read-only access, count accounts missing a password envelope separately from envelopes whose `key_version` differs from 2 or whose wrapped key is empty. For linked directory entries include missing vaults, empty wrapped secrets, a vault version other than 3, a wrapper other than `e2ee-account-key-v2` or a directory algorithm other than `openpgp-mldsa65-ed25519-mlkem768-x25519`. Count obsolete recovery kits separately. Repeat after a new sign-in and sync. Report exclusions separately and only when confirmed by the owner. Stop for unresolved accounts and follow [Existing development data](#existing-development-data).
+3. On a fresh device sign in with the password and open existing encrypted content. On a disposable account create and replace an SR2 kit, recover on another device and reopen the same content after an offline restart. Check signed sending, drafts, Sent, old and new messages and attachments against the deployed mail server.
+4. Deliver current and retained-key reminders and a Mail push to installed iOS builds. Check the title, time and scoped preview. Repeat with a missing or expired credential, after sign-out and across an account switch. The prior account’s details must never appear. Confirm the old Keychain items are absent after launch.
+5. Keep #291 and #274 independent of activation. A rollback must still open the current envelopes and vaults and preserve scoped preview authorization. If a release fails, stop promotion and restore the last verified compatible builds together. Do not restore an older writer over current data.
 
 Local Jest/real-crypto checks, Hermes bytecode compilation and generated Swift-policy tests are separate from installed iOS, Swift compilation, APNs and live deployment evidence. Source changes do not constitute a production deployment or App Store submission.
 

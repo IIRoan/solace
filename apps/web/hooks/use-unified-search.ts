@@ -16,7 +16,7 @@ import {
 } from "@workspace/calendar-core";
 import { calendarCorpusQueryOptions } from "@/lib/search/calendar-corpus";
 import { webQueryKeys } from "@/lib/query-keys";
-import { getSearchMailClient } from "@/lib/mail/mail-open-prefetch";
+import { getUnlockedMailClient } from "@/lib/mail/mail-open-prefetch";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { usePrivateTitleIndex } from "@/hooks/use-private-title-index";
 import { mailDocumentToMessageStub } from "@/lib/search/private-title-index";
@@ -58,7 +58,7 @@ function sortMailboxPriority(role?: string | null) {
 }
 
 async function loadSharedMailSearchMessages(): Promise<JmapEmailMessage[]> {
-  const { client, session } = await getSearchMailClient();
+  const { client, session } = await getUnlockedMailClient();
   const mailboxes = (await client.getMailboxes(session))
     .slice()
     .sort((left, right) => {

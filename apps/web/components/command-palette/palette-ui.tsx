@@ -227,7 +227,7 @@ export function PaletteSearchField({
   onKeyDown?: ComponentProps<"input">["onKeyDown"];
 }) {
   return (
-    <div className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground ring-1 ring-inset ring-border/70">
+    <div className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
       <Search className="size-4 shrink-0" />
       <input
         type="text"
@@ -275,7 +275,7 @@ export function PaletteSection({
       className={cn(
         role === "group"
           ? "flex flex-col gap-1 pb-2 last:pb-0"
-          : "mt-[26px] first:mt-5 flex flex-col",
+          : "mt-[26px] first:mt-5 flex flex-col gap-1",
         className,
       )}
     >

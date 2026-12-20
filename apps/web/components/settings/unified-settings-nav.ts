@@ -79,6 +79,8 @@ export function buildUnifiedSettingsSections(input: {
             "dark",
             "light",
             "appearance",
+            "week numbers",
+            "compact view",
             "timezone",
             "time zone",
             "time format",

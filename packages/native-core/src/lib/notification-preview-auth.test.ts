@@ -3,7 +3,6 @@ import { syncNotificationMailPreviewAuth } from "./notification-preview-auth";
 import { calendarApiService } from "./api";
 import { loadStoredPushToken } from "./push-notifications";
 import {
-  clearLegacyNotificationMailAuth,
   writeNotificationExtensionMailPreviewAuth,
 } from "./notification-extension-store";
 
@@ -13,7 +12,6 @@ jest.mock("./api", () => ({
 jest.mock("./constants", () => ({ API_BASE_URL: "https://api.example.com" }));
 jest.mock("./push-notifications", () => ({ loadStoredPushToken: jest.fn() }));
 jest.mock("./notification-extension-store", () => ({
-  clearLegacyNotificationMailAuth: jest.fn(async () => undefined),
   writeNotificationExtensionMailPreviewAuth: jest.fn(async () => undefined),
 }));
 
@@ -31,7 +29,6 @@ beforeEach(() => {
 it("obtains a scoped credential for an already stored push token", async () => {
   const isCurrent = () => true;
   await syncNotificationMailPreviewAuth(isCurrent);
-  expect(clearLegacyNotificationMailAuth).toHaveBeenCalled();
   expect(
     calendarApiService.authorizeMailNotificationPreview,
   ).toHaveBeenCalledWith("synthetic-apns-token", expect.any(Function));
@@ -45,24 +42,22 @@ it("obtains a scoped credential for an already stored push token", async () => {
   );
 });
 
-it("purges the old cookie even before a push token exists", async () => {
+it("skips authorization until a push token exists", async () => {
   jest.mocked(loadStoredPushToken).mockResolvedValue(null);
   await syncNotificationMailPreviewAuth(() => true);
-  expect(clearLegacyNotificationMailAuth).toHaveBeenCalled();
   expect(
     calendarApiService.authorizeMailNotificationPreview,
   ).not.toHaveBeenCalled();
   expect(writeNotificationExtensionMailPreviewAuth).not.toHaveBeenCalled();
 });
 
-it("purges the old cookie even when grant issuance is offline", async () => {
+it("does not write a credential when grant issuance is offline", async () => {
   jest
     .mocked(calendarApiService.authorizeMailNotificationPreview)
     .mockRejectedValue(new Error("offline"));
   await expect(syncNotificationMailPreviewAuth(() => true)).rejects.toThrow(
     "offline",
   );
-  expect(clearLegacyNotificationMailAuth).toHaveBeenCalled();
   expect(writeNotificationExtensionMailPreviewAuth).not.toHaveBeenCalled();
 });
 

@@ -46,7 +46,7 @@ export type MailPaletteChromeAction =
 export function createInitialMailChromeState(
   view: MailPaletteView = "main",
 ): MailPaletteChromeState {
-  return { navHistory: [view], passkeyAddMode: false };
+  return { navHistory: view === "main" ? ["main"] : ["main", view], passkeyAddMode: false };
 }
 
 export function mailPaletteChromeReducer(

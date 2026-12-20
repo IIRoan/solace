@@ -13,6 +13,16 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
     page.getByRole("heading", { name: "Inbox", level: 1 }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  const settings = page.getByRole("dialog", { name: "Mail settings" });
+  await expect(settings).toHaveAttribute("data-variant", "fullscreen");
+  await settings.getByRole("option", { name: "Writing" }).click();
+  await settings.getByRole("button", { name: /^Signatures/ }).click();
+  await expect(settings.getByRole("button", { name: /^New signature/ })).toBeVisible();
+  await settings.getByRole("button", { name: "Mail", exact: true }).click();
+  await expect(settings).toBeHidden();
+
   await page.getByRole("button", { name: "Compose" }).click();
   const compose = page.getByRole("dialog", { name: "New mail" });
   await expectNoSeriousViolations(page, "mail-compose");

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Globe, Clock } from "lucide-react";
+import { Globe } from "lucide-react";
 import type { UserSettings } from "@workspace/calendar-core";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import {
@@ -12,12 +12,14 @@ import {
   PaletteNavRow,
   PaletteSearchField,
   PaletteSection,
+  PaletteSegmentedControl,
+  PaletteSettingRow,
   PaletteView,
 } from "./palette-ui";
 
 const TIME_FORMAT_OPTIONS = [
-  { value: "12h", label: "12 Hour (1:00 PM)" },
-  { value: "24h", label: "24 Hour (13:00)" },
+  { value: "12h", label: "12-hour" },
+  { value: "24h", label: "24-hour" },
 ] as const;
 
 interface TimeRegionSettingsProps {
@@ -72,17 +74,14 @@ export function TimeRegionSettings({
             description={selectedTimezoneLabel}
             onClick={() => goForward("timezone")}
           />
-        </PaletteSection>
-        <PaletteSection label="Time Format">
-          {TIME_FORMAT_OPTIONS.map((format) => (
-            <PaletteNavRow
-              key={format.value}
-              icon={Clock}
-              label={format.label}
-              onClick={() => updateSetting("timeFormat", format.value)}
-              checked={localSettings.timeFormat === format.value}
+          <PaletteSettingRow label="Time format">
+            <PaletteSegmentedControl
+              label="Time format"
+              value={localSettings.timeFormat === "12h" ? "12h" : "24h"}
+              options={TIME_FORMAT_OPTIONS}
+              onValueChange={(next) => updateSetting("timeFormat", next)}
             />
-          ))}
+          </PaletteSettingRow>
         </PaletteSection>
       </PaletteView>
     );

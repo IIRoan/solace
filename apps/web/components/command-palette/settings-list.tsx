@@ -1,12 +1,11 @@
 import { useId, type ComponentType, type ReactNode, type Ref } from "react";
 import { ChevronRight, Search } from "lucide-react";
-import { LogoMark } from "@workspace/ui/components/layout";
 import { cn } from "@workspace/ui/lib/utils";
 
 import type { PaletteListItem, UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
 import { resolveAvatarUrl } from "@/lib/profile-picture";
 import { AccountAvatar } from "./account-settings-shared";
-import { PALETTE_BESIDE_FIELD_CLASS, PALETTE_VIEW_STYLE } from "./palette-styles";
+import { PALETTE_VIEW_STYLE } from "./palette-styles";
 import { PaletteEmptyState } from "./palette-ui";
 
 export type SettingsSidebarUser = {
@@ -142,7 +141,6 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
   beside = false,
   user,
   topBar,
-  onDone,
 }: {
   list: UseCommandPaletteListResult<T>;
   /** The hook result's refs, passed on their own so the compiler reads the list as data rather than a ref. */
@@ -155,8 +153,6 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
   user?: SettingsSidebarUser;
   /** Optional header bar above the profile row (e.g. Back to Calendar on /settings). */
   topBar?: ReactNode;
-  /** Mobile Done action when rendered in a full-screen or drawer shell. */
-  onDone?: () => void;
 }) {
   const idPrefix = useId();
   const listboxId = `${idPrefix}-listbox`;
@@ -174,21 +170,6 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
     >
       {topBar ? <div className="mb-3 shrink-0">{topBar}</div> : null}
 
-      {!beside && !topBar ? (
-        <div className="flex h-10 shrink-0 items-center justify-between">
-          <LogoMark className="size-5" label="Solace" />
-          {onDone ? (
-            <button
-              type="button"
-              onClick={onDone}
-              className="cursor-pointer rounded-md px-1 py-1 text-[15px] font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Done
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
       {!beside ? (
         <h2 className="mt-1 shrink-0 text-[30px] leading-[1.1] font-[650] tracking-[-0.035em] text-foreground">
           Settings
@@ -203,9 +184,8 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
 
       <div
         className={cn(
-          beside
-            ? `${PALETTE_BESIDE_FIELD_CLASS} mt-[18px]`
-            : "mt-4 flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground ring-1 ring-inset ring-border/70",
+          "flex shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring",
+          beside ? "mt-4 h-9" : "mt-4 h-11",
         )}
       >
         <Search aria-hidden className="size-3.5 shrink-0" />
@@ -269,7 +249,7 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
                 {section.label}
               </div>
             ) : null}
-            <div className={cn("flex flex-col", beside ? "gap-1" : "gap-0.5")}>
+            <div className="flex flex-col gap-1">
               {section.items.map((item) => {
                 const index = list.items.indexOf(item);
                 const isSelected = index === list.selectedIndex;

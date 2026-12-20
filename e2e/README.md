@@ -78,7 +78,7 @@ Native and web E2E journeys skip `master`, `main` and the repository's default b
 
 ## Local execution
 
-Current web/native builds always use mail-v3 signatures and `SR2` recovery; the disposable API enforces the same profiles as production. The web recovery journey resets only the separate invite account and signs in from a fresh browser context; it never changes the shared journey account.
+Current web/native builds always use mail-v3 signatures and `SR2` recovery; the disposable API enforces the same profiles as production. The web recovery journey creates and replaces a kit, then uses the replacement to reset only the separate invite account and signs in from a fresh browser context; it never changes the shared journey account.
 
 The helpers require `SOLACE_E2E=1` and an absolute `SOLACE_E2E_DIR` whose final directory is `solace-e2e`. Use a new temporary directory. Do not share it with another run. Ports 4001, 55432, 58080 and 59000 must be free; macOS also uses SMTP port 2525 and Android uses the isolated emulator port 5580. If another worktree uses the API or web port, set `SOLACE_E2E_API_PORT` / `SOLACE_E2E_APP_PORT` and start web with matching `SOLACE_API_URL` / `SOLACE_APP_URL`, which it reads at runtime (build native with the matching `EXPO_PUBLIC_*` values); use separate database/mail/storage services too.
 
@@ -125,7 +125,7 @@ The Playwright output (traces, failure screenshots, page snapshots) goes to `pri
 
 ## Local execution
 
-Current web/native builds always use mail-v3 signatures and `SR2` recovery; the disposable API enforces the same profiles as production. The web recovery journey resets only the separate invite account and signs in from a fresh browser context; it never changes the shared journey account.
+Current web/native builds always use mail-v3 signatures and `SR2` recovery; the disposable API enforces the same profiles as production. The web recovery journey creates and replaces a kit, then uses the replacement to reset only the separate invite account and signs in from a fresh browser context; it never changes the shared journey account.
 
 Build the web app first; the suite starts it with the loopback API's URLs and refuses a server whose `/runtime-config.js` names any other API. Ports 4001 and 4100 must be free.
 

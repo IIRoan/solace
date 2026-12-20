@@ -29,7 +29,7 @@ import {
 } from "@/components/settings/unified-settings-nav";
 import { useSession } from "@/lib/auth-client";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
-import { useNumberedShortcuts, useIsMobile } from "@workspace/ui/hooks";
+import { useNumberedShortcuts } from "@workspace/ui/hooks";
 
 type UseCommandPaletteControllerOptions = {
   open: boolean;
@@ -55,8 +55,6 @@ export function useCommandPaletteController({
   const sessionUserId = session?.user?.id ?? null;
   const sessionEmail = session?.user?.email ?? null;
   const accountsQuery = useLinkedAuthAccounts();
-
-  const isMobile = useIsMobile();
 
   const [chrome, dispatchChrome] = useReducer(
     paletteChromeReducer,
@@ -113,36 +111,15 @@ export function useCommandPaletteController({
   }, [settings]);
 
   useEffect(() => {
-    if (!open) {
-      let cancelled = false;
-      queueMicrotask(() => {
-        if (cancelled) return;
-        dispatchChrome({
-          type: "resetHistory",
-          view: initialView as PaletteView,
-        });
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-  }, [open, initialView]);
-
-  useEffect(() => {
-    if (open) {
-      let cancelled = false;
-      queueMicrotask(() => {
-        if (!cancelled) {
-          dispatchChrome({
-            type: "resetHistory",
-            view: initialView as PaletteView,
-          });
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        dispatchChrome({ type: "resetHistory", view: initialView as PaletteView });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [initialView, open]);
 
   const sections = buildUnifiedSettingsSections({
@@ -249,7 +226,6 @@ export function useCommandPaletteController({
     sections,
     loading,
     localSettings,
-    isMobile,
     currentView,
     busy,
     chrome,

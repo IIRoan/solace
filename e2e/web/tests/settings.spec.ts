@@ -37,6 +37,35 @@ const shortcutsSwitch = (panel: Locator) => panel.getByRole("switch", { name: /^
 test("settings persist sealed across a reload; the shortcuts switch turns single keys off", async ({ page }) => {
   const { email, password } = readFixture();
   await signIn(page, email, password);
+  const general = await openSettingsPage(page, /^General$/);
+  await expect(general).toHaveAttribute("data-variant", "fullscreen");
+  for (const name of ["Dark", "Light", "System"]) {
+    const option = general.getByRole("radio", { name, exact: true });
+    await general.getByText(name, { exact: true }).click();
+    await expect(option).toBeChecked();
+  }
+  for (const name of [/^Show week numbers/, /^Compact view/]) {
+    const control = general.getByRole("switch", { name });
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith("/api/settings") && response.request().method() === "PUT" && response.ok(),
+    );
+    await control.click();
+    await saved;
+    await expect(control).toHaveAttribute("aria-checked", "true");
+  }
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await waitForWorkspace(page);
+  const reopened = await openSettingsPage(page, /^General$/);
+  for (const name of [/^Show week numbers/, /^Compact view/]) {
+    await expect(reopened.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
+  }
+  await expectNoSeriousViolations(page, "settings-mobile-appearance");
+  await reopened.getByRole("button", { name: "Back", exact: true }).click();
+  await reopened.getByRole("button", { name: "Calendar", exact: true }).click();
+  await expect(reopened).toBeHidden();
+  if (desktop) await page.setViewportSize(desktop);
   await openCalendarDefaults(page);
   await expectNoSeriousViolations(page, "settings-calendar-defaults");
   await page.keyboard.press("Escape");

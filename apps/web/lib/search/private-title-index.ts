@@ -32,7 +32,7 @@ import {
   classifyMessageEncryption,
   extractMessageBodies,
 } from "@/lib/mail/message-security";
-import { getSearchMailClient } from "@/lib/mail/mail-open-prefetch";
+import { getUnlockedMailClient } from "@/lib/mail/mail-open-prefetch";
 import type {
   JmapEmailMessage,
   JmapMailbox,
@@ -243,7 +243,7 @@ export async function rebuildPrivateTitleIndex(input: {
   const backfill = input.bodiesOnly && cached?.snapshot === previous ? cached : null;
   const [calendarDocuments, mailClient] = await Promise.all([
     backfill ? previous.documents.filter((doc) => doc.source !== "mail") : loadCalendarTitleDocuments(input.queryClient, input.accountId),
-    getSearchMailClient(input.accountId).catch(() => null),
+    getUnlockedMailClient(input.accountId).catch(() => null),
   ]);
 
   if (backfill && !mailClient) return previous;

@@ -2,7 +2,6 @@ import { calendarApiService } from "./api";
 import { API_BASE_URL } from "./constants";
 import { loadStoredPushToken } from "./push-notifications";
 import {
-  clearLegacyNotificationMailAuth,
   writeNotificationExtensionMailPreviewAuth,
 } from "./notification-extension-store";
 
@@ -13,7 +12,6 @@ export async function syncNotificationMailPreviewAuth(
 ): Promise<void> {
   const attempt = ++generation;
   const isLatest = () => isCurrent() && attempt === generation;
-  await clearLegacyNotificationMailAuth();
   if (!isLatest()) return;
   const token = await loadStoredPushToken();
   if (!token || !isLatest()) return;

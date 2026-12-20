@@ -1,16 +1,9 @@
 "use client";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@workspace/ui/components/ui/dialog";
-import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
-import { usePaletteBeside } from "@/hooks/use-palette-beside";
-import { PaletteBesidePanes } from "@/components/command-palette/palette-beside";
-import { PALETTE_BESIDE_DIALOG_CLASS } from "@/components/command-palette/palette-styles";
+import { SettingsDialog, SettingsBackButton } from "@/components/settings/settings-dialog";
+import { SettingsPanes } from "@/components/settings/settings-panes";
 import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
-import { TransitionContainer } from "@/components/command-palette/transition-container";
+import { usePaletteBeside } from "@/hooks/use-palette-beside";
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import {
   MailCommandPaletteViewContent,
@@ -89,10 +82,6 @@ export function MailCommandPalette({
   const viewProps: MailCommandPaletteViewContentProps = {
     open,
     currentView: c.currentView,
-    paletteList: c.paletteList,
-    sections: c.sections,
-    sidebarUser,
-    onClose: () => onOpenChange(false),
     goBack: c.goBack,
     goForward: c.goForward,
     localSettings: c.localSettings,
@@ -103,6 +92,7 @@ export function MailCommandPalette({
     sessionEmail: c.session?.user?.email,
     accountImage: c.accountImage,
     sessionLoading: c.sessionLoading,
+    saving: c.busy.saving,
     deletingAccount: c.busy.deletingAccount,
     changingPassword: c.busy.changingPassword,
     updatingProfile: c.busy.updatingProfile,
@@ -123,51 +113,29 @@ export function MailCommandPalette({
     identities,
     userId: c.session?.user?.id ?? null,
   };
-  const nested = c.currentView !== "main";
-  const detailView = nested ? c.currentView : (c.paletteList.highlighted?.id as MailPaletteView | undefined);
+  const detailView = c.currentView === "main"
+    ? (c.paletteList.highlighted?.id as MailPaletteView | undefined)
+    : c.currentView;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        variant="spotlight"
-        showClose={false}
-        aria-describedby={undefined}
-        className={
-          beside
-            ? PALETTE_BESIDE_DIALOG_CLASS
-            : "flex flex-col overflow-hidden rounded-xl border-[var(--border-secondary)] bg-[var(--bg-l3-solid)] p-0 shadow-[var(--shadow-l3)]"
+    <SettingsDialog open={open} onOpenChange={onOpenChange} title="Mail settings">
+      <SettingsPanes
+        beside={beside}
+        depth={c.chrome.navHistory.length}
+        list={
+          <CommandPaletteSettingsList
+            list={c.paletteList}
+            listRef={c.paletteList.listRef}
+            inputRef={c.paletteList.inputRef}
+            sections={c.sections}
+            beside={beside}
+            user={sidebarUser}
+            topBar={<SettingsBackButton app="Mail" onClose={() => onOpenChange(false)} />}
+          />
         }
-      >
-        <div style={{ display: "contents" }}>
-          <VisuallyHidden>
-            <DialogTitle>Mail settings</DialogTitle>
-          </VisuallyHidden>
-          {beside ? (
-            <PaletteBesidePanes
-              list={
-                <CommandPaletteSettingsList
-                  list={c.paletteList}
-                  listRef={c.paletteList.listRef}
-                  inputRef={c.paletteList.inputRef}
-                  sections={c.sections}
-                  beside
-                  user={sidebarUser}
-                />
-              }
-              nested={nested}
-              detailKey={detailView ?? "none"}
-              detailRef={c.paletteList.detailRef}
-              detail={detailView ? <MailCommandPaletteViewContent {...viewProps} currentView={detailView} /> : null}
-            />
-          ) : (
-            <TransitionContainer
-              viewKey={c.currentView}
-              navigationDepth={c.chrome.navHistory.length}
-            >
-              <MailCommandPaletteViewContent {...viewProps} />
-            </TransitionContainer>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+        detailKey={detailView ?? "none"}
+        detailRef={c.paletteList.detailRef}
+        detail={detailView ? <MailCommandPaletteViewContent {...viewProps} currentView={detailView} /> : null}
+      />
+    </SettingsDialog>
   );
 }
