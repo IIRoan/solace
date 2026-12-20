@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
+import { cn } from "@workspace/ui/lib/utils";
 import { PaletteBesideContext } from "@/components/command-palette/palette-beside-context";
 import { TransitionContainer } from "@/components/command-palette/transition-container";
 
@@ -21,37 +22,37 @@ export function SettingsPanes({
   detailRef: Ref<HTMLElement>;
 }) {
   const nested = depth > 1;
-  if (!beside) {
-    return (
-      <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] [--palette-view-height:100%] [--palette-view-max-height:100%]">
-        {nested ? (
-          <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[30px] bg-card">
-            <TransitionContainer viewKey={detailKey} navigationDepth={depth} fill>
-              {detail}
-            </TransitionContainer>
-          </div>
-        ) : list}
-      </div>
-    );
-  }
+  // Keep the detail subtree mounted when a resize hides the sidebar.
   return (
-    <div className="grid h-dvh w-full grid-cols-[272px_minmax(0,1fr)] overflow-hidden bg-background">
-      <aside className="flex min-h-0 flex-col bg-background">{list}</aside>
-      <div className="flex min-h-0 min-w-0 flex-col p-4 pl-0">
-        <section
-          ref={detailRef}
-          tabIndex={-1}
-          aria-label="Details"
-          data-palette-detail
-          className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-sheet bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring [--palette-view-height:100%] [--palette-view-max-height:100%]"
-        >
-          <PaletteBesideContext.Provider value={{ nested }}>
-            <TransitionContainer viewKey={detailKey} navigationDepth={depth} fill>
-              {detail}
-            </TransitionContainer>
-          </PaletteBesideContext.Provider>
-        </section>
-      </div>
+    <div
+      className={cn(
+        "h-dvh overflow-hidden bg-background [--palette-view-height:100%] [--palette-view-max-height:100%]",
+        beside
+          ? "grid w-full grid-cols-[272px_minmax(0,1fr)]"
+          : "flex min-h-0 flex-col pt-[env(safe-area-inset-top)]",
+      )}
+    >
+      {beside || !nested ? <aside className="flex min-h-0 flex-1 flex-col">{list}</aside> : null}
+      {beside || nested ? (
+        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", beside ? "p-4 pl-0" : "mt-2")}>
+          <section
+            ref={detailRef}
+            tabIndex={-1}
+            aria-label="Details"
+            data-palette-detail
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-hidden bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              beside ? "rounded-sheet" : "rounded-t-[30px]",
+            )}
+          >
+            <PaletteBesideContext.Provider value={beside ? { nested } : null}>
+              <TransitionContainer viewKey={detailKey} navigationDepth={depth} fill>
+                {detail}
+              </TransitionContainer>
+            </PaletteBesideContext.Provider>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -75,7 +75,7 @@ export function MailCommandPalette({
     email: c.session?.user?.email,
     image: c.accountImage,
     onProfileClick: () => {
-      c.paletteList.highlight(0);
+      c.paletteList.search("");
       if (!beside) c.goForward("general");
     },
   };
@@ -117,7 +117,7 @@ export function MailCommandPalette({
     ? (c.paletteList.highlighted?.id as MailPaletteView | undefined)
     : c.currentView;
   return (
-    <SettingsDialog open={open} onOpenChange={onOpenChange} title="Mail settings">
+    <SettingsDialog open={open} onOpenChange={onOpenChange} onEscapeKeyDown={c.paletteList.onEscape} title="Mail settings">
       <SettingsPanes
         beside={beside}
         depth={c.chrome.navHistory.length}

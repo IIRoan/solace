@@ -4,7 +4,7 @@ import type { CalendarEvent } from "@workspace/ui/components/calendar";
 import { EventEditor } from "@/components/event-editor";
 import { SettingsDialog, SettingsBackButton } from "@/components/settings/settings-dialog";
 import { SettingsPanes } from "@/components/settings/settings-panes";
-import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
+import { CommandPaletteSettingsList } from "./settings-list";
 import { usePaletteBeside } from "@/hooks/use-palette-beside";
 import { CommandPaletteViewContent } from "./command-palette-view-content";
 import { useCommandPaletteController } from "./use-command-palette-controller";
@@ -45,6 +45,7 @@ export function CommandPalette({
   });
 
   if (c.loading || !c.localSettings) {
+    if (initialView === "event-editor") return null;
     return (
       <SettingsDialog open={open} onOpenChange={onOpenChange} title="Loading settings">
         <div className="p-5">
@@ -55,7 +56,7 @@ export function CommandPalette({
     );
   }
 
-  if (c.currentView === "event-editor") {
+  if (initialView === "event-editor") {
     return (
       <EventEditor
         open={open}
@@ -78,7 +79,7 @@ export function CommandPalette({
     email: c.session?.user?.email,
     image: c.accountImage,
     onProfileClick: () => {
-      c.paletteList.highlight(0);
+      c.paletteList.search("");
       if (!beside) c.goForward("general");
     },
   };
@@ -87,6 +88,9 @@ export function CommandPalette({
     <CommandPaletteViewContent
       open={open}
       currentView={view}
+      previousView={c.chrome.navHistory.at(-2) === "main" && beside
+        ? c.paletteList.highlighted?.targetView
+        : c.chrome.navHistory.at(-2)}
       localSettings={localSettings}
       updateSetting={c.updateSetting}
       goBack={c.goBack}
@@ -114,7 +118,7 @@ export function CommandPalette({
     ? (c.paletteList.highlighted?.targetView as PaletteView | undefined)
     : c.currentView;
   return (
-    <SettingsDialog open={open} onOpenChange={onOpenChange} title={c.title}>
+    <SettingsDialog open={open} onOpenChange={onOpenChange} onEscapeKeyDown={c.paletteList.onEscape} title={c.title}>
       <SettingsPanes
         beside={beside}
         depth={c.chrome.navHistory.length}

@@ -91,6 +91,7 @@ export function IcsImportPanel({ calendars, onBack }: IcsImportPanelProps) {
   return (
     <PaletteView
       title="Import .ics File"
+      backLabel="Subscriptions"
       onBack={onBack}
       footer={
         pickedFile && hasOwnedCalendars ? (

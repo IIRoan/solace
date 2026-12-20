@@ -183,8 +183,9 @@ export function CommandPaletteSettingsList<T extends PaletteListItem>({
       {user ? <SidebarUserHeader user={user} mobile={!beside} /> : null}
 
       <div
+        data-field
         className={cn(
-          "flex shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring",
+          "flex shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground",
           beside ? "mt-4 h-9" : "mt-4 h-11",
         )}
       >

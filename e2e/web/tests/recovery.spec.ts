@@ -63,20 +63,23 @@ test("a replacement 256-bit recovery kit unlocks the existing account on a fresh
     });
     const newPassword = "Solace-test-recovered-1";
     await dialog.getByLabel("Account email", { exact: true }).fill(inviteEmail);
-    await dialog.getByLabel("Recovery key", { exact: true }).fill(recoveryKey);
+    const key = dialog.getByLabel("Recovery key", { exact: true });
+    await key.fill(firstKey);
     await dialog.getByLabel("New password", { exact: true }).fill(newPassword);
     await dialog
       .getByLabel("Confirm new password", { exact: true })
       .fill(newPassword);
+    const submit = dialog.getByRole("button", { name: "Reset password", exact: true });
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toHaveText("Email or recovery key is incorrect.");
+    await key.fill(recoveryKey);
     const reset = recovering.waitForResponse(
       (response) =>
         response.url() === `${API_URL}/api/auth/recovery/complete` &&
         response.request().method() === "POST",
       { timeout: 60_000 },
     );
-    await dialog
-      .getByRole("button", { name: "Reset password", exact: true })
-      .click();
+    await submit.click();
     expect((await reset).ok()).toBe(true);
     await recovering.waitForURL((url) => url.pathname === "/calendar", {
       timeout: 60_000,

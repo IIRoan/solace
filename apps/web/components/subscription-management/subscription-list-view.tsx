@@ -31,6 +31,7 @@ import type { SubscriptionViewProps } from "./subscription-shared";
 export function SubscriptionListView({
   subscriptions,
   onBack: goBackToMain,
+  backLabel,
   onEdit: handleOpenEdit,
   onNavigateTo: goToSubView,
   isLoadingSubscriptions,
@@ -41,6 +42,7 @@ export function SubscriptionListView({
   onEdit: (subscription: CalendarSubscription) => void;
   onNavigateTo: (view: PaletteView) => void;
   isLoadingSubscriptions: boolean;
+  backLabel?: string;
 }) {
   const { toggleCalendarVisibility, isCalendarVisible } = useCalendarContext();
   const publicHolidaySubscriptions = subscriptions.filter(
@@ -62,6 +64,7 @@ export function SubscriptionListView({
       queryError={queryError}
       onRetry={onRetry}
       title="Subscriptions"
+      backLabel={backLabel}
       onBack={goBackToMain}
     >
       <PaletteSection label="Actions">

@@ -28,16 +28,18 @@ export function SettingsDialog({
   open,
   onOpenChange,
   title,
+  onEscapeKeyDown,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   children: ReactNode;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent variant="fullscreen" showClose={false} aria-describedby={undefined}>
+      <DialogContent onEscapeKeyDown={onEscapeKeyDown} variant="fullscreen" showClose={false} aria-describedby={undefined}>
         <VisuallyHidden>
           <DialogTitle>{title}</DialogTitle>
         </VisuallyHidden>

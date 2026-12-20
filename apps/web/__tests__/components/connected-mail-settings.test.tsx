@@ -20,11 +20,13 @@ jest.mock("@/lib/mail/mail-open-prefetch", () => ({
   getUnlockedMailClient: (id: string) => mockOpen(id),
 }));
 jest.mock("@/components/command-palette/palette-ui", () => ({
-  PaletteView: () => null,
+  PaletteView: ({ children }: React.PropsWithChildren) => children,
+  PaletteEmptyState: ({ children }: React.PropsWithChildren) => children,
+  PaletteButton: (props: React.ComponentProps<"button">) => <button {...props} />,
 }));
 jest.mock("@/components/settings/mail-writing-settings", () => ({ MailWritingSettings: () => null }));
 jest.mock("@/components/mail/mail-signatures-panel", () => ({
-  MailSignaturesPanel: ({ identities }: { identities: { email: string }[] }) => identities[0]?.email ?? null,
+  MailSignaturesPanel: ({ identities }: { identities: { email: string }[] }) => identities[0]?.email ?? "Editor without defaults",
 }));
 jest.mock("@/components/mail/vacation-reply-settings-panel", () => ({
   VacationReplySettingsPanel: ({ userId }: { userId: string }) => userId,
@@ -49,13 +51,38 @@ it("uses the unlocked mailbox for signature defaults and drops them on lock or a
     expect(container.textContent).toBe("sender@solace.test");
     mockUser = null;
     await show("mail-signatures");
-    expect(container.textContent).toBe("");
+    expect(container.textContent).not.toContain("sender@solace.test");
     expect(mockOpen).toHaveBeenCalledTimes(1);
     mockUser = "b";
     await show("mail-auto-reply");
     expect(mockOpen).toHaveBeenCalledWith("b");
     expect(container.textContent).toBe("b");
     expect(mockIdentities).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+  }
+});
+
+it("keeps the signature editor closed until a failed identity lookup succeeds", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  mockUser = "a";
+  mockIdentities.mockRejectedValueOnce(new Error("Mailbox offline"));
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}>
+        <ConnectedMailSettings view="mail-signatures" goBack={jest.fn()} goForward={jest.fn()} />
+      </QueryClientProvider>,
+    ));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.textContent).not.toContain("Editor without defaults");
+    expect(container.querySelector("button")?.textContent).toBe("Retry");
+    await act(async () => container.querySelector("button")?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.textContent).toBe("sender@solace.test");
   } finally {
     await act(async () => root.unmount());
     client.clear();

@@ -149,51 +149,32 @@ export function PaletteView({
       className={cn("flex flex-col", beside ? "h-full min-h-0" : "min-h-0 flex-1 bg-card")}
       style={PALETTE_VIEW_STYLE}
     >
-      {beside ? (
-        <>
-          <div className="shrink-0 px-8 pt-7 pb-1 lg:px-10 lg:pt-[30px]">
-            <PaletteViewHeader
-              title={title}
-              subtitle={subtitle}
-              onBack={onBack}
-              backLabel={backLabel}
-              actions={actions}
-            />
-          </div>
-          {toolbar ? (
-            <div className="shrink-0 px-8 pt-3 lg:px-10">
-              <div className="w-full max-w-[760px]">{toolbar}</div>
-            </div>
-          ) : null}
-          <div
-            data-slot="palette-body"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pt-1 pb-10 [scrollbar-width:thin] lg:px-10"
-          >
-            <div className="w-full max-w-[760px]">
-              {children}
-              {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          <PaletteViewHeader
-            title={title}
-            subtitle={subtitle}
-            onBack={onBack}
-            backLabel={backLabel}
-            actions={actions}
-          />
-          {toolbar ? <div className="shrink-0 px-5 pt-2">{toolbar}</div> : null}
-          <div
-            data-slot="palette-body"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-6"
-          >
-            {children}
-            {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
-          </div>
-        </>
-      )}
+      <div className={beside ? "shrink-0 px-8 pt-7 pb-1 lg:px-10 lg:pt-[30px]" : "shrink-0"}>
+        <PaletteViewHeader
+          title={title}
+          subtitle={subtitle}
+          onBack={onBack}
+          backLabel={backLabel}
+          actions={actions}
+        />
+      </div>
+      {toolbar ? (
+        <div className={beside ? "shrink-0 px-8 pt-3 lg:px-10" : "shrink-0 px-5 pt-2"}>
+          <div className={beside ? "w-full max-w-[760px]" : undefined}>{toolbar}</div>
+        </div>
+      ) : null}
+      <div
+        data-slot="palette-body"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1",
+          beside ? "px-8 pb-10 [scrollbar-width:thin] lg:px-10" : "px-5 pb-6",
+        )}
+      >
+        <div className={beside ? "w-full max-w-[760px]" : undefined}>
+          {children}
+          {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
+        </div>
+      </div>
       {footer ? (
         <div
           data-slot="palette-footer"
@@ -227,7 +208,7 @@ export function PaletteSearchField({
   onKeyDown?: ComponentProps<"input">["onKeyDown"];
 }) {
   return (
-    <div className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+    <div data-field className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground">
       <Search className="size-4 shrink-0" />
       <input
         type="text"

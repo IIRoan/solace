@@ -29,6 +29,7 @@ interface SubscriptionManagementProps {
   currentView: PaletteView;
   onNavigateTo: (view: PaletteView) => void;
   initialEditCalendarId?: string;
+  fromCalendars?: boolean;
 }
 
 export function SubscriptionManagement({
@@ -37,6 +38,7 @@ export function SubscriptionManagement({
   currentView,
   onNavigateTo,
   initialEditCalendarId,
+  fromCalendars,
 }: SubscriptionManagementProps) {
   const { calendars, refetchCalendars } = useSharedCalendarData();
   const {
@@ -104,6 +106,7 @@ export function SubscriptionManagement({
       view = (
         <SubscriptionListView
           {...common}
+          backLabel={fromCalendars ? "Calendars and feeds" : undefined}
           isLoadingSubscriptions={isLoadingSubscriptions}
           onEdit={onEdit}
           onNavigateTo={onNavigateTo}
@@ -125,6 +128,7 @@ export function SubscriptionManagement({
           <SubscriptionEditView
             key={editTargetCalendarId}
             {...common}
+            backLabel={fromCalendars ? "Calendars and feeds" : "Subscriptions"}
             calendarId={editTargetCalendarId}
           />
         );

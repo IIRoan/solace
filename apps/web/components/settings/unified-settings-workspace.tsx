@@ -53,7 +53,7 @@ import {
   ListsSharingSettingsView,
 } from "./lists-settings-views";
 import { MailReadingSettings } from "./mail-reading-settings";
-import { ConnectedMailSettings } from "@/components/settings/connected-mail-settings";
+import { ConnectedMailSettings } from "./connected-mail-settings";
 import { PrivacySecuritySettings } from "./privacy-security-settings";
 import {
   buildUnifiedSettingsSearchItems,
@@ -151,18 +151,6 @@ export function UnifiedSettingsWorkspace({
   const goBack = () => setNavHistory(previousPage);
   const showMain = () => setNavHistory(["main"]);
 
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      if (currentView !== "main") setNavHistory(previousPage);
-      else if (onClose) onClose();
-      else router.push(backHref);
-    };
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [currentView, onClose, router, backHref]);
-
   const paletteList = useCommandPaletteList({
     items: rootItems,
     searchItems,
@@ -173,6 +161,20 @@ export function UnifiedSettingsWorkspace({
     beside,
     initialSelectedId: initialSection,
   });
+
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      paletteList.onEscape(event);
+      if (event.defaultPrevented) return;
+      if (currentView !== "main") setNavHistory(previousPage);
+      else if (onClose) onClose();
+      else router.push(backHref);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [currentView, onClose, router, backHref, paletteList]);
 
   const updateSetting = async <K extends keyof UserSettings>(
     key: K,
@@ -363,6 +365,9 @@ export function UnifiedSettingsWorkspace({
           onBack={goBack}
           currentView={view as "subscriptions" | "subscriptions-add-feed" | "subscriptions-holidays" | "subscriptions-import-ics" | "subscriptions-edit"}
           onNavigateTo={(next) => goForward(next as UnifiedSettingsView)}
+          fromCalendars={navHistory.at(-2) === "main" && beside
+            ? paletteList.highlighted?.targetView === "calendars"
+            : navHistory.at(-2) === "calendars"}
           initialEditCalendarId={activeSubscriptionEditCalendarId}
         />
       );
@@ -420,8 +425,7 @@ export function UnifiedSettingsWorkspace({
     email: session?.user?.email,
     image: accountImage,
     onProfileClick: () => {
-      const idx = rootItems.findIndex((item) => item.id === "general");
-      if (idx >= 0) paletteList.highlight(idx);
+      paletteList.search("");
       if (!beside) goForward("general");
     },
   };

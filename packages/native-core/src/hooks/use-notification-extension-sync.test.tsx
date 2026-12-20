@@ -106,6 +106,15 @@ it("shares the reminder keyring and clears it on a direct account switch", async
   mockScope = { accountId: "account-b", generation: 2 };
   await act(async () => mockScopeListener?.());
   expect(clearNotificationExtensionSecrets).toHaveBeenCalledTimes(1);
+  mockAuth.user = { id: "account-b" };
+  await act(async () => root.render(<Consumer calendar />));
+  const writes = jest.mocked(writeNotificationExtensionKeyRing).mock;
+  expect(writes.calls).toHaveLength(2);
+  expect(writes.invocationCallOrder[1]).toBeGreaterThan(
+    Math.max(...jest.mocked(clearNotificationExtensionSecrets).mock.invocationCallOrder),
+  );
+  expect(writes.calls[0]?.[1]?.()).toBe(false);
+  expect(writes.calls[1]?.[1]?.()).toBe(true);
 });
 
 it("erases the full-cookie slot even while startup is loading or offline", async () => {

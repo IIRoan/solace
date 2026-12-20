@@ -46,6 +46,7 @@ const SUBSCRIPTION_VIEWS = new Set<PaletteView>([
 type CommandPaletteViewContentProps = {
   open: boolean;
   currentView: PaletteView;
+  previousView?: PaletteView;
   localSettings: UserSettings;
   updateSetting: <K extends keyof UserSettings>(
     key: K,
@@ -80,6 +81,7 @@ type CommandPaletteViewContentProps = {
 export function CommandPaletteViewContent({
   open,
   currentView,
+  previousView,
   localSettings,
   updateSetting,
   goBack,
@@ -237,6 +239,7 @@ export function CommandPaletteViewContent({
         onBack={goBack}
         currentView={currentView}
         onNavigateTo={goForward}
+        fromCalendars={previousView === "calendars"}
         initialEditCalendarId={activeSubscriptionEditCalendarId}
       />
     );

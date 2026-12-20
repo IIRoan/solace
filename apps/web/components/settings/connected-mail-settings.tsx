@@ -1,7 +1,8 @@
 "use client";
 
 import { useSettingsMailbox } from "@/hooks/use-settings-mailbox";
-import { PaletteEmptyState, PaletteView } from "@/components/command-palette/palette-ui";
+import { usePaletteBesideSheet } from "@/components/command-palette/palette-beside-context";
+import { PaletteButton, PaletteEmptyState, PaletteView } from "@/components/command-palette/palette-ui";
 import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
 import { VacationReplySettingsPanel } from "@/components/mail/vacation-reply-settings-panel";
 import { MailWritingSettings } from "./mail-writing-settings";
@@ -27,7 +28,11 @@ export function ConnectedMailSettings({
   timezone?: string;
 }) {
   const autoReply = view === "mail-auto-reply";
-  const { data, isLoading, userId } = useSettingsMailbox(autoReply);
+  const beside = usePaletteBesideSheet();
+  const { data, isLoading, isError, refetch, userId } = useSettingsMailbox(
+    autoReply,
+    Boolean(beside && !beside.nested),
+  );
 
   if (view === "mail-writing") {
     return (
@@ -39,7 +44,7 @@ export function ConnectedMailSettings({
       />
     );
   }
-  if (view === "mail-signatures" && userId && !isLoading) {
+  if (view === "mail-signatures" && userId && !isError && data !== undefined) {
     return <MailSignaturesPanel key={userId} goBack={goBack} identities={data?.identities ?? []} />;
   }
   if (autoReply && data?.connection) {
@@ -56,7 +61,12 @@ export function ConnectedMailSettings({
   return (
     <PaletteView title={titles[view]} onBack={goBack}>
       <PaletteEmptyState>
-        {isLoading ? "Connecting to Mail…" : "Open Mail to connect your mailbox, then try again."}
+        {isError && userId ? (
+          <>
+            Couldn’t connect to Mail.
+            <PaletteButton onClick={() => refetch().catch(() => undefined)}>Retry</PaletteButton>
+          </>
+        ) : isLoading ? "Connecting to Mail…" : "Open Mail to connect your mailbox, then try again."}
       </PaletteEmptyState>
     </PaletteView>
   );
