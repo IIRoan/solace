@@ -1,0 +1,45 @@
+name: Stop checks for closed pull requests
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  cancel:
+    if: github.event.pull_request.head.repo != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No checkout or PR code runs with this token. Branch names are data passed to gh and jq.
+      - name: Cancel outstanding checks for this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # A delayed close event must leave a reopened PR or another open PR on this branch alone.
+          open=$(gh api -X GET "$repo/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_REF" --jq '.[].number')
+          if [[ -n "$open" ]]; then exit 0; fi
+
+          # GitHub often returns an empty pull_requests array once the branch is merged.
+          ids=$(gh api -X GET --paginate "$repo/actions/runs" -f event=pull_request -f "branch=$HEAD_REF" -f per_page=100 |
+            jq -r '.workflow_runs[] | select(
+              .event == "pull_request" and .status != "completed" and
+              .head_repository.id == (env.HEAD_REPO | tonumber) and .head_branch == env.HEAD_REF and
+              .created_at <= env.CLOSED_AT and all(.pull_requests[]; .number == (env.PR | tonumber))
+            ) | .id')
+          for id in $ids; do
+            echo "Cancelling run $id for PR #$PR"
+            gh api -X POST "$repo/actions/runs/$id/cancel" --silent ||
+              test "$(gh api "$repo/actions/runs/$id" --jq .status)" = completed
+          done

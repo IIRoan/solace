@@ -28,13 +28,18 @@ concurrency:
 jobs:
   heal:
     name: Re-run jobs GitHub's runners broke
-    # A passing first attempt needs nothing; a passing re-run may still have to refresh PR Tests.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success' || github.event.workflow_run.run_attempt > 1
+    # The hourly sweep still checks cancelled runs for genuine runner failures.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.run_attempt > 1)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: write
       checks: read
+      pull-requests: read
       contents: read
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1

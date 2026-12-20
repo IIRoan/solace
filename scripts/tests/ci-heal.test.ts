@@ -9,6 +9,7 @@ const run = (overrides: Partial<Run> = {}): Run => ({
   event: "pull_request",
   head_branch: "feature",
   head_sha: "abc123",
+  head_repository: { id: 8, owner: { login: "example" } },
   workflow_id: 7,
   run_attempt: 1,
   status: "completed",
@@ -28,6 +29,7 @@ const job = (overrides: Partial<Job> = {}): Job => ({
 });
 
 function fakeGitHub(responses: Record<string, unknown>) {
+  responses = { "/pulls?": [{ head: { sha: "abc123", repo: { id: 8 } } }], ...responses };
   const calls: string[] = [];
   const api = async (path: string, method = "GET") => {
     calls.push(`${method} ${path}`);
@@ -123,4 +125,34 @@ it("cancels and re-runs a run whose job no runner picked up", async () => {
   });
   expect(polled).toBe(1);
   expect(github.posts()).toEqual([`POST /repos/${REPO}/actions/runs/300/cancel`, `POST /repos/${REPO}/actions/runs/300/rerun-failed-jobs`]);
+});
+
+it("never restores a closed PR, a superseded head or a same-named branch in another fork", async () => {
+  for (const pulls of [[], [{ head: { sha: "new", repo: { id: 8 } } }], [{ head: { sha: "abc123", repo: { id: 9 } } }]]) {
+    const github = fakeGitHub({
+      "/pulls?": pulls,
+      "/actions/workflows/7/runs": { workflow_runs: [run()] },
+      "/actions/runs/100/attempts": { jobs: [job({ name: "Tests" })] },
+      "/check-runs/1/annotations": [{ message: "The runner has received a shutdown signal." }],
+      "/actions/runs?": { workflow_runs: [run({ path: ".github/workflows/pr-tests.yml" })] },
+    });
+    const healer = createHealer(github.api, REPO, () => {});
+    expect(await healer.heal(run())).toBe(false);
+    expect(await healer.refreshPrTests(run({
+      path: ".github/workflows/pr-tests-web.yml", conclusion: "success", run_attempt: 2,
+    }))).toBe(false);
+    expect(github.posts()).toEqual([]);
+  }
+});
+
+it("does not requeue a stalled run after its PR closes", async () => {
+  const waiting = run({ status: "queued", conclusion: null });
+  const github = fakeGitHub({
+    "/pulls?": [],
+    "/actions/runs?": { workflow_runs: [waiting] },
+    "/actions/runs/100/attempts": { jobs: [job({ status: "queued", conclusion: null })] },
+    "/actions/workflows/7/runs": { workflow_runs: [waiting] },
+  });
+  await createHealer(github.api, REPO, () => {}).sweep(Date.parse("2026-12-17T03:00:00Z"), 301, async () => {});
+  expect(github.posts()).toEqual([]);
 });

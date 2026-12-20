@@ -35,6 +35,7 @@ const runSchema = z.object({
   event: z.string(),
   head_branch: z.string().nullable(),
   head_sha: z.string(),
+  head_repository: z.object({ id: z.number(), owner: z.object({ login: z.string() }) }).nullable(),
   workflow_id: z.number(),
   run_attempt: z.number(),
   status: z.string().nullable(),
@@ -50,6 +51,9 @@ const jobSchema = z.object({
   created_at: z.string(),
   steps: z.array(z.object({ name: z.string(), conclusion: z.string().nullable() })).optional(),
 });
+const openPullsSchema = z.array(z.object({
+  head: z.object({ sha: z.string(), repo: z.object({ id: z.number() }).nullable() }),
+}));
 const runsSchema = z.object({ workflow_runs: z.array(runSchema) });
 const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 const annotationsSchema = z.array(z.object({ message: z.string().nullable() }));
@@ -89,9 +93,20 @@ export function createHealer(api: Api, repo: string, log: (line: string) => void
     (await get(jobsSchema, `/actions/runs/${target.id}/attempts/${target.run_attempt}/jobs?per_page=100`)).jobs;
   const annotations = async (job: Job) =>
     (await get(annotationsSchema, `/check-runs/${job.id}/annotations?per_page=50`)).flatMap(({ message }) => message ?? []);
+  // A merged PR may have no newer workflow run and GitHub can drop its link from the run.
+  const stillNeeded = async (target: Run) => {
+    if (target.event !== "pull_request") return true;
+    const source = target.head_repository;
+    if (!source || !target.head_branch) return false;
+    const head = encodeURIComponent(`${source.owner.login}:${target.head_branch}`);
+    const open = await get(openPullsSchema, `/pulls?state=open&head=${head}&per_page=100`);
+    return open.some((pr) => pr.head.repo?.id === source.id && pr.head.sha === target.head_sha);
+  };
   const rerunFailed = async (target: Run, reason: string) => {
+    if (!(await stillNeeded(target))) return false;
     log(`Re-running the failed jobs of run ${target.id} (attempt ${target.run_attempt}): ${reason}`);
     await api(`/repos/${repo}/actions/runs/${target.id}/rerun-failed-jobs`, "POST");
+    return true;
   };
   const isSuperseded = async (target: Run) => {
     const branch = target.head_branch ? `&branch=${encodeURIComponent(target.head_branch)}` : "";
@@ -105,8 +120,7 @@ export function createHealer(api: Api, repo: string, log: (line: string) => void
     if (target.run_attempt >= MAX_ATTEMPTS || (await isSuperseded(target))) return false;
     for (const job of (await jobs(target)).filter((candidate) => failed(candidate.conclusion))) {
       if (brokenByRunner(job, await annotations(job))) {
-        await rerunFailed(target, `GitHub's runner failed "${job.name}"`);
-        return true;
+        return rerunFailed(target, `GitHub's runner failed "${job.name}"`);
       }
     }
     return false;
@@ -120,8 +134,7 @@ export function createHealer(api: Api, repo: string, log: (line: string) => void
     if (!prTests || prTests.status !== "completed" || prTests.conclusion !== "failure" || prTests.run_attempt >= MAX_ATTEMPTS) return false;
     const failedJobs = (await jobs(prTests)).filter((job) => failed(job.conclusion));
     if (failedJobs.length !== 1 || failedJobs[0].name !== "Tests") return false;
-    await rerunFailed(prTests, "a coverage run it waits on passed on a re-run");
-    return true;
+    return rerunFailed(prTests, "a coverage run it waits on passed on a re-run");
   }
 
   /** Cancel a run whose job no runner picked up, then queue its unfinished jobs again. */
@@ -151,7 +164,7 @@ export function createHealer(api: Api, repo: string, log: (line: string) => void
     for (const { target, jobs: list } of activeJobs) {
       if (!HEALED_WORKFLOWS.includes(target.path) || target.run_attempt >= MAX_ATTEMPTS) continue;
       const [stuck] = stuckJobs(list, busy, now);
-      if (stuck && !(await isSuperseded(target))) await requeue(target, stuck, wait);
+      if (stuck && !(await isSuperseded(target)) && (await stillNeeded(target))) await requeue(target, stuck, wait);
     }
   }
 
