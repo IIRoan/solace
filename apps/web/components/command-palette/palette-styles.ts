@@ -16,7 +16,7 @@ export const PALETTE_STATIC_ROW_CLASS =
 
 /** Compact select on the right of a settings row. */
 export const PALETTE_COMPACT_SELECT_CLASS =
-  "h-[30px] cursor-pointer rounded-[8px] border-0 bg-muted px-2.5 text-[13px] font-medium text-foreground shadow-none ring-1 ring-inset ring-border transition-colors hover:bg-foreground/[0.08] dark:hover:bg-foreground/[0.12] max-md:h-9";
+  "h-[30px] max-w-full cursor-pointer rounded-[8px] border-0 bg-muted px-2.5 text-[13px] font-medium text-foreground shadow-none ring-1 ring-inset ring-border transition-colors hover:bg-foreground/[0.08] dark:hover:bg-foreground/[0.12] max-md:h-9";
 
 /** Popover menu classes shared by all settings selects. */
 export const PALETTE_SELECT_CONTENT_CLASS =

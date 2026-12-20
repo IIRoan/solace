@@ -39,6 +39,20 @@ test("settings persist sealed across a reload; the shortcuts switch turns single
   await signIn(page, email, password);
   const general = await openSettingsPage(page, /^General$/);
   await expect(general).toHaveAttribute("data-variant", "fullscreen");
+  const search = general.getByRole("combobox", { name: "Search settings" });
+  const selected = general.getByRole("option", { selected: true });
+  await search.focus();
+  await search.press("ArrowDown");
+  await expect(selected).toHaveAccessibleName(/^Notifications/);
+  const activeId = await search.getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(selected).toHaveAttribute("id", activeId ?? "");
+  await search.press("ArrowUp");
+  await expect(selected).toHaveAccessibleName("General");
+  await search.fill("week numbers");
+  await expect(selected).toHaveAccessibleName("General");
+  await search.press("Enter");
+  await expect(general.getByRole("region", { name: "Details" })).toBeFocused();
   for (const name of ["Dark", "Light", "System"]) {
     const option = general.getByRole("radio", { name, exact: true });
     await general.getByText(name, { exact: true }).click();
@@ -62,6 +76,10 @@ test("settings persist sealed across a reload; the shortcuts switch turns single
   for (const name of [/^Show week numbers/, /^Compact view/]) {
     await expect(mobileGeneral.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
   }
+  const zone = mobileGeneral.getByRole("button", { name: /^Time zone/ });
+  await expect(zone.getByText("Time zone", { exact: true })).toBeVisible();
+  const panel = mobileGeneral.locator('[data-slot="palette-body"]');
+  await expect.poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
   await expectNoSeriousViolations(page, "settings-mobile-appearance");
   await mobileGeneral.getByRole("button", { name: "Back to Settings", exact: true }).click();
   await mobileList.getByRole("button", { name: "Calendar", exact: true }).click();

@@ -1,6 +1,5 @@
 "use client";
 
-import { Keyboard, ListFilter } from "lucide-react";
 import { MAIL_AUTO_ADVANCE_OPTIONS } from "@workspace/calendar-core";
 import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailListSettings } from "@/lib/mail/mail-list-settings";
@@ -56,7 +55,6 @@ export function MailListSettingsPanel({ goBack }: { goBack: () => void }) {
         </PaletteField>
 
         <SettingToggleRow
-          icon={ListFilter}
           label="Show label chips in list"
           description="Display colored label tags on each message row"
           checked={settings.showLabelChipsInList}
@@ -68,7 +66,6 @@ export function MailListSettingsPanel({ goBack }: { goBack: () => void }) {
         />
 
         <SettingToggleRow
-          icon={ListFilter}
           label="Thread expand in list"
           description="Allow expanding threads inline to see all messages"
           checked={settings.threadExpandInList}
@@ -129,7 +126,6 @@ export function MailListSettingsPanel({ goBack }: { goBack: () => void }) {
 
       <PaletteSection label="Keyboard">
         <SettingToggleRow
-          icon={Keyboard}
           label="Keyboard shortcuts"
           description="Enable j/k, r, e, s, and other mail shortcuts"
           checked={settings.keyboardShortcutsEnabled}

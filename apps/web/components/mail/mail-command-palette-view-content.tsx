@@ -1,7 +1,6 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { KeyRound, Shield } from "lucide-react";
 import type { UserSettings } from "@workspace/calendar-core";
 import type { JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
 import { AccountSettings } from "@/components/command-palette/account-settings";
@@ -119,7 +118,6 @@ function MailSecurityView({
     <PaletteView title="Security" onBack={goBack}>
       <PaletteSection label="Authentication">
         <PaletteNavRow
-          icon={Shield}
           label="Passkeys"
           description="Manage passwordless authentication"
           onClick={() => goForward("passkeys", { passkeyAddMode: false })}
@@ -137,7 +135,6 @@ function MailSecurityView({
       </PaletteSection>
       <PaletteSection label="Signing">
         <SettingToggleRow
-          icon={KeyRound}
           label="Sign messages with my key"
           description="Recipients can confirm a message came from you and was not changed. Messages to people outside Solace include your public key, so they can see its fingerprint."
           checked={settings.signOutgoingMail}

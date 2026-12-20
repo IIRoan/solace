@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { Globe } from "lucide-react";
 import type { UserSettings } from "@workspace/calendar-core";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import {
@@ -69,7 +68,6 @@ export function TimeRegionSettings({
       <PaletteView title="Time & Region" onBack={goBack}>
         <PaletteSection label="Region">
           <PaletteNavRow
-            icon={Globe}
             label="Timezone"
             description={selectedTimezoneLabel}
             onClick={() => goForward("timezone")}
@@ -94,7 +92,6 @@ export function TimeRegionSettings({
     ) => (
       <PaletteNavRow
         key={tz.value}
-        icon={Globe}
         label={tz.label}
         description={tz.value}
         onClick={() => handleTimezoneSelect(tz.value, options)}

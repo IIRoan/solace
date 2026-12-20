@@ -1,6 +1,5 @@
 "use client";
 
-import { ExternalLink, Image, Paperclip, ShieldCheck } from "lucide-react";
 import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailDisplaySettings } from "@/lib/mail/mail-display-settings";
 import {
@@ -60,7 +59,6 @@ export function MailDisplaySettingsPanel({
         </PaletteField>
 
         <PaletteNavRow
-          icon={ShieldCheck}
           label="Trusted senders"
           description={trustedLabel}
           onClick={onOpenTrustedSenders}
@@ -85,7 +83,6 @@ export function MailDisplaySettingsPanel({
 
       <PaletteSection label="Privacy">
         <SettingToggleRow
-          icon={Image}
           label="Block tracking pixels"
           description="Blocks known trackers and tiny tracking images."
           checked={settings.blockTrackingPixels}
@@ -97,7 +94,6 @@ export function MailDisplaySettingsPanel({
         />
 
         <SettingToggleRow
-          icon={ExternalLink}
           label="Confirm links before opening"
           description="Shows where a link goes. Suspicious links always ask."
           checked={settings.confirmExternalLinks}
@@ -111,7 +107,6 @@ export function MailDisplaySettingsPanel({
 
       <PaletteSection label="Attachments">
         <SettingToggleRow
-          icon={Paperclip}
           label="List inline images as attachments"
           description="Show CID inline images in the attachment chips above the body"
           checked={!settings.hideInlineImageAttachments}
@@ -123,7 +118,6 @@ export function MailDisplaySettingsPanel({
         />
 
         <SettingToggleRow
-          icon={Image}
           label="Attachment image previews"
           description="Show hover previews for image and PDF attachments"
           checked={settings.attachmentImagePreviewsEnabled}

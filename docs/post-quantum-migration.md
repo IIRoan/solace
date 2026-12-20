@@ -31,7 +31,15 @@ Both Calendar and Mail require **app/runtime 1.0.10**. Rebuild and install both 
 
 Calendar writes only `notification_keys_v2`, including derived keys for older reminders. Mail uses only `mail_preview_auth_v1`. The app deletes the obsolete single key and full session cookie on launch, even offline. Neither extension reads those items. No account root, mailbox, message, reminder or recovery kit is deleted by the upgrade.
 
-### Release evidence for #263 and #264
+### Rollout record for #263 and #264
+
+On 2026-12-20 the API (2/2), jobs (1/1), notifications (2/2) and web (2/2) were ready on `4f6e744a` before the settings and notification cleanup. The earlier migration rollout and second-device verification are tracked in [#265](https://github.com/IIRoan/solace/issues/265).
+
+- Repeated read-only checks covered six accounts and six linked mailboxes. Four had account key 2, vault 3 and the current directory and wrapping algorithms. The owner confirmed that both remaining accounts on key 1 and vault 1 are disposable development accounts and excluded them from this rollout. Both were left untouched. No in-scope activation or recovery-kit renewal was pending.
+- The owner confirmed installed-device and push checks for Calendar and Mail 1.0.10. The web tests separately cover password sign-in in a fresh browser, replacement-kit recovery, encrypted drafts, Sent copies and attachment downloads.
+- These counts record this rollout only. Never subtract a fixed number from future counts or treat an older version as evidence that an account is disposable. Historical readers and keys stay in place under #274 and #291.
+
+### Release verification checklist
 
 1. Before and after rollout, record the running API, jobs, notifications and web revisions and ready replica counts. Confirm both installed builds and their extension versions match the release. Keep only revisions, aggregate counts and generic outcomes.
 2. With read-only access, count accounts missing a password envelope separately from envelopes whose `key_version` differs from 2 or whose wrapped key is empty. For linked directory entries include missing vaults, empty wrapped secrets, a vault version other than 3, a wrapper other than `e2ee-account-key-v2` or a directory algorithm other than `openpgp-mldsa65-ed25519-mlkem768-x25519`. Count obsolete recovery kits separately. Repeat after a new sign-in and sync. Report exclusions separately and only when confirmed by the owner. Stop for unresolved accounts and follow [Existing development data](#existing-development-data).

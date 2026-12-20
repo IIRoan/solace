@@ -12,7 +12,6 @@ import {
   Folder,
   Inbox,
   OctagonAlert,
-  Plus,
   Send,
   Trash2,
 } from "lucide-react";
@@ -397,7 +396,6 @@ export function MailboxManager({
     <PaletteView title="Mailboxes" onBack={onBack}>
       <PaletteSection>
         <PaletteNavRow
-          icon={Plus}
           label="New mailbox"
           trailing={null}
           onClick={() => onNavigateTo("mailbox-create")}

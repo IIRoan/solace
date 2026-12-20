@@ -10,11 +10,9 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
-  FileText,
   Globe,
   Link2,
   Loader2,
-  Plus,
   RefreshCw,
 } from "lucide-react";
 import type { PaletteView } from "@/components/command-palette/constants";
@@ -68,12 +66,10 @@ export function SubscriptionListView({
     >
       <PaletteSection label="Actions">
         <PaletteNavRow
-          icon={Plus}
           label="Add External Feed"
           onClick={() => goToSubView("subscriptions-add-feed")}
         />
         <PaletteNavRow
-          icon={Globe}
           label="Browse Holiday Calendars"
           description={
             publicHolidaySubscriptions.length > 0
@@ -83,7 +79,6 @@ export function SubscriptionListView({
           onClick={() => goToSubView("subscriptions-holidays")}
         />
         <PaletteNavRow
-          icon={FileText}
           label="Import .ics File"
           onClick={() => goToSubView("subscriptions-import-ics")}
         />

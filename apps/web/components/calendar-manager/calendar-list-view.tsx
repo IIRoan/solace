@@ -3,7 +3,7 @@ import {
   getColorSwatchValue,
   useCalendarContext,
 } from "@workspace/ui/components/calendar";
-import { ChevronRight, Eye, EyeOff, Globe, Plus } from "lucide-react";
+import { ChevronRight, Eye, EyeOff } from "lucide-react";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import {
   PaletteEmptyState,
@@ -121,12 +121,10 @@ export function CalendarListView({
     >
       <PaletteSection label="Actions">
         <PaletteNavRow
-          icon={Plus}
           label="Create New Calendar"
           onClick={onCreate}
         />
         <PaletteNavRow
-          icon={Globe}
           label="Public & External Feeds"
           onClick={() => onGoToSubscriptions()}
         />

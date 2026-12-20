@@ -11,7 +11,6 @@ import {
   PaletteSectionLabel,
   PaletteSegmentedControl,
   PaletteSelect,
-  PaletteSelectRow,
   PaletteSettingRow,
   PaletteView,
 } from "@/components/command-palette/palette-ui";
@@ -175,7 +174,7 @@ export function MailReadingSettings({
             updateList({ threadExpandInList: !list.threadExpandInList })
           }
         />
-        <PaletteSelectRow
+        <PaletteSettingRow
           label="Mark as read delay"
           description="How long before an opened message is marked as read"
         >
@@ -189,8 +188,8 @@ export function MailReadingSettings({
               updateList({ markAsReadDelay })
             }
           />
-        </PaletteSelectRow>
-        <PaletteSelectRow
+        </PaletteSettingRow>
+        <PaletteSettingRow
           label="After archiving or deleting"
           description="What opens next after the current message leaves the list"
         >
@@ -202,8 +201,8 @@ export function MailReadingSettings({
             options={MAIL_AUTO_ADVANCE_OPTIONS}
             onValueChange={(autoAdvance) => updateList({ autoAdvance })}
           />
-        </PaletteSelectRow>
-        <PaletteSelectRow
+        </PaletteSettingRow>
+        <PaletteSettingRow
           label="Undo toast duration"
           description="How long the undo button stays after deleting or archiving"
         >
@@ -217,7 +216,7 @@ export function MailReadingSettings({
               updateList({ undoToastDurationMs: Number(value) })
             }
           />
-        </PaletteSelectRow>
+        </PaletteSettingRow>
       </PaletteSection>
 
       <PaletteSection label="Keyboard">

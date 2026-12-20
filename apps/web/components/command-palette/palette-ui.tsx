@@ -373,7 +373,7 @@ export function PaletteSettingRow({
         ) : null}
       </div>
       {children ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           {children}
         </div>
       ) : null}
@@ -399,7 +399,7 @@ export function PaletteSegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-muted p-[3px] ring-1 ring-inset ring-border/60 dark:bg-background/65"
+      className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-[10px] bg-muted p-[3px] ring-1 ring-inset ring-border/60 dark:bg-background/65"
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -437,7 +437,7 @@ export function PaletteDayChips({
   onToggle: (dayValue: number) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1" role="group" aria-label="Working days">
+    <div className="inline-flex max-w-full flex-wrap items-center gap-1" role="group" aria-label="Working days">
       {days.map((day) => {
         const active = selected.includes(day.value);
         return (
@@ -525,26 +525,28 @@ export function PaletteNavRow({
       ) : leading ? (
         <PaletteIconBox>{leading}</PaletteIconBox>
       ) : null}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span
-          className={cn(
-            "truncate text-[14px] leading-[1.35] font-medium",
-            muted ? "text-muted-foreground" : "text-foreground",
-          )}
-        >
-          {label}
+      <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span
+            className={cn(
+              "text-[14px] leading-[1.35] font-medium [overflow-wrap:anywhere]",
+              muted ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {label}
+          </span>
+          {description ? (
+            <span className="mt-0.5 line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
+              {description}
+            </span>
+          ) : null}
         </span>
-        {description ? (
-          <span className="mt-0.5 truncate text-[13px] leading-[1.35] text-muted-foreground">
-            {description}
+        {value !== undefined && value !== null ? (
+          <span className="mt-1 text-[13.5px] tabular-nums text-muted-foreground [overflow-wrap:anywhere] sm:mt-0 sm:max-w-[50%] sm:text-right">
+            {value}
           </span>
         ) : null}
       </span>
-      {value !== undefined && value !== null ? (
-        <span className="shrink-0 text-[13.5px] tabular-nums text-muted-foreground">
-          {value}
-        </span>
-      ) : null}
       {checked !== undefined ? (
         checked && <Check className="size-4 shrink-0 text-accent" />
       ) : trailing === undefined ? (
@@ -581,40 +583,6 @@ export function PaletteField({
           {hint}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/** Settings row with a compact control on the right. */
-export function PaletteSelectRow({
-  icon: Icon,
-  label,
-  description,
-  children,
-}: {
-  icon?: ComponentType<{ className?: string }>;
-  label: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={PALETTE_STATIC_ROW_CLASS}>
-      {Icon ? (
-        <PaletteIconBox>
-          <Icon className="size-4" />
-        </PaletteIconBox>
-      ) : null}
-      <div className="min-w-0 flex-1">
-        <span className="block text-[14px] leading-[1.35] font-medium text-foreground">
-          {label}
-        </span>
-        {description ? (
-          <span className="mt-0.5 block text-[13px] leading-[1.35] text-muted-foreground">
-            {description}
-          </span>
-        ) : null}
-      </div>
-      {children}
     </div>
   );
 }

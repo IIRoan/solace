@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useState } from "react";
-import { FileText, Plus } from "lucide-react";
 import {
   EMPTY_MAIL_TEMPLATE_DRAFT,
   MAIL_TEMPLATES_DESCRIPTION,
@@ -78,7 +77,6 @@ export function MailTemplatesPanel({ goBack }: { goBack: () => void }) {
     >
       <PaletteSection>
         <PaletteNavRow
-          icon={Plus}
           label="New template"
           disabled={templates.length >= MAIL_TEMPLATE_LIMITS.count}
           description={
@@ -97,7 +95,6 @@ export function MailTemplatesPanel({ goBack }: { goBack: () => void }) {
           {templates.map((template) => (
             <PaletteNavRow
               key={template.id}
-              icon={FileText}
               label={template.name}
               description={mailTemplatePreview(template)}
               onClick={() =>
