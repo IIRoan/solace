@@ -6,7 +6,7 @@ import { cn } from "@workspace/ui/lib/utils";
 
 import { Avatar, AvatarFallback, AvatarImage } from "./avatar";
 
-/** A profile picture, else a verified brand logo or letter tile for organisations, else a person's stamp. */
+/** A profile picture, else a sender logo or letter tile for organisations, else a person's stamp. */
 export function IdentityAvatar({
   email,
   name,
@@ -20,7 +20,7 @@ export function IdentityAvatar({
   email?: string | null;
   name?: string | null;
   src?: string | null;
-  /** A verified BIMI logo from the API; never a URL on another host. */
+  /** Bundled artwork or a verified BIMI logo for an authenticated sender. */
   logo?: string | null;
   className?: string;
   title?: string;

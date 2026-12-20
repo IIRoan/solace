@@ -3,7 +3,8 @@ import {
   getTrustedAuthResultsHeader,
   type MailAuthResultsFields,
 } from "./mail-auth-results";
-import { getEmailDomain } from "./mail-addresses";
+import { getEmailDomain, normalizeEmailAddress } from "./mail-addresses";
+import product from "./product-info.json";
 import type { MailSimpleLoginFields } from "./mail-simplelogin";
 
 /** The headers a list row needs to decide on a sender logo, cheap enough to fetch with every row. */
@@ -92,7 +93,9 @@ export function senderStamp(seed: string | null | undefined): SenderStamp {
   };
 }
 
-/** A logo may show only when our MX saw DMARC pass under an enforcing policy for exactly the From domain. */
+export const SOLACE_LOGO_DOMAIN = product.mailDomain;
+
+/** The receiving mail server must verify DMARC under an enforcing policy for the exact From domain. */
 export function verifiedSenderLogoDomain(message: SenderLogoFields): string | null {
   if (message.from?.length !== 1) return null;
   if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() === "forward") return null;
@@ -120,5 +123,10 @@ export function senderLogoDomainFor(
   message: SenderLogoFields | null | undefined,
 ): string | null {
   const domain = message ? verifiedSenderLogoDomain(message) : null;
-  return domain && getEmailDomain(email ?? "") === domain ? domain : null;
+  if (!domain || !email || getEmailDomain(email) !== domain) return null;
+  if (domain === SOLACE_LOGO_DOMAIN) {
+    const system = `noreply@${domain}`;
+    if (normalizeEmailAddress(email) !== system || normalizeEmailAddress(message?.from?.[0]?.email ?? "") !== system) return null;
+  }
+  return domain;
 }
