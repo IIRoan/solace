@@ -16,7 +16,6 @@ pbkdf2.workspace = true
 percent-encoding.workspace = true
 pgp.workspace = true
 rand.workspace = true
-rand08.workspace = true
 regex-lite.workspace = true
 reqwest.workspace = true
 rsa.workspace = true

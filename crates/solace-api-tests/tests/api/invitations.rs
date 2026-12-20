@@ -363,7 +363,7 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         (outsider.as_str(), outsider.as_str()),
     ] {
         let mail = sent_mail(&app, email, 1).await;
-        assert_eq!(mail.len(), 1, "{email}");
+        assert_eq!(mail.len(), 1);
         let mail = &mail[0];
         assert_eq!(
             mail.subject, "Invitation: Planning @ Mon Mar 2, 2099 · 10:00 AM – 11:00 AM (CET)",

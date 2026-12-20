@@ -17,7 +17,7 @@ const CERTIFICATE: &str =
 #[test]
 fn independently_encrypted_messages_use_distinct_nonzero_salts() {
     let (certificate, _) = SignedPublicKey::from_string(CERTIFICATE).unwrap();
-    let mut rng = rand08::thread_rng();
+    let mut rng = rand::rng();
     let mut salts = Vec::new();
     for _ in 0..2 {
         let mut builder = MessageBuilder::from_bytes("", b"synthetic salt regression".as_slice())
@@ -97,7 +97,6 @@ fn ml_dsa87_signatures_require_both_components() {
 }
 
 #[test]
-#[ignore = "Upstream ml-dsa 0.0.4 has CVE-2026-24850; rerun when rpgp/rpgp#573 lands"]
 fn ml_dsa_rejects_repeated_hint_indices() {
     let key = ml_dsa65_ed25519::SecretKey::try_from_bytes([7; 32], [11; 32]).unwrap();
     let public = MlDsa65Ed25519PublicParams::from(&key);

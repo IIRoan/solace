@@ -6,7 +6,9 @@ use pgp::composed::{Deserializable, SignedPublicKey};
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::packet::{PublicKey, Signature, SignatureConfig, SignatureType, SignatureVersion, UserId};
 use pgp::ser::Serialize;
-use pgp::types::{Duration, KeyDetails, KeyVersion, SignedUser, Tag, Timestamp, VerifyingKey};
+use pgp::types::{
+    ExpirationDuration, KeyDetails, KeyVersion, SignedUser, Tag, Timestamp, VerifyingKey,
+};
 use solace_api_types::SuccessMessage;
 use solace_api_types::mail::{MailAccountId, MailKeyRotationRequest, MailSignup};
 
@@ -311,11 +313,10 @@ fn in_force(signature: &Signature, now: u32) -> bool {
 }
 
 /// Whether `start` plus `lifetime` is still ahead of `now`; no lifetime, or zero, never expires.
-fn within(start: u32, lifetime: Option<Duration>, now: u32) -> bool {
-    match lifetime.map(Duration::as_secs) {
-        None | Some(0) => true,
-        Some(lifetime) => u64::from(start) + u64::from(lifetime) > u64::from(now),
-    }
+fn within(start: u32, lifetime: Option<ExpirationDuration>, now: u32) -> bool {
+    lifetime
+        .and_then(ExpirationDuration::as_secs)
+        .is_none_or(|seconds| u64::from(start) + u64::from(seconds) > u64::from(now))
 }
 
 fn is_certification(signature: &Signature) -> bool {
