@@ -36,7 +36,7 @@ describe("mail auth results", () => {
 
   it("parses SPF, DKIM, and DMARC from one header", () => {
     const results = parseAuthResults(
-      "mx.solace.onl; dkim=pass header.d=simplelogin.co; spf=softfail; dmarc=bestguesspass",
+      "mx.solace.onl; dkim=pass header.d=simplelogin.co; spf=softfail; dmarc=pass",
     );
     expect(results).toEqual({ spf: "fail", dkim: "pass", dmarc: "pass" });
     expect(resolveAuthBadgeTone(results)).toBe("fail");
@@ -49,6 +49,20 @@ describe("mail auth results", () => {
     expect(tone("spf=pass; dkim=pass; dmarc=temperror")).toBe("neutral");
     expect(tone("dkim=pass")).toBe("neutral");
     expect(tone("spf=pass; dkim=pass")).toBe("pass");
+  });
+
+  it("accepts verified DKIM and DMARC without inventing an SPF result for local mail", () => {
+    const header = "mx.solace.onl; dkim=pass header.d=solace.onl; dmarc=pass header.from=solace.onl policy.dmarc=reject";
+    expect(getMailAuthNotice({ "header:Authentication-Results:asText:all": [header] })).toMatchObject({
+      label: "Validation passed",
+      summary: ["DKIM: pass", "DMARC: pass"],
+    });
+    const tone = (value: string) => resolveAuthBadgeTone(parseAuthResults(value));
+    expect(tone("dkim=pass; dmarc=bestguesspass")).toBe("neutral");
+    expect(tone("dkim=pass; dmarc=fail")).toBe("fail");
+    expect(tone("dkim=fail; dmarc=pass")).toBe("fail");
+    expect(tone("dkim=pass; dmarc=pass; spf=temperror")).toBe("neutral");
+    expect(tone("dkim=pass; dmarc=pass; spf=fail")).toBe("fail");
   });
 
   it("keeps a failed or missing DKIM check visible for verified senders", () => {
