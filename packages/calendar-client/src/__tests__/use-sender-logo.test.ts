@@ -1,0 +1,57 @@
+import { describe, expect, it, jest } from "@jest/globals";
+import { senderLogoDomainFor } from "@workspace/calendar-core";
+import { senderLogoBrands } from "../sender-logo-domains";
+import { resolveSenderLogo } from "../use-sender-logo";
+
+function domainFor(email: string, dmarc: string, forward = false) {
+  return senderLogoDomainFor(email, {
+    from: [{ email }],
+    "header:Authentication-Results:asText:all": [`mx.solace.test; dmarc=${dmarc} policy.dmarc=reject`],
+    "header:X-Solace-SimpleLogin:asText": forward ? "forward" : null,
+  });
+}
+
+describe("sender logo lookup", () => {
+  it("uses different local images for authenticated GitHub, Twitch and Solace mail without a network lookup", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => null) };
+    const logos = new Set<string | null>();
+    for (const domain of ["github.com", "twitch.tv", "solace.onl"]) {
+      const sender = domainFor(`noreply@${domain}`, `pass header.from=${domain}`);
+      const logo = await resolveSenderLogo(api, sender);
+      expect(logo).toMatch(/^data:image\/webp;base64,UklGR/);
+      logos.add(logo);
+    }
+    expect(logos.size).toBe(3);
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
+  it("does not grant a bundled logo to a failed, unrelated or forwarded sender", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => null) };
+    const email = "noreply@github.com";
+    for (const domain of [
+      domainFor(email, "fail header.from=github.com"),
+      domainFor(email, "pass header.from=other.example"),
+      domainFor(email, "pass header.from=github.com", true),
+    ]) {
+      expect(await resolveSenderLogo(api, domain)).toBeNull();
+    }
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
+  it("keeps BIMI for domains outside the exact list, including unlisted subdomains", async () => {
+    const api = { getMailSenderLogo: jest.fn(async (domain: string) => domain === "wise.com" ? "verified" : null) };
+    for (const domain of ["tenant.github.com", "github.com.example", "notgithub.com", "gmail.com"]) {
+      expect(await resolveSenderLogo(api, domain)).toBeNull();
+      expect(api.getMailSenderLogo).toHaveBeenLastCalledWith(domain);
+    }
+    expect(await resolveSenderLogo(api, "wise.com")).toBe("verified");
+  });
+
+  it("ships just the images named by the domain list", async () => {
+    const { default: logos } = await import("../sender-logos.json");
+    expect(new Set(Object.keys(logos))).toEqual(new Set(senderLogoBrands.values()));
+    for (const logo of Object.values(logos)) {
+      expect(logo).toMatch(/^data:image\/webp;base64,UklGR/);
+    }
+  });
+});

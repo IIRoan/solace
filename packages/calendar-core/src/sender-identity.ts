@@ -3,7 +3,8 @@ import {
   getTrustedAuthResultsHeader,
   type MailAuthResultsFields,
 } from "./mail-auth-results";
-import { getEmailDomain } from "./mail-addresses";
+import { getEmailDomain, normalizeEmailAddress } from "./mail-addresses";
+import product from "./product-info.json";
 import type { MailSimpleLoginFields } from "./mail-simplelogin";
 
 /** The headers a list row needs to decide on a sender logo, cheap enough to fetch with every row. */
@@ -120,5 +121,10 @@ export function senderLogoDomainFor(
   message: SenderLogoFields | null | undefined,
 ): string | null {
   const domain = message ? verifiedSenderLogoDomain(message) : null;
-  return domain && getEmailDomain(email ?? "") === domain ? domain : null;
+  if (!domain || !email || getEmailDomain(email) !== domain) return null;
+  if (domain === product.mailDomain) {
+    const system = `noreply@${domain}`;
+    if (normalizeEmailAddress(email) !== system || normalizeEmailAddress(message?.from?.[0]?.email ?? "") !== system) return null;
+  }
+  return domain;
 }

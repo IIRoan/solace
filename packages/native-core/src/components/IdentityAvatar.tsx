@@ -14,7 +14,7 @@ import { calendarApiService, getAuthHeaders } from "@workspace/native-core/lib/a
 import { API_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
-/** A profile picture, else a verified brand logo or letter tile for organisations, else a person's stamp. */
+/** A profile picture, else a sender logo or letter tile for organisations, else a person's stamp. */
 export function IdentityAvatar({
   email,
   name,

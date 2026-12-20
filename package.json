@@ -25,6 +25,7 @@
     "dev:notifications": "cargo xtask dev notifications",
     "lint": "bun run check:rules && bun run notices --check && bun run --cwd packages/mail-editor check:webview && cd apps/web && bun run lint && cd ../native-calendar && bun run lint && cd ../native-mail && bun run lint && cd ../../packages/native-core && bun run lint && cd ../ui && bun run lint",
     "check:rules": "bun run scripts/check-repo-rules.ts",
+    "sender-logos": "bun run scripts/sender-logos.ts",
     "notices": "bun run scripts/third-party-notices.ts",
     "lint:react-doctor": "bun run --cwd apps/web lint:react-doctor && bun run --cwd packages/ui lint:react-doctor",
     "typecheck": "tsc -p scripts && tsc -p e2e/web && cd apps/web && bun run typecheck",
@@ -54,6 +55,8 @@
     "jest-environment-jsdom": "30.5.2",
     "prettier": "3.9.10",
     "react-doctor": "^0.9.22",
+    "sharp": "0.35.5",
+    "simple-icons": "16.41.0",
     "typescript": "5.9.3"
   },
   "engines": {

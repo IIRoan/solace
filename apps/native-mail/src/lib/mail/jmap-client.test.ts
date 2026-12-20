@@ -709,6 +709,29 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
   });
 
+  it("asks for the sender authentication and forwarding headers in the inbox and both server searches", async () => {
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
+      jsonOk({
+        methodResponses: [
+          ["Email/query", { ids: [], total: 0 }, "q1"],
+          ["Email/get", { list: [] }, "g1"],
+        ],
+      }),
+    );
+    const client = createClient(fetcher);
+    await client.getMailboxMessages(session, "inbox");
+    await client.searchMailboxMessages(session, "inbox", "receipt");
+    await client.searchMailboxMessagesWithFilter(session, "inbox", { hasAttachment: true });
+
+    for (const [, init] of fetcher.mock.calls) {
+      const get = parseJmapRequest(init).methodCalls[1][1];
+      expect(get.properties).toEqual(expect.arrayContaining([
+        "header:Authentication-Results:asText:all",
+        "header:X-Solace-SimpleLogin:asText",
+      ]));
+    }
+  });
+
   it("prefixes plain mailbox search words without doubling wildcards", async () => {
     const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
       jsonOk({
