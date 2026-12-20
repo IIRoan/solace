@@ -1,3 +1,5 @@
+import { suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
+import { jmapDownloadContract } from "../../../../../packages/calendar-client/src/__tests__/jmap-download-contract";
 import { mailboxNameMigrationContract } from "../../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
 import {
   buildBearerAuthHeader,
@@ -31,6 +33,7 @@ beforeEach(() => {
 });
 
 mailboxNameMigrationContract((options) => new StalwartJmapClient(options));
+jmapDownloadContract((fetcher) => new StalwartJmapClient({ baseUrl: "https://mail.example.com", accessToken: "example", fetcher }), suspendSessionData);
 
 describe("buildBearerAuthHeader", () => {
   it("prefixes and trims the access token", () => {

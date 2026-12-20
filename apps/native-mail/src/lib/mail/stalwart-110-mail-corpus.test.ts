@@ -221,6 +221,47 @@ it.each(fixtures.records)(
   },
 );
 
+it("only exposes attachments after a resumed encrypted message authenticates", async () => {
+  const record = fixtures.records.find((row) => row.name === "ecc-inbound");
+  if (!record) throw new Error("Inbound fixture missing");
+  await loadKey("ecc");
+  const original = fixtures.readCiphertext(record);
+  const open = async (ciphertext: string) => {
+    const bytes = new TextEncoder().encode(ciphertext);
+    const cut = Math.floor(bytes.length / 2);
+    const resumed = new StalwartJmapClient({
+      baseUrl: "https://mail.example.test",
+      accessToken: "example",
+      fetcher: async (_, init) => {
+        const headers = new Headers(init?.headers);
+        const start = headers.has("If-Range") ? cut : 0;
+        if (start) expect(headers.get("Range")).toBe(`bytes=${cut}-${bytes.length - 1}`);
+        return new Response(start ? bytes.slice(cut) : bytes.slice(0, cut), {
+          status: 206,
+          headers: {
+            ETag: '"stable"',
+            "Content-Range": `bytes ${start}-${bytes.length - 1}/${bytes.length}`,
+          },
+        });
+      },
+    });
+    return decryptPgpMimeMessage({
+      ...runtime,
+      client: resumed,
+      session: {
+        ...runtime.session,
+        downloadUrl: "https://mail.example.test/jmap/download/{accountId}/{blobId}/{name}",
+        primaryAccounts: { "urn:ietf:params:jmap:mail": runtime.accountId },
+      },
+    }, record.message.id, record.message.bodyStructure);
+  };
+  const result = await open(original);
+  expect(result.attachments?.[0]?.name).toBe("synthetic-notes.txt");
+  const altered = original.replace(/[A-Za-z0-9+/]{60}/, (line) =>
+    `${line[0] === "A" ? "B" : "A"}${line.slice(1)}`);
+  await expect(open(altered)).rejects.toThrow();
+});
+
 it("rejects unrelated keys and corrupted target packets in the actual native decryptor", async () => {
   const record = fixtures.records.find(
     (candidate) => candidate.name === "ecc-inbound",

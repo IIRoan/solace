@@ -140,7 +140,7 @@ async fn cors_reflects_only_trusted_origins() {
             .headers()
             .get("access-control-expose-headers")
             .and_then(|v| v.to_str().ok()),
-        Some("Set-Cookie, Server-Timing")
+        Some("Set-Cookie, Server-Timing, Accept-Ranges, Content-Range, ETag")
     );
 
     let mut untrusted = vec!["https://evil.example", "http://192.0.2.1:8081"];
@@ -207,7 +207,7 @@ async fn cors_reflects_only_trusted_origins() {
     assert_eq!(
         value("access-control-allow-headers").as_deref(),
         Some(
-            "Content-Type, Authorization, Cookie, X-Requested-With, Accept, Origin, X-Solace-Encryption-Version, X-Solace-Account-Key-Version"
+            "Content-Type, Authorization, Cookie, X-Requested-With, Accept, Origin, X-Solace-Encryption-Version, X-Solace-Account-Key-Version, Range, If-Range"
         )
     );
     assert_eq!(value("access-control-max-age").as_deref(), Some("86400"));

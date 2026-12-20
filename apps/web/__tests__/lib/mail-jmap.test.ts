@@ -1,3 +1,5 @@
+import { clearActiveE2eeSession } from "@/lib/e2ee-session";
+import { jmapDownloadContract } from "../../../../packages/calendar-client/src/__tests__/jmap-download-contract";
 import { mailboxNameMigrationContract } from "../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
 import { clearMailSendAttempts, discardMailSendAttempt } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
@@ -27,6 +29,7 @@ beforeEach(() => {
 });
 
 mailboxNameMigrationContract((options) => new StalwartJmapClient(options));
+jmapDownloadContract((fetcher) => new StalwartJmapClient({ baseUrl: "https://mail.example.com", accessToken: "example", fetcher }), clearActiveE2eeSession);
 
 describe("mail JMAP helpers", () => {
   it("builds a bearer auth header from an access token", () => {
@@ -1818,5 +1821,35 @@ describe("discarded compose authorization", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     await expect(client.sendMessage(session, input)).rejects.toThrow("finished");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("keeps the byte offset and validator across an OAuth refresh", async () => {
+  const part = (text: string, start: number) => new Response(text, {
+    status: 206,
+    headers: { ETag: '"stable"', "Content-Range": `bytes ${start}-5/6` },
+  });
+  const fetcher = jest.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+    .mockResolvedValueOnce(part("abc", 0))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(part("def", 3));
+  let token = "first";
+  const client = new StalwartJmapClient({
+    baseUrl: "https://mail.example.com",
+    getAccessToken: () => token,
+    onUnauthorized: () => { token = "second"; },
+    fetcher,
+  });
+  const text = await client.getBlobAsText({
+    apiUrl: "https://mail.example.com/jmap/",
+    downloadUrl: "https://mail.example.com/jmap/download/{accountId}/{blobId}/{name}",
+    accounts: { n: {} },
+    primaryAccounts: { "urn:ietf:params:jmap:mail": "n" },
+  }, "blob");
+  expect(text).toBe("abcdef");
+  expect(fetcher.mock.calls[2]?.[1]?.headers).toEqual({
+    Authorization: "Bearer second",
+    "If-Range": '"stable"',
+    Range: "bytes=3-5",
   });
 });

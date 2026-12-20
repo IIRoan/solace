@@ -29,6 +29,7 @@ tokio.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+encodify.workspace = true
 solace-server = { workspace = true, features = ["test-support"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

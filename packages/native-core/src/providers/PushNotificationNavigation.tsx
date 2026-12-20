@@ -7,24 +7,26 @@ import { queryClient } from "./QueryProvider";
 import {
   extractPushTapData,
   type PushTapHandler,
+  type PushTapData,
 } from "@workspace/native-core/lib/push-notifications";
 
 let consumedLaunchNotificationResponse = false;
-let launchNotificationResponse: Promise<Notifications.NotificationResponse | null> | null = null;
+let launchNotificationResponse: Promise<Notifications.NotificationResponse | null> | null =
+  null;
 
 async function consumeLaunchNotificationResponse(
   openFromNotification: (
     notification: Notifications.Notification | null | undefined,
-    source: "launch" | "tap",
   ) => boolean,
 ): Promise<void> {
   if (consumedLaunchNotificationResponse) {
     return;
   }
-  launchNotificationResponse ??= Notifications.getLastNotificationResponseAsync();
+  launchNotificationResponse ??=
+    Notifications.getLastNotificationResponseAsync();
   const lastResponse = await launchNotificationResponse;
   if (consumedLaunchNotificationResponse) return;
-  if (!lastResponse || openFromNotification(lastResponse.notification, "launch")) {
+  if (!lastResponse || openFromNotification(lastResponse.notification)) {
     consumedLaunchNotificationResponse = true;
     launchNotificationResponse = null;
   }
@@ -42,7 +44,7 @@ export function PushNotificationNavigation({
   const routerRef = useRef(router);
   const navigationReadyRef = useRef(navigationReady);
   const handledTapIdsRef = useRef(new Set<string>());
-  const pendingRouteRef = useRef<string | null>(null);
+  const pendingTapRef = useRef<PushTapData | null>(null);
   const handlerRef = useRef(handler);
   useLayoutEffect(() => {
     routerRef.current = router;
@@ -50,11 +52,14 @@ export function PushNotificationNavigation({
     handlerRef.current = handler;
   }, [router, navigationReady, handler]);
 
+  const navigate = useCallback((data: PushTapData) => {
+    const route = handlerRef.current.route(data, queryClient);
+    handlerRef.current.invalidate(queryClient, data);
+    if (route) routerRef.current.replace(route as never);
+  }, []);
+
   const openFromNotification = useCallback(
-    (
-      notification: Notifications.Notification | null | undefined,
-      source: "launch" | "tap",
-    ) => {
+    (notification: Notifications.Notification | null | undefined) => {
       const identifier = notification?.request.identifier;
       if (identifier) {
         if (handledTapIdsRef.current.has(identifier)) {
@@ -64,33 +69,20 @@ export function PushNotificationNavigation({
       }
 
       const data = extractPushTapData(notification);
-      const route = handlerRef.current.route(data);
-      handlerRef.current.invalidate(queryClient, data);
-      if (!route) {
-        return;
-      }
-
-      const shouldDeferNavigation =
-        source === "launch" && !navigationReadyRef.current;
-      if (!shouldDeferNavigation && navigationReadyRef.current) {
-        routerRef.current.replace(route as never);
-        return;
-      }
-
-      pendingRouteRef.current = route;
+      // A cold launch must resolve the destination against the restored mailbox.
+      if (navigationReadyRef.current) navigate(data);
+      else pendingTapRef.current = data;
     },
-    [],
+    [navigate],
   );
 
   useEffect(() => {
-    if (!navigationReady || !pendingRouteRef.current) {
-      return;
-    }
-
-    const route = pendingRouteRef.current;
-    pendingRouteRef.current = null;
-    routerRef.current.replace(route as never);
-  }, [navigationReady]);
+    if (!isAuthenticated) pendingTapRef.current = null;
+    if (!navigationReady || !pendingTapRef.current) return;
+    const data = pendingTapRef.current;
+    pendingTapRef.current = null;
+    navigate(data);
+  }, [isAuthenticated, navigationReady, navigate]);
 
   useEffect(() => {
     if (!isAuthenticated || Platform.OS !== "ios") {
@@ -100,15 +92,14 @@ export function PushNotificationNavigation({
     let active = true;
     const openWhileActive = (
       notification: Notifications.Notification | null | undefined,
-      source: "launch" | "tap",
     ) => {
       if (!active) return false;
-      openFromNotification(notification, source);
+      openFromNotification(notification);
       return true;
     };
     const responseSubscription =
       Notifications.addNotificationResponseReceivedListener((response) => {
-        openWhileActive(response.notification, "tap");
+        openWhileActive(response.notification);
       });
 
     void consumeLaunchNotificationResponse(openWhileActive).catch(() => {});

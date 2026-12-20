@@ -27,7 +27,6 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 /// Past this many entries a write first drops the expired ones, so the caches stay bounded by active mailboxes.
 const CACHE_SWEEP_AT: usize = 4096;
 const RECENT_INBOUND_BACKUP_WINDOW_MS: i64 = 5 * 60 * 1000;
-const RECENT_INGEST_LOOKUP_WINDOW_MS: i64 = 2 * 60 * 1000;
 const MAX_CHANGE_PAGES: usize = 25;
 const HEADER_PROPERTIES: [&str; 9] = [
     "id",
@@ -39,16 +38,6 @@ const HEADER_PROPERTIES: [&str; 9] = [
     "keywords",
     "header:Authentication-Results:asText:all",
     "header:X-Solace-SimpleLogin:asText",
-];
-const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
-    "id",
-    "threadId",
-    "mailboxIds",
-    "from",
-    "subject",
-    "receivedAt",
-    "keywords",
-    "messageId",
 ];
 // A synced body can open without another Email/get. Include the original blob reference and server checks.
 const FULL_PROPERTIES: [&str; 19] = [
@@ -856,145 +845,37 @@ pub async fn sync_account(
     }))
 }
 
-pub struct IngestLookup<'a> {
-    pub document_id: &'a str,
-    pub subject: Option<&'a str>,
-    pub message_id: Option<&'a str>,
-    pub from_email: Option<&'a str>,
-}
-
-pub struct IngestedEmailRef {
-    pub id: String,
+pub(super) struct IngestedEmail {
     pub message_ids: Vec<String>,
     pub from_email: Option<String>,
-    /// False when the email was picked by the subject or recent-delivery heuristics.
-    pub exact_match: bool,
 }
 
-fn ingested_ref(email: Option<&Value>, exact_match: bool) -> Option<IngestedEmailRef> {
-    let email = email?;
-    let id = email
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())?;
-    Some(IngestedEmailRef {
-        id: id.to_owned(),
+pub(super) async fn ingested_email(
+    state: &AppState,
+    account_id: &str,
+    email_id: &str,
+) -> Result<Option<IngestedEmail>, AppError> {
+    let records = emails_with(
+        state,
+        account_id,
+        &[email_id.to_owned()],
+        &["id", "from", "messageId"],
+        false,
+    )
+    .await?;
+    let [email] = records.as_slice() else {
+        return Ok(None);
+    };
+    if email.get("id").and_then(Value::as_str) != Some(email_id) {
+        return Ok(None);
+    }
+    Ok(Some(IngestedEmail {
         message_ids: strings(email.get("messageId")),
         from_email: email
             .pointer("/from/0/email")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        exact_match,
-    })
-}
-
-fn normalize_message_id(value: &str) -> String {
-    let trimmed = value.trim();
-    let trimmed = trimmed.strip_prefix('<').unwrap_or(trimmed);
-    trimmed.strip_suffix('>').unwrap_or(trimmed).to_lowercase()
-}
-
-fn has_message_id(email: &Value, wanted: &str) -> bool {
-    strings(email.get("messageId"))
-        .iter()
-        .any(|candidate| normalize_message_id(candidate) == wanted)
-}
-
-async fn recent_with(
-    state: &AppState,
-    account_id: &str,
-    limit: u32,
-    properties: &[&str],
-) -> Result<Vec<Value>, AppError> {
-    let ids = recent_ids(state, account_id, limit).await?;
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    emails_with(state, account_id, &ids, properties, false).await
-}
-
-/// `resolveIngestedEmail`: the webhook's document id, then the Message-ID, the subject, and the latest delivery.
-pub async fn resolve_ingested_email(
-    state: &AppState,
-    account_id: &str,
-    lookup: &IngestLookup<'_>,
-) -> Result<Option<IngestedEmailRef>, AppError> {
-    let direct = emails_with(
-        state,
-        account_id,
-        &[lookup.document_id.to_owned()],
-        &INGEST_LOOKUP_PROPERTIES,
-        false,
-    )
-    .await?;
-    if let Some(found) = ingested_ref(direct.first(), true) {
-        return Ok(Some(found));
-    }
-    let wanted = lookup
-        .message_id
-        .map(normalize_message_id)
-        .unwrap_or_default();
-    if !wanted.is_empty() {
-        let recent = recent_with(state, account_id, 20, &INGEST_LOOKUP_PROPERTIES).await?;
-        if let Some(found) = recent.iter().find(|email| has_message_id(email, &wanted)) {
-            return Ok(ingested_ref(Some(found), true));
-        }
-    }
-    if let Some(subject) = lookup.subject.map(str::trim).filter(|s| !s.is_empty()) {
-        let query = call(
-            state,
-            "Email/query",
-            json!({"accountId": account_id, "filter": {"text": subject}, "sort": [{"property": "receivedAt", "isAscending": false}], "limit": 5}),
-        )
-        .await?;
-        let ids = strings(query.get("ids"));
-        if !ids.is_empty() {
-            let found = emails_with(
-                state,
-                account_id,
-                &ids,
-                &["id", "subject", "receivedAt", "messageId"],
-                false,
-            )
-            .await?;
-            let subject = subject.to_lowercase();
-            let exact = found.iter().find(|email| {
-                email
-                    .get("subject")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s.trim().to_lowercase() == subject)
-            });
-            return Ok(ingested_ref(exact.or(found.first()), false));
-        }
-    }
-    let recent = recent_with(state, account_id, 10, &INGEST_LOOKUP_PROPERTIES).await?;
-    let cutoff = instant::unix_millis(instant::now()) - RECENT_INGEST_LOOKUP_WINDOW_MS;
-    let window: Vec<&Value> = recent
-        .iter()
-        .filter(|email| received_ms(email).is_some_and(|at| at >= cutoff))
-        .collect();
-    if window.is_empty() {
-        return Ok(None);
-    }
-    if !wanted.is_empty()
-        && let Some(found) = window.iter().find(|email| has_message_id(email, &wanted))
-    {
-        return Ok(ingested_ref(Some(found), false));
-    }
-    if let Some(from) = lookup
-        .from_email
-        .map(|f| f.trim().to_lowercase())
-        .filter(|f| !f.is_empty())
-        && let Some(found) = window.iter().find(|email| {
-            email
-                .pointer("/from/0/email")
-                .and_then(Value::as_str)
-                .is_some_and(|e| e.trim().to_lowercase() == from)
-        })
-    {
-        return Ok(ingested_ref(Some(found), false));
-    }
-    Ok(ingested_ref(window.first().copied(), false))
+    }))
 }
 
 #[cfg(test)]
@@ -1243,85 +1124,27 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn subject_search_returns_message_ids() {
+    async fn ingest_requests_only_the_exact_message_and_reminder_headers() {
         let database = ScratchDatabase::create().await;
-        let properties = Arc::new(StdMutex::new(Vec::new()));
-        let requested = properties.clone();
-        let fake = stalwart(move |method, arguments| match method {
-            "Email/query" => (method.into(), json!({"ids": ["gc5aaabq4", "gc6aaabq5"]})),
-            "Email/get" if arguments["ids"] == json!(["1561"]) => (method.into(), json!({"list": []})),
-            "Email/get" => {
-                requested.lock().unwrap().push(arguments["properties"].clone());
-                (
-                    method.into(),
-                    json!({"list": [
-                        {"id": "gc5aaabq4", "subject": "Something else", "messageId": ["<x@example.com>"]},
-                        {"id": "gc6aaabq5", "subject": "Event reminder in 15 minutes", "messageId": ["solace-reminder.ee@solace.onl"]},
-                    ]}),
-                )
-            }
-            other => (other.into(), json!({})),
+        let fake = stalwart(|method, args| {
+            assert_eq!(method, "Email/get");
+            assert_eq!(args["properties"], json!(["id", "from", "messageId"]));
+            assert_eq!(args["ids"].as_array().unwrap().len(), 1);
+            (method.into(), json!({"list":[{"id":"b"}]}))
         })
         .await;
         let state = ready(&database, &fake, false).await;
-        let lookup = IngestLookup {
-            document_id: "1561",
-            subject: Some("Event reminder in 15 minutes"),
-            message_id: None,
-            from_email: None,
-        };
-        let found = resolve_ingested_email(&state, "acct-1", &lookup)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (
-                found.id.as_str(),
-                found.message_ids.as_slice(),
-                found.from_email,
-                found.exact_match
-            ),
-            (
-                "gc6aaabq5",
-                &["solace-reminder.ee@solace.onl".to_owned()][..],
-                None,
-                false
-            )
-        );
-        let requested = properties.lock().unwrap();
-        assert_eq!(requested.len(), 1);
         assert!(
-            requested[0]
-                .as_array()
+            ingested_email(&state, "acct-1", "c")
+                .await
                 .unwrap()
-                .contains(&json!("messageId"))
+                .is_none()
         );
-    }
-
-    #[tokio::test]
-    async fn missing_message_ids_are_an_empty_list() {
-        let database = ScratchDatabase::create().await;
-        let fake =
-            stalwart(|method, _| (method.into(), json!({"list": [{"id": "gc7aaabq6"}]}))).await;
-        let state = ready(&database, &fake, false).await;
-        let lookup = IngestLookup {
-            document_id: "1562",
-            subject: None,
-            message_id: None,
-            from_email: None,
-        };
-        let found = resolve_ingested_email(&state, "acct-1", &lookup)
+        let found = ingested_email(&state, "acct-1", "b")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            (
-                found.id.as_str(),
-                found.message_ids.len(),
-                found.from_email,
-                found.exact_match
-            ),
-            ("gc7aaabq6", 0, None, true)
-        );
+        assert!(found.message_ids.is_empty());
+        assert_eq!(found.from_email, None);
     }
 }

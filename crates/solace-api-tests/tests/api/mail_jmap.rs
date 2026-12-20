@@ -445,19 +445,48 @@ async fn uploads_and_downloads_relay_binary_bodies_unchanged() {
     assert_eq!(uploaded["accountId"], json!(owner.account_id()));
     let blob = uploaded["blobId"].as_str().expect("blob id");
 
-    let download = reqwest::Client::new()
-        .get(format!(
-            "{}/api/mail/jmap/jmap/download/{}/{blob}/file.bin?accept=application/octet-stream",
-            app.base_url,
-            owner.account_id()
-        ))
-        .bearer_auth(&token)
-        .header("x-forwarded-for", owner.user.agent.client_ip())
+    let client = reqwest::Client::new();
+    let request = || {
+        client
+            .get(format!(
+                "{}/api/mail/jmap/jmap/download/{}/{blob}/file.bin?accept=application/octet-stream",
+                app.base_url,
+                owner.account_id()
+            ))
+            .bearer_auth(&token)
+            .header("x-forwarded-for", owner.user.agent.client_ip())
+    };
+    let download = request().send().await.expect("download");
+    assert_eq!(download.status().as_u16(), 200);
+
+    assert_eq!(download.headers()["accept-ranges"], "bytes");
+    let tag = download.headers()["etag"].clone();
+    assert_eq!(download.bytes().await.expect("bytes").to_vec(), bytes);
+    let part = request()
+        .header("range", "bytes=123-")
+        .header("if-range", &tag)
         .send()
         .await
-        .expect("download");
-    assert_eq!(download.status().as_u16(), 200);
-    assert_eq!(download.bytes().await.expect("bytes").to_vec(), bytes);
+        .unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.headers()["etag"], tag);
+    assert_eq!(part.headers()["content-range"], "bytes 123-4095/4096");
+    assert_eq!(part.bytes().await.unwrap(), &bytes[123..]);
+    let changed = request()
+        .header("range", "bytes=123-")
+        .header("if-range", r#""stale""#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), 200);
+    assert_eq!(changed.bytes().await.unwrap(), bytes);
+    let outside = request()
+        .header("range", "bytes=4096-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(outside.status(), 416);
+    assert_eq!(outside.headers()["content-range"], "bytes */4096");
 }
 
 #[tokio::test]
