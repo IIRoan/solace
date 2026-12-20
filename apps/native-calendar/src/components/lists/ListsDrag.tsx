@@ -159,13 +159,11 @@ export function DraggableIdeaTile({
   sections,
   drag,
   onPress,
-  onStep,
 }: {
   idea: ListIdea;
   sections: readonly ListSection[];
   drag: ListDrag;
   onPress: () => void;
-  onStep?: () => void;
 }) {
   const { page, origin, dock, slots, dx, dy, fingerX, fingerY, near, hover, slot, lift, land } = drag.values;
   const stage = idea.content?.stage;
@@ -239,7 +237,7 @@ export function DraggableIdeaTile({
   return (
     <GestureDetector gesture={pan}>
       <View ref={drag.register(idea.id)} collapsable={false} style={drag.lifted?.idea.id === idea.id ? gapStyle.gap : undefined}>
-        <ListIdeaTile idea={idea} sections={sections} onPress={onPress} onStep={onStep} />
+        <ListIdeaTile idea={idea} sections={sections} onPress={onPress} />
       </View>
     </GestureDetector>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { Layers, Plus, type LucideProps } from "lucide-react";
+import { Layers, type LucideProps } from "lucide-react";
 import {
   groupListIdeas,
   listCountsEpisodes,
@@ -101,28 +101,27 @@ function DoingRow({
   content,
   section,
   onOpen,
-  onStep,
 }: {
   idea: ListIdea;
   content: ListItemContent;
   section: ListSection;
   onOpen: (id: string) => void;
-  onStep: (idea: ListIdea) => void;
 }) {
   const episodes = listCountsEpisodes(content);
   const progress = content.progress;
-  const finished = progress?.total !== undefined && progress.current >= progress.total;
   return (
-    <li className="flex items-center gap-1">
+    <li>
       <button
         type="button"
         onClick={() => onOpen(idea.id)}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-[11px] p-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center gap-3 rounded-[11px] p-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
       >
         <DoingPicture content={content} section={section} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-[14px] font-semibold text-foreground">{content.title}</span>
-          <span className="truncate text-[12.5px] text-muted-foreground">{listDoingSummary(content, section.label)}</span>
+          <span className="truncate text-[12.5px] text-muted-foreground tabular-nums">
+            {listDoingSummary(content, section.label)}
+          </span>
           {episodes && progress?.total ? (
             <span aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
               <span
@@ -133,34 +132,21 @@ function DoingRow({
           ) : null}
         </span>
       </button>
-      {episodes ? (
-        <button
-          type="button"
-          aria-label={`One more episode of ${content.title}`}
-          disabled={finished}
-          onClick={() => onStep(idea)}
-          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-muted text-foreground outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 max-md:size-11"
-        >
-          <Plus aria-hidden className="size-4" />
-        </button>
-      ) : null}
     </li>
   );
 }
 
-/** What is in progress, in the board's order; a show can be moved on an episode from here. */
+/** In-progress ideas follow the board's order. */
 export function DoingList({
   ideas,
   kind,
   sections,
   onOpen,
-  onStep,
 }: {
   ideas: ListIdea[];
   kind: string | null;
   sections: readonly ListSection[];
   onOpen: (id: string) => void;
-  onStep: (idea: ListIdea) => void;
 }) {
   const doing = groupListIdeas(ideas, kind, sections).doing;
   return (
@@ -180,7 +166,6 @@ export function DoingList({
                 content={idea.content}
                 section={listSectionOf(sections, idea.content.kind)}
                 onOpen={onOpen}
-                onStep={onStep}
               />
             ) : null,
           )}

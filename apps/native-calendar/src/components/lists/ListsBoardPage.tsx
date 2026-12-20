@@ -26,7 +26,6 @@ import {
   listSectionIcon,
   listSectionOf,
   listShownStages,
-  stepListProgress,
   withListMove,
   withListPlace,
   type ListIdea,
@@ -450,9 +449,6 @@ export function ListsBoardPage({
           sections={sections}
           drag={drag}
           onPress={() => onOpenIdea(idea.id)}
-          onStep={() => {
-            if (idea.content) lists.update.mutate({ id: idea.id, content: stepListProgress(idea.content, 1) });
-          }}
         />
       ))}
     </View>

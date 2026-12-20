@@ -54,7 +54,6 @@ import {
   removeListPlace,
   removeListStep,
   removeListTodo,
-  stepListProgress,
   toggleListIngredient,
   toggleListTodo,
   withListLink,
@@ -100,6 +99,7 @@ import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "@
 import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "@/lib/list-section-icons";
 import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "@/lib/lists-sheet";
 import { ListDetailTabs } from "./ListControls";
+import { ListEpisodeButtons, type EpisodeStep } from "./ListEpisodeButtons";
 import { LIST_UNAVAILABLE_MESSAGE } from "./ListIdeaTile";
 import { ListPlaceDirections, useOpenListMaps, useOpenListPlaceSearch } from "./ListPlaceSheet";
 
@@ -207,12 +207,12 @@ export function ListMorePage({ id, onClose }: { id: string; onClose: () => void 
   );
 }
 
-/** One idea opened in the drawer: its picture or date ticket, three round buttons, then a tab for each part of its kind. */
+/** One idea opened in the drawer: its picture or date ticket, quick actions, then a tab for each part of its kind. */
 export function ListIdeaPage({ id, onClose }: { id: string; onClose: () => void }) {
-  const { ideas, remove } = useNativeListIdeas();
+  const { ideas, remove, stepEpisode } = useNativeListIdeas();
   const idea = ideas.data?.find((candidate) => candidate.id === id);
 
-  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onClose={onClose} />;
+  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onStep={(delta) => stepEpisode(id, delta)} onClose={onClose} />;
   return (
     <SheetSubPage title="Idea">
       {!idea ? (
@@ -311,19 +311,14 @@ function WhereToWatchTab({ id, content, save }: { id: string; content: ListItemC
   );
 }
 
-function ProgressTab({ content, save, styles }: { content: ListItemContent; save: Save; styles: Styles }) {
+function ProgressTab({ content, save, onStep }: { content: ListItemContent; save: Save; onStep: EpisodeStep }) {
   const progress = content.progress;
   return (
     <SheetGroup>
       <SheetItem
         label={progress?.total ? `${progress.current} of ${progress.total}` : `${progress?.current ?? 0}`}
         detail="Episodes watched"
-        trailing={
-          <View style={styles.stepper}>
-            <HeaderIconButton name="minus" onPress={() => save(stepListProgress(content, -1))} accessibilityLabel="One less" />
-            <HeaderIconButton name="plus" onPress={() => save(stepListProgress(content, 1))} accessibilityLabel="One more" />
-          </View>
-        }
+        trailing={content.stage === "done" ? <ListEpisodeButtons content={content} onStep={onStep} /> : undefined}
       />
       <SheetTextField
         key={`total:${progress?.total ?? ""}`}
@@ -749,8 +744,8 @@ function Anchor({
 }
 
 /** The open tab and the jumps to a part of the page, switching tabs first when the part lives on another. */
-function useIdeaJumps(tabs: readonly ListDetailTab[]) {
-  const [tab, setTab] = useState<ListDetailTab>(tabs[0] ?? "notes");
+function useIdeaJumps(tabs: readonly ListDetailTab[], stage: ListStage) {
+  const [tab, setTab] = useState<ListDetailTab>(stage === "done" && tabs.includes("progress") ? "progress" : (tabs[0] ?? "notes"));
   const scrollRef = useRef<SheetScrollHandle>(null);
   const anchors = useRef(new Map<Jump | "body", number>());
   const pendingJump = useRef<Jump | null>(null);
@@ -985,11 +980,13 @@ function Stars({ content, save, styles, theme }: { content: ListItemContent; sav
   );
 }
 
-type ActionLook = { icon: FeatherName; label: string; accessibilityLabel?: string; disabled?: boolean };
+type ActionLook = { icon: FeatherName; label: string; accessibilityLabel?: string };
 
 type PlanWording = ReturnType<typeof listPlanWording>;
 
-function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { label: string } | null, wording: PlanWording): ActionLook {
+type SingleAction = Exclude<ListIdeaAction, { type: "episode" }>;
+
+function actionLook(action: SingleAction, content: ListItemContent, watch: { label: string } | null, wording: PlanWording): ActionLook {
   switch (action.type) {
     case "watch":
       return watch
@@ -1005,12 +1002,6 @@ function actionLook(action: ListIdeaAction, content: ListItemContent, watch: { l
       return { icon: "map-pin", label: "Places" };
     case "maps":
       return { icon: "navigation", label: "Maps", accessibilityLabel: "Open the place in Maps" };
-    case "episode": {
-      const current = content.progress?.current ?? 0;
-      const total = content.progress?.total;
-      if (total && current >= total) return { icon: "check", label: "All watched", disabled: true };
-      return { icon: "plus", label: `Episode ${current + 1}`, accessibilityLabel: `Mark episode ${current + 1} watched` };
-    }
     case "toBuy":
       return { icon: "shopping-cart", label: action.count > 0 ? `${action.count} to buy` : "Ingredients" };
     case "todos":
@@ -1027,7 +1018,6 @@ function RoundButton({
   label,
   accessibilityLabel,
   accessibilityHint,
-  disabled,
   accent,
   chevron,
   onPress,
@@ -1045,12 +1035,10 @@ function RoundButton({
   return (
     <Pressable
       onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [styles.roundButton, (pressed || disabled) && styles.pressed]}
+      style={({ pressed }) => [styles.roundButton, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: Boolean(disabled) }}
     >
       <View style={[styles.roundCircle, accent && styles.roundCircleAccent]}>
         <Feather name={icon} size={22} color={color} />
@@ -1096,10 +1084,12 @@ function FloatingButton({
 function IdeaSpotlight({
   id,
   content,
+  onStep,
   onClose,
 }: {
   id: string;
   content: ListItemContent;
+  onStep: EpisodeStep;
   onClose: () => void;
 }) {
   const openDateEvent = useNativeListEventSheet();
@@ -1116,7 +1106,7 @@ function IdeaSpotlight({
   const plate = mixWithSheet(tint.bg, 0.6, theme);
 
   const tabs = listDetailTabs(content);
-  const { tab, setTab, scrollRef, jump, measure } = useIdeaJumps(tabs);
+  const { tab, setTab, scrollRef, jump, measure } = useIdeaJumps(tabs, content.stage);
   const [added, setAdded] = useState<ListBlock[]>([]);
   const [focus, setFocus] = useState<ListBlock | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -1163,7 +1153,7 @@ function IdeaSpotlight({
         <IdeaActions
           id={id}
           content={content}
-          save={save}
+          onStep={onStep}
           jump={jump}
           onSchedule={schedule}
           onAdd={() => setChoosing(true)}
@@ -1178,7 +1168,7 @@ function IdeaSpotlight({
             </Anchor>
           ) : null}
           {tab === "watch" ? <WhereToWatchTab id={id} content={content} save={save} /> : null}
-          {tab === "progress" ? <ProgressTab content={content} save={save} styles={styles} /> : null}
+          {tab === "progress" ? <ProgressTab content={content} save={save} onStep={onStep} /> : null}
           {tab === "ingredients" ? <IngredientsTab content={content} save={save} /> : null}
           {tab === "steps" ? <StepsTab content={content} save={save} styles={styles} /> : null}
           {tab === "notes" ? (
@@ -1296,11 +1286,11 @@ function IdeaHeadline({ content, save, styles, theme }: { content: ListItemConte
   );
 }
 
-/** The idea's stage, the one thing to do with it and the next small step, as three round buttons. */
+/** The idea's stage, the one thing to do with it and the next small step, as quick actions. */
 function IdeaActions({
   id,
   content,
-  save,
+  onStep,
   jump,
   onSchedule,
   onAdd,
@@ -1309,7 +1299,7 @@ function IdeaActions({
 }: {
   id: string;
   content: ListItemContent;
-  save: Save;
+  onStep: EpisodeStep;
   jump: JumpTo;
   onSchedule: () => void;
   onAdd: () => void;
@@ -1324,7 +1314,7 @@ function IdeaActions({
   const watch = listWatchTarget(content, services.data, listOwnSite(content, preferences));
   const [main, next] = listIdeaActions(content);
 
-  const run = (action: ListIdeaAction) => {
+  const run = (action: SingleAction) => {
     switch (action.type) {
       case "watch":
         if (watch) openExternalLink(watch.url);
@@ -1342,9 +1332,6 @@ function IdeaActions({
       case "places":
         jump("places", "notes");
         return;
-      case "episode":
-        save(stepListProgress(content, 1));
-        return;
       case "toBuy":
         jump("tabs", "ingredients");
         return;
@@ -1361,6 +1348,22 @@ function IdeaActions({
     }
   };
 
+  const control = (action: ListIdeaAction, accent: boolean) => {
+    if (action.type === "episode") {
+      return (
+        <View style={styles.roundButton}>
+          <View style={styles.episodeButtons}>
+            <ListEpisodeButtons content={content} onStep={onStep} />
+          </View>
+          <Text style={styles.roundLabel} accessibilityLiveRegion="polite">
+            {content.progress?.total && content.progress.current >= content.progress.total ? "All watched" : `${content.progress?.current ?? 0} watched`}
+          </Text>
+        </View>
+      );
+    }
+    return <RoundButton {...actionLook(action, content, watch, wording)} accent={accent} onPress={() => run(action)} styles={styles} theme={theme} />;
+  };
+
   return (
     <View style={styles.actions}>
       <RoundButton
@@ -1373,8 +1376,8 @@ function IdeaActions({
         styles={styles}
         theme={theme}
       />
-      <RoundButton {...actionLook(main, content, watch, wording)} accent onPress={() => run(main)} styles={styles} theme={theme} />
-      <RoundButton {...actionLook(next, content, watch, wording)} onPress={() => run(next)} styles={styles} theme={theme} />
+      {control(main, true)}
+      {control(next, false)}
     </View>
   );
 }
@@ -1590,9 +1593,9 @@ function createStyles(theme: ThemeTokens) {
     body: {
       gap: theme.spacing["6"],
     },
-    stepper: {
-      flexDirection: "row",
-      gap: theme.spacing["1"],
+    episodeButtons: {
+      height: 56,
+      justifyContent: "center",
     },
     stars: {
       flexDirection: "row",
@@ -1703,6 +1706,7 @@ function createStyles(theme: ThemeTokens) {
       fontVariant: ["tabular-nums"],
     },
     roundLabel: {
+      fontVariant: ["tabular-nums"],
       flexShrink: 1,
       fontSize: 12,
       lineHeight: 16,
