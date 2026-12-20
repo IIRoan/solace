@@ -57,14 +57,15 @@ test("settings persist sealed across a reload; the shortcuts switch turns single
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await waitForWorkspace(page);
-  const reopened = await openSettingsPage(page, /^General$/);
+  const mobileList = await openSettingsPage(page, /^General$/);
+  const mobileGeneral = page.getByRole("dialog", { name: "General", exact: true });
   for (const name of [/^Show week numbers/, /^Compact view/]) {
-    await expect(reopened.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
+    await expect(mobileGeneral.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
   }
   await expectNoSeriousViolations(page, "settings-mobile-appearance");
-  await reopened.getByRole("button", { name: "Back", exact: true }).click();
-  await reopened.getByRole("button", { name: "Calendar", exact: true }).click();
-  await expect(reopened).toBeHidden();
+  await mobileGeneral.getByRole("button", { name: "Back", exact: true }).click();
+  await mobileList.getByRole("button", { name: "Calendar", exact: true }).click();
+  await expect(mobileList).toBeHidden();
   if (desktop) await page.setViewportSize(desktop);
   await openCalendarDefaults(page);
   await expectNoSeriousViolations(page, "settings-calendar-defaults");
