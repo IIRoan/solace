@@ -12,16 +12,16 @@ function domainFor(email: string, dmarc: string, forward = false) {
 }
 
 describe("sender logo lookup", () => {
-  it("uses different local images for authenticated GitHub, Twitch and Solace mail without a network lookup", async () => {
+  it("uses different local images for authenticated BoardGameGeek, GitHub, Twitch and Solace mail without a network lookup", async () => {
     const api = { getMailSenderLogo: jest.fn(async () => null) };
     const logos = new Set<string | null>();
-    for (const domain of ["github.com", "twitch.tv", "solace.onl"]) {
+    for (const domain of ["boardgamegeek.com", "github.com", "twitch.tv", "solace.onl"]) {
       const sender = domainFor(`noreply@${domain}`, `pass header.from=${domain}`);
       const logo = await resolveSenderLogo(api, sender);
       expect(logo).toMatch(/^data:image\/webp;base64,UklGR/);
       logos.add(logo);
     }
-    expect(logos.size).toBe(3);
+    expect(logos.size).toBe(4);
     expect(api.getMailSenderLogo).not.toHaveBeenCalled();
   });
 

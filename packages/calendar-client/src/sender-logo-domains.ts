@@ -20,6 +20,7 @@ export const senderLogoBrands = new Map<string, keyof typeof import("./sender-lo
   ["bitbucket.org", "bitbucket"],
   ["bitwarden.com", "bitwarden"],
   ["bsky.app", "bluesky"],
+  ["boardgamegeek.com", "boardgamegeek"],
   ["booking.com", "bookingdotcom"],
   ["box.com", "box"],
   ["brave.com", "brave"],
