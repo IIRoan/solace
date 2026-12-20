@@ -8,6 +8,7 @@ import {
   darkenTextColor,
   processEmailHtml,
 } from "../mail-html";
+import { TEXT_LINK_LIMIT } from "../mail-links";
 
 it("decodes folded base64 when replacing an inline image with its CID", () => {
   const result = extractComposeInlineImages('<img src="data:image/png;base64,+/ 8=">', () => "logo");
@@ -556,5 +557,44 @@ describe("known trackers", () => {
     const result = analyzeEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: false });
     expect(result.trackers).toEqual({ count: 0, hosts: [] });
     expect(processEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: false })).toContain("list-manage");
+  });
+});
+
+describe("processEmailHtml plain-text links", () => {
+  const OPENS = ' target="_blank" rel="noopener noreferrer"';
+  const process = (html: string, rewriteLink?: (link: { href: string; text: string }) => string | null) =>
+    processEmailHtml({ html, isDark: false, blockTrackingPixels: false, rewriteLink });
+
+  it("links addresses written as text and sends them through the link rewrite", () => {
+    const seen: string[] = [];
+    const processed = process("<p>Visit https://example.com/a?x=1&amp;y=2 or write ops@example.com.</p>", (link) => {
+      seen.push(link.href);
+      return null;
+    });
+    expect(processed).toContain(`<a href="https://example.com/a?x=1&amp;y=2"${OPENS}>https://example.com/a?x=1&amp;y=2</a>`);
+    expect(processed).toContain(`<a href="mailto:ops@example.com"${OPENS}>ops@example.com</a>.`);
+    expect(seen).toEqual(["https://example.com/a?x=1&y=2", "mailto:ops@example.com"]);
+  });
+
+  it("keeps every character reference in a text run it links", () => {
+    const processed = process("<p>We&rsquo;re &mdash; help@shop.example &copy; &#1605;&nbsp;x</p><p>https://shop.example/?id=1&amp;sol=2&tab=3</p>");
+    expect(processed).toContain("We\u2019re \u2014 <a");
+    expect(processed).toContain("\u00a9 \u0645\u00a0x");
+    expect(processed).toContain('href="https://shop.example/?id=1&amp;sol=2&amp;tab=3"');
+  });
+
+  it("links at most TEXT_LINK_LIMIT addresses per message", () => {
+    const html = Array.from({ length: TEXT_LINK_LIMIT + 10 }, (_, index) => `<p>a${index}@example.org</p>`).join("");
+    expect(process(html).match(/<a /g)).toHaveLength(TEXT_LINK_LIMIT);
+  });
+
+  it("leaves existing anchors, styles and markup-looking text alone", () => {
+    const processed = process(
+      '<style>.a{background:url(https://cdn.example/x.png)}</style><a href="https://a.example">https://b.example</a><p>&lt;https://c.example&gt;&nbsp;&nbsp;x</p>',
+    );
+    expect(processed).toContain("url(https://cdn.example/x.png)");
+    expect(processed).not.toContain('href="https://b.example"');
+    expect(processed).toContain(`&lt;<a href="https://c.example"${OPENS}>https://c.example</a>&gt;`);
+    expect(processed).not.toContain("<https://c.example>");
   });
 });

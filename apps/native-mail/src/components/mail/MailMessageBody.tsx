@@ -12,6 +12,7 @@ import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
   resolveReaderRemoteContent,
+  splitTextLinks,
   type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -177,7 +178,20 @@ export function MailMessageBody({
           />
         ) : quoted.text ? (
           <Text testID="mail-message-text" style={styles.bodyText} selectable>
-            {quoted.text}
+            {splitTextLinks(quoted.text).map(({ text, start, href }) =>
+              href ? (
+                <Text
+                  key={start}
+                  style={styles.link}
+                  accessibilityRole="link"
+                  onPress={() => onLinkPress({ href, text })}
+                >
+                  {text}
+                </Text>
+              ) : (
+                text
+              ),
+            )}
           </Text>
         ) : (
           <Text style={styles.mutedText}>This message has no content.</Text>
@@ -321,6 +335,10 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
 
   const text = {
     bodyText: skin.body,
+    link: {
+      color: skin.accent,
+      textDecorationLine: "underline" as const,
+    },
     mutedText: {
       textAlign: "center" as const,
       fontSize: theme.typography.fontSize.sm.size,

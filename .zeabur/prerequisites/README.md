@@ -66,9 +66,17 @@ kubectl -n solace-mail scale deployment stalwart-config --replicas=0
 
 A plan that fails is retried, and after three minutes it counts as a failed deployment. It is never followed by a reload, but the settings before the failing one are already stored and take effect at the next reload or restart, so fix or revert the plan. A setting changed by hand stays until the plan is applied again. Removing a property from the plan keeps its last value. Changed listeners and trusted proxy networks take effect after a restart of each replica.
 
-## Report completed production rollouts to GitHub
+## Report production rollouts to GitHub
 
-The [production status reporter](production-status/) uses the cluster's existing GitHub App in `builder-system`. Its installation needs Commit statuses write access to this repository. After Flux applies the release controller that records the approved revision and images on the frontend, review the reporter's server-side diff and apply it with `kubectl apply --server-side --field-manager=zeabur-kubernetes-agent -k .zeabur/prerequisites/production-status`. The reporter posts one `zeabur/production` success when all three approved images have completed their rollouts.
+The [production status reporter](production-status/) uses the cluster's existing GitHub App in `builder-system`. Its installation needs Commit statuses write access to this repository. The reporter completes pending `zeabur/production` statuses opened by the [production workflow](../../.github/workflows/solace-production.yml). A confirmed rollout also gets a success status if the workflow was skipped. Reconnecting leaves terminal statuses intact. Kubernetes retries failed migration attempts. Only a terminal Job failure closes the status for a failed migration.
+
+After merging the workflow, review the reporter's server-side diff and apply this prerequisite separately from Flux. The existing reporter can still confirm success during the upgrade. Early failure reporting requires the new script and Role. The Role adds reads of the three named Builds. BuildRun and Job names are generated, so their watch permissions cover the namespace. The reporter filters the streams by label and checks the build owner or migration name and image before reporting. It has no write access to Kubernetes.
+
+```sh
+kubectl diff --server-side --field-manager=zeabur-kubernetes-agent -k .zeabur/prerequisites/production-status
+kubectl apply --server-side --field-manager=zeabur-kubernetes-agent -k .zeabur/prerequisites/production-status
+kubectl -n builder-system rollout status deployment/solace-production-status
+```
 
 ## Recover an image rollout
 

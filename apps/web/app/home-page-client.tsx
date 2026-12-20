@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
-import Image from "next/image";
+import { Wallpaper } from "@/components/wallpaper";
 import Link from "next/link";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { LandingNavbar } from "@/components/landing/landing-navbar";
@@ -83,14 +83,7 @@ export function HomePageClient() {
 
         <div className="mx-auto w-full max-w-6xl px-6 sm:px-8 lg:px-10">
           <div className="relative aspect-[4/5] overflow-hidden rounded-2xl sm:aspect-[4/3] lg:aspect-video">
-            <Image
-              src="/assets/wallpaper.jpg"
-              alt=""
-              fill
-              preload
-              sizes="(min-width: 1152px) 1072px, 100vw"
-              className="object-cover"
-            />
+            <Wallpaper name="landing" layout="landing" />
           </div>
           <div className="relative mx-auto -mt-16 sm:-mt-[22%] sm:w-[92%] lg:-mt-[17%]">
             <AppPreview />

@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import Image from "next/image";
+import type { WallpaperName } from "@/lib/wallpapers";
+import { Wallpaper } from "@/components/wallpaper";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
 import { followPageScroll } from "@workspace/ui/lib/motion";
 
 /** Stays one viewport tall beside content of any length, with spare image height that drifts as the page scrolls. */
 export function PublicPageWallpaper({
-  src = "/assets/wallpaper.jpg",
+  name,
 }: {
-  src?: string;
+  name: WallpaperName;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
@@ -32,14 +33,7 @@ export function PublicPageWallpaper({
           ref={imageRef}
           className="absolute inset-x-0 top-0 h-[120%] transition-transform duration-300 ease-out will-change-transform"
         >
-          <Image
-            src={src}
-            alt=""
-            className="size-full object-cover"
-            fill
-            sizes="50vw"
-            unoptimized
-          />
+          <Wallpaper name={name} layout="public" />
         </div>
       </div>
     </div>

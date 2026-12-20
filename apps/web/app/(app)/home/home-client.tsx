@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type CSSProperties } from "react";
-import Image from "next/image";
+import { Wallpaper } from "@/components/wallpaper";
 import Link from "next/link";
 import {
   formatClockTime,
@@ -43,12 +43,12 @@ interface HomeWorkspaceItem {
 }
 
 const MOBILE_SKY_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim fading /assets/wallpaper3.jpeg into the bare canvas, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim fading the meadow into the bare canvas, not a styled UI surface.
   backgroundImage: "linear-gradient(to bottom, color-mix(in oklch, var(--background) 10%, transparent) 0%, color-mix(in oklch, var(--background) 46%, transparent) 52%, var(--background) 100%)",
 };
 
 const DESKTOP_WALLPAPER_SCRIM_STYLE: CSSProperties = {
-  // repo-rules-allow theme-tokens-only: photo scrim over /assets/wallpaper3.jpeg for date legibility, not a styled UI surface.
+  // repo-rules-allow theme-tokens-only: photo scrim over the meadow for date legibility, not a styled UI surface.
   backgroundImage: "linear-gradient(to top, color-mix(in oklch, var(--background) 62%, transparent) 0%, color-mix(in oklch, var(--background) 6%, transparent) 45%, color-mix(in oklch, var(--background) 14%, transparent) 100%)",
 };
 
@@ -208,14 +208,7 @@ export function HomeAppClient() {
         data-home-wallpaper
         className="pointer-events-none absolute inset-x-0 top-0 h-[44svh] max-h-[340px] min-h-[240px] overflow-hidden lg:hidden"
       >
-        <Image
-          src="/assets/wallpaper-meadow.jpg"
-          alt=""
-          fill
-          preload
-          unoptimized
-          className="object-cover object-[50%_42%]"
-        />
+        <Wallpaper name="meadow" layout="mobile" className="object-[50%_42%]" />
         <div data-home-wallpaper-shade className="absolute inset-0 bg-foreground/30 dark:bg-background/30" style={MOBILE_SKY_SCRIM_STYLE} />
       </div>
 
@@ -301,15 +294,7 @@ export function HomeAppClient() {
         className="hidden lg:block lg:w-[51%] lg:p-4 lg:pl-0"
       >
         <div className="dark relative h-full min-h-[calc(100svh-2rem)] w-full overflow-hidden rounded-[22px]">
-          {/* The tall cover crop needs the original high-resolution source, not a variant sized only to the panel's width. */}
-          <Image
-            src="/assets/wallpaper-meadow.jpg"
-            alt=""
-            fill
-            preload
-            unoptimized
-            className="object-cover object-[50%_52%]"
-          />
+          <Wallpaper name="meadow" layout="desktop" className="object-[50%_52%]" />
           <div data-home-wallpaper-shade className="absolute inset-0 bg-background/30" style={DESKTOP_WALLPAPER_SCRIM_STYLE} />
           <div className="absolute right-7 bottom-6 left-7">
             <div className="text-5xl leading-[0.95] font-[650] tracking-[-0.045em] tabular-nums text-foreground/95">

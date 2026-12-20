@@ -11,6 +11,8 @@ const context = "zeabur/production";
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount";
 const appSecret = "/var/run/secrets/zeabur-github";
 const workloadsPath = "/apis/apps/v1/namespaces/solace-mail";
+const builderPath = "/apis/builder.zeabur.com/v1alpha1/namespaces/solace-mail";
+const components = ["api", "notifications", "frontend"];
 
 export type Workload = {
   metadata: { generation: number; deletionTimestamp?: string; annotations?: Record<string, string> };
@@ -28,7 +30,52 @@ export type Workload = {
 };
 
 type Release = { revision: string; frontend: string; api: string; notifications: string };
-type Status = { context: string; state: string };
+type Status = { context: string; state: string; target_url?: string };
+type Condition = { type: string; status: string; reason?: string };
+type Build = {
+  metadata: { uid: string; generation: number };
+  spec: { source: { git?: { ref?: string } }; suspend?: boolean };
+  status?: { observedGeneration?: number; remoteRevision?: string; latestRevision?: string; latestImage?: string; lastBuildRunRef?: string };
+};
+type BuildRun = {
+  metadata: { name: string; ownerReferences?: { uid: string; controller?: boolean }[] };
+  spec: { buildRef: string; ref?: string; revision: string };
+  status?: { phase?: string };
+};
+type Migration = {
+  metadata: { name: string };
+  spec: Pick<Workload["spec"], "template">;
+  status?: { conditions?: Condition[] };
+};
+type Failure = { sha: string; description: string };
+type ReadBuild = (name: string) => Promise<Build>;
+
+function currentMaster(build: Build) {
+  if (!build.spec.suspend && build.spec.source.git?.ref === "refs/heads/master" &&
+      build.status?.observedGeneration === build.metadata.generation) return build.status;
+}
+
+export async function buildFailure(run: BuildRun, read: ReadBuild): Promise<Failure | undefined> {
+  const { buildRef, revision, ref } = run.spec;
+  const phase = run.status?.phase;
+  if (phase !== "Failed" && phase !== "Cancelled") return;
+  if (!components.includes(buildRef) || ref !== "refs/heads/master" || !/^[a-f0-9]{40}$/.test(revision)) return;
+  const build = await read(buildRef);
+  const current = currentMaster(build);
+  if (current?.remoteRevision !== revision || current.lastBuildRunRef !== run.metadata.name ||
+      !run.metadata.ownerReferences?.some((owner) => owner.controller && owner.uid === build.metadata.uid)) return;
+  return { sha: revision, description: `Solace ${buildRef} build ${phase.toLowerCase()}` };
+}
+
+export async function migrationFailure(job: Migration, read: ReadBuild): Promise<Failure | undefined> {
+  if (!job.status?.conditions?.some((c) => c.type === "Failed" && c.status === "True")) return;
+  const image = job.spec.template.spec.containers.find((c) => c.name === "migrate")?.image;
+  if (!image || !/@sha256:[a-f0-9]{64}$/.test(image)) return;
+  const { latestRevision: sha, remoteRevision, latestImage } = currentMaster(await read("api")) ?? {};
+  if (!sha || !/^[a-f0-9]{40}$/.test(sha) || sha !== remoteRevision || image !== latestImage ||
+      job.metadata.name !== `solace-migrate-${sha.slice(0, 12)}`) return;
+  return { sha, description: "Solace database migration failed" };
+}
 
 function readyImage(workload: Workload, container: string) {
   const { metadata, spec, status = {} } = workload;
@@ -101,33 +148,27 @@ async function* lines(response: Readable) {
   if (rest) yield rest;
 }
 
-export async function watchFrontend(
-  request: (path: string, timeout: number) => Promise<Readable>,
-  complete: (release: Release) => Promise<boolean>,
-  signal?: AbortSignal,
+type Watch = (path: string, timeout: number) => Promise<Readable>;
+
+async function watch<T>(
+  request: Watch, resource: string, selector: Record<string, string>, observe: (object: T) => Promise<void>, signal?: AbortSignal,
 ) {
   const parameters = new URLSearchParams({
-    fieldSelector: "metadata.name=solace-web",
+    ...selector,
     watch: "true",
     sendInitialEvents: "true",
     resourceVersionMatch: "NotOlderThan",
     allowWatchBookmarks: "true",
     timeoutSeconds: "300",
   });
-  const path = `${workloadsPath}/statefulsets?${parameters}`;
-  let reported: string | undefined;
+  const path = `${resource}?${parameters}`;
   while (!signal?.aborted) {
     try {
       const response = await request(path, 320000);
       for await (const line of lines(response)) {
-        const { type, object } = JSON.parse(line) as { type: string; object: Workload & { code?: number } };
+        const { type, object } = JSON.parse(line) as { type: string; object: T & { code?: number } };
         if (type === "ERROR") throw httpError("kubernetes", object.code);
-        if (type === "ADDED" || type === "MODIFIED") {
-          const release = completedRelease(object);
-          if (release && release.revision !== reported && await complete(release)) {
-            reported = release.revision;
-          }
-        }
+        if (type === "ADDED" || type === "MODIFIED") await observe(object);
         if (signal?.aborted) return;
       }
     } catch (error) {
@@ -135,6 +176,29 @@ export async function watchFrontend(
       await delay(5000);
     }
   }
+}
+
+export function watchFrontend(request: Watch, complete: (release: Release) => Promise<boolean>, signal?: AbortSignal) {
+  let reported: string | undefined;
+  return watch<Workload>(request, `${workloadsPath}/statefulsets`, { fieldSelector: "metadata.name=solace-web" }, async (object) => {
+    const release = completedRelease(object);
+    if (release && release.revision !== reported && await complete(release)) reported = release.revision;
+  }, signal);
+}
+
+export async function watchFailures(
+  request: Watch, read: ReadBuild, report: (failure: Failure) => Promise<void>, signal?: AbortSignal,
+) {
+  const notify = async (result: Promise<Failure | undefined>) => {
+    const failure = await result;
+    if (failure) await report(failure);
+  };
+  await Promise.all([
+    watch<BuildRun>(request, `${builderPath}/buildruns`, { labelSelector: `builder.zeabur.com/build in (${components.join(",")})` },
+      (run) => notify(buildFailure(run, read)), signal),
+    watch<Migration>(request, "/apis/batch/v1/namespaces/solace-mail/jobs", { labelSelector: "app.kubernetes.io/name=solace-migrate" },
+      (job) => notify(migrationFailure(job, read)), signal),
+  ]);
 }
 
 const jwtPart = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -178,42 +242,56 @@ async function installationToken() {
   return token;
 }
 
-export async function postSuccess(request: (path: string, body?: Status & Record<string, string>) => Promise<unknown>, sha: string) {
+export async function postResult(
+  request: (path: string, body?: Status & Record<string, string>) => Promise<unknown>, sha: string, failure?: string,
+) {
   const prior = await request(`/repos/${repository}/commits/${sha}/status?per_page=100`) as { statuses: Status[] };
-  if (prior.statuses.some((status) => status.context === context && status.state === "success")) return false;
+  const current = prior.statuses.find((status) => status.context === context);
+  // A release can finish while Actions is unavailable. Replayed failures require a pending attempt.
+  if (current && current.state !== "pending") return current.state;
+  if (!current && failure) return;
+  const actions = `https://github.com/${repository}/actions`;
+  const details = current?.target_url?.startsWith(`${actions}/runs/`) ? current.target_url : `${actions}/workflows/solace-production.yml`;
   await request(`/repos/${repository}/statuses/${sha}`, {
-    state: "success",
+    state: failure ? "failure" : "success",
     context,
-    description: "Solace rollout ready",
-    target_url: "https://solace.onl",
+    description: failure ?? "Solace rollout ready",
+    target_url: failure ? details : "https://solace.onl",
   });
-  return true;
+  return current ? "posted" : "standalone";
+}
+
+async function report(sha: string, failure?: string) {
+  const event = failure ? "deploy-failed" : "deploy-succeeded";
+  if (process.env.DRY_RUN === "true") {
+    console.info(`dry-run ${event} ${sha}`);
+    return true;
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const token = await installationToken();
+      const result = await postResult((path, body) => github(path, token, body), sha, failure);
+      if (result === "posted" || result === "standalone") console.info(`${event} ${sha}`);
+      // Recheck a standalone success on the next snapshot in case a delayed pending write raced it.
+      return result === "posted" || result === "success";
+    } catch (error) {
+      if (attempt === 5) throw error;
+      await delay(2000 * 2 ** attempt);
+    }
+  }
 }
 
 async function main() {
   const request = kubernetes(await readFile(`${serviceAccount}/ca.crt`));
-  console.info("Watching Solace frontend rollout completion");
-  await watchFrontend(request, async (release) => {
-    if (!await backendsReady(async (path) => await json(await request(path)) as Workload, release)) return false;
-    const sha = release.revision;
-    if (process.env.DRY_RUN === "true") {
-      console.info(`dry-run deploy-succeeded ${sha}`);
-      return true;
-    }
-    // Retry delivery of the completed rollout even if readiness changes later.
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const token = await installationToken();
-        if (await postSuccess((path, body) => github(path, token, body), sha)) {
-          console.info(`deploy-succeeded ${sha}`);
-        }
-        return true;
-      } catch (error) {
-        if (attempt === 5) throw error;
-        await delay(2000 * 2 ** attempt);
-      }
-    }
-  });
+  console.info("Watching Solace production rollouts");
+  await Promise.all([
+    watchFrontend(request, async (release) => {
+      if (!await backendsReady(async (path) => await json(await request(path)) as Workload, release)) return false;
+      return report(release.revision);
+    }),
+    watchFailures(request, async (name) => await json(await request(`${builderPath}/builds/${name}`)) as Build,
+      async ({ sha, description }) => { await report(sha, description); }),
+  ]);
 }
 
 if ((import.meta as ImportMeta & { main: boolean }).main) {

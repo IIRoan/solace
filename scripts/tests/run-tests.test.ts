@@ -72,7 +72,7 @@ describe("required Tests check", () => {
   const test = z.object({
     name: z.literal("Tests"),
     needs: z.array(z.string()),
-    if: z.literal("always()"),
+    if: z.literal("${{ !cancelled() }}"),
     steps: z.array(z.object({ run: z.string() })),
   });
   const { jobs } = z
@@ -143,5 +143,59 @@ describe("required Tests check", () => {
       ]),
     ).toBe(75);
     expect(checkRuns([...runs, { ...web, id: 2, status: "queued" }])).toBe(75);
+  });
+});
+
+describe("closed PR cleanup", () => {
+  const { jobs } = z.object({
+    on: z.object({ pull_request_target: z.object({ types: z.tuple([z.literal("closed")]) }) }),
+    jobs: z.object({ cancel: z.object({ steps: z.tuple([z.object({ run: z.string() })]) }) }),
+  }).parse(workflow("cancel-closed-pr"));
+
+  const candidate = {
+    id: 1, event: "pull_request", status: "queued", created_at: "2026-12-01T10:00:00Z",
+    head_repository: { id: 42 }, head_branch: "feature/one", pull_requests: [],
+  };
+
+  function cancel(open: string) {
+    const script = [
+      'gh() {',
+      '  case "$*" in',
+      '    *"/pulls "*) printf "%s" "$OPEN" ;;',
+      '    *"/actions/runs "*) printf "%s" "$RUNS" ;;',
+      '    *"/cancel "*) echo "$4" ;;',
+      '    *) exit 2 ;;',
+      '  esac',
+      '}',
+      jobs.cancel.steps[0].run,
+    ].join("\n");
+    const result = Bun.spawnSync(["bash", "-c", script], {
+      env: {
+        GITHUB_REPOSITORY: "example/solace", HEAD_OWNER: "example", PR: "7", OPEN: open,
+        HEAD_REF: candidate.head_branch, HEAD_REPO: "42", CLOSED_AT: "2026-12-01T11:00:00Z",
+        RUNS: JSON.stringify({ workflow_runs: [
+          candidate,
+          { ...candidate, id: 2, pull_requests: [{ number: 7 }], status: "in_progress" },
+          { ...candidate, id: 3, event: "push" },
+          { ...candidate, id: 4, event: "workflow_dispatch" },
+          { ...candidate, id: 5, head_repository: { id: 43 } },
+          { ...candidate, id: 6, head_branch: "other" },
+          { ...candidate, id: 7, pull_requests: [{ number: 8 }] },
+          { ...candidate, id: 8, status: "completed" },
+          { ...candidate, id: 9, created_at: "2026-12-01T11:03:00Z" },
+        ] }),
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().split("\n").filter((line) => line.endsWith("/cancel"));
+  }
+
+  it("stops only unfinished checks for the closed source, even after GitHub drops the PR link", () => {
+    expect(cancel("")).toEqual(["repos/example/solace/actions/runs/1/cancel", "repos/example/solace/actions/runs/2/cancel"]);
+  });
+
+  it("leaves a reopened or reused branch alone", () => {
+    expect(cancel("7")).toEqual([]);
+    expect(cancel("8")).toEqual([]);
   });
 });

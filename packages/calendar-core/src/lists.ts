@@ -4,6 +4,7 @@ import * as z from "./zod";
 
 export const LISTS_ACCESS_QUERY_KEY = ["lists", "access"] as const;
 export const LIST_IDEAS_QUERY_KEY = ["lists", "ideas"] as const;
+export const LIST_EPISODE_MUTATION_KEY = ["lists", "episode"] as const;
 const LIST_SEARCH_QUERY_KEY = ["lists", "search"] as const;
 const LIST_PLACE_SEARCH_QUERY_KEY = ["lists", "places"] as const;
 const LIST_PLACE_MAP_QUERY_KEY = ["lists", "place-map"] as const;
@@ -515,7 +516,8 @@ export function isListLink(value: string): boolean {
 /** How far a show in progress has got, else its section's `label` and where it happens: "6 of 28 episodes", "Play · Steam". */
 export function listDoingSummary(content: ListItemContent, label: string): string {
   const progress = content.progress;
-  if (progress && listCountsEpisodes(content)) {
+  if (listCountsEpisodes(content)) {
+    if (!progress) return "0 episodes";
     if (progress.total) return `${progress.current} of ${progress.total} episodes`;
     return progress.current === 1 ? "1 episode" : `${progress.current} episodes`;
   }
@@ -545,11 +547,19 @@ export const LIST_LINKS_MAX = 12;
 export const LIST_INGREDIENTS_MAX = 60;
 export const LIST_STEPS_MAX = 40;
 
+export function listEpisodeProgress(content: ListItemContent) {
+  const { current, total } = content.progress ?? { current: 0 };
+  return { current, total, canRemove: current > 0, canAdd: current < (total ?? LIST_PROGRESS_MAX) };
+}
+
+export function withListProgressCurrent(content: ListItemContent, count: number) {
+  const current = Math.min(content.progress?.total ?? LIST_PROGRESS_MAX, Math.max(0, count));
+  return { ...content, progress: { ...content.progress, current } };
+}
+
 /** Moves progress by `delta`, kept between 0 and the total when there is one. */
 export function stepListProgress(content: ListItemContent, delta: number): ListItemContent {
-  const progress = content.progress ?? { current: 0 };
-  const current = Math.min(progress.total ?? LIST_PROGRESS_MAX, Math.max(0, progress.current + delta));
-  return { ...content, progress: { ...progress, current } };
+  return withListProgressCurrent(content, (content.progress?.current ?? 0) + delta);
 }
 
 /** Sets or clears the total; progress past a smaller total is pulled back to it. */
