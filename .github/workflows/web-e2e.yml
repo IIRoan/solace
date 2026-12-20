@@ -97,7 +97,6 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run check
-          bun run browser
       - name: Install Chromium
         run: bunx playwright install --with-deps --only-shell chromium
       - name: Start disposable Postgres, Stalwart and avatar storage

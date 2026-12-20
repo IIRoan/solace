@@ -117,6 +117,8 @@ export async function probe(
     network: false,
     metrics: false,
     playwrightOptions: {
+      // Ubuntu's hosted runner permits the installed Chrome sandbox but blocks the downloaded headless shell.
+      channel: process.env.GITHUB_ACTIONS === "true" ? "chrome" : undefined,
       chromiumSandbox: true,
       actionTimeout: 15_000,
       navigationTimeout: 25_000,

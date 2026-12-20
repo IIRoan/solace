@@ -38,8 +38,6 @@ jobs:
         with:
           node-for: Elastic Synthetics
           install-directory: e2e/monitoring
-      - name: Install Chromium
-        run: bun run --cwd e2e/monitoring browser
       - name: Check Solace and report to Gatus
         env:
           MONITOR_EMAIL: ${{ secrets.MONITOR_EMAIL }}
