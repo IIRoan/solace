@@ -7,7 +7,6 @@ import {
   Link2,
   ListChecks,
   MapPin,
-  Minus,
   Plus,
   Star,
   Wallet,
@@ -53,7 +52,6 @@ import {
   replaceListPlace,
   removeListStep,
   removeListTodo,
-  stepListProgress,
   toggleListIngredient,
   toggleListTodo,
   withListLink,
@@ -83,6 +81,7 @@ import { deleteListIdea, useListPlan, useListWhereToWatch, useListsPreferences, 
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
 
+import { EpisodeButtons } from "./episode-buttons";
 import { ListPicture, UnavailableIdea } from "./list-tile";
 import { PlaceField } from "./place-field";
 import { SectionGlyph } from "./section-glyph";
@@ -188,20 +187,15 @@ function AddLinkForm({ nameId, onAdd }: { nameId: string; onAdd: (link: ListLink
   );
 }
 
-function ProgressStepper({ content, save }: { content: ListItemContent; save: Save }) {
+function ProgressStepper({ content, save, onStep }: { content: ListItemContent; save: Save; onStep: (delta: -1 | 1) => void }) {
   const current = content.progress?.current ?? 0;
   const total = content.progress?.total;
   return (
-    <div className="flex items-center gap-2">
-      <Button variant="outline" size="icon-sm" aria-label="One less" disabled={current === 0} onClick={() => save(stepListProgress(content, -1))}>
-        <Minus aria-hidden />
-      </Button>
-      <span className="min-w-14 text-center text-[15px] font-medium tabular-nums">
+    <div className="flex flex-wrap items-center gap-2">
+      <span aria-live="polite" className="min-w-14 text-center text-[15px] font-medium tabular-nums">
         {total ? `${current} / ${total}` : current}
       </span>
-      <Button variant="outline" size="icon-sm" aria-label="One more" disabled={total !== undefined && current >= total} onClick={() => save(stepListProgress(content, 1))}>
-        <Plus aria-hidden />
-      </Button>
+      <EpisodeButtons content={content} onStep={onStep} />
       <label className="ml-auto flex items-center gap-2 text-[13px] text-muted-foreground">
         Out of
         <input
@@ -834,12 +828,14 @@ function TabPanel({
   content,
   save,
   saveText,
+  onStep,
   onOpenSettings,
 }: {
   tab: ListDetailTab;
   idea: ListIdea;
   content: ListItemContent;
   save: Save;
+  onStep: (delta: -1 | 1) => void;
   saveText: (field: TextField, value: string) => void;
   onOpenSettings: () => void;
 }) {
@@ -847,7 +843,7 @@ function TabPanel({
     case "watch":
       return <WhereToWatch idea={idea} content={content} save={save} onOpenSettings={onOpenSettings} />;
     case "progress":
-      return <ProgressStepper key={`progress:${content.progress?.total ?? ""}`} content={content} save={save} />;
+      return <ProgressStepper key={`progress:${content.progress?.total ?? ""}`} content={content} save={save} onStep={onStep} />;
     case "ingredients":
       return <Ingredients content={content} save={save} />;
     case "steps":
@@ -935,7 +931,15 @@ export function ListDetail({
   const summary = listSourceSummary(content);
   const tabs = listDetailTabs(content);
   const panel = (tab: ListDetailTab) => (
-    <TabPanel tab={tab} idea={idea} content={content} save={save} saveText={saveText} onOpenSettings={onOpenSettings} />
+    <TabPanel
+      tab={tab}
+      idea={idea}
+      content={content}
+      save={save}
+      saveText={saveText}
+      onStep={(delta) => lists.stepEpisode(idea.id, delta)}
+      onOpenSettings={onOpenSettings}
+    />
   );
 
   return (
@@ -949,7 +953,7 @@ export function ListDetail({
       {content.stage === "done" ? <RatingPicker content={content} save={save} /> : null}
 
       {tabs.length > 1 ? (
-        <Tabs defaultValue={tabs[0]} className="mt-6">
+        <Tabs defaultValue={tabs.includes("progress") ? "progress" : tabs[0]} className="mt-6">
           <TabsList aria-label="Idea details">
             {tabs.map((tab) => (
               <TabsTrigger key={tab} value={tab}>

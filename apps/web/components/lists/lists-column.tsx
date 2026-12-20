@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { Settings2 } from "lucide-react";
-import { countListIdeasBySection, stepListProgress, type ListIdea, type ListSection } from "@workspace/calendar-core";
+import { countListIdeasBySection, type ListIdea, type ListSection } from "@workspace/calendar-core";
 import { WorkspaceHeader } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
@@ -57,9 +57,6 @@ export function ListsColumn({
   className?: string;
 }) {
   const counts = countListIdeasBySection(ideas, sections);
-  const step = (idea: ListIdea) => {
-    if (idea.content) lists.update.mutate({ id: idea.id, content: stepListProgress(idea.content, 1) });
-  };
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
       <ListsHeader className="pr-1 pl-3.5 md:h-[74px] md:pt-1 max-md:h-[60px] max-md:px-4" />
@@ -68,7 +65,7 @@ export function ListsColumn({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-3 [scrollbar-width:none] max-md:px-4">
         <KindSwitch kind={kind} total={ideas.length} counts={counts} sections={sections} onChange={onKindChange} />
-        {lists.state === "ready" ? <DoingList ideas={ideas} kind={kind} sections={sections} onOpen={onOpen} onStep={step} /> : null}
+        {lists.state === "ready" ? <DoingList ideas={ideas} kind={kind} sections={sections} onOpen={onOpen} /> : null}
       </div>
       <ConnectionStatusCard className="mx-3.5 mt-2 max-md:mx-4" />
       <div className="shrink-0 px-4 pt-2 max-md:px-[18px] max-md:pb-2">

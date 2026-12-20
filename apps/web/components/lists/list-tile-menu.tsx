@@ -1,12 +1,10 @@
 "use client";
 
-import { ArrowRightLeft, ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowRightLeft, ExternalLink, Pencil, Trash2 } from "lucide-react";
 import {
   LIST_STAGES,
   LIST_STAGE_LABELS,
-  listCountsEpisodes,
   listLinkHost,
-  stepListProgress,
   withListStage,
   type ListIdea,
   type ListItemContent,
@@ -32,8 +30,6 @@ function isListStage(value: string): value is ListStage {
 }
 
 function IdeaItems({ content, save, onOpen }: { content: ListItemContent; save: Save; onOpen: () => void }) {
-  const progress = content.progress;
-  const stepping = content.stage === "doing" && listCountsEpisodes(content);
   return (
     <>
       <ContextMenuItem onSelect={onOpen}>
@@ -61,15 +57,6 @@ function IdeaItems({ content, save, onOpen }: { content: ListItemContent; save: 
           </ContextMenuRadioGroup>
         </ContextMenuSubContent>
       </ContextMenuSub>
-      {stepping ? (
-        <ContextMenuItem
-          disabled={progress?.total !== undefined && progress.current >= progress.total}
-          onSelect={() => save(stepListProgress(content, 1))}
-        >
-          <Plus />
-          One more episode
-        </ContextMenuItem>
-      ) : null}
       {content.source ? (
         <ContextMenuItem asChild>
           <a href={content.source.url} target="_blank" rel="noopener noreferrer">
@@ -83,7 +70,7 @@ function IdeaItems({ content, save, onOpen }: { content: ListItemContent; save: 
   );
 }
 
-/** The right-click menu of a board tile: edit, move, step an episode, open its page and delete. */
+/** The right-click menu of a board tile: edit, move, open its page and delete. */
 export function ListTileMenu({
   idea,
   save,
