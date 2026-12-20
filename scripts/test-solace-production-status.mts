@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import {
-  backendsReady, buildFailure, completedRelease, migrationFailure, postResult, rolloutFailure, watchFailures, watchFrontend, type Workload,
+  backendsReady, buildFailure, completedRelease, migrationFailure, postResult, watchFailures, watchFrontend, type Workload,
 } from "../.zeabur/prerequisites/production-status/report.mts";
 import { waitForProduction } from "./wait-for-solace-production.mts";
 
@@ -58,7 +58,27 @@ test("verify the controller's approved images and completed rollouts", async () 
   assert.equal(await backendsReady(read, release), false);
 });
 
-test("the reporter only closes pending attempts and never overwrites a terminal result", async () => {
+test("the reporter can confirm success without Actions, but cannot replay a failure without a pending run", async () => {
+  const statuses: Record<string, string>[] = [];
+  const request = async (_path: string, body?: Record<string, string>) => {
+    if (body) statuses.unshift(body);
+    return { statuses };
+  };
+  await postResult(request, sha, "stale failure");
+  assert.equal(statuses.length, 0);
+  assert.equal(await postResult(request, sha), "standalone");
+  assert.equal(await postResult(request, sha), "success");
+  assert.deepEqual(statuses.map((entry) => entry.state), ["success"]);
+  statuses.unshift({ context, state: "pending", target_url: runUrl });
+  assert.equal(await postResult(request, sha), "posted");
+  assert.equal(statuses[0].state, "success");
+  const queued = workflow();
+  queued.publish("success");
+  await queued.wait();
+  assert.deepEqual(queued.writes, []);
+});
+
+test("the reporter closes pending attempts and never overwrites a terminal result", async () => {
   const writes: { path: string; body: Record<string, string> }[] = [];
   let statuses: Record<string, string>[] = [];
   const request = async (path: string, body?: Record<string, string>) => {
@@ -69,8 +89,6 @@ test("the reporter only closes pending attempts and never overwrites a terminal 
     return { statuses };
   };
   const pending = { context: "zeabur/production", state: "pending", target_url: runUrl };
-  await postResult(request, sha, "stale failure");
-  assert.equal(writes.length, 0);
   statuses = [pending];
   assert.equal(await postResult(request, sha), "posted");
   await postResult(request, sha);
@@ -171,24 +189,12 @@ test("migration retries and old jobs never fail a new rollout", async () => {
   assert.equal(await migrationFailure(job, async () => build), undefined);
 });
 
-test("progress failures require the observed generation and the exact approved backend image", async () => {
-  const conditions = [{ type: "Progressing", status: "False", reason: "ProgressDeadlineExceeded" }];
-  const stalled = workload({ conditions, readyReplicas: 0 }, { name: "api", image: tag });
-  assert.equal((await rolloutFailure(stalled, "api", async () => build))?.sha, sha);
-  assert.equal(await rolloutFailure(stalled, "notifications", async () => build), undefined);
-  stalled.status.observedGeneration--;
-  assert.equal(await rolloutFailure(stalled, "api", async () => build), undefined);
-  stalled.status.observedGeneration++;
-  stalled.spec.template.spec.containers[0].image += "-old";
-  assert.equal(await rolloutFailure(stalled, "api", async () => build), undefined);
-});
-
 const runUrl = "https://github.com/IIRoan/solace/actions/runs/42";
 const context = "zeabur/production";
 
 function workflow() {
   let time = 0;
-  let master = sha;
+  let unavailable = false;
   const statuses: { state: string; context: string; creator: { login: string }; description?: string }[] = [];
   const writes: string[] = [];
   const request: Parameters<typeof waitForProduction>[2] = async (path, body) => {
@@ -198,8 +204,10 @@ function workflow() {
       assert.equal(body.context, context);
       statuses.unshift({ ...body, creator: { login: "github-actions[bot]" } });
       writes.push(body.state);
-    } else if (path === "/git/ref/heads/master") return { object: { sha: master } };
-    else assert.equal(path, `/commits/${sha}/statuses?per_page=100`);
+    } else {
+      if (unavailable) throw new Error("status service unavailable");
+      assert.equal(path, `/commits/${sha}/statuses?per_page=100`);
+    }
     return statuses;
   };
   const publish = (state: string, description?: string) =>
@@ -212,7 +220,7 @@ function workflow() {
       await tick?.();
     },
   });
-  return { statuses, writes, publish, wait, request, supersede: () => { master = "b".repeat(40); } };
+  return { statuses, writes, publish, wait, request, outage: (active: boolean) => { unavailable = active; } };
 }
 
 test("Actions waits for the Zeabur app on this SHA and preserves a completed release on rerun", async () => {
@@ -247,8 +255,8 @@ test("a failed build reaches the waiting Actions job through the Kubernetes watc
     controller.abort();
   }, controller.signal);
   await assert.rejects(job.wait(tick), /Solace api build failed/);
-  assert.equal(paths.length, 4);
-  assert.ok(paths.some((path) => path.includes("fieldSelector=metadata.name=notifications")));
+  assert.equal(paths.length, 2);
+  assert.ok(paths.some((path) => path.includes("labelSelector=builder.zeabur.com/build")));
   assert.ok(paths.some((path) => path.includes("labelSelector=app.kubernetes.io/name=solace-migrate")));
   await assert.rejects(job.wait(), /Solace api build failed/);
   assert.deepEqual(job.writes, ["pending"]);
@@ -256,20 +264,85 @@ test("a failed build reaches the waiting Actions job through the Kubernetes watc
   assert.deepEqual(job.writes, ["pending", "pending"]);
 });
 
-test("timeouts and superseded deployments publish failure and fail the workflow", async () => {
+test("a backend progress deadline during migration retries leaves time for recovery", async () => {
+  const job = workflow();
+  let minutes = 0;
+  await job.wait(async () => {
+    minutes++;
+    if (minutes === 10) {
+      const stop = new AbortController();
+      const stalled = workload({ readyReplicas: 0 }, { name: "api", image: tag });
+      const status = { ...stalled.status, conditions: [{ type: "Progressing", status: "False", reason: "ProgressDeadlineExceeded" }] };
+      const request = async (path: string) => {
+        if (path.includes("/deployments?")) return Readable.from([JSON.stringify({ type: "MODIFIED", object: { ...stalled, status } })]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        stop.abort();
+        return Readable.from([]);
+      };
+      await watchFailures(request, async () => build, async () => {
+        job.publish("failure");
+        stop.abort();
+      }, stop.signal);
+      assert.equal(job.statuses[0].state, "pending");
+    }
+    if (minutes === 35) job.publish("success");
+  });
+  assert.equal(minutes, 35);
+  assert.deepEqual(job.writes, ["pending"]);
+});
+
+test("a newer push cannot terminate the previous commit's in-flight rollout", async () => {
+  const job = workflow();
+  await waitForProduction(sha, runUrl, async (path, body) => {
+    if (path === "/git/ref/heads/master") return { object: { sha: "b".repeat(40) } };
+    return job.request(path, body);
+  }, { pause: async () => { job.publish("success"); } });
+  assert.deepEqual(job.writes, ["pending"]);
+});
+
+test("timeouts publish failure and a terminal migration failure fails the workflow", async () => {
   const timedOut = workflow();
   await assert.rejects(timedOut.wait(), /timed out after 60 minutes/);
   assert.deepEqual(timedOut.writes, ["pending", "failure"]);
   assert.match(timedOut.statuses[0].description ?? "", /timed out/);
-  const old = workflow();
-  await assert.rejects(old.wait(old.supersede), /superseded/);
-  assert.deepEqual(old.writes, ["pending", "failure"]);
   const failed = workflow();
   await assert.rejects(failed.wait(() => { failed.publish("failure", "Solace database migration failed"); }), /migration failed/);
   assert.deepEqual(failed.writes, ["pending"]);
 });
 
-test("a cancelled workflow or failed master lookup does not strand a pending status", async () => {
+test("temporary GitHub read failures keep the same attempt pending and preserve the original deadline", async () => {
+  const job = workflow();
+  let minute = 0;
+  await job.wait(() => {
+    minute++;
+    job.outage(minute < 3);
+    if (minute === 3) job.publish("success");
+  });
+  assert.equal(minute, 3);
+  assert.deepEqual(job.writes, ["pending"]);
+  const timedOut = workflow();
+  minute = 0;
+  await assert.rejects(timedOut.wait(() => timedOut.outage(++minute < 60)), /timed out/);
+  assert.equal(minute, 60);
+  assert.deepEqual(timedOut.writes, ["pending", "failure"]);
+});
+
+test("a lost response to a pending write cannot replace a reporter result on retry", async () => {
+  const job = workflow();
+  let minute = 0;
+  await waitForProduction(sha, runUrl, async (path, body) => {
+    const result = await job.request(path, body);
+    if (body?.state === "pending") throw new Error("response lost");
+    return result;
+  }, {
+    pause: async () => {
+      if (++minute === 2) job.publish("success");
+    },
+  });
+  assert.deepEqual(job.writes, ["pending"]);
+});
+
+test("a cancelled workflow does not strand a pending status", async () => {
   const job = workflow();
   const controller = new AbortController();
   await assert.rejects(waitForProduction(sha, runUrl, job.request, {
@@ -277,10 +350,4 @@ test("a cancelled workflow or failed master lookup does not strand a pending sta
   }));
   assert.deepEqual(job.writes, ["pending", "failure"]);
   assert.match(job.statuses[0].description ?? "", /cancelled/);
-  const broken = workflow();
-  await assert.rejects(waitForProduction(sha, runUrl, async (path, body) => {
-    if (path === "/git/ref/heads/master") throw new Error("ref unavailable");
-    return broken.request(path, body);
-  }), /ref unavailable/);
-  assert.deepEqual(broken.writes, ["pending", "failure"]);
 });

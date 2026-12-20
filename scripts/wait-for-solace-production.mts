@@ -19,6 +19,7 @@ export async function waitForProduction(
     const statuses = await request(`/commits/${sha}/statuses?per_page=100`) as Status[];
     return statuses.find((entry) => entry.context === context);
   };
+  const pendingHere = (status?: Status) => status?.state === "pending" && status.target_url === runUrl;
   const finished = (status?: Status, recheck = false) => {
     if (status?.creator?.login !== "zeabur-local[bot]") return false;
     if (!recheck && (status.state === "failure" || status.state === "error")) {
@@ -27,34 +28,32 @@ export async function waitForProduction(
     return status.state === "success";
   };
 
-  // A queued workflow may start after the cluster has already reported this revision.
-  if (finished(await latest(), retry)) return;
-  await post("pending", "Waiting for the Solace production rollout");
-  let failure = "Could not verify the Solace production rollout";
-  try {
-    while (!signal?.aborted) {
-      const ref = await request("/git/ref/heads/master") as { object: { sha: string } };
-      if (finished(await latest())) return;
-      const remaining = deadline - now();
-      if (remaining <= 0 || ref.object.sha !== sha) {
-        failure = remaining <= 0 ? `Solace rollout timed out after ${timeoutMinutes} minutes`
-          : "Solace rollout superseded by a newer master commit";
-        break;
+  // A newer push can arrive while this exact commit is still finishing its rollout.
+  let started = false;
+  while (!signal?.aborted && now() < deadline) {
+    const current = await latest().catch(() => null);
+    if (current !== null) {
+      if (finished(current, !started && retry)) return;
+      if (!started) {
+        // A lost response can hide a successful write. Read the status again before retrying.
+        started = pendingHere(current) || await post("pending", "Waiting for the Solace production rollout").then(() => true, () => false);
+        if (!started) console.warn("Could not post pending. Retrying within the original deadline.");
       }
-      const ms = Math.min(interval, remaining);
-      if (pause) await pause(ms);
-      else await sleep(ms, undefined, { signal });
+    } else {
+      console.warn("Could not read the deployment status. Retrying within the original deadline.");
     }
-    throw new Error(failure);
-  } catch (error) {
-    // Close only our pending status, leaving a concurrent terminal result intact.
-    const current = await latest();
-    if (finished(current)) return;
-    if (current?.state === "pending" && current.target_url === runUrl) {
-      await post("failure", signal?.aborted ? "Solace rollout check cancelled" : failure);
-    }
-    throw error;
+    const ms = Math.min(interval, deadline - now());
+    if (ms <= 0 || signal?.aborted) break;
+    if (pause) await pause(ms);
+    else await sleep(ms, undefined, { signal }).catch((error) => { if (!signal?.aborted) throw error; });
   }
+
+  // Close only our pending status, leaving a concurrent terminal result intact.
+  const current = await latest();
+  if (finished(current)) return;
+  const reason = signal?.aborted ? "Solace rollout check cancelled" : `Solace rollout timed out after ${timeoutMinutes} minutes`;
+  if (!current || pendingHere(current)) await post("failure", reason);
+  throw new Error(reason);
 }
 
 async function github(path: string, body?: Write) {
@@ -73,7 +72,7 @@ async function github(path: string, body?: Write) {
     }).catch(() => undefined);
     if (response?.ok) return response.json();
     await response?.body?.cancel();
-    if (attempt === 3 || (response && response.status < 500 && response.status !== 429)) {
+    if (body?.state === "pending" || attempt === 3 || (response && response.status < 500 && response.status !== 429)) {
       throw new Error(`GitHub deployment status request failed (${response?.status ?? "network"})`);
     }
     await sleep(2000 * 2 ** attempt);

@@ -26,7 +26,6 @@ export type Workload = {
     terminatingReplicas?: number;
     currentRevision?: string;
     updateRevision?: string;
-    conditions?: Condition[];
   };
 };
 
@@ -68,33 +67,14 @@ export async function buildFailure(run: BuildRun, read: ReadBuild): Promise<Fail
   return { sha: revision, description: `Solace ${buildRef} build ${phase.toLowerCase()}` };
 }
 
-// Keel may deploy the tag without the builder's digest. Never infer the commit from a tag prefix.
-function imageRevision(build: Build, image?: string) {
-  const { latestRevision, remoteRevision, latestImage } = currentMaster(build) ?? {};
-  if (!latestRevision || !/^[a-f0-9]{40}$/.test(latestRevision) ||
-      latestRevision !== remoteRevision || !latestImage || !image) return;
-  const [tag, digest] = latestImage.split("@");
-  if (!/^sha256:[a-f0-9]{64}$/.test(digest ?? "")) return;
-  const repository = tag.replace(/:[^/]+$/, "");
-  if ([latestImage, tag, `${repository}@${digest}`].includes(image)) return latestRevision;
-}
-
 export async function migrationFailure(job: Migration, read: ReadBuild): Promise<Failure | undefined> {
   if (!job.status?.conditions?.some((c) => c.type === "Failed" && c.status === "True")) return;
   const image = job.spec.template.spec.containers.find((c) => c.name === "migrate")?.image;
-  const sha = imageRevision(await read("api"), image);
-  if (sha && job.metadata.name === `solace-migrate-${sha.slice(0, 12)}`) {
-    return { sha, description: "Solace database migration failed" };
-  }
-}
-
-export async function rolloutFailure(workload: Workload, component: "api" | "notifications", read: ReadBuild): Promise<Failure | undefined> {
-  if (workload.metadata.deletionTimestamp || workload.status?.observedGeneration !== workload.metadata.generation ||
-      !workload.status?.conditions?.some((c) => c.type === "Progressing" && c.status === "False" && c.reason === "ProgressDeadlineExceeded")) return;
-  const name = component === "api" ? "api" : "worker";
-  const image = workload.spec.template.spec.containers.find((c) => c.name === name)?.image;
-  const sha = imageRevision(await read(component), image);
-  if (sha) return { sha, description: `Solace ${component} rollout exceeded its progress deadline` };
+  if (!image || !/@sha256:[a-f0-9]{64}$/.test(image)) return;
+  const { latestRevision: sha, remoteRevision, latestImage } = currentMaster(await read("api")) ?? {};
+  if (!sha || !/^[a-f0-9]{40}$/.test(sha) || sha !== remoteRevision || image !== latestImage ||
+      job.metadata.name !== `solace-migrate-${sha.slice(0, 12)}`) return;
+  return { sha, description: "Solace database migration failed" };
 }
 
 function readyImage(workload: Workload, container: string) {
@@ -218,10 +198,6 @@ export async function watchFailures(
       (run) => notify(buildFailure(run, read)), signal),
     watch<Migration>(request, "/apis/batch/v1/namespaces/solace-mail/jobs", { labelSelector: "app.kubernetes.io/name=solace-migrate" },
       (job) => notify(migrationFailure(job, read)), signal),
-    watch<Workload>(request, `${workloadsPath}/deployments`, { fieldSelector: "metadata.name=solace-api" },
-      (workload) => notify(rolloutFailure(workload, "api", read)), signal),
-    watch<Workload>(request, `${workloadsPath}/deployments`, { fieldSelector: "metadata.name=notifications" },
-      (workload) => notify(rolloutFailure(workload, "notifications", read)), signal),
   ]);
 }
 
@@ -271,17 +247,18 @@ export async function postResult(
 ) {
   const prior = await request(`/repos/${repository}/commits/${sha}/status?per_page=100`) as { statuses: Status[] };
   const current = prior.statuses.find((status) => status.context === context);
-  // Only an open workflow attempt accepts events, including snapshots replayed after a reconnect.
-  if (current?.state !== "pending") return current?.state;
+  // A release can finish while Actions is unavailable. Replayed failures require a pending attempt.
+  if (current && current.state !== "pending") return current.state;
+  if (!current && failure) return;
   const actions = `https://github.com/${repository}/actions`;
-  const details = current.target_url?.startsWith(`${actions}/runs/`) ? current.target_url : `${actions}/workflows/solace-production.yml`;
+  const details = current?.target_url?.startsWith(`${actions}/runs/`) ? current.target_url : `${actions}/workflows/solace-production.yml`;
   await request(`/repos/${repository}/statuses/${sha}`, {
     state: failure ? "failure" : "success",
     context,
     description: failure ?? "Solace rollout ready",
     target_url: failure ? details : "https://solace.onl",
   });
-  return "posted";
+  return current ? "posted" : "standalone";
 }
 
 async function report(sha: string, failure?: string) {
@@ -294,7 +271,8 @@ async function report(sha: string, failure?: string) {
     try {
       const token = await installationToken();
       const result = await postResult((path, body) => github(path, token, body), sha, failure);
-      if (result === "posted") console.info(`${event} ${sha}`);
+      if (result === "posted" || result === "standalone") console.info(`${event} ${sha}`);
+      // Recheck a standalone success on the next snapshot in case a delayed pending write raced it.
       return result === "posted" || result === "success";
     } catch (error) {
       if (attempt === 5) throw error;
