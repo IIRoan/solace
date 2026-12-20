@@ -1,8 +1,9 @@
 require ["variables", "editheader", "relational", "comparator-i;ascii-numeric", "vnd.stalwart.expressions"];
 
-# Only this script may set the Solace markers.
+# Never accept a local system or forwarding marker supplied over SMTP.
 deleteheader "X-Solace-SimpleLogin";
 deleteheader "X-Solace-Original-From";
+deleteheader "X-Solace-System";
 
 # DKIM-aligned simplelogin.co forward whose replies can only go to reverse aliases.
 if not allof (

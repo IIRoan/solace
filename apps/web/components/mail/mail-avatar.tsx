@@ -11,7 +11,7 @@ export function SenderAvatar({
 }: {
   email: string;
   name?: string;
-  /** The mail this sender wrote; its logo shows only when its From is this address and passed DMARC. */
+  /** The mail this sender wrote; its logo shows only for the authenticated sender. */
   message?: SenderLogoFields | null;
   className?: string;
 }) {

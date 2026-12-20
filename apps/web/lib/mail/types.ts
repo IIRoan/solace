@@ -155,6 +155,7 @@ const jmapEmailMessageSchema = z.object({
   "header:List-Unsubscribe:asURLs": jmapOptional(z.array(z.string()).optional()),
   "header:List-Unsubscribe-Post:asText": jmapOptional(z.string().optional()),
   "header:Authentication-Results:asText:all": jmapHeaderValuesSchema.optional(),
+  "header:X-Solace-System:asText:all": jmapHeaderValuesSchema.optional(),
   "header:Received": jmapHeaderValuesSchema.optional(),
   "header:DKIM-Signature": jmapHeaderValuesSchema.optional(),
 });

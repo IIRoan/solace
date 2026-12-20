@@ -1,5 +1,6 @@
 import {
   AUTH_RESULTS_JMAP_PROPERTY,
+  SYSTEM_SENDER_JMAP_PROPERTY,
   getTrustedAuthResultsHeader,
   type MailAuthResultsFields,
 } from "./mail-auth-results";
@@ -10,6 +11,7 @@ import type { MailSimpleLoginFields } from "./mail-simplelogin";
 /** The headers a list row needs to decide on a sender logo, cheap enough to fetch with every row. */
 export const SENDER_LOGO_JMAP_PROPERTIES = [
   AUTH_RESULTS_JMAP_PROPERTY,
+  SYSTEM_SENDER_JMAP_PROPERTY,
   "header:X-Solace-SimpleLogin:asText",
 ] as const;
 
@@ -93,13 +95,22 @@ export function senderStamp(seed: string | null | undefined): SenderStamp {
   };
 }
 
-/** A logo may show only when our MX saw DMARC pass under an enforcing policy for exactly the From domain. */
+const SYSTEM_ADDRESS = `noreply@${product.mailDomain}`;
+
+/** External mail requires an enforcing DMARC pass. Only Stalwart can mark an internal noreply submission. */
 export function verifiedSenderLogoDomain(message: SenderLogoFields): string | null {
   if (message.from?.length !== 1) return null;
   if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() === "forward") return null;
-  const domain = getEmailDomain(message.from[0]?.email ?? "");
+  const from = normalizeEmailAddress(message.from[0]?.email ?? "");
+  const domain = getEmailDomain(from);
+  if (!domain || (domain === product.mailDomain && from !== SYSTEM_ADDRESS)) return null;
   const header = getTrustedAuthResultsHeader(message);
-  if (!domain || !header) return null;
+  if (!header) {
+    // Internal JMAP delivery has no MX result. A marker must never override one.
+    const marker = message[SYSTEM_SENDER_JMAP_PROPERTY];
+    if (from !== SYSTEM_ADDRESS || message[AUTH_RESULTS_JMAP_PROPERTY]?.length) return null;
+    return marker?.length === 1 && marker[0] === "noreply" ? domain : null;
+  }
   const dmarc = header
     .toLowerCase()
     .split(";")
@@ -122,9 +133,6 @@ export function senderLogoDomainFor(
 ): string | null {
   const domain = message ? verifiedSenderLogoDomain(message) : null;
   if (!domain || !email || getEmailDomain(email) !== domain) return null;
-  if (domain === product.mailDomain) {
-    const system = `noreply@${domain}`;
-    if (normalizeEmailAddress(email) !== system || normalizeEmailAddress(message?.from?.[0]?.email ?? "") !== system) return null;
-  }
+  if (domain === product.mailDomain && normalizeEmailAddress(email) !== SYSTEM_ADDRESS) return null;
   return domain;
 }

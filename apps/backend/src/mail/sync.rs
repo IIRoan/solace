@@ -29,7 +29,7 @@ const CACHE_SWEEP_AT: usize = 4096;
 const RECENT_INBOUND_BACKUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 const RECENT_INGEST_LOOKUP_WINDOW_MS: i64 = 2 * 60 * 1000;
 const MAX_CHANGE_PAGES: usize = 25;
-const HEADER_PROPERTIES: [&str; 9] = [
+const HEADER_PROPERTIES: [&str; 10] = [
     "id",
     "threadId",
     "mailboxIds",
@@ -39,6 +39,7 @@ const HEADER_PROPERTIES: [&str; 9] = [
     "keywords",
     "header:Authentication-Results:asText:all",
     "header:X-Solace-SimpleLogin:asText",
+    "header:X-Solace-System:asText:all",
 ];
 const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
     "id",
@@ -51,7 +52,7 @@ const INGEST_LOOKUP_PROPERTIES: [&str; 8] = [
     "messageId",
 ];
 // A synced body can open without another Email/get. Include the original blob reference and server checks.
-const FULL_PROPERTIES: [&str; 19] = [
+const FULL_PROPERTIES: [&str; 20] = [
     "id",
     "blobId",
     "size",
@@ -66,6 +67,7 @@ const FULL_PROPERTIES: [&str; 19] = [
     "bcc",
     "header:Authentication-Results:asText:all",
     "header:X-Solace-SimpleLogin:asText",
+    "header:X-Solace-System:asText:all",
     "bodyStructure",
     "bodyValues",
     "textBody",
@@ -1115,6 +1117,7 @@ pub(super) mod tests {
             ),
             "Email/get" if arguments["fetchAllBodyValues"] == json!(true) => {
                 let properties = arguments["properties"].as_array().unwrap();
+                assert!(properties.contains(&json!("header:X-Solace-System:asText:all")));
                 assert!(properties.contains(&json!("blobId")));
                 assert!(properties.contains(&json!("size")));
                 *counted.lock().unwrap() += 1;
@@ -1124,6 +1127,7 @@ pub(super) mod tests {
                 let properties = arguments["properties"].as_array().unwrap();
                 assert!(properties.contains(&json!("header:Authentication-Results:asText:all")));
                 assert!(properties.contains(&json!("header:X-Solace-SimpleLogin:asText")));
+                assert!(properties.contains(&json!("header:X-Solace-System:asText:all")));
                 (
                     method.into(),
                     json!({"state": "email-state-2", "list": [{"id": "in-1", "subject": "Lunch", "mailboxIds": {"mb-inbox": true}, "from": [{"email": "a@example.com", "name": "Sam"}]}]}),

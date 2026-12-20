@@ -129,6 +129,7 @@ describe("parseMailRealtimeEvent", () => {
               "header:Received": [],
               "header:DKIM-Signature": null,
               "header:Authentication-Results:asText:all": ["mx; dkim=pass"],
+              "header:X-Solace-System:asText:all": ["noreply"],
             },
           ],
         },
@@ -141,5 +142,6 @@ describe("parseMailRealtimeEvent", () => {
     expect(record?.["header:Received"]).toBeUndefined();
     expect(record?.["header:DKIM-Signature"]).toBeUndefined();
     expect(record?.["header:Authentication-Results:asText:all"]).toEqual(["mx; dkim=pass"]);
+    expect(record?.["header:X-Solace-System:asText:all"]).toEqual(["noreply"]);
   });
 });

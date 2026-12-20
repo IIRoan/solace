@@ -6,12 +6,45 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { CONFIG_DIR, planEntry, readApiKey, readPlan } from "./plan.mts";
-import { CORE, MAIL, PASSWORD, withTarget } from "./probe-subject-search.mts";
+import { CORE, getSession, jmapClient, MAIL, PASSWORD, waitUntil, withTarget } from "./probe-subject-search.mts";
 
 const FORBIDDEN = ["x:Account/get", "x:ApiKey/set", "x:Log/query", "x:Role/set", "Email/query", "Mailbox/get"];
 const [CLI_IMAGE = "", RELOAD_IMAGE] = readFileSync(join(CONFIG_DIR, "deployment.yaml"), "utf8").match(/(?<=image: ).+/g) ?? [];
 
 const { values } = parseArgs({ options: { image: { type: "string", default: "localhost/solace-test-stalwart" } } });
+
+/** Local submission has no inbound authentication result. Only the server may set the system marker. */
+async function probeSystemMail(base: string) {
+  const accountId = (await getSession(base)).primaryAccounts[MAIL];
+  const jmap = jmapClient(base, [CORE, MAIL, "urn:ietf:params:jmap:submission"]);
+  const [boxes, identities] = await jmap(["Mailbox/get", { accountId }], ["Identity/get", { accountId }]);
+  const box = (role: string) => boxes.list.find((item) => item.role === role)?.id ?? "";
+  const sender = "noreply@solace.test";
+  const marker = "header:X-Solace-System:asText:all";
+  for (const from of [sender, "other@solace.test"]) {
+    const subject = from === sender ? "System marker" : "Different author";
+    const email = {
+      mailboxIds: { [box("drafts")]: true }, keywords: { $draft: true },
+      from: [{ email: from }], to: [{ email: sender }], subject,
+      "header:X-Solace-System:asText": "supplied",
+      textBody: [{ partId: "t", type: "text/plain" }], bodyValues: { t: { value: "Local delivery" } },
+    };
+    const envelope = { mailFrom: { email: sender }, rcptTo: [{ email: sender }] };
+    const submission = { identityId: identities.list[0].id, emailId: "#email", envelope };
+    const [, sent] = await jmap(
+      ["Email/set", { accountId, create: { email } }],
+      ["EmailSubmission/set", { accountId, create: { submission }, onSuccessDestroyEmail: ["#submission"] }],
+    );
+    assert.ok(sent.created?.submission);
+    const ids = await waitUntil(async () => {
+      const [found] = await jmap(["Email/query", { accountId, filter: { inMailbox: box("inbox"), subject } }]);
+      assert.equal(found.ids.length, 1);
+      return found.ids;
+    });
+    const [delivered] = await jmap(["Email/get", { accountId, ids, properties: [marker] }]);
+    assert.deepEqual(delivered.list[0][marker] ?? [], from === sender ? ["noreply"] : []);
+  }
+}
 
 await withTarget(values.image, async ({ base, network, server }) => {
   const cli = (login: Record<string, string>, args: string[], input = "") => {
@@ -51,6 +84,14 @@ await withTarget(values.image, async ({ base, network, server }) => {
   const snapshot = cli(administrator, ["snapshot", "--allow-unresolved", unresolved, ...objects]);
   assert.ok(snapshot.includes('"SystemSettings"'), "operator snapshot omitted system settings");
   const [STALWART_TOKEN] = cli(administrator, ["create", "ApiKey", "--stdin"], key).match(/(?<=Secret: )\S+/) ?? [""];
+
+  // Use only the DATA-stage rules with the isolated test server's domain before applying the full plan.
+  const scripts = planEntry<Record<string, { contents: string }>>("SieveSystemScript");
+  const submission = scripts.value["solace-submission"];
+  submission.contents = submission.contents.replaceAll("solace.onl", "solace.test");
+  assert.equal(apply({ STALWART_TOKEN }, [scripts, planEntry("MtaStageData")]).failed, 0);
+  cli({ STALWART_TOKEN }, ["create", "Action/ReloadSettings", "--json", "{}"]);
+  await probeSystemMail(base);
 
   // Creating an ACME provider contacts Let's Encrypt.
   const plan = readPlan().filter(({ object }) => object !== "AcmeProvider");
