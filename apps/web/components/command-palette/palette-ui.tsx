@@ -88,7 +88,7 @@ export function PaletteViewHeader({
         <button
           type="button"
           onClick={onBack}
-          aria-label={backLabel ? `Back to ${backLabel}` : "Back"}
+          aria-label={backLabel ? `Back to ${backLabel}` : "Back to Settings"}
           className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[8px] pr-2.5 pl-1 text-[14px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft className="size-4" strokeWidth={2} />

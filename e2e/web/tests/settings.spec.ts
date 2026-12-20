@@ -63,7 +63,7 @@ test("settings persist sealed across a reload; the shortcuts switch turns single
     await expect(mobileGeneral.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
   }
   await expectNoSeriousViolations(page, "settings-mobile-appearance");
-  await mobileGeneral.getByRole("button", { name: "Back", exact: true }).click();
+  await mobileGeneral.getByRole("button", { name: "Back to Settings", exact: true }).click();
   await mobileList.getByRole("button", { name: "Calendar", exact: true }).click();
   await expect(mobileList).toBeHidden();
   if (desktop) await page.setViewportSize(desktop);
