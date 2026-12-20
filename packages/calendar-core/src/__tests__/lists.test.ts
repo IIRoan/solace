@@ -21,6 +21,7 @@ import {
   listCountsEpisodes,
   listDetailTabs,
   listDoingSummary,
+  listEpisodeProgress,
   listEventSeed,
   listIdeaActions,
   listGameStore,
@@ -679,6 +680,9 @@ describe("editing an idea", () => {
     expect(stepListProgress(show({ current: 28, total: 28 }), 1).progress).toEqual({ current: 28, total: 28 });
     expect(stepListProgress(show({ current: 0, total: 28 }), -1).progress).toEqual({ current: 0, total: 28 });
     expect(stepListProgress(show(), 1).progress).toEqual({ current: 1 });
+    expect(listDoingSummary(show(), "Watch")).toBe("0 episodes");
+    expect(listEpisodeProgress(show())).toMatchObject({ canAdd: true, canRemove: false });
+    expect(listEpisodeProgress(show({ current: 100_000 }))).toMatchObject({ canAdd: false, canRemove: true });
     expect(withListProgressTotal(show({ current: 12, total: 28 }), 10).progress).toEqual({ current: 10, total: 10 });
     expect(withListProgressTotal(show({ current: 12, total: 28 }), undefined).progress).toEqual({ current: 12 });
   });

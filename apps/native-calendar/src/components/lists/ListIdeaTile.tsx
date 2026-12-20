@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, Text, View, type ImageStyle, type TextSty
 import { Feather } from "@expo/vector-icons";
 import {
   listCountsEpisodes,
+  listDoingSummary,
   listLinkHost,
   listSectionOf,
   listSourceSummary,
@@ -16,17 +17,19 @@ import { resolveEventBlockColor, type ResolvedEventColor } from "@/lib/calendar-
 
 export const LIST_UNAVAILABLE_MESSAGE = "This idea can't be opened on this device.";
 
+function showsEpisodeProgress(content: ListItemContent) {
+  return listCountsEpisodes(content) && (content.stage === "doing" || content.progress?.total !== undefined);
+}
+
 /** A scrapbook tile: what the idea is at a glance, tinted by its section. */
 export function ListIdeaTile({
   idea,
   sections,
   onPress,
-  onStep,
 }: {
   idea: ListIdea;
   sections: readonly ListSection[];
   onPress: () => void;
-  onStep?: () => void;
 }) {
   const { theme } = useTheme();
   const content = idea.content;
@@ -37,27 +40,25 @@ export function ListIdeaTile({
     [theme, color],
   );
 
+  const label = content && section ? `${content.title}, ${section.label}` : LIST_UNAVAILABLE_MESSAGE;
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={content && section ? `${content.title}, ${section.label}` : LIST_UNAVAILABLE_MESSAGE}
+      accessibilityLabel={content && showsEpisodeProgress(content) ? `${label}, ${listDoingSummary(content, label)} watched` : label}
     >
-      {content && section ? <TileBody content={content} label={section.label} styles={styles} onStep={onStep} /> : (
+      {content && section ? <TileBody content={content} label={section.label} styles={styles} /> : (
         <Text style={styles.unavailable}>{LIST_UNAVAILABLE_MESSAGE}</Text>
       )}
     </Pressable>
   );
 }
 
-/** A show's episodes; one in progress can be moved on an episode from its tile. */
-function TileProgress({ content, onStep, styles }: { content: ListItemContent; onStep?: () => void; styles: TileStyles }) {
-  const progress = content.progress;
-  const step = content.stage === "doing" ? onStep : undefined;
-  if (!listCountsEpisodes(content) || (!progress?.total && !step)) return null;
-  const current = progress?.current ?? 0;
-  const total = progress?.total;
+function TileProgress({ content, styles }: { content: ListItemContent; styles: TileStyles }) {
+  const current = content.progress?.current ?? 0;
+  const total = content.progress?.total;
+  if (!showsEpisodeProgress(content)) return null;
   return (
     <View style={styles.progressRow}>
       {total ? (
@@ -66,18 +67,6 @@ function TileProgress({ content, onStep, styles }: { content: ListItemContent; o
         </View>
       ) : null}
       <Text style={[styles.progressText, !total && styles.progressAlone]}>{total ? `${current}/${total}` : `${current} watched`}</Text>
-      {step ? (
-        <Pressable
-          onPress={step}
-          disabled={total !== undefined && current >= total}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`One more episode of ${content.title}`}
-          style={({ pressed }) => [styles.step, pressed && styles.pressed]}
-        >
-          <Feather name="plus" size={14} style={styles.stepIcon} />
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -114,12 +103,10 @@ function TileBody({
   content,
   label,
   styles,
-  onStep,
 }: {
   content: ListItemContent;
   label: string;
   styles: TileStyles;
-  onStep?: () => void;
 }) {
   const round = content.kind === "cook";
   return (
@@ -142,7 +129,7 @@ function TileBody({
             {line}
           </Text>
         ))}
-        <TileProgress content={content} onStep={onStep} styles={styles} />
+        <TileProgress content={content} styles={styles} />
         {content.stage === "done" && content.rating ? <TileRating rating={content.rating} styles={styles} /> : null}
       </View>
     </>
@@ -177,14 +164,6 @@ function createStyles(theme: ThemeTokens, colors: ResolvedEventColor | null) {
       alignItems: "center",
       gap: theme.spacing["2"],
       marginTop: 2,
-    },
-    step: {
-      width: 28,
-      height: 28,
-      borderRadius: theme.borderRadius.full,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: theme.colors.background,
     },
     progressTrack: {
       flex: 1,
@@ -243,9 +222,6 @@ function createStyles(theme: ThemeTokens, colors: ResolvedEventColor | null) {
     },
     progressAlone: {
       flex: 1,
-    },
-    stepIcon: {
-      color: ink,
     },
     unavailable: {
       padding: theme.spacing["3"],

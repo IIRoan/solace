@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   CALENDARS_QUERY_KEY,
   EVENTS_QUERY_KEY,
   LISTS_ACCESS_QUERY_KEY,
+  LIST_EPISODE_MUTATION_KEY,
   LIST_IDEAS_QUERY_KEY,
   LIST_PICTURES_VERSION,
   LIST_SEARCH_SITES,
@@ -12,6 +13,7 @@ import {
   listContentFromPreview,
   listContentFromSearchResult,
   listContentFromTitle,
+  listCountsEpisodes,
   listDateEventChanges,
   listDateShared,
   listPlanWording,
@@ -34,6 +36,7 @@ import {
   newClientEntityId,
   resolveListSections,
   withListPlanned,
+  withListProgressCurrent,
   type Calendar,
   type ListBoard,
   type ListDateEvents,
@@ -287,10 +290,85 @@ function boardQuery(platform: ListsPlatform, queryClient: QueryClient, enabled: 
   };
 }
 
+type EpisodeChange = { id: string; current: number };
+const pendingEpisodes = { mutationKey: LIST_EPISODE_MUTATION_KEY, status: "pending" } as const;
+
+function pendingEpisode(queryClient: QueryClient, id: string) {
+  const writes = queryClient.getMutationCache().findAll(pendingEpisodes);
+  for (let i = writes.length - 1; i >= 0; i--) {
+    const change = writes[i]?.state.variables as EpisodeChange | undefined;
+    if (change?.id === id) return change;
+  }
+  return undefined;
+}
+
+/** Keep the requested count visible across saves and board refreshes without changing the last confirmed version. */
+function useEpisodeProgress(platform: ListsPlatform, queryClient: QueryClient) {
+  const pending = useMutationState({
+    filters: pendingEpisodes,
+    select: (mutation) => mutation.state.variables as EpisodeChange,
+  });
+  const { mutate } = useMutation({
+    mutationKey: LIST_EPISODE_MUTATION_KEY,
+    scope: LIST_WRITES,
+    onMutate: () => queryClient.cancelQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true }),
+    mutationFn: async (change: EpisodeChange) => {
+      const { id, current } = change;
+      // Only the latest queued count needs to seal and upload the whole idea, including its picture.
+      if (pendingEpisode(queryClient, id) !== change) return null;
+      const board = cachedBoard(queryClient);
+      const idea = board?.ideas.find((item) => item.id === id);
+      if (!idea?.content || !listCountsEpisodes(idea.content)) return null;
+      const content = withListProgressCurrent(idea.content, current);
+      if (content.progress.current === (idea.content.progress?.current ?? 0)) return null;
+      return platform.api.updateListIdea(id, content, editShare(board, id), idea.updatedAt);
+    },
+    onSuccess: async (saved) => {
+      if (!saved) return;
+      await queryClient.cancelQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
+      // A stage change, rename or removal may already be visible while this save finishes.
+      queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) => {
+        if (!board) return board;
+        const ideas = board.ideas.map((idea) => {
+          if (idea.id !== saved.id || !idea.content || idea.updatedAt > saved.updatedAt) return idea;
+          const content = withListProgressCurrent(idea.content, saved.content?.progress?.current ?? 0);
+          return { ...idea, content, updatedAt: saved.updatedAt };
+        });
+        return { ...board, ideas };
+      });
+    },
+    onError: (error) => {
+      platform.notify(getErrorMessage(error, "Episode progress could not be saved."), "error");
+      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
+    },
+  });
+
+  const stepEpisode = (id: string, delta: -1 | 1) => {
+    const content = cachedBoard(queryClient)?.ideas.find((item) => item.id === id)?.content;
+    if (!content || !listCountsEpisodes(content)) return;
+    // A second tap can land before React renders the first one.
+    const previous = pendingEpisode(queryClient, id)?.current ?? content.progress?.current ?? 0;
+    const { current } = withListProgressCurrent(content, previous + delta).progress;
+    if (current !== previous) mutate({ id, current });
+  };
+
+  const select = (board: ListBoard) => {
+    if (!pending.length) return board.ideas;
+    const counts = new Map(pending.map(({ id, current }) => [id, current]));
+    return board.ideas.map((idea) => {
+      const current = counts.get(idea.id);
+      if (current === undefined || !idea.content || !listCountsEpisodes(idea.content)) return idea;
+      return { ...idea, content: withListProgressCurrent(idea.content, current) };
+    });
+  };
+  return { select, stepEpisode };
+}
+
 /** The board's ideas with optimistic writes; a failed write rolls back and reloads the list. */
 export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   const queryClient = useQueryClient();
-  const ideas = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.ideas });
+  const { select, stepEpisode } = useEpisodeProgress(platform, queryClient);
+  const ideas = useQuery({ ...boardQuery(platform, queryClient, enabled), select });
   const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share });
   const failed = (error: unknown, fallback: string, context: IdeasSnapshot | undefined) => {
     if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
@@ -341,7 +419,7 @@ export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
     mutationFn: (url: string) => platform.api.previewListLink(url),
   });
 
-  return { ideas, share, create, update, remove, preview };
+  return { ideas, share, create, update, stepEpisode, remove, preview };
 }
 
 /** Where planned dates go: the account's time zone and default calendar. */
