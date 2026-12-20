@@ -445,48 +445,59 @@ async fn uploads_and_downloads_relay_binary_bodies_unchanged() {
     assert_eq!(uploaded["accountId"], json!(owner.account_id()));
     let blob = uploaded["blobId"].as_str().expect("blob id");
 
-    let client = reqwest::Client::new();
-    let request = || {
-        client
-            .get(format!(
-                "{}/api/mail/jmap/jmap/download/{}/{blob}/file.bin?accept=application/octet-stream",
-                app.base_url,
-                owner.account_id()
-            ))
-            .bearer_auth(&token)
-            .header("x-forwarded-for", owner.user.agent.client_ip())
-    };
-    let download = request().send().await.expect("download");
+    let download = reqwest::Client::new()
+        .get(format!(
+            "{}/api/mail/jmap/jmap/download/{}/{blob}/file.bin?accept=application/octet-stream",
+            app.base_url,
+            owner.account_id()
+        ))
+        .bearer_auth(&token)
+        .header("x-forwarded-for", owner.user.agent.client_ip())
+        .send()
+        .await
+        .expect("download");
     assert_eq!(download.status().as_u16(), 200);
-
     assert_eq!(download.headers()["accept-ranges"], "bytes");
-    let tag = download.headers()["etag"].clone();
+    let tag = download.headers()["etag"].to_str().unwrap().to_owned();
     assert_eq!(download.bytes().await.expect("bytes").to_vec(), bytes);
-    let part = request()
-        .header("range", "bytes=123-")
-        .header("if-range", &tag)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(part.status(), 206);
-    assert_eq!(part.headers()["etag"], tag);
-    assert_eq!(part.headers()["content-range"], "bytes 123-4095/4096");
-    assert_eq!(part.bytes().await.unwrap(), &bytes[123..]);
-    let changed = request()
-        .header("range", "bytes=123-")
-        .header("if-range", r#""stale""#)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(changed.status(), 200);
-    assert_eq!(changed.bytes().await.unwrap(), bytes);
-    let outside = request()
-        .header("range", "bytes=4096-")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(outside.status(), 416);
-    assert_eq!(outside.headers()["content-range"], "bytes */4096");
+
+    // Resume through the signed-in client using the upload receipt.
+    let account = uploaded["accountId"].as_str().expect("upload account");
+    let path = format!(
+        "/api/mail/jmap/jmap/download/{account}/{blob}/file.bin?accept=application/octet-stream"
+    );
+    let part = send(
+        &mut owner.user,
+        Method::GET,
+        &path,
+        None,
+        &[("range", "bytes=123-"), ("if-range", &tag)],
+    )
+    .await;
+    assert_eq!(part.status, 206);
+    assert_eq!(part.headers["etag"], tag);
+    assert_eq!(part.headers["content-range"], "bytes 123-4095/4096");
+    assert_eq!(part.body, &bytes[123..]);
+    let changed = send(
+        &mut owner.user,
+        Method::GET,
+        &path,
+        None,
+        &[("range", "bytes=123-"), ("if-range", r#""stale""#)],
+    )
+    .await;
+    assert_eq!(changed.status, 200);
+    assert_eq!(changed.body, bytes);
+    let outside = send(
+        &mut owner.user,
+        Method::GET,
+        &path,
+        None,
+        &[("range", "bytes=4096-")],
+    )
+    .await;
+    assert_eq!(outside.status, 416);
+    assert_eq!(outside.headers["content-range"], "bytes */4096");
 }
 
 #[tokio::test]
