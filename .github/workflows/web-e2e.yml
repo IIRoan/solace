@@ -12,6 +12,10 @@ on:
       - "packages/**"
       - "scripts/e2e/**"
       - "e2e/web/**"
+      - "e2e/monitoring/**"
+      - ".zeabur/prerequisites/solace-status/**"
+      - ".github/workflows/production-monitoring.yml"
+      - ".github/actions/setup-workspace/action.yml"
       - "patches/**"
       - "*.json"
       - "bun.lock"
@@ -53,6 +57,16 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           node-for: Next.js and Playwright
+      - name: Test the status overlay against the deployed Gatus files
+        run: |
+          base=6528a60735112ce3ca4e2515896228954ac2c5d1
+          git fetch --depth=1 origin "$base"
+          src="$PWD/.zeabur/prerequisites/solace-status"
+          out=$(mktemp -d)
+          git archive "$base" apps/gatus/entrypoint.sh apps/gatus/status.html apps/gatus/stalwart-discord-bridge.py | tar -x -C "$out" --strip-components=2
+          cd "$out"
+          git apply -p2 "$src/runtime.patch"
+          bun test "$src/status.test.mts"
       - &prerequisites
         name: Install test prerequisites
         shell: bash
@@ -78,6 +92,12 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: bun run build
+      - name: Check Elastic Synthetics and Gatus reporting
+        working-directory: e2e/monitoring
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun run browser
       - name: Install Chromium
         run: bunx playwright install --with-deps --only-shell chromium
       - name: Start disposable Postgres, Stalwart and avatar storage
@@ -89,7 +109,9 @@ jobs:
           set -euo pipefail
           bun run scripts/e2e/services.ts serve
           ./target/debug/xtask e2e seed
-      - name: Run the web journeys
+      - name: Run web journeys and rehearse production checks on disposable data
+        env:
+          SOLACE_E2E_MONITORING: "1"
         run: bun run test:e2e:web
       - name: Check persisted encryption state
         run: ./target/debug/xtask e2e verify calendar

@@ -33,7 +33,10 @@ export default defineConfig({
   },
   projects: [
     { name: "signup", testMatch: /signup\.spec\.ts/, use: devices["Desktop Chrome"] },
-    { name: "app", testIgnore: /signup\.spec\.ts/, dependencies: ["signup"], use: devices["Desktop Chrome"] },
+    { name: "app", testIgnore: /(?:signup|monitoring)\.spec\.ts/, dependencies: ["signup"], use: devices["Desktop Chrome"] },
+    ...(process.env.SOLACE_E2E_MONITORING === "1"
+      ? [{ name: "monitoring", testMatch: /monitoring\.spec\.ts/, dependencies: ["app"] }]
+      : []),
   ],
   webServer: {
     command: `bun run --cwd apps/web start --port ${new URL(APP_URL).port}`,

@@ -1,0 +1,48 @@
+name: Production monitoring
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    if: >-
+      github.repository == 'IIRoan/solace' &&
+      github.ref == 'refs/heads/master' &&
+      vars.PRODUCTION_MONITORING_ENABLED == 'true' &&
+      (github.event_name != 'status' ||
+       (github.event.context == 'zeabur/production' &&
+        github.event.state == 'success' &&
+        github.event.sender.login == 'zeabur-local[bot]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: production-monitoring
+      cancel-in-progress: false
+    environment:
+      name: production-monitoring
+      deployment: false
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-workspace
+            e2e/monitoring
+      - uses: ./.github/actions/setup-workspace
+        with:
+          node-for: Elastic Synthetics
+          install-directory: e2e/monitoring
+      - name: Install Chromium
+        run: bun run --cwd e2e/monitoring browser
+      - name: Check Solace and report to Gatus
+        env:
+          MONITOR_EMAIL: ${{ secrets.MONITOR_EMAIL }}
+          MONITOR_PASSWORD: ${{ secrets.MONITOR_PASSWORD }}
+          GATUS_TOKEN: ${{ secrets.GATUS_TOKEN }}
+        run: bun run --cwd e2e/monitoring monitor

@@ -1,0 +1,18 @@
+{
+  "name": "solace-monitoring",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "browser": "playwright install --only-shell chromium",
+    "check": "tsc --noEmit && bun test",
+    "monitor": "node --experimental-strip-types production.ts"
+  },
+  "devDependencies": {
+    "@elastic/synthetics": "1.30.2",
+    "@types/node": "22.19.15",
+    "playwright": "1.65.1",
+    "typescript": "5.9.3"
+  },
+  "trustedDependencies": []
+}

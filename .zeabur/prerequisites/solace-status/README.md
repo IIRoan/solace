@@ -12,6 +12,6 @@ cp "$src"/confirmation.sql "$src"/kustomization.yaml "$out/"
 kubectl kustomize "$out"
 ```
 
-Review the rendered ConfigMap and create it in `solace-mail`. Change only the `config` volume's ConfigMap name on `deployment/solace-status` to the generated name. Keep the previous name for rollback. Wait for rollout and verify the overview, endpoint history and fresh checks. No change to public routes or Secrets is required.
+Review the rendered ConfigMap and create it in `solace-mail`. Change only the `config` volume's ConfigMap name on `deployment/solace-status` to the generated name. Keep the previous name for rollback. Wait for rollout and verify the overview, endpoint history and fresh checks. Existing checks work without changing Secrets. To enable the optional web journey, supply `GATUS_TOKEN` from a Secret on the status container as described in the [monitoring runbook](../../../e2e/monitoring/README.md). Never put the token in this ConfigMap.
 
 The SQLite trigger records the original event on a second consecutive failure. It leaves Gatus results and events intact. A failed check still counts against uptime. To roll back, restore the previous ConfigMap name. After rollback, the extra table is unused and the trigger can be removed with `DROP TRIGGER IF EXISTS solace_confirm_second_failure`.

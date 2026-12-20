@@ -84,4 +84,12 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
   expect((await saved).ok()).toBe(true);
   await page.goto("/mail");
   await expect(row).toHaveAccessibleName(/Playwright message.*Unread/);
+
+  // The monitor opens only an already-read message, so leave that fixture in its final state.
+  const read = page.waitForResponse((response) =>
+    response.request().postData()?.includes('"keywords/$seen":true') === true && response.ok(),
+  );
+  await row.hover();
+  await page.getByRole("button", { name: "Mark as read", exact: true }).click();
+  await read;
 });

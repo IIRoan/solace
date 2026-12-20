@@ -1,0 +1,22 @@
+# Solace production monitoring
+
+[Production monitoring](../../.github/workflows/production-monitoring.yml) runs a single Elastic Synthetics browser journey on a fresh GitHub-hosted runner at minutes 07, 22, 37 and 52, after a successful `zeabur/production` status from `zeabur-local[bot]`, and on manual dispatch. The trusted workflow and checkout come from `master`. GitHub can delay scheduled jobs. Runs share a concurrency group and time out after five minutes.
+
+The journey signs in through the web UI, opens an event, finds the event and mail in one local search, loads Inbox and checks the decrypted text in the visible email frame. Sign-in failure skips the other checks. Calendar and search failures allow mail to run. Inbox failure skips opening mail. The journey attempts sign-out even on failure. Normal sign-in and unlock can create session and device state. The monitor never sends mail, edits events, accepts invites or opens an unread message.
+
+## Enable after merge
+
+1. Invite a dedicated, unprivileged Solace account without personal data, forwarding, shared calendars or passkey prompts. Complete setup once. Keep the default English week view in Europe/Amsterdam. Create a daily recurring **Sundial event** at noon with no end date, guests or reminders. Send the account one encrypted HTML message from Solace with subject **Sundial message** and a single paragraph **Sundial body check**. Open it once and leave it read in Inbox. Keep the account for these fixtures only.
+2. Create the GitHub environment `production-monitoring`. Restrict it to the selected branch `master` only, with no tag patterns. Store `MONITOR_EMAIL` and `MONITOR_PASSWORD` there. Generate a dedicated random 32-byte hex token and store it as the environment secret `GATUS_TOKEN`. Use the same token for the six Gatus external endpoints only. No Elastic deployment, API key or admin account is needed.
+3. Render the [status overlay](../../.zeabur/prerequisites/solace-status/README.md). In namespace `solace-mail` supply `GATUS_TOKEN` on the `solace-status` container using a Kubernetes Secret reference. Roll out the new ConfigMap and Secret reference together. The token stays in the generated configuration on the memory volume. Without it the overlay adds no web endpoints.
+4. Set the **repository variable** `PRODUCTION_MONITORING_ENABLED` to `true`. Dispatch the workflow on `master`. Check the Actions summary for five successes, then verify the five Web rows on [Solace status](https://status.solace.onl) and the next scheduled run. The private runner heartbeat must stay off the public page. Check a subsequent successful Zeabur rollout triggers one run.
+
+Only step names, outcomes and elapsed times enter the summary. Gatus receives authenticated booleans and durations for attempted checks. No traces, screenshots, browser logs, raw Elastic results or page content are uploaded. Existing Discord thresholds apply after two failed observations and two recoveries. A separate 45-minute Gatus heartbeat checks for missing reports on its own timer, so notification can lag the threshold. A failed product check still renews it. A rejected upload fails the job and leaves the heartbeat untouched. Web results older than 45 minutes display as **No data**.
+
+To pause, remove the repository variable and remove the token reference from the status deployment so heartbeat alerts stop. To roll back the overlay restore the previous ConfigMap name. Revoke the account sessions and rotate both copies of the token when retiring or replacing credentials.
+
+## Rehearse on a PR
+
+The [web E2E workflow](../../.github/workflows/web-e2e.yml) uses the normal disposable Solace stack and its own event and encrypted self-mail. After those tests, a separate Playwright project runs the same Elastic journey on localhost. This entry point only reads the isolated E2E fixture and never calls Gatus. The production entry point has fixed hosts and takes credentials only in the final workflow step.
+
+Install in this directory with `bun install --frozen-lockfile`. Use `bun run check` for types and reporting tests, then `bun run browser` for the matching Chromium. Follow [Web E2E](../README.md) with `SOLACE_E2E_MONITORING=1` for the full rehearsal. The isolated lockfile pins Elastic's required Playwright version without changing the app or installing the monorepo on each scheduled run. Bun manages dependencies and scripts. Elastic runs on the repository's pinned Node.js runtime.

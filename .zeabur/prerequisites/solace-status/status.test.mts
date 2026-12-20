@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { checks } from "../../../e2e/monitoring/results";
 import { readFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { test } from "bun:test";
@@ -45,6 +47,10 @@ test("show confirmed outages immediately and keep resolved incidents from one mi
     stateOf(value: object): string;
     incidentsOf(value: object): { start: number; end: number | null }[];
   };
+  const sample = (minutes: number) => ({ results: [{ success: true, timestamp: new Date(Date.now() - minutes * 60_000).toISOString() }] });
+  assert.equal(page.stateOf({ key: "web_reader", ...sample(44) }), "up");
+  assert.equal(page.stateOf({ key: "web_reader", ...sample(46) }), "unknown");
+  assert.equal(page.stateOf({ key: "application_website", ...sample(46) }), "up");
   const failed = { success: false };
   const outage = { results: [failed, failed], events: [{ type: "UNHEALTHY", timestamp: new Date(0).toISOString() }], confirmedStarts: [0] };
   assert.equal(page.stateOf({ results: [{ success: true }, failed] }), "checking");
@@ -58,4 +64,25 @@ test("show confirmed outages immediately and keep resolved incidents from one mi
   assert.equal(page.incidentsOf({ ...recovered(300000), confirmedStarts: [] }).length, 0);
   assert.equal(page.incidentsOf(recovered(59999)).length, 0);
   assert.equal(page.incidentsOf(recovered(60000)).length, 1);
+});
+
+test("the overlay only registers web checks with a token and watches the runner separately", () => {
+  const script = readFileSync("entrypoint.sh", "utf8");
+  const fragment = script.slice(script.indexOf("intervals = {"), script.indexOf("path.write_text(yaml.safe_dump"));
+  const html = readFileSync("status.html", "utf8");
+  const run = (token: string) => {
+    const output = execFileSync("python3", ["-c", `
+import json, os
+config = {"alerting": {"discord": {"default-alert": {}}}, "endpoints": []}
+${fragment}
+print(json.dumps(config.get("external-endpoints", [])))
+`], { env: { PATH: process.env.PATH, GATUS_TOKEN: token }, encoding: "utf8" });
+    return JSON.parse(output) as { name: string; group: string; heartbeat?: { interval: string }; token: string }[];
+  };
+  assert.deepEqual(run(""), []);
+  const endpoints = run("fixture");
+  assert.deepEqual(endpoints.map(e => e.name), [...checks, "heartbeat"]);
+  assert.ok(endpoints.every(e => e.group === "Web" && e.token === "fixture"));
+  assert.deepEqual(endpoints.filter(e => e.heartbeat).map(e => [e.name, e.heartbeat?.interval]), [["heartbeat", "45m"]]);
+  for (const name of checks) assert.ok(html.includes(`"web_${name}"`));
 });

@@ -4,6 +4,9 @@ inputs:
   node-for:
     description: Tool that needs the pinned Node.js runtime in addition to Bun
     default: ""
+  install-directory:
+    description: Directory containing the frozen Bun lockfile
+    default: "."
 runs:
   using: composite
   steps:
@@ -16,5 +19,5 @@ runs:
       with:
         bun-version-file: .bun-version
     - run: bun install --frozen-lockfile
-      working-directory: ${{ github.workspace }}
+      working-directory: ${{ github.workspace }}/${{ inputs.install-directory }}
       shell: bash

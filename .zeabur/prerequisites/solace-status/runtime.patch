@@ -1,5 +1,5 @@
 diff --git a/base/entrypoint.sh b/new/entrypoint.sh
-index b80bc90..1cca80b 100755
+index b80bc90..962642e 100755
 --- a/base/entrypoint.sh
 +++ b/new/entrypoint.sh
 @@ -1,4 +1,4 @@
@@ -71,12 +71,13 @@ index b80bc90..1cca80b 100755
 +chmod 600 /run/gatus/config.yaml
  inject_basic_auth
  inject_prometheus_auth
-@@ -103,10 +103,40 @@ fi
+@@ -103,10 +103,51 @@ fi
  append_vps_ssh_endpoints
  
 -export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/data/config.yaml}"
 +python3 - <<'PYTHON'
 +from pathlib import Path
++import os
 +import sqlite3
 +import yaml
 +
@@ -97,6 +98,16 @@ index b80bc90..1cca80b 100755
 +        endpoint["interval"] = intervals[endpoint["name"]]
 +    if endpoint["name"] == "website" and endpoint["group"] == "Application" and endpoint["url"] == "https://solace.onl/":
 +        endpoint.setdefault("headers", {})["Connection"] = "close"
++if token := os.environ.get("GATUS_TOKEN"):
++    external = config.setdefault("external-endpoints", [])
++    for name in ("sign-in", "calendar", "search", "inbox", "reader"):
++        external.append({"group": "Web", "name": name, "token": token, "alerts": [{"type": "discord"}]})
++    external.append({
++        "group": "Web", "name": "heartbeat", "token": token,
++        "heartbeat": {"interval": "45m"},
++        "alerts": [{"type": "discord", "failure-threshold": 1, "success-threshold": 1,
++                    "description": "GitHub Actions has stopped reporting web checks"}],
++    })
 +path.write_text(yaml.safe_dump(config, sort_keys=False))
 +
 +# The existing history volume has the schema from the pinned Gatus image.
@@ -115,9 +126,16 @@ index b80bc90..1cca80b 100755
  BRIDGE_PID=$!
  
 diff --git a/base/stalwart-discord-bridge.py b/new/stalwart-discord-bridge.py
-index 46dad0a..8b91a21 100644
+index 46dad0a..078843a 100644
 --- a/base/stalwart-discord-bridge.py
 +++ b/new/stalwart-discord-bridge.py
+@@ -38,5 +38,5 @@ GATUS_DB = "/data/gatus.db"
+ TIMELINE_PATH = "/timeline/"
+ STATUS_API_PATH = "/api/v1/endpoints/"
+-INTERNAL_STATUS_KEYS = {"application_api-mail-policy", "application_api-mail-key-expiry"}
++INTERNAL_STATUS_KEYS = {"application_api-mail-policy", "application_api-mail-key-expiry", "web_heartbeat"}
+ RETIRED_JMAP_KEY = "application_api-mail-jmap"
+ PRIVATE_JMAP_KEY = "application_api-mail-jmap-private"
 @@ -193,4 +193,15 @@ def timeline(key: str, start: int, end: int, step: int = HOUR, zone: tzinfo | No
  
  
@@ -155,8 +173,15 @@ index 46dad0a..8b91a21 100644
 +                if key.lower() in _SKIP_RESPONSE_HEADERS or (rewritten and key.lower() == "etag"):
                      continue
                  handler.send_header(key, value)
+@@ -346,4 +364,6 @@ class Handler(BaseHTTPRequestHandler):
+             if public_path.startswith(prefix):
+                 key = public_path[len(prefix):].split("/", 1)[0]
++                if self.command == "POST" and public_path == STATUS_API_PATH + "web_heartbeat/external":
++                    break
+                 if key in INTERNAL_STATUS_KEYS:
+                     self._send_json(404, {"error": "unknown endpoint"})
 diff --git a/base/status.html b/new/status.html
-index 44efe26..f9d5945 100644
+index 44efe26..179313a 100644
 --- a/base/status.html
 +++ b/new/status.html
 @@ -217,5 +217,5 @@ footer a:hover { color: var(--fg); }
@@ -166,7 +191,17 @@ index 44efe26..f9d5945 100644
 +      <p class="meta">Two consecutive failed checks confirm an incident. Resolved incidents of at least one minute are listed. Every failed check counts toward uptime.</p>
      </section>
    </div>
-@@ -290,8 +290,8 @@ footer a:hover { color: var(--fg); }
+@@ -277,4 +277,9 @@ footer a:hover { color: var(--fg); }
+     "application_api-health": ["API", "api.solace.onl"],
+     "application_api-mail-jmap-private": ["API to mail server", "Private JMAP request measured by the API"],
++    "web_sign-in": ["Sign in", "Unlock a new session"],
++    "web_calendar": ["Calendar", "Open event details"],
++    "web_search": ["Search", "Find an event and a message"],
++    "web_inbox": ["Inbox", "Load a known message"],
++    "web_reader": ["Open mail", "Read the decrypted message body"],
+     "mail_jmap-session": ["Mail access", "JMAP at mail.solace.onl"],
+     "mail_mta-sts": ["Mail server certificate", "MTA-STS at mta-sts.solace.onl"],
+@@ -290,8 +295,8 @@ footer a:hover { color: var(--fg); }
    const HISTORY_MS = 15 * 60e3;
    const INCIDENT_DAYS = 30;
 -  const MIN_INCIDENT_MS = 3 * 60e3;
@@ -177,16 +212,17 @@ index 44efe26..f9d5945 100644
 +  const STATE_TEXT = { up: "Operational", down: "Down", checking: "Checking", unknown: "No data" };
    const DATES = { month: "short", day: "numeric" };
    // Range: [label, tick format, length in ms, bucket size in seconds]; wide ranges use coarser buckets so the line stays readable.
-@@ -357,5 +357,7 @@ footer a:hover { color: var(--fg); }
+@@ -357,5 +362,8 @@ footer a:hover { color: var(--fg); }
      const results = e.results || [];
      const last = results[results.length - 1];
 -    return last ? (last.success ? "up" : "down") : "unknown";
 +    if (!last) return "unknown";
++    if (e.key?.startsWith("web_") && !(Date.parse(last.timestamp) >= Date.now() - 45 * 60e3)) return "unknown";
 +    if (last.success) return "up";
 +    return results.at(-2)?.success === false ? "down" : "checking";
    };
    const percent = (uptime) => (uptime >= 1 ? "100%" : `${(Math.floor(uptime * 10000) / 100).toFixed(2)}%`);
-@@ -406,16 +408,18 @@ footer a:hover { color: var(--fg); }
+@@ -406,16 +414,18 @@ footer a:hover { color: var(--fg); }
  
    async function loadOverview(slow) {
 -    const list = await getJSON("/api/v1/endpoints/statuses?page=1&pageSize=1");
@@ -209,7 +245,7 @@ index 44efe26..f9d5945 100644
 +        confirmedStarts: statuses.status === "fulfilled" ? statuses.value.confirmedStarts : previous.confirmedStarts,
        }];
      }));
-@@ -560,12 +564,12 @@ footer a:hover { color: var(--fg); }
+@@ -560,12 +570,12 @@ footer a:hover { color: var(--fg); }
    });
  
 -  function incidentsOf(e, events) {
@@ -225,15 +261,18 @@ index 44efe26..f9d5945 100644
 +        if (at - start >= MIN_INCIDENT_MS) found.push({ e, start, end: at });
          start = null;
        }
-@@ -606,4 +610,7 @@ footer a:hover { color: var(--fg); }
+@@ -606,4 +616,10 @@ footer a:hover { color: var(--fg); }
        title = down.length === endpoints.length ? "All services are down" : down.length === 1 ? "One service is down" : `${down.length} services are down`;
        meta = `Affected: ${down.map((e) => describe(e.key, e.name)[0]).join(", ")} · ${meta}`;
 +    } else if (endpoints.some((e) => stateOf(e) === "checking")) {
 +      state = "unknown";
 +      title = "Checking a possible interruption";
++    } else if (endpoints.some((e) => stateOf(e) === "unknown")) {
++      state = "unknown";
++      title = "Some checks have no recent data";
      }
      if (failed && updatedAt) meta += " · Refresh failed, retrying";
-@@ -648,6 +655,6 @@ footer a:hover { color: var(--fg); }
+@@ -648,6 +664,6 @@ footer a:hover { color: var(--fg); }
      const since = Date.now() - INCIDENT_DAYS * 864e5;
      const all = endpoints
 -      .flatMap((e) => incidentsOf(e, (history[e.key] || {}).events))
@@ -242,14 +281,14 @@ index 44efe26..f9d5945 100644
 +      .filter((i) => i.end === null || i.end >= since)
        .sort((a, b) => b.start - a.start);
      const items = all.slice(0, MAX_INCIDENTS).map((i) => incidentRow(i, true));
-@@ -739,5 +746,5 @@ footer a:hover { color: var(--fg); }
+@@ -739,5 +755,5 @@ footer a:hover { color: var(--fg); }
      $("d-level-meta").hidden = !summary.meta;
      const events = detail.events || [];
 -    const rows = incidentsOf(detail, events)
 +    const rows = incidentsOf(detail)
        .filter((i) => i.start < p.to && (i.end === null ? Date.now() : i.end) > p.from)
        .map(outageRow);
-@@ -940,5 +947,5 @@ footer a:hover { color: var(--fg); }
+@@ -940,5 +956,5 @@ footer a:hover { color: var(--fg); }
      const degraded = points.length - healthy.length;
      // Outages from the recorded status changes are shaded across the chart so downtime reads at a glance.
 -    const outages = incidentsOf(detail, detail.events)
