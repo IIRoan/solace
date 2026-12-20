@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useReducer } from "react";
-import Image from "next/image";
+import { Wallpaper } from "@/components/wallpaper";
 import Link from "next/link";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
 import { createLogger } from "@workspace/logger";
@@ -1218,15 +1218,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
 
         <div className="relative hidden lg:block lg:w-1/2">
           <div className="absolute inset-4 overflow-hidden rounded-2xl shadow-2xl">
-            <Image
-              src="/assets/wallpaper-ruins.jpg"
-              alt=""
-              className="size-full object-cover"
-              fill
-              sizes="50vw"
-              loading="eager"
-              unoptimized
-            />
+            <Wallpaper name="ruins" layout="desktop" />
             {/* repo-rules-allow theme-tokens-only: photo scrim over the wallpaper image for depth, not a styled UI surface. */}
             <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/10" />
           </div>

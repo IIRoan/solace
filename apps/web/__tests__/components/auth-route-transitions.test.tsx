@@ -125,17 +125,6 @@ jest.mock("@workspace/ui/components/ui", () => ({
     isLoading ? <div data-testid="loading-overlay">Loading</div> : null,
   DashboardSkeleton: () => <div>Loading calendar</div>,
 }));
-jest.mock("next/image", () => ({
-  __esModule: true,
-  default: ({ alt, src, unoptimized }: { alt: string; src: string; unoptimized?: boolean }) => (
-    <span
-      role={alt ? "img" : undefined}
-      aria-label={alt || undefined}
-      data-image-src={src}
-      data-image-original={unoptimized ? "true" : "false"}
-    />
-  ),
-}));
 jest.mock("@workspace/ui/components/ui/logo-spinner", () => ({
   FORCE_LOADING_DESIGN_PREVIEW: false,
   PageLoadingOverlay: ({ isLoading }: { isLoading: boolean }) =>
@@ -305,14 +294,19 @@ describe("auth redirects with route transitions", () => {
     );
   }
 
-  it("uses the green meadow wallpaper at full resolution with a dimming scrim on both home layouts", () => {
+  it("offers the meadow only for the matching home layout and keeps both scrims", () => {
     renderPage(<HomeAppClient />);
-    const wallpapers = container.querySelectorAll("[data-home-wallpaper] [data-image-src]");
-    expect(wallpapers).toHaveLength(2);
-    for (const wallpaper of wallpapers) {
-      expect(wallpaper.getAttribute("data-image-src")).toBe("/assets/wallpaper-meadow.jpg");
-      expect(wallpaper.getAttribute("data-image-original")).toBe("true");
+    const sources = Array.from(container.querySelectorAll("[data-home-wallpaper] picture source"));
+    expect(sources.map((source) => source.getAttribute("media"))).toEqual([
+      "(width < 64rem)",
+      "(width >= 64rem)",
+    ]);
+    for (const source of sources) {
+      expect(source.getAttribute("srcset")).toContain("/wallpapers/meadow-2538.webp 2538w");
+      expect(source.nextElementSibling?.getAttribute("src")).toMatch(/^data:/);
     }
+    expect(sources[0]?.getAttribute("sizes")).toContain("100vw");
+    expect(sources[1]?.getAttribute("sizes")).toContain("235vh");
     const shades = container.querySelectorAll<HTMLElement>("[data-home-wallpaper-shade]");
     expect(shades).toHaveLength(2);
     expect(shades[0]?.classList.contains("bg-foreground/30")).toBe(true);

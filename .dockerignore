@@ -8,3 +8,4 @@ ssh/
 **/node_modules
 target
 **/.next
+apps/web/public/wallpapers/
