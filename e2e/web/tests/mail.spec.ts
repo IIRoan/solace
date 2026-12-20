@@ -2,12 +2,13 @@ import { expect, test } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, readFixture } from "../support/fixture";
-import { signIn } from "../support/session";
+import { independentClient, signIn } from "../support/session";
 
 test("send encrypted mail to self, then receive and decrypt it", async ({
   page,
 }) => {
   const { email, password } = readFixture();
+  await independentClient(page.context(), "192.0.2.212");
   await signIn(page, email, password, "/mail");
   await expect(
     page.getByRole("heading", { name: "Inbox", level: 1 }),

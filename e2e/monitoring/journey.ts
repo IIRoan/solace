@@ -37,7 +37,10 @@ export async function probe(
       await page.getByLabel("Password", { exact: true }).fill(account.password);
       submitted = true;
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await page.waitForURL(origin + "/calendar", { timeout: 30_000 });
+      await page.waitForURL(
+        (url) => url.origin === origin && url.pathname === "/calendar",
+        { timeout: 30_000 },
+      );
       await workspace(page);
     });
 
