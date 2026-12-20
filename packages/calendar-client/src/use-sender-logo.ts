@@ -11,7 +11,12 @@ export async function resolveSenderLogo(
   domain: string | null | undefined,
 ): Promise<string | null> {
   if (!domain) return null;
-  const brand = senderLogoBrands.get(domain);
+  let brand = senderLogoBrands.get(domain);
+  // Only mail.<company>.<suffix> can borrow artwork. Authentication and BIMI use the full domain.
+  if (!brand && domain.startsWith("mail.") && domain.split(".").length === 3) {
+    brand = senderLogoBrands.get(domain.slice("mail.".length));
+    if (brand === "solace") return null; // Reserved for the exact system mailbox.
+  }
   if (!brand) return api.getMailSenderLogo(domain);
   const { default: logos } = await import("./sender-logos.json");
   return logos[brand];

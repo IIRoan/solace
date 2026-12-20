@@ -34,6 +34,31 @@ describe("sender logo lookup", () => {
     expect(api.getMailSenderLogo).not.toHaveBeenCalled();
   });
 
+  it("uses the listed company's artwork for authenticated mail subdomains", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => null) };
+    for (const parent of ["github.com", "twitch.tv", "vinted.nl"]) {
+      const domain = `mail.${parent}`;
+      const sender = domainFor(`notify@${domain}`, `pass header.from=${domain}`);
+      expect(sender).toBe(domain);
+      expect(await resolveSenderLogo(api, sender)).toBe(await resolveSenderLogo(api, parent));
+    }
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit mail domains even if their parent is not listed", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => null) };
+    const { default: logos } = await import("../sender-logos.json");
+    expect(await resolveSenderLogo(api, "mail.instagram.com")).toBe(logos.instagram);
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
+  it("does not extend the Solace system mailbox exception to a mail subdomain", async () => {
+    const api = { getMailSenderLogo: jest.fn(async () => "unexpected") };
+    const sender = domainFor("noreply@mail.solace.onl", "pass header.from=mail.solace.onl");
+    expect(await resolveSenderLogo(api, sender)).toBeNull();
+    expect(api.getMailSenderLogo).not.toHaveBeenCalled();
+  });
+
   it("does not grant a bundled logo to a failed, unrelated or forwarded sender", async () => {
     const api = { getMailSenderLogo: jest.fn(async () => null) };
     const email = "noreply@github.com";
@@ -41,16 +66,24 @@ describe("sender logo lookup", () => {
       domainFor(email, "fail header.from=github.com"),
       domainFor(email, "pass header.from=other.example"),
       domainFor(email, "pass header.from=github.com", true),
+      domainFor("notify@mail.github.com", "pass header.from=github.com"),
+      domainFor("notify@mail.github.com", "fail header.from=mail.github.com"),
+      domainFor("notify@mail.github.com", "pass header.from=mail.github.com", true),
     ]) {
       expect(await resolveSenderLogo(api, domain)).toBeNull();
     }
     expect(api.getMailSenderLogo).not.toHaveBeenCalled();
   });
 
-  it("keeps BIMI for domains outside the exact list, including unlisted subdomains", async () => {
+  it("keeps the original domain for BIMI when there is no bundled match", async () => {
     const api = { getMailSenderLogo: jest.fn(async (domain: string) => domain === "wise.com" ? "verified" : null) };
     for (const domain of [
       "tenant.github.com",
+      "mail.tenant.github.com",
+      "mail.mail.boardgamegeek.com",
+      "mail.github.com.example",
+      "mail.notgithub.com",
+      "mail.unknown.example",
       "github.com.example",
       "notgithub.com",
       "other.boardgamegeek.com",

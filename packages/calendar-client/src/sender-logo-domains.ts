@@ -1,4 +1,4 @@
-/** Only exact sending domains. A brand's customers may control its subdomains or have their own mailboxes. */
+/** Exact sender mappings take priority over the mail subdomain fallback. Other subdomains may belong to customers. */
 export const senderLogoBrands = new Map<string, keyof typeof import("./sender-logos.json")>([
   ["1password.com", "1password"],
   ["adidas.com", "adidas"],
