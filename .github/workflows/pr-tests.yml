@@ -256,6 +256,9 @@ jobs:
       - name: Verify the JMAP vacation responder and send holds
         run: bun apps/stalwart/tests/probe-jmap-send-features.mts --assert
 
+      - name: Verify DKIM and DMARC on internal mail
+        run: bun apps/stalwart/tests/probe-local-dmarc.mts
+
       - name: Verify the Stalwart plan applies with its own key
         run: bun apps/stalwart/tests/probe-stalwart-plan.mts
 
