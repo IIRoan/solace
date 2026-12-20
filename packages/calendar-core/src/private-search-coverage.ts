@@ -9,6 +9,7 @@ import {
   type TitleIndexMailSource,
 } from "./title-search-index";
 
+const MAILBOX_RETRY_DELAY_MS = 1000;
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const reason = z.enum([
   "mailbox_limit",
@@ -160,26 +161,30 @@ export async function collectPrivateMailTitles(input: {
       reasons.add("message_limit");
       break;
     }
-    if (input.isCurrent && !input.isCurrent())
-      throw new Error("Private search was cancelled.");
     examinedMailboxes += 1;
     let position = 0;
     let total = Number.POSITIVE_INFINITY;
+    let retried = false;
     while (position < total && position < 800 && unique.size < 6000) {
+      if (input.isCurrent && !input.isCurrent())
+        throw new Error("Private search was cancelled.");
       const page = await input
         .loadPage(mailboxId, position, Math.min(100, 800 - position))
         .catch(() => null);
       if (input.isCurrent && !input.isCurrent())
         throw new Error("Private search was cancelled.");
-      if (!page) {
+      if (!page || (page.messages.length === 0 && position < page.total)) {
+        // A single missed page would otherwise hide messages until the next index refresh.
+        if (!retried) {
+          retried = true;
+          await new Promise((resolve) => setTimeout(resolve, MAILBOX_RETRY_DELAY_MS));
+          continue;
+        }
         reasons.add("fetch_failure");
         break;
       }
       total = page.total || (page.messages.length === 100 ? Number.POSITIVE_INFINITY : position + page.messages.length);
-      if (page.messages.length === 0) {
-        if (position < total) reasons.add("fetch_failure");
-        break;
-      }
+      if (page.messages.length === 0) break;
       for (const message of page.messages) {
         if (unique.size >= 6000 && !unique.has(message.id)) {
           reasons.add("message_limit");

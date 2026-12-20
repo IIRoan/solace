@@ -71,14 +71,56 @@ describe("private search coverage", () => {
     expect(result.coverage.titles.indexedMessages).toBe(1);
     expect(result.coverage.titles.examinedMailboxes).toBe(2);
   });
+  it.each(["rejected", "unexpectedly empty"])("recovers a %s page without reloading successful pages", async (failure) => {
+    const positions: number[] = [];
+    const result = await collectPrivateMailTitles({
+      mailboxIds: ["inbox"],
+      loadPage: async (_, position) => {
+        positions.push(position);
+        if (positions.length === 2) {
+          if (failure === "rejected") throw new Error("interrupted");
+          return { total: 2, messages: [] };
+        }
+        return { total: 2, messages: [{ id: position ? "original" : "reply" }] };
+      },
+    });
+    expect(positions).toEqual([0, 1, 1]);
+    expect(result.documents.map((doc) => doc.messageId)).toEqual(["reply", "original"]);
+    expect(result.coverage.titles.state).toBe("complete");
+  });
+  it("does not retry a page if the session ends during the delay", async () => {
+    jest.useFakeTimers();
+    try {
+      let active = true;
+      const loadPage = jest.fn(async () => { throw new Error("interrupted"); });
+      const pending = collectPrivateMailTitles({
+        mailboxIds: ["inbox"],
+        isCurrent: () => active,
+        loadPage,
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      active = false;
+      const cancelled = expect(pending).rejects.toThrow("Private search was cancelled");
+      await jest.runAllTimersAsync();
+      await cancelled;
+      expect(loadPage).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
   it("keeps observed documents and reports a failed page as partial", async () => {
+    let failures = 0;
     const result = await collectPrivateMailTitles({
       mailboxIds: ["inbox", "unavailable"],
       loadPage: async (id) => {
-        if (id === "unavailable") throw new Error("offline");
+        if (id === "unavailable") {
+          failures += 1;
+          throw new Error("offline");
+        }
         return { total: 1, messages: [{ id: "m1" }] };
       },
     });
+    expect(failures).toBe(2);
     expect(result.documents).toHaveLength(1);
     expect(result.coverage.titles.reasons).toEqual(["fetch_failure"]);
   });
