@@ -19,19 +19,6 @@ const mockRefetchSession = jest.fn(async (_options?: unknown) => undefined);
 let mockSearchParams = new URLSearchParams();
 let mockAuthNavigationPending = false;
 
-jest.mock("next/image", () => ({
-  __esModule: true,
-  default: ({
-    fill: _fill,
-    unoptimized: _unoptimized,
-    ...props
-  }: React.ImgHTMLAttributes<HTMLImageElement> & {
-    fill?: boolean;
-    unoptimized?: boolean;
-  }) =>
-    require("react").createElement("img", { alt: props.alt ?? "", ...props }),
-}));
-
 jest.mock("next/link", () => ({
   __esModule: true,
   default: ({
@@ -327,6 +314,14 @@ describe("LoginForm", () => {
       await Promise.resolve();
     });
   }
+
+  it("offers the ruins wallpaper only on desktop, with no network fallback on phones", async () => {
+    await renderForm();
+    const source = container.querySelector("picture source");
+    expect(source?.getAttribute("media")).toBe("(width >= 64rem)");
+    expect(source?.getAttribute("srcset")).toContain("/wallpapers/ruins-2538.webp 2538w");
+    expect(container.querySelector("picture img")?.getAttribute("src")).toMatch(/^data:/);
+  });
 
   it("shows the clarified sign-up subtitle when switching to sign-up mode", async () => {
     await renderForm();

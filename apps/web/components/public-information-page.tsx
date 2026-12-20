@@ -1,3 +1,4 @@
+import type { WallpaperName } from "@/lib/wallpapers";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
@@ -11,14 +12,14 @@ export function PublicInformationPage({
   eyebrow,
   description,
   currentPath,
-  wallpaperSrc = "/assets/wallpaper.jpg",
+  wallpaper,
   children,
 }: {
   title: string;
   eyebrow: string;
   description: string;
   currentPath: string;
-  wallpaperSrc?: string;
+  wallpaper: WallpaperName;
   children: ReactNode;
 }) {
   return (
@@ -84,7 +85,7 @@ export function PublicInformationPage({
         </div>
       </div>
       <div className="hidden lg:block lg:w-1/2">
-        <PublicPageWallpaper src={wallpaperSrc} />
+        <PublicPageWallpaper name={wallpaper} />
       </div>
     </main>
   );

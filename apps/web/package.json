@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "bun scripts/prepare-pdf-worker.mts && bun --bun next dev --turbopack --port 4000",
-    "build": "bun scripts/prepare-pdf-worker.mts && next build --turbopack",
+    "dev": "bun scripts/prepare-pdf-worker.mts && bun scripts/prepare-wallpapers.mts --dev && bun --bun next dev --turbopack --port 4000",
+    "build": "bun scripts/prepare-pdf-worker.mts && bun scripts/prepare-wallpapers.mts && next build --turbopack",
     "start": "bun --bun next start",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "lint:react-doctor": "eslint --flag unstable_native_nodejs_ts_config . --config eslint.react-doctor.config.mts",
@@ -62,6 +62,7 @@
     "eslint": "^9.39.1",
     "eslint-config-next": "16.4.6",
     "postcss": "^8.5.32",
+    "sharp": "0.35.5",
     "tailwindcss": "^4.2.1",
     "typescript": "^5.9.3"
   }
