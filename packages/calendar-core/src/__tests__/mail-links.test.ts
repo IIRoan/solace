@@ -4,6 +4,7 @@ import {
   describeMailLink,
   getLinkHost,
   shouldConfirmMailLink,
+  splitTextLinks,
   stripTrackingParams,
 } from "../mail-links";
 
@@ -99,5 +100,43 @@ describe("describeMailLink", () => {
     expect(shouldConfirmMailLink(assessMailLink("https://example.com/", ""), false)).toBe(false);
     expect(shouldConfirmMailLink(assessMailLink("https://example.com/", ""), true)).toBe(true);
     expect(shouldConfirmMailLink(assessMailLink("https://evil.test/", "bank.example"), false)).toBe(true);
+  });
+});
+
+describe("splitTextLinks", () => {
+  const links = (text: string) => splitTextLinks(text).filter((part) => part.href).map(({ text, href }) => [text, href]);
+
+  it("finds web and mail addresses written as plain text", () => {
+    expect(links("See https://example.com/a?b=1&c=2 or www.example.org, mail team@example.co.uk.")).toEqual([
+      ["https://example.com/a?b=1&c=2", "https://example.com/a?b=1&c=2"],
+      ["www.example.org", "https://www.example.org"],
+      ["team@example.co.uk", "mailto:team@example.co.uk"],
+    ]);
+  });
+
+  it("leaves sentence punctuation and unopened brackets outside the link", () => {
+    expect(links("(see https://en.wikipedia.org/wiki/Foo_(bar)).")).toEqual([
+      ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ]);
+    expect(links("Go to https://example.com!")).toEqual([["https://example.com", "https://example.com"]]);
+  });
+
+  it("keeps every character of the text in order", () => {
+    const text = "a https://x.example/p, b@c.example; www.d.example. https:// end";
+    expect(splitTextLinks(text).map((part) => part.text).join("")).toBe(text);
+    expect(splitTextLinks(text).every((part) => text.startsWith(part.text, part.start))).toBe(true);
+  });
+
+  it("skips bare schemes and drops tracking parameters from the href only", () => {
+    expect(links("https:// nothing")).toEqual([]);
+    expect(links("https://shop.example/p?id=1&utm_source=mail")).toEqual([
+      ["https://shop.example/p?id=1&utm_source=mail", "https://shop.example/p?id=1"],
+    ]);
+  });
+
+  it("stays fast on long runs without a link", () => {
+    const started = Date.now();
+    splitTextLinks(`${"a".repeat(200_000)} ${"a.".repeat(100_000)}@ ${")".repeat(100_000)}https://x.example/${")".repeat(100_000)}`);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });

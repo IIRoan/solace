@@ -558,3 +558,30 @@ describe("known trackers", () => {
     expect(processEmailHtml({ html: TRACKERS, isDark: false, blockTrackingPixels: false })).toContain("list-manage");
   });
 });
+
+describe("processEmailHtml plain-text links", () => {
+  const OPENS = ' target="_blank" rel="noopener noreferrer"';
+  const process = (html: string, rewriteLink?: (link: { href: string; text: string }) => string | null) =>
+    processEmailHtml({ html, isDark: false, blockTrackingPixels: false, rewriteLink });
+
+  it("links addresses written as text and sends them through the link rewrite", () => {
+    const seen: string[] = [];
+    const processed = process("<p>Visit https://example.com/a?x=1&amp;y=2 or write ops@example.com.</p>", (link) => {
+      seen.push(link.href);
+      return null;
+    });
+    expect(processed).toContain(`<a href="https://example.com/a?x=1&amp;y=2"${OPENS}>https://example.com/a?x=1&amp;y=2</a>`);
+    expect(processed).toContain(`<a href="mailto:ops@example.com"${OPENS}>ops@example.com</a>.`);
+    expect(seen).toEqual(["https://example.com/a?x=1&y=2", "mailto:ops@example.com"]);
+  });
+
+  it("leaves existing anchors, styles and markup-looking text alone", () => {
+    const processed = process(
+      '<style>.a{background:url(https://cdn.example/x.png)}</style><a href="https://a.example">https://b.example</a><p>&lt;https://c.example&gt;&nbsp;&nbsp;x</p>',
+    );
+    expect(processed).toContain("url(https://cdn.example/x.png)");
+    expect(processed).not.toContain('href="https://b.example"');
+    expect(processed).toContain(`&lt;<a href="https://c.example"${OPENS}>https://c.example</a>&gt;`);
+    expect(processed).not.toContain("<https://c.example>");
+  });
+});

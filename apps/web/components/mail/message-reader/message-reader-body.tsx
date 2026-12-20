@@ -8,6 +8,7 @@ import {
   Lock,
   ShieldCheck,
 } from "lucide-react";
+import { splitTextLinks } from "@workspace/calendar-core";
 import {
   addTrustedSender,
 } from "@/lib/mail/mail-display-settings";
@@ -23,6 +24,7 @@ import { MailPage } from "./mail-page";
 import { MessageReaderCalendarCards } from "./message-reader-calendar-cards";
 import { MessageReaderSimpleLoginSection } from "./message-reader-simplelogin";
 import { MessageReaderTrackerLine } from "./message-reader-trackers";
+import { useMailLinkRewriter } from "./use-mail-link-rewriter";
 import type {
   MessageReaderController,
   MessageReaderViewModel,
@@ -99,13 +101,34 @@ function RemoteContentPrompt({
   );
 }
 
+function LinkedPlainText({ text, confirmExternalLinks }: { text: string; confirmExternalLinks: boolean }) {
+  const rewriteLink = useMailLinkRewriter(text, confirmExternalLinks);
+  return splitTextLinks(text).map(({ text: part, start, href }) =>
+    href ? (
+      <a
+        key={start}
+        href={rewriteLink({ href, text: part }) ?? href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="cursor-pointer text-accent underline underline-offset-2 hover:decoration-2"
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 function PlainTextBody({
   text,
   expanded,
+  confirmExternalLinks,
   onToggle,
 }: {
   text: string | null;
   expanded: boolean;
+  confirmExternalLinks: boolean;
   onToggle: () => void;
 }) {
   if (text === null) {
@@ -119,7 +142,10 @@ function PlainTextBody({
   return (
     <div className={READER_BLOCK_PADDING_CLASS}>
       <div className="max-w-[80ch] text-[16px] leading-[1.62] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-        {long && !expanded ? `${text.slice(0, PLAINTEXT_COLLAPSE_THRESHOLD)}…` : text}
+        <LinkedPlainText
+          text={long && !expanded ? `${text.slice(0, PLAINTEXT_COLLAPSE_THRESHOLD)}…` : text}
+          confirmExternalLinks={confirmExternalLinks}
+        />
       </div>
       {long ? (
         <button
@@ -161,6 +187,7 @@ function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
       <PlainTextBody
         text={view.displayText ? (showQuote ? view.displayText : view.plaintextBody) : null}
         expanded={isBodyExpanded}
+        confirmExternalLinks={controller.displaySettings.confirmExternalLinks}
         onToggle={() => dispatchChrome({ type: "toggle", field: "isBodyExpanded" })}
       />
     );

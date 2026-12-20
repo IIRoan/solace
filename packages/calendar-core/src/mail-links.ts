@@ -105,3 +105,46 @@ export function shouldConfirmMailLink(
 ): boolean {
   return confirmExternalLinks || assessment.warnings.length > 0;
 }
+
+export type TextLinkPart = { text: string; start: number; href?: string };
+
+/** Each match starts only where a word starts and the local part is capped, so long runs without a link stay linear. */
+const TEXT_LINK_PATTERN =
+  /(?<![\p{L}\p{N}.@/])(?:https?:\/\/|www\.)[^\s<>"]+|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,63}/giu;
+const TRAILING_LINK_PUNCTUATION = ".,;:!?'\"*_~";
+const LINK_BRACKETS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+/** Sentence punctuation and a closing bracket the link never opened end the link, as in "(see https://a.example/x)." */
+function trimLinkEnd(raw: string): string {
+  const counts = new Map<string, number>();
+  for (const char of raw) if ("()[]{}".includes(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let end = raw.length;
+  while (end > 0) {
+    const last = raw[end - 1] ?? "";
+    const opener = LINK_BRACKETS[last];
+    const unbalanced = opener !== undefined && (counts.get(last) ?? 0) > (counts.get(opener) ?? 0);
+    if (!TRAILING_LINK_PUNCTUATION.includes(last) && !unbalanced) break;
+    if (opener !== undefined) counts.set(last, (counts.get(last) ?? 0) - 1);
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
+/** Splits plain text into text and the web and mail addresses written in it; hrefs lose tracking parameters like sender links do. */
+export function splitTextLinks(text: string): TextLinkPart[] {
+  const parts: TextLinkPart[] = [];
+  let last = 0;
+  for (const match of text.matchAll(TEXT_LINK_PATTERN)) {
+    const isEmail = !/^(?:https?:\/\/|www\.)/i.test(match[0]);
+    const linkText = isEmail ? match[0] : trimLinkEnd(match[0]);
+    if (!isEmail && !/^(?:https?:\/\/|www\.)[\p{L}\p{N}[]/iu.test(linkText)) continue;
+    if (match.index > last) parts.push({ text: text.slice(last, match.index), start: last });
+    const href = isEmail
+      ? `mailto:${linkText}`
+      : stripTrackingParams(/^www\./i.test(linkText) ? `https://${linkText}` : linkText);
+    parts.push({ text: linkText, start: match.index, href });
+    last = match.index + linkText.length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), start: last });
+  return parts;
+}

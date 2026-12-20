@@ -1,6 +1,6 @@
 import { decodeHtmlEntities, stripHtmlTags } from "./html-text";
 import { ATTRIBUTE_PATTERN, attributeValueOf, readHtmlTree, VOID_TAGS, type HtmlElement } from "./mail-html-tree";
-import { getLinkHost, stripTrackingParams } from "./mail-links";
+import { getLinkHost, splitTextLinks, stripTrackingParams } from "./mail-links";
 import {
   matchKnownTracker,
   normalizeMailImageUrl,
@@ -307,7 +307,7 @@ function processEmailHtmlInternal(
     processed = stripMarkupCssTrackers(processed, onBlockedTracker);
   }
 
-  processed = rewriteEmailAnchors(processed, rewriteLink);
+  processed = rewriteEmailAnchors(linkifyEmailText(processed), rewriteLink);
 
   const keepsOwnDarkColors = isDark && DARK_SCHEME_PATTERN.test(html);
   if (flattenFrame) processed = flattenEmailFrame(dropViewportHeights(processed), keepsOwnDarkColors);
@@ -514,6 +514,37 @@ function rewriteAnchorAttributes(
   return rewritten
     .map((attribute) => ` ${attribute.name}="${escapeAttributeValue(attribute.value)}"`)
     .join("");
+}
+
+const UNLINKED_TEXT_TAGS = new Set(["a", "button", "option", "script", "select", "style", "textarea", "title"]);
+
+function linkifyTextRun(html: string): string {
+  // decodeHtmlEntities reads `&nbsp;` as a plain space, which would let a re-escaped run collapse its spacing.
+  const parts = splitTextLinks(decodeHtmlEntities(html.replace(/&(?:nbsp|#160|#xa0);?/gi, "\u00a0")));
+  if (!parts.some((part) => part.href)) return html;
+  return parts
+    .map(({ text, href }) =>
+      href ? `<a href="${escapeAttributeValue(href)}">${escapeAttributeValue(text)}</a>` : escapeAttributeValue(text),
+    )
+    .join("");
+}
+
+/** Addresses written as plain text become links, so they reach the same link checks as the sender's own anchors. */
+function linkifyEmailText(html: string): string {
+  let out = "";
+  let last = 0;
+  let unlinkedDepth = 0;
+  for (const match of html.matchAll(MARKUP_TOKEN_PATTERN)) {
+    const text = html.slice(last, match.index);
+    out += (unlinkedDepth > 0 ? text : linkifyTextRun(text)) + match[0];
+    last = match.index + match[0].length;
+    const name = match[2]?.toLowerCase();
+    if (name && UNLINKED_TEXT_TAGS.has(name) && !match[4]) {
+      unlinkedDepth = Math.max(0, unlinkedDepth + (match[1] ? -1 : 1));
+    }
+  }
+  const rest = html.slice(last);
+  return out + (unlinkedDepth > 0 ? rest : linkifyTextRun(rest));
 }
 
 /** One scan records every anchor tag and link text runs to the next one, so an unclosed `<a>` cannot make this quadratic. */
