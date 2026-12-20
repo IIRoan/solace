@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   buildEmailHtmlDocument,
   processEmailHtml,
@@ -6,12 +6,9 @@ import {
 import { nativeDarkTheme } from "@workspace/design-tokens";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { cn } from "@workspace/ui/lib/utils";
-import {
-  createMailLinkRewriter,
-  registerMailLinks,
-} from "@/lib/mail/mail-link-handoff";
 import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-transition";
 import { READER_PAGE_PADDING } from "./constants";
+import { useMailLinkRewriter } from "./use-mail-link-rewriter";
 
 /** The mail's own height plus a sideways scrollbar, which takes its room from the frame. */
 function frameContentHeight(frame: HTMLIFrameElement): number | null {
@@ -39,13 +36,8 @@ export function HtmlEmailRenderer({
   const [hasLoaded, setHasLoaded] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
-  const [linkScope, setLinkScope] = useState(() => ({ html, confirmExternalLinks, token: crypto.randomUUID() }));
-  // A new link set gets new ids, so a link page still resolving an old id never receives a different link.
-  if (linkScope.html !== html || linkScope.confirmExternalLinks !== confirmExternalLinks) {
-    setLinkScope({ html, confirmExternalLinks, token: crypto.randomUUID() });
-  }
   const prefersReducedMotion = usePrefersReducedMotion();
-  const { links, rewriteLink } = createMailLinkRewriter(linkScope.token, confirmExternalLinks);
+  const rewriteLink = useMailLinkRewriter(html, confirmExternalLinks);
   const srcDoc = buildEmailHtmlDocument({
     processedHtml: processEmailHtml({
       html,
@@ -62,9 +54,6 @@ export function HtmlEmailRenderer({
     padding: READER_PAGE_PADDING,
     fontSize: 16,
   });
-
-  const registerLinks = useEffectEvent(() => registerMailLinks(links));
-  useEffect(() => registerLinks(), [linkScope.token]);
 
   useEffect(() => () => observerRef.current?.disconnect(), []);
 

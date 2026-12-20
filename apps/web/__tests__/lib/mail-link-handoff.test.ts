@@ -63,6 +63,15 @@ describe("mail link handoff", () => {
     });
   });
 
+  it("resolves a link whose text is longer than the page accepts, under its full destination", async () => {
+    const href = "https://example.org/".padEnd(600, "a");
+    const { links, rewriteLink } = createMailLinkRewriter(TOKEN, true);
+    rewriteLink({ href, text: href });
+
+    registerMailLinks(links);
+    await expect(resolveMailLink(`${TOKEN}.0`)).resolves.toEqual({ href, text: href.slice(0, 512) });
+  });
+
   it("hands a one-click target over by an opaque id, marked as an unsubscribe", async () => {
     const url = mailUnsubscribeHandoffUrl("https://news.example/u?t=1", "owner@solace.test");
     expect(url).toMatch(new RegExp(`^${window.location.origin}/mail/link#[0-9a-f-]{36}\\.0$`));

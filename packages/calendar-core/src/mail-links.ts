@@ -45,7 +45,7 @@ export function stripTrackingParams(href: string): string {
   );
 }
 
-export type MailLinkWarning = "international-host" | "text-mismatch";
+export type MailLinkWarning = "international-host" | "text-mismatch" | "userinfo";
 
 export type MailLinkAssessment = {
   host: string;
@@ -79,8 +79,10 @@ export function assessMailLink(canonicalUrl: string, text: string): MailLinkAsse
   const host = getLinkHost(canonicalUrl) ?? "";
   const textHost = readTextHost(text);
   const warnings: MailLinkWarning[] = [];
+  // A percent-encoded host opens as whatever it decodes to, so it warns like an international one.
   // eslint-disable-next-line no-control-regex
-  if (/[^\x00-\x7f]/.test(host) || /(?:^|\.)xn--/.test(host)) warnings.push("international-host");
+  if (/[^\x00-\x7f]|%/.test(host) || /(?:^|\.)xn--/.test(host)) warnings.push("international-host");
+  if (/^https?:\/\/[^/?#]*@/i.test(canonicalUrl)) warnings.push("userinfo");
   if (textHost && !isSameSite(host, textHost)) warnings.push("text-mismatch");
   return { host, textHost, warnings };
 }
@@ -91,6 +93,9 @@ export function describeMailLink(assessment: MailLinkAssessment): { title: strin
     lines.push(
       "This address uses international or look-alike characters. Check that it's the site you expect.",
     );
+  }
+  if (assessment.warnings.includes("userinfo")) {
+    lines.push("The text before the @ in this address can make it look like a different site.");
   }
   if (assessment.warnings.includes("text-mismatch")) {
     lines.push(`The link text shows ${assessment.textHost}, but it opens ${assessment.host}.`);
@@ -104,4 +109,61 @@ export function shouldConfirmMailLink(
   confirmExternalLinks: boolean,
 ): boolean {
   return confirmExternalLinks || assessment.warnings.length > 0;
+}
+
+export type TextLinkPart = { text: string; start: number; href?: string };
+
+/** Addresses are tried first and each match starts only at the start of a word with a capped local part, so long runs stay linear. */
+const TEXT_LINK_PATTERN =
+  /(?<![\p{L}\p{N}._%+@/-])([\p{L}\p{N}][\p{L}\p{N}._+'-]{0,63}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:\p{L}{2,63}|xn--[\p{L}\p{N}-]{1,59}))(?![\p{L}\p{N}-])|(?<![\p{L}\p{N}.@/])(?:https?:\/\/|www\.)[^\s<>"\\^`{|}]+/giu;
+const TRAILING_LINK_PUNCTUATION = ".,;:!?'\"*\u2026";
+/** Enough for any real message, and well under the web reader's 2,000-link registry, so one mail cannot evict another's links. */
+export const TEXT_LINK_LIMIT = 1_000;
+const LINK_BRACKETS: Record<string, string> = { ")": "(", "]": "[" };
+
+/** Sentence punctuation and a closing bracket the link never opened end the link, as in "(see https://a.example/x)." */
+function trimLinkEnd(raw: string): string {
+  const counts = new Map<string, number>();
+  for (const char of raw) if ("()[]".includes(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let end = raw.length;
+  while (end > 0) {
+    const last = raw[end - 1] ?? "";
+    const opener = LINK_BRACKETS[last];
+    const unbalanced = opener !== undefined && (counts.get(last) ?? 0) > (counts.get(opener) ?? 0);
+    if (!TRAILING_LINK_PUNCTUATION.includes(last) && !unbalanced) break;
+    if (opener !== undefined) counts.set(last, (counts.get(last) ?? 0) - 1);
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
+/** Splits plain text into text and at most `maxLinks` web and mail addresses written in it; hrefs lose tracking parameters like sender links do. */
+export function splitTextLinks(text: string, maxLinks = TEXT_LINK_LIMIT): TextLinkPart[] {
+  const parts: TextLinkPart[] = [];
+  let last = 0;
+  let links = 0;
+  for (const match of text.matchAll(TEXT_LINK_PATTERN)) {
+    if (links >= maxLinks) break;
+    const isEmail = match[1] !== undefined;
+    const linkText = isEmail ? match[0] : trimLinkEnd(match[0]);
+    if (!isEmail && !/^(?:https?:\/\/|www\.)[\p{L}\p{N}[]/iu.test(linkText)) continue;
+    if (match.index > last) parts.push({ text: text.slice(last, match.index), start: last });
+    const href = isEmail
+      ? `mailto:${linkText}`
+      : stripTrackingParams(/^www\./i.test(linkText) ? `https://${linkText}` : linkText);
+    parts.push({ text: linkText, start: match.index, href });
+    last = match.index + linkText.length;
+    links += 1;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), start: last });
+  return parts;
+}
+
+/** Cuts split text at `length`; a link that would be cut stays plain text, so a partial address never opens. */
+export function limitTextLinks(parts: readonly TextLinkPart[], length: number): TextLinkPart[] {
+  return parts.flatMap((part) => {
+    if (part.start >= length) return [];
+    if (part.start + part.text.length <= length) return [part];
+    return [{ text: part.text.slice(0, length - part.start), start: part.start }];
+  });
 }
