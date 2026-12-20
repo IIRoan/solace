@@ -10,7 +10,8 @@ const mockRegisterMailLinks = jest.fn<(links: ReadonlyArray<MailLink & { id: str
 
 jest.mock("@/lib/mail/mail-link-handoff", () => ({
   ...jest.requireActual<typeof import("@/lib/mail/mail-link-handoff")>("@/lib/mail/mail-link-handoff"),
-  registerMailLinks: (links: ReadonlyArray<MailLink & { id: string }>) => mockRegisterMailLinks(links),
+  // A copy, because the hook keeps filling the same array after it registers it.
+  registerMailLinks: (links: ReadonlyArray<MailLink & { id: string }>) => mockRegisterMailLinks([...links]),
 }));
 
 import { HtmlEmailRenderer } from "@/components/mail/message-reader/html-email-renderer";
@@ -92,26 +93,38 @@ describe("HtmlEmailRenderer", () => {
     expect(srcDoc.match(/\/mail\/link#/g)).toHaveLength(2);
   });
 
-  it("registers each link set once, under ids no other set reuses", () => {
+  it("registers every link the frame shows, across display changes, and never reuses an id for another link", () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockRegisterMailLinks.mockClear();
     const container = document.createElement("div");
     const root = createRoot(container);
-    const render = (html: string, isDark = false) =>
+    const registrations = () => mockRegisterMailLinks.mock.calls.flatMap(([links]) => links.map(({ id, href }) => [id, href] as const));
+    const expectShownLinksRegistered = (hrefs: string[]) => {
+      const registered = new Map(registrations());
+      const shown = [...(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").matchAll(/\/mail\/link#([0-9a-f.-]+)"/g)];
+      expect(shown.map((match) => registered.get(match[1] ?? ""))).toEqual(hrefs);
+    };
+    const render = (html: string, isDark = false, blockRemoteImages = true) =>
       act(() =>
         root.render(
-          <HtmlEmailRenderer html={html} blockRemoteImages blockTrackingPixels confirmExternalLinks={false} isDark={isDark} />,
+          <HtmlEmailRenderer html={html} blockRemoteImages={blockRemoteImages} blockTrackingPixels confirmExternalLinks={false} isDark={isDark} />,
         ),
       );
+    const mail = '<p>Write a@example.org or <a href="mailto:b@example.org">B</a></p>';
+    const both = ["mailto:a@example.org", "mailto:b@example.org"];
 
-    render('<a href="mailto:a@example.org">A</a>');
-    render('<a href="mailto:a@example.org">A</a>', true);
-    render('<a href="mailto:b@example.org">B</a>');
+    render(mail);
+    expectShownLinksRegistered(both);
+    render(mail, true);
+    expectShownLinksRegistered(both);
+    render(mail, true, false);
+    expectShownLinksRegistered(both);
+    render('<a href="mailto:c@example.org">C</a>');
+    expectShownLinksRegistered(["mailto:c@example.org"]);
     act(() => root.unmount());
 
-    const registered = mockRegisterMailLinks.mock.calls.map(([links]) => links.map(({ id, href }) => ({ id, href })));
-    expect(registered).toHaveLength(2);
-    expect(registered[0]?.[0]?.href).toBe("mailto:a@example.org");
-    expect(registered[1]?.[0]?.href).toBe("mailto:b@example.org");
-    expect(registered[1]?.[0]?.id).not.toBe(registered[0]?.[0]?.id);
+    const hrefsById = new Map<string, Set<string>>();
+    for (const [id, href] of registrations()) hrefsById.set(id, (hrefsById.get(id) ?? new Set()).add(href));
+    expect([...hrefsById.values()].every((hrefs) => hrefs.size === 1)).toBe(true);
   });
 });

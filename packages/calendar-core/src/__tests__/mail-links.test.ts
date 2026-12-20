@@ -3,8 +3,10 @@ import {
   assessMailLink,
   describeMailLink,
   getLinkHost,
+  limitTextLinks,
   shouldConfirmMailLink,
   splitTextLinks,
+  TEXT_LINK_LIMIT,
   stripTrackingParams,
 } from "../mail-links";
 
@@ -138,5 +140,60 @@ describe("splitTextLinks", () => {
     const started = Date.now();
     splitTextLinks(`${"a".repeat(200_000)} ${"a.".repeat(100_000)}@ ${")".repeat(100_000)}https://x.example/${")".repeat(100_000)}`);
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("splitTextLinks address boundaries", () => {
+  const links = (text: string) => splitTextLinks(text).filter((part) => part.href).map(({ text, href }) => [text, href]);
+
+  it("links a whole address or none of it, so compose never opens to someone else", () => {
+    expect(links("o'connor@example.org")).toEqual([["o'connor@example.org", "mailto:o'connor@example.org"]]);
+    expect(links("team@example.xn--p1ai.")).toEqual([["team@example.xn--p1ai", "mailto:team@example.xn--p1ai"]]);
+    expect(links("www.team@example.org")).toEqual([["www.team@example.org", "mailto:www.team@example.org"]]);
+    expect(links("ops%41@example.org a%2Cv@example.org")).toEqual([]);
+    expect(links("'quoted@example.org'")).toEqual([["quoted@example.org", "mailto:quoted@example.org"]]);
+  });
+
+  it("ends a web address at characters a URL cannot hold", () => {
+    expect(links("https://bank.example\\@other.example/login")).toEqual([["https://bank.example", "https://bank.example"]]);
+    expect(links("https://a.example/x|y")).toEqual([["https://a.example/x", "https://a.example/x"]]);
+  });
+
+  it("keeps a trailing underscore and drops a trailing ellipsis", () => {
+    expect(links("https://example.org/dir_name_")).toEqual([["https://example.org/dir_name_", "https://example.org/dir_name_"]]);
+    expect(links("https://example.org/path\u2026")).toEqual([["https://example.org/path", "https://example.org/path"]]);
+  });
+
+  it("links at most the given number of addresses and leaves the rest as text", () => {
+    const text = Array.from({ length: TEXT_LINK_LIMIT + 5 }, (_, index) => `a${index}@example.org`).join(" ");
+    const parts = splitTextLinks(text);
+    expect(parts.filter((part) => part.href)).toHaveLength(TEXT_LINK_LIMIT);
+    expect(parts.map((part) => part.text).join("")).toBe(text);
+    expect(splitTextLinks("a@example.org b@example.org", 1).filter((part) => part.href)).toHaveLength(1);
+  });
+});
+
+describe("limitTextLinks", () => {
+  it("cuts at the limit and leaves a link that would be cut as plain text", () => {
+    const parts = splitTextLinks("see https://example.org/long/path and more");
+    expect(limitTextLinks(parts, 15)).toEqual([
+      { text: "see ", start: 0 },
+      { text: "https://exa", start: 4 },
+    ]);
+    expect(limitTextLinks(parts, 100)).toEqual(parts);
+  });
+});
+
+describe("assessMailLink hidden hosts", () => {
+  it("warns when text before an @ disguises the host", () => {
+    const assessment = assessMailLink("https://bank.example@evil.example/login", "https://bank.example@evil.example/login");
+    expect(assessment.host).toBe("evil.example");
+    expect(assessment.warnings).toEqual(["userinfo"]);
+    expect(describeMailLink(assessment).lines).toHaveLength(2);
+    expect(shouldConfirmMailLink(assessment, false)).toBe(true);
+  });
+
+  it("warns on a percent-encoded host, which opens as whatever it decodes to", () => {
+    expect(assessMailLink("https://p%D0%B0ypal.example/", "https://p%D0%B0ypal.example/").warnings).toEqual(["international-host"]);
   });
 });

@@ -4,6 +4,7 @@ import * as z from "@workspace/calendar-core/zod";
 export const MAIL_LINK_CHANNEL = "solace:mail-link";
 export const MAIL_LINK_PATH = "/mail/link";
 export const MAIL_LINK_REGISTRY_LIMIT = 2_000;
+const MAIL_LINK_TEXT_MAX_LENGTH = 512;
 
 /** An `unsubscribe` link is an RFC 8058 one-click target, and its `text` is the receiving address. */
 export type MailLink = { href: string; text: string; kind?: "unsubscribe" };
@@ -15,7 +16,7 @@ const resolvedResponseSchema = z.strictObject({
   type: z.literal("resolved"),
   id: mailLinkIdSchema,
   href: z.string().max(16_384),
-  text: z.string().max(512),
+  text: z.string().max(MAIL_LINK_TEXT_MAX_LENGTH),
   kind: z.literal("unsubscribe").optional(),
 });
 
@@ -129,7 +130,7 @@ export function createMailLinkRewriter(token: string, confirmExternalLinks: bool
   const rewriteLink = (link: MailLink): string | null => {
     if (!shouldHandOffLink(link, confirmExternalLinks)) return null;
     const id = `${token}.${links.length}`;
-    links.push({ id, ...link });
+    links.push({ id, ...link, text: link.text.slice(0, MAIL_LINK_TEXT_MAX_LENGTH) });
     return mailLinkHandoffUrl(id);
   };
   return { links, rewriteLink };

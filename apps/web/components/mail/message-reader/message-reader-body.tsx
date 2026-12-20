@@ -8,7 +8,7 @@ import {
   Lock,
   ShieldCheck,
 } from "lucide-react";
-import { splitTextLinks } from "@workspace/calendar-core";
+import { limitTextLinks, splitTextLinks } from "@workspace/calendar-core";
 import {
   addTrustedSender,
 } from "@/lib/mail/mail-display-settings";
@@ -101,9 +101,18 @@ function RemoteContentPrompt({
   );
 }
 
-function LinkedPlainText({ text, confirmExternalLinks }: { text: string; confirmExternalLinks: boolean }) {
-  const rewriteLink = useMailLinkRewriter(text, confirmExternalLinks);
-  return splitTextLinks(text).map(({ text: part, start, href }) =>
+function LinkedPlainText({
+  text,
+  limit,
+  confirmExternalLinks,
+}: {
+  text: string;
+  limit: number | null;
+  confirmExternalLinks: boolean;
+}) {
+  const rewriteLink = useMailLinkRewriter(limit === null ? text : text.slice(0, limit), confirmExternalLinks);
+  const parts = splitTextLinks(text);
+  return (limit === null ? parts : limitTextLinks(parts, limit)).map(({ text: part, start, href }) =>
     href ? (
       <a
         key={start}
@@ -143,9 +152,11 @@ function PlainTextBody({
     <div className={READER_BLOCK_PADDING_CLASS}>
       <div className="max-w-[80ch] text-[16px] leading-[1.62] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
         <LinkedPlainText
-          text={long && !expanded ? `${text.slice(0, PLAINTEXT_COLLAPSE_THRESHOLD)}…` : text}
+          text={text}
+          limit={long && !expanded ? PLAINTEXT_COLLAPSE_THRESHOLD : null}
           confirmExternalLinks={confirmExternalLinks}
         />
+        {long && !expanded ? "…" : null}
       </div>
       {long ? (
         <button
