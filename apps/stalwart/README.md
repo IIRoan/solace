@@ -23,6 +23,14 @@ Every Solace workload runs on the two Webdock workers and none on `roan-server` 
 
 The DATA stage runs the [SimpleLogin Sieve script](stalwart/sieve/solace-simplelogin.sieve). It strips incoming `X-Solace-*` markers and annotates DKIM-verified SimpleLogin forwards. `tests/simplelogin-sieve.test.mts` keeps the script and the MTA plan in sync.
 
+## Internal sender checks
+
+Stalwart signs JMAP submissions as they enter the queue. For each batch of local recipients, [the delivery patch](stalwart-local-dmarc.patch) checks the signed bytes with Stalwart’s DKIM verifier and evaluates DMARC against the published policy. The sole From address must match the authenticated envelope identity. With no inbound SMTP peer, SPF contributes no pass. DNS lookups use Stalwart’s cache and have a three-second deadline.
+
+The receiving server puts its Authentication-Results above any submitted results in local metadata. A timeout, author mismatch, or Sieve rewrite leaves the recipient without a pass. Delivery continues. The signed queue blob, external deliveries, inbound SMTP checks and previously delivered mail stay unchanged. Solace Mail uses its own artwork only for a verified noreply message.
+
+Run `bun apps/stalwart/tests/probe-local-dmarc.mts` against the built test image. It uses a disposable server, local DNS with the server’s public test keys and an isolated PostgreSQL database.
+
 ## Configuration and rollout
 
 The production [Dockerfile](Dockerfile) uses the pinned official image to verify the patched release. Only the server, its runtime directories, jemalloc configuration and a small Rust [readiness probe](scripts/healthcheck.rs) go into the Chainguard glibc runtime. The test image keeps the tools it needs for bootstrapping. To build locally with the Docker health check, run `podman build --format docker -t localhost/solace-stalwart-production -f apps/stalwart/Dockerfile apps/stalwart`.
