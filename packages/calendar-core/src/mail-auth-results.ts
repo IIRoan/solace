@@ -10,10 +10,8 @@ export type MailAuthResult = {
 };
 
 export const AUTH_RESULTS_JMAP_PROPERTY = "header:Authentication-Results:asText:all";
-export const SYSTEM_SENDER_JMAP_PROPERTY = "header:X-Solace-System:asText:all";
 
 export type MailAuthResultsFields = {
-  [SYSTEM_SENDER_JMAP_PROPERTY]?: string[] | null;
   [AUTH_RESULTS_JMAP_PROPERTY]?: string[] | null;
 };
 

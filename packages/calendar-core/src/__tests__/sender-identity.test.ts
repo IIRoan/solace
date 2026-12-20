@@ -40,31 +40,6 @@ describe("verifiedSenderLogoDomain", () => {
     expect(senderLogoDomainFor(system, message(system, []))).toBeNull();
   });
 
-  it("accepts only a single server marker on internal mail from the exact Solace account", () => {
-    const system = "noreply@solace.onl";
-    const person = "person@solace.onl";
-    const marker = "header:X-Solace-System:asText:all";
-    const internal = { ...message(system, []), [marker]: ["noreply"] };
-    expect(senderLogoDomainFor(system, internal)).toBe("solace.onl");
-    expect(senderLogoDomainFor(system, { ...internal, [AR]: null })).toBe("solace.onl");
-    expect(senderLogoDomainFor(person, internal)).toBeNull();
-    for (const other of [person, "noreply@solace.onl.example", "noreply@mail.solace.onl"]) {
-      const wrong = { ...internal, from: [{ email: other }] };
-      expect(senderLogoDomainFor(system, wrong)).toBeNull();
-      expect(senderLogoDomainFor(other, wrong)).toBeNull();
-    }
-    for (const invalid of [
-      { ...internal, [marker]: ["other"] },
-      { ...internal, [marker]: ["noreply", "noreply"] },
-      { ...internal, [AR]: [ours("dmarc=fail header.from=solace.onl policy.dmarc=reject")] },
-      { ...internal, [AR]: [ours("dmarc=pass header.from=other.example policy.dmarc=reject")] },
-      { ...internal, "header:X-Solace-SimpleLogin:asText": "forward" },
-      { ...internal, from: [{ email: system }, { email: person }] },
-    ]) {
-      expect(senderLogoDomainFor(system, invalid)).toBeNull();
-    }
-  });
-
   it("refuses a none policy, a best guess, another domain or a failed check", () => {
     for (const dmarc of [
       "dmarc=pass header.from=bank.example policy.dmarc=none",

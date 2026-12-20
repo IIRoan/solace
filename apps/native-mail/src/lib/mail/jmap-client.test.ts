@@ -728,7 +728,6 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       expect(get.properties).toEqual(expect.arrayContaining([
         "header:Authentication-Results:asText:all",
         "header:X-Solace-SimpleLogin:asText",
-        "header:X-Solace-System:asText:all",
       ]));
     }
   });

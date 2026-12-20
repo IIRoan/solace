@@ -20,7 +20,6 @@ import {
   type MailMailboxRestore,
   parseJmapBlobUploadResponse,
   AUTH_RESULTS_JMAP_PROPERTY,
-  SYSTEM_SENDER_JMAP_PROPERTY,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   SIMPLELOGIN_JMAP_PROPERTIES,
   SENDER_LOGO_JMAP_PROPERTIES,
@@ -106,7 +105,6 @@ const EMAIL_DETAIL_GET_PROPERTIES = [
   ...SIMPLELOGIN_JMAP_PROPERTIES,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   AUTH_RESULTS_JMAP_PROPERTY,
-  SYSTEM_SENDER_JMAP_PROPERTY,
 ] as const;
 
 /** Mailbox rows and thread grouping: metadata only, so the server never reads message blobs for them. */

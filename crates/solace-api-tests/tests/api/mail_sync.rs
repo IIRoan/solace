@@ -279,7 +279,6 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
             "inbox",
             json!({"from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}], "subject": "Sync me",
                    "header:Authentication-Results:asText": validation,
-                   "header:X-Solace-System:asText": "test-marker",
                    "bodyValues": {"t": {"value": "Hello"}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
         )
         .await;
@@ -306,10 +305,6 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
         assert_eq!(
             record["header:Authentication-Results:asText:all"],
             json!([validation])
-        );
-        assert_eq!(
-            record["header:X-Solace-System:asText:all"],
-            json!(["test-marker"])
         );
         assert_eq!(record["from"][0]["email"], json!("sam@example.com"));
         assert!(
