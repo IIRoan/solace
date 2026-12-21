@@ -6,9 +6,9 @@
     "namespace": "solace-gitops"
   },
   "data": {
-    "sourceRevision": "fb3334c12b2c33bedfa4121f7c947f4ed9f038fa",
+    "sourceRevision": "7e1fd2d6712d0cab32344ff3b2eb3325af9f8975",
     "notifications": "cdbc00f9a55a7806e543ce3cb81c44480b77d403",
     "api": "cdbc00f9a55a7806e543ce3cb81c44480b77d403",
-    "stalwart": "fb3334c12b2c33bedfa4121f7c947f4ed9f038fa"
+    "stalwart": "7e1fd2d6712d0cab32344ff3b2eb3325af9f8975"
   }
 }
