@@ -28,6 +28,8 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const CACHE_SWEEP_AT: usize = 4096;
 const RECENT_INBOUND_BACKUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 const MAX_CHANGE_PAGES: usize = 25;
+/// Keep webhook bursts and accumulated changes below Stalwart's 500-object get limit.
+const GET_BATCH_SIZE: usize = 256;
 const HEADER_PROPERTIES: [&str; 9] = [
     "id",
     "threadId",
@@ -221,17 +223,26 @@ async fn call(state: &AppState, method: &str, arguments: Value) -> Result<Value,
         .filter(|id| !id.is_empty())
         .ok_or_else(|| AppError::field("A mail accountId is required.", "accountId"))?
         .to_owned();
-    let owner = mailbox_owner(state, &account_id).await?;
-    let envelope = jmap::call(
+    let envelope = request(state, &account_id, json!([[method, arguments, "c1"]])).await?;
+    method_result(&envelope, method)
+}
+
+/// One JMAP request of these method calls as the owner of `account_id`.
+async fn request(
+    state: &AppState,
+    account_id: &str,
+    method_calls: Value,
+) -> Result<Value, AppError> {
+    let owner = mailbox_owner(state, account_id).await?;
+    jmap::call(
         state,
         &owner.user_id,
         &owner.email,
         &CORE_MAIL_CAPABILITIES,
-        json!([[method, arguments, "c1"]]),
+        method_calls,
     )
     .await
-    .map_err(AppError::internal)?;
-    method_result(&envelope, method)
+    .map_err(AppError::internal)
 }
 
 fn method_result(envelope: &Value, method: &str) -> Result<Value, AppError> {
@@ -371,20 +382,27 @@ async fn collect_changes(
     )))
 }
 
-async fn emails_with(
+/// A slow sweep can accumulate more ids than Stalwart accepts in one get.
+async fn objects(
     state: &AppState,
+    kind: &str,
     account_id: &str,
     ids: &[String],
     properties: &[&str],
-    bodies: bool,
 ) -> Result<Vec<Value>, AppError> {
-    let mut arguments = json!({"accountId": account_id, "ids": ids, "properties": properties});
-    if bodies {
-        arguments["fetchTextBodyValues"] = json!(true);
-        arguments["fetchHTMLBodyValues"] = json!(true);
-        arguments["fetchAllBodyValues"] = json!(true);
+    let method = format!("{kind}/get");
+    let mut records = Vec::new();
+    for batch in ids.chunks(GET_BATCH_SIZE) {
+        let mut arguments =
+            json!({"accountId": account_id, "ids": batch, "properties": properties});
+        if properties.contains(&"bodyValues") {
+            arguments["fetchTextBodyValues"] = json!(true);
+            arguments["fetchHTMLBodyValues"] = json!(true);
+            arguments["fetchAllBodyValues"] = json!(true);
+        }
+        records.extend(list(call(state, &method, arguments).await?));
     }
-    Ok(list(call(state, "Email/get", arguments).await?))
+    Ok(records)
 }
 
 /// `getEmails`: full records with bodies, or headers only when that fetch fails.
@@ -396,11 +414,11 @@ async fn emails(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    match emails_with(state, account_id, ids, &FULL_PROPERTIES, true).await {
+    match objects(state, "Email", account_id, ids, &FULL_PROPERTIES).await {
         Ok(records) => Ok(records),
         Err(error) => {
             tracing::warn!(account_id, requested = ids.len(), error = %redact_pii(&error.to_string()), "Full email fetch failed; retrying headers only");
-            emails_with(state, account_id, ids, &HEADER_PROPERTIES, false).await
+            objects(state, "Email", account_id, ids, &HEADER_PROPERTIES).await
         }
     }
 }
@@ -417,24 +435,6 @@ async fn recent_ids(
     )
     .await?;
     Ok(strings(response.get("ids")))
-}
-
-/// `{kind}/get` of these ids.
-async fn objects(
-    state: &AppState,
-    kind: &str,
-    account_id: &str,
-    ids: &[String],
-    properties: &[&str],
-) -> Result<Vec<Value>, AppError> {
-    Ok(list(
-        call(
-            state,
-            &format!("{kind}/get"),
-            json!({"accountId": account_id, "ids": ids, "properties": properties}),
-        )
-        .await?,
-    ))
 }
 
 async fn email_changes(
@@ -458,7 +458,7 @@ async fn email_changes(
             .cloned(),
     );
     if !missing.is_empty() {
-        match emails_with(state, account_id, &missing, &HEADER_PROPERTIES, false).await {
+        match objects(state, "Email", account_id, &missing, &HEADER_PROPERTIES).await {
             Ok(extra) => records.extend(extra),
             Err(error) => {
                 tracing::warn!(account_id, missing = missing.len(), error = %redact_pii(&error.to_string()), "Header backup fetch failed for created mail")
@@ -479,11 +479,7 @@ async fn object_changes(
 ) -> Result<MailSyncCollection, AppError> {
     let (old_state, new_state, changes) = collect_changes(state, kind, account_id, since).await?;
     let ids = changes.touched();
-    let records = if ids.is_empty() {
-        Vec::new()
-    } else {
-        objects(state, kind, account_id, &ids, properties).await?
-    };
+    let records = objects(state, kind, account_id, &ids, properties).await?;
     Ok(collection(Some(old_state), new_state, changes, records))
 }
 
@@ -706,34 +702,40 @@ pub async fn sync_for_user(
     })
 }
 
-async fn quick_check(state: &AppState, kind: &str, account_id: &str, since: &str) -> bool {
-    let response = call(
-        state,
-        &format!("{kind}/changes"),
-        json!({"accountId": account_id, "sinceState": since, "maxChanges": 1}),
-    )
-    .await;
-    match response {
-        Ok(response) => {
-            response
-                .get("hasMoreChanges")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || ["created", "updated", "destroyed"].iter().any(|key| {
-                    response
-                        .get(*key)
-                        .and_then(Value::as_array)
-                        .is_some_and(|ids| !ids.is_empty())
-                })
-        }
-        Err(error) => {
-            tracing::warn!(account_id, kind, error = %redact_pii(&error.to_string()), "JMAP changes check failed; forcing sync");
-            true
-        }
-    }
+/// Whether the `{kind}/changes` call (its call id is `kind`) reported anything; a missing answer or a method error forces a sync.
+fn moved_since(envelope: Option<&Value>, kind: &str, account_id: &str) -> bool {
+    let Some(envelope) = envelope else {
+        return true;
+    };
+    let answer = envelope
+        .get("methodResponses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|response| response.get(2).and_then(Value::as_str) == Some(kind));
+    let method = format!("{kind}/changes");
+    let Some(result) = answer
+        .filter(|response| response.get(0).and_then(Value::as_str) == Some(method.as_str()))
+        .and_then(|response| response.get(1))
+    else {
+        let error = answer
+            .and_then(|response| response.pointer("/1/type"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing");
+        tracing::warn!(account_id, kind, error = %redact_pii(error), "JMAP changes check failed; forcing sync");
+        return true;
+    };
+    // Incomplete results need a sync too.
+    result.get("hasMoreChanges").and_then(Value::as_bool) != Some(false)
+        || ["created", "updated", "destroyed"].iter().any(|key| {
+            result
+                .get(*key)
+                .and_then(Value::as_array)
+                .is_none_or(|ids| !ids.is_empty())
+        })
 }
 
-/// `detectChanges`: whether Email or Mailbox moved past the stored state, without advancing it.
+/// `detectChanges`: whether Email or Mailbox moved past the stored state, in one JMAP request, without advancing it.
 pub async fn detect_changes(
     state: &AppState,
     user_id: &str,
@@ -747,13 +749,26 @@ pub async fn detect_changes(
     let Some(stored) = stored_state(state, &directory.id).await? else {
         return Ok(vec!["Email".into(), "Mailbox".into()]);
     };
-    let (email, mailbox) = tokio::join!(
-        quick_check(state, "Email", account_id, &stored.email_state),
-        quick_check(state, "Mailbox", account_id, &stored.mailbox_state),
-    );
-    Ok([("Email", email), ("Mailbox", mailbox)]
+    let checks = [
+        ("Email", &stored.email_state),
+        ("Mailbox", &stored.mailbox_state),
+    ];
+    let method_calls = checks
+        .iter()
+        .map(|(kind, since)| {
+            json!([format!("{kind}/changes"), {"accountId": account_id, "sinceState": since, "maxChanges": 1}, kind])
+        })
+        .collect();
+    let envelope = match request(state, account_id, Value::Array(method_calls)).await {
+        Ok(envelope) => Some(envelope),
+        Err(error) => {
+            tracing::warn!(account_id, error = %redact_pii(&error.to_string()), "JMAP changes check failed; forcing sync");
+            None
+        }
+    };
+    Ok(checks
         .into_iter()
-        .filter(|(_, changed)| *changed)
+        .filter(|(kind, _)| moved_since(envelope.as_ref(), kind, account_id))
         .map(|(kind, _)| kind.to_owned())
         .collect())
 }
@@ -770,60 +785,34 @@ pub async fn authorized_account_ids(
     Ok(vec![entry.stalwart_account_id])
 }
 
-/// One mailbox's receipt-time sync, as mail realtime reports it.
-pub struct ReceiptSync {
-    pub account_id: String,
-    pub user_id: String,
-    pub changed_types: Vec<String>,
-    pub sync: MailSyncResult,
-}
-
-/// `syncKnownChangedAccounts`: every linked mailbox with changes is synced; one failure doesn't stop the rest.
-pub async fn sync_known_changed_accounts(state: &AppState) -> Result<Vec<ReceiptSync>, AppError> {
-    let mut results = Vec::new();
+/// The linked mailboxes whose Email or Mailbox state moved past the stored one, one JMAP request each; one failure doesn't stop the rest.
+pub async fn changed_mailboxes(state: &AppState) -> Result<Vec<String>, AppError> {
+    let mut changed = Vec::new();
     for entry in queries::linked_mailboxes(&state.db).await? {
-        let Some(user_id) = entry.user_id.clone() else {
+        let Some(user_id) = entry.user_id else {
             continue;
         };
         cache_owner(state, &entry.stalwart_account_id, &user_id, &entry.email);
         cache_directory(state, &user_id, &entry.id, &entry.stalwart_account_id);
-        let outcome = async {
-            let changed_types = detect_changes(state, &user_id, &entry.stalwart_account_id).await?;
-            if changed_types.is_empty() {
-                return Ok(None);
-            }
-            let sync = sync_for_user(state, &user_id, &entry.stalwart_account_id).await?;
-            Ok::<_, AppError>(Some(ReceiptSync {
-                account_id: entry.stalwart_account_id.clone(),
-                user_id: user_id.clone(),
-                changed_types: if sync.changed_types.is_empty() {
-                    changed_types
-                } else {
-                    sync.changed_types.clone()
-                },
-                sync,
-            }))
-        }
-        .await;
-        match outcome {
-            Ok(Some(result)) => results.push(result),
-            Ok(None) => {}
+        match detect_changes(state, &user_id, &entry.stalwart_account_id).await {
+            Ok(types) if types.is_empty() => {}
+            Ok(_) => changed.push(entry.stalwart_account_id),
             Err(error) => tracing::warn!(
                 account_id = entry.stalwart_account_id,
                 user_ref = log_ref(&user_id),
                 error = %redact_pii(&error.to_string()),
-                "Receipt-time mail sync failed"
+                "Receipt-time mail change check failed"
             ),
         }
     }
-    Ok(results)
+    Ok(changed)
 }
 
 /// `syncAccount`: the linked owner's sync, or `None` for an unlinked mailbox.
 pub async fn sync_account(
     state: &AppState,
     account_id: &str,
-) -> Result<Option<ReceiptSync>, AppError> {
+) -> Result<Option<MailSyncResult>, AppError> {
     let account_id = account_id.trim();
     if account_id.is_empty() {
         return Ok(None);
@@ -836,13 +825,9 @@ pub async fn sync_account(
     };
     cache_owner(state, &entry.stalwart_account_id, &user_id, &entry.email);
     cache_directory(state, &user_id, &entry.id, &entry.stalwart_account_id);
-    let sync = sync_for_user(state, &user_id, &entry.stalwart_account_id).await?;
-    Ok(Some(ReceiptSync {
-        account_id: entry.stalwart_account_id,
-        user_id,
-        changed_types: sync.changed_types.clone(),
-        sync,
-    }))
+    sync_for_user(state, &user_id, &entry.stalwart_account_id)
+        .await
+        .map(Some)
 }
 
 pub(super) struct IngestedEmail {
@@ -850,32 +835,67 @@ pub(super) struct IngestedEmail {
     pub from_email: Option<String>,
 }
 
-pub(super) async fn ingested_email(
+/// Read reminder headers as the owner. Match by ID because JMAP may reorder or omit records.
+pub(super) async fn ingested_emails(
     state: &AppState,
     account_id: &str,
-    email_id: &str,
-) -> Result<Option<IngestedEmail>, AppError> {
-    let records = emails_with(
+    ids: &[String],
+) -> Result<HashMap<String, IngestedEmail>, AppError> {
+    let records = objects(
         state,
+        "Email",
         account_id,
-        &[email_id.to_owned()],
+        ids,
         &["id", "from", "messageId"],
-        false,
     )
     .await?;
-    let [email] = records.as_slice() else {
-        return Ok(None);
-    };
-    if email.get("id").and_then(Value::as_str) != Some(email_id) {
-        return Ok(None);
+    let requested: HashSet<_> = ids.iter().map(String::as_str).collect();
+    Ok(records
+        .into_iter()
+        .filter_map(|email| {
+            let id = email.get("id")?.as_str()?;
+            requested.contains(id).then(|| {
+                (
+                    id.to_owned(),
+                    IngestedEmail {
+                        message_ids: strings(email.get("messageId")),
+                        from_email: email
+                            .pointer("/from/0/email")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                    },
+                )
+            })
+        })
+        .collect())
+}
+
+/// Files the invitations among these delivered emails without advancing the stored state, whose delta a subscriber on another API process may still need.
+pub(super) async fn file_invitations(
+    state: &AppState,
+    account_id: &str,
+    user_id: &str,
+    email_ids: &[String],
+) -> Result<(), AppError> {
+    if queries::linked_mailbox(&state.db, account_id)
+        .await?
+        .as_deref()
+        != Some(user_id)
+    {
+        return Ok(());
     }
-    Ok(Some(IngestedEmail {
-        message_ids: strings(email.get("messageId")),
-        from_email: email
-            .pointer("/from/0/email")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    }))
+    for ids in email_ids.chunks(GET_BATCH_SIZE) {
+        let records = objects(
+            state,
+            "Email",
+            account_id,
+            ids,
+            &["id", "bodyStructure", "bodyValues"],
+        )
+        .await?;
+        ingest(state, user_id, &records).await;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -888,9 +908,11 @@ pub(super) mod tests {
     use super::*;
     use crate::db::scratch::ScratchDatabase;
     use crate::integrations::stalwart::fake::{FakeStalwart, Reply};
-    use crate::mail::service::tests::{OWNER, cache_token, mail_state, seed_mailbox};
+    use crate::mail::service::tests::{
+        OWNER, cache_token, cache_token_for, insert_user, mail_state, seed_entry, seed_mailbox,
+    };
 
-    /// A Stalwart with an idle EventSource whose JMAP answers each call with `answer(method, arguments)`, as `[name, result]`.
+    /// A Stalwart with an idle EventSource whose JMAP answers every method call with `answer(method, arguments)`, as `[name, result]` under its call id.
     pub async fn stalwart(
         answer: impl Fn(&str, &Value) -> (String, Value) + Send + Sync + 'static,
     ) -> FakeStalwart {
@@ -899,11 +921,27 @@ pub(super) mod tests {
                 return Reply::status(204);
             }
             let body = request.json();
-            let call = &body["methodCalls"][0];
-            let (name, result) = answer(call[0].as_str().unwrap_or_default(), &call[1]);
-            Reply::json(json!({"methodResponses": [[name, result, "c1"]], "sessionState": "s"}))
+            let responses: Vec<Value> = body["methodCalls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|call| {
+                    let (name, result) = answer(call[0].as_str().unwrap_or_default(), &call[1]);
+                    json!([name, result, call[2]])
+                })
+                .collect();
+            Reply::json(json!({"methodResponses": responses, "sessionState": "s"}))
         })
         .await
+    }
+
+    /// The JMAP requests the fake received, without EventSource connections.
+    pub fn jmap_requests(fake: &FakeStalwart) -> Vec<Value> {
+        fake.requests()
+            .iter()
+            .filter(|request| request.path == "/jmap/")
+            .map(|request| request.json())
+            .collect()
     }
 
     pub fn unchanged(method: &str) -> (String, Value) {
@@ -914,16 +952,26 @@ pub(super) mod tests {
     }
 
     pub async fn ready(database: &ScratchDatabase, fake: &FakeStalwart, stored: bool) -> AppState {
+        ready_account(database, fake, "acct-1", stored).await
+    }
+
+    /// The owner's linked mailbox `account_id` (`entry-1`), with a cached token and, when `stored`, a stored sync state.
+    pub async fn ready_account(
+        database: &ScratchDatabase,
+        fake: &FakeStalwart,
+        account_id: &str,
+        stored: bool,
+    ) -> AppState {
         let state = mail_state(database, fake).await;
-        seed_mailbox(&state, "acct-1").await;
+        seed_mailbox(&state, account_id).await;
         cache_token(&state, "owner-token");
         if stored {
             state
                 .db
-                .execute_unprepared(
+                .execute_unprepared(&format!(
                     "INSERT INTO mail_jmap_sync_state (id, directory_entry_id, stalwart_account_id, email_state, mailbox_state, thread_state, created_at, updated_at) \
-                     VALUES ('sync-1', 'entry-1', 'acct-1', 'email-state-1', 'mailbox-state-1', 'thread-state-1', now(), now())",
-                )
+                     VALUES ('sync-1', 'entry-1', '{account_id}', 'email-state-1', 'mailbox-state-1', 'thread-state-1', now(), now())"
+                ))
                 .await
                 .unwrap();
         }
@@ -982,6 +1030,26 @@ pub(super) mod tests {
             detect_changes(&state, OWNER, "acct-1").await.unwrap(),
             ["Email"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_burst_larger_than_one_get_keeps_every_record() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, arguments| {
+            let ids = arguments["ids"].as_array().unwrap();
+            assert!(ids.len() <= GET_BATCH_SIZE);
+            (method.into(), json!({"list": ids}))
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        let ids = (0..=GET_BATCH_SIZE)
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>();
+        let records = objects(&state, "Email", "acct-1", &ids, &HEADER_PROPERTIES)
+            .await
+            .unwrap();
+        assert_eq!(json!(records), json!(ids));
+        assert_eq!(jmap_requests(&fake).len(), 2);
     }
 
     #[tokio::test]
@@ -1091,60 +1159,217 @@ pub(super) mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn receipt_polling_syncs_every_linked_account() {
-        let database = ScratchDatabase::create().await;
-        let fake = stalwart(|method, _| match method {
-            "Email/changes" => (
-                method.into(),
-                json!({"oldState": "email-state-1", "newState": "email-state-2", "hasMoreChanges": false, "created": ["email-1"], "updated": [], "destroyed": []}),
-            ),
-            "Email/get" => (
-                method.into(),
-                json!({"state": "email-state-2", "list": [{"id": "email-1", "subject": "Invite", "bodyValues": {"calendar": {"value": "BEGIN:VCALENDAR"}}}]}),
-            ),
-            other => (
-                other.into(),
-                json!({"oldState": format!("{other}-state-1"), "newState": format!("{other}-state-2"), "hasMoreChanges": false, "created": [], "updated": [], "destroyed": []}),
-            ),
-        })
-        .await;
-        let state = ready(&database, &fake, true).await;
-        let results = sync_known_changed_accounts(&state).await.unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(
-            (
-                results[0].account_id.as_str(),
-                results[0].user_id.as_str(),
-                results[0].changed_types.as_slice()
-            ),
-            ("acct-1", OWNER, &["Email".to_owned()][..])
-        );
-        assert_eq!(results[0].sync.calendar_import.messages_scanned, 1);
+    fn email_changed(method: &str) -> (String, Value) {
+        (
+            method.into(),
+            json!({"oldState": "email-state-1", "newState": "email-state-2", "hasMoreChanges": false, "created": ["in-1"], "updated": [], "destroyed": []}),
+        )
     }
 
     #[tokio::test]
-    async fn ingest_requests_only_the_exact_message_and_reminder_headers() {
+    async fn checks_email_and_mailbox_changes_in_one_request() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| match method {
+            "Email/changes" => email_changed(method),
+            other => unchanged(other),
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        assert_eq!(
+            detect_changes(&state, OWNER, "acct-1").await.unwrap(),
+            ["Email"]
+        );
+        let requests = jmap_requests(&fake);
+        assert_eq!(requests.len(), 1, "one request for both checks");
+        assert_eq!(
+            requests[0]["methodCalls"],
+            json!([
+                ["Email/changes", {"accountId": "acct-1", "sinceState": "email-state-1", "maxChanges": 1}, "Email"],
+                ["Mailbox/changes", {"accountId": "acct-1", "sinceState": "mailbox-state-1", "maxChanges": 1}, "Mailbox"],
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_method_error_or_missing_answer_forces_only_its_kind() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| match method {
+            "Mailbox/changes" => ("error".into(), json!({"type": "cannotCalculateChanges"})),
+            other => unchanged(other),
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        assert_eq!(
+            detect_changes(&state, OWNER, "acct-1").await.unwrap(),
+            ["Mailbox"]
+        );
+
+        let database = ScratchDatabase::create().await;
+        let fake = FakeStalwart::start(|_| {
+            Reply::json(json!({"methodResponses": [
+                ["Email/changes", {"oldState": "e", "newState": "e", "hasMoreChanges": true, "created": [], "updated": [], "destroyed": []}, "Email"],
+                ["Mailbox/changes", {"oldState": "m", "newState": "m2", "created": [], "updated": [], "destroyed": []}, "Email"],
+            ]}))
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        assert_eq!(
+            detect_changes(&state, OWNER, "acct-1").await.unwrap(),
+            ["Email", "Mailbox"],
+            "more pending Email changes count; a Mailbox answer under another call id does not"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_forces_both_kinds_once() {
+        let database = ScratchDatabase::create().await;
+        let fake = FakeStalwart::start(|_| Reply::status(503)).await;
+        let state = ready(&database, &fake, true).await;
+        assert_eq!(
+            detect_changes(&state, OWNER, "acct-1").await.unwrap(),
+            ["Email", "Mailbox"]
+        );
+        assert_eq!(jmap_requests(&fake).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_without_stored_state_needs_no_request() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| unchanged(method)).await;
+        let state = ready(&database, &fake, false).await;
+        assert_eq!(
+            detect_changes(&state, OWNER, "acct-1").await.unwrap(),
+            ["Email", "Mailbox"]
+        );
+        assert!(jmap_requests(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn receipt_polling_checks_each_linked_mailbox_as_its_owner() {
+        const SECOND: &str = "mail-test-second";
+        let database = ScratchDatabase::create().await;
+        let fake = FakeStalwart::start(|request| {
+            let body = request.json();
+            let account = body["methodCalls"][0][1]["accountId"].clone();
+            let expected = match account.as_str() {
+                Some("acct-1") => "Bearer owner-token",
+                Some("acct-2") => "Bearer second-token",
+                _ => return Reply::status(500),
+            };
+            assert_eq!(request.authorization.as_deref(), Some(expected));
+            if account == json!("acct-1") {
+                return Reply::status(503);
+            }
+            let responses: Vec<Value> = body["methodCalls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|call| {
+                    let (name, result) = match call[0].as_str().unwrap() {
+                        "Email/changes" => email_changed("Email/changes"),
+                        other => unchanged(other),
+                    };
+                    json!([name, result, call[2]])
+                })
+                .collect();
+            Reply::json(json!({"methodResponses": responses}))
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        insert_user(&state, SECOND, "bob@solace.test").await;
+        seed_entry(&state, "entry-2", "bob@solace.test", "acct-2", Some(SECOND)).await;
+        seed_entry(&state, "entry-3", "carol@solace.test", "acct-3", None).await;
+        cache_token_for(&state, SECOND, "second-token");
+        state
+            .db
+            .execute_unprepared(
+                "INSERT INTO mail_jmap_sync_state (id, directory_entry_id, stalwart_account_id, email_state, mailbox_state, thread_state, created_at, updated_at) \
+                 VALUES ('sync-2', 'entry-2', 'acct-2', 'email-state-1', 'mailbox-state-1', 'thread-state-1', now(), now())",
+            )
+            .await
+            .unwrap();
+        let mut changed = changed_mailboxes(&state).await.unwrap();
+        changed.sort();
+        assert_eq!(
+            changed,
+            ["acct-1", "acct-2"],
+            "a failed check forces its own mailbox and leaves the other's result alone"
+        );
+        assert_eq!(
+            jmap_requests(&fake).len(),
+            2,
+            "one request per linked mailbox, none for the unlinked one"
+        );
+        let stored: String = state
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                state.db.get_database_backend(),
+                "SELECT email_state FROM mail_jmap_sync_state WHERE id = 'sync-2'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "email_state")
+            .unwrap();
+        assert_eq!(stored, "email-state-1", "checking never advances");
+    }
+
+    #[tokio::test]
+    async fn delivery_filing_reads_only_the_delivered_emails_and_keeps_the_stored_state() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, arguments| {
+            assert_eq!(method, "Email/get");
+            assert_eq!(arguments["ids"], json!(["eaaaaab"]));
+            assert_eq!(arguments["fetchAllBodyValues"], json!(true));
+            assert_eq!(arguments["properties"], json!(["id", "bodyStructure", "bodyValues"]));
+            let invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:receipt@example.com\r\nDTSTAMP:20261014T120000Z\r\nDTSTART:20261120T090000Z\r\nDTEND:20261120T100000Z\r\nSUMMARY:Lunch\r\nORGANIZER:mailto:sam@example.com\r\nATTENDEE:mailto:alice@solace.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            (
+                method.into(),
+                json!({"list": [{"id": "eaaaaab", "bodyValues": {"calendar": {"value": invite}}}]}),
+            )
+        })
+        .await;
+        let state = ready(&database, &fake, true).await;
+        file_invitations(&state, "acct-1", "other-owner", &["eaaaaab".into()])
+            .await
+            .unwrap();
+        assert!(jmap_requests(&fake).is_empty());
+        file_invitations(&state, "acct-1", OWNER, &["eaaaaab".into()])
+            .await
+            .unwrap();
+        assert_eq!(jmap_requests(&fake).len(), 1);
+        let stored = state
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                state.db.get_database_backend(),
+                "SELECT email_state, (SELECT count(*) FROM calendar_event WHERE external_id = 'receipt@example.com') AS copies FROM mail_jmap_sync_state WHERE id = 'sync-1'",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.try_get::<i64>("", "copies").unwrap(), 1);
+        assert_eq!(
+            stored.try_get::<String>("", "email_state").unwrap(),
+            "email-state-1"
+        );
+    }
+
+    #[tokio::test]
+    async fn ingest_requests_only_the_exact_messages_and_reminder_headers() {
         let database = ScratchDatabase::create().await;
         let fake = stalwart(|method, args| {
             assert_eq!(method, "Email/get");
             assert_eq!(args["properties"], json!(["id", "from", "messageId"]));
-            assert_eq!(args["ids"].as_array().unwrap().len(), 1);
-            (method.into(), json!({"list":[{"id":"b"}]}))
+            assert_eq!(args["ids"], json!(["c", "b"]));
+            (method.into(), json!({"list":[{"id":"b"}, {"id":"d"}]}))
         })
         .await;
         let state = ready(&database, &fake, false).await;
-        assert!(
-            ingested_email(&state, "acct-1", "c")
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let found = ingested_email(&state, "acct-1", "b")
+        let found = ingested_emails(&state, "acct-1", &["c".into(), "b".into()])
             .await
-            .unwrap()
             .unwrap();
-        assert!(found.message_ids.is_empty());
-        assert_eq!(found.from_email, None);
+        assert_eq!(found.len(), 1);
+        assert!(found["b"].message_ids.is_empty());
+        assert_eq!(found["b"].from_email, None);
     }
 }

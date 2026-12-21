@@ -8,7 +8,7 @@ use solace_api_types::mail::MailChangedEvent;
 use tokio::time::Instant;
 
 use crate::helpers::{TestApp, TestUser, expect_unauthorized, ok};
-use crate::mail_support::{Mailbox, mailbox, unique_subject};
+use crate::mail_support::{Mailbox, mailbox, post_signed, sync, unique_subject};
 
 struct EventStream {
     response: reqwest::Response,
@@ -80,6 +80,45 @@ impl EventStream {
 async fn anonymous_callers_are_refused() {
     let app = TestApp::spawn().await;
     expect_unauthorized(&ok(app.anonymous().get("/api/realtime/mail").await));
+}
+
+#[tokio::test]
+async fn signed_delivery_catches_up_a_subscriber_that_missed_the_stalwart_event() {
+    let app = TestApp::spawn_with_config(|_| {}).await;
+    let mut sender = mailbox(&app).await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    sync(&mut owner.user, &account).await;
+    let subject = unique_subject("Before subscribe");
+    sender.send(&owner.user.email, &subject).await;
+    let id = owner.wait_for_inbox(&subject).await;
+
+    // The change predates the EventSource subscription, and the in-process server has no sweep.
+    let mut stream = EventStream::open(&app, &owner.user).await;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    assert_eq!(
+        stream.next_frame(deadline).await.as_deref(),
+        Some("retry: 5000\n: connected")
+    );
+    let payload = json!({"events": [{
+        "id": "delivery-event", "type": "message-ingest.ham",
+        "data": {"accountId": owner.telemetry_account_id(), "id": id, "documentId": 1}
+    }]});
+    ok(post_signed(&app, &payload).await.expect_status(200));
+    let event = stream
+        .next_mail_changed(deadline)
+        .await
+        .expect("receipt sync");
+    assert_eq!(event.account_id.0, account);
+    let snapshot = event.sync.expect("a snapshot for the subscriber");
+    assert!(snapshot.email.created.contains(&id));
+    assert!(
+        snapshot
+            .email
+            .records
+            .iter()
+            .any(|message| message["id"] == id)
+    );
 }
 
 #[tokio::test]

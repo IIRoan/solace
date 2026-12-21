@@ -607,14 +607,17 @@ it("an interrupted Maestro run does not orphan its new session", async () => {
   }
 });
 
-it("macOS and container mail fixtures use the same Stalwart release", () => {
+it("macOS mail fixtures pin the container release or its exact replacement for withdrawn 1.3.0", () => {
   const dockerfile = readFileSync(join(REPO, "apps/stalwart/test-env/Dockerfile"), "utf8");
   const release = /FROM ghcr\.io\/stalwartlabs\/stalwart:v([^@\s]+)@sha256:/.exec(dockerfile)?.[1];
   expect(release).toBeDefined();
+  // Upstream withdrew 1.3.0. Linux still installs Solace's patched binary for that release.
+  const macRelease = release === "1.3.0" ? "1.3.2" : release;
   const tools = read(join(REPO, "scripts/e2e/tools.json"));
   for (const architecture of ["arm64", "x86_64"]) {
     const { url, sha256 } = tools[`stalwart-${architecture}`];
-    expect(url).toContain(`/releases/download/v${release}/`);
+    const target = architecture === "arm64" ? "aarch64" : "x86_64";
+    expect(url).toBe(`https://github.com/stalwartlabs/stalwart/releases/download/v${macRelease}/stalwart-${target}-apple-darwin.tar.gz`);
     expect(sha256).toMatch(/^[0-9a-f]{64}$/);
   }
 });

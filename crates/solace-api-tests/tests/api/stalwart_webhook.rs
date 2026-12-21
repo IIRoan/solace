@@ -6,7 +6,8 @@ use solace_api_types::mail::StalwartWebhookResult;
 
 use crate::helpers::{TestApp, hex, ok};
 use crate::mail_support::{
-    Mailbox, mailbox, post_signed, post_webhook, post_webhook_from, row_json, webhook_signature,
+    Mailbox, mailbox, method, post_signed, post_webhook, post_webhook_from, row_json,
+    webhook_signature,
 };
 
 fn plain_error(response: &ApiResponse, status: u16, error: &str, message: &str) {
@@ -315,7 +316,7 @@ async fn linked_mailboxes_get_one_opaque_push_job_per_message() {
 
     let second = regular(&mut owner).await;
     assert_ne!(id, second);
-    let account_number = encodify::base32::STALWART.decode_u64(&account).unwrap();
+    let account_number = owner.telemetry_account_id();
     let batch = json!({"events": [
         ingest(json!({"accountId": account_number, "id": second, "subject": "Lunch?"})),
         ingest(json!({"accountId": account_number, "id": id, "subject": "Lunch?"})),
@@ -331,6 +332,7 @@ async fn linked_mailboxes_get_one_opaque_push_job_per_message() {
     let third = regular(&mut owner).await;
     let invalid = json!({"events": [
         ingest(json!({"accountId": account, "documentId": third, "subject": "Lunch?"})),
+        ingest(json!({"accountId": account, "id": third, "documentId": 0})),
         ingest(json!({"accountId": account, "id": 123})),
         ingest(json!({"accountId": account, "id": "bad id"})),
         ingest(json!({"accountId": account, "id": "p333333333331"})),
@@ -397,4 +399,69 @@ async fn reminder_mail_is_not_pushed_but_lookalikes_are() {
         email_ids(&new_mail_jobs(&app, &owner.user.id).await),
         [other_sender, other_domain]
     );
+}
+
+#[tokio::test]
+async fn a_deleted_delivery_never_redirects_a_push_to_a_recent_message() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let id = append(&mut owner, "sam@example.com", "gone@example.com").await;
+    append(&mut owner, "sam@example.com", "newer@example.com").await;
+    let deleted = owner
+        .jmap(json!([["Email/set", {
+        "accountId": owner.account_id(), "destroy": [id]
+    }, "delete"]]))
+        .await;
+    assert_eq!(method(&deleted, "delete")["destroyed"], json!([id]));
+    let delivery = ingest(json!({"accountId": owner.telemetry_account_id(), "id": id}));
+    let response = post_signed(&app, &json!({"events": [delivery]})).await;
+    assert_eq!(result(&response).enqueued_count, 0);
+    assert!(new_mail_jobs(&app, &owner.user.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn identical_subjects_keep_the_exact_jmap_id_even_with_conflicting_metadata() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let subject = "Lunch?";
+    let mail = |label: &str| {
+        json!({
+            "from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}],
+            "subject": subject, "messageId": [format!("{label}@example.com")],
+            "bodyValues": {"t": {"value": label}}, "textBody": [{"partId": "t", "type": "text/plain"}],
+        })
+    };
+    let (a, b) = (mail("first"), mail("second"));
+    let first = owner.append("inbox", a).await;
+    let second = owner.append("inbox", b).await;
+    assert_ne!(first, second);
+
+    let batch = json!({"events": [
+        ingest(json!({"accountId": owner.telemetry_account_id(), "id": first,
+                      "subject": subject, "messageId": "<second@example.com>"})),
+        ingest(json!({"accountId": owner.telemetry_account_id(), "id": second})),
+    ]});
+    for _ in 0..2 {
+        assert_eq!(result(&post_signed(&app, &batch).await).enqueued_count, 2);
+    }
+    let ids = email_ids(&new_mail_jobs(&app, &owner.user.id).await);
+    assert_eq!(ids, [first, second]);
+    let reply = owner
+        .jmap(json!([["Email/get", {
+            "accountId": account, "ids": ids, "properties": ["id", "messageId"]
+        }, "g"]]))
+        .await;
+    let opened = method(&reply, "g");
+    for (id, label) in ids.iter().zip(["first", "second"]) {
+        assert!(
+            opened["list"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["id"] == *id
+                    && message["messageId"] == json!([format!("{label}@example.com")])),
+            "the pushed id must open the corresponding stored message"
+        );
+    }
 }
