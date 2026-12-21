@@ -1,3 +1,4 @@
+import { subscribeActiveE2eeSession } from "@/lib/e2ee-session";
 import {
   JmapMailClient,
   type JmapEnvelope,
@@ -185,7 +186,6 @@ export type GetMessagesOptions = {
 };
 
 export class StalwartJmapClient extends JmapMailClient {
-  private readonly onUnauthorized?: () => void | Promise<void>;
   private readonly blobUploadRegistry = new MailBlobUploadRegistry();
   private cachedSession: JmapSession | null = null;
   private discoverSessionInflight: Promise<JmapSession> | null = null;
@@ -202,11 +202,12 @@ export class StalwartJmapClient extends JmapMailClient {
         ...auth,
         baseUrl: trimTrailingSlashes(baseUrl),
         fetcher,
+        subscribeSession: subscribeActiveE2eeSession,
+        onUnauthorized,
         getMailboxNameCipher: mailboxNameCipher,
       },
       log,
     );
-    this.onUnauthorized = onUnauthorized;
   }
 
   protected callMailboxNameMigration(
@@ -679,58 +680,16 @@ export class StalwartJmapClient extends JmapMailClient {
     );
   }
 
-  async getBlobAsText(session: JmapSession, blobId: string): Promise<string> {
-    const url = this.blobDownloadUrl(session, blobId, "encrypted.asc", "application/octet-stream");
-    const response = await this.authorizedBlobFetch(url);
-
-    if (!response.ok) {
-      const detail = await readHttpErrorDetail(response);
-      throw new Error(
-        formatHttpStatusError("Blob download", response.status, detail),
-      );
-    }
-    return response.text();
-  }
-
   async downloadBlob(
     session: JmapSession,
     blobId: string,
     name: string,
     type: string,
+    signal?: AbortSignal,
   ): Promise<Blob> {
     const url = this.blobDownloadUrl(session, blobId, name, type);
-    const response = await this.authorizedBlobFetch(url);
-
-    if (!response.ok) {
-      const detail = await readHttpErrorDetail(response);
-      throw new Error(
-        formatHttpStatusError("Blob download", response.status, detail),
-      );
-    }
-    return response.blob();
-  }
-
-  private async authorizedBlobFetch(
-    url: string,
-    allowRetry = true,
-  ): Promise<Response> {
-    const authorization = await this.getAuthorizationHeader();
-    const response = await this.fetcher(url, {
-      headers: { Authorization: authorization },
-    });
-
-    if (response.status === 401 && allowRetry) {
-      log.warn(
-        "Blob download rejected with 401; clearing auth and retrying once",
-        {
-          url,
-        },
-      );
-      await this.onUnauthorized?.();
-      return this.authorizedBlobFetch(url, false);
-    }
-
-    return response;
+    const bytes = await this.downloadBytes(url, signal);
+    return new Blob([bytes], { type });
   }
 
   protected async executeCall(

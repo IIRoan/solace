@@ -29,7 +29,7 @@ const CACHE_SWEEP_AT: usize = 4096;
 const RECENT_INBOUND_BACKUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 const MAX_CHANGE_PAGES: usize = 25;
 /// Keep webhook bursts and accumulated changes below Stalwart's 500-object get limit.
-pub(super) const GET_BATCH_SIZE: usize = 256;
+const GET_BATCH_SIZE: usize = 256;
 const HEADER_PROPERTIES: [&str; 9] = [
     "id",
     "threadId",
@@ -216,11 +216,7 @@ async fn mailbox_owner(state: &AppState, account_id: &str) -> Result<Owner, AppE
 }
 
 /// `callMethod`: one method call as the owner of the `accountId` argument.
-pub(super) async fn call(
-    state: &AppState,
-    method: &str,
-    arguments: Value,
-) -> Result<Value, AppError> {
+async fn call(state: &AppState, method: &str, arguments: Value) -> Result<Value, AppError> {
     let account_id = arguments
         .get("accountId")
         .and_then(Value::as_str)
@@ -264,7 +260,7 @@ fn method_result(envelope: &Value, method: &str) -> Result<Value, AppError> {
     )))
 }
 
-pub(super) fn strings(value: Option<&Value>) -> Vec<String> {
+fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
         .into_iter()
@@ -790,7 +786,7 @@ pub async fn authorized_account_ids(
 }
 
 /// The linked mailboxes whose Email or Mailbox state moved past the stored one, one JMAP request each; one failure doesn't stop the rest.
-pub async fn changed_mailboxes(state: &AppState) -> Result<Vec<queries::LinkedMailbox>, AppError> {
+pub async fn changed_mailboxes(state: &AppState) -> Result<Vec<String>, AppError> {
     let mut changed = Vec::new();
     for entry in queries::linked_mailboxes(&state.db).await? {
         let Some(user_id) = entry.user_id else {
@@ -800,10 +796,7 @@ pub async fn changed_mailboxes(state: &AppState) -> Result<Vec<queries::LinkedMa
         cache_directory(state, &user_id, &entry.id, &entry.stalwart_account_id);
         match detect_changes(state, &user_id, &entry.stalwart_account_id).await {
             Ok(types) if types.is_empty() => {}
-            Ok(_) => changed.push(queries::LinkedMailbox {
-                user_id,
-                stalwart_account_id: entry.stalwart_account_id,
-            }),
+            Ok(_) => changed.push(entry.stalwart_account_id),
             Err(error) => tracing::warn!(
                 account_id = entry.stalwart_account_id,
                 user_ref = log_ref(&user_id),
@@ -837,6 +830,46 @@ pub async fn sync_account(
         .map(Some)
 }
 
+pub(super) struct IngestedEmail {
+    pub message_ids: Vec<String>,
+    pub from_email: Option<String>,
+}
+
+/// Read reminder headers as the owner. Match by ID because JMAP may reorder or omit records.
+pub(super) async fn ingested_emails(
+    state: &AppState,
+    account_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, IngestedEmail>, AppError> {
+    let records = objects(
+        state,
+        "Email",
+        account_id,
+        ids,
+        &["id", "from", "messageId"],
+    )
+    .await?;
+    let requested: HashSet<_> = ids.iter().map(String::as_str).collect();
+    Ok(records
+        .into_iter()
+        .filter_map(|email| {
+            let id = email.get("id")?.as_str()?;
+            requested.contains(id).then(|| {
+                (
+                    id.to_owned(),
+                    IngestedEmail {
+                        message_ids: strings(email.get("messageId")),
+                        from_email: email
+                            .pointer("/from/0/email")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                    },
+                )
+            })
+        })
+        .collect())
+}
+
 /// Files the invitations among these delivered emails without advancing the stored state, whose delta a subscriber on another API process may still need.
 pub(super) async fn file_invitations(
     state: &AppState,
@@ -844,10 +877,11 @@ pub(super) async fn file_invitations(
     user_id: &str,
     email_ids: &[String],
 ) -> Result<(), AppError> {
-    let Some(owner) = queries::linked_mailbox(&state.db, account_id).await? else {
-        return Ok(());
-    };
-    if owner.user_id != user_id {
+    if queries::linked_mailbox(&state.db, account_id)
+        .await?
+        .as_deref()
+        != Some(user_id)
+    {
         return Ok(());
     }
     for ids in email_ids.chunks(GET_BATCH_SIZE) {
@@ -1254,19 +1288,11 @@ pub(super) mod tests {
             )
             .await
             .unwrap();
-        let mut changed: Vec<(String, String)> = changed_mailboxes(&state)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|mailbox| (mailbox.stalwart_account_id, mailbox.user_id))
-            .collect();
+        let mut changed = changed_mailboxes(&state).await.unwrap();
         changed.sort();
         assert_eq!(
             changed,
-            [
-                ("acct-1".to_owned(), OWNER.to_owned()),
-                ("acct-2".to_owned(), SECOND.to_owned())
-            ],
+            ["acct-1", "acct-2"],
             "a failed check forces its own mailbox and leaves the other's result alone"
         );
         assert_eq!(
@@ -1326,5 +1352,24 @@ pub(super) mod tests {
             stored.try_get::<String>("", "email_state").unwrap(),
             "email-state-1"
         );
+    }
+
+    #[tokio::test]
+    async fn ingest_requests_only_the_exact_messages_and_reminder_headers() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, args| {
+            assert_eq!(method, "Email/get");
+            assert_eq!(args["properties"], json!(["id", "from", "messageId"]));
+            assert_eq!(args["ids"], json!(["c", "b"]));
+            (method.into(), json!({"list":[{"id":"b"}, {"id":"d"}]}))
+        })
+        .await;
+        let state = ready(&database, &fake, false).await;
+        let found = ingested_emails(&state, "acct-1", &["c".into(), "b".into()])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found["b"].message_ids.is_empty());
+        assert_eq!(found["b"].from_email, None);
     }
 }

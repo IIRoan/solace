@@ -78,6 +78,8 @@ export function useMailMessageActions({
   const [downloadingBlobId, setDownloadingBlobId] = useState<string | null>(
     null,
   );
+  const previewRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => previewRequest.current?.abort(), [messageId]);
   const [preview, setPreview] = useState<MailAttachmentPreview | null>(null);
   const [activeSheetView, setActiveSheetView] =
     useState<MessageSheetView>(null);
@@ -183,9 +185,13 @@ export function useMailMessageActions({
   const loadPreview = async () => {
     if (!preview) throw new Error("No attachment selected.");
     const { attachment } = preview;
+    if (!previewRequest.current || previewRequest.current.signal.aborted) {
+      previewRequest.current = new AbortController();
+    }
     return writeAttachmentToCache({
       attachment,
       cacheKey: preview.cacheKey,
+      signal: previewRequest.current.signal,
       runtime,
       scope,
     });
@@ -201,6 +207,7 @@ export function useMailMessageActions({
     });
 
     if (kind) {
+      previewRequest.current?.abort();
       setPreview({ attachment, kind, cacheKey });
       return;
     }
@@ -397,7 +404,10 @@ export function useMailMessageActions({
     activeSheetView,
     setActiveSheetView,
     preview,
-    closePreview: () => setPreview(null),
+    closePreview: () => {
+      previewRequest.current?.abort();
+      setPreview(null);
+    },
     loadPreview,
     downloadingBlobId,
     isFlagged,

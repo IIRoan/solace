@@ -63,18 +63,18 @@ describe("push notification routing", () => {
         request: {
           identifier: "notif-1",
           content: {
-            data: { body: { t: "mail", mid: "em-1" } },
+            data: { body: { t: "mail", mid: "b", accountId: "n" } },
           },
           trigger: {
             type: "push",
             payload: {
               aps: { alert: { title: "Sam", body: "Hello" } },
-              body: { t: "mail", mid: "em-1" },
+              body: { t: "mail", mid: "b", accountId: "n" },
             },
           },
         },
       } as never),
-    ).toEqual({ t: "mail", mid: "em-1" });
+    ).toEqual({ t: "mail", mid: "b", accountId: "n" });
 
     expect(
       extractPushTapData({

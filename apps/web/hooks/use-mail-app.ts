@@ -2559,6 +2559,7 @@ export function useMailApp() {
     const hoverPreviewUrls = attachmentHoverPreviewUrlsRef.current;
     const hoverPreviewCache = attachmentHoverPreviewCacheRef.current;
     return () => {
+      loadAttachmentBlob.cancel();
       if (attachmentPreviewUrlRef.current) {
         URL.revokeObjectURL(attachmentPreviewUrlRef.current);
         attachmentPreviewUrlRef.current = null;
@@ -2569,7 +2570,7 @@ export function useMailApp() {
       hoverPreviewUrls.clear();
       hoverPreviewCache.clear();
     };
-  }, []);
+  }, [loadAttachmentBlob]);
 
   const handleMoveMessage = async (
     targetMailboxId: string,
@@ -3288,6 +3289,7 @@ export function useMailApp() {
   });
 
   const handleDisconnect = async () => {
+    loadAttachmentBlob.cancel();
     try {
       await mailCryptoWorkerClient.clear();
     } catch {

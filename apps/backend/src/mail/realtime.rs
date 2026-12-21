@@ -387,8 +387,7 @@ pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
             ticks.tick().await;
             match sync::changed_mailboxes(&state).await {
                 Ok(mailboxes) => {
-                    for mailbox in mailboxes {
-                        let account_id = mailbox.stalwart_account_id;
+                    for account_id in mailboxes {
                         add_pending(&state, receipt(&account_id), None);
                         flush(&state, &account_id).await;
                     }

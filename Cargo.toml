@@ -55,8 +55,6 @@ serde_cbor_2 = "0.13"
 anyhow = "1"
 # Local runs of the notifications worker read the shared dev `.env` files.
 dotenvy = "0.15"
-# The same account and email ID codec used by the pinned Stalwart server.
-encodify = "1.0.3"
 base64 = "0.23"
 ciborium = "0.2"
 cookie = "0.18"
@@ -73,6 +71,8 @@ rand = "0.10"
 regex-lite = "0.1"
 # Decompression matches Bun's fetch, and safe fetch caps bodies after decoding.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "query", "form", "stream", "gzip", "deflate", "brotli"] }
+# Stalwart’s own Base32 codec for canonical JMAP account and message IDs.
+encodify = "1.0.3"
 # Gzip: the logo inside a mark certificate, and the safe-fetch decompression tests (already in the tree through reqwest).
 flate2 = "1"
 # BIMI sender logos: TXT lookups, mark-certificate chains to pinned roots, and the logo rasterized to WebP.

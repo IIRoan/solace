@@ -156,6 +156,7 @@ pub fn payload(notification: &Notification) -> Value {
                 payload["emailId"] = json!(notification.email_id);
             }
             if !notification.account_id.is_empty() {
+                payload["body"]["accountId"] = json!(notification.account_id);
                 payload["accountId"] = json!(notification.account_id);
             }
         }
@@ -371,7 +372,10 @@ pub(crate) mod tests {
         assert_eq!(body["notificationJobId"], "opaque-notification-job");
         assert_eq!(body["emailId"], json!("m1"));
         assert_eq!(body["accountId"], json!("acc"));
-        assert_eq!(body["body"], json!({"t": "mail", "mid": "m1"}));
+        assert_eq!(
+            body["body"],
+            json!({"t": "mail", "mid": "m1", "accountId": "acc"})
+        );
         assert_eq!(new_mail(3, "m1", "acc").body, "3 new messages");
         assert_ne!(
             new_mail(1, "m1", "").collapse_id,

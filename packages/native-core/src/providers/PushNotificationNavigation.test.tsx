@@ -112,6 +112,20 @@ describe("push navigation committed props", () => {
     );
     expect(mockRouter.replace).toHaveBeenCalledTimes(1);
   });
+  it("waits for the restored mailbox before resolving a cold launch", async () => {
+    mockLastResponse = Promise.resolve({ notification: { request: { identifier: "cold" } } });
+    const handler = { route: jest.fn(() => "/mail/message/b"), invalidate: jest.fn() };
+    root = createRoot(document.createElement("div"));
+    const render = (ready: boolean) => root?.render(
+      <PushNotificationNavigation navigationReady={ready} handler={handler} />,
+    );
+    await act(async () => render(false));
+    expect(handler.route).not.toHaveBeenCalled();
+    await act(async () => render(true));
+    expect(handler.route).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).toHaveBeenCalledWith("/mail/message/b");
+  });
+
   it.each(["strict", "reauth"])(
     "delivers a pending cold-start response once after %s effect replay",
     async (scenario) => {

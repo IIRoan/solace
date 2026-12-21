@@ -1,3 +1,4 @@
+import { downloadJmapBlob } from "./jmap-download";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import type { WorkspaceLogger } from "@workspace/logger";
 import {
@@ -71,6 +72,8 @@ export type JmapMailClientInput = {
   accessToken?: string;
   getAccessToken?: (() => Promise<string> | string) | undefined;
   fetcher: JmapFetcher;
+  subscribeSession: (cancel: () => void) => () => void;
+  onUnauthorized?: () => void | Promise<void>;
   getMailboxNameCipher: () => Promise<MailboxNameCipher | null>;
 };
 
@@ -113,6 +116,8 @@ export abstract class JmapMailClient {
     null;
   protected readonly baseUrl: string;
   protected readonly fetcher: JmapFetcher;
+  private readonly subscribeSession: JmapMailClientInput["subscribeSession"];
+  protected readonly onUnauthorized: JmapMailClientInput["onUnauthorized"];
   private readonly accessTokenProvider: () => Promise<string> | string;
   protected readonly getMailboxNameCipher: () => Promise<MailboxNameCipher | null>;
 
@@ -122,6 +127,8 @@ export abstract class JmapMailClient {
   ) {
     this.baseUrl = input.baseUrl;
     this.fetcher = input.fetcher;
+    this.subscribeSession = input.subscribeSession;
+    this.onUnauthorized = input.onUnauthorized;
     this.getMailboxNameCipher = input.getMailboxNameCipher;
     const { accessToken } = input;
     const accessTokenProvider =
@@ -302,6 +309,32 @@ export abstract class JmapMailClient {
       .replace("{blobId}", encodeURIComponent(blobId))
       .replace("{name}", encodeURIComponent(name))
       .replace("{type}", encodeURIComponent(type));
+  }
+
+  async getBlobAsText(session: JmapSession, blobId: string, signal?: AbortSignal): Promise<string> {
+    const url = this.blobDownloadUrl(session, blobId, "encrypted.asc", "application/octet-stream");
+    return new TextDecoder().decode(await this.downloadBytes(url, signal));
+  }
+
+  protected downloadBytes(url: string, signal?: AbortSignal) {
+    let refreshed = false;
+    return downloadJmapBlob(async (headers, active) => {
+      const request = async () => {
+        if (active.aborted) throw new Error("Mail download cancelled.");
+        const authorization = await this.getAuthorizationHeader();
+        if (active.aborted) throw new Error("Mail download cancelled.");
+        return this.fetcher(url, {
+          headers: { ...headers, Authorization: authorization },
+          signal: active,
+        });
+      };
+      const response = await request();
+      if (response.status !== 401 || !this.onUnauthorized || refreshed || active.aborted) return response;
+      refreshed = true;
+      await response.body?.cancel();
+      await this.onUnauthorized();
+      return request();
+    }, this.subscribeSession, signal);
   }
 
   /** Email/get in chunks of the server's result limit, fetched in parallel. */

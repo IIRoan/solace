@@ -596,15 +596,41 @@ fn upstream_request(
             request = request.header(name, value);
         }
     }
+    if method == Method::GET
+        && url::Url::parse(url).is_ok_and(|url| url.path().starts_with("/jmap/download/"))
+    {
+        request = request.header(header::ACCEPT_ENCODING, "identity");
+        for name in [header::RANGE, header::IF_RANGE] {
+            if let Some(value) = client.get(&name) {
+                request = request.header(name, value);
+            }
+        }
+    }
     state.stalwart_gate.apply(request, url)
 }
 
-/// Only the content type and caching come back, so upstream headers like the gate key never reach the client.
-fn relayed_headers(upstream: &HeaderMap) -> HeaderMap {
+/// Only allowlisted response metadata may cross the private gate.
+fn relayed_headers(upstream: &HeaderMap, download: bool) -> HeaderMap {
     let mut headers = HeaderMap::new();
     for name in [header::CONTENT_TYPE, header::CACHE_CONTROL] {
         if let Some(value) = upstream.get(&name) {
             headers.insert(name, value.clone());
+        }
+    }
+    if download {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store, no-transform"),
+        );
+        for name in [
+            header::ACCEPT_RANGES,
+            header::CONTENT_RANGE,
+            header::ETAG,
+            header::CONTENT_LENGTH,
+        ] {
+            if let Some(value) = upstream.get(&name) {
+                headers.insert(name, value.clone());
+            }
         }
     }
     headers
@@ -684,7 +710,7 @@ impl Sent {
                 );
             }
         }
-        let mut headers = relayed_headers(response.headers());
+        let mut headers = relayed_headers(response.headers(), op == "blob-download");
         let timing = format!(
             "auth;dur={:.1}, session;dur={:.1}, token;dur={:.1}, upstream;dur={:.1}, total;dur={:.1}, auth_source;desc=\"{}\", retry;desc=\"{}\", op;desc={}",
             millis(timings.auth),
@@ -850,7 +876,7 @@ pub(super) mod tests {
             crate::integrations::stalwart::gate::GATE_HEADER,
             HeaderValue::from_static("echo"),
         );
-        let relayed = relayed_headers(&upstream);
+        let relayed = relayed_headers(&upstream, true);
         assert!(!relayed.contains_key(crate::integrations::stalwart::gate::GATE_HEADER));
         assert_eq!(
             relayed.get(header::CONTENT_TYPE).unwrap(),

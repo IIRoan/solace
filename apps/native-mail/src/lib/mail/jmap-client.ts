@@ -1,3 +1,4 @@
+import { subscribeSessionDataScope } from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   JmapMailClient,
   type JmapEnvelope,
@@ -128,6 +129,7 @@ export class StalwartJmapClient extends JmapMailClient {
         ...auth,
         baseUrl: trimTrailingSlashes(baseUrl),
         fetcher,
+        subscribeSession: subscribeSessionDataScope,
         getMailboxNameCipher: mailboxNameCipher,
       },
       log,
@@ -280,43 +282,10 @@ export class StalwartJmapClient extends JmapMailClient {
     blobId: string,
     name: string,
     type: string,
+    signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    const { url, authHeader } = await this.getBlobDownloadInfo(
-      session,
-      blobId,
-      name,
-      type,
-    );
-    const response = await this.fetcher(url, {
-      headers: { Authorization: authHeader },
-    });
-    if (!response.ok) {
-      throw new Error(`Blob download failed with status ${response.status}.`);
-    }
-    return new Uint8Array(await response.arrayBuffer());
-  }
-
-  private async getBlobDownloadInfo(
-    session: JmapSession,
-    blobId: string,
-    name: string,
-    type: string,
-  ): Promise<{ url: string; authHeader: string }> {
     const url = this.blobDownloadUrl(session, blobId, name, type);
-    const authHeader = await this.getAuthorizationHeader();
-    return { url, authHeader };
-  }
-
-  async getBlobAsText(session: JmapSession, blobId: string): Promise<string> {
-    const url = this.blobDownloadUrl(session, blobId, "encrypted.asc", "application/octet-stream");
-    const authorization = await this.getAuthorizationHeader();
-    const response = await this.fetcher(url, {
-      headers: { Authorization: authorization },
-    });
-    if (!response.ok) {
-      throw new Error(`Blob download failed with status ${response.status}.`);
-    }
-    return response.text();
+    return this.downloadBytes(url, signal);
   }
 
   protected async executeCall(
