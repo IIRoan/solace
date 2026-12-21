@@ -45,10 +45,23 @@ function pixelSize(img: Element, property: "width" | "height"): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function isTrackingPixel(img: Element): boolean {
+const SPACER_FILE = /\/(?:spacer|blank|clear|transparent|shim|1x1)[\w-]{0,12}\.(?:gif|png)$/i;
+
+/** A spacer file with no query string only pads a layout (YouTube sends dozens), so it is neither removed nor counted. */
+function isStaticSpacer(src: string): boolean {
+  try {
+    const url = new URL(src);
+    return !url.search && SPACER_FILE.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isTrackingPixel(img: Element, src: string): boolean {
   const width = pixelSize(img, "width");
   const height = pixelSize(img, "height");
-  return (width !== null && width > 0 && width <= 2) || (height !== null && height > 0 && height <= 2);
+  const tiny = (width !== null && width > 0 && width <= 2) || (height !== null && height > 0 && height <= 2);
+  return tiny && !isStaticSpacer(src);
 }
 
 /** Reads the raw message only for what sanitizing would lose: head styles, the body's own look and the color-scheme meta. */
@@ -140,7 +153,7 @@ export function prepareMailReader(input: MailReaderInput & { rewriteLink?: MailL
     const src = img.getAttribute("src") ?? "";
     if (blockTrackingPixels) {
       const knownHost = matchKnownTracker(src);
-      if (knownHost || isTrackingPixel(img)) {
+      if (knownHost || isTrackingPixel(img, src)) {
         const host = knownHost ?? (isRemoteUrl(src) ? getLinkHost(normalizeMailImageUrl(src)) : null);
         if (host) onTracker(host);
         img.remove();

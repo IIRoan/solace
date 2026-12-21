@@ -142,6 +142,22 @@ describe("prepareMailReader trackers", () => {
     expect(analysis.trackers).toEqual({ count: 4, hosts: ["mailtrack.io"] });
   });
 
+  it("keeps static spacer files but still removes tiny images that could identify the reader", () => {
+    const spacers =
+      '<img src="https://cdn.example/fh/files/emails/spacer_11.gif" width="1" height="4">' +
+      '<img src="https://cdn.example/img/blank.png" width="1" height="1">';
+    const pixels =
+      '<img src="https://cdn.example/spacer.gif?u=7f3a" width="1" height="1">' +
+      '<img src="https://cdn.example/o/7f3a9c2e.gif" width="1" height="1">' +
+      '<img src="https://cdn.example/spacer.gif.php" width="1" height="1">';
+    const { html, analysis } = prepare(spacers + pixels, { blockTrackingPixels: true });
+    expect(html).toContain("spacer_11.gif");
+    expect(html).toContain("blank.png");
+    expect(html).not.toMatch(/u=7f3a|7f3a9c2e|gif\.php/);
+    expect(analysis.trackers).toEqual({ count: 3, hosts: ["cdn.example"] });
+    expect(analysis.hasRemoteContent).toBe(true);
+  });
+
   it("counts nothing and keeps everything when tracker blocking is off", () => {
     const { html, analysis } = prepare(TRACKERS);
     expect(analysis.trackers).toEqual({ count: 0, hosts: [] });
