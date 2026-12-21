@@ -66,6 +66,7 @@ export function AddFeedView({
       queryError={queryError}
       onRetry={onRetry}
       title="Add External Feed"
+      backLabel="Subscriptions"
       onBack={goBackToMain}
       footer={
         <div className="flex justify-end">

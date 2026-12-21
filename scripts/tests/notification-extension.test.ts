@@ -90,6 +90,10 @@ test("the notification extension plugin adds its target and stays idempotent", a
         `static let notificationVersion = ${JSON.stringify(cryptoPolicy.notification.wireVersion)}`,
       ),
     );
+    assert.match(swift, /SharedKeychain.read\(SharedKeychain.notificationKeys\)/);
+    assert.match(swift, /"notification_keys_v2"/);
+    assert.match(swift, /"mail_preview_auth_v1"/);
+    assert.doesNotMatch(swift, /"notification_key"|"mail_auth"/);
     const manifest = await fs.readFile(
       path.join(directory, plugin.TARGET_NAME, "PrivacyInfo.xcprivacy"),
       "utf8",

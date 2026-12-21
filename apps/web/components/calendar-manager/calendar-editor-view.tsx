@@ -1,7 +1,7 @@
 import type { Dispatch } from "react";
 import { getColorSwatchValue } from "@workspace/ui/components/calendar";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
-import { Download, Save, Star, Trash2 } from "lucide-react";
+import { Download, Save, Trash2 } from "lucide-react";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { useCalendarIcsExport } from "@/hooks/use-calendar-ics-export";
 import {
@@ -102,7 +102,6 @@ function CalendarFormFields({
         <SettingToggleRow
           checked={form.isDefault}
           description="Use this calendar by default for new events."
-          icon={Star}
           label="Default calendar"
           onToggle={() => dispatch({ type: "toggleDefault" })}
         />

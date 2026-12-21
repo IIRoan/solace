@@ -1,8 +1,6 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { KeyRound, Monitor, Moon, Shield, Sun } from "lucide-react";
-import { useTheme } from "next-themes";
 import type { UserSettings } from "@workspace/calendar-core";
 import type { JmapIdentity, JmapMailbox, LabelDef } from "@/lib/mail/types";
 import { AccountSettings } from "@/components/command-palette/account-settings";
@@ -16,9 +14,6 @@ import { PasskeySettings } from "@/components/passkey-settings";
 import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import { ComposeSettingsPanel } from "./compose-settings-panel";
 import { ContactsSettingsPanel } from "./contacts-settings-panel";
-import type { MailPaletteItem } from "./mail-command-palette-items";
-import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
-import { CommandPaletteSettingsList, type SettingsListSection, type SettingsSidebarUser } from "@/components/command-palette/settings-list";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { PrivacySecuritySettings } from "@/components/settings/privacy-security-settings";
 import { MailWritingSettings } from "@/components/settings/mail-writing-settings";
@@ -59,10 +54,6 @@ type PasswordValues = {
 export type MailCommandPaletteViewContentProps = {
   open: boolean;
   currentView: MailPaletteView;
-  paletteList: UseCommandPaletteListResult<MailPaletteItem>;
-  sections: SettingsListSection<MailPaletteItem>[];
-  sidebarUser?: SettingsSidebarUser;
-  onClose?: () => void;
   goBack: () => void;
   goForward: (
     view: MailPaletteView,
@@ -79,6 +70,7 @@ export type MailCommandPaletteViewContentProps = {
   sessionEmail?: string | null;
   accountImage: string | null;
   sessionLoading: boolean;
+  saving: boolean;
   deletingAccount: boolean;
   changingPassword: boolean;
   updatingProfile: boolean;
@@ -103,35 +95,6 @@ export type MailCommandPaletteViewContentProps = {
   userId: string | null;
 };
 
-function MailAppearanceView({ goBack }: { goBack: () => void }) {
-  const { theme, setTheme } = useTheme();
-  const currentTheme =
-    theme === "light" || theme === "dark" || theme === "system"
-      ? theme
-      : "system";
-  const themeOptions = [
-    { value: "light" as const, icon: Sun, label: "Light" },
-    { value: "dark" as const, icon: Moon, label: "Dark" },
-    { value: "system" as const, icon: Monitor, label: "System" },
-  ];
-
-  return (
-    <PaletteView title="Appearance" onBack={goBack}>
-      <PaletteSection label="Theme on this device">
-        {themeOptions.map((item) => (
-          <PaletteNavRow
-            key={item.value}
-            icon={item.icon}
-            label={item.label}
-            onClick={() => setTheme(item.value)}
-            checked={currentTheme === item.value}
-          />
-        ))}
-      </PaletteSection>
-    </PaletteView>
-  );
-}
-
 function MailSecurityView({
   goBack,
   goForward,
@@ -155,7 +118,6 @@ function MailSecurityView({
     <PaletteView title="Security" onBack={goBack}>
       <PaletteSection label="Authentication">
         <PaletteNavRow
-          icon={Shield}
           label="Passkeys"
           description="Manage passwordless authentication"
           onClick={() => goForward("passkeys", { passkeyAddMode: false })}
@@ -173,7 +135,6 @@ function MailSecurityView({
       </PaletteSection>
       <PaletteSection label="Signing">
         <SettingToggleRow
-          icon={KeyRound}
           label="Sign messages with my key"
           description="Recipients can confirm a message came from you and was not changed. Messages to people outside Solace include your public key, so they can see its fingerprint."
           checked={settings.signOutgoingMail}
@@ -199,22 +160,10 @@ export function MailCommandPaletteViewContent(
   const { open, currentView, goBack, goForward, localSettings, updateSetting } =
     props;
 
-  if (currentView === "main") {
-    return (
-      <CommandPaletteSettingsList
-        list={props.paletteList}
-        listRef={props.paletteList.listRef}
-        inputRef={props.paletteList.inputRef}
-        sections={props.sections}
-        user={props.sidebarUser}
-        onDone={props.onClose}
-      />
-    );
-  }
-
-  if (currentView === "general") {
+  if (currentView === "general" || currentView === "appearance") {
     return (
       <GeneralSettings
+        saving={props.saving}
         localSettings={localSettings}
         updateSetting={updateSetting}
         goBack={goBack}
@@ -273,10 +222,6 @@ export function MailCommandPaletteViewContent(
 
   if (currentView === "lists-sharing") {
     return <ListsSharingSettingsView goBack={goBack} />;
-  }
-
-  if (currentView === "appearance") {
-    return <MailAppearanceView goBack={goBack} />;
   }
 
   if (currentView === "time-region" || currentView === "timezone") {

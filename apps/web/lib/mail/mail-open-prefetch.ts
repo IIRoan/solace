@@ -78,7 +78,7 @@ export function ensureMailOpenPrefetch(input: {
   return activePrefetch;
 }
 
-export async function getSearchMailClient(accountId?: string) {
+export async function getUnlockedMailClient(accountId?: string) {
   const owner = getActiveE2eeSession();
   if (!owner || (accountId && accountId !== owner.userId)) throw new Error("Account encryption key is unavailable.");
   const config = await mailDemoApiService.getConfig();

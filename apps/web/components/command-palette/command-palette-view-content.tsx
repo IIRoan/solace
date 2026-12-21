@@ -1,10 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { Mail, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { type UserSettings, parseWorkingDays } from "@workspace/calendar-core";
-import { MAIL_HOME_PATH } from "@/lib/app-routes";
-import type { UseCommandPaletteListResult } from "@/hooks/use-command-palette-list";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { SubscriptionManagement } from "@/components/subscription-management";
 import { CalendarManager } from "@/components/calendar-manager";
@@ -17,25 +14,17 @@ import { CalendarDefaultsSettings } from "./calendar-defaults-settings";
 import { InviteSettings } from "./invite-settings";
 import type { PaletteView } from "./constants";
 import {
-  CommandPaletteSettingsList,
-  type SettingsListSection,
-  type SettingsSidebarUser,
-} from "./settings-list";
-import {
-  PaletteSettingRow,
   PaletteView as SheetView,
   PaletteViewHeader,
 } from "./palette-ui";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { PrivacySecuritySettings } from "@/components/settings/privacy-security-settings";
-import { MailWritingSettings } from "@/components/settings/mail-writing-settings";
+import { ConnectedMailSettings } from "@/components/settings/connected-mail-settings";
 import { MailReadingSettings } from "@/components/settings/mail-reading-settings";
 import {
   ListsPreferencesSettingsView,
   ListsSharingSettingsView,
 } from "@/components/settings/lists-settings-views";
-import type { UnifiedSettingsNavItem } from "@/components/settings/unified-settings-nav";
-import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
 import { MailTemplatesPanel } from "@/components/mail/mail-templates-panel";
 import { TrustedSendersPanel } from "@/components/mail/trusted-senders-panel";
 
@@ -57,6 +46,7 @@ const SUBSCRIPTION_VIEWS = new Set<PaletteView>([
 type CommandPaletteViewContentProps = {
   open: boolean;
   currentView: PaletteView;
+  previousView?: PaletteView;
   localSettings: UserSettings;
   updateSetting: <K extends keyof UserSettings>(
     key: K,
@@ -67,10 +57,6 @@ type CommandPaletteViewContentProps = {
     next: PaletteView,
     options?: { preservePasskeyAddMode?: boolean },
   ) => void;
-  paletteList: UseCommandPaletteListResult<UnifiedSettingsNavItem>;
-  sections: SettingsListSection<UnifiedSettingsNavItem>[];
-  sidebarUser?: SettingsSidebarUser;
-  onClose?: () => void;
   saving: boolean;
   handleReset: () => void;
   deletingAccount: boolean;
@@ -95,14 +81,11 @@ type CommandPaletteViewContentProps = {
 export function CommandPaletteViewContent({
   open,
   currentView,
+  previousView,
   localSettings,
   updateSetting,
   goBack,
   goForward,
-  paletteList,
-  sections,
-  sidebarUser,
-  onClose,
   saving,
   handleReset,
   deletingAccount,
@@ -121,19 +104,6 @@ export function CommandPaletteViewContent({
   activeSubscriptionEditCalendarId,
 }: CommandPaletteViewContentProps) {
   const workingDaysList = parseWorkingDays(localSettings.workingDays);
-
-  if (currentView === "main") {
-    return (
-      <CommandPaletteSettingsList
-        list={paletteList}
-        listRef={paletteList.listRef}
-        inputRef={paletteList.inputRef}
-        sections={sections}
-        user={sidebarUser}
-        onDone={onClose}
-      />
-    );
-  }
 
   if (
     currentView === "general" ||
@@ -269,23 +239,25 @@ export function CommandPaletteViewContent({
         onBack={goBack}
         currentView={currentView}
         onNavigateTo={goForward}
+        fromCalendars={previousView === "calendars"}
         initialEditCalendarId={activeSubscriptionEditCalendarId}
       />
     );
   }
 
-  if (currentView === "mail-writing") {
+  if (
+    currentView === "mail-writing" ||
+    currentView === "mail-signatures" ||
+    currentView === "mail-auto-reply"
+  ) {
     return (
-      <MailWritingSettings
+      <ConnectedMailSettings
+        view={currentView}
         goBack={goBack}
-        onOpenSignatures={() => goForward("mail-signatures")}
-        onOpenTemplates={() => goForward("mail-templates")}
+        goForward={goForward}
+        timezone={localSettings?.timezone}
       />
     );
-  }
-
-  if (currentView === "mail-signatures") {
-    return <MailSignaturesPanel goBack={goBack} identities={[]} />;
   }
 
   if (currentView === "mail-templates") {
@@ -305,33 +277,6 @@ export function CommandPaletteViewContent({
     return (
       <SheetView title="Trusted senders" backLabel="Reading" onBack={goBack}>
         <TrustedSendersPanel />
-      </SheetView>
-    );
-  }
-
-  if (currentView === "mail-auto-reply") {
-    return (
-      <SheetView
-        title="Auto-reply"
-        subtitle="Reply automatically while you're away."
-        onBack={goBack}
-      >
-        <div className="mt-5">
-          <PaletteSettingRow
-            icon={Mail}
-            boxedIcon
-            label="Manage auto-reply in Mail"
-            description="Auto-reply syncs directly with your mail server session."
-          >
-            <Link
-              href={`${MAIL_HOME_PATH}?palette=auto-reply`}
-              onClick={onClose}
-              className="inline-flex h-[30px] items-center rounded-[8px] bg-muted px-3 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Open in Mail
-            </Link>
-          </PaletteSettingRow>
-        </div>
       </SheetView>
     );
   }

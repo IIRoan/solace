@@ -19,6 +19,7 @@ import {
   buildMailPaletteSearchItems,
   buildMailPaletteSections,
 } from "@/components/mail/mail-command-palette-items";
+import { buildUnifiedSettingsSections } from "@/components/settings/unified-settings-nav";
 import { MAIL_SETTINGS_NAV_ITEMS } from "@/components/mail/mail-settings-navigation";
 
 const Icon = () => null;
@@ -99,6 +100,16 @@ function searchField() {
 }
 
 describe("CommandPaletteSettingsList", () => {
+  it("finds calendar display controls in General from either app", () => {
+    const calendar = buildUnifiedSettingsSections({ calendarCount: 1, trashCount: 0, hasLists: false });
+    const mail = buildMailPaletteSections({ beside: true });
+    for (const sections of [calendar, mail]) {
+      const items = sections.flatMap((section) => section.items);
+      expect(searchSettingsPages(items, "week numbers")[0]?.id).toBe("general");
+      expect(searchSettingsPages(items, "compact view")[0]?.id).toBe("general");
+    }
+  });
+
   it("walks the pages with the arrow keys from the search field and opens the highlighted one with Enter", () => {
     const opened: string[] = [];
     act(() => root.render(<Harness beside={false} openItem={(item) => opened.push(item.id)} />));

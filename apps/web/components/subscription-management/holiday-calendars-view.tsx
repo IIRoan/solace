@@ -46,6 +46,7 @@ export function HolidayCalendarsView({
       queryError={queryError}
       onRetry={onRetry}
       title="Holiday Calendars"
+      backLabel="Subscriptions"
       onBack={goBackToMain}
       toolbar={
         <PaletteSearchField

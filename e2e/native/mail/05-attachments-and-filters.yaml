@@ -51,10 +51,25 @@ appId: ${APP_ID}
     when:
       platform: iOS
     commands:
-      # Use the system sheet's dismiss gesture; the Files Cancel tap can leave it open.
-      - swipe:
-          start: 50%,8%
-          end: 50%,75%
+      # Files can ignore a swipe while presenting. Never swipe the composer underneath.
+      - retry:
+          maxRetries: 2
+          commands:
+            - runFlow:
+                when:
+                  visible: Cancel
+                  notVisible: Send
+                commands:
+                  - waitForAnimationToEnd
+                  - swipe:
+                      start: 50%,8%
+                      end: 50%,75%
+            - extendedWaitUntil:
+                notVisible: Cancel
+                timeout: 15000
+            - extendedWaitUntil:
+                visible: Send
+                timeout: 15000
 - runFlow:
     when:
       platform: Android

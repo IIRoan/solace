@@ -28,6 +28,7 @@ import {
 } from "./subscription-source-info";
 
 export function SubscriptionEditView({
+  backLabel,
   calendarId,
   subscriptions,
   calendars,
@@ -38,7 +39,7 @@ export function SubscriptionEditView({
   syncMutation,
   queryError,
   onRetry,
-}: SubscriptionViewProps & { calendarId: string }) {
+}: SubscriptionViewProps & { calendarId: string; backLabel: string }) {
   const [override, setOverride] = useState<{ name?: string; color?: string }>(
     {},
   );
@@ -90,6 +91,7 @@ export function SubscriptionEditView({
       queryError={queryError}
       onRetry={onRetry}
       title={isHolidayCalendar ? "Holiday Calendar" : "External Calendar"}
+      backLabel={backLabel}
       onBack={goBackToMain}
       actions={
         editingSubscriptionData && !isHolidayCalendar ? (

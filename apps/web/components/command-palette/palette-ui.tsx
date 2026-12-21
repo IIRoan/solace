@@ -88,7 +88,7 @@ export function PaletteViewHeader({
         <button
           type="button"
           onClick={onBack}
-          aria-label={backLabel ? `Back to ${backLabel}` : "Back"}
+          aria-label={backLabel ? `Back to ${backLabel}` : "Back to Settings"}
           className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[8px] pr-2.5 pl-1 text-[14px] font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft className="size-4" strokeWidth={2} />
@@ -149,51 +149,32 @@ export function PaletteView({
       className={cn("flex flex-col", beside ? "h-full min-h-0" : "min-h-0 flex-1 bg-card")}
       style={PALETTE_VIEW_STYLE}
     >
-      {beside ? (
-        <>
-          <div className="shrink-0 px-8 pt-7 pb-1 lg:px-10 lg:pt-[30px]">
-            <PaletteViewHeader
-              title={title}
-              subtitle={subtitle}
-              onBack={onBack}
-              backLabel={backLabel}
-              actions={actions}
-            />
-          </div>
-          {toolbar ? (
-            <div className="shrink-0 px-8 pt-3 lg:px-10">
-              <div className="w-full max-w-[760px]">{toolbar}</div>
-            </div>
-          ) : null}
-          <div
-            data-slot="palette-body"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pt-1 pb-10 [scrollbar-width:thin] lg:px-10"
-          >
-            <div className="w-full max-w-[760px]">
-              {children}
-              {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          <PaletteViewHeader
-            title={title}
-            subtitle={subtitle}
-            onBack={onBack}
-            backLabel={backLabel}
-            actions={actions}
-          />
-          {toolbar ? <div className="shrink-0 px-5 pt-2">{toolbar}</div> : null}
-          <div
-            data-slot="palette-body"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-6"
-          >
-            {children}
-            {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
-          </div>
-        </>
-      )}
+      <div className={beside ? "shrink-0 px-8 pt-7 pb-1 lg:px-10 lg:pt-[30px]" : "shrink-0"}>
+        <PaletteViewHeader
+          title={title}
+          subtitle={subtitle}
+          onBack={onBack}
+          backLabel={backLabel}
+          actions={actions}
+        />
+      </div>
+      {toolbar ? (
+        <div className={beside ? "shrink-0 px-8 pt-3 lg:px-10" : "shrink-0 px-5 pt-2"}>
+          <div className={beside ? "w-full max-w-[760px]" : undefined}>{toolbar}</div>
+        </div>
+      ) : null}
+      <div
+        data-slot="palette-body"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1",
+          beside ? "px-8 pb-10 [scrollbar-width:thin] lg:px-10" : "px-5 pb-6",
+        )}
+      >
+        <div className={beside ? "w-full max-w-[760px]" : undefined}>
+          {children}
+          {showPrivacyFooter ? <PalettePrivacyFooter /> : null}
+        </div>
+      </div>
       {footer ? (
         <div
           data-slot="palette-footer"
@@ -227,7 +208,7 @@ export function PaletteSearchField({
   onKeyDown?: ComponentProps<"input">["onKeyDown"];
 }) {
   return (
-    <div className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground ring-1 ring-inset ring-border/70">
+    <div data-field className="mb-2 flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] bg-muted px-3 text-muted-foreground">
       <Search className="size-4 shrink-0" />
       <input
         type="text"
@@ -275,7 +256,7 @@ export function PaletteSection({
       className={cn(
         role === "group"
           ? "flex flex-col gap-1 pb-2 last:pb-0"
-          : "mt-[26px] first:mt-5 flex flex-col",
+          : "mt-[26px] first:mt-5 flex flex-col gap-1",
         className,
       )}
     >
@@ -373,7 +354,7 @@ export function PaletteSettingRow({
         ) : null}
       </div>
       {children ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           {children}
         </div>
       ) : null}
@@ -399,7 +380,7 @@ export function PaletteSegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-muted p-[3px] ring-1 ring-inset ring-border/60 dark:bg-background/65"
+      className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-[10px] bg-muted p-[3px] ring-1 ring-inset ring-border/60 dark:bg-background/65"
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -437,7 +418,7 @@ export function PaletteDayChips({
   onToggle: (dayValue: number) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1" role="group" aria-label="Working days">
+    <div className="inline-flex max-w-full flex-wrap items-center gap-1" role="group" aria-label="Working days">
       {days.map((day) => {
         const active = selected.includes(day.value);
         return (
@@ -525,26 +506,28 @@ export function PaletteNavRow({
       ) : leading ? (
         <PaletteIconBox>{leading}</PaletteIconBox>
       ) : null}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span
-          className={cn(
-            "truncate text-[14px] leading-[1.35] font-medium",
-            muted ? "text-muted-foreground" : "text-foreground",
-          )}
-        >
-          {label}
+      <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span
+            className={cn(
+              "text-[14px] leading-[1.35] font-medium [overflow-wrap:anywhere]",
+              muted ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {label}
+          </span>
+          {description ? (
+            <span className="mt-0.5 line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
+              {description}
+            </span>
+          ) : null}
         </span>
-        {description ? (
-          <span className="mt-0.5 truncate text-[13px] leading-[1.35] text-muted-foreground">
-            {description}
+        {value !== undefined && value !== null ? (
+          <span className="mt-1 text-[13.5px] tabular-nums text-muted-foreground [overflow-wrap:anywhere] sm:mt-0 sm:max-w-[50%] sm:text-right">
+            {value}
           </span>
         ) : null}
       </span>
-      {value !== undefined && value !== null ? (
-        <span className="shrink-0 text-[13.5px] tabular-nums text-muted-foreground">
-          {value}
-        </span>
-      ) : null}
       {checked !== undefined ? (
         checked && <Check className="size-4 shrink-0 text-accent" />
       ) : trailing === undefined ? (
@@ -581,40 +564,6 @@ export function PaletteField({
           {hint}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/** Settings row with a compact control on the right. */
-export function PaletteSelectRow({
-  icon: Icon,
-  label,
-  description,
-  children,
-}: {
-  icon?: ComponentType<{ className?: string }>;
-  label: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={PALETTE_STATIC_ROW_CLASS}>
-      {Icon ? (
-        <PaletteIconBox>
-          <Icon className="size-4" />
-        </PaletteIconBox>
-      ) : null}
-      <div className="min-w-0 flex-1">
-        <span className="block text-[14px] leading-[1.35] font-medium text-foreground">
-          {label}
-        </span>
-        {description ? (
-          <span className="mt-0.5 block text-[13px] leading-[1.35] text-muted-foreground">
-            {description}
-          </span>
-        ) : null}
-      </div>
-      {children}
     </div>
   );
 }

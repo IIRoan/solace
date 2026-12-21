@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  CalendarDays,
-  CalendarPlus,
-  Clock,
-  Loader2,
-  MapPin,
-  Plus,
-  RefreshCw,
-  UserCheck,
-  X,
-} from "lucide-react";
+import { Loader2, MapPin, Plus, RefreshCw, X } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -37,7 +27,7 @@ import {
   PaletteEmptyState,
   PaletteIconBox,
   PaletteSection,
-  PaletteSelectRow,
+  PaletteSettingRow,
   PaletteView,
 } from "./palette-ui";
 import {
@@ -137,14 +127,12 @@ function RiftboundForm({
     >
       <PaletteSection>
         <SettingToggleRow
-          icon={CalendarPlus}
           label={COPY.importLabel}
           description={COPY.importDescription}
           checked={draft.enabled}
           onToggle={() => setDraft({ ...draft, enabled: !draft.enabled })}
         />
         <SettingToggleRow
-          icon={UserCheck}
           label={COPY.registeredLabel}
           description={COPY.registeredDescription}
           checked={draft.registeredOnly}
@@ -262,7 +250,7 @@ function RiftboundForm({
         )}
       </PaletteSection>
       <PaletteSection label="Calendar">
-        <PaletteSelectRow icon={CalendarDays} label="Destination calendar">
+        <PaletteSettingRow label="Destination calendar">
           <Select
             value={draft.calendarId}
             disabled={!owned.length}
@@ -296,8 +284,8 @@ function RiftboundForm({
               ))}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
-        <PaletteSelectRow icon={Clock} label="Event length">
+        </PaletteSettingRow>
+        <PaletteSettingRow label="Event length">
           <Select
             value={String(draft.durationMinutes)}
             onValueChange={(value) =>
@@ -323,7 +311,7 @@ function RiftboundForm({
               ))}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
+        </PaletteSettingRow>
         <p className="px-2 pt-1 pb-2 text-[13px] leading-[130%] text-muted-foreground">
           {owned.length
             ? COPY.durationHint

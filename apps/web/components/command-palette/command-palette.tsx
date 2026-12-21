@@ -2,25 +2,13 @@
 
 import type { CalendarEvent } from "@workspace/ui/components/calendar";
 import { EventEditor } from "@/components/event-editor";
-import { TransitionContainer } from "./transition-container";
-import { CommandPaletteViewContent } from "./command-palette-view-content";
-import { CommandPaletteDesktopDialog } from "./command-palette-desktop-dialog";
-import { useCommandPaletteController } from "./use-command-palette-controller";
-import { PaletteBesidePanes } from "./palette-beside";
+import { SettingsDialog, SettingsBackButton } from "@/components/settings/settings-dialog";
+import { SettingsPanes } from "@/components/settings/settings-panes";
 import { CommandPaletteSettingsList } from "./settings-list";
-import type { PaletteView } from "./constants";
 import { usePaletteBeside } from "@/hooks/use-palette-beside";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@workspace/ui/components/ui/dialog";
-import {
-  Drawer,
-  DrawerContent,
-  DrawerTitle,
-} from "@workspace/ui/components/ui/drawer";
-import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
+import { CommandPaletteViewContent } from "./command-palette-view-content";
+import { useCommandPaletteController } from "./use-command-palette-controller";
+import type { PaletteView } from "./constants";
 import { Loader2 } from "lucide-react";
 import type { EventEditorMode } from "@/components/command-palette-context";
 
@@ -36,35 +24,6 @@ export type CommandPaletteProps = {
   previewEvent?: CalendarEvent | null;
   updatePreviewEvent?: (updates: Partial<CalendarEvent>) => void;
 };
-
-function CommandPaletteLoadingDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        variant="spotlight"
-        showClose={false}
-        aria-describedby={undefined}
-        className="overflow-hidden border-border/50 bg-popover p-0 shadow-2xl"
-      >
-        <VisuallyHidden>
-          <DialogTitle>Loading Settings</DialogTitle>
-        </VisuallyHidden>
-        <div className="flex min-h-[200px] items-center justify-center p-6">
-          <div className="text-center">
-            <Loader2 className="mx-auto mb-2 size-6 animate-spin text-muted-foreground" />
-            <p className="text-xs text-muted-foreground">Loading…</p>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 export function CommandPalette({
   open,
@@ -86,12 +45,18 @@ export function CommandPalette({
   });
 
   if (c.loading || !c.localSettings) {
+    if (initialView === "event-editor") return null;
     return (
-      <CommandPaletteLoadingDialog open={open} onOpenChange={onOpenChange} />
+      <SettingsDialog open={open} onOpenChange={onOpenChange} title="Loading settings">
+        <div className="p-5">
+          <SettingsBackButton app="Calendar" onClose={() => onOpenChange(false)} />
+          <Loader2 className="mx-auto mt-12 size-6 animate-spin text-muted-foreground" />
+        </div>
+      </SettingsDialog>
     );
   }
 
-  if (c.currentView === "event-editor") {
+  if (initialView === "event-editor") {
     return (
       <EventEditor
         open={open}
@@ -114,7 +79,7 @@ export function CommandPalette({
     email: c.session?.user?.email,
     image: c.accountImage,
     onProfileClick: () => {
-      c.paletteList.highlight(0);
+      c.paletteList.search("");
       if (!beside) c.goForward("general");
     },
   };
@@ -123,14 +88,13 @@ export function CommandPalette({
     <CommandPaletteViewContent
       open={open}
       currentView={view}
+      previousView={c.chrome.navHistory.at(-2) === "main" && beside
+        ? c.paletteList.highlighted?.targetView
+        : c.chrome.navHistory.at(-2)}
       localSettings={localSettings}
       updateSetting={c.updateSetting}
       goBack={c.goBack}
       goForward={c.goForward}
-      paletteList={c.paletteList}
-      sections={c.sections}
-      sidebarUser={sidebarUser}
-      onClose={() => onOpenChange(false)}
       saving={c.busy.saving}
       handleReset={c.handleReset}
       deletingAccount={c.busy.deletingAccount}
@@ -150,77 +114,29 @@ export function CommandPalette({
     />
   );
 
-  if (beside) {
-    const pageOpen = c.currentView !== "main";
-    const highlighted = c.paletteList.highlighted;
-    return (
-      <CommandPaletteDesktopDialog
-        open={open}
-        onOpenChange={onOpenChange}
-        title={c.title}
-        beside
-      >
-        <PaletteBesidePanes
-          list={
-            <CommandPaletteSettingsList
-              list={c.paletteList}
-              listRef={c.paletteList.listRef}
-              inputRef={c.paletteList.inputRef}
-              sections={c.sections}
-              beside
-              user={sidebarUser}
-            />
-          }
-          nested={pageOpen}
-          detailKey={pageOpen ? c.currentView : highlighted?.id ?? "none"}
-          detailRef={c.paletteList.detailRef}
-          detail={
-            pageOpen
-              ? renderView(c.currentView)
-              : highlighted
-                ? renderView(highlighted.targetView as PaletteView)
-                : null
-          }
-        />
-      </CommandPaletteDesktopDialog>
-    );
-  }
-
-  const paletteContent = (
-    <TransitionContainer
-      viewKey={c.currentView}
-      fill={c.isMobile}
-      navigationDepth={c.chrome.navHistory.length}
-    >
-      {renderView(c.currentView)}
-    </TransitionContainer>
-  );
-
-  if (c.isMobile) {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange} direction="bottom">
-        <DrawerContent
-          responsive
-          responsiveHeight="92svh"
-          className="flex flex-col overflow-hidden border-border/50 bg-background p-0 [--palette-view-height:100%] [--palette-view-max-height:100%]"
-        >
-          <VisuallyHidden>
-            <DrawerTitle>{c.title}</DrawerTitle>
-          </VisuallyHidden>
-          {paletteContent}
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
+  const detailView = c.currentView === "main"
+    ? (c.paletteList.highlighted?.targetView as PaletteView | undefined)
+    : c.currentView;
   return (
-    <CommandPaletteDesktopDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={c.title}
-      beside={false}
-    >
-      {paletteContent}
-    </CommandPaletteDesktopDialog>
+    <SettingsDialog open={open} onOpenChange={onOpenChange} onEscapeKeyDown={c.paletteList.onEscape} title={c.title}>
+      <SettingsPanes
+        beside={beside}
+        depth={c.chrome.navHistory.length}
+        list={
+          <CommandPaletteSettingsList
+            list={c.paletteList}
+            listRef={c.paletteList.listRef}
+            inputRef={c.paletteList.inputRef}
+            sections={c.sections}
+            beside={beside}
+            user={sidebarUser}
+            topBar={<SettingsBackButton app="Calendar" onClose={() => onOpenChange(false)} />}
+          />
+        }
+        detailKey={detailView ?? "none"}
+        detailRef={c.paletteList.detailRef}
+        detail={detailView ? renderView(detailView) : null}
+      />
+    </SettingsDialog>
   );
 }

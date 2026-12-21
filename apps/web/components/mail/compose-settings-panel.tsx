@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { UNDO_SEND_SECONDS_OPTIONS } from "@workspace/calendar-core";
-import { AlignLeft, MapPinOff, Paperclip, X } from "lucide-react";
+import { X } from "lucide-react";
 import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import {
@@ -30,7 +30,6 @@ export function ComposeSettingsPanel({ goBack }: { goBack: () => void }) {
   return (
     <PaletteView title="Composing" onBack={goBack}>
       <SettingToggleRow
-        icon={AlignLeft}
         label="Auto-select reply identity"
         description="Use the identity that matches the address you are replying from"
         checked={settings.autoSelectReplyIdentity}
@@ -42,7 +41,6 @@ export function ComposeSettingsPanel({ goBack }: { goBack: () => void }) {
       />
 
       <SettingToggleRow
-        icon={AlignLeft}
         label="Plain text only"
         description="New messages start without rich formatting; the Plain text button in compose switches one message"
         checked={settings.plainTextMode}
@@ -52,7 +50,6 @@ export function ComposeSettingsPanel({ goBack }: { goBack: () => void }) {
       />
 
       <SettingToggleRow
-        icon={MapPinOff}
         label="Remove photo location"
         description="Removes location and camera details from attached photos."
         checked={settings.stripImageMetadata}
@@ -95,7 +92,6 @@ export function ComposeSettingsPanel({ goBack }: { goBack: () => void }) {
       </PaletteField>
 
       <SettingToggleRow
-        icon={AlignLeft}
         label="Signature separator"
         description='Insert "--" before the signature block'
         checked={settings.signatureSeparatorEnabled}
@@ -107,7 +103,6 @@ export function ComposeSettingsPanel({ goBack }: { goBack: () => void }) {
       />
 
       <SettingToggleRow
-        icon={Paperclip}
         label="Attachment reminder"
         description="Warn when you mention attachments but none are added"
         checked={settings.attachmentReminderEnabled}

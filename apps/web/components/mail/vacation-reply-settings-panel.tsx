@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Reply } from "lucide-react";
 import {
   getErrorMessage,
   VACATION_REPLY_MAX_CHARS,
@@ -109,7 +108,6 @@ function VacationReplyForm({
   return (
     <>
       <SettingToggleRow
-        icon={Reply}
         label="Send auto-reply"
         description="Answer new mail automatically, once per sender"
         checked={form.enabled}

@@ -22,7 +22,6 @@ import {
   PaletteNavRow,
   PaletteSection,
   PaletteSegmentedControl,
-  PaletteSelectRow,
   PaletteSettingRow,
   PaletteView,
 } from "./palette-ui";
@@ -127,7 +126,7 @@ export function CalendarDefaultsSettings({
           />
         </PaletteSettingRow>
 
-        <PaletteSelectRow
+        <PaletteSettingRow
           label="Default calendar"
           description="Where new events are saved"
         >
@@ -153,9 +152,9 @@ export function CalendarDefaultsSettings({
               ))}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
+        </PaletteSettingRow>
 
-        <PaletteSelectRow
+        <PaletteSettingRow
           label="Default event duration"
           description="Starting length for new events"
         >
@@ -185,9 +184,9 @@ export function CalendarDefaultsSettings({
               )}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
+        </PaletteSettingRow>
 
-        <PaletteSelectRow
+        <PaletteSettingRow
           label="Default reminder"
           description="Applied automatically to new events"
         >
@@ -215,11 +214,11 @@ export function CalendarDefaultsSettings({
               ))}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
+        </PaletteSettingRow>
       </PaletteSection>
 
       <PaletteSection label="Week">
-        <PaletteSelectRow label="First day of week">
+        <PaletteSettingRow label="First day of week">
           <Select
             value={String(localSettings.weekStartDay)}
             onValueChange={(value) =>
@@ -244,7 +243,7 @@ export function CalendarDefaultsSettings({
               ))}
             </SelectContent>
           </Select>
-        </PaletteSelectRow>
+        </PaletteSettingRow>
 
         <PaletteSettingRow
           label="Working days"

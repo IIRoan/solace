@@ -39,7 +39,7 @@ export function buildMailPaletteSections(input: {
       description: input.timezone
         ? `Theme, ${input.timezone}, profile, and invites`
         : "Theme, time zone, profile, and invites",
-      keywords: ["theme", "appearance", "timezone", "time format", "profile", "invites"],
+      keywords: ["theme", "appearance", "week numbers", "compact view", "timezone", "time format", "profile", "invites"],
     },
     {
       id: "notifications",

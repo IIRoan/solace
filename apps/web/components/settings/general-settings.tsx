@@ -1,6 +1,7 @@
 "use client";
 
-import { useTheme } from "next-themes";
+import { ThemePicker } from "./theme-picker";
+import { SettingToggleRow } from "@/components/command-palette/setting-toggle-row";
 import type { UserSettings } from "@workspace/calendar-core";
 import { AccountProfileSection } from "@/components/command-palette/account-settings-profile-section";
 import { getTimezonePickerLabel } from "@/components/command-palette/constants";
@@ -13,12 +14,6 @@ import {
   PaletteView,
 } from "@/components/command-palette/palette-ui";
 import { confirmActionToast } from "./settings-confirm-toast";
-
-const THEME_OPTIONS = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
-] as const;
 
 const TIME_FORMAT_OPTIONS = [
   { value: "12h", label: "12-hour" },
@@ -57,12 +52,6 @@ export function GeneralSettings({
   saving?: boolean;
   handleReset?: () => void;
 }) {
-  const { theme, setTheme } = useTheme();
-  const currentTheme =
-    theme === "light" || theme === "dark" || theme === "system"
-      ? theme
-      : "system";
-
   const selectedTimezoneLabel = localSettings?.timezone
     ? getTimezonePickerLabel(localSettings.timezone)
     : null;
@@ -75,17 +64,25 @@ export function GeneralSettings({
       showPrivacyFooter
     >
       <PaletteSection label="Appearance">
-        <PaletteSettingRow
-          label="Theme"
-          description="Applies to this device only"
-        >
-          <PaletteSegmentedControl
-            label="Theme"
-            value={currentTheme}
-            options={THEME_OPTIONS}
-            onValueChange={(next) => setTheme(next)}
-          />
-        </PaletteSettingRow>
+        <ThemePicker />
+        {localSettings && updateSetting ? (
+          <>
+            <SettingToggleRow
+              label="Show week numbers"
+              description="Show the week beside each row in Month view"
+              checked={localSettings.showWeekNumbers}
+              disabled={saving}
+              onToggle={() => updateSetting("showWeekNumbers", !localSettings.showWeekNumbers)}
+            />
+            <SettingToggleRow
+              label="Compact view"
+              description="Fit more events in the calendar"
+              checked={localSettings.compactView}
+              disabled={saving}
+              onToggle={() => updateSetting("compactView", !localSettings.compactView)}
+            />
+          </>
+        ) : null}
       </PaletteSection>
 
       {localSettings && updateSetting ? (

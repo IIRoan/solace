@@ -1,18 +1,10 @@
 import type { CSSProperties } from "react";
 
-/** Short views fit their content; longer views scroll within the spotlight surface. */
+/** Settings pages fill the sheet and scroll inside it. */
 export const PALETTE_VIEW_STYLE: CSSProperties = {
   height: "var(--palette-view-height, auto)",
   maxHeight: "var(--palette-view-max-height, min(560px, 80dvh))",
 };
-
-/** The wide settings dialog: a 272px sidebar on the bare canvas beside one raised sheet. */
-export const PALETTE_BESIDE_DIALOG_CLASS =
-  "grid h-[min(840px,calc(92dvh-1rem))] w-[min(1220px,calc(100dvw-2.5rem))] max-w-none grid-cols-[272px_minmax(0,1fr)] gap-0 overflow-hidden rounded-[22px] border-0 bg-background p-0 shadow-2xl ring-1 ring-border";
-
-/** The compact search field in the settings sidebar. */
-export const PALETTE_BESIDE_FIELD_CLASS =
-  "flex h-8 shrink-0 items-center gap-2 rounded-[9px] bg-muted px-2.5 text-[13px] text-muted-foreground ring-1 ring-inset ring-border/70";
 
 /** Spacious interactive row inside the raised settings sheet. */
 export const PALETTE_ROW_CLASS =
@@ -24,7 +16,7 @@ export const PALETTE_STATIC_ROW_CLASS =
 
 /** Compact select on the right of a settings row. */
 export const PALETTE_COMPACT_SELECT_CLASS =
-  "h-[30px] cursor-pointer rounded-[8px] border-0 bg-muted px-2.5 text-[13px] font-medium text-foreground shadow-none ring-1 ring-inset ring-border transition-colors hover:bg-foreground/[0.08] dark:hover:bg-foreground/[0.12] max-md:h-9";
+  "h-[30px] max-w-full cursor-pointer rounded-[8px] border-0 bg-muted px-2.5 text-[13px] font-medium text-foreground shadow-none ring-1 ring-inset ring-border transition-colors hover:bg-foreground/[0.08] dark:hover:bg-foreground/[0.12] max-md:h-9";
 
 /** Popover menu classes shared by all settings selects. */
 export const PALETTE_SELECT_CONTENT_CLASS =

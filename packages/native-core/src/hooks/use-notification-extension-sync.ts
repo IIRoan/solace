@@ -6,9 +6,7 @@ import { useUserTimeFormat } from "./use-user-time-format";
 import { useUserTimezone } from "./use-user-timezone";
 import {
   clearNotificationExtensionSecrets,
-  clearNotificationExtensionMailPreviewAuth,
-  clearLegacyNotificationMailAuth,
-  writeNotificationExtensionKey,
+  eraseObsoleteNotificationSecrets,
   writeNotificationExtensionKeyRing,
   writeNotificationExtensionReminderFormat,
 } from "@workspace/native-core/lib/notification-extension-store";
@@ -40,12 +38,12 @@ export function useNotificationExtensionSync({
   const timeFormat = useUserTimeFormat();
 
   useEffect(() => {
-    clearLegacyNotificationMailAuth().catch(() => undefined);
+    eraseObsoleteNotificationSecrets().catch(() => undefined);
     let previous = captureSessionDataScope();
     return subscribeSessionDataScope(() => {
       const current = captureSessionDataScope();
       if (previous && current?.accountId !== previous.accountId)
-        clearNotificationExtensionMailPreviewAuth().catch(() => undefined);
+        clearNotificationExtensionSecrets().catch(() => undefined);
       previous = current;
     });
   }, []);
@@ -98,11 +96,8 @@ export function useNotificationExtensionSync({
     const isCurrent = () => !cancelled && isSessionDataScopeCurrent(scope);
     void runWithAccountKey(async (accountKey) => {
       const keys = await exportNotificationKeyRing(accountKey);
-      const current = keys[0];
-      if (isCurrent() && current) {
+      if (isCurrent() && keys[0]) {
         await writeNotificationExtensionKeyRing(keys, isCurrent);
-        if (isCurrent())
-          await writeNotificationExtensionKey(current, isCurrent);
       }
     }).catch(() => undefined);
     return () => {

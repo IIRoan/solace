@@ -13,6 +13,30 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
     page.getByRole("heading", { name: "Inbox", level: 1 }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  const settings = page.getByRole("dialog", { name: "Mail settings" });
+  await expect(settings).toHaveAttribute("data-variant", "fullscreen");
+  await settings.getByRole("option", { name: "Writing" }).click();
+  await settings.getByRole("button", { name: /^Signatures/ }).click();
+  await expect(settings.getByRole("button", { name: /^New signature/ })).toBeVisible();
+  await settings.getByRole("button", { name: "Mail", exact: true }).click();
+  await expect(settings).toBeHidden();
+
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  await settings.getByRole("option", { name: "Writing" }).click();
+  await settings.getByRole("button", { name: /^Signatures/ }).click();
+  await settings.getByRole("button", { name: "Back to Writing" }).click();
+  await expect(settings.getByRole("heading", { name: "Writing", exact: true })).toBeVisible();
+  await expectNoSeriousViolations(page, "mail-mobile-writing");
+  await settings.getByRole("button", { name: "Back to Settings" }).click();
+  await settings.getByRole("button", { name: "Mail", exact: true }).click();
+  await expect(settings).toBeHidden();
+  if (desktop) await page.setViewportSize(desktop);
+
   await page.getByRole("button", { name: "Compose" }).click();
   const compose = page.getByRole("dialog", { name: "New mail" });
   await expectNoSeriousViolations(page, "mail-compose");
