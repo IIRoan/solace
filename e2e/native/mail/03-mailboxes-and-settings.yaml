@@ -44,4 +44,4 @@ appId: ${APP_ID}
     timeout: 60000
 - takeScreenshot: ${SCREENSHOT_DIR}/on-device-body-search
 - tapOn: "Maestro round trip, .*"
-- assertVisible: ".*Maestro body survives encrypted draft storage.*"
+- runFlow: ../common/roundtrip-body.yaml
