@@ -64,6 +64,27 @@ describe("AuthResultsBadge", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("shows a verified local delivery without inventing an SPF result", async () => {
+    await act(async () => {
+      root.render(
+        <AuthResultsBadge
+          message={{
+            [AUTH_RESULTS_JMAP_PROPERTY]: [
+              "mail.solace.onl; dkim=pass header.d=solace.onl; dmarc=pass header.from=solace.onl policy.dmarc=reject",
+            ],
+          }}
+        />,
+      );
+    });
+
+    const trigger = container.querySelector("button")!;
+    expect(trigger.getAttribute("aria-label")).toBe("Validation passed");
+    await act(async () => trigger.click());
+    expect(document.body.textContent).toContain("DKIM: pass");
+    expect(document.body.textContent).toContain("DMARC: pass");
+    expect(document.body.textContent).not.toContain("SPF:");
+  });
+
   it("keeps an incomplete result neutral and hides the control when there are no checks", () => {
     act(() => root.render(
       <AuthResultsBadge message={{ [AUTH_RESULTS_JMAP_PROPERTY]: ["mx.solace.onl; dkim=pass"] }} showLabel />,

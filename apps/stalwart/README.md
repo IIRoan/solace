@@ -23,6 +23,14 @@ Every Solace workload runs on the two Webdock workers and none on `roan-server` 
 
 The DATA stage runs the [SimpleLogin Sieve script](stalwart/sieve/solace-simplelogin.sieve). It strips incoming `X-Solace-*` markers and annotates DKIM-verified SimpleLogin forwards. `tests/simplelogin-sieve.test.mts` keeps the script and the MTA plan in sync.
 
+## Internal sender checks
+
+Stalwart signs JMAP submissions as they enter the queue. For each batch of local recipients, [the delivery patch](stalwart-local-dmarc.patch) checks the signed bytes with Stalwart’s DKIM verifier and evaluates DMARC against the published policy. The sole From address must match the authenticated envelope identity. With no inbound SMTP peer, SPF contributes no pass. DNS lookups use Stalwart’s cache and have a three-second deadline.
+
+The receiving server puts its Authentication-Results above any submitted results in local metadata. A timeout, author mismatch, or Sieve rewrite leaves the recipient without a pass. Delivery continues. The signed queue blob, external deliveries, inbound SMTP checks and previously delivered mail stay unchanged. Solace Mail uses its own artwork only for a verified noreply message.
+
+Run `bun apps/stalwart/tests/probe-local-dmarc.mts` against the built test image. It uses a disposable server, local DNS with the server’s public test keys and an isolated PostgreSQL database.
+
 ## Configuration and rollout
 
 The production [Dockerfile](Dockerfile) uses the pinned official image to verify the patched release. Only the server, its runtime directories, jemalloc configuration and a small Rust [readiness probe](scripts/healthcheck.rs) go into the Chainguard glibc runtime. The test image keeps the tools it needs for bootstrapping. To build locally with the Docker health check, run `podman build --format docker -t localhost/solace-stalwart-production -f apps/stalwart/Dockerfile apps/stalwart`.
@@ -33,7 +41,7 @@ The production [Dockerfile](Dockerfile) uses the pinned official image to verify
 - The [Solace Zeabur configuration](../../.zeabur/README.md) versions the existing Kubernetes resources and Secret references. Review its server-side diff before applying changes to workload placement, image digests, selectors, health probes or PVCs. Keep platform Helm values, host configuration, and backup data in their operational stores.
 - Flux rolls A while B serves, then promotes B after A has stayed Ready for 60 seconds. During rollout, check that the serving peer stays ready and its pod UID stays fixed. Verify public JMAP, the API's private JMAP probe and certificate-validated STARTTLS on both MXs while each old pod is gone and again once both replicas are available.
 
-The [Stalwart release and build recipe](https://github.com/IIRoan/solace/releases/tag/stalwart-v1.3.0-solace.1) include the literal PostgreSQL subject-search patch. See the [regression and reindex instructions](tests/SUBJECT-SEARCH.md) before replacing the binary. The [former VPS relay sources](https://github.com/IIRoan/solace/tree/467b75c1f4b43da93e199c9d4fec6841a036ff61/apps/stalwart) and the [last tree with the Railway deployment and the 1.0 migration runbook](https://github.com/IIRoan/solace/tree/cbd4abc2bee07da8226641fe59acf090e88dac3e) remain in Git history.
+The [Stalwart release and build recipe](https://github.com/IIRoan/solace/releases/tag/stalwart-v1.3.0-solace.2) include the patches for literal PostgreSQL subject search and local DMARC verification. See the [regression and reindex instructions](tests/SUBJECT-SEARCH.md) before replacing the binary. The [former VPS relay sources](https://github.com/IIRoan/solace/tree/467b75c1f4b43da93e199c9d4fec6841a036ff61/apps/stalwart) and the [last tree with the Railway deployment and the 1.0 migration runbook](https://github.com/IIRoan/solace/tree/cbd4abc2bee07da8226641fe59acf090e88dac3e) remain in Git history.
 
 ## Mailbox provisioning and operator access
 
