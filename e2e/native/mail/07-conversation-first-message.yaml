@@ -17,6 +17,8 @@ appId: ${APP_ID}
     file: ../common/type.yaml
     env:
       TEXT: Maestro conversation
+      VERIFY_TEXT: "true"
+      VERIFY_ID: compose-subject
 - pressKey: Enter
 - waitForAnimationToEnd
 - tapOn: Message body
