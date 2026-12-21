@@ -138,7 +138,7 @@ test("only changes in production build inputs request images", () => {
     [["Cargo.lock"], []],
     [["apps/stalwart/scripts/install-stalwart.sh"], ["stalwart"]],
     [["apps/stalwart/.dockerignore"], ["stalwart"]],
-    [["apps/stalwart/Dockerfile.binary", "apps/stalwart/scripts/build-stalwart.sh", "apps/stalwart/stalwart-subject-search.patch"], []],
+    [["apps/stalwart/Dockerfile.binary", "apps/stalwart/scripts/build-stalwart.sh", "apps/stalwart/stalwart-subject-search.patch", "apps/stalwart/stalwart-local-dmarc.patch"], []],
     [["apps/stalwart/scripts/healthcheck.rs"], ["stalwart"]],
     [["apps/stalwart/test-env/Dockerfile.gateway", "apps/stalwart/tests/healthcheck.test.mts", "apps/stalwart/backend-gate.cfg", "apps/stalwart/admin-gate.lua"], []],
     [[".zeabur/solace-mail/data.yaml", "apps/stalwart/README.md", "apps/web/app/page.tsx"], []],

@@ -6,7 +6,7 @@ ARG CARGO_BUILD_JOBS=4
 RUN apt-get update \
     && apt-get install -yq --no-install-recommends build-essential cmake libclang-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
-COPY scripts/build-stalwart.sh stalwart-subject-search.patch /build/
+COPY scripts/build-stalwart.sh stalwart-subject-search.patch stalwart-local-dmarc.patch /build/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \

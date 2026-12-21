@@ -173,10 +173,10 @@ export type JmapResult = {
   notUpdated?: Record<string, { type: string }>;
 };
 
-async function request<T>(url: string, body?: string, contentType = "application/json"): Promise<T> {
+async function request<T>(url: string, body?: string, contentType = "application/json", user = "noreply@solace.test"): Promise<T> {
   const response = await fetch(url, {
     method: body === undefined ? "GET" : "POST",
-    headers: { Authorization: `Basic ${btoa(`noreply@solace.test:${PASSWORD}`)}`, "Content-Type": contentType },
+    headers: { Authorization: `Basic ${btoa(`${user}:${PASSWORD}`)}`, "Content-Type": contentType },
     body,
     signal: AbortSignal.timeout(3000),
   });
@@ -184,16 +184,16 @@ async function request<T>(url: string, body?: string, contentType = "application
   return response.json();
 }
 
-export function getSession(base: string): Promise<Session> {
-  return waitUntil(() => request<Session>(`${base}/jmap/session`));
+export function getSession(base: string, user?: string): Promise<Session> {
+  return waitUntil(() => request<Session>(`${base}/jmap/session`, undefined, undefined, user));
 }
 
 /** Returns a function that sends method calls in one request and resolves to their results. */
-export function jmapClient(base: string, using: string[]) {
+export function jmapClient(base: string, using: string[], user?: string) {
   return async (...calls: [method: string, args: object][]): Promise<JmapResult[]> => {
     const methodCalls = calls.map(([method, args], index) => [method, args, String(index)]);
     const body = JSON.stringify({ using, methodCalls });
-    const { methodResponses } = await request<{ methodResponses: [string, JmapResult, string][] }>(`${base}/jmap/`, body);
+    const { methodResponses } = await request<{ methodResponses: [string, JmapResult, string][] }>(`${base}/jmap/`, body, undefined, user);
     if (methodResponses.some(([name]) => name === "error")) throw new Error("Synthetic JMAP method refused");
     return methodResponses.map(([, result]) => result);
   };

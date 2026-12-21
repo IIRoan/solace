@@ -2503,9 +2503,10 @@ describe("MailApp", () => {
       (element) => element.textContent === "Send message",
     );
 
-    await act(async () => {
-      sendButton?.click();
-      await Promise.resolve();
+    expect(sendButton).toBeDefined();
+    await act(async () => sendButton!.click());
+    await waitForExpectation(() => {
+      expect(mockJmapClient.sendMessage).toHaveBeenCalled();
     });
 
     expect(mockApi.getRecipientKey).toHaveBeenCalledWith("bob@solace.onl");
