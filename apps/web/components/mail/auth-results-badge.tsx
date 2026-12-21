@@ -42,7 +42,7 @@ export function AuthResultsBadge({
             color,
             showLabel
               ? "min-h-6 gap-2 text-sm font-medium hover:underline pointer-coarse:min-h-11"
-              : "relative after:absolute after:-inset-[5px]",
+              : "size-6 justify-center",
           )}
           aria-label={label}
         >

@@ -3,6 +3,7 @@ import { describe, expect, it } from "@jest/globals";
 import {
   isRoleAddress,
   senderInitial,
+  senderLogoDomainFor,
   senderStamp,
   verifiedSenderLogoDomain,
 } from "../sender-identity";
@@ -26,6 +27,20 @@ describe("verifiedSenderLogoDomain", () => {
       ours("dmarc=pass header.from=bank.example policy.dmarc=quarantine"),
     ]);
     expect(verifiedSenderLogoDomain(quarantine)).toBe("bank.example");
+  });
+
+  it("reserves the Solace logo for authenticated system mail, never another mailbox at the same domain", () => {
+    const pass = ["mx.solace.onl; dkim=pass header.d=solace.onl; dmarc=pass header.from=solace.onl policy.dmarc=reject"];
+    const system = "noreply@solace.onl";
+    const person = "person@solace.onl";
+    expect(senderLogoDomainFor(system, message(system, pass))).toBe("solace.onl");
+    expect(senderLogoDomainFor(person, message(person, pass))).toBeNull();
+    expect(senderLogoDomainFor(system, message(person, pass))).toBeNull();
+    expect(senderLogoDomainFor(person, message(system, pass))).toBeNull();
+    expect(senderLogoDomainFor(system, message(system, []))).toBeNull();
+    for (const result of ["none", "dkim=pass header.d=solace.onl", "dmarc=fail header.from=solace.onl policy.dmarc=reject"]) {
+      expect(senderLogoDomainFor(system, message(system, [`mx.solace.onl; ${result}`, ...pass]))).toBeNull();
+    }
   });
 
   it("refuses a none policy, a best guess, another domain or a failed check", () => {

@@ -10,7 +10,7 @@ RUN sh /tmp/install-stalwart.sh && rm /tmp/install-stalwart.sh \
     && setcap 'cap_net_bind_service=+ep' /usr/local/bin/stalwart
 
 RUN apt-get update \
-    && apt-get install -yq --no-install-recommends curl haproxy jq xz-utils \
+    && apt-get install -yq --no-install-recommends curl dnsmasq-base haproxy jq xz-utils \
     && curl -fsSL "https://github.com/stalwartlabs/cli/releases/download/v${STALWART_CLI_VERSION}/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz" \
         | tar xJ -C /tmp \
     && mv /tmp/stalwart-cli-x86_64-unknown-linux-gnu/stalwart-cli /usr/local/bin/stalwart-cli \

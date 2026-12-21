@@ -62,7 +62,7 @@ export function parseAuthResults(header: string | null | undefined): MailAuthRes
   );
   if (dmarcMatch) {
     result.dmarc =
-      dmarcMatch[1] === "bestguesspass" ? "pass" : (dmarcMatch[1] as MailAuthStatus);
+      dmarcMatch[1] === "bestguesspass" ? "unknown" : (dmarcMatch[1] as MailAuthStatus);
   }
 
   return result;
@@ -83,6 +83,8 @@ const MAIL_AUTH_LABELS: Record<MailAuthBadgeTone, string> = {
 export function resolveAuthBadgeTone(results: MailAuthResult): MailAuthBadgeTone {
   const { spf, dkim, dmarc } = results;
   if (spf === "fail" || dkim === "fail" || dmarc === "fail") return "fail";
+  // Local delivery has no SMTP peer for SPF. An aligned DKIM signature can pass DMARC on its own.
+  if (spf === "none" && dkim === "pass" && dmarc === "pass") return "pass";
   if (spf === "pass" && dkim === "pass" && (dmarc === "pass" || dmarc === "none")) return "pass";
   return "neutral";
 }
