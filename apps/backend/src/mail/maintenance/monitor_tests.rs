@@ -38,9 +38,69 @@ fn pending_stale_failed_and_future_stamps_never_report_healthy() {
     assert!(!cycle.health(NOW - 1).policy);
     cycle.last_pass_at = Some(NOW + CYCLE_MAX_AGE_MS + 1);
     assert!(!cycle.health(NOW + CYCLE_MAX_AGE_MS + 1).policy);
+    cycle = Cycle::default();
     cycle.failed(&mut Report::default(), NOW);
     assert!(!cycle.health(NOW).policy);
     assert!(!cycle.health(NOW).expiry);
+}
+
+#[test]
+fn interrupted_scans_keep_recent_results_without_extending_the_freshness_window() {
+    let mut cycle = Cycle::default();
+    cycle.advance(&complete(), NOW, NOW);
+    for elapsed in [RETRY_INTERVAL_MS, PASS_INTERVAL_MS, PASS_MAX_AGE_MS] {
+        cycle.failed(&mut Report::default(), NOW + elapsed);
+        assert!(cycle.incomplete);
+        assert_eq!(cycle.last_pass_at, Some(NOW));
+        assert_eq!(cycle.last_cycle_at, Some(NOW));
+        assert_eq!(
+            cycle.health(NOW + elapsed),
+            Health {
+                policy: true,
+                expiry: true
+            }
+        );
+    }
+    assert_eq!(
+        cycle.health(NOW + PASS_MAX_AGE_MS + 1),
+        Health {
+            policy: false,
+            expiry: false
+        }
+    );
+    cycle.advance(
+        &complete(),
+        NOW + PASS_MAX_AGE_MS + 2,
+        NOW + PASS_MAX_AGE_MS + 2,
+    );
+    assert_eq!(
+        cycle.health(NOW + PASS_MAX_AGE_MS + 2),
+        Health {
+            policy: true,
+            expiry: true
+        }
+    );
+}
+
+#[test]
+fn interrupted_scans_still_report_observed_policy_and_expiry_findings_immediately() {
+    for (drifted, near_expiry) in [(1, 0), (0, 1)] {
+        let mut cycle = Cycle::default();
+        cycle.advance(&complete(), NOW, NOW);
+        let mut report = Report {
+            drifted,
+            near_expiry,
+            ..Report::default()
+        };
+        cycle.failed(&mut report, NOW + 1);
+        assert_eq!(
+            cycle.health(NOW + 1),
+            Health {
+                policy: drifted == 0,
+                expiry: near_expiry == 0
+            }
+        );
+    }
 }
 
 #[test]

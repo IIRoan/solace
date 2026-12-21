@@ -43,7 +43,10 @@ impl Cycle {
     }
 
     pub fn advance(&mut self, report: &Report, started: i64, now: i64) {
-        self.last_pass_at = Some(now);
+        // An interrupted scan retries without extending the last successful pass's freshness.
+        if !report.incomplete {
+            self.last_pass_at = Some(now);
+        }
         self.incomplete = report.incomplete;
         self.next_pass_at = Some(if report.incomplete {
             now.saturating_add(RETRY_INTERVAL_MS)
@@ -74,8 +77,7 @@ impl Cycle {
                     .is_some_and(|age| (0..=maximum).contains(&age))
             })
         };
-        let complete = !self.incomplete
-            && fresh(self.last_pass_at, PASS_MAX_AGE_MS)
+        let complete = fresh(self.last_pass_at, PASS_MAX_AGE_MS)
             && fresh(self.last_cycle_at, CYCLE_MAX_AGE_MS);
         Health {
             policy: complete && !self.drift,
