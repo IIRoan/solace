@@ -93,7 +93,9 @@ export function senderStamp(seed: string | null | undefined): SenderStamp {
   };
 }
 
-/** A logo may show only when our MX saw DMARC pass under an enforcing policy for exactly the From domain. */
+export const SOLACE_LOGO_DOMAIN = product.mailDomain;
+
+/** The receiving mail server must verify DMARC under an enforcing policy for the exact From domain. */
 export function verifiedSenderLogoDomain(message: SenderLogoFields): string | null {
   if (message.from?.length !== 1) return null;
   if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() === "forward") return null;
@@ -122,7 +124,7 @@ export function senderLogoDomainFor(
 ): string | null {
   const domain = message ? verifiedSenderLogoDomain(message) : null;
   if (!domain || !email || getEmailDomain(email) !== domain) return null;
-  if (domain === product.mailDomain) {
+  if (domain === SOLACE_LOGO_DOMAIN) {
     const system = `noreply@${domain}`;
     if (normalizeEmailAddress(email) !== system || normalizeEmailAddress(message?.from?.[0]?.email ?? "") !== system) return null;
   }

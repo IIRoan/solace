@@ -1,0 +1,146 @@
+diff --git a/crates/common/src/auth/local_delivery.rs b/crates/common/src/auth/local_delivery.rs
+new file mode 100644
+index 0000000..0bb29f6
+--- /dev/null
++++ b/crates/common/src/auth/local_delivery.rs
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++
++use crate::Server;
++use mail_auth::{
++    AuthenticatedMessage, AuthenticationResults, SpfOutput, SpfResult, crypto::Algorithm,
++    dkim::DkimError, dmarc::verify::DmarcParameters,
++};
++use mail_parser::Message;
++use std::time::Duration;
++
++impl Server {
++    /// A submission is DKIM-signed when queued. Verify that final message once before
++    /// local delivery. There is no inbound SMTP peer whose IP could supply SPF.
++    pub async fn local_auth_results(&self, parsed: &Message<'_>, sender: &str) -> String {
++        let hostname = self.core.network.server_name.as_str();
++        let mut message = AuthenticatedMessage::from_parsed(
++            parsed,
++            parsed.raw(),
++            self.core.smtp.mail_auth.dkim.strict,
++        );
++        // JMAP validates the envelope against the authenticated identity. A domain
++        // signature alone cannot establish that a different mailbox is the author.
++        if message.from_addresses().len() != 1
++            || !message.first_from_address().eq_ignore_ascii_case(sender)
++        {
++            return format!("{hostname}; none");
++        }
++        // Apply the same signature restrictions as inbound SMTP.
++        message.retain_dkim_signatures(|sig| {
++            if sig.a == Algorithm::RsaSha1 || (sig.a == Algorithm::RsaSha256 && sig.b.len() < 128) {
++                Err(DkimError::UnsupportedAlgorithm)
++            } else {
++                Ok(())
++            }
++        });
++
++        let dns = &self.core.smtp.resolvers.dns;
++        let cache = &self.inner.cache;
++        let verify = async {
++            let dkim = dns.verify_dkim(cache.build_auth_parameters(&message)).await;
++            let spf = SpfOutput::new(String::new()).with_result(SpfResult::None);
++            let dmarc = dns
++                .verify_dmarc(cache.build_auth_parameters(DmarcParameters {
++                    message: &message,
++                    dkim_output: &dkim,
++                    dkim2_output: None,
++                    mail_from_domain: sender.rsplit_once('@').map_or("", |(_, domain)| domain),
++                    spf_output: &spf,
++                }))
++                .await;
++            AuthenticationResults::new(hostname)
++                .with_dkim_results(&dkim, message.first_from_address())
++                .with_dmarc_result(&dmarc)
++                .to_string()
++        };
++        // Deliver on a DNS outage, keeping an untrusted header below our own.
++        tokio::time::timeout(Duration::from_secs(3), verify)
++            .await
++            .unwrap_or_else(|_| format!("{hostname}; none"))
++    }
++}
+diff --git a/crates/common/src/auth/mod.rs b/crates/common/src/auth/mod.rs
+index de16909..405b834 100644
+--- a/crates/common/src/auth/mod.rs
++++ b/crates/common/src/auth/mod.rs
+@@ -41,2 +41,3 @@ pub mod credential;
+ pub mod link_token;
++pub mod local_delivery;
+ pub mod oauth;
+diff --git a/crates/email/src/message/delivery.rs b/crates/email/src/message/delivery.rs
+index 845df54..fc44434 100644
+--- a/crates/email/src/message/delivery.rs
++++ b/crates/email/src/message/delivery.rs
+@@ -178,2 +178,12 @@ impl MailDelivery for Server {
+
++        let local_results = if message.sender_authentication == SenderAuthentication::Submission {
++            parsed_message = MessageParser::new().parse(&raw_message);
++            match parsed_message.as_ref() {
++                Some(parsed) => Some(self.local_auth_results(parsed, &message.sender_address).await),
++                None => None,
++            }
++        } else {
++            None
++        };
++
+         for rcpt in message.recipients {
+@@ -239,2 +249,3 @@ impl MailDelivery for Server {
+                                     sender_authentication: message.sender_authentication,
++                                    local_results: local_results.as_deref(),
+                                     is_spam: rcpt.is_spam(),
+@@ -253,2 +264,3 @@ impl MailDelivery for Server {
+                                 message.sender_authentication,
++                                local_results.as_deref(),
+                                 message.return_path_status,
+diff --git a/crates/email/src/message/ingest.rs b/crates/email/src/message/ingest.rs
+index c4f138c..520b43f 100644
+--- a/crates/email/src/message/ingest.rs
++++ b/crates/email/src/message/ingest.rs
+@@ -122,2 +122,3 @@ pub enum IngestSource<'x> {
+         sender_authentication: SenderAuthentication,
++        local_results: Option<&'x str>,
+         is_spam: bool,
+@@ -412,4 +413,17 @@ impl EmailIngest for Server {
+                 sender_authentication,
++                local_results,
+                 mut is_spam,
+             } => {
++                if sender_authentication == SenderAuthentication::Submission {
++                    if let Some(results) = local_results {
++                        extra_headers.push(HeaderId::AUTHENTICATION_RESULTS, results);
++                    } else {
++                        // A Sieve rewrite or generated message cannot inherit a pass.
++                        extra_headers.push(
++                            HeaderId::AUTHENTICATION_RESULTS,
++                            &format!("{}; none", self.core.network.server_name),
++                        );
++                    }
++                }
++
+                 if !message.headers().contains(HeaderName::ReturnPath) {
+diff --git a/crates/email/src/sieve/ingest.rs b/crates/email/src/sieve/ingest.rs
+index a2740ba..11ca4fa 100644
+--- a/crates/email/src/sieve/ingest.rs
++++ b/crates/email/src/sieve/ingest.rs
+@@ -611,2 +611,3 @@ pub trait SieveScriptIngest: Sync + Send {
+         sender_authentication: SenderAuthentication,
++        local_results: Option<&str>,
+         return_path_status: ReturnPathStatus,
+@@ -664,2 +665,3 @@ impl SieveScriptIngest for Server {
+         sender_authentication: SenderAuthentication,
++        local_results: Option<&str>,
+         return_path_status: ReturnPathStatus,
+@@ -1083,2 +1085,7 @@ impl SieveScriptIngest for Server {
+                             sender_authentication,
++                            local_results: if message_id == 0 && !message_changed {
++                                local_results
++                            } else {
++                                None
++                            },
+                             is_spam: envelope_to.is_spam() && !sieve_message.did_file_into,
