@@ -8,7 +8,22 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ${HOME_LABEL}
     timeout: 30000
-- tapOn: Settings
+# A header tap can be lost when returning from the reader. Confirm the sheet
+# opened before scrolling, and never retry the sign-out action itself.
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            notVisible: Search settings
+          commands:
+            - waitForAnimationToEnd
+            - tapOn:
+                text: Settings
+                retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: Search settings
+          timeout: 10000
 - runFlow:
     file: select-settings-page.yaml
     env:

@@ -202,6 +202,15 @@ describe("mail keyword mutations against stale reads", () => {
     expect(keywords()).toEqual({});
   });
 
+  it("never caches another message under the id opened from a notification", async () => {
+    mockGetMessagesByIds.mockResolvedValue([{ id: "b", subject: "Same subject" }]);
+    await act(async () => root.render(
+      <QueryClientProvider client={queryClient}><LoadingReader /></QueryClientProvider>,
+    ));
+    expect(mockGetMessagesByIds).toHaveBeenCalledWith(runtime.session, ["a"]);
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessage("a"))).toBeNull();
+  });
+
   it("resumes an active first detail load interrupted by a keyword mutation", async () => {
     let release: (messages: JmapEmailMessage[]) => void = () => undefined;
     const fresh: JmapEmailMessage = {

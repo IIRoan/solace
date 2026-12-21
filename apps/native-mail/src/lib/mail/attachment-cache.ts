@@ -124,9 +124,11 @@ export async function writeAttachmentToCache(input: {
   cacheKey: string;
   runtime?: Pick<MailRuntime, "session" | "accountId"> & { client: Pick<MailRuntime["client"], "downloadBlob"> };
   scope?: SessionDataScope | null;
+  signal?: AbortSignal;
 }): Promise<CachedAttachment> {
   const request = store.capture();
   const isCurrent = () =>
+    !input.signal?.aborted &&
     request.isCurrent() &&
     (input.scope === undefined || isSessionDataScopeCurrent(input.scope));
   if (!isCurrent()) throw new Error("The mail session ended.");
@@ -147,6 +149,7 @@ export async function writeAttachmentToCache(input: {
         return previous;
       }
     }
+    if (!isCurrent()) throw new Error("The mail session ended.");
     const fileName = input.attachment.name?.trim() || "attachment";
     const mimeType = inferAttachmentMimeType(fileName, input.attachment.type);
     let bytes: Uint8Array;
@@ -160,6 +163,7 @@ export async function writeAttachmentToCache(input: {
         input.attachment.blobId,
         fileName,
         mimeType,
+        input.signal,
       );
     }
     const localUri = buildAttachmentCachePath(

@@ -286,7 +286,7 @@ export function useMailMessage(
       const list = await runtime!.client.getMessagesByIds(runtime!.session, [
         messageId,
       ]);
-      return list[0] ?? null;
+      return list.find((message) => message.id === messageId) ?? null;
     },
   });
 }

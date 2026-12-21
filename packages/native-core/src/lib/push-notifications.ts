@@ -18,6 +18,7 @@ export type PushTapData = {
   t?: unknown;
   eid?: unknown;
   mid?: unknown;
+  accountId?: unknown;
 };
 
 export type PushDeviceMeta = Omit<RegisterPushDeviceRequest, "token">;
@@ -75,13 +76,16 @@ export function normalizePushTapData(raw: unknown): PushTapData | null {
   const eventId = typeof record.eid === "string" ? record.eid.trim() : "";
   const mailId =
     typeof record.mid === "string"
-      ? record.mid.trim()
+      ? record.mid
       : typeof record.emailId === "string"
-        ? record.emailId.trim()
+        ? record.emailId
         : "";
 
   if (eventId) {
     data.eid = eventId;
+  }
+  if (type === "mail" && typeof record.accountId === "string") {
+    data.accountId = record.accountId;
   }
   if (mailId) {
     data.mid = mailId;
@@ -117,10 +121,6 @@ function collectPushTapDataCandidates(
       if (nestedBody && typeof nestedBody === "object") {
         candidates.push(nestedBody);
       }
-      const { t, eid, mid, emailId } = payload as Record<string, unknown>;
-      if (t || eid || mid || emailId) {
-        candidates.push({ t, eid, mid, emailId });
-      }
     }
   }
 
@@ -141,7 +141,7 @@ export function extractPushTapData(
 
 /** Each app maps the pushes it receives to its own routes and cache keys. */
 export interface PushTapHandler {
-  route: (data: PushTapData) => string | null;
+  route: (data: PushTapData, client?: QueryClient) => string | null;
   invalidate: (queryClient: QueryClient, data: PushTapData) => void;
 }
 
