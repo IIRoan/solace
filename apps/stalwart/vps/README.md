@@ -13,6 +13,47 @@ Both MXs check JMAP discovery on each gateway's PROXY v2 health listener at port
 
 The outbound relay units deliver from the Webdock hosts. Keep relay listeners private. HTTPS for API, JMAP, admin and discovery follows the [public Traefik ingress](../README.md#request-paths).
 
+## Primary relay delivery reports
+
+The [Postfix return route](postfix-return-route.patch) is an operator-applied change on `webdock-mail`. The secondary uses Exim. Merging this patch does not change either host.
+
+- The authenticated submission service on port 2525 checks the recipient domain before accepting responsibility for the message. An unknown domain gets a permanent SMTP error, so Stalwart generates the delivery report for the sender. A temporary DNS failure still defers delivery.
+- For failures **after** acceptance, Postfix sends reports for `solace.onl` to HAProxy on `127.0.0.1:10025`. An ordinary MX lookup points back to Postfix's host and loses the report with `5.4.6`. The private listener uses the same backend as public SMTP. Its PROXY v2 destination port must be 25 because Stalwart treats port 10025 as submission and requires authentication. Stalwart still checks authentication and spam. An unsigned relay report can land in Junk.
+
+### Apply and verify
+
+On the primary, check the active HAProxy file and the Postfix service overrides. Stop if port 10025 is occupied, `transport_maps` is set or `parent_domain_matches_subdomains` includes `transport_maps`. Review any drift before applying. Stage copies of the three active files in a root-only directory. Run as root with the reviewed patch at an absolute path in `PATCH`.
+
+```sh
+set -eu
+umask 077
+stage=$(mktemp -d /var/backups/solace-postfix-return-XXXXXXXX)
+cd "$stage"
+mkdir original
+(cd / && cp -a --parents etc/haproxy/haproxy.cfg etc/postfix/main.cf etc/postfix/master.cf "$stage/original/")
+cp -a original candidate
+cd candidate
+git apply --no-index "$PATCH"
+haproxy -c -f etc/haproxy/haproxy.cfg
+postconf -c "$PWD/etc/postfix" -Ph 127.0.0.1:2525/inet/smtpd_recipient_restrictions
+postmap -q solace.onl "$(postconf -c "$PWD/etc/postfix" -h transport_maps)"
+git apply --no-index --reverse "$PATCH"
+diff -qr ../original/etc etc
+git apply --no-index "$PATCH"
+```
+
+Confirm the map returns `smtp:[127.0.0.1]:10025` for `solace.onl` and no entry for `mx.solace.onl` or `example.invalid`. Check the live files still match the originals. Preserve their ownership and modes when installing the candidate files. Install the HAProxy file first, reload HAProxy and verify that only loopback listens on 10025. Check STARTTLS before installing the two Postfix files.
+
+```sh
+ss -H -ltn 'sport = :10025'
+curl --noproxy '*' --max-time 10 --ssl-reqd --connect-to '::127.0.0.1:10025' --request NOOP smtp://mx.solace.onl/probe.solace.onl
+```
+
+After installing the Postfix files, run `postfix check`, then `systemctl reload postfix`. Check the public edge as described below. From an authorized test mailbox, send to `logo-test@example.invalid`. Confirm a permanent recipient rejection, a Stalwart delivery report and local Inbox delivery. A relay acceptance alone does not establish delivery. Avoid logging message contents or mailbox addresses.
+
+To roll back, restore the two original Postfix files, check and reload Postfix, then restore the original HAProxy file, check it with `haproxy -c -f /etc/haproxy/haproxy.cfg` and reload HAProxy. Compare all three files to the backup and repeat the edge checks. Reports already discarded by Postfix cannot be replayed.
+
+
 ## Verify
 
 On the respective VPS, inspect `haproxy`, `k3s-agent` and the relay units in the table. Independently verify public SMTP from outside the VPSs:
