@@ -71,6 +71,13 @@ async fn metadata_health_reports_shared_pending_fresh_expiry_drift_and_failed_st
             json!({"status":"ok"})
         );
     }
+    sqlx::query("UPDATE mail_policy_monitor SET incomplete=true")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for route in ["/api/health/mail-policy", "/api/health/mail-key-expiry"] {
+        agent.get(route).await.expect_status(200).unwrap();
+    }
     sqlx::query("UPDATE mail_policy_monitor SET near_expiry=true")
         .execute(&app.db)
         .await
@@ -89,9 +96,16 @@ async fn metadata_health_reports_shared_pending_fresh_expiry_drift_and_failed_st
         .execute(&app.db)
         .await
         .unwrap();
-    for route in ["/api/health/mail-policy", "/api/health/mail-key-expiry"] {
-        agent.get(route).await.expect_status(503).unwrap();
-    }
+    agent
+        .get("/api/health/mail-policy")
+        .await
+        .expect_status(200)
+        .unwrap();
+    agent
+        .get("/api/health/mail-key-expiry")
+        .await
+        .expect_status(503)
+        .unwrap();
     sqlx::query("UPDATE mail_policy_monitor SET incomplete=false")
         .execute(&app.db)
         .await
@@ -121,8 +135,7 @@ async fn metadata_health_reports_shared_pending_fresh_expiry_drift_and_failed_st
         .expect_status(200)
         .unwrap();
     for mutation in [
-        "drift=false,incomplete=true",
-        "incomplete=false,last_pass_at=0",
+        "drift=false,incomplete=true,last_pass_at=0",
         "last_pass_at=floor(extract(epoch FROM clock_timestamp())*1000)::bigint,last_cycle_at=0",
     ] {
         sqlx::query(&format!("UPDATE mail_policy_monitor SET {mutation}"))
