@@ -16,7 +16,6 @@ final class NotificationService: UNNotificationServiceExtension {
     _ request: UNNotificationRequest,
     withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
-    SharedKeychain.eraseLegacyMailAuth()
     guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
       contentHandler(request.content)
       return
@@ -66,10 +65,7 @@ final class NotificationService: UNNotificationServiceExtension {
     let rawKeys = SharedKeychain.read(SharedKeychain.notificationKeys)
       .flatMap { $0.data(using: .utf8) }
       .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] }
-    var bytes = (rawKeys ?? []).prefix(2).compactMap { Base64URL.decode($0) }.filter { $0.count == SolaceCryptoPolicy.keyBytes }
-    if bytes.isEmpty, let legacy = SharedKeychain.read(SharedKeychain.notificationKey).flatMap(Base64URL.decode), legacy.count == SolaceCryptoPolicy.keyBytes {
-      bytes = [legacy]
-    }
+    let bytes = (rawKeys ?? []).prefix(2).compactMap { Base64URL.decode($0) }.filter { $0.count == SolaceCryptoPolicy.keyBytes }
     let keys = bytes.map { SymmetricKey(data: $0) }
     guard !keys.isEmpty else {
       complete(nil)
@@ -269,15 +265,9 @@ enum Base64URL {
 }
 
 enum SharedKeychain {
-  static let notificationKey = "notification_key"
   static let notificationKeys = "notification_keys_v2"
   static let mailPreviewAuth = "mail_preview_auth_v1"
   static let reminderFormat = "reminder_format"
-
-  static func eraseLegacyMailAuth() {
-    guard let query = itemQuery("mail_auth") else { return }
-    SecItemDelete(query as CFDictionary)
-  }
 
   /// Mirrors expo-secure-store: service "<service>:no-auth", account = key bytes, access group = App Group.
   private static func itemQuery(_ key: String) -> [String: Any]? {

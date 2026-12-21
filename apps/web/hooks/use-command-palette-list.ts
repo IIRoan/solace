@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 
 export type PaletteListItem = {
   id: string;
@@ -37,7 +37,8 @@ export type UseCommandPaletteListResult<T extends PaletteListItem = PaletteListI
   search: (query: string) => void;
   highlight: (index: number) => void;
   selectItem: (item: T) => void;
-  onListKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+  onEscape: (event: KeyboardEvent) => void;
+  onListKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
 };
 
 /** Pages whose name, summary or keywords hold every word of the query, those named by it first. */
@@ -76,6 +77,12 @@ export function useCommandPaletteList<T extends PaletteListItem>({
   const detailRef = useRef<HTMLElement>(null);
   const items = query.trim() ? searchSettingsPages(searchItems, query) : allItems;
   const highlighted = items[selectedIndex];
+  const [wasBeside, setWasBeside] = useState(beside);
+  if (wasBeside !== beside) {
+    setWasBeside(beside);
+    // Promote the desktop preview before a narrow layout can unmount its editor.
+    if (!beside && open && atList && highlighted) openItem(highlighted);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -117,7 +124,21 @@ export function useCommandPaletteList<T extends PaletteListItem>({
     highlight(0);
   };
 
-  const onListKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const onEscape = (event: KeyboardEvent) => {
+    const target = event.target;
+    const editing = target instanceof HTMLElement &&
+      target !== inputRef.current &&
+      (target.isContentEditable || target.matches("input, textarea, select"));
+    if (event.isComposing || editing) {
+      event.preventDefault();
+    } else if (query && atList) {
+      event.preventDefault();
+      search("");
+      inputRef.current?.focus();
+    }
+  };
+
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length > 0) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -141,6 +162,7 @@ export function useCommandPaletteList<T extends PaletteListItem>({
     search,
     highlight,
     selectItem,
+    onEscape,
     onListKeyDown,
   };
 }

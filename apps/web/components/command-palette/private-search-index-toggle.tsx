@@ -1,6 +1,5 @@
 "use client";
 
-import { Search } from "lucide-react";
 import { SettingToggleRow } from "./setting-toggle-row";
 
 export function PrivateSearchIndexToggle({
@@ -12,7 +11,6 @@ export function PrivateSearchIndexToggle({
 }) {
   return (
     <SettingToggleRow
-      icon={Search}
       label="On-device search index"
       description="Off until you enable it. Keep an encrypted index on this device. Mail search covers only indexed messages and excerpts."
       checked={enabled}

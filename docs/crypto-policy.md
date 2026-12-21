@@ -36,7 +36,7 @@ Backend OpenPGP certificate verification uses the published [`pgp 0.23.0` releas
 
 Sign-in opens the committed generation-2 keyring. Current devices use local AES wrapping and keep their wrapped keys on the device. Retained keys still decrypt historical data and verify earlier mail signatures. Mail rotation preserves mailbox identity, certifies continuity and uses compare-and-replace. Older vaults cannot sign or send new app mail. See [development account requirements](post-quantum-migration.md#existing-development-data) before updating the clients and API.
 
-Deploy the matching API, web and native clients together. Both apps require **runtime 1.0.9**. Older installations need a binary update to replace the Swift extension. Test installed iOS recovery, Hermes key generation/signing, notifications, second-device recovery and the exact production Stalwart binary. This cleanup leaves the native runtime and stored data unchanged.
+Deploy the matching API, web and native clients together. Both apps require **runtime 1.0.10**. Older installations need a binary update to replace the Swift extension. Test installed iOS recovery, Hermes key generation/signing, notifications, second-device recovery and the exact production Stalwart binary. Only the notification keyring and scoped preview credential remain active. See the [release checks](post-quantum-migration.md#release-and-verification) before retiring any credentials.
 
 Linux crypto tests, Hermes bytecode compilation and the extension-plugin contract do not prove installed iOS, Swift compilation, APNs delivery or App Store approval.
 

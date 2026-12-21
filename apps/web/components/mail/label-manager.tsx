@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer, useRef, useState } from "react";
-import { Plus, Tag } from "lucide-react";
+import { Tag } from "lucide-react";
 import type { LabelDef } from "@/lib/mail/types";
 import {
   normalizeLabelColorInput,
@@ -241,7 +241,6 @@ export function LabelManager({
       {onCreateLabel ? (
         <PaletteSection>
           <PaletteNavRow
-            icon={Plus}
             label="New label"
             trailing={null}
             onClick={() => onNavigateTo("label-create")}

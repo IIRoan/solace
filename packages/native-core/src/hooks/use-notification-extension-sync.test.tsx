@@ -3,8 +3,9 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useNotificationExtensionSync } from "./use-notification-extension-sync";
 import {
-  clearLegacyNotificationMailAuth,
-  clearNotificationExtensionMailPreviewAuth,
+  eraseObsoleteNotificationSecrets,
+  clearNotificationExtensionSecrets,
+  writeNotificationExtensionKeyRing,
 } from "@workspace/native-core/lib/notification-extension-store";
 import { syncNotificationMailPreviewAuth } from "@workspace/native-core/lib/notification-preview-auth";
 
@@ -30,7 +31,7 @@ jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({
   useE2ee: () => ({
     isEnabled: true,
     isReady: mockReady,
-    runWithAccountKey: jest.fn(),
+    runWithAccountKey: (run: () => Promise<void>) => run(),
   }),
 }));
 jest.mock("./use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
@@ -38,18 +39,16 @@ jest.mock("./use-user-timezone", () => ({
   useUserTimezone: () => "Europe/Amsterdam",
 }));
 jest.mock("@workspace/native-core/lib/notification-title-crypto", () => ({
-  exportNotificationKeyRing: jest.fn(),
+  exportNotificationKeyRing: async () => ["current", "retired"],
 }));
 jest.mock("@workspace/native-core/lib/notification-preview-auth", () => ({
   syncNotificationMailPreviewAuth: jest.fn(async () => undefined),
 }));
 jest.mock("@workspace/native-core/lib/notification-extension-store", () => ({
-  clearLegacyNotificationMailAuth: jest.fn(async () => undefined),
-  clearNotificationExtensionMailPreviewAuth: jest.fn(async () => undefined),
+  eraseObsoleteNotificationSecrets: jest.fn(async () => undefined),
   clearNotificationExtensionSecrets: jest.fn(async () => undefined),
-  writeNotificationExtensionKey: jest.fn(),
   writeNotificationExtensionKeyRing: jest.fn(),
-  writeNotificationExtensionReminderFormat: jest.fn(),
+  writeNotificationExtensionReminderFormat: jest.fn(async () => undefined),
 }));
 jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   subscribeNativePushRegistration: (listener: () => void) => {
@@ -69,8 +68,8 @@ jest.mock("@workspace/native-core/lib/session-data-lifecycle", () => ({
   isSessionDataScopeCurrent: (scope: unknown) => scope === mockScope,
 }));
 
-function Consumer() {
-  useNotificationExtensionSync({ mailAuth: true, notificationKey: false });
+function Consumer({ calendar = false } = {}) {
+  useNotificationExtensionSync({ mailAuth: !calendar, notificationKey: calendar });
   return null;
 }
 
@@ -94,9 +93,33 @@ afterEach(async () => {
   await act(async () => root.unmount());
 });
 
+it("shares the reminder keyring and clears it on a direct account switch", async () => {
+  mockAuth.isLoading = false;
+  mockAuth.isAuthenticated = true;
+  mockReady = true;
+  await act(async () => root.render(<Consumer calendar />));
+  expect(writeNotificationExtensionKeyRing).toHaveBeenCalledWith(
+    ["current", "retired"],
+    expect.any(Function),
+  );
+  expect(syncNotificationMailPreviewAuth).not.toHaveBeenCalled();
+  mockScope = { accountId: "account-b", generation: 2 };
+  await act(async () => mockScopeListener?.());
+  expect(clearNotificationExtensionSecrets).toHaveBeenCalledTimes(1);
+  mockAuth.user = { id: "account-b" };
+  await act(async () => root.render(<Consumer calendar />));
+  const writes = jest.mocked(writeNotificationExtensionKeyRing).mock;
+  expect(writes.calls).toHaveLength(2);
+  expect(writes.invocationCallOrder[1]).toBeGreaterThan(
+    Math.max(...jest.mocked(clearNotificationExtensionSecrets).mock.invocationCallOrder),
+  );
+  expect(writes.calls[0]?.[1]?.()).toBe(false);
+  expect(writes.calls[1]?.[1]?.()).toBe(true);
+});
+
 it("erases the full-cookie slot even while startup is loading or offline", async () => {
   await act(async () => root.render(<Consumer />));
-  expect(clearLegacyNotificationMailAuth).toHaveBeenCalled();
+  expect(eraseObsoleteNotificationSecrets).toHaveBeenCalled();
   expect(syncNotificationMailPreviewAuth).not.toHaveBeenCalled();
 });
 
@@ -137,17 +160,16 @@ it("cancels the registration subscription and late grant writes when unmounted",
 
 it("erases the previous preview credential immediately when the session scope ends", async () => {
   await act(async () => root.render(<Consumer />));
-  expect(clearNotificationExtensionMailPreviewAuth).not.toHaveBeenCalled();
+  expect(clearNotificationExtensionSecrets).not.toHaveBeenCalled();
   mockScope = null;
   await act(async () => mockScopeListener?.());
-  expect(clearNotificationExtensionMailPreviewAuth).toHaveBeenCalledTimes(1);
+  expect(clearNotificationExtensionSecrets).toHaveBeenCalledTimes(1);
 });
-
 
 it("keeps a saved preview grant through offline startup and first session activation", async () => {
   mockScope = null;
   await act(async () => root.render(<Consumer />));
   mockScope = { accountId: "account-a", generation: 2 };
   await act(async () => mockScopeListener?.());
-  expect(clearNotificationExtensionMailPreviewAuth).not.toHaveBeenCalled();
+  expect(clearNotificationExtensionSecrets).not.toHaveBeenCalled();
 });

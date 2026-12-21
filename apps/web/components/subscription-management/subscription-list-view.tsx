@@ -10,11 +10,9 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
-  FileText,
   Globe,
   Link2,
   Loader2,
-  Plus,
   RefreshCw,
 } from "lucide-react";
 import type { PaletteView } from "@/components/command-palette/constants";
@@ -33,6 +31,7 @@ import type { SubscriptionViewProps } from "./subscription-shared";
 export function SubscriptionListView({
   subscriptions,
   onBack: goBackToMain,
+  backLabel,
   onEdit: handleOpenEdit,
   onNavigateTo: goToSubView,
   isLoadingSubscriptions,
@@ -43,6 +42,7 @@ export function SubscriptionListView({
   onEdit: (subscription: CalendarSubscription) => void;
   onNavigateTo: (view: PaletteView) => void;
   isLoadingSubscriptions: boolean;
+  backLabel?: string;
 }) {
   const { toggleCalendarVisibility, isCalendarVisible } = useCalendarContext();
   const publicHolidaySubscriptions = subscriptions.filter(
@@ -64,16 +64,15 @@ export function SubscriptionListView({
       queryError={queryError}
       onRetry={onRetry}
       title="Subscriptions"
+      backLabel={backLabel}
       onBack={goBackToMain}
     >
       <PaletteSection label="Actions">
         <PaletteNavRow
-          icon={Plus}
           label="Add External Feed"
           onClick={() => goToSubView("subscriptions-add-feed")}
         />
         <PaletteNavRow
-          icon={Globe}
           label="Browse Holiday Calendars"
           description={
             publicHolidaySubscriptions.length > 0
@@ -83,7 +82,6 @@ export function SubscriptionListView({
           onClick={() => goToSubView("subscriptions-holidays")}
         />
         <PaletteNavRow
-          icon={FileText}
           label="Import .ics File"
           onClick={() => goToSubView("subscriptions-import-ics")}
         />

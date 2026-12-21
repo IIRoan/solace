@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Plus, Signature } from "lucide-react";
 import {
   EMPTY_MAIL_SIGNATURE_DRAFT,
   MAIL_SIGNATURES_DESCRIPTION,
@@ -103,7 +102,6 @@ export function MailSignaturesPanel({
     >
       <PaletteSection>
         <PaletteNavRow
-          icon={Plus}
           label="New signature"
           disabled={full}
           description={
@@ -121,7 +119,6 @@ export function MailSignaturesPanel({
             {signatures.map((signature) => (
               <PaletteNavRow
                 key={signature.id}
-                icon={Signature}
                 label={signature.name}
                 description={signature.body.replace(/\s+/g, " ").trim()}
                 onClick={() =>

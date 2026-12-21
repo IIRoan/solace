@@ -6,9 +6,7 @@ import type { TimeFormat } from "@workspace/calendar-core";
 
 /** Must match `SharedKeychain` in plugins/notification-service-extension. */
 export const NOTIFICATION_EXTENSION_ITEMS = {
-  notificationKey: "notification_key",
   notificationKeys: "notification_keys_v2",
-  legacyMailAuth: "mail_auth",
   mailPreviewAuth: "mail_preview_auth_v1",
   reminderFormat: "reminder_format",
 } as const;
@@ -86,18 +84,6 @@ async function writeItem(
   });
 }
 
-/** Raw 32-byte notification key (base64url), never the account key. */
-export async function writeNotificationExtensionKey(
-  notificationKey: string,
-  isCurrent: () => boolean = () => true,
-): Promise<void> {
-  await writeItem(
-    NOTIFICATION_EXTENSION_ITEMS.notificationKey,
-    notificationKey,
-    isCurrent,
-  );
-}
-
 /** Only derived notification keys reach the extension, including one retired generation for pending reminders. */
 export async function writeNotificationExtensionKeyRing(
   keys: string[],
@@ -136,39 +122,23 @@ export async function writeNotificationExtensionMailPreviewAuth(
   );
 }
 
-export async function clearNotificationExtensionMailPreviewAuth(): Promise<void> {
-  const options = sharedOptions();
-  if (options)
-    await withStorage(() =>
-      SecureStore.deleteItemAsync(
-        NOTIFICATION_EXTENSION_ITEMS.mailPreviewAuth,
-        options,
-      ),
-    );
-}
+/** Keychain items survive app upgrades and reinstalls. These names are deletion-only. */
+const obsoleteItems = ["notification_key", "mail_auth"];
 
-// TODO(release-engineering): Retire legacy-slot cleanup only after the native rollout gates in docs/post-quantum-migration.md.
-export async function clearLegacyNotificationMailAuth(): Promise<void> {
+function eraseItems(items: string[]): Promise<void> {
   const options = sharedOptions();
-  if (options)
-    await withStorage(() =>
-      SecureStore.deleteItemAsync(
-        NOTIFICATION_EXTENSION_ITEMS.legacyMailAuth,
-        options,
-      ),
-    );
-}
-
-export async function clearNotificationExtensionSecrets(): Promise<void> {
-  const options = sharedOptions();
-  if (!options) {
-    return;
-  }
-  await withStorage(async () => {
+  if (!options) return Promise.resolve();
+  return withStorage(async () => {
     await Promise.all(
-      Object.values(NOTIFICATION_EXTENSION_ITEMS).map((key) =>
-        SecureStore.deleteItemAsync(key, options).catch(() => undefined),
-      ),
+      items.map((key) => SecureStore.deleteItemAsync(key, options).catch(() => undefined)),
     );
   });
+}
+
+export function eraseObsoleteNotificationSecrets(): Promise<void> {
+  return eraseItems(obsoleteItems);
+}
+
+export function clearNotificationExtensionSecrets(): Promise<void> {
+  return eraseItems([...Object.values(NOTIFICATION_EXTENSION_ITEMS), ...obsoleteItems]);
 }

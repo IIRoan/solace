@@ -18,7 +18,6 @@ export function MailSettingsHub({
       {MAIL_SETTINGS_NAV_ITEMS.map((item) => (
         <PaletteNavRow
           key={item.id}
-          icon={item.icon}
           label={item.label}
           description={item.description}
           onClick={() => onNavigate(item.id)}

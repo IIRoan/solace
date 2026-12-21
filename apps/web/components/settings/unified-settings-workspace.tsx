@@ -4,15 +4,14 @@ import { useEffect, useReducer, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Loader2, Mail } from "lucide-react";
+import { ChevronLeft, Loader2 } from "lucide-react";
 import {
   summarizeLinkedAuthAccounts,
   parseWorkingDays,
   type UserSettings,
 } from "@workspace/calendar-core";
-import { useIsMobile } from "@workspace/ui/hooks";
 import { useSession } from "@/lib/auth-client";
-import { CALENDAR_HOME_PATH, MAIL_HOME_PATH } from "@/lib/app-routes";
+import { CALENDAR_HOME_PATH } from "@/lib/app-routes";
 import { useCommandPaletteList } from "@/hooks/use-command-palette-list";
 import { useEventTrash } from "@/hooks/use-event-trash";
 import { useLinkedAuthAccounts } from "@/hooks/use-linked-auth-accounts";
@@ -38,17 +37,14 @@ import {
 import { CalendarDefaultsSettings } from "@/components/command-palette/calendar-defaults-settings";
 import { InviteSettings } from "@/components/command-palette/invite-settings";
 import { NotificationSettings } from "@/components/command-palette/notification-settings";
-import { PaletteBesidePanes } from "@/components/command-palette/palette-beside";
+import { SettingsPanes } from "./settings-panes";
 import {
   PaletteButton,
-  PaletteSettingRow,
   PaletteView,
 } from "@/components/command-palette/palette-ui";
 import { RiftboundSettings } from "@/components/command-palette/riftbound-settings";
 import { CommandPaletteSettingsList } from "@/components/command-palette/settings-list";
 import { TimeRegionSettings } from "@/components/command-palette/time-region-settings";
-import { TransitionContainer } from "@/components/command-palette/transition-container";
-import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
 import { MailTemplatesPanel } from "@/components/mail/mail-templates-panel";
 import { TrustedSendersPanel } from "@/components/mail/trusted-senders-panel";
 import { GeneralSettings } from "./general-settings";
@@ -57,7 +53,7 @@ import {
   ListsSharingSettingsView,
 } from "./lists-settings-views";
 import { MailReadingSettings } from "./mail-reading-settings";
-import { MailWritingSettings } from "./mail-writing-settings";
+import { ConnectedMailSettings } from "./connected-mail-settings";
 import { PrivacySecuritySettings } from "./privacy-security-settings";
 import {
   buildUnifiedSettingsSearchItems,
@@ -80,37 +76,15 @@ const SUBSCRIPTION_VIEWS = new Set<UnifiedSettingsView>([
   "subscriptions-edit",
 ]);
 
+function previousPage(history: UnifiedSettingsView[]): UnifiedSettingsView[] {
+  return history.length > 1 ? history.slice(0, -1) : ["main"];
+}
+
 function backLinkLabel(href: string): string {
   if (href.startsWith("/mail")) return "Mail";
   if (href.startsWith("/lists")) return "Lists";
   if (href.startsWith("/home")) return "Home";
   return "Calendar";
-}
-
-function MailAutoReplyStandaloneView({ goBack }: { goBack: () => void }) {
-  return (
-    <PaletteView
-      title="Auto-reply"
-      subtitle="Reply automatically while you're away."
-      onBack={goBack}
-    >
-      <div className="mt-5">
-        <PaletteSettingRow
-          icon={Mail}
-          boxedIcon
-          label="Manage auto-reply in Mail"
-          description="Auto-reply syncs directly with your mail server session."
-        >
-          <Link
-            href={`${MAIL_HOME_PATH}?palette=auto-reply`}
-            className="inline-flex h-[30px] items-center rounded-[8px] bg-muted px-3 text-[13px] font-medium text-foreground ring-1 ring-inset ring-border outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-foreground/[0.12]"
-          >
-            Open in Mail
-          </Link>
-        </PaletteSettingRow>
-      </div>
-    </PaletteView>
-  );
 }
 
 /** Full-viewport Design 04 Settings page (`/settings`) with unified Solace, Calendar, Mail, and Lists sections. */
@@ -124,7 +98,6 @@ export function UnifiedSettingsWorkspace({
   onClose?: () => void;
 }) {
   const beside = usePaletteBeside();
-  const isMobile = useIsMobile();
   const router = useRouter();
   const { calendars } = useSharedCalendarData();
   const { trash } = useEventTrash();
@@ -175,9 +148,7 @@ export function UnifiedSettingsWorkspace({
   const goForward = (next: UnifiedSettingsView) => {
     setNavHistory((prev) => [...prev, next]);
   };
-  const goBack = () => {
-    setNavHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : ["main"]));
-  };
+  const goBack = () => setNavHistory(previousPage);
   const showMain = () => setNavHistory(["main"]);
 
   const paletteList = useCommandPaletteList({
@@ -190,6 +161,20 @@ export function UnifiedSettingsWorkspace({
     beside,
     initialSelectedId: initialSection,
   });
+
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      paletteList.onEscape(event);
+      if (event.defaultPrevented) return;
+      if (currentView !== "main") setNavHistory(previousPage);
+      else if (onClose) onClose();
+      else router.push(backHref);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [currentView, onClose, router, backHref, paletteList]);
 
   const updateSetting = async <K extends keyof UserSettings>(
     key: K,
@@ -380,23 +365,27 @@ export function UnifiedSettingsWorkspace({
           onBack={goBack}
           currentView={view as "subscriptions" | "subscriptions-add-feed" | "subscriptions-holidays" | "subscriptions-import-ics" | "subscriptions-edit"}
           onNavigateTo={(next) => goForward(next as UnifiedSettingsView)}
+          fromCalendars={navHistory.at(-2) === "main" && beside
+            ? paletteList.highlighted?.targetView === "calendars"
+            : navHistory.at(-2) === "calendars"}
           initialEditCalendarId={activeSubscriptionEditCalendarId}
         />
       );
     }
 
-    if (view === "mail-writing") {
+    if (
+      view === "mail-writing" ||
+      view === "mail-signatures" ||
+      view === "mail-auto-reply"
+    ) {
       return (
-        <MailWritingSettings
+        <ConnectedMailSettings
+          view={view}
           goBack={goBack}
-          onOpenSignatures={() => goForward("mail-signatures")}
-          onOpenTemplates={() => goForward("mail-templates")}
+          goForward={goForward}
+          timezone={localSettings?.timezone}
         />
       );
-    }
-
-    if (view === "mail-signatures") {
-      return <MailSignaturesPanel goBack={goBack} identities={[]} />;
     }
 
     if (view === "mail-templates") {
@@ -420,10 +409,6 @@ export function UnifiedSettingsWorkspace({
       );
     }
 
-    if (view === "mail-auto-reply") {
-      return <MailAutoReplyStandaloneView goBack={goBack} />;
-    }
-
     if (view === "lists") {
       return <ListsPreferencesSettingsView goBack={goBack} />;
     }
@@ -440,8 +425,7 @@ export function UnifiedSettingsWorkspace({
     email: session?.user?.email,
     image: accountImage,
     onProfileClick: () => {
-      const idx = rootItems.findIndex((item) => item.id === "general");
-      if (idx >= 0) paletteList.highlight(idx);
+      paletteList.search("");
       if (!beside) goForward("general");
     },
   };
@@ -461,67 +445,25 @@ export function UnifiedSettingsWorkspace({
     </Link>
   );
 
-  if (beside) {
-    const pageOpen = currentView !== "main";
-    const highlighted = paletteList.highlighted;
-    const detailView = pageOpen ? currentView : highlighted?.targetView;
-    return (
-      <div className="grid h-dvh w-full grid-cols-[272px_minmax(0,1fr)] overflow-hidden bg-background">
-        <PaletteBesidePanes
-          list={
-            <CommandPaletteSettingsList
-              list={paletteList}
-              listRef={paletteList.listRef}
-              inputRef={paletteList.inputRef}
-              sections={sections}
-              beside
-              user={sidebarUser}
-              topBar={backControl}
-            />
-          }
-          nested={pageOpen}
-          detailKey={detailView ?? "none"}
-          detailRef={paletteList.detailRef}
-          detail={detailView ? renderDetailView(detailView) : null}
-        />
-      </div>
-    );
-  }
-
-  // Mobile: full-height root settings list, pushing into a rounded raised sheet for any section.
+  const detailView = currentView === "main" ? paletteList.highlighted?.targetView : currentView;
   return (
-    <div className="flex min-h-dvh flex-col bg-background [--palette-view-height:100%] [--palette-view-max-height:100%]">
-      {currentView === "main" ? (
+    <SettingsPanes
+      beside={beside}
+      depth={navHistory.length}
+      list={
         <CommandPaletteSettingsList
           list={paletteList}
           listRef={paletteList.listRef}
           inputRef={paletteList.inputRef}
           sections={sections}
-          beside={false}
+          beside={beside}
           user={sidebarUser}
-          topBar={
-            <div className="flex h-10 items-center justify-between">
-              {backControl}
-              <Link
-                href={backHref}
-                className="text-[15px] font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Done
-              </Link>
-            </div>
-          }
+          topBar={backControl}
         />
-      ) : (
-        <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[26px] bg-card shadow-[var(--shadow-border)]">
-          <TransitionContainer
-            viewKey={currentView}
-            fill={isMobile}
-            navigationDepth={navHistory.length}
-          >
-            {renderDetailView(currentView)}
-          </TransitionContainer>
-        </div>
-      )}
-    </div>
+      }
+      detailKey={detailView ?? "none"}
+      detailRef={paletteList.detailRef}
+      detail={detailView ? renderDetailView(detailView) : null}
+    />
   );
 }

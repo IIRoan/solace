@@ -47,7 +47,7 @@ function DialogOverlay({
   );
 }
 
-type DialogVariant = "center" | "top" | "bottom" | "spotlight";
+type DialogVariant = "fullscreen" | "center" | "top" | "bottom" | "spotlight";
 
 type DialogContentProps = React.ComponentProps<
   typeof DialogPrimitive.Content
@@ -65,7 +65,6 @@ function DialogContent({
   showOverlay = true,
   ...props
 }: DialogContentProps) {
-  // Spotlight sits near the top (top-[15%]) and only translates on X; the command palette relies on this, so don't center it.
   const positionClasses =
     variant === "center"
       ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
@@ -110,10 +109,9 @@ function DialogContent({
         className={cn(
           // repo-rules-allow wcag-visible-focus: the surface only takes focus as a fallback when a view swaps; its controls carry the focus style.
           "bg-background fixed z-50 overflow-x-hidden overflow-y-auto overscroll-contain border shadow-lg outline-none duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]",
-          radius,
-          sizeDefaults,
-          positionClasses,
-          animationClasses,
+          variant === "fullscreen"
+            ? "inset-0 h-dvh w-full overflow-hidden border-0 shadow-none"
+            : [radius, sizeDefaults, positionClasses, animationClasses],
           className,
         )}
         {...props}

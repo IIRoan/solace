@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, RotateCw, Tag, Trash2 } from "lucide-react";
+import { RotateCw, Tag, Trash2 } from "lucide-react";
 import {
   CATEGORY_NAME_MAX_LENGTH,
   PRESET_COLOR_OPTIONS,
@@ -100,7 +100,6 @@ function CategoriesListView({
     >
       <PaletteSection label="Actions">
         <PaletteNavRow
-          icon={Plus}
           label="Create New Category"
           onClick={onCreate}
           disabled={deleting}

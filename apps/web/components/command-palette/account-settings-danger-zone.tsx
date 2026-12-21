@@ -1,6 +1,5 @@
 "use client";
 
-import { RotateCcw, Trash2 } from "lucide-react";
 import {
   confirmActionToast,
   confirmDeleteAccountToast,
@@ -27,7 +26,6 @@ export function AccountDangerZone({
   return (
     <PaletteSection label="Danger Zone">
       <PaletteSettingRow
-        icon={RotateCcw}
         label="Reset to Defaults"
         description="Restore preferences to their original values."
       >
@@ -51,7 +49,6 @@ export function AccountDangerZone({
       </PaletteSettingRow>
 
       <PaletteSettingRow
-        icon={Trash2}
         label="Delete Account"
         description="Permanently remove your account and all data."
       >

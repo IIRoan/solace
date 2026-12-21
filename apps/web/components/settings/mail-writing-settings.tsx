@@ -17,7 +17,6 @@ import {
   PaletteSection,
   PaletteSegmentedControl,
   PaletteSelect,
-  PaletteSelectRow,
   PaletteSettingRow,
   PaletteView,
 } from "@/components/command-palette/palette-ui";
@@ -72,7 +71,7 @@ export function MailWritingSettings({
       onBack={goBack}
       showPrivacyFooter
     >
-      <PaletteSection label="Signatures">
+      <PaletteSection label={signatures.length ? "Signatures" : undefined}>
         {signatures.length === 0 ? (
           <PaletteNavRow
             label="Signatures"
@@ -126,7 +125,7 @@ export function MailWritingSettings({
             }}
           />
         </PaletteSettingRow>
-        <PaletteSelectRow
+        <PaletteSettingRow
           label="Signature position"
           description="Where your signature appears in replies and forwards"
         >
@@ -140,7 +139,7 @@ export function MailWritingSettings({
               updateSettings({ replySignaturePosition })
             }
           />
-        </PaletteSelectRow>
+        </PaletteSettingRow>
         <SettingToggleRow
           label="Signature separator"
           description='Insert "--" before the signature block'

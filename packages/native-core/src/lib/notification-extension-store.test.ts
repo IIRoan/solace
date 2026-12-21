@@ -5,9 +5,8 @@ import {
   resolveNotificationExtensionOptions,
   writeNotificationExtensionReminderFormat,
   writeNotificationExtensionKeyRing,
-  writeNotificationExtensionKey,
   writeNotificationExtensionMailPreviewAuth,
-  clearLegacyNotificationMailAuth,
+  eraseObsoleteNotificationSecrets,
 } from "./notification-extension-store";
 
 jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
@@ -88,10 +87,12 @@ describe("writeNotificationExtensionReminderFormat", () => {
 });
 
 it("shares both reminder-key generations and clears them on sign-out", async () => {
+  jest.clearAllMocks();
   await writeNotificationExtensionKeyRing([
     "current-derived-key",
     "retired-derived-key",
   ]);
+  expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
   expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
     "notification_keys_v2",
     JSON.stringify(["current-derived-key", "retired-derived-key"]),
@@ -145,7 +146,12 @@ it("stores only a scoped preview credential and erases the legacy session slot",
     token: "np1.scoped-preview",
     expiresAt: "2030-01-01T00:00:00.000Z",
   };
-  await clearLegacyNotificationMailAuth();
+  await eraseObsoleteNotificationSecrets();
+  expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
+    "notification_key",
+    expect.any(Object),
+  );
+  expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(2);
   await writeNotificationExtensionMailPreviewAuth(auth, () => true);
   expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
     "mail_auth",
@@ -184,8 +190,7 @@ it("discards a queued credential when its account switches during the keychain r
   expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
 });
 
-
 it("does not write a reminder key after its account scope has ended", async () => {
-  await writeNotificationExtensionKey("stale-key", () => false);
+  await writeNotificationExtensionKeyRing(["stale-key"], () => false);
   expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
 });

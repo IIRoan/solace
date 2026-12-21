@@ -1,4 +1,4 @@
-import { FileText, HelpCircle, Shield, Users } from "lucide-react";
+import { FileText, HelpCircle, Shield } from "lucide-react";
 import Link from "next/link";
 import { PRODUCT_ROUTES } from "@workspace/calendar-core/product-info";
 
@@ -20,7 +20,6 @@ export function AccountMoreLinks({
         <PaletteSection label="More">
           {onOpenSecurity ? (
             <PaletteNavRow
-              icon={Shield}
               label="Security"
               description="Passkeys & authentication"
               onClick={onOpenSecurity}
@@ -29,7 +28,6 @@ export function AccountMoreLinks({
           ) : null}
           {onOpenInvites ? (
             <PaletteNavRow
-              icon={Users}
               label="Invites"
               description="Invite friends to join Solace"
               onClick={onOpenInvites}

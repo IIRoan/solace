@@ -1,10 +1,32 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, APP_URL, readFixture } from "../support/fixture";
 import { independentClient, openSettingsPage, signIn, signOut, waitForWorkspace } from "../support/session";
 
-test("a 256-bit recovery kit unlocks the existing account on a fresh browser", async ({
+async function saveKit(security: Locator, action: string, invitePassword: string) {
+  await security.getByRole("button", { name: action, exact: true }).click();
+  await security.getByLabel("Current password").fill(invitePassword);
+  await security
+    .getByRole("button", { name: "Create recovery kit", exact: true })
+    .click();
+  const shown = security.getByLabel("Recovery key", { exact: true });
+  await expect(shown).toBeVisible();
+  const recoveryKey = (await shown.textContent())?.trim() ?? "";
+  expect(recoveryKey.startsWith("SR2-")).toBe(true);
+  expect(recoveryKey.slice(4).replaceAll("-", "")).toHaveLength(58);
+  if (action === "New recovery kit") {
+    await expectNoSeriousViolations(security.page(), "security-recovery-kit");
+  }
+  await security
+    .getByRole("checkbox", { name: "I saved my recovery key" })
+    .check();
+  await security.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(shown).toBeHidden();
+  return recoveryKey;
+}
+
+test("a replacement 256-bit recovery kit unlocks the existing account on a fresh browser", async ({
   page,
   browser,
 }) => {
@@ -22,22 +44,9 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
     page.getByRole("main").getByRole("button", { name: eventName }),
   ).toBeVisible();
   const security = await openSettingsPage(page, /^Privacy and security/);
-  await security.getByRole("button", { name: /^Recovery kit/ }).click();
-  await security.getByLabel("Current password").fill(invitePassword);
-  await security
-    .getByRole("button", { name: "Create recovery kit", exact: true })
-    .click();
-  const shown = security.getByLabel("Recovery key", { exact: true });
-  await expect(shown).toBeVisible();
-  const recoveryKey = (await shown.textContent())?.trim() ?? "";
-  expect(recoveryKey.startsWith("SR2-")).toBe(true);
-  expect(recoveryKey.slice(4).replaceAll("-", "")).toHaveLength(58);
-  await expectNoSeriousViolations(page, "security-recovery-kit");
-  await security
-    .getByRole("checkbox", { name: "I saved my recovery key" })
-    .check();
-  await security.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(shown).toBeHidden();
+  const firstKey = await saveKit(security, "Recovery kit", invitePassword);
+  const recoveryKey = await saveKit(security, "New recovery kit", invitePassword);
+  expect(firstKey !== recoveryKey).toBe(true);
   await page.keyboard.press("Escape");
   await signOut(page);
 
@@ -54,20 +63,23 @@ test("a 256-bit recovery kit unlocks the existing account on a fresh browser", a
     });
     const newPassword = "Solace-test-recovered-1";
     await dialog.getByLabel("Account email", { exact: true }).fill(inviteEmail);
-    await dialog.getByLabel("Recovery key", { exact: true }).fill(recoveryKey);
+    const key = dialog.getByLabel("Recovery key", { exact: true });
+    await key.fill(firstKey);
     await dialog.getByLabel("New password", { exact: true }).fill(newPassword);
     await dialog
       .getByLabel("Confirm new password", { exact: true })
       .fill(newPassword);
+    const submit = dialog.getByRole("button", { name: "Reset password", exact: true });
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toHaveText("Email or recovery key is incorrect.");
+    await key.fill(recoveryKey);
     const reset = recovering.waitForResponse(
       (response) =>
         response.url() === `${API_URL}/api/auth/recovery/complete` &&
         response.request().method() === "POST",
       { timeout: 60_000 },
     );
-    await dialog
-      .getByRole("button", { name: "Reset password", exact: true })
-      .click();
+    await submit.click();
     expect((await reset).ok()).toBe(true);
     await recovering.waitForURL((url) => url.pathname === "/calendar", {
       timeout: 60_000,

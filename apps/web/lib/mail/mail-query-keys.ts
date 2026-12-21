@@ -4,6 +4,8 @@ export const mailQueryKeys = {
   ...mailKeys,
   accountStatus: (userId: string) =>
     [...mailQueryKeys.all, "account-status", userId] as const,
+  settingsMailbox: (userId: string | null, autoReply: boolean) =>
+    [...mailKeys.all, "settings-mailbox", userId, autoReply ? "vacation" : "identities"] as const,
   inboxSummary: (userId: string | null) =>
     [...mailQueryKeys.all, "inbox-summary", userId] as const,
   threadMessages: mailKeys.thread,

@@ -9,15 +9,8 @@ import {
   useUpdateSubscriptionMutation,
 } from "@/hooks/use-subscriptions";
 import type { CalendarSubscription } from "@workspace/calendar-core";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@workspace/ui/components/ui/dialog";
-import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { useState } from "react";
 import type { PaletteView } from "./command-palette/constants";
-import { usePaletteBesideSheet } from "./command-palette/palette-beside-context";
 import { IcsImportPanel } from "./ics-import-panel";
 
 import type { ReactNode } from "react";
@@ -32,22 +25,21 @@ import type {
 } from "./subscription-management/subscription-shared";
 interface SubscriptionManagementProps {
   open: boolean;
-  onOpenChange?: (open: boolean) => void;
   onBack?: () => void;
   currentView: PaletteView;
   onNavigateTo: (view: PaletteView) => void;
   initialEditCalendarId?: string;
+  fromCalendars?: boolean;
 }
 
 export function SubscriptionManagement({
   open,
-  onOpenChange,
   onBack,
   currentView,
   onNavigateTo,
   initialEditCalendarId,
+  fromCalendars,
 }: SubscriptionManagementProps) {
-  const beside = usePaletteBesideSheet();
   const { calendars, refetchCalendars } = useSharedCalendarData();
   const {
     data: subscriptions = [],
@@ -114,6 +106,7 @@ export function SubscriptionManagement({
       view = (
         <SubscriptionListView
           {...common}
+          backLabel={fromCalendars ? "Calendars and feeds" : undefined}
           isLoadingSubscriptions={isLoadingSubscriptions}
           onEdit={onEdit}
           onNavigateTo={onNavigateTo}
@@ -135,55 +128,20 @@ export function SubscriptionManagement({
           <SubscriptionEditView
             key={editTargetCalendarId}
             {...common}
+            backLabel={fromCalendars ? "Calendars and feeds" : "Subscriptions"}
             calendarId={editTargetCalendarId}
           />
         );
       break;
   }
-  const content = (
-    <div
-      className="flex flex-col"
-      style={
-        beside
-          ? { height: "100%" }
-          : { minHeight: "360px", maxHeight: "calc(100dvh - 200px)" }
-      }
-    >
-      {view}
-    </div>
-  );
-  const deleteConfirmDialog = (
-    <SubscriptionDeleteDialog
-      pendingDelete={pendingDelete}
-      setPendingDelete={setPendingDelete}
-      onConfirm={deleteMutation.mutate}
-    />
-  );
-  if (onOpenChange) {
-    return (
-      <>
-        <Dialog open={open} onOpenChange={onOpenChange}>
-          <DialogContent
-            variant="spotlight"
-            showClose={false}
-            aria-describedby={undefined}
-            className="overflow-hidden p-0 bg-popover border-border/50 shadow-2xl max-h-[520px]"
-          >
-            <VisuallyHidden>
-              <DialogTitle>Calendar Subscriptions</DialogTitle>
-            </VisuallyHidden>
-            {content}
-          </DialogContent>
-        </Dialog>
-        {deleteConfirmDialog}
-      </>
-    );
-  }
-
   return (
     <>
-      {content}
-      {deleteConfirmDialog}
+      {view}
+      <SubscriptionDeleteDialog
+        pendingDelete={pendingDelete}
+        setPendingDelete={setPendingDelete}
+        onConfirm={deleteMutation.mutate}
+      />
     </>
   );
 }
