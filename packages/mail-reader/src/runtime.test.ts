@@ -1,167 +1,190 @@
-// Adapted from Aster Mail (github.com/Aster-Privacy/Aster-Mail), Copyright (c) 2026 Aster Communications Inc., AGPL-3.0-or-later; see packages/mail-reader/NOTICE.
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeAll, describe, expect, it, jest } from "@jest/globals";
 
-import { buildReaderContentSecurityPolicy, buildReaderFrameDocument } from "./frame-document";
-import { connectMailReaderFrame, fitZoomFor, MIN_FIT_ZOOM, revealFullyHiddenContent } from "./runtime";
+import { buildReaderFrameDocument } from "./frame-document";
+import { connectMailReaderFrame, fitZoom, type MailReaderFrameCallbacks } from "./runtime";
 
-const frames: HTMLIFrameElement[] = [];
+type Box = { scrollWidth: number; clientWidth: number; height: number };
 
-// jsdom has no ResizeObserver; the reader only needs one that can be observed and disconnected.
-window.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
+const observers: { callback: () => void; disconnected: boolean }[] = [];
 
-function frameWith(html: string, css = ""): HTMLIFrameElement {
-  const frame = document.createElement("iframe");
-  document.body.appendChild(frame);
-  frames.push(frame);
+class FakeResizeObserver {
+  private readonly entry: { callback: () => void; disconnected: boolean };
+  constructor(callback: () => void) {
+    this.entry = { callback, disconnected: false };
+    observers.push(this.entry);
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {
+    this.entry.disconnected = true;
+  }
+}
+
+beforeAll(() => {
+  Object.defineProperty(window, "ResizeObserver", { configurable: true, value: FakeResizeObserver });
+});
+
+afterEach(() => {
+  observers.length = 0;
+  document.body.replaceChildren();
+});
+
+function frameDocument(frame: HTMLIFrameElement): Document {
   const doc = frame.contentDocument;
   if (!doc) throw new Error("frame has no document");
-  doc.head.innerHTML = `<style>${css}</style>`;
-  doc.body.innerHTML = html;
+  return doc;
+}
+
+/** jsdom has no layout, so the frame's root reports whatever box the test sets. */
+function mount(html: string, box: Box = { scrollWidth: 400, clientWidth: 400, height: 120 }): HTMLIFrameElement {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const doc = frameDocument(frame);
+  doc.open();
+  doc.write(
+    buildReaderFrameDocument({ html, renderedDark: false, blockRemoteImages: true, quotesShown: false, style: { canvas: "#ffffff", padding: "0", fontSize: 16 } }),
+  );
+  doc.close();
+  const root = doc.documentElement;
+  Object.defineProperty(root, "scrollWidth", { configurable: true, get: () => box.scrollWidth });
+  Object.defineProperty(root, "clientWidth", { configurable: true, get: () => box.clientWidth });
+  root.getBoundingClientRect = () => ({ height: box.height }) as DOMRect;
+  trackZoom(doc.body);
   return frame;
 }
 
-function isShown(doc: Document, selector: string): boolean {
-  for (let element = doc.querySelector<HTMLElement>(selector); element; element = element.parentElement) {
-    const style = doc.defaultView?.getComputedStyle(element);
-    if (style?.display === "none" || style?.visibility === "hidden") return false;
-  }
-  return true;
+const zooms = new WeakMap<CSSStyleDeclaration, string>();
+
+/** jsdom drops the zoom property, so the test records what the runtime sets. */
+function trackZoom(body: HTMLElement): void {
+  const { style } = body;
+  const set = style.setProperty.bind(style);
+  const remove = style.removeProperty.bind(style);
+  style.setProperty = (property, value, priority) => {
+    if (property === "zoom") zooms.set(style, value ?? "");
+    set(property, value, priority);
+  };
+  style.removeProperty = (property) => {
+    if (property === "zoom") zooms.set(style, "");
+    return remove(property);
+  };
 }
 
-afterEach(() => {
-  frames.splice(0).forEach((frame) => frame.remove());
-});
+const zoomOf = (doc: Document) => zooms.get(doc.body.style) ?? "";
 
-describe("fitZoomFor", () => {
-  it("leaves content that already fits at the reader's own zoom", () => {
-    expect(fitZoomFor(600, 602)).toBe(1);
-  });
+function connect(frame: HTMLIFrameElement, callbacks: Partial<MailReaderFrameCallbacks> = {}) {
+  const heights: number[] = [];
+  const controls = connectMailReaderFrame(frame, { onHeight: (height) => heights.push(height), ...callbacks });
+  if (!controls) throw new Error("not connected");
+  return { controls, heights, doc: frameDocument(frame) };
+}
 
-  it("shrinks a wide newsletter to the available width", () => {
-    expect(fitZoomFor(800, 400)).toBe(0.5);
-  });
+function click(element: Element | null | undefined): MouseEvent {
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  element?.dispatchEvent(event);
+  return event;
+}
 
-  it("never zooms past the reader's own preference", () => {
-    expect(fitZoomFor(500, 450, 0.8)).toBe(0.8);
-  });
-
-  it("stops shrinking at the legibility floor unless the host fits everything", () => {
-    expect(fitZoomFor(4000, 400)).toBe(MIN_FIT_ZOOM);
-    expect(fitZoomFor(4000, 400, 1, 0)).toBe(0.1);
-  });
-
-  it("keeps the reader's zoom when nothing can be measured", () => {
-    expect(fitZoomFor(0, 400)).toBe(1);
-    expect(fitZoomFor(800, 0)).toBe(1);
-  });
-});
-
-describe("revealFullyHiddenContent", () => {
-  it("reveals content hidden by an inline style", () => {
-    const doc = frameWith('<div id="w" style="display:none"><p>Hi there</p></div>').contentDocument!;
-    expect(revealFullyHiddenContent(doc)).toBe(true);
-    expect(isShown(doc, "#w")).toBe(true);
-  });
-
-  it("reveals content hidden by a style sheet rule", () => {
-    const doc = frameWith('<div class="loading" id="w"><p>Hi there</p></div>', ".loading { visibility: hidden; }").contentDocument!;
-    revealFullyHiddenContent(doc);
-    expect(isShown(doc, "#w")).toBe(true);
-  });
-
-  it("reveals content with zero opacity or clipped to zero height", () => {
-    const doc = frameWith('<div id="w" style="opacity:0"><div id="c" style="height:0;overflow:hidden">Hi there</div></div>').contentDocument!;
-    revealFullyHiddenContent(doc);
-    expect(doc.querySelector<HTMLElement>("#w")?.style.opacity).toBe("1");
-    expect(doc.querySelector<HTMLElement>("#c")?.style.height).toBe("auto");
-  });
-
-  it("leaves a hidden preheader alone when other text or an image is visible", () => {
-    const text = frameWith('<div id="pre" style="display:none">Preview text</div><p>Visible body</p>').contentDocument!;
-    const image = frameWith('<div id="pre" style="display:none">Preview text</div><img src="data:," width="600" height="200">').contentDocument!;
-    expect(revealFullyHiddenContent(text)).toBe(false);
-    expect(revealFullyHiddenContent(image)).toBe(false);
-    expect(isShown(text, "#pre")).toBe(false);
-  });
-
-  it("does not count a tracking pixel as visible content", () => {
-    const doc = frameWith('<div id="w" style="display:none">Hi there</div><img src="data:," width="1" height="1">').contentDocument!;
-    revealFullyHiddenContent(doc);
-    expect(isShown(doc, "#w")).toBe(true);
-  });
-
-  it("leaves collapsed quoted history alone", () => {
-    const doc = frameWith('<p>Reply</p><div data-solace-quote style="display:none">Older mail</div>').contentDocument!;
-    expect(revealFullyHiddenContent(doc)).toBe(false);
-  });
-
-  it("reports nothing to reveal for an empty body", () => {
-    expect(revealFullyHiddenContent(frameWith("").contentDocument!)).toBe(false);
-  });
-});
-
-describe("buildReaderFrameDocument", () => {
-  const document = (blockRemoteImages: boolean) =>
-    buildReaderFrameDocument({
-      html: "<p>Hello</p>",
-      renderedDark: false,
-      blockRemoteImages,
-      quotesShown: false,
-      style: { canvas: "transparent", padding: "20px", fontSize: 16 },
-    });
-
-  it.each([true, false])("always emits a script-free CSP before any style (blockRemoteImages=%s)", (blockRemoteImages) => {
-    const doc = document(blockRemoteImages);
-    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(doc)?.[1] ?? "";
-    for (const directive of ["default-src 'none'", "script-src 'none'", "style-src 'unsafe-inline'", "font-src data:", "form-action 'none'", "base-uri 'none'", "connect-src 'none'", "frame-src 'none'"]) {
-      expect(csp).toContain(directive);
-    }
-    expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("<style>"));
-    expect(doc).toContain('<meta name="referrer" content="no-referrer">');
-    expect(doc).toContain('data-solace-quotes="hidden"');
-  });
-
-  it("allows remote images only when the user opted in", () => {
-    expect(buildReaderContentSecurityPolicy(false)).toContain("img-src data: blob:;");
-    expect(buildReaderContentSecurityPolicy(false)).not.toContain("https:");
-    expect(buildReaderContentSecurityPolicy(true)).toContain("img-src data: blob: https: http:;");
+describe("fitZoom", () => {
+  it.each([
+    [300, 400, 0.6, 1],
+    [402, 400, 0.6, 1],
+    [600, 400, 0, 0.666],
+    [1000, 400, 0.6, 0.6],
+    [1000, 400, 0, 0.4],
+    [1000, 0, 0, 1],
+  ])("fits %p into %p with a floor of %p as %p", (content, frame, minZoom, zoom) => {
+    expect(fitZoom(content, frame, minZoom)).toBe(zoom);
   });
 });
 
 describe("connectMailReaderFrame", () => {
-  it("reports the height, hands links to the host and toggles quotes without a reload", () => {
-    const frame = frameWith('<p>Reply <a href="https://example.com/a">link</a> <a href="#n">note</a></p><div data-solace-quote>Older</div><p id="n">Note</p>');
-    const doc = frame.contentDocument!;
-    doc.documentElement.setAttribute("data-solace-quotes", "hidden");
-    const onHeight = jest.fn<(height: number) => void>();
-    const onLink = jest.fn<(link: { href: string; text: string }) => void>();
-    const controls = connectMailReaderFrame(frame, { onHeight, onLink });
-
-    expect(onHeight).toHaveBeenCalled();
-    const [link, note] = Array.from(doc.querySelectorAll("a"));
-    link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    expect(onLink).toHaveBeenCalledWith({ href: "https://example.com/a", text: "link" });
-    const fragment = new MouseEvent("click", { bubbles: true, cancelable: true });
-    note?.dispatchEvent(fragment);
-    expect(fragment.defaultPrevented).toBe(true);
-    expect(onLink).toHaveBeenCalledTimes(1);
-
-    controls?.setQuotesShown(true);
-    expect(doc.documentElement.getAttribute("data-solace-quotes")).toBe("shown");
-    controls?.dispose();
-    link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    expect(onLink).toHaveBeenCalledTimes(1);
+  it("returns null for a frame without a document", () => {
+    expect(connectMailReaderFrame(document.createElement("iframe"), { onHeight: () => {} })).toBeNull();
   });
 
-  it("lets links follow their rewritten href when the host takes none", () => {
-    const frame = frameWith('<a href="https://solace.test/mail/link#x.0">site</a>');
-    connectMailReaderFrame(frame, { onHeight: () => undefined });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    frame.contentDocument?.querySelector("a")?.dispatchEvent(click);
-    expect(click.defaultPrevented).toBe(false);
+  it("reports the height at once and again only when it changes", () => {
+    const box = { scrollWidth: 400, clientWidth: 400, height: 120 };
+    const { heights } = connect(mount("<p>Hi</p>", box));
+    expect(heights).toEqual([120]);
+    observers[0]?.callback();
+    box.height = 240.4;
+    observers[0]?.callback();
+    expect(heights).toEqual([120, 241]);
+  });
+
+  it("zooms a wide mail to fit, down to the floor, and back when the frame widens", () => {
+    const box = { scrollWidth: 800, clientWidth: 400, height: 100 };
+    const { doc } = connect(mount('<table width="800"><tr><td>Wide</td></tr></table>', box), { minZoom: 0 });
+    expect(zoomOf(doc)).toBe("0.5");
+    box.clientWidth = 900;
+    doc.dispatchEvent(new Event("load"));
+    expect(zoomOf(doc)).toBe("");
+
+    box.clientWidth = 200;
+    const web = connect(mount("<p>Wide</p>", box));
+    expect(zoomOf(web.doc)).toBe("0.6");
+  });
+
+  it.each([
+    ["a hidden wrapper", '<div id="target" style="display:none"><p>Only content</p></div>', "display"],
+    ["an invisible wrapper", '<div id="target" style="visibility:hidden"><p>Only content</p></div>', "visibility"],
+    ["a transparent wrapper", '<div id="target" style="opacity:0"><p>Only content</p></div>', "opacity"],
+    ["a clipped wrapper", '<div id="target" style="max-height:0;overflow:hidden"><p>Only content</p></div>', "max-height"],
+    ["a wrapper beside a tracking pixel", '<img src="data:," width="1" height="1"><div id="target" style="display:none">Only content</div>', "display"],
+  ])("reveals %s when nothing else shows", (_label, html, property) => {
+    const { doc } = connect(mount(html));
+    expect(doc.getElementById("target")?.style.getPropertyPriority(property)).toBe("important");
+  });
+
+  it.each([
+    ["a preheader beside visible content", '<div id="target" style="display:none">Preview text</div><p>Hello</p>'],
+    ["a visible image after hidden text", '<div id="target" style="display:none">Preview</div><img src="data:," width="200" height="80">'],
+    ["quoted history the reader hides", '<div id="target" data-solace-quote=""><p>On Mon, Robin wrote:</p></div>'],
+  ])("leaves %s alone", (_label, html) => {
+    const { doc } = connect(mount(html));
+    expect(doc.getElementById("target")?.getAttribute("style") ?? "").not.toContain("important");
+  });
+
+  it("scrolls fragment links inside the frame and hands other links to onLink", () => {
+    const onLink = jest.fn();
+    const { doc } = connect(mount('<a href="#terms">Terms</a><a href="https://example.com/a"><span>  Read   more </span></a><h2 id="terms">Terms</h2>'), { onLink });
+    const target = doc.getElementById("terms");
+    const scrollIntoView = jest.fn();
+    if (target) target.scrollIntoView = scrollIntoView;
+    const [fragment, external] = Array.from(doc.querySelectorAll("a"));
+
+    expect(click(fragment).defaultPrevented).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(onLink).not.toHaveBeenCalled();
+    expect(click(external?.querySelector("span")).defaultPrevented).toBe(true);
+    expect(onLink).toHaveBeenCalledWith({ href: "https://example.com/a", text: "Read more" });
+  });
+
+  it("lets links open normally without onLink", () => {
+    const { doc } = connect(mount('<a href="https://example.com/a">Site</a>'));
+    expect(click(doc.querySelector("a")).defaultPrevented).toBe(false);
+  });
+
+  it("toggles quoted history on the frame's root", () => {
+    const { controls, doc } = connect(mount("<p>Reply</p>"));
+    controls.setQuotesShown(true);
+    expect(doc.documentElement.getAttribute("data-solace-quotes")).toBe("shown");
+    controls.setQuotesShown(false);
+    expect(doc.documentElement.getAttribute("data-solace-quotes")).toBe("hidden");
+  });
+
+  it("stops listening and observing once disposed", () => {
+    const onLink = jest.fn();
+    const box = { scrollWidth: 400, clientWidth: 400, height: 100 };
+    const { controls, heights, doc } = connect(mount('<a href="https://example.com/a">Site</a>', box), { onLink });
+    controls.dispose();
+    box.height = 300;
+    doc.dispatchEvent(new Event("load"));
+    observers[0]?.callback();
+    expect(click(doc.querySelector("a")).defaultPrevented).toBe(false);
+    expect(onLink).not.toHaveBeenCalled();
+    expect(heights).toEqual([100]);
+    expect(observers[0]?.disconnected).toBe(true);
   });
 });

@@ -1,81 +1,63 @@
-// Adapted from Aster Mail (github.com/Aster-Privacy/Aster-Mail), Copyright (c) 2026 Aster Communications Inc., AGPL-3.0-or-later; see packages/mail-reader/NOTICE.
 import { describe, expect, it } from "@jest/globals";
 
 import { isDesignedMail } from "./design";
 
-const OFFICE_STYLE =
-  'p.MsoNormal, li.MsoNormal, div.MsoNormal { margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif; }' +
-  "a:link, span.MsoHyperlink { mso-style-priority:99; color:#0563C1; text-decoration:underline; }";
+type Options = Parameters<typeof isDesignedMail>[1];
 
-function officeEmail(word: string): string {
-  return (
-    '<div class="WordSection1"><p class="MsoNormal">Hi Sam,</p>' +
-    `<p class="MsoNormal">Thanks for sending the minutes over. The venue for next month is confirmed and the ${word} is in the shared folder.</p>` +
-    '<p class="MsoNormal">Could you check the catering numbers before Friday? We still need the final count for the afternoon session.</p>' +
-    '<p class="MsoNormal">Best regards,</p><p class="MsoNormal">Alex</p></div>'
-  );
-}
-
-function designed(html: string, bodyBackground: string | null = null, css = OFFICE_STYLE): boolean {
-  const root = new DOMParser().parseFromString(`<body>${html}`, "text/html").body;
-  return isDesignedMail(root, { bodyBackground, css, lightOnly: false });
+function designed(html: string, options: Partial<Options> = {}): boolean {
+  const body = new DOMParser().parseFromString(`<!DOCTYPE html><body>${html}`, "text/html").body;
+  return isDesignedMail(body, { bodyBackground: null, css: "", lightOnly: false, ...options });
 }
 
 describe("isDesignedMail", () => {
   it.each([
-    ["one white span", '<span style="background:white">agenda</span>'],
-    ["a yellow highlighted word", '<span style="background:#FFFF00;mso-highlight:yellow">agenda</span>'],
-    ["highlights written with mark and font", '<mark style="background-color:rgb(255, 242, 0)">agenda</mark> <font style="background-color:#ffffff">notes</font>'],
-    ["a highlight whose padding is all zero lengths", '<span style="background:#ffff00;padding:0 0px 0.0em 0%">agenda</span>'],
-  ])("adapts a plain office mail with %s", (_label, word) => {
-    expect(designed(officeEmail(word))).toBe(false);
+    ["paragraphs, emphasis and a link", "<p>Hi Sam,</p><p>The <b>draft</b> is <i>ready</i>, see <a href=\"https://docs.example/a\">the doc</a>.</p><p>Thanks,<br>Robin</p>"],
+    ["a list", "<p>Agenda:</p><ul><li>Budget</li><li>Hiring</li></ul>"],
+    ["a yellow-highlighted word", '<p>Please confirm <span style="background-color:yellow">by Friday</span>.</p>'],
+    ["an inline mark with a background shorthand", '<p>Room <span style="background:#ffeb3b">4B</span> and <mark>2A</mark></p>'],
+    ["a quoted Gmail reply", '<div dir="ltr">Sounds good.</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Jan 5, 2026 at 9:14 AM Robin &lt;robin@example.com&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div dir="ltr">Lunch on Thursday?</div></blockquote></div>'],
+    ["a plain signature table", '<p>Best,</p><table cellpadding="0" cellspacing="0"><tr><td><img src="cid:logo@example.com" width="48" height="48"></td><td>Robin Vale<br>Example Ltd</td></tr></table>'],
+    ["a simple data table with a shaded header", '<table border="1" width="520"><tr><th style="background:#eeeeee">Item</th><th style="background:#eeeeee">Qty</th></tr><tr><td>Pens</td><td>4</td></tr></table>'],
+    ["a white wrapper", '<div style="background-color:#ffffff;color:#222"><p>See you soon.</p></div>'],
+    ["one transparent cell", '<table><tr><td style="background:transparent">Note</td></tr></table>'],
+  ])("leaves %s to be darkened", (_label, html) => {
+    expect(designed(html)).toBe(false);
   });
 
-  it("adapts a plain mail with one short paragraph on a tinted background", () => {
-    expect(designed(officeEmail("agenda") + '<p class="MsoNormal" style="background:#f2f2f2">Sent from a mobile</p>')).toBe(false);
+  it("ignores a white or transparent body", () => {
+    expect(designed("<p>Hi</p>", { bodyBackground: "#FFFFFF" })).toBe(false);
+    expect(designed("<p>Hi</p>", { bodyBackground: "transparent" })).toBe(false);
   });
 
-  it("does not treat a white body background as a design", () => {
-    expect(designed(officeEmail("agenda"), "#ffffff")).toBe(false);
+  it.each([
+    ["a centred fixed-width newsletter", '<center><table width="600"><tr><td><h1>Spring digest</h1><p>Five things we shipped.</p></td></tr></table></center>'],
+    ["an announcement in a centred column", '<div style="max-width:560px;margin:0 auto"><h1>Meet the new assistant</h1><p>Try it today.</p></div>'],
+    ["a painted header and footer", '<div style="background:#10243e;color:#fff">Example Video</div><p>Your channel grew this week.</p><div style="background-color:#f2f2f2">Unsubscribe</div>'],
+    ["a receipt with nested layout tables", '<table width="640"><tr><td><table><tr><td>Order 1042</td><td>€19.00</td></tr></table></td></tr></table>'],
+    ["a background image", '<table><tr><td background="cid:hero@example.com">Sale</td></tr></table>'],
+    ["a gradient banner", '<div style="background-image:linear-gradient(#123,#456)">Launch</div>'],
+    ["a white fixed-width card", '<table width="600" bgcolor="#ffffff"><tr><td>Weekly digest</td></tr></table>'],
+    ["a presentation table sized in points", '<table role="presentation" style="width:450pt"><tr><td>Statement</td></tr></table>'],
+    ["zebra-striped rows", '<table><tr bgcolor="#f5f5f5"><td>A</td></tr><tr><td>B</td></tr><tr bgcolor="#f5f5f5"><td>C</td></tr></table>'],
+  ])("keeps %s in its own colours", (_label, html) => {
+    expect(designed(html)).toBe(true);
   });
 
-  it("keeps a table layout painted with bgcolor", () => {
-    expect(
-      designed('<table role="presentation"><tr><td bgcolor="#f4f4f4" align="center"><h1>Spring collection</h1><p>New arrivals for the season are now in store.</p></td></tr></table>'),
-    ).toBe(true);
+  it("reads the body colour, the style blocks and the colour scheme", () => {
+    expect(designed("<p>Hi</p>", { bodyBackground: "#f4f4f4" })).toBe(true);
+    expect(designed("<p>Hi</p>", { lightOnly: true })).toBe(true);
+    expect(designed("<p>Hi</p>", { css: ":root{color-scheme:light only}" })).toBe(true);
+    expect(designed("<p>Hi</p>", { css: "@media only screen and (max-width:620px){.col{width:100%!important}}" })).toBe(true);
+    expect(designed("<p>Hi</p>", { css: ".hero{background:#0b5394}" })).toBe(true);
+    expect(designed("<p>Hi</p>", { css: "p.MsoNormal{margin:0;font-size:11pt} body{background:white}" })).toBe(false);
   });
 
-  it("keeps a mail with a colored body background", () => {
-    expect(designed("<p>Your weekly summary is ready.</p><p>Three new tasks were added.</p>", "#f4f4f4")).toBe(true);
-  });
-
-  it("keeps a mail whose content sits in a painted div", () => {
-    expect(designed('<div style="background-color:#0b3d91;color:#ffffff"><p>Your weekly summary is ready.</p><p>Three new tasks were added.</p></div>')).toBe(true);
-  });
-
-  it("keeps a full-width colored section", () => {
-    expect(
-      designed('<div style="background-color:#ffcc00;padding:24px;width:100%">Big sale</div><p>Everything in the spring range is reduced this weekend only, with free delivery on orders over twenty pounds.</p>'),
-    ).toBe(true);
-  });
-
-  it("keeps a button styled on a link", () => {
-    expect(
-      designed('<p>Confirm your address to finish setting up the account.</p><p><a href="https://example.com/confirm" style="background-color:#2563eb;color:#ffffff;padding:12px 24px;display:inline-block">Confirm</a></p>'),
-    ).toBe(true);
-  });
-
-  it("keeps fixed-width tables, stacked tables, centered cards and stylesheet backgrounds", () => {
-    expect(designed('<table><tr><td style="width:600px">Digest</td></tr></table>')).toBe(true);
-    expect(designed("<table></table><table></table><table></table>")).toBe(true);
-    expect(designed('<div style="max-width:600px;margin:0 auto">Card</div>')).toBe(true);
-    expect(designed("<p>Hi</p>", null, ".hero{background:#123456}")).toBe(true);
-  });
-
-  it("checks a long malformed padding value without stalling", () => {
-    const padding = "0." + "000.".repeat(20000) + "x";
+  it("stays linear on hostile input", () => {
+    const html = '<div style="background:#fff;width:9px">x</div><span style="background:red">y</span>'.repeat(20_000);
+    const css = "@media @media background:".repeat(20_000);
     const started = performance.now();
-    expect(designed(`<p>Hi <span style="background:#ffff00;padding:${padding}">Sam</span></p>`, null, "")).toBe(true);
-    expect(performance.now() - started).toBeLessThan(2000);
-  });
+    designed(html, { css });
+    designed('<table width="1"><tr><td>'.repeat(120));
+    expect(performance.now() - started).toBeLessThan(5000);
+  }, 60_000);
 });

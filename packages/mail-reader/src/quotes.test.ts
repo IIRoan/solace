@@ -1,352 +1,296 @@
-// Adapted from Aster Mail (github.com/Aster-Privacy/Aster-Mail), Copyright (c) 2026 Aster Communications Inc., AGPL-3.0-or-later; see packages/mail-reader/NOTICE.
 import { describe, expect, it } from "@jest/globals";
+import { sanitizeUntrustedEmailHtml } from "@workspace/calendar-core/sanitize-email-html";
 
-import { markQuotedHistory } from "./quotes";
+import { prepareMailReader } from "./prepare";
+import { markQuotedHistory, QUOTE_ATTRIBUTE } from "./quotes";
 
-const flat = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+const MARKED = `[${QUOTE_ATTRIBUTE}]`;
 
-function parse(html: string): HTMLElement {
-  return new DOMParser().parseFromString(html, "text/html").body;
+function squash(text: string | null): string {
+  return (text ?? "").replace(/\s+/g, " ").trim();
 }
 
-function run(html: string) {
-  const body = parse(html);
-  const before = body.innerHTML;
+function parseBody(markup: string): HTMLElement {
+  return new DOMParser().parseFromString(`<!DOCTYPE html><body>${markup}`, "text/html").body;
+}
+
+/** Runs the reader's sanitizer first, so fixtures only rely on markup that survives it. */
+function mark(html: string) {
+  const body = parseBody(sanitizeUntrustedEmailHtml(html, { profile: "reader" }));
   const marked = markQuotedHistory(body);
-  const quotes = Array.from(body.querySelectorAll("[data-solace-quote]"));
-  const clone = body.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll("[data-solace-quote]").forEach((el) => el.remove());
-  return {
-    body,
-    before,
-    marked,
-    nested: body.querySelectorAll("[data-solace-quote] [data-solace-quote]").length,
-    quoted: quotes.map((el) => flat(el.textContent)).join(" | "),
-    visible: flat(clone.textContent),
-  };
+  const shown: string[] = [];
+  const hidden: string[] = [];
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    (node.parentElement?.closest(MARKED) ? hidden : shown).push(node.textContent ?? "");
+  }
+  return { marked, body, shown: squash(shown.join(" ")), hidden: squash(hidden.join(" ")) };
 }
 
-const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const plain = (lines: string[]) => `<div>${lines.map(escapeHtml).join("<br>")}</div>`;
+function timed(run: () => void): number {
+  const started = performance.now();
+  run();
+  return performance.now() - started;
+}
 
-const REPLY = "Thanks, that works for me.";
-const OUR_REPLY = "Our earlier reply text.";
-const ORIGINAL = "Original question from Bob.";
-const SENT_REPLY = [
-  `<div>${OUR_REPLY}</div><br><br>`,
-  '<div class="aster_quote">',
-  '<div class="aster_quote_attr">On Mon, Dec 14, 2026 at 9:00 AM, Bob &lt;bob@example.com&gt; wrote:</div>',
-  `<blockquote class="aster_quote_body"><div>${ORIGINAL}</div></blockquote>`,
-  "</div>",
-].join("");
-const ATTRIBUTION = "On Thursday, November 26th, 2026 at 6:21 PM, Sam Rivera &lt;sam@example.com&gt; wrote:";
-const BORDER = "border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm";
+const SAM = "Sam Rivera &lt;sam@example.com&gt;";
 
-type Case = [name: string, html: string, shown: string[], hidden: string[]];
-
-const folded: Case[] = [
-  ["gmail_quote", `<p>New message</p><div class="gmail_quote"><p>Old quoted message</p></div>`, ["New message"], ["Old quoted message"]],
-  ["blockquote type=cite", `<p>Reply text</p><blockquote type="cite"><p>Original</p></blockquote>`, ["Reply text"], ["Original"]],
-  ["gmail_extra", `<p>Hi!</p><div class="gmail_extra">On date, person wrote:<br><blockquote>Older</blockquote></div>`, ["Hi!"], ["person wrote:", "Older"]],
-  [
-    "Solace reply with rule and blockquote",
-    '<p>Reply with <strong>formatting</strong></p><ul><li>one</li></ul><p></p><hr><p>On 6/23/2026, alice@example.com wrote:</p><blockquote><p>Original</p></blockquote>',
-    ["Reply with formatting", "one"],
-    ["alice@example.com wrote:", "Original"],
-  ],
-  ["Solace forward", "<p>See below</p><hr><p>Forwarded message from bob@example.com:</p><p>Original body</p>", ["See below"], ["Forwarded message from", "Original body"]],
-  [
-    "Thunderbird attribution with its quote",
-    '<p>Fine by me.</p><div class="moz-cite-prefix">On 1/12/2026 10:00, Mara wrote:<br></div><blockquote type="cite" cite="mid:x"><p>Old</p></blockquote>',
-    ["Fine by me."],
-    ["Mara wrote:", "Old"],
-  ],
-  ["reply ending in the attribution line", "<div>Thanks, see you there.<br>On Mon, Mara wrote:</div><blockquote>Old</blockquote>", ["Thanks, see you there."], ["Old"]],
-  ["the Solace composer's quote", '<p>Yes</p><div><p>On 1 Dec 2026, Mara &lt;mara@example.com&gt; wrote:</p></div><div data-quoted-html><p>Old</p></div>', ["Yes"], ["Mara", "Old"]],
-  [
-    "Outlook ruled header and everything under it",
-    '<div>Agreed.</div><div><hr tabindex="-1"><div id="divRplyFwdMsg"><b>Van:</b> Mara</div><div>Old</div>loose old</div><p>Kept</p>',
-    ["Agreed.", "Kept"],
-    ["Van: Mara", "Old", "loose old"],
-  ],
-  [
-    "markup a browser repairs",
-    '<style>.gmail_quote{color:red}</style><!-- <div class="gmail_quote"> --><p title="a > b">Hi<p>On Mon, Mara wrote:<blockquote>Old</blockquote><p>Bye',
-    ["Hi", "Bye"],
-    ["Mara wrote:", "Old"],
-  ],
-  ["a signature after the quote", "<div>Reply</div><div>On Mon, 1 Jun 2026, Ann &lt;ann@example.com&gt; wrote:</div><blockquote>old</blockquote><div>Sent from my phone</div>", ["Reply", "Sent from my phone"], ["old"]],
-  ["hr#stopSpelling", '<div>Sure.</div><hr id="stopSpelling"><div>Earlier mail</div>', ["Sure."], ["Earlier mail"]],
-  ["Apple forward", '<div>FYI</div><div>Begin forwarded message:</div><br><blockquote type="cite"><div><b>From:</b> Ann</div><div>Body</div></blockquote>', ["FYI"], ["Begin forwarded message:", "Body"]],
-  ["named gmx quote", '<p>Reply</p><div name="quote">Old</div>', ["Reply"], ["Old"]],
-
-  // Aster: Proton quote wrappers.
-  [
-    "proton forward keeps the reply",
-    `<div>FYI.</div><div>Sent from Proton Mail for iOS.</div><div class="protonmail_quote">-------- Original Message --------<br>On Wednesday, 08/12/26 at 08:50, Ann &lt;ann@example.com&gt; wrote:<br><br><blockquote class="protonmail_quote">Test</blockquote></div>`,
-    ["FYI.", "Sent from Proton Mail for iOS."],
-    ["-------- Original Message --------", "Test"],
-  ],
-  [
-    "proton reply with its signature block",
-    `<div>Acknowledged.</div><div class="protonmail_signature_block">Sent from Proton Mail for iOS.</div><div class="protonmail_quote">-------- Original Message --------<br>On Tuesday, 08/11/26 at 15:12, sam@example.com wrote:<br><br><blockquote class="protonmail_quote">Hello<br><br>Testing for reference.<br><br>Regards.</blockquote></div>`,
-    ["Acknowledged.", "Sent from Proton Mail for iOS."],
-    ["Testing for reference.", "Regards."],
-  ],
-  [
-    "proton signature written inside the wrapper stays with the reply",
-    `<div>Hello!</div><div class="protonmail_quote">Sent with <a href="https://example.com">Proton Mail</a> secure email.<br><br>On Wednesday, July 22nd, 2026 at 1:14 PM, ann@example.com &lt;ann@example.com&gt; wrote:<br><br><blockquote class="protonmail_quote">Hello from the team!</blockquote></div>`,
-    ["Hello!", "Sent with Proton Mail secure email."],
-    ["wrote:", "Hello from the team!"],
-  ],
-  ["proton quote without a blockquote", `<div>Here you go.</div><div class="protonmail_quote">-------- Original Message --------<div>Nested original body.</div></div>`, ["Here you go."], ["Nested original body."]],
-  [
-    "proton forward with From and Subject",
-    `<div>See below.</div><div class="protonmail_signature_block">Sent with Proton Mail secure email.</div><br><div class="protonmail_quote">------- Forwarded Message -------<br>From: Sam &lt;sam@example.com&gt;<br>Subject: Plans<br><br><blockquote class="protonmail_quote" type="cite"><div>The forwarded body.</div></blockquote></div>`,
-    ["See below.", "Sent with Proton Mail secure email."],
-    ["From: Sam", "The forwarded body."],
-  ],
-  ["a rule before a proton quote", `<div>howdy</div><hr><div class="protonmail_quote">${ATTRIBUTION}<br><br><blockquote class="protonmail_quote" type="cite"><div>hello</div></blockquote></div>`, ["howdy"], ["wrote:", "hello"]],
-  ["an image-only reply", `<div><img src="cid:note@example.com" alt=""></div><div class="protonmail_quote">-------- Original Message --------<br><blockquote class="protonmail_quote">Quoted original.</blockquote></div>`, [], ["Quoted original."]],
-
-  // Aster: plain-text markers and wrapper quotes.
-  [
-    "forward marker under a note",
-    `<div>See the message below.</div><div>---------- Forwarded message ---------</div><div>From: Someone &lt;a@example.com&gt;</div><div>Subject: Hi</div><div>The quoted original body.</div>`,
-    ["See the message below."],
-    ["Forwarded message", "The quoted original body."],
-  ],
-  ["gmail_quote under a note", `<div dir="ltr">Here you go, see below.</div><div class="gmail_quote">---------- Forwarded message ---------<br><div>Quoted history.</div></div>`, ["Here you go, see below."], ["Quoted history."]],
-  ["attribution and blockquote under a reply", `<div>${REPLY}</div><div>On Mon, Jan 1, 2026 at 9:00 AM Someone &lt;a@example.com&gt; wrote:</div><blockquote>Old thread content.</blockquote>`, [REPLY], ["Old thread content."]],
-  [
-    "reply under an Original Message marker without a wrapper",
-    `<div>Acknowledged.</div><div>-------- Original Message --------</div><div>On Tue, sam@example.com wrote:</div><blockquote class="protonmail_quote" type="cite">Testing for reference.</blockquote>`,
-    ["Acknowledged."],
-    ["Original Message", "Testing for reference."],
-  ],
-  ["attribution with a linked address", `<div>Sounds good.</div><div>On 12 Aug 2026, at 08:50, Ann &lt;<a href="mailto:ann@example.com">ann@example.com</a>&gt; wrote:</div><blockquote type="cite">The original body.</blockquote>`, ["Sounds good."], ["The original body."]],
-
-  // Aster: incoming replies quoting a thread.
-  [
-    "gmail_quote container",
-    `<div dir="ltr">${REPLY}</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Tue, Dec 15, 2026 at 10:00 AM Adam &lt;adam@example.com&gt; wrote:<br></div><blockquote class="gmail_quote">${SENT_REPLY}</blockquote></div>`,
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "cite blockquote holding only the attribution",
-    `<div dir="ltr">${REPLY}</div><div dir="ltr"><br><blockquote type="cite">On Dec 15, 2026, at 10:00, Adam &lt;adam@example.com&gt; wrote:<br><br></blockquote></div><blockquote type="cite"><div dir="ltr">${SENT_REPLY}</div></blockquote>`,
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "Outlook header block under a top border",
-    `<div class="WordSection1"><p class="MsoNormal">${REPLY}</p><p class="MsoNormal">&nbsp;</p><div><div style="${BORDER}"><p class="MsoNormal"><b>From:</b> Adam &lt;adam@example.com&gt;<br><b>Sent:</b> Tuesday, December 15, 2026 10:00 AM<br><b>To:</b> Bob<br><b>Subject:</b> RE: Plans</p></div></div><p class="MsoNormal">&nbsp;</p><div>${SENT_REPLY}</div></div>`,
-    [REPLY],
-    ["Subject: RE: Plans", OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "divRplyFwdMsg after a rule",
-    `<div dir="ltr"><div>${REPLY}</div></div><div id="appendonsend"></div><hr style="display:inline-block;width:98%" tabindex="-1"><div id="divRplyFwdMsg" dir="ltr"><font><b>From:</b> Adam<br><b>Sent:</b> Tuesday<br><b>Subject:</b> Re: Plans</font></div><div>${SENT_REPLY}</div>`,
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  ["moz-cite-prefix", `<p>${REPLY}</p><div class="moz-cite-prefix">On 12/15/26 10:00 AM, Adam wrote:<br></div><blockquote type="cite" cite="mid:abc@example.com">${SENT_REPLY}</blockquote>`, [REPLY], [OUR_REPLY, ORIGINAL]],
-  [
-    "yahoo_quoted",
-    `<div>${REPLY}</div><div id="yahoo_quoted_1234" class="yahoo_quoted"><div><div>On Tuesday, December 15, 2026 at 10:00:00 AM EST, Adam &lt;adam@example.com&gt; wrote:</div><div><br></div><div>${SENT_REPLY}</div></div></div>`,
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "quote inside extra wrapper divs",
-    `<div><div style="font-family:Arial"><div>${REPLY}</div><div><br></div><div><div>On Tue, Dec 15, 2026 at 10:00 AM Adam &lt;adam@example.com&gt; wrote:</div><blockquote style="margin:0 0 0 .8ex">${SENT_REPLY}</blockquote></div></div></div>`,
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "plain-text reply with nested quoted lines",
-    plain([REPLY, "", "On Tue, Dec 15, 2026 at 10:00 AM Adam <adam@example.com> wrote:", `> ${OUR_REPLY}`, ">", "> On Mon, Dec 14, 2026 at 9:00 AM, Bob <bob@example.com> wrote:", `>> ${ORIGINAL}`]),
-    [REPLY],
-    [OUR_REPLY, ORIGINAL],
-  ],
-  [
-    "plain-text reply under an Original Message header",
-    plain([REPLY, "", "-----Original Message-----", "From: Adam <adam@example.com>", "Sent: Tuesday, December 15, 2026 10:00 AM", "To: Bob <bob@example.com>", "Subject: RE: Plans", "", OUR_REPLY, "", "On Mon, Dec 14, 2026 at 9:00 AM, Bob <bob@example.com> wrote:", `> ${ORIGINAL}`]),
-    [REPLY],
-    ["Original Message", OUR_REPLY, ORIGINAL],
-  ],
-  ["our own sent reply", `<div>${REPLY}</div>${SENT_REPLY}`, [REPLY, OUR_REPLY], [ORIGINAL]],
-
-  // Aster: localized attributions, header blocks and reply layouts.
-  ...[
-    "Am 07.10.2026 um 14:03 schrieb Max Muster <max@example.com>:",
-    "Le mer. 7 oct. 2026 à 14:03, Jean Dupont <jean@example.com> a écrit :",
-    "El mié, 7 oct 2026 a las 14:03, Ana <ana@example.com> escribió:",
-    "Il giorno mer 7 ott 2026 alle ore 14:03 Luca <luca@example.com> ha scritto:",
-    "Em qua., 7 de out. de 2026 às 14:03, Rui <rui@example.com> escreveu:",
-    "Op wo 7 okt 2026 om 14:03 schreef Jan <jan@example.com>:",
-    "Den ons 7 okt. 2026 kl 14:03 skrev Erik <erik@example.com>:",
-    "W dniu 7.10.2026 o 14:03, Jan Kowalski <jan@example.com> pisze:",
-    "7 окт. 2026 г., в 14:03, Иван <ivan@example.com> написал(а):",
-    "Li <li@example.com> 于2026年10月7日周三 14:03写道：",
-    "2026년 10월 7일 (수) 오후 2:03, Kim <kim@example.com>님이 작성:",
-  ].map((line): Case => [`localized attribution ${line.slice(0, 12)}`, plain(["Reply body here.", "", line, "> earlier text", "> more"]), ["Reply body here."], ["earlier text"]]),
-  ["localized HTML attribution", '<div>Danke!</div><div class="x">Am 07.10.2026 um 14:03 schrieb Max &lt;max@example.com&gt;:<br></div><blockquote>alt</blockquote>', ["Danke!"], ["alt"]],
-  [
-    "plain-text header block under a separator",
-    plain(["Confirmed for Friday.", "", "________________________________", "From: Someone <a@example.com>", "Sent: Tuesday, October 6, 2026 9:00 AM", "To: Me <b@example.com>", "Subject: Friday", "", "older request"]),
-    ["Confirmed for Friday."],
-    ["____", "older request"],
-  ],
-  ["German header block", plain(["Passt.", "", "Von: Max <max@example.com>", "Gesendet: Dienstag, 6. Oktober 2026 09:00", "An: Ich", "Betreff: Termin", "", "alte Nachricht"]), ["Passt."], ["alte Nachricht"]],
-  ["bottom-posted reply", plain(["On Tue, Oct 6, 2026 at 9:00 AM Someone <a@example.com> wrote:", "> Can you make Friday?", "> Let me know.", "", "Yes, Friday works."]), ["Yes, Friday works."], ["Can you make Friday?"]],
-  ["signature after a plain quote", plain(["Sounds good.", "", "On Tue, Oct 6, 2026 at 9:00 AM Someone <a@example.com> wrote:", "> earlier text", "", "-- ", "Jordan, Example Inc."]), ["Sounds good.", "Jordan, Example Inc."], ["earlier text"]],
-  ["trailing quote run without attribution", plain(["Agreed.", "", "> earlier one", "> earlier two"]), ["Agreed."], ["earlier one", "earlier two"]],
-  ["nested attribution inside a wrapper", '<div dir="ltr"><div>Top reply.</div><div><br></div><div class="q"><div>On Tue, Oct 6, 2026 at 9:00 AM Someone &lt;a@example.com&gt; wrote:<br></div><blockquote>older</blockquote></div></div>', ["Top reply."], ["older"]],
-  ["quote inside preformatted text", "<pre>Sounds good.\n\nOn Tue, Oct 6, 2026 at 9:00 AM Someone &lt;a@example.com&gt; wrote:\n&gt; earlier text\n&gt; more text\n</pre>", ["Sounds good."], ["wrote:", "earlier text"]],
-  ["quote inside a table cell", "<table><tr><td><div>Cell reply.</div><div>On Tue, Oct 6, 2026 at 9:00 AM Someone &lt;a@example.com&gt; wrote:</div><blockquote>older</blockquote></td></tr></table>", ["Cell reply."], ["older"]],
-  ["quote sharing a paragraph with the reply", plain(["Sounds good.", "Thanks", "On Tue, Oct 6, 2026 at 2:59 AM Someone <a@example.com> wrote:", "> earlier text", "> more earlier text"]), ["Sounds good.", "Thanks"], ["wrote:", "earlier text"]],
-  ["attribution wrapped onto a second line", plain(["Works for me.", "", "On Wed, Oct 7, 2026, 3:16 AM, Dr.-Ing. Someone Long <a@example.com>", "wrote:", "> earlier text"]), ["Works for me."], ["wrote:", "earlier text"]],
-  [
-    "plain-text alternative of a provider reply",
-    plain(["howdy", "", "Sent with Proton Mail secure email.", "", "On Thursday, November 26th, 2026 at 6:21 PM, Sam Rivera <sam@example.com> wrote:", "", "> hello", ">", "> Sam"]),
-    ["howdy", "Sent with Proton Mail secure email."],
-    ["hello"],
-  ],
-
-  // Proton: selectors and the Outlook separator.
-  [
-    "Word separator with a trailing footer outside it",
-    `<div class="WordSection1"><p>Original email content</p><div style="${BORDER}"><p><b>From:</b> sender@example.com</p></div><p>Previous message body</p></div><div id="avg-signature">Scanned for viruses.</div>`,
-    ["Original email content", "Scanned for viruses."],
-    ["From: sender@example.com", "Previous message body"],
-  ],
-  ["Outlook 2007 separator colour", `<div><p>My reply</p><div style="border:none;border-top:solid #B5C4DF 1.0pt;padding:3.0pt 0cm 0cm 0cm"><p><b>From:</b> sender@example.com</p></div><p>Previous message content</p></div>`, ["My reply"], ["Previous message content"]],
-  ["logical-property separator", `<div><p>My reply</p><div style="border:none;border-block-start:solid #B5C4DF 1.0pt;padding-block:3.0pt 0cm;padding-inline:0"><p><b>From:</b> sender@example.com</p></div><p>Previous message body</p></div>`, ["My reply"], ["Previous message body"]],
-  ["separator alone in its wrapper", `<div class="WordSection1"><p>Original email content</p><p>&nbsp;</p><div><div style="${BORDER}"><p><b>From:</b> sender@example.com</p></div></div><p>Previous message body</p></div>`, ["Original email content"], ["Previous message body"]],
-  ["French From header with a no-break space", `<div><p>My reply</p><div style="${BORDER}"><p><b>De\u00a0:</b> sender@example.com</p></div><p>Previous message body</p></div>`, ["My reply"], ["Previous message body"]],
-  [
-    "Windows Mail separator",
-    `<div><p>My reply</p><div style="padding-top: 5px; border-top-color: rgb(229, 229, 229); border-top-width: 1px; border-top-style: solid;"><p><b>From:</b> sender@example.com</p></div><p>Previous message body</p></div>`,
-    ["My reply"],
-    ["Previous message body"],
-  ],
-  [
-    "inner gmail_quote, not the forward container",
-    `<div dir="ltr"><div class="gmail_quote gmail_quote_container"><div>Here is the message I wanted to forward.</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Someone</div><p>Original forwarded body</p></div></div></div>`,
-    ["Here is the message I wanted to forward."],
-    ["Forwarded message", "Original forwarded body"],
-  ],
-  [
-    "Outlook separator inside a cite blockquote",
-    `<div><p>My reply</p><blockquote type="cite"><div style="${BORDER}"><p><b>From:</b> sender@example.com</p></div><p>Quoted body</p></blockquote></div>`,
-    ["My reply"],
-    ["Quoted body"],
-  ],
-  [
-    "Outlook separator inside a proton quote",
-    `<div><p>My reply</p><div class="protonmail_quote"><div style="${BORDER}"><p><b>From:</b> sender@example.com</p></div><p>Quoted body</p></div></div>`,
-    ["My reply"],
-    ["From: sender@example.com", "Quoted body"],
-  ],
-  ["sibling proton quotes", `Email content<div class="protonmail_quote">blockquote1</div><div class="protonmail_quote">blockquote2</div>`, ["Email content"], ["blockquote1", "blockquote2"]],
-  ["text after a proton quote", `Email content<div class="protonmail_quote">blockquote1</div>text after blockquote`, ["Email content", "text after blockquote"], ["blockquote1"]],
-];
-
-const unmarked: [name: string, html: string][] = [
-  ["no quote markers", "<p>Hello world</p>"],
-  ["a mail that is only a gmail_quote", `<div class="gmail_quote"><p>Everything</p></div>`],
-  ["rich text lists", "<p>Hello</p><ul><li>alpha</li><li>beta</li></ul>"],
-  ["the ruled lines of a newsletter", "<h1>News</h1><hr><p>From the editors: a busy month.</p><hr><p>On Monday we ship.</p>"],
-  ["a blockquote nobody is credited with", "<p>I like this line</p><blockquote>One surface.</blockquote>"],
-  ["a forward that is the whole mail", `<div dir="ltr"><br></div><div class="gmail_quote">---------- Forwarded message ---------<br>From: Someone &lt;a@example.com&gt;<br><br><div>The forwarded text.</div></div>`],
-  ["an in-app forward that is the whole mail", `<div class="aster_quote">---------- Forwarded message ---------<br><div>In-app forwarded body.</div></div>`],
-  ["a plain-text forward that is the whole mail", `<div>---------- Forwarded message ---------<br>From: Someone &lt;a@example.com&gt;<br>Subject: Hi<br>The plain forwarded body.</div>`],
-  ["a reply that is only quoted history", `<div>On Mon, Jan 1, 2026 at 9:00 AM Someone &lt;a@example.com&gt; wrote:</div><blockquote>The entire prior conversation.</blockquote>`],
-  ["a Thunderbird quote that is the whole mail", `<div class="moz-cite-prefix">On 01/01/2026 9:00 AM, Kim wrote:<br></div><blockquote type="cite">Original message content.</blockquote>`],
-  ["a proton quote that is the whole mail", `<div class="protonmail_quote">-------- Original Message --------<br>On Wednesday, 08/12/26 at 08:50, Ann &lt;ann@example.com&gt; wrote:<br><blockquote class="protonmail_quote">The forwarded body.</blockquote></div>`],
-  ["a yahoo forward that is the whole mail", `<div class="yahoo_quoted"><div>---------- Forwarded message ---------</div><div>The forwarded text.</div></div>`],
-  ["text that only mentions header words", "<div>From: the planning team</div><div>Subject: the offsite agenda is attached below.</div><div>Bob wrote: the venue is booked.</div><div>See you on Friday.</div>"],
-  ["a lone From line", plain(["From: the team, with thanks.", "See you soon.", "Subject to change."])],
-  ["interleaved inline replies", plain(["Answers inline.", "", "On Tue, Oct 6, 2026 at 9:00 AM Someone <a@example.com> wrote:", "> Can you make Friday?", "", "Yes, Friday works.", "", "> And bring the slides?", "", "Will do."])],
-  ["a sentence ending in wrote", plain(["Based on what you wrote:", "the plan is fine.", "One more thing."])],
-  ["a sentence starting with On", plain(["On reflection, I agree.", "We should ship it.", "Thanks."])],
-  ["a plain quote with no reply", plain(["On Tue, Oct 6, 2026 at 9:00 AM Someone <a@example.com> wrote:", "> only quoted text"])],
-  ["a preformatted quote with no reply", "<pre>On Mon, Oct 5, 2026 Someone wrote:\n&gt; only quote\n</pre>"],
-  ["a horizontal rule in the reply body", `<div>howdy</div><hr><div>Agenda</div>`],
-  ["an Outlook-style border with no From header", `<div><p>My note about borders</p><div style="${BORDER}"><p>Just a styled divider</p></div><p>More of my own content</p></div>`],
-  ["a quote hidden next to an only-hidden preview", `<div style="display:none">hidden preview</div><blockquote type="cite">Only quote</blockquote>`],
-];
-
-describe("markQuotedHistory", () => {
-  it.each(folded)("folds %s", (_name, html, shown, hidden) => {
-    const result = run(html);
-    expect(result.marked).toBe(true);
-    expect(result.nested).toBe(0);
-    for (const text of shown) expect(result.visible).toContain(text);
-    for (const text of hidden) {
-      expect(result.quoted).toContain(text);
-      expect(result.visible).not.toContain(text);
-    }
+describe("markQuotedHistory client containers", () => {
+  it("hides a Gmail quote with its attribution and keeps the reply and signature", () => {
+    const { marked, shown, hidden } = mark(
+      `<div dir="ltr">Sounds good, see you Thursday.<br clear="all"><div><br></div><span class="gmail_signature_prefix">-- </span><div dir="ltr" class="gmail_signature">Ada Lane<br>Example Ltd</div></div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div dir="ltr">Are we still on for Thursday?</div></blockquote></div>`,
+    );
+    expect(marked).toBe(true);
+    expect(shown).toBe("Sounds good, see you Thursday. -- Ada Lane Example Ltd");
+    expect(hidden).toBe("On Tue, 15 Dec 2026 at 09:12, Sam Rivera <sam@example.com> wrote: Are we still on for Thursday?");
   });
 
-  it.each(unmarked)("leaves %s alone", (_name, html) => {
-    const result = run(html);
-    expect(result.marked).toBe(false);
-    expect(result.body.innerHTML).toBe(result.before);
+  it("keeps a reply written inside a Gmail quote wrapper visible", () => {
+    const { shown, hidden } = mark(
+      `<div class="gmail_quote">Thanks, done.<br><br><div class="gmail_attr">On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:<br></div><blockquote class="gmail_quote">Please file the report.</blockquote></div>`,
+    );
+    expect(shown).toBe("Thanks, done.");
+    expect(hidden).toContain("Please file the report.");
   });
 
-  it("marks one element in place and wraps a run of siblings in a new div", () => {
-    const element = run('<p>Hi</p><div class="gmail_quote">Old</div>');
-    expect(element.body.querySelector(".gmail_quote")?.getAttribute("data-solace-quote")).toBe("");
-    const wrapped = run(plain(["Agreed.", "", "> earlier one", "> earlier two"]));
-    const wrapper = wrapped.body.querySelector("[data-solace-quote]");
-    expect(wrapper?.tagName).toBe("DIV");
-    expect(wrapper?.attributes.length).toBe(1);
+  it("hides a Gmail forward but keeps the note above it", () => {
+    const { shown, hidden } = mark(
+      `<div dir="ltr">FYI, see below.<br><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: <strong class="gmail_sendername" dir="auto">Sam Rivera</strong> <span dir="auto">&lt;sam@example.com&gt;</span><br>Date: Tue, 15 Dec 2026 at 09:12<br>Subject: Venue booking<br>To: Ada Lane &lt;ada@example.org&gt;<br></div><br><br><div dir="ltr">The venue is booked for Friday.</div></div></div>`,
+    );
+    expect(shown).toBe("FYI, see below.");
+    expect(hidden).toMatch(/^---------- Forwarded message.*booked for Friday\.$/);
   });
 
-  it("keeps only the outermost quote marked", () => {
-    const result = run(`<p>Hi</p><blockquote type="cite">Outer<blockquote type="cite">Inner</blockquote></blockquote>`);
-    expect(result.body.querySelectorAll("[data-solace-quote]")).toHaveLength(1);
+  it("hides Apple Mail quotes whether the attribution is inside or above the blockquote", () => {
+    const inside = mark(
+      `<div>Works for me.</div><div><br><blockquote type="cite"><div>On 15 Dec 2026, at 09:12, ${SAM} wrote:</div><br class="Apple-interchange-newline"><div><div>Lunch at noon?</div></div></blockquote></div><br>`,
+    );
+    expect(inside.shown).toBe("Works for me.");
+    const above = mark(`<div>Works for me.</div><div><br></div><div>On 15 Dec 2026, at 09:12, ${SAM} wrote:</div><br><blockquote type="cite"><div>Lunch at noon?</div></blockquote>`);
+    expect(above.shown).toBe("Works for me.");
+    expect(above.hidden).toBe("On 15 Dec 2026, at 09:12, Sam Rivera <sam@example.com> wrote: Lunch at noon?");
   });
 
-  it("ignores marks the sender wrote", () => {
-    const result = run("<div data-solace-quote>Everything</div>");
-    expect(result.marked).toBe(false);
-    expect(result.body.querySelector("[data-solace-quote]")).toBeNull();
+  it("hides the split attribution and quote that iOS Mail sends", () => {
+    const { shown, hidden } = mark(
+      `<div dir="ltr">On my way.</div><div dir="ltr"><br><blockquote type="cite">On 15 Dec 2026, at 09:12, ${SAM} wrote:<br><br></blockquote></div><blockquote type="cite"><div dir="ltr">Where are you?</div></blockquote>`,
+    );
+    expect(shown).toBe("On my way.");
+    expect(hidden).toContain("Where are you?");
   });
 
-  it("gives the same result when run again", () => {
-    const html = `<div>FYI.</div><div class="protonmail_signature_block">Sent from a phone.</div><div class="protonmail_quote">-------- Original Message --------<br><blockquote class="protonmail_quote">Test</blockquote></div>`;
-    const body = parse(html);
-    markQuotedHistory(body);
+  it("hides Thunderbird replies and forwards", () => {
+    const reply = mark(`<p>Agreed, ship it.</p><div class="moz-cite-prefix">On 15/12/2026 09:12, Sam Rivera wrote:<br></div><blockquote type="cite" cite="mid:a1@example.com"><p>Ready to ship?</p></blockquote>`);
+    expect(reply.shown).toBe("Agreed, ship it.");
+    expect(reply.hidden).toBe("On 15/12/2026 09:12, Sam Rivera wrote: Ready to ship?");
+    const forward = mark(
+      `<p>Passing this on.</p><div class="moz-forward-container"><br><br>-------- Forwarded Message --------<table class="moz-email-headers-table"><tbody><tr><th>Subject:</th><td>Rota</td></tr><tr><th>Date:</th><td>Tue, 15 Dec 2026 09:12:00 +0100</td></tr><tr><th>From:</th><td>${SAM}</td></tr></tbody></table><br><p>New rota attached.</p></div>`,
+    );
+    expect(forward.shown).toBe("Passing this on.");
+    expect(forward.hidden).toContain("New rota attached.");
+  });
+
+  it("hides Outlook desktop history after the top-bordered header block", () => {
+    const { shown, hidden } = mark(
+      `<div class="WordSection1"><p class="MsoNormal">Thanks, I'll review it today.</p><p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Ada</p><p class="MsoNormal">&nbsp;</p><div><div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm"><p class="MsoNormal"><b>From:</b> ${SAM}<br><b>Sent:</b> Tuesday, 15 December 2026 09:12<br><b>To:</b> Ada Lane &lt;ada@example.org&gt;<br><b>Subject:</b> Draft budget</p></div></div><p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Please review the draft budget.</p></div>`,
+    );
+    expect(shown).toBe("Thanks, I'll review it today. Ada");
+    expect(hidden).toMatch(/^From: Sam Rivera.*Please review the draft budget\.$/);
+  });
+
+  it("hides Outlook on the web history together with its reply rule", () => {
+    const { body, shown } = mark(
+      `<div class="elementToProof">Confirmed for Monday.</div><div id="appendonsend"></div><hr style="display:inline-block;width:98%" tabindex="-1"><div id="divRplyFwdMsg" dir="ltr"><font face="Calibri, sans-serif" style="font-size:11pt" color="#000000"><b>From:</b> ${SAM}<br><b>Sent:</b> Tuesday, December 15, 2026 9:12 AM<br><b>To:</b> Ada Lane &lt;ada@example.org&gt;<br><b>Subject:</b> Monday slot</font><div>&nbsp;</div></div><div><p>Is Monday still free?</p></div>`,
+    );
+    expect(shown).toBe("Confirmed for Monday.");
+    expect(body.querySelector("hr")?.hasAttribute(QUOTE_ATTRIBUTE)).toBe(true);
+  });
+
+  it.each([
+    ["Yahoo", `<div class="ydp1a2b3c4dyahoo-style-wrap"><div>See you there.</div></div><div id="ydp9f8e7yahoo_quoted_1234" class="ydp9f8e7yahoo_quoted"><div>On Tuesday, December 15, 2026 at 09:12:00 AM GMT+1, ${SAM} wrote:</div><div><br></div><div><div>The party starts at eight.</div></div></div>`],
+    ["Proton", `<div>See you there.</div><div class="protonmail_quote">------- Original Message -------<br>On Tuesday, December 15th, 2026 at 09:12, ${SAM} wrote:<br><blockquote class="protonmail_quote" type="cite">The party starts at eight.</blockquote><br></div>`],
+    ["Tuta", `<div>See you there.</div><br><div class="tutanota_quote"><div>15 Dec 2026, 09:12 by sam@example.com:</div><blockquote class="tutanota_quote">The party starts at eight.</blockquote></div>`],
+    ["Zoho", `<div>See you there.</div><div class="zmail_extra_hr" style="border-top:1px solid rgb(204,204,204);height:0px"><br></div><div class="zmail_extra"><div><br></div><div>---- On Tue, 15 Dec 2026 09:12:00 +0100 <b>${SAM}</b> wrote ---<br></div><blockquote>The party starts at eight.</blockquote></div>`],
+    ["Solace", `<p>See you there.</p><p>On Dec 15, Sam Rivera wrote:</p><div data-quoted-html><p>The party starts at eight.</p></div>`],
+    ["a plain client", `<p>See you there.</p><p>On Tue, Dec 15, 2026 at 9:12 AM ${SAM} wrote:</p><blockquote><p>The party starts at eight.</p></blockquote>`],
+  ])("hides a %s quote", (_client, html) => {
+    const { marked, shown, hidden } = mark(html);
+    expect(marked).toBe(true);
+    expect(shown).toBe("See you there.");
+    expect(hidden).toContain("The party starts at eight.");
+  });
+});
+
+describe("markQuotedHistory attributions", () => {
+  it.each([
+    ["English", `On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:`],
+    ["German Gmail", `Am Di., 15. Dez. 2026 um 09:12 Uhr schrieb ${SAM}:`],
+    ["German Thunderbird", "Am 15.12.2026 um 09:12 schrieb Sam Rivera:"],
+    ["French", `Le mar. 15 déc. 2026 à 09:12, ${SAM} a écrit :`],
+    ["Spanish", "El mar, 15 dic 2026 a las 09:12, Sam Rivera (&lt;sam@example.com&gt;) escribió:"],
+    ["Italian", `Il giorno mar 15 dic 2026 alle ore 09:12 ${SAM} ha scritto:`],
+    ["Dutch", `Op di 15 dec 2026 om 09:12 schreef ${SAM}:`],
+    ["Portuguese", `Em ter., 15 de dez. de 2026 às 09:12, ${SAM} escreveu:`],
+    ["Swedish", `Den tis 15 dec. 2026 kl 09:12 skrev ${SAM}:`],
+    ["Danish", `Den tir. 15. dec. 2026 kl. 09.12 skrev ${SAM}:`],
+    ["Norwegian", `tir. 15. des. 2026 kl. 09:12 skrev ${SAM}:`],
+    ["Polish", `W dniu wt., 15.12.2026 o 09:12 ${SAM} napisał(a):`],
+    ["Russian Gmail", `вт, 15 дек. 2026 г. в 09:12, ${SAM}:`],
+    ["Russian Thunderbird", "15.12.2026 09:12, Sam Rivera пишет:"],
+    ["Japanese Gmail", `2026年12月15日(火) 9:12 ${SAM}:`],
+    ["Japanese Thunderbird", "2026/12/15 9:12、Sam Rivera さんは書きました:"],
+    ["Chinese", `${SAM} 于2026年12月15日周二 09:12写道：`],
+    ["Korean", `2026년 12월 15일 (화) 오전 9:12, ${SAM}님이 작성:`],
+    ["Finnish", `ti 15. jouluk. 2026 klo 9.12 ${SAM} kirjoitti:`],
+    ["Turkish", `${SAM}, 15 Ara 2026 Sal, 09:12 tarihinde şunu yazdı:`],
+  ])("hides a %s attribution with the blockquote below it", (_language, attribution) => {
+    const { shown, hidden } = mark(`<p>Reply text.</p><p>${attribution}</p><blockquote><p>Quoted text.</p></blockquote>`);
+    expect(shown).toBe("Reply text.");
+    expect(hidden).toMatch(/Quoted text\.$/);
+  });
+
+  it("hides an attribution that a plain-text client wrapped over two lines", () => {
+    const { shown, hidden } = mark(
+      `<pre>Sounds right to me.\n\nOn Tue, 15 Dec 2026 at 09:12, ${SAM}\nwrote:\n&gt; The numbers look off.\n&gt; Can you check?\n</pre>`,
+    );
+    expect(shown).toBe("Sounds right to me.");
+    expect(hidden).toBe("On Tue, 15 Dec 2026 at 09:12, Sam Rivera <sam@example.com> wrote: > The numbers look off. > Can you check?");
+  });
+});
+
+describe("markQuotedHistory text quoting", () => {
+  it("hides a trailing run of > lines with its attribution", () => {
+    const { shown, hidden } = mark(`<div>Sounds right to me.<br><br>On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:<br>&gt; The numbers look off.<br>&gt;<br>&gt; Can you check?<br></div>`);
+    expect(shown).toBe("Sounds right to me.");
+    expect(hidden).toMatch(/^On Tue.*Can you check\?$/);
+  });
+
+  it.each([
+    ["an Outlook separator", "-----Original Message-----<br>From: Sam Rivera<br>Sent: Tuesday, 15 December 2026 09:12<br>To: Ada Lane<br>Subject: Plan"],
+    ["a Gmail forward", "---------- Forwarded message ---------<br>From: Sam Rivera<br>Date: Tue, 15 Dec 2026 at 09:12<br>Subject: Plan"],
+    ["a Thunderbird forward", "-------- Forwarded Message --------"],
+    ["an Apple forward", "Begin forwarded message:<br><br>From: Sam Rivera<br>Subject: Plan<br>Date: 15 December 2026 at 09:12:00 CET"],
+    ["an underscored header", "________________________________<br>From: Sam Rivera<br>Sent: Tuesday, 15 December 2026 09:12<br>Subject: Plan"],
+    ["a German separator", "-----Ursprüngliche Nachricht-----"],
+    ["a French forward", "-------- Message transféré --------"],
+    ["a Spanish forward", "---------- Mensaje reenviado ---------"],
+    ["an Italian separator", "-----Messaggio originale-----"],
+    ["a Dutch forward", "---------- Doorgestuurd bericht ---------"],
+    ["a Portuguese forward", "---------- Mensagem encaminhada ---------"],
+    ["a Swedish forward", "---------- Vidarebefordrat meddelande ---------"],
+    ["a Danish forward", "---------- Videresendt meddelelse ---------"],
+    ["a Norwegian separator", "-----Opprinnelig melding-----"],
+    ["a Polish forward", "---------- Przekazana wiadomość ---------"],
+    ["a Russian forward", "---------- Пересланное сообщение ---------"],
+    ["a Japanese forward", "---------- 転送されたメッセージ ---------"],
+    ["a Chinese forward", "---------- 转发的邮件 ---------"],
+    ["an Apple German forward", "Anfang der weitergeleiteten Nachricht:"],
+  ])("hides everything from %s on", (_label, separator) => {
+    const { shown, hidden } = mark(`<div>See below.<br><br>${separator}<br><br>Old message text.</div>`);
+    expect(shown).toBe("See below.");
+    expect(hidden).toMatch(/Old message text\.$/);
+  });
+
+  it.each([
+    ["German", "Von", "Gesendet", "An", "Betreff"],
+    ["French", "De", "Envoyé", "À", "Objet"],
+    ["Spanish", "De", "Fecha", "Para", "Asunto"],
+    ["Italian", "Da", "Inviato", "A", "Oggetto"],
+    ["Dutch", "Van", "Verzonden", "Aan", "Onderwerp"],
+    ["Portuguese", "De", "Enviado", "Para", "Assunto"],
+    ["Swedish", "Från", "Skickat", "Till", "Ämne"],
+    ["Danish", "Fra", "Sendt", "Til", "Emne"],
+    ["Norwegian", "Fra", "Dato", "Til", "Emne"],
+    ["Polish", "Od", "Wysłano", "Do", "Temat"],
+    ["Russian", "От", "Отправлено", "Кому", "Тема"],
+    ["Japanese", "差出人", "送信日時", "宛先", "件名"],
+    ["Chinese", "发件人", "发送时间", "收件人", "主题"],
+  ])("hides a %s header block and the message under it", (_language, from, sent, to, subject) => {
+    const { shown, hidden } = mark(
+      `<div>Reply text.</div><div><b>${from}:</b> ${SAM}<br><b>${sent}:</b> 15.12.2026 09:12<br><b>${to}:</b> Ada Lane<br><b>${subject}:</b> Plan</div><div>Quoted text.</div>`,
+    );
+    expect(shown).toBe("Reply text.");
+    expect(hidden).toMatch(/Quoted text\.$/);
+  });
+
+  it("hides everything after a separator inside its container but not after it", () => {
+    const { shown } = mark(
+      `<div><div>Note for the team.</div><div>---------- Forwarded message ---------<br>From: Sam Rivera<br>Date: Tue, 15 Dec 2026<br>Subject: Plan</div><div>Forwarded body.</div></div><div>Sent from the office printer queue.</div>`,
+    );
+    expect(shown).toBe("Note for the team. Sent from the office printer queue.");
+  });
+});
+
+describe("markQuotedHistory leaves ordinary mail alone", () => {
+  it.each([
+    ["an inline reply", "<div>&gt; Can you bring the projector?<br>Yes, I will.<br>&gt; And the cables?<br>Those too.<br></div>"],
+    ["an inline reply ending in a quote", "<div>&gt; Can you bring the projector?<br>Yes.<br>&gt; Thanks in advance,<br>&gt; Sam<br></div>"],
+    [
+      "a Gmail inline reply",
+      `<div dir="ltr">Answers below.</div><div class="gmail_quote"><div class="gmail_attr">On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:<br></div><blockquote class="gmail_quote">Can you bring the projector?</blockquote><div>Yes, I will.</div><blockquote class="gmail_quote">And the cables?</blockquote><div>Those too.</div></div>`,
+    ],
+    ["a newsletter quote", "<h1>Weekly notes</h1><p>Our favourite line this week:</p><blockquote>Simplicity is a prerequisite for reliability.</blockquote><p>See you next week.</p>"],
+    ["a quote attributed without a date", "<p>Last week, Ada wrote:</p><blockquote>Ship small changes.</blockquote><p>We agree.</p>"],
+    ["a signature", "<p>Thanks</p><p>-- <br>Sam Rivera<br>Example Ltd</p>"],
+    ["travel details", "<p>Your trip</p><p>From: Amsterdam<br>To: Lisbon<br>Date: 15 Dec 2026</p><p>Have a good flight</p>"],
+    ["a single quoted-looking line", "<p>Remember:</p><p>&gt; 50 entries are needed to qualify</p>"],
+    ["a quote and nothing else", '<blockquote type="cite">Old text</blockquote>'],
+    ["a forward without a note", "<div>---------- Forwarded message ---------<br>From: Sam Rivera<br>Date: Tue, 15 Dec 2026<br>Subject: Plan<br><br>Body</div>"],
+    ["a quote under only a tracking pixel", '<img src="https://track.example/p.gif" width="1" height="1"><blockquote type="cite">Old text</blockquote>'],
+  ])("does not hide %s", (_label, html) => {
+    const before = parseBody(sanitizeUntrustedEmailHtml(html, { profile: "reader" })).innerHTML;
+    const { marked, body } = mark(html);
+    expect(marked).toBe(false);
+    expect(body.innerHTML).toBe(before);
+  });
+
+  it("counts a real image as something left to read", () => {
+    expect(mark('<img src="cid:photo@example.com" width="400" height="300" alt="Photo"><blockquote type="cite">Old text</blockquote>').marked).toBe(true);
+  });
+
+  it("marks the same nodes when run again", () => {
+    const { body } = mark(`<div>Sounds right to me.<br><br>On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:<br>&gt; One<br>&gt; Two</div><div class="gmail_quote"><div class="gmail_attr">On Mon, Ada wrote:</div><blockquote class="gmail_quote">Old</blockquote></div>`);
     const once = body.innerHTML;
-    markQuotedHistory(body);
+    expect(markQuotedHistory(body)).toBe(true);
     expect(body.innerHTML).toBe(once);
   });
 
-  const LONG = 64 * 1024;
-  const spaces = " ".repeat(LONG);
-  /** Browsers cap nesting near 512 and jsdom walks nodes slowly, so hostile sizes stay small enough for jsdom. */
-  const DEPTH = 400;
+  it("keeps its marks through the reader's final sanitize", () => {
+    const { html, analysis } = prepareMailReader({
+      html: `<p>Reply</p><div class="gmail_quote"><div class="gmail_attr">On Tue, 15 Dec 2026 at 09:12, ${SAM} wrote:</div><blockquote class="gmail_quote">Old</blockquote></div>`,
+      appIsDark: false,
+      emailAppearance: "auto",
+      flipped: false,
+      blockRemoteImages: false,
+      blockTrackingPixels: false,
+      darkCanvas: "#1a1a1a",
+    });
+    expect(analysis.hasQuote).toBe(true);
+    expect(parseBody(html).querySelector(`blockquote${MARKED}`)?.textContent).toBe("Old");
+  });
+});
+
+describe("markQuotedHistory on hostile input", () => {
+  const BUDGET_MS = 5000;
+
   it.each([
-    ["open comments", "<!--".repeat(50_000)],
-    ["open tags", '<div a="'.repeat(20_000)],
-    ["unmatched closing tags in deep markup", "<div>".repeat(DEPTH) + "</p>".repeat(10_000)],
-    ["line breaks before quotes", "<br>".repeat(10_000) + "<blockquote>x</blockquote>".repeat(1_000)],
-    ["nested quotes", "<div>On x wrote:</div><blockquote>".repeat(DEPTH)],
-    ["a long From line", `<div>From${spaces}x</div>`],
-    ["a long Date line", `<div>Date${spaces}*${spaces}</div>`],
-    ["a dash run", `<div>${"-".repeat(LONG)}</div>`],
-    ["repeated forward markers", `<div>${"---Forwarded ".repeat(LONG / 13)}</div>`],
-    ["an original marker with long gaps", `<div>---${spaces}Original${spaces}</div>`],
-    ["nested quotes with nothing outside", "<blockquote>On x wrote:".repeat(DEPTH)],
-    ["many preformatted quote lines", `<pre>${"&gt; quoted\n".repeat(10_000)}</pre>`],
-  ])("stays linear on %s", (_name, hostile) => {
-    const body = parse(`<p>Hi</p><hr>${hostile}`);
-    const started = performance.now();
-    markQuotedHistory(body);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    ["50,000 quoted lines", `<div>Reply<br><br>On Tue, 15 Dec 2026, ${SAM} wrote:<br>${"&gt; quoted line<br>".repeat(50_000)}</div>`, true],
+    ["50,000 preformatted quoted lines", `<pre>Reply\n\nOn Tue, 15 Dec 2026, ${SAM} wrote:\n${"&gt; quoted line\n".repeat(50_000)}</pre>`, true],
+    ["5,000 rules above a header", `<p>Reply</p>${"<hr>".repeat(5000)}<div>From: Sam<br>Sent: today<br>Subject: Plan</div><p>Old</p>`, true],
+    ["5,000 attribution lines", "<p>On Mon, Ada wrote:</p>".repeat(5000), false],
+    ["3,000 attributed blockquotes", "<p>On Mon, Ada wrote:</p><blockquote>Old</blockquote>".repeat(3000), false],
+    ["5,000 partial header blocks", "<div>From: Sam<br>Date: today<br></div>".repeat(5000), false],
+    ["5,000 separators", "<p>Reply</p>" + "<div>-----Original Message-----</div>".repeat(5000), true],
+    ["address-like attributions", `<p>Reply</p>${`<p>${"@".repeat(290)}&gt;:</p><blockquote>Old</blockquote><p>New</p>`.repeat(2000)}`, false],
+    ["400 nested cited blockquotes", `<p>Reply</p>${'<blockquote type="cite">On Mon, 14 Dec 2026, Ada wrote:'.repeat(400)}`, true],
+    ["400 nested plain blockquotes", `<p>Reply</p>${"<blockquote>On Mon, Ada wrote:".repeat(400)}`, true],
+  ])("stays linear on %s", (_label, html, expected) => {
+    const body = parseBody(html);
+    let marked = false;
+    const elapsed = timed(() => {
+      marked = markQuotedHistory(body);
+    });
+    expect(elapsed).toBeLessThan(BUDGET_MS);
+    expect(marked).toBe(expected);
   });
 });

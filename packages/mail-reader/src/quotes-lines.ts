@@ -1,120 +1,163 @@
-// Adapted from Aster Mail (github.com/Aster-Privacy/Aster-Mail), Copyright (c) 2026 Aster Communications Inc., AGPL-3.0-or-later; see packages/mail-reader/NOTICE.
-import { following, hasVisibleText, isElement, isMarked, isSkipped, isText, LINE_BLOCK_TAGS, nearest } from "./quotes-dom";
-import {
-  endsWithAttributionVerb,
-  isAttributionText,
-  isForwardMarker,
-  isHeaderBlock,
-  isLocalizedOriginal,
-  isMarkerText,
-  isQuotedLine,
-  isSeparatorText,
-  wrapsIntoAttribution,
-  type QuoteText,
-} from "./quotes-text";
+/** Rendered lines are only read this far; attributions and headers are short. */
+const MAX_LINE_LENGTH = 400;
 
-const MAX_LINE = 1000;
+export const PHRASING_TAGS = new Set([
+  "a", "abbr", "b", "bdi", "bdo", "big", "br", "cite", "code", "del", "dfn", "em", "font", "i", "img", "ins", "kbd",
+  "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "wbr",
+]);
+const QUOTE_CLASSES = new Set(["protonmail_quote", "moz-forward-container", "tutanota_quote", "zmail_extra"]);
+const ATTRIBUTION_CLASSES = new Set(["gmail_attr", "moz-cite-prefix", "gmail_quote_attribution"]);
+const PRESERVED_WHITESPACE = /white-space\s*:\s*pre/i;
 
-export type QuoteLine = { first: Node; last: Node; text: string; block: Node | null };
-export type QuoteStart = { start: number; bodyFrom: number };
-export type QuoteEnd = { end: number; toEnd: boolean };
+/** One rendered line; `node` (split at `offset` for preformatted text) is where it starts. */
+export type Line = { text: string; node: Node; offset: number; image: boolean; attribution: boolean };
 
-/** Splits a subtree into visual lines; an already-marked quote becomes one line that reads as quoted. */
-export function collectLines(root: Node, lineEnds: ReadonlySet<Node>, maxNodes = Number.POSITIVE_INFINITY): QuoteLine[] {
-  const lines: QuoteLine[] = [];
-  const blocks = new Map<Node, Node>();
-  let current: QuoteLine | null = null;
-  const flush = () => {
-    if (!current) return;
-    current.text = current.text.trim();
-    lines.push(current);
-    current = null;
+/** A blockquote or a client's quote wrapper, spanning lines [start, end). */
+export type QuoteContainer = { element: Element; start: number; end: number; marked: boolean };
+
+type Frame = { element: Element; block: boolean; container: QuoteContainer | null; attribution: boolean; pre: boolean };
+
+export function isText(node: Node): node is Text {
+  return node.nodeType === Node.TEXT_NODE;
+}
+
+export function isElement(node: Node): node is Element {
+  return node.nodeType === Node.ELEMENT_NODE;
+}
+
+export function isBlank(line: Line): boolean {
+  return !line.text && !line.image;
+}
+
+/** Tracking pixels and spacers are not content a reader would miss. */
+export function isRealImage(img: Element): boolean {
+  const width = Number.parseFloat(img.getAttribute("width") ?? "");
+  const height = Number.parseFloat(img.getAttribute("height") ?? "");
+  return !(width <= 2 || height <= 2);
+}
+
+function containerKind(element: Element): "marked" | "plain" | null {
+  const tag = element.localName;
+  for (const name of Array.from(element.classList)) {
+    if (QUOTE_CLASSES.has(name) || name.endsWith("yahoo_quoted") || (name === "gmail_quote" && tag === "blockquote")) return "marked";
+  }
+  if (element.hasAttribute("data-quoted-html")) return "marked";
+  if (tag !== "blockquote") return null;
+  return element.getAttribute("type")?.toLowerCase() === "cite" ? "marked" : "plain";
+}
+
+function hasAttributionClass(element: Element): boolean {
+  return Array.from(element.classList).some((name) => ATTRIBUTION_CLASSES.has(name));
+}
+
+/** Reads the body as the lines a reader sees, in one pass, and notes where quote containers start and end. */
+export function readLines(root: Element): { lines: Line[]; containers: QuoteContainer[] } {
+  const lines: Line[] = [];
+  const containers: QuoteContainer[] = [];
+  let text = "";
+  let start: Node | null = null;
+  let startOffset = 0;
+  let image = false;
+  let attribution = false;
+  let attributionDepth = 0;
+  let preDepth = 0;
+
+  const begin = (node: Node, offset = 0) => {
+    if (start) return;
+    start = node;
+    startOffset = offset;
   };
-  let visits = 0;
-  let node = following(root, root, true);
-  while (node && visits++ < maxNodes) {
-    if (isElement(node)) {
-      if (isMarked(node) || isSkipped(node)) {
-        flush();
-        if (isMarked(node)) lines.push({ first: node, last: node, text: ">", block: null });
-        node = following(node, root, false);
-        continue;
-      }
-      if (node.tagName === "BR" || LINE_BLOCK_TAGS.has(node.tagName)) flush();
-    } else if (isText(node)) {
-      const block = nearest(node.parentNode, root, blocks, (el) => (LINE_BLOCK_TAGS.has(el.tagName) ? el : undefined), root);
-      if (current && current.block !== block) flush();
-      if (current) {
-        current.last = node;
-        if (current.text.length < MAX_LINE) current.text += node.data.slice(0, MAX_LINE);
-      } else if (hasVisibleText(node.data)) {
-        current = { first: node, last: node, text: node.data.slice(0, MAX_LINE), block };
-      }
-      if (lineEnds.has(node)) flush();
+  const end = (force: boolean, fallback?: Node, fallbackOffset = 0) => {
+    const trimmed = text.trim();
+    const node = start ?? fallback;
+    if ((trimmed || image || force) && node) {
+      lines.push({ text: trimmed, node, offset: start ? startOffset : fallbackOffset, image, attribution });
+      text = "";
+      start = null;
+      image = false;
+      attribution = false;
     }
-    node = following(node, root, true);
-  }
-  flush();
-  return lines;
-}
+  };
+  const append = (node: Text, raw: string, offset: number) => {
+    if (text.length >= MAX_LINE_LENGTH) return;
+    const piece = raw.slice(0, MAX_LINE_LENGTH).replace(/\s+/g, " ");
+    if (!text && !piece.trim()) return;
+    begin(node, offset);
+    text += piece;
+    if (attributionDepth) attribution = true;
+  };
+  const readText = (node: Text) => {
+    const data = node.data;
+    if (!preDepth) return append(node, data, 0);
+    for (let from = 0; ; ) {
+      const newline = data.indexOf("\n", from);
+      append(node, data.slice(from, newline === -1 ? from + MAX_LINE_LENGTH : Math.min(newline, from + MAX_LINE_LENGTH)), from);
+      if (newline === -1) return;
+      end(true, node, from);
+      from = newline + 1;
+    }
+  };
+  const enter = (node: Node): Frame | null => {
+    if (isText(node)) {
+      readText(node);
+      return null;
+    }
+    if (!isElement(node)) return null;
+    const tag = node.localName;
+    if (tag === "style") return null;
+    if (tag === "br") {
+      begin(node);
+      end(true);
+      return null;
+    }
+    if (tag === "img") {
+      begin(node);
+      if (isRealImage(node)) image = true;
+      return null;
+    }
+    const kind = containerKind(node);
+    const block = kind !== null || !PHRASING_TAGS.has(tag);
+    if (block) {
+      end(false);
+      start = node;
+      startOffset = 0;
+    } else {
+      begin(node);
+    }
+    const container = kind ? { element: node, start: lines.length, end: lines.length, marked: kind === "marked" } : null;
+    if (container) containers.push(container);
+    const frame = { element: node, block, container, attribution: hasAttributionClass(node), pre: tag === "pre" || PRESERVED_WHITESPACE.test(node.getAttribute("style") ?? "") };
+    if (frame.attribution) attributionDepth++;
+    if (frame.pre) preDepth++;
+    return frame;
+  };
+  const leave = (frame: Frame) => {
+    if (frame.block) end(false);
+    if (start === frame.element && !text && !image) start = null;
+    if (frame.container) frame.container.end = lines.length;
+    if (frame.attribution) attributionDepth--;
+    if (frame.pre) preDepth--;
+  };
 
-function withSeparator(lines: QuoteText[], start: number, bodyFrom: number): QuoteStart {
-  const previous = lines[start - 1];
-  return previous && isSeparatorText(previous.text) ? { start: start - 1, bodyFrom } : { start, bodyFrom };
-}
-
-export function findQuoteStart(lines: QuoteText[]): QuoteStart | null {
-  for (let i = 0; i < lines.length; i++) {
-    const text = lines[i].text;
-    if (!text || isQuotedLine(text)) continue;
-    if (isAttributionText(text)) return withSeparator(lines, i, i + 1);
-    if (wrapsIntoAttribution(text, lines[i + 1]?.text)) return withSeparator(lines, i, i + 2);
-    if (isLocalizedOriginal(text)) return { start: i, bodyFrom: i + 1 };
-    if (isForwardMarker(lines, i)) return withSeparator(lines, i, i + 1);
-    if (isHeaderBlock(lines, i)) return withSeparator(lines, i, lines.length);
-  }
-  return null;
-}
-
-/** A run of quoted lines closing the mail, with the attribution above it; marks alone add nothing new. */
-export function findTrailingQuote(lines: QuoteLine[]): QuoteStart | null {
-  let last = lines.length - 1;
-  while (last >= 0 && !lines[last].text) last--;
-  if (last < 0 || !isQuotedLine(lines[last].text)) return null;
-  let first = last;
-  while (first > 0 && (!lines[first - 1].text || isQuotedLine(lines[first - 1].text))) first--;
-  while (!lines[first].text) first++;
-  let intro = first - 1;
-  while (intro >= 0 && !lines[intro].text) intro--;
-  if (intro >= 0 && endsWithAttributionVerb(lines[intro].text)) return { start: intro, bodyFrom: first };
-  const hasPlainQuote = lines.slice(first, last + 1).some((line) => line.text && !isMarked(line.first));
-  return hasPlainQuote ? { start: first, bodyFrom: first } : null;
-}
-
-/** Where a quote ends; null for inline replies, whose quoted lines keep returning after reply text. */
-export function resolveQuoteEnd(lines: QuoteText[], bodyFrom: number): QuoteEnd | null {
-  const toEnd: QuoteEnd = { end: lines.length - 1, toEnd: true };
-  let first = bodyFrom;
-  while (first < lines.length && !lines[first].text) first++;
-  if (first >= lines.length || !isQuotedLine(lines[first].text)) return toEnd;
-  let lastQuoted = first;
-  for (let k = first + 1; k < lines.length; k++) {
-    const text = lines[k].text;
-    if (!text) continue;
-    if (isQuotedLine(text)) {
-      lastQuoted = k;
+  const open: Frame[] = [];
+  let node: Node | null = root.firstChild;
+  while (node) {
+    const frame = enter(node);
+    if (frame && node.firstChild) {
+      open.push(frame);
+      node = node.firstChild;
       continue;
     }
-    for (let rest = k + 1; rest < lines.length; rest++) {
-      if (isQuotedLine(lines[rest].text)) return null;
+    if (frame) leave(frame);
+    let current: Node | null = node;
+    while (current && !current.nextSibling) {
+      current = current.parentNode;
+      const parentFrame = current && current !== root ? open.pop() : undefined;
+      if (!parentFrame) current = null;
+      else leave(parentFrame);
     }
-    return { end: lastQuoted, toEnd: false };
+    node = current?.nextSibling ?? null;
   }
-  return toEnd;
-}
-
-export function includeOriginalHeaderLine(lines: QuoteText[], start: number): number {
-  let index = start - 1;
-  while (index >= 0 && !lines[index].text) index--;
-  return index >= 0 && isMarkerText(lines[index].text) ? index : start;
+  end(false);
+  return { lines, containers };
 }
