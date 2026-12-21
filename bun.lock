@@ -105,6 +105,7 @@
         "@workspace/e2ee": "workspace:*",
         "@workspace/logger": "workspace:*",
         "@workspace/mail-editor": "workspace:*",
+        "@workspace/mail-reader": "workspace:*",
         "@workspace/native-core": "workspace:*",
         "@workspace/runtime": "workspace:*",
         "better-auth": "^1.7.15",
@@ -180,6 +181,7 @@
         "@workspace/e2ee": "workspace:*",
         "@workspace/logger": "0.10.0",
         "@workspace/mail-editor": "workspace:*",
+        "@workspace/mail-reader": "workspace:*",
         "@workspace/runtime": "workspace:*",
         "better-auth": "^1.7.15",
         "better-call": "^2.0.2",
@@ -328,6 +330,16 @@
         "@tiptap/extension-text-style": "3.32.2",
         "@tiptap/pm": "3.32.2",
         "@tiptap/starter-kit": "3.32.2",
+        "@workspace/calendar-core": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "^5.9.3",
+      },
+    },
+    "packages/mail-reader": {
+      "name": "@workspace/mail-reader",
+      "version": "0.1.0",
+      "dependencies": {
         "@workspace/calendar-core": "workspace:*",
       },
       "devDependencies": {
@@ -1704,6 +1716,8 @@
     "@workspace/logger": ["@workspace/logger@workspace:packages/logger"],
 
     "@workspace/mail-editor": ["@workspace/mail-editor@workspace:packages/mail-editor"],
+
+    "@workspace/mail-reader": ["@workspace/mail-reader@workspace:packages/mail-reader"],
 
     "@workspace/native-core": ["@workspace/native-core@workspace:packages/native-core"],
 

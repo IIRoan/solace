@@ -8,12 +8,24 @@ import {
   isTrustedSender,
   addTrustedSender,
   removeTrustedSender,
-  resolveMailContentIsDark,
+  resolveMailRendersDark,
   resolveReaderRemoteContent,
   writeMailDisplaySettings,
 } from "@/lib/mail/mail-display-settings";
-import { analyzeEmailHtml } from "@workspace/calendar-core/mail-html";
+import { prepareMailReader } from "@workspace/mail-reader";
 import { clearLocalMailSettings } from "@/lib/mail/mail-settings-storage";
+
+function hasRemoteContentIn(html: string): boolean {
+  return prepareMailReader({
+    html,
+    appIsDark: false,
+    emailAppearance: "auto",
+    flipped: false,
+    blockRemoteImages: true,
+    blockTrackingPixels: true,
+    darkCanvas: "#1a1a1a",
+  }).analysis.hasRemoteContent;
+}
 
 describe("mail-display-settings", () => {
   beforeEach(() => {
@@ -21,9 +33,9 @@ describe("mail-display-settings", () => {
     localStorage.clear();
   });
 
-  it("defaults to asking before remote content and dark email appearance", () => {
+  it("defaults to asking before remote content and the automatic email appearance", () => {
     expect(DEFAULT_MAIL_DISPLAY_SETTINGS.externalContentPolicy).toBe("ask");
-    expect(DEFAULT_MAIL_DISPLAY_SETTINGS.emailAppearance).toBe("dark");
+    expect(DEFAULT_MAIL_DISPLAY_SETTINGS.emailAppearance).toBe("auto");
     expect(DEFAULT_MAIL_DISPLAY_SETTINGS.hideInlineImageAttachments).toBe(true);
   });
 
@@ -98,11 +110,7 @@ describe("mail-display-settings", () => {
       '<div style="background-image:url(&quot;https://example.com/bg.png&quot;)">Hi</div>',
     ],
   ])("offers to load remote content in a %s", (_label, html) => {
-    const { hasRemoteContent } = analyzeEmailHtml({
-      html,
-      isDark: false,
-      blockTrackingPixels: true,
-    });
+    const hasRemoteContent = hasRemoteContentIn(html);
     expect(
       resolveReaderRemoteContent({
         settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
@@ -119,16 +127,15 @@ describe("mail-display-settings", () => {
     ["tracking pixel", '<img src="https://example.com/p.gif" width="1" height="1">'],
   ])("does not prompt for a %s", (_label, html) => {
     expect(
-      analyzeEmailHtml({ html, isDark: false, blockTrackingPixels: true }).hasRemoteContent,
+      hasRemoteContentIn(html),
     ).toBe(false);
   });
 
-  it("resolves dark rendering only for dark appearance", () => {
-    expect(resolveMailContentIsDark({ emailAppearance: "dark" })).toBe(true);
-    expect(resolveMailContentIsDark({ emailAppearance: "light" })).toBe(false);
-    expect(resolveMailContentIsDark({ emailAppearance: "original" })).toBe(
-      false,
-    );
+  it("renders dark only in a dark app and never under the original appearance", () => {
+    const base = { appIsDark: true, designed: false, flipped: false };
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "auto" })).toBe(true);
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "original" })).toBe(false);
+    expect(resolveMailRendersDark({ ...base, appIsDark: false, emailAppearance: "dark" })).toBe(false);
   });
 
   it("always blocks remote images when policy is block", () => {
@@ -184,7 +191,7 @@ describe("mail-display-settings", () => {
   it("reads persisted settings from storage", () => {
     const stored = readMailDisplaySettings();
     expect(stored.externalContentPolicy).toMatch(/^(ask|block|allow)$/);
-    expect(stored.emailAppearance).toMatch(/^(light|dark|original)$/);
+    expect(stored.emailAppearance).toMatch(/^(auto|dark|original)$/);
     expect(typeof stored.blockTrackingPixels).toBe("boolean");
   });
 });

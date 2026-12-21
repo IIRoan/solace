@@ -22,8 +22,8 @@ const REMOTE_IMAGES_SEGMENTS = [
 ] as const;
 
 const EMAIL_APPEARANCE_SEGMENTS = [
+  { value: "auto", label: "Automatic" },
   { value: "dark", label: "Dark" },
-  { value: "light", label: "Light" },
   { value: "original", label: "Original" },
 ] as const;
 
@@ -94,7 +94,7 @@ export function MailReadingSettings({
         />
         <PaletteSettingRow
           label="Email appearance"
-          description="How HTML messages render in the reader"
+          description="Automatic darkens plain mail and keeps newsletters as designed"
         >
           <PaletteSegmentedControl
             label="Email appearance"

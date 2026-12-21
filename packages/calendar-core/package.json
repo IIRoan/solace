@@ -2,7 +2,9 @@
   "name": "@workspace/calendar-core",
   "version": "0.1.0",
   "type": "module",
-  "sideEffects": ["./src/zod.ts"],
+  "sideEffects": [
+    "./src/zod.ts"
+  ],
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -36,6 +38,9 @@
     "./zod": "./src/zod.ts",
     "./sanitize-email-html": "./src/sanitize-email-html.ts",
     "./mail-html": "./src/mail-html.ts",
+    "./mail-links": "./src/mail-links.ts",
+    "./mail-trackers": "./src/mail-trackers.ts",
+    "./mail-display-settings": "./src/mail-display-settings.ts",
     "./mail-quote": "./src/mail-quote.ts",
     "./mail-compose-html": "./src/mail-compose-html.ts",
     "./mail-mime-limits": "./src/mail-mime-limits.ts",

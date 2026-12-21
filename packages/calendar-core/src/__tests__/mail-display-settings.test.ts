@@ -3,16 +3,13 @@ import {
   DEFAULT_MAIL_DISPLAY_SETTINGS,
   isTrustedSender,
   parseMailDisplaySettings,
-  resolveMailContentIsDark,
+  resolveMailRendersDark,
   resolveReaderRemoteContent,
   serializeMailDisplaySettings,
   withTrustedSender,
   withoutTrustedSender,
   type MailDisplaySettings,
 } from "../mail-display-settings";
-import { analyzeEmailHtml } from "../mail-html";
-
-const REMOTE_HTML = '<p>Hi</p><img src="https://tracker.example/pixel.png">';
 
 function settings(patch: Partial<MailDisplaySettings> = {}): MailDisplaySettings {
   return { ...DEFAULT_MAIL_DISPLAY_SETTINGS, ...patch };
@@ -20,17 +17,13 @@ function settings(patch: Partial<MailDisplaySettings> = {}): MailDisplaySettings
 
 function resolveFor(input: {
   settings: MailDisplaySettings;
-  html: string;
+  remote?: boolean;
   senderEmail: string | null;
   loadedForMessage: boolean;
 }) {
   return resolveReaderRemoteContent({
     settings: input.settings,
-    hasRemoteContent: analyzeEmailHtml({
-      html: input.html,
-      isDark: false,
-      blockTrackingPixels: input.settings.blockTrackingPixels,
-    }).hasRemoteContent,
+    hasRemoteContent: input.remote ?? true,
     senderEmail: input.senderEmail,
     loadedForMessage: input.loadedForMessage,
   });
@@ -46,7 +39,6 @@ describe("mail display settings", () => {
   it("blocks remote images by default and offers both opt-ins", () => {
     const result = resolveFor({
       settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html: REMOTE_HTML,
       senderEmail: "news@example.com",
       loadedForMessage: false,
     });
@@ -57,7 +49,6 @@ describe("mail display settings", () => {
   it("loads remote images once for a single message", () => {
     const result = resolveFor({
       settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html: REMOTE_HTML,
       senderEmail: "news@example.com",
       loadedForMessage: true,
     });
@@ -71,7 +62,6 @@ describe("mail display settings", () => {
     expect(isTrustedSender("NEWS@example.com", trusted)).toBe(true);
     const result = resolveFor({
       settings: trusted,
-      html: REMOTE_HTML,
       senderEmail: "news@example.com",
       loadedForMessage: false,
     });
@@ -83,7 +73,6 @@ describe("mail display settings", () => {
     const blocked = withTrustedSender(settings({ externalContentPolicy: "block" }), "a@b.co");
     const result = resolveFor({
       settings: blocked,
-      html: REMOTE_HTML,
       senderEmail: "a@b.co",
       loadedForMessage: true,
     });
@@ -94,7 +83,6 @@ describe("mail display settings", () => {
   it("allows remote images without a prompt under the allow policy", () => {
     const result = resolveFor({
       settings: settings({ externalContentPolicy: "allow" }),
-      html: REMOTE_HTML,
       senderEmail: "a@b.co",
       loadedForMessage: false,
     });
@@ -104,66 +92,17 @@ describe("mail display settings", () => {
   it("shows no prompt when the message has no remote content", () => {
     const result = resolveFor({
       settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html: "<p>Plain</p>",
+      remote: false,
       senderEmail: "a@b.co",
       loadedForMessage: false,
     });
     expect(result.blockRemoteImages).toBe(true);
-    expect(result.prompt).toBeNull();
-  });
-
-  it.each([
-    ["double-quoted src", '<img src="https://x.example/a.png">'],
-    ["single-quoted src", "<img src='https://x.example/a.png'>"],
-    ["unquoted src", "<img src=https://x.example/a.png>"],
-    ["protocol-relative src", '<img src="//x.example/a.png">'],
-    ["upper-case src", '<IMG SRC="HTTPS://X.EXAMPLE/A.PNG">'],
-    ["entity-encoded scheme", '<img src="https&#58;//x.example/a.png">'],
-    ["whitespace before URL", '<img src=" https://x.example/a.png">'],
-    ["src on its own line", '<img\nalt="a"\nsrc=\n"https://x.example/a.png">'],
-    ["background attribute", '<table><tr><td background="https://x.example/bg.png">hi</td></tr></table>'],
-    ["unquoted background", "<table background=//x.example/bg.png><tr><td>hi</td></tr></table>"],
-    ["css url", '<div style="background:url(https://x.example/bg.png)">x</div>'],
-    ["protocol-relative css url", '<div style="background:url(//x.example/bg.png)">x</div>'],
-    ["entity-quoted css url", '<div style="background:url(&quot;https://x.example/bg.png&quot;)">x</div>'],
-    ["style block url", "<style>.hero{background:url('https://x.example/bg.png')}</style>"],
-    ["backslash scheme", '<img src="https:\\\\x.example/a.png">'],
-  ])("prompts for remote content in a %s", (_label, html) => {
-    const result = resolveFor({
-      settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html,
-      senderEmail: "a@b.co",
-      loadedForMessage: false,
-    });
-    expect(result.blockRemoteImages).toBe(true);
-    expect(result.prompt).toEqual({ canLoadOnce: true, canTrustSender: true });
-  });
-
-  it.each([
-    ["inline cid image", '<img src="cid:logo@x">'],
-    ["data image", '<img src="data:image/png;base64,AAAA">'],
-    ["link only", '<a href="https://x.example">site</a>'],
-    ["data-src attribute", '<img data-src="https://x.example/a.png">'],
-    ["url in text", "<p>See https://x.example/a.png or url(https://x.example)</p>"],
-    ["url inside an attribute value", '<img alt="src=https://x.example/a.png" src="cid:a@x">'],
-    ["script the sanitizer drops", '<script src="https://x.example/a.js"></script><p>Hi</p>'],
-    ["remote stylesheet import", '<style>@import "https://x.example/a.css";</style>'],
-    ["srcset the sanitizer drops", '<img src="cid:a@x" srcset="https://x.example/a@2x.png 2x">'],
-    ["tracking pixel that gets stripped", '<img src="https://x.example/p.gif" width="1" height="1">'],
-  ])("does not prompt for a %s", (_label, html) => {
-    const result = resolveFor({
-      settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html,
-      senderEmail: "a@b.co",
-      loadedForMessage: false,
-    });
     expect(result.prompt).toBeNull();
   });
 
   it("does not offer trust without a sender address", () => {
     const result = resolveFor({
       settings: DEFAULT_MAIL_DISPLAY_SETTINGS,
-      html: REMOTE_HTML,
       senderEmail: null,
       loadedForMessage: false,
     });
@@ -178,8 +117,10 @@ describe("mail display settings", () => {
       "ask",
     );
     expect(parseMailDisplaySettings(JSON.stringify({ emailAlwaysLightMode: true })).emailAppearance).toBe(
-      "light",
+      "original",
     );
+    expect(parseMailDisplaySettings(JSON.stringify({ emailAppearance: "light" })).emailAppearance).toBe("original");
+    expect(parseMailDisplaySettings(JSON.stringify({ mailDarkMode: true })).emailAppearance).toBe("auto");
     const stored = settings({
       externalContentPolicy: "allow",
       emailAppearance: "original",
@@ -204,9 +145,18 @@ describe("mail display settings", () => {
     expect(parsed.trustedSenders).toEqual(["a@b.co"]);
   });
 
-  it("adapts colors only for the dark appearance", () => {
-    expect(resolveMailContentIsDark({ emailAppearance: "dark" })).toBe(true);
-    expect(resolveMailContentIsDark({ emailAppearance: "light" })).toBe(false);
-    expect(resolveMailContentIsDark({ emailAppearance: "original" })).toBe(false);
+  it("darkens plain mail under auto and leaves designed mail its own colors", () => {
+    const base = { appIsDark: true, designed: false, flipped: false };
+    expect(DEFAULT_MAIL_DISPLAY_SETTINGS.emailAppearance).toBe("auto");
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "auto" })).toBe(true);
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "auto", designed: true })).toBe(false);
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "dark", designed: true })).toBe(true);
+    expect(resolveMailRendersDark({ ...base, emailAppearance: "original" })).toBe(false);
+  });
+
+  it("flips one message with the reader toggle and never darkens in a light app", () => {
+    expect(resolveMailRendersDark({ appIsDark: true, emailAppearance: "auto", designed: true, flipped: true })).toBe(true);
+    expect(resolveMailRendersDark({ appIsDark: true, emailAppearance: "dark", designed: false, flipped: true })).toBe(false);
+    expect(resolveMailRendersDark({ appIsDark: false, emailAppearance: "dark", designed: false, flipped: true })).toBe(false);
   });
 });

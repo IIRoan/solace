@@ -1,7 +1,8 @@
 import { normalizeEmailAddress } from "./mail-addresses";
 
 export type ExternalContentPolicy = "ask" | "block" | "allow";
-export type EmailAppearance = "light" | "dark" | "original";
+/** Auto darkens plain mail and leaves designed mail its own colors; dark recolors everything. */
+export type EmailAppearance = "auto" | "dark" | "original";
 
 export type MailDisplaySettings = {
   externalContentPolicy: ExternalContentPolicy;
@@ -27,15 +28,15 @@ export const EXTERNAL_CONTENT_POLICIES: readonly ExternalContentPolicy[] = [
 ];
 
 export const EMAIL_APPEARANCES: readonly EmailAppearance[] = [
+  "auto",
   "dark",
-  "light",
   "original",
 ];
 
 /** Remote content is blocked until the user opts in per message or per sender. */
 export const DEFAULT_MAIL_DISPLAY_SETTINGS: MailDisplaySettings = {
   externalContentPolicy: "ask",
-  emailAppearance: "dark",
+  emailAppearance: "auto",
   trustedSenders: [],
   blockTrackingPixels: true,
   hideInlineImageAttachments: true,
@@ -51,7 +52,7 @@ function isExternalContentPolicy(value: unknown): value is ExternalContentPolicy
 }
 
 function isEmailAppearance(value: unknown): value is EmailAppearance {
-  return value === "light" || value === "dark" || value === "original";
+  return value === "auto" || value === "dark" || value === "original";
 }
 
 function normalizeTrustedSenders(value: unknown): string[] {
@@ -93,8 +94,8 @@ export function normalizeMailDisplaySettings(
   let emailAppearance: EmailAppearance;
   if (isEmailAppearance(parsed.emailAppearance)) {
     emailAppearance = parsed.emailAppearance;
-  } else if (parsed.emailAlwaysLightMode === true) {
-    emailAppearance = "light";
+  } else if (parsed.emailAppearance === "light" || parsed.emailAlwaysLightMode === true) {
+    emailAppearance = "original";
   } else {
     const mailDarkMode =
       typeof parsed.mailDarkMode === "boolean"
@@ -102,7 +103,7 @@ export function normalizeMailDisplaySettings(
         : legacy.darkMode == null
           ? true
           : legacy.darkMode === "true";
-    emailAppearance = mailDarkMode ? "dark" : "original";
+    emailAppearance = mailDarkMode ? "auto" : "original";
   }
 
   return {
@@ -201,7 +202,7 @@ export function resolveRemoteContentPrompt(input: {
   };
 }
 
-/** Reader decision for one message; `hasRemoteContent` must come from `analyzeEmailHtml` so the prompt matches what gets blocked. */
+/** Reader decision for one message; `hasRemoteContent` must come from the reader pipeline so the prompt matches what gets blocked. */
 export function resolveReaderRemoteContent(input: {
   settings: Pick<MailDisplaySettings, "externalContentPolicy" | "trustedSenders">;
   hasRemoteContent: boolean;
@@ -229,8 +230,15 @@ export function resolveReaderRemoteContent(input: {
   };
 }
 
-export function resolveMailContentIsDark(
-  settings: Pick<MailDisplaySettings, "emailAppearance">,
-): boolean {
-  return settings.emailAppearance === "dark";
+/** Whether a message renders dark: `designed` mail keeps its own colors under auto, and `flipped` is the reader's per-message toggle. */
+export function resolveMailRendersDark(input: {
+  appIsDark: boolean;
+  emailAppearance: EmailAppearance;
+  designed: boolean;
+  flipped: boolean;
+}): boolean {
+  if (!input.appIsDark) return false;
+  const natural =
+    input.emailAppearance === "dark" || (input.emailAppearance === "auto" && !input.designed);
+  return input.flipped ? !natural : natural;
 }

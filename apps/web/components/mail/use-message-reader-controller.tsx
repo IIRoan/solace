@@ -23,7 +23,6 @@ import {
   resolveMailAttachmentEncryption,
   resolveMailServerLimits,
   resolveTimezone,
-  splitHtmlQuote,
   splitPlaintextQuote,
   summarizeMailRecipients,
   type MailRecipientSummary,
@@ -53,11 +52,11 @@ import {
 import { messageHasLoadedBody } from "@workspace/calendar-core";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import {
-  resolveMailContentIsDark,
   resolveReaderRemoteContent,
   useMailDisplaySettings,
 } from "@/lib/mail/mail-display-settings";
-import { analyzeEmailHtml } from "@workspace/calendar-core/mail-html";
+import type { PreparedMailReader } from "@workspace/mail-reader";
+import { useMailReaderDocument } from "./message-reader/use-mail-reader-document";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { webQueryKeys } from "@/lib/query-keys";
 import { useMailDetailsBeside } from "@/hooks/use-mail-details-beside";
@@ -118,10 +117,10 @@ export type MessageReaderViewModel = {
   canNotSpam: boolean;
   plaintextBody: string;
   plaintextQuote: string;
-  cleanHtml: string;
+  prepared: PreparedMailReader;
   htmlHasQuote: boolean;
   remoteContentPrompt: ReturnType<typeof resolveReaderRemoteContent>["prompt"];
-  trackers: ReturnType<typeof analyzeEmailHtml>["trackers"];
+  trackers: PreparedMailReader["analysis"]["trackers"];
   shouldReplaceBodyWithEventReminder: boolean;
   isReminderEventLoading: boolean;
   eventReminderView: ReturnType<typeof buildEventReminderMailView> | null;
@@ -179,14 +178,12 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const externalContentSenderEmail = message?.from?.[0]?.email ?? null;
   const blockTrackingPixels = displaySettings.blockTrackingPixels;
   // Per-message override: never written back to the saved appearance setting.
-  const [originalLookMessageId, setOriginalLookMessageId] = useState<string | null>(null);
-  const showOriginalLook = Boolean(message?.id) && originalLookMessageId === message?.id;
+  const [flippedMessageId, setFlippedMessageId] = useState<string | null>(null);
+  const flipped = Boolean(message?.id) && flippedMessageId === message?.id;
   const { resolvedTheme } = useTheme();
-  const canShowOriginalLook =
-    resolvedTheme === "dark" && resolveMailContentIsDark(displaySettings);
-  const toggleOriginalLook = () =>
-    setOriginalLookMessageId(showOriginalLook ? null : (message?.id ?? null));
-  const isDark = canShowOriginalLook && !showOriginalLook;
+  const appIsDark = resolvedTheme === "dark";
+  const toggleAppearance = () =>
+    setFlippedMessageId(flipped ? null : (message?.id ?? null));
   const [chrome, dispatchChrome] = useReducer(
     messageReaderChromeReducer,
     initialMessageReaderChromeState,
@@ -484,21 +481,27 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const { body: plaintextBody, quote: plaintextQuote } = splitPlaintextQuote(
     _displayText ?? "",
   );
-  const { html: cleanHtml, hasQuote: htmlHasQuote } = splitHtmlQuote(
-    _displayHtml ?? "",
+  const remoteContent = (hasRemoteContent: boolean) =>
+    resolveReaderRemoteContent({
+      settings: displaySettings,
+      hasRemoteContent,
+      senderEmail: externalContentSenderEmail,
+      loadedForMessage: allowExternalContent,
+    });
+  const { blockRemoteImages } = remoteContent(false);
+  const prepared = useMailReaderDocument(
+    {
+      html: _displayHtml,
+      appIsDark,
+      emailAppearance: displaySettings.emailAppearance,
+      flipped,
+      blockRemoteImages,
+      blockTrackingPixels,
+    },
+    displaySettings.confirmExternalLinks,
   );
-  const renderedHtml = showQuote ? (_displayHtml ?? "") : cleanHtml;
-  const { hasRemoteContent, trackers } = analyzeEmailHtml({
-    html: renderedHtml,
-    isDark,
-    blockTrackingPixels,
-  });
-  const { blockRemoteImages, prompt: remoteContentPrompt } = resolveReaderRemoteContent({
-    settings: displaySettings,
-    hasRemoteContent,
-    senderEmail: externalContentSenderEmail,
-    loadedForMessage: allowExternalContent,
-  });
+  const { hasQuote: htmlHasQuote, trackers, renderedDark: isDark } = prepared.analysis;
+  const { prompt: remoteContentPrompt } = remoteContent(prepared.analysis.hasRemoteContent);
 
   const earlyReturn: ReactNode | null = !message ? (
     <div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 p-8">
@@ -590,7 +593,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
       canNotSpam,
       plaintextBody,
       plaintextQuote,
-      cleanHtml,
+      prepared,
       htmlHasQuote,
       remoteContentPrompt,
       trackers,
@@ -615,9 +618,8 @@ export function useMessageReaderController(props: MessageReaderProps) {
     isConversationLoading,
     canReply,
     isDark,
-    canShowOriginalLook,
-    showOriginalLook,
-    toggleOriginalLook,
+    appIsDark,
+    toggleAppearance,
     hasPrev,
     hasNext,
     displaySettings,

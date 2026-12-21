@@ -167,8 +167,11 @@ export function MailMessageBody({
           <HtmlEmailView
             messageId={messageId}
             html={quoted.html}
-            isDark={body.emailIsDark}
             appIsDark={body.isDark}
+            emailAppearance={body.emailAppearance}
+            flipped={body.flipped}
+            quotesShown={quoted.shown}
+            onAnalysis={body.onAnalysis}
             theme={theme}
             blockRemoteImages={remoteContent.blockRemoteImages}
             blockTrackingPixels={displaySettings.blockTrackingPixels}

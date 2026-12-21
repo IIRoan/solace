@@ -1289,6 +1289,16 @@ describe("MessageReader — show original look", () => {
     expect(frameDoc()).toContain('<meta name="color-scheme" content="dark">');
   });
 
+  it("keeps a designed newsletter in its own colors and offers dark mode for it", () => {
+    render({ decryptedHtml: '<table width="600" bgcolor="#ffffff"><tr><td style="color:#0d0d0d">Weekly digest</td></tr></table>' });
+    expect(frameDoc()).toContain('<meta name="color-scheme" content="light">');
+    expect(frameDoc()).toContain("color:#0d0d0d");
+
+    openMoreActions();
+    act(() => findMenuItem("Show in dark mode")!.click());
+    expect(frameDoc()).toContain('<meta name="color-scheme" content="dark">');
+  });
+
   it("returns to the saved appearance on the next message", () => {
     render({ decryptedHtml: html });
     openMoreActions();

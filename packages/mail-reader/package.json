@@ -1,0 +1,25 @@
+{
+  "name": "@workspace/mail-reader",
+  "version": "0.1.0",
+  "type": "module",
+  "sideEffects": false,
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "jest -c jest.config.cts",
+    "test:coverage": "jest -c jest.config.cts --coverage",
+    "build:webview": "bun run scripts/build-webview-script.ts",
+    "check:webview": "bun run scripts/build-webview-script.ts --check"
+  },
+  "dependencies": {
+    "@workspace/calendar-core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./webview-script": "./src/generated/webview-script.ts"
+  }
+}

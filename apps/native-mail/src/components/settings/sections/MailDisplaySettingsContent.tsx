@@ -28,8 +28,8 @@ const POLICY_LABELS: Record<ExternalContentPolicy, string> = {
 };
 
 const APPEARANCE_LABELS: Record<EmailAppearance, string> = {
-  dark: "Dark (adapt colors)",
-  light: "Light",
+  auto: "Automatic",
+  dark: "Always dark",
   original: "Original (as sent)",
 };
 
@@ -138,7 +138,7 @@ export function MailDisplaySettingsContent() {
 
         <SheetSection
           title="Email appearance"
-          footer="How HTML messages are rendered in the reader."
+          footer="Automatic darkens plain mail and keeps newsletters as designed. Change one message from its menu."
         >
           <SheetGroup>
             {EMAIL_APPEARANCES.map((appearance) => (

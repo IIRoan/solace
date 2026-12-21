@@ -20,7 +20,7 @@ export {
   DEFAULT_MAIL_DISPLAY_SETTINGS,
   TRUSTED_SENDER_DESCRIPTION,
   isTrustedSender,
-  resolveMailContentIsDark,
+  resolveMailRendersDark,
   resolveReaderRemoteContent,
   shouldBlockRemoteImages,
   type EmailAppearance,

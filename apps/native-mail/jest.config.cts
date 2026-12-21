@@ -25,6 +25,8 @@ module.exports = {
     ...nativeJestModuleNameMapper("<rootDir>/../.."),
     "^@workspace/mail-editor/protocol$": "<rootDir>/../../packages/mail-editor/src/protocol.ts",
     "^@workspace/mail-editor/webview-script$": "<rootDir>/../../packages/mail-editor/src/generated/webview-script.ts",
+    "^@workspace/mail-reader/protocol$": "<rootDir>/../../packages/mail-reader/src/protocol.ts",
+    "^@workspace/mail-reader/webview-script$": "<rootDir>/../../packages/mail-reader/src/generated/webview-script.ts",
     "^@/(.*)$": "<rootDir>/src/$1",
   },
 };

@@ -208,11 +208,8 @@ function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
       {kind === "html" ? (
         <HtmlEmailRenderer
           key={view.message.id}
-          html={showQuote ? view.displayHtml : view.cleanHtml}
-          blockRemoteImages={controller.blockRemoteImages}
-          blockTrackingPixels={controller.blockTrackingPixels}
-          confirmExternalLinks={controller.displaySettings.confirmExternalLinks}
-          isDark={isDark}
+          prepared={view.prepared}
+          quotesShown={showQuote}
         />
       ) : kind === "reminder" && view.eventReminderView ? (
         <EventReminderMessageBody reminder={view.eventReminderView} isDark={isDark} />

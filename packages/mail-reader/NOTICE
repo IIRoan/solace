@@ -1,0 +1,15 @@
+@workspace/mail-reader is part of Solace and licensed AGPL-3.0-only (see the repository's LICENSE).
+
+Parts of it are adapted from Aster Mail (https://github.com/Aster-Privacy/Aster-Mail,
+commit 5be16cbdf9c632db542b562b5d46c264a34a7062), Copyright (c) 2026 Aster Communications Inc.,
+licensed under the GNU Affero General Public License, version 3 or (at your option) any later
+version; its license text is in ASTER-LICENSE.txt. Each adapted file starts with a line naming
+Aster Mail, and was changed for Solace: rewritten in Solace's TypeScript style, joined to Solace's
+sanitizer, tracker list and link checks, and run in both the web app and the native WebView.
+
+Adapted: blocked-image placeholders (src/placeholders.ts), designed-mail detection
+(src/design.ts), hidden-content reveal and fit-to-width zoom (src/runtime.ts) and quoted-history
+detection (src/quotes*.ts), with their tests.
+
+The layout fixes in src/layout.ts follow the behaviour of Proton Mail's renderer; no Proton code
+is copied.
