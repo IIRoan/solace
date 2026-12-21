@@ -45,6 +45,8 @@ The [Stalwart release and build recipe](https://github.com/IIRoan/solace/release
 
 ## Mailbox provisioning and operator access
 
+The API's `/api/health/mail-policy` and `/api/health/mail-key-expiry` probes report the shared hourly mailbox metadata scan, not key renewal or mail delivery availability. An interrupted scan retries after five minutes while retaining the last successful pass for at most three hours; failed retries never extend that window. A complete directory cycle must also be less than seven days old. Observed policy drift and expired or soon-expiring keys fail their respective probes immediately, even during an incomplete scan. Use `/api/health/mail-jmap` for API-to-mail-server reachability.
+
 Mailbox JMAP uses the account owner's OAuth bearer. The plan's first-party `solace-mail-bridge` client retains the account's permissions, including encryption setup. The API uses a separate `STALWART_PROVISION_TOKEN` bound to the scoped `solace-provisioner` role for provisioning. The mail-ingest webhook signs with `STALWART_WEBHOOK_SECRET`, which the API uses to verify the request.
 
 The web `/admin` entry requires an environment-specific `STALWART_ADMIN_URL`. The public gateway checks for a live Solace session, the existing passkey requirements and an opaque user ID in the API's `STALWART_ADMIN_USER_IDS`. Stalwart still requires its own admin login. Configure the private authorizer with `SOLACE_ADMIN_AUTH_URL`, set the same server-only `STALWART_ADMIN_GATE_KEY` on the API and gateway, and set `SOLACE_ADMIN_LOGIN_URL` for the browser redirect. The gateway fails closed when authorization is unavailable. Public JMAP and monitoring have their own paths.
