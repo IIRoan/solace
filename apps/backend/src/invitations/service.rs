@@ -162,7 +162,7 @@ pub async fn ingest_from_emails(
     user_id: &str,
     emails: &[MailEmail],
 ) -> Result<InvitationImportSummary, AppError> {
-    let sources = emails
+    let sources: Vec<Source> = emails
         .iter()
         .flat_map(|email| {
             ics_payloads(email).into_iter().map(|ics| Source {
@@ -171,6 +171,11 @@ pub async fn ingest_from_emails(
             })
         })
         .collect();
+    if sources.is_empty() {
+        return Ok(summary(emails.len(), 0));
+    }
+    // A receipt and a client sync on different replicas can both try to create the same staging copy.
+    let _lock = crate::mail::queries::acquire_provisioning_lock(state, user_id).await?;
     ingest(state, user_id, emails.len(), sources, Ingest::default()).await
 }
 

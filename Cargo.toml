@@ -55,6 +55,8 @@ serde_cbor_2 = "0.13"
 anyhow = "1"
 # Local runs of the notifications worker read the shared dev `.env` files.
 dotenvy = "0.15"
+# The same account and email ID codec used by the pinned Stalwart server.
+encodify = "1.0.3"
 base64 = "0.23"
 ciborium = "0.2"
 cookie = "0.18"

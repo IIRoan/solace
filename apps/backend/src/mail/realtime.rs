@@ -25,7 +25,8 @@ use crate::telemetry::redact_pii;
 const WATCHED_TYPES: [&str; 3] = ["Email", "Mailbox", "Thread"];
 const NOTIFICATION_THROTTLE: Duration = Duration::from_millis(750);
 const RECONNECT_DELAY: Duration = Duration::from_secs(3);
-const RECEIPT_POLL_INTERVAL: Duration = Duration::from_secs(10);
+/// Signed deliveries trigger their own sync, so the opt-in sweep only recovers what a restart or a lost webhook missed.
+const RECEIPT_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 struct Subscriber {
     account_ids: Vec<String>,
@@ -36,7 +37,7 @@ struct Subscriber {
 struct Pending {
     changed_types: Vec<String>,
     received_at: String,
-    user_id: Option<String>,
+    delivery: Option<(String, Vec<String>)>,
     sync: Option<MailSyncResult>,
     needs_live_sync: bool,
 }
@@ -203,7 +204,39 @@ fn publish(state: &AppState, event: &MailChangedEvent) {
     });
 }
 
-fn enqueue(state: &AppState, event: MailChangedEvent, user_id: Option<String>) {
+fn enqueue(state: &AppState, event: MailChangedEvent, delivery: Option<(String, Vec<String>)>) {
+    let account_id = event.account_id.0.clone();
+    add_pending(state, event, delivery);
+    schedule_flush(state, &account_id);
+}
+
+/// A sync request that claims no changed types, so only changes the sync finds are published.
+fn receipt(account_id: &str) -> MailChangedEvent {
+    event(
+        account_id.to_owned(),
+        Vec::new(),
+        &instant::iso(instant::now()).0,
+        None,
+    )
+}
+
+/// Only a subscriber or an explicit background-sync opt-in permits more than the push header check.
+pub(super) fn on_delivery(
+    state: &AppState,
+    account_id: &str,
+    user_id: &str,
+    email_ids: Vec<String>,
+) {
+    if state.config.mail_receipt_polling || has_subscribers(state, account_id) {
+        enqueue(
+            state,
+            receipt(account_id),
+            Some((user_id.to_owned(), email_ids)),
+        );
+    }
+}
+
+fn add_pending(state: &AppState, event: MailChangedEvent, delivery: Option<(String, Vec<String>)>) {
     let account_id = event.account_id.0.clone();
     state.mail_realtime.with(|inner| {
         let pending = inner
@@ -221,15 +254,16 @@ fn enqueue(state: &AppState, event: MailChangedEvent, user_id: Option<String>) {
         if event.received_at.0 > pending.received_at {
             pending.received_at = event.received_at.0.clone();
         }
-        if user_id.is_some() {
-            pending.user_id = user_id;
-        }
-        if event.sync.is_none() {
+        if let Some((owner, ids)) = delivery {
+            match &mut pending.delivery {
+                Some((user, queued)) if *user == owner => queued.extend(ids),
+                _ => pending.delivery = Some((owner, ids)),
+            }
+        } else if event.sync.is_none() {
             pending.needs_live_sync = true;
         }
         pending.sync = coalesce_pending_mail_sync(pending.sync.take(), event.sync);
     });
-    schedule_flush(state, &account_id);
 }
 
 fn schedule_flush(state: &AppState, account_id: &str) {
@@ -273,6 +307,16 @@ async fn flush(state: &AppState, account_id: &str) {
         None,
     );
     let published = async {
+        // A subscriber on a different API replica may still need the whole delta.
+        if !pending.needs_live_sync && pending.sync.is_none() && !has_subscribers(state, account_id)
+        {
+            if state.config.mail_receipt_polling
+                && let Some((owner, ids)) = pending.delivery
+            {
+                sync::file_invitations(state, account_id, &owner, &sync::unique(ids)).await?;
+            }
+            return Ok(());
+        }
         let mut snapshot = pending.sync.clone();
         let mut changed_types = match &snapshot {
             Some(sync) => resolve_changed_types(&sync.changed_types, &pending.changed_types),
@@ -283,15 +327,13 @@ async fn flush(state: &AppState, account_id: &str) {
                 Some(result) => {
                     changed_types =
                         resolve_changed_types(&result.changed_types, &pending.changed_types);
-                    snapshot =
-                        coalesce_pending_mail_sync(pending.sync.clone(), Some(result.sync.clone()))
-                            .or(Some(result.sync));
+                    snapshot = coalesce_pending_mail_sync(pending.sync.clone(), Some(result));
                 }
                 None if snapshot.is_none() => return Ok(()),
                 None => {}
             }
         }
-        if has_subscribers(state, account_id) {
+        if !changed_types.is_empty() && has_subscribers(state, account_id) {
             publish(
                 state,
                 &MailChangedEvent {
@@ -306,7 +348,7 @@ async fn flush(state: &AppState, account_id: &str) {
     .await;
     if let Err(error) = published {
         tracing::warn!(account_id, error = %redact_pii(&error.to_string()), "Mail realtime flush failed");
-        if has_subscribers(state, account_id) {
+        if !fallback.changed_types.is_empty() && has_subscribers(state, account_id) {
             publish(state, &fallback);
         }
     }
@@ -336,31 +378,19 @@ pub fn stop(state: &AppState) {
     });
 }
 
-/// `startReceiptPolling`: every 10 s, linked mailboxes with new mail are synced and announced; a run never overlaps the next.
+/// `startReceiptPolling`: at start and every 5 minutes, linked mailboxes with changes are synced one at a time through the same coalesced flush as live changes; a run never overlaps the next.
 pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticks = tokio::time::interval(RECEIPT_POLL_INTERVAL);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            match sync::sync_known_changed_accounts(&state).await {
-                Ok(results) => {
-                    let received_at = instant::iso(instant::now()).0;
-                    for result in results {
-                        let changed_types = resolve_changed_types(
-                            &result.sync.changed_types,
-                            &result.changed_types,
-                        );
-                        enqueue(
-                            &state,
-                            event(
-                                result.account_id,
-                                changed_types,
-                                &received_at,
-                                Some(result.sync),
-                            ),
-                            Some(result.user_id),
-                        );
+            match sync::changed_mailboxes(&state).await {
+                Ok(mailboxes) => {
+                    for mailbox in mailboxes {
+                        let account_id = mailbox.stalwart_account_id;
+                        add_pending(&state, receipt(&account_id), None);
+                        flush(&state, &account_id).await;
                     }
                 }
                 Err(error) => {
@@ -935,6 +965,115 @@ mod tests {
         assert_eq!(
             snapshot.email.records[0]["subject"],
             json!("Lunch tomorrow")
+        );
+    }
+
+    fn body_fetches(fake: &FakeStalwart, ids: &Value) -> usize {
+        fake.requests()
+            .iter()
+            .filter(|r| {
+                let call = &r.json()["methodCalls"][0];
+                call[0] == json!("Email/get") && call[1]["ids"] == *ids
+            })
+            .count()
+    }
+
+    async fn stored_email_state(database: &ScratchDatabase) -> String {
+        use sea_orm::ConnectionTrait;
+        database
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                database.db.get_database_backend(),
+                "SELECT email_state FROM mail_jmap_sync_state WHERE id = 'sync-1'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "email_state")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_delivery_joins_the_local_event_source_sync() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(new_mail).await;
+        let state = ready(&database, &fake, true).await;
+        let (_subscription, mut events) = listen(&state, "sub-1");
+        enqueue(
+            &state,
+            changed("Email", "2026-05-13T09:00:00.000Z", None),
+            None,
+        );
+        on_delivery(&state, "acct-1", OWNER, vec!["gaaaaab".into()]);
+        let published = collect(&mut events, 1).await;
+        stop(&state);
+        assert_eq!(email_changes(&fake), 1, "one live sync for both");
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].sync.as_ref().unwrap().email.created, ["in-1"]);
+        assert_eq!(
+            body_fetches(&fake, &json!(["gaaaaab"])),
+            0,
+            "the live sync files invitations itself"
+        );
+    }
+
+    #[tokio::test]
+    async fn opted_in_offline_receipts_coalesce_without_consuming_the_subscribers_delta() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(new_mail).await;
+        let mut state = ready(&database, &fake, true).await;
+        on_delivery(&state, "acct-1", OWNER, vec!["gaaaaac".into()]);
+        assert!(
+            state
+                .mail_realtime
+                .with(|inner| inner.pending.is_empty())
+                .unwrap(),
+            "no offline reads by default"
+        );
+        std::sync::Arc::make_mut(&mut state.config).mail_receipt_polling = true;
+        for _ in 0..2 {
+            on_delivery(&state, "acct-1", OWNER, vec!["gaaaaab".into()]);
+        }
+        wait_for(|| body_fetches(&fake, &json!(["gaaaaab"])) == 1).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(body_fetches(&fake, &json!(["gaaaaab"])), 1);
+        assert_eq!(email_changes(&fake), 0, "no sync consumes the stored state");
+        assert_eq!(stored_email_state(&database).await, "email-state-1");
+    }
+
+    #[tokio::test]
+    async fn a_receipt_sync_that_finds_nothing_publishes_nothing() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| unchanged(method)).await;
+        let state = ready(&database, &fake, true).await;
+        let (_subscription, mut events) = listen(&state, "sub-1");
+        on_delivery(&state, "acct-1", OWNER, vec!["gaaaaab".into()]);
+        wait_for(|| email_changes(&fake) == 1).await;
+        let published = collect(&mut events, 0).await;
+        stop(&state);
+        assert_eq!(email_changes(&fake), 1, "the delivery was synced");
+        assert!(published.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_sweep_makes_one_request_per_mailbox() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| unchanged(method)).await;
+        let state = ready(&database, &fake, true).await;
+        let polling = start(state.clone());
+        wait_for(|| !crate::mail::sync::tests::jmap_requests(&fake).is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        polling.abort();
+        let requests = crate::mail::sync::tests::jmap_requests(&fake);
+        assert_eq!(requests.len(), 1, "only the batched check");
+        assert_eq!(
+            requests[0]["methodCalls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|call| call[0].clone())
+                .collect::<Vec<_>>(),
+            [json!("Email/changes"), json!("Mailbox/changes")]
         );
     }
 

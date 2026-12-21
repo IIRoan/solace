@@ -395,17 +395,16 @@ pub struct LinkedMailbox {
     pub stalwart_account_id: String,
 }
 
-/// The linked entry whose unique `column` (Stalwart account id or address) equals `value`.
+/// Only the delivered account identifies the owner. The envelope may list multiple recipients.
 pub async fn linked_mailbox<C: ConnectionTrait>(
     db: &C,
-    column: mail_directory_entry::Column,
-    value: &str,
+    account_id: &str,
 ) -> Result<Option<LinkedMailbox>, DbErr> {
     let row: Option<(Option<String>, String)> = mail_directory_entry::Entity::find()
         .select_only()
         .column(mail_directory_entry::Column::UserId)
         .column(mail_directory_entry::Column::StalwartAccountId)
-        .filter(column.eq(value))
+        .filter(mail_directory_entry::Column::StalwartAccountId.eq(account_id))
         .into_tuple()
         .one(db)
         .await?;

@@ -1409,7 +1409,7 @@ pub mod tests {
         state.db.execute_unprepared(sql).await.unwrap();
     }
 
-    async fn insert_user(state: &AppState, id: &str, email: &str) {
+    pub async fn insert_user(state: &AppState, id: &str, email: &str) {
         exec(
             state,
             &format!(
@@ -1432,7 +1432,7 @@ pub mod tests {
         .await;
     }
 
-    async fn seed_entry(
+    pub async fn seed_entry(
         state: &AppState,
         id: &str,
         email: &str,
@@ -1479,6 +1479,10 @@ pub mod tests {
 
     /// A valid cached bearer for the owner.
     pub fn cache_token(state: &AppState, access_token: &str) {
+        cache_token_for(state, OWNER, access_token);
+    }
+
+    pub fn cache_token_for(state: &AppState, user_id: &str, access_token: &str) {
         let expires_at = u64::try_from(instant::unix_millis(instant::now()) / 1000).unwrap() + 3600;
         let token = MailAccessToken {
             access_token: access_token.into(),
@@ -1486,7 +1490,7 @@ pub mod tests {
             expires_at,
         };
         state.mail_cache.tokens.lock().unwrap().slots.insert(
-            OWNER.into(),
+            user_id.into(),
             Arc::new(tokio::sync::Mutex::new(Some(CachedToken {
                 expires_at_ms: i64::try_from(expires_at).unwrap() * 1000,
                 token,

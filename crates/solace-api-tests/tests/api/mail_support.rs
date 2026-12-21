@@ -238,6 +238,15 @@ impl Mailbox {
         &self.signup.stalwart_account_id.0
     }
 
+    /// Stalwart's delivery telemetry reports the account as a number, while JMAP uses its base32 text.
+    pub fn telemetry_account_id(&self) -> u32 {
+        encodify::base32::STALWART
+            .decode_u64(self.account_id())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    }
+
     /// JMAP through the backend proxy, authorized by the session alone.
     pub async fn jmap(&mut self, method_calls: Value) -> Value {
         ok(self
