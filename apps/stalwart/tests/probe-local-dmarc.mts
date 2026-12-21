@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 
+import { planEntry } from "./plan.mts";
 import { CORE, getSession, jmapClient, MAIL, PASSWORD, podman, waitUntil, withTarget } from "./probe-subject-search.mts";
 
 const { values } = parseArgs({ options: { image: { type: "string", default: "localhost/solace-test-stalwart" } } });
@@ -30,11 +31,15 @@ await withTarget(values.image, async ({ base, server }) => {
     "@type": "User", name: "person", domainId: domains.list.find((entry) => entry.name === domain)?.id,
     roles: { "@type": "User" }, credentials: { 0: { "@type": "Password", secret: PASSWORD } },
   });
-  const [settings, users, reload] = await admin(
+  // Only this isolated server uses the production route with a local DNS resolver and no Internet access.
+  const { route } = planEntry<{ route: object }>("MtaOutboundStrategy").value;
+  const [settings, users, routes, reload] = await admin(
     ["x:DnsResolver/set", { update: { singleton: resolver } }],
     ["x:Account/set", { create: { person: account("solace.test"), other: account("example.com") } }],
+    ["x:MtaOutboundStrategy/set", { update: { singleton: { route } } }],
     ["x:Action/set", { create: { reload: { "@type": "ReloadSettings" } } }],
   );
+  assert.ok(routes.updated && "singleton" in routes.updated);
   assert.ok(settings.updated && "singleton" in settings.updated);
   assert.ok(users.created?.person && users.created?.other);
   assert.ok(reload.created?.reload);
@@ -52,7 +57,7 @@ await withTarget(values.image, async ({ base, server }) => {
     const drafts = boxes.list.find((item) => item.role === "drafts")?.id;
     assert.ok(drafts);
     const to = [{ email: RECIPIENT }];
-    if (mixed) to.push({ email: "outside@example.invalid" }); // The test server blackholes remote recipients.
+    if (mixed) to.push({ email: "outside@example.invalid" });
     const email = {
       mailboxIds: { [drafts]: true }, keywords: { $draft: true }, from: [{ email: from }], to, subject,
       "header:Authentication-Results:asText": "original.invalid; dmarc=pass header.from=solace.test policy.dmarc=reject",
@@ -89,5 +94,22 @@ await withTarget(values.image, async ({ base, server }) => {
   const missingKey = await deliver("person@example.com", "Unpublished key");
   assert.doesNotMatch(missingKey, /dmarc=pass/);
   assert.match(missingKey, /dmarc=fail/);
+
+  const sender = "person@solace.test";
+  const senderInbox = jmapClient(base, [CORE, MAIL], sender);
+  const senderId = (await getSession(base, sender)).primaryAccounts[MAIL];
+  const [boxes] = await senderInbox(["Mailbox/get", { accountId: senderId }]);
+  const senderInboxId = boxes.list.find((box) => box.role === "inbox")?.id;
+  assert.ok(senderInboxId);
+  const signature = "header:DKIM-Signature:asText:all";
+  const [report] = await waitUntil(async () => {
+    const [found] = await senderInbox(["Email/query", { accountId: senderId, filter: { inMailbox: senderInboxId } }]);
+    assert.equal(found.ids.length, 1, "the failed external recipient should generate one local report");
+    const [received] = await senderInbox(["Email/get", { accountId: senderId, ids: found.ids, properties: ["from", signature] }]);
+    return received.list;
+  });
+  assert.ok(Array.isArray(report.from) && report.from.length === 1);
+  assert.equal(report.from[0].email, "MAILER-DAEMON@solace.test");
+  assert.match(String(report[signature]), /\bd=solace\.test\b/);
 });
-console.log("Internal DMARC checked for system mail, personal mail, mixed recipients, a different author and a missing key.");
+console.log("Internal DMARC, mixed recipients and a signed local report for failed direct delivery passed.");

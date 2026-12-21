@@ -178,9 +178,6 @@ spec:
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
           volumeMounts:
-            - mountPath: /etc/relay-secondary
-              name: standby-relay
-              readOnly: true
             - mountPath: /etc/mail-database-ca
               name: mail-database-ca
               readOnly: true
@@ -217,10 +214,6 @@ spec:
         - name: logs
           persistentVolumeClaim:
             claimName: stalwart-a-logs
-        - name: standby-relay
-          secret:
-            defaultMode: 288
-            secretName: mail-standby-relay-tls
         - name: mail-database-ca
           secret:
             defaultMode: 420

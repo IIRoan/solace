@@ -134,13 +134,12 @@ jobs:
           mkdir -m 700 "$DOCKER_CONFIG"
           printf '%s\n' "$CHAINGUARD_DOCKER_CONFIG" > "$DOCKER_CONFIG/config.json"
           chmod 600 "$DOCKER_CONFIG/config.json"
-          relay="$RUNNER_TEMP/solace-test-relay"
+          database_ca="$RUNNER_TEMP/solace-test-database-ca"
           gateway="$RUNNER_TEMP/solace-gateway"
-          mkdir -p "$relay"
+          mkdir -p "$database_ca"
           openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=disposable-ci -days 1 \
-            -keyout "$relay/client.key" -out "$relay/ca.crt"
-          cat "$relay/ca.crt" "$relay/client.key" > "$relay/client.pem"
-          printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$relay/resolv.conf"
+            -keyout /dev/null -out "$database_ca/ca.crt"
+          printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$database_ca/resolv.conf"
           while IFS= read -r image; do
             docker build --build-arg GATEWAY_IMAGE="$image" -t solace-gateway-check \
               -f apps/stalwart/test-env/Dockerfile.gateway apps/stalwart/test-env
@@ -150,7 +149,7 @@ jobs:
               --add-host solace-api.solace-mail.svc.cluster.local:127.0.0.1 \
               -e HAPROXY_TEST_BINARY=haproxy -e SOLACE_GATE_CONFIG_DIR=/gateway \
               -v "$GITHUB_WORKSPACE/apps/stalwart:/work:ro" \
-              -v "$gateway:/gateway:ro" -v "$relay:/etc/relay-secondary:ro" -v "$relay/resolv.conf:/etc/resolv.conf:ro" \
+              -v "$gateway:/gateway:ro" -v "$database_ca:/etc/mail-database-ca:ro" -v "$database_ca/resolv.conf:/etc/resolv.conf:ro" \
               -v "$(command -v bun):/usr/local/bin/bun:ro" \
               --workdir /work --entrypoint bun solace-gateway-check \
               test --timeout 120000 ./tests/backend-gate.test.mts ./tests/postgres-tls.test.mts
@@ -173,8 +172,6 @@ jobs:
         run: bun test scripts/tests/ci-heal.test.ts
       - name: Check security.txt copies match and are not about to expire
         run: bun test scripts/tests/security-txt.test.ts
-      - name: Check the primary mail relay return route and rollback
-        run: bun test scripts/tests/postfix-return-route.test.ts
 
   # Branch protection requires Tests even when a prerequisite fails or is skipped.
   test:
@@ -277,7 +274,7 @@ jobs:
           -v "$(command -v bun):/usr/local/bin/bun:ro"
           --workdir /work --entrypoint bun
           localhost/solace-test-stalwart
-          test --timeout 120000 ./tests/admin-gate.test.mts ./tests/backend-gate.test.mts ./tests/postfix-return-route.test.mts
+          test --timeout 120000 ./tests/admin-gate.test.mts ./tests/backend-gate.test.mts
 
       # Memory budgets stay local: shared runners' RSS is too noisy for fixed MiB limits.
       - name: Run cargo xtask check

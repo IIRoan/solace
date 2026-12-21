@@ -33,6 +33,21 @@ describe("MailExchangerPlanTests", () => {
   type Settings = { mailExchangers: Record<string, { hostname: string }> };
   type Domain = { name: string; certificateManagement: { subjectAlternativeNames: Record<string, boolean> } };
 
+  it("keeps local mail local and delivers remote mail to MX hosts with each worker's public greeting", () => {
+    const { route, connection } = planEntry<{ route: object; connection: object }>("MtaOutboundStrategy").value;
+    assert.deepEqual(route, { match: { 0: { if: "is_local_domain(rcpt_domain)", then: "'local'" } }, else: "'mx'" });
+    const strategies = Object.values(planEntry<Record<string, { name: string; ehloHostname: string }>>("MtaConnectionStrategy").value);
+    const hosts = Object.values(planEntry<Settings>("SystemSettings").value.mailExchangers);
+    assert.deepEqual(connection, {
+      match: { 0: { if: "system('node_hostname') == 'mail-b.solace.internal'", then: "'solace-mx2'" } },
+      else: "'solace-mx'",
+    });
+    assert.deepEqual(Object.fromEntries(strategies.map(({ name, ehloHostname }) => [name, ehloHostname])), {
+      "solace-mx": hosts[0].hostname,
+      "solace-mx2": hosts[1].hostname,
+    });
+  });
+
   it("the ACME provider uses a bare email address for certificate notices", () => {
     const providers = planEntry<Record<string, { contact: Record<string, boolean> }>>("AcmeProvider").value;
     assert.deepEqual(Object.values(providers).map(({ contact }) => contact), [{ "postmaster@solace.onl": true }]);
