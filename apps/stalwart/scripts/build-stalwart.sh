@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-STALWART_COMMIT=0457bd74453630e61a9ade49e5587e3aa889119c
+STALWART_COMMIT=afc56f6ed00d7cf58a03fff6d44afeff26f24ce4
 
 git init /src
 cd /src
