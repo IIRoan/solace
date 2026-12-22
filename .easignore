@@ -5,6 +5,10 @@
 !/apps/native-mail/**
 /packages/ui/**
 !/packages/ui/package.json
+!/packages/ui/src/
+!/packages/ui/src/font/
+!/packages/ui/src/font/inter-font/
+!/packages/ui/src/font/inter-font/LICENSE.txt
 
 # Native builds do not use local agent checkouts or server infrastructure.
 /.claude
@@ -103,3 +107,7 @@ yarn-error.*
 /apps/native-*/ios
 /apps/native-*/android
 credentials.json
+
+# Generated license inventories
+packages/calendar-core/src/third-party-notices.json
+apps/web/app/licenses/server-notices.json

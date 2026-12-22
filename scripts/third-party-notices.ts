@@ -1,6 +1,7 @@
-/** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry; `--check` only compares. */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+/** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry. */
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { execFileSync } from "node:child_process";
 
 const ROOT = join(import.meta.dir, "..");
 const OUTPUT = join(ROOT, "packages/calendar-core/src/third-party-notices.json");
@@ -12,6 +13,7 @@ const AGPL_COMPATIBLE = new Set([
   "0BSD",
   "Apache-2.0",
   "BlueOak-1.0.0",
+  "BSL-1.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "CC-BY-4.0",
@@ -33,6 +35,43 @@ const EXTRA_PACKAGES = [
   { name: "postal-mime (HTML entity data)", version: "2.7.4", license: "MIT-0", file: "packages/calendar-core/src/vendor/postal-mime-LICENSE.txt" },
   { name: "Inter", version: "4.1", license: "OFL-1.1", file: "packages/ui/src/font/inter-font/LICENSE.txt" },
 ];
+
+// Reviewed native releases. Check these files when upgrading React Native or QuickCrypto.
+const native = [
+  ["Boost", "1.83.0", "BSL-1.0", "boost"],
+  ["Boost", "1.84.0", "BSL-1.0", "boost"],
+  ["double-conversion", "1.1.6", "BSD-3-Clause", "double-conversion"],
+  ["fast_float", "8.0.0", "MIT", "fast_float"],
+  ["fmt", "12.1.0", "MIT", "fmt"],
+  ["Folly", "2024.11.18.00", "Apache-2.0 AND MIT", "folly"],
+  ["glog", "0.3.5", "BSD-3-Clause", "glog"],
+  ["Hermes", "260318099.0.5", "MIT", "hermes"],
+  ["OpenSSL", "3.6.2", "Apache-2.0", "openssl"],
+] as const;
+
+// Both Metro processes can start at once. Readers must only see complete inventories.
+function writeInventory(path: string, data: unknown) {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(data) + "\n", { flag: "wx" });
+  renameSync(temp, path);
+}
+
+function writeServerNotices() {
+  const tree = process.env.SOLACE_SERVER_TREE
+    ? readFileSync(process.env.SOLACE_SERVER_TREE, "utf8")
+    : execFileSync("sh", ["scripts/licenses/server.sh"], { cwd: ROOT, encoding: "utf8" });
+  const crates = new Map<string, string>();
+  for (const line of tree.split(/\r?\n/)) {
+    if (!line || line.includes(`(${ROOT}/`)) continue;
+    const match = line.replace(/ \(\*\)$/, "").match(/^([\w-]+) v(\S+)(?: \(proc-macro\))?\|(.+)$/);
+    if (!match) throw new Error(`Missing server license or unexpected Cargo output: ${line}`);
+    crates.set(`${match[1]}@${match[2]}`, match[3]);
+  }
+  const installer = readFileSync(join(ROOT, "apps/stalwart/scripts/install-stalwart.sh"), "utf8");
+  const release = installer.match(/releases\/download\/(stalwart-[^/]+)\//)?.[1];
+  if (!release || !crates.size) throw new Error("Missing server notices");
+  writeInventory(join(ROOT, "apps/web/app/licenses/server-notices.json"), { release, crates: Object.fromEntries([...crates].sort()) });
+}
 
 interface PackageJson {
   name: string;
@@ -195,6 +234,14 @@ function collectNotices(): { notices: Notice[]; rejected: string[]; stale: strin
     const { copyright, body } = splitLicense(readFileSync(join(ROOT, extra.file), "utf8"));
     byId.set(`${extra.name}@${extra.version}`, { name: extra.name, version: extra.version, license: extra.license, copyright, body });
   }
+  for (const wrapper of ["react-native@0.88.1", "react-native-quick-crypto@1.1.9"]) {
+    if (!byId.has(wrapper)) throw new Error(`Review native licenses after replacing ${wrapper}`);
+  }
+  for (const [name, version, license, file] of native) {
+    const body = readFileSync(join(import.meta.dir, "licenses", file + ".txt"), "utf8").trim();
+    if (!body || !isAgplCompatible(license)) rejected.push(name);
+    byId.set(`${name}@${version}`, { name, version, license, body, copyright: [] });
+  }
   return { notices: [...byId.values()], rejected, stale };
 }
 
@@ -248,15 +295,7 @@ if (import.meta.main) {
     console.error(`Licenses not compatible with AGPL-3.0 (see AGENTS.md §2):\n  ${rejected.sort().join("\n  ")}`);
     process.exit(1);
   }
-  const output = `${JSON.stringify({ groups: groupNotices(notices) }, null, 1)}\n`;
-  if (process.argv.includes("--check")) {
-    const current = existsSync(OUTPUT) ? readFileSync(OUTPUT, "utf8") : "";
-    if (current !== output) {
-      console.error(`${relative(ROOT, OUTPUT)} is stale; run \`bun run notices\` and commit it.`);
-      process.exit(1);
-    }
-  } else {
-    writeFileSync(OUTPUT, output);
-    console.log(`Wrote ${notices.length} packages to ${relative(ROOT, OUTPUT)}`);
-  }
+  if (process.argv.includes("--web")) writeServerNotices();
+  writeInventory(OUTPUT, { groups: groupNotices(notices) });
+  console.log(`Wrote ${notices.length} client entries to ${relative(ROOT, OUTPUT)}`);
 }

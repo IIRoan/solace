@@ -5,6 +5,7 @@ apps/backend/tests/fixtures/ics/** -text
 packages/api-contracts/openapi.json linguist-generated
 packages/api-contracts/src/generated/** linguist-generated
 apps/backend/src/db/entities/** linguist-generated
+scripts/licenses/*.txt linguist-vendored
 # Formats a platform dictates; GitHub's language bar counts only TypeScript and Rust.
 *.css -linguist-detectable
 *.html -linguist-detectable

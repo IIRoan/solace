@@ -62,3 +62,7 @@ webmail/
 
 # Rust build output
 /target
+
+# Generated license inventories
+packages/calendar-core/src/third-party-notices.json
+apps/web/app/licenses/server-notices.json

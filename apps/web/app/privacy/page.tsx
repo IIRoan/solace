@@ -240,9 +240,12 @@ export default function PrivacyPage() {
           <p className="mt-3">
             Cleanup runs hourly in bounded batches, so these windows describe
             when records become eligible for removal, rather than an exact
-            deletion time. Infrastructure backups and provider operational
-            records can outlast deletion from the live service; removing live
-            data does not erase independent copies already held by a recipient.
+            deletion time.
+          </p>
+          <p className="mt-3">
+            Solace keeps a 14-day recovery window for the app and mail
+            databases. Encrypted backups and provider operational records can
+            still contain data after you delete it from the live service.
           </p>
           <p className="mt-3">
             To delete your account, open the account drawer in either app,
@@ -335,7 +338,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 3 December 2026.</p>
+      <p className="mt-2">Last updated 22 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller
@@ -476,10 +479,19 @@ function PrivacyRights({ contact }: { contact: string | null }) {
 const SUBPROCESSORS: ReadonlyArray<readonly [string, string, string]> = [
   [
     "Webdock.io ApS",
-    "Denmark, where your data is stored",
-    "Hosts the API, databases, mail storage, notification worker and profile pictures, and runs the relay servers that send and receive internet mail; their connection and delivery logs include IP and email addresses",
+    "Denmark (primary hosting)",
+    "Hosts the website, API, databases, mail, profile pictures and notification service. The mail servers send and receive email and log IP and email addresses for delivery.",
   ],
-  ["Vercel Inc.", "United States", "Serves the website"],
+  [
+    "Cloudflare, Inc.",
+    "United States (global network)",
+    "Provides DNS and routes HTTPS requests to the website, API and mail service. Cloudflare processes your IP address and request data to deliver and protect these services.",
+  ],
+  [
+    "Storj",
+    "Distributed storage network",
+    "Stores backups for disaster recovery. Solace encrypts the backups before uploading them to Storj.",
+  ],
   [
     "650 Industries, Inc. (Expo)",
     "United States",

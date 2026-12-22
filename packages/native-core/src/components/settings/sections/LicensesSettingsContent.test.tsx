@@ -95,6 +95,16 @@ describe("open source licenses page", () => {
     );
   });
 
+  it("credits the map icons and includes native library licenses", () => {
+    expect(container.textContent).toContain("Apple Maps and Google Maps");
+    const index = THIRD_PARTY_LICENSE_GROUPS.findIndex((entry) =>
+      entry.packages.some((pkg) => pkg.name === "OpenSSL"),
+    );
+    act(() => groupRow(index).click());
+    expect(container.textContent).toContain("OpenSSL");
+    expect(container.textContent).toContain("Apache License");
+  });
+
   it("lists every license group collapsed", () => {
     expect(container.querySelectorAll("button[aria-expanded]").length).toBe(
       THIRD_PARTY_LICENSE_GROUPS.length,

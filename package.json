@@ -9,6 +9,7 @@
     "packages/*"
   ],
   "scripts": {
+    "postinstall": "if [ -f scripts/third-party-notices.ts ]; then bun run notices; fi",
     "build": "cd apps/web && bun run build && cargo build --release -p solace-server -p solace-notifications",
     "build:backend": "cargo build --release -p solace-server",
     "start:backend": "./target/release/solace-server",
@@ -23,7 +24,7 @@
     "dev:mobile": "bun run ./scripts/dev-mobile.ts",
     "cloudflared": "bun run ./scripts/cloudflared.ts",
     "dev:notifications": "cargo xtask dev notifications",
-    "lint": "bun run check:rules && bun run notices --check && bun run --cwd packages/mail-editor check:webview && bun run --cwd packages/mail-reader check:webview && cd apps/web && bun run lint && cd ../native-calendar && bun run lint && cd ../native-mail && bun run lint && cd ../../packages/native-core && bun run lint && cd ../ui && bun run lint",
+    "lint": "bun run check:rules && bun run notices && bun run --cwd packages/mail-editor check:webview && bun run --cwd packages/mail-reader check:webview && cd apps/web && bun run lint && cd ../native-calendar && bun run lint && cd ../native-mail && bun run lint && cd ../../packages/native-core && bun run lint && cd ../ui && bun run lint",
     "check:rules": "bun run scripts/check-repo-rules.ts",
     "sender-logos": "bun run scripts/sender-logos.ts",
     "notices": "bun run scripts/third-party-notices.ts",

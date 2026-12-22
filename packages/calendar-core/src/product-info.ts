@@ -13,6 +13,9 @@ export const PRODUCT_SOURCE_URL = product.sourceUrl;
 export const PRODUCT_LICENSE_NOTICE =
   "Solace is free software: you can use, study, share and change it under the GNU Affero General Public License, version 3. Its source code is public.";
 
+export const MAP_ICON_NOTICE =
+  "The Apple Maps and Google Maps icons in Lists come from Wikimedia Commons. The trademarks belong to Apple and Google respectively.";
+
 /** Without a recovery kit, support is the only way back into an account. */
 export const FORGOT_PASSWORD_NOTICE = `No recovery kit? Email ${product.supportEmail} from a different email address and include your Solace address.`;
 
