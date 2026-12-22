@@ -16,4 +16,4 @@ Solace is free software, licensed under the [GNU Affero General Public License v
 
 The mail server uses Stalwart under AGPL-3.0-only. Its [build recipe](apps/stalwart/Dockerfile.binary) packages the source alongside the binary and applies Solace’s patches for [subject search](apps/stalwart/stalwart-subject-search.patch) and [DMARC verification](apps/stalwart/stalwart-local-dmarc.patch).
 
-Third-party packages keep their own licenses. `bun run notices` checks that each is AGPL-compatible and regenerates the notices shown on [solace.onl/licenses](https://solace.onl/licenses) and in each app's Open source licenses page. The Inter font is under the [SIL Open Font License](packages/ui/src/font/inter-font/LICENSE.txt).
+See [Solace’s licenses and credits](https://solace.onl/licenses) for client packages, native libraries, artwork and server dependencies. The Inter font is under the [SIL Open Font License](packages/ui/src/font/inter-font/LICENSE.txt).

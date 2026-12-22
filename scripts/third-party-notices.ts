@@ -1,6 +1,8 @@
 /** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry; `--check` only compares. */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { nativeNotices } from "./licenses/native";
+import { serverNotices } from "./licenses/server";
 
 const ROOT = join(import.meta.dir, "..");
 const OUTPUT = join(ROOT, "packages/calendar-core/src/third-party-notices.json");
@@ -12,6 +14,7 @@ const AGPL_COMPATIBLE = new Set([
   "0BSD",
   "Apache-2.0",
   "BlueOak-1.0.0",
+  "BSL-1.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "CC-BY-4.0",
@@ -195,6 +198,11 @@ function collectNotices(): { notices: Notice[]; rejected: string[]; stale: strin
     const { copyright, body } = splitLicense(readFileSync(join(ROOT, extra.file), "utf8"));
     byId.set(`${extra.name}@${extra.version}`, { name: extra.name, version: extra.version, license: extra.license, copyright, body });
   }
+  for (const entry of nativeNotices(ROOT)) {
+    const id = `${entry.name}@${entry.version}`;
+    if (!isAgplCompatible(entry.license)) rejected.push(id);
+    byId.set(id, entry);
+  }
   return { notices: [...byId.values()], rejected, stale };
 }
 
@@ -249,7 +257,10 @@ if (import.meta.main) {
     process.exit(1);
   }
   const output = `${JSON.stringify({ groups: groupNotices(notices) }, null, 1)}\n`;
-  if (process.argv.includes("--check")) {
+  const check = process.argv.includes("--check");
+  const server = serverNotices(ROOT, check);
+  if (server) writeFileSync(server.path, server.text);
+  if (check) {
     const current = existsSync(OUTPUT) ? readFileSync(OUTPUT, "utf8") : "";
     if (current !== output) {
       console.error(`${relative(ROOT, OUTPUT)} is stale; run \`bun run notices\` and commit it.`);
@@ -257,6 +268,6 @@ if (import.meta.main) {
     }
   } else {
     writeFileSync(OUTPUT, output);
-    console.log(`Wrote ${notices.length} packages to ${relative(ROOT, OUTPUT)}`);
+    console.log(`Wrote ${notices.length} client entries to ${relative(ROOT, OUTPUT)}`);
   }
 }

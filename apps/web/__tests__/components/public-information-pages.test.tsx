@@ -94,7 +94,15 @@ it("publishes the AGPL notice, the source, artwork credits and the bundled packa
   expect(gracileLink?.getAttribute("rel")).toContain("noopener");
   expect(page.textContent).toContain("non-commercial project built for private");
   expect(page.textContent).toContain("not covered by Solace's AGPL-3.0 license");
-  expect(page.textContent).toContain("openpgp");
+  expect(page.textContent).toContain("Apple Maps and Google Maps");
+  const apps = page.querySelector("#licenses-third-party")?.parentElement;
+  for (const name of ["OpenSSL", "Boost", "Hermes", "Folly", "openpgp"]) {
+    expect(apps?.textContent).toContain(name);
+  }
+  const server = page.querySelector('section[aria-labelledby="licenses-server"]');
+  expect(server).not.toBeNull();
+  expect(server?.querySelector('a[href*="/releases/tag/stalwart-"]')).toBeTruthy();
+  expect(server?.querySelector('a[href^="https://docs.rs/crate/axum/"]')).toBeTruthy();
   expect(page.textContent).toContain("Permission is hereby granted");
   expect(page.textContent).not.toContain("gsap");
 });
