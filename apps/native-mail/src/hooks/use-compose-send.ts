@@ -110,7 +110,7 @@ function confirmDismiss({ sent, saved, hasAttachments }: FailedSend, open: () =>
     sent?.title ?? lossTitle,
     sent ? `${sent.advice} ${detail}` : detail,
     [
-      { text: "Open message", onPress: open },
+      { text: "Open Message", onPress: open },
       losesContent ? { text: "Discard", style: "destructive", onPress: dismiss } : { text: "Dismiss", onPress: dismiss },
     ],
   );

@@ -81,7 +81,7 @@ it("warns before signing out only while a change is still being saved", async ()
     );
     expect(await signOutText()).toBe("End this session on this device.");
     await press("[name=change]");
-    expect(await signOutText()).toContain("still being saved");
+    expect(await signOutText()).toContain("aren't saved or sent yet");
     expect(mockSignOut).not.toHaveBeenCalled();
     await act(async () => save());
     expect(await signOutText()).toBe("End this session on this device.");

@@ -1944,17 +1944,24 @@ export class CalendarApiService {
   }
 
   /** `currentPassword` is the derived auth key; each attempt counts against a small budget, so nothing is retried. */
-  async deleteAccount(request: Schema<"DeleteAccountRequest">): Promise<void> {
+  async deleteAccount(
+    request: Schema<"DeleteAccountRequest">,
+  ): Promise<{ confirmed: boolean }> {
     try {
       await this.client.delete<Schema<"DeleteAccountResponse">>(
         "/api/account",
         { retries: 0, timeout: DELETE_ACCOUNT_TIMEOUT_MS },
         request,
       );
+      return { confirmed: true };
     } catch (error) {
       const failure = this.transformError(error, "Failed to delete account");
       // Another request already deleted it, which is what this one asked for.
-      if (failure.statusCode === 404 && failure.message === ACCOUNT_GONE_MESSAGE) return;
+      if (failure.statusCode === 404 && failure.message === ACCOUNT_GONE_MESSAGE) {
+        return { confirmed: true };
+      }
+      // The session ends with the account, so this is what a retry hears after a lost answer, or an expired session.
+      if (failure.statusCode === 401) return { confirmed: false };
       throw failure;
     }
   }

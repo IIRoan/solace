@@ -2,7 +2,11 @@ import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePreventRemove } from "expo-router";
 import { getErrorMessage } from "@workspace/calendar-core";
-import { DELETE_ACCOUNT_NOTICE } from "@workspace/calendar-core/product-info";
+import {
+  ACCOUNT_DELETED_NOTICE,
+  DELETE_ACCOUNT_NOTICE,
+  DELETION_UNCONFIRMED_NOTICE,
+} from "@workspace/calendar-core/product-info";
 import { createE2eeModule } from "@workspace/e2ee";
 import { useSheetLock } from "@workspace/native-core/components/BottomSheet";
 import {
@@ -36,9 +40,9 @@ export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
   const { toast } = useToast();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [stage, setStage] = useState<"form" | "deleting" | "deleted">("form");
+  const [stage, setStage] = useState<"form" | "deleting" | "leaving">("form");
   const isPending = stage !== "form";
-  // A refusal shows only here; once the account is gone, signing out must be free to leave.
+  // A refusal shows only here; once the session is over, signing out must be free to leave.
   const isLocked = stage === "deleting";
   useSheetLock(isLocked);
 
@@ -48,17 +52,29 @@ export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
 
   const deleteAccount = async () => {
     const e2ee = createE2eeModule(createNativeCryptoProvider());
-    await calendarApiService.deleteAccount({
+    const { confirmed } = await calendarApiService.deleteAccount({
       currentPassword: await e2ee.deriveAuthKey(password, user?.email ?? ""),
     });
-    setStage("deleted");
+    setStage("leaving");
     queryClient.clear();
-    await signOut().catch(() => {
-      toast("Your account is deleted, but this device could not be cleared", "error");
-    });
+    if (!confirmed) {
+      // The sign-in screen shows this notice, and the session is over even when clearing the device fails.
+      await signOut(DELETION_UNCONFIRMED_NOTICE).catch(() => undefined);
+      return;
+    }
+    // Shown only after signing out, because no toast outlives the session it was shown in.
+    await signOut().then(
+      () => toast(ACCOUNT_DELETED_NOTICE),
+      () =>
+        toast(
+          `${ACCOUNT_DELETED_NOTICE} Some data may still be on this device. Delete the app to remove it.`,
+          "error",
+        ),
+    );
   };
 
   const submit = () => {
+    if (isPending) return;
     if (!password) {
       setError("Enter your password.");
       return;
@@ -85,6 +101,8 @@ export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
                 setError(null);
               }}
               editable={!isPending}
+              returnKeyType="done"
+              onSubmitEditing={submit}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}

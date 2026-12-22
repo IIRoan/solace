@@ -8,9 +8,9 @@ import type { EventSheetStyles } from "./event-sheet-styles";
 export type RecurringScope = RecurrenceEditScope & RecurrenceDeleteScope;
 
 const TITLES = {
-  edit: "Edit recurring event",
-  reschedule: "Reschedule recurring event",
-  delete: "Delete recurring event",
+  edit: "Edit repeating event",
+  reschedule: "Change repeating event",
+  delete: "Delete repeating event",
 };
 
 const SCOPE_OPTIONS: { label: string; scope: RecurringScope }[] = [

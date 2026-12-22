@@ -103,6 +103,7 @@ jest.mock("@workspace/native-core/components/WorkspaceLoadingScreen", () => ({
     active: boolean;
     message: string;
     recovery: {
+      canRetry: boolean;
       retrying: boolean;
       signingOut: boolean;
       onRetry: () => void;
@@ -114,7 +115,9 @@ jest.mock("@workspace/native-core/components/WorkspaceLoadingScreen", () => ({
         <p role="status">{message}</p>
         {recovery ? (
           <>
-            <button aria-label="Try now" disabled={recovery.retrying || recovery.signingOut} onClick={recovery.onRetry} />
+            {recovery.canRetry ? (
+              <button aria-label="Try now" disabled={recovery.retrying || recovery.signingOut} onClick={recovery.onRetry} />
+            ) : null}
             <button aria-label="Sign out" disabled={recovery.signingOut} onClick={recovery.onSignOut} />
           </>
         ) : null}
@@ -651,7 +654,7 @@ it("starts again at once on Try now and keeps the way out in place while it runs
   expect(button("Try now")).toBeNull();
 });
 
-it("offers a way out of a first attempt only once it drags on", async () => {
+it("offers a way out of a first attempt only once it drags on, and Try now only once it failed", async () => {
   jest.useFakeTimers();
   signIn("fresh");
   await renderGuard();
@@ -661,7 +664,8 @@ it("offers a way out of a first attempt only once it drags on", async () => {
   expect(button("Sign out")).toBeNull();
 
   await act(async () => jest.advanceTimersByTime(1));
-  expect(button("Try now")?.disabled).toBe(true);
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("This is taking longer than usual…");
+  expect(button("Try now")).toBeNull();
   expect(button("Sign out")?.disabled).toBe(false);
 });
 

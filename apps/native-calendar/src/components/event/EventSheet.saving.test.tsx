@@ -33,6 +33,7 @@ const mockApi = {
   deleteRecurringEvent: jest.fn<Promise<{ success: boolean }>, [string, string, string?]>(),
 };
 type AlertButton = { text: string; onPress?: () => void };
+const mockToast = jest.fn<void, [string, string?]>();
 const mockAlert = jest.fn<void, [string, string | undefined, AlertButton[]]>();
 
 jest.mock("@workspace/native-core/lib/api", () => ({
@@ -48,7 +49,7 @@ jest.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: mockTheme }) }));
-jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "user-1", email: "owner@solace.test" } }),
 }));
@@ -60,13 +61,14 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 jest.mock("@workspace/native-core/components/ui/loading", () => ({ CenteredLoader: () => <i>loading</i> }));
+jest.mock("@workspace/native-core/components/ui/LoadError", () => ({
+  LoadError: ({ title, onRetry }: { title: string; onRetry: () => void }) => <button name="retry" onClick={onRetry}>{title}</button>,
+}));
 jest.mock("@/hooks/use-event-ics-export", () => ({ useEventIcsExport: () => ({}) }));
 jest.mock("@/hooks/use-categories", () => ({ useCategories: () => ({ data: [] }) }));
 jest.mock("@/hooks/use-reminder-title-encryptor", () => ({ useReminderTitleEncryptor: () => async () => null }));
 jest.mock("./EventDetailsView", () => ({
-  EventDetailsView: ({ event, serverErrors }: { event: CalendarEvent; serverErrors: string[] }) => (
-    <p>{`details ${event.id} ${serverErrors.join()}`}</p>
-  ),
+  EventDetailsView: ({ event }: { event: CalendarEvent }) => <p>{`details ${event.id}`}</p>,
 }));
 jest.mock("./RecurringScopeModal", () => ({
   RecurringScopeModal: ({ onSelect }: { onSelect: (scope: string) => void }) => (
@@ -256,7 +258,7 @@ it.each(["save", "delete"])("refuses to %s an occurrence while its series is bei
     await press("delete");
     await press("this-only");
     await confirmDelete();
-    expect(container.textContent).toContain(SERIES_SAVING_NOTICE);
+    expect(mockToast).toHaveBeenLastCalledWith(SERIES_SAVING_NOTICE, "error");
   }
   await finish();
   await press(action);
@@ -264,7 +266,7 @@ it.each(["save", "delete"])("refuses to %s an occurrence while its series is bei
     await press("this-only");
     await confirmDelete();
   }
-  expect(container.textContent).toContain(SERIES_CHANGED_NOTICE);
+  expect(mockToast).toHaveBeenLastCalledWith(SERIES_CHANGED_NOTICE, "error");
   expect(mockApi.editRecurringEvent).not.toHaveBeenCalled();
   expect(mockApi.deleteRecurringEvent).not.toHaveBeenCalled();
 });
@@ -274,11 +276,13 @@ it("opens no form on an occurrence whose series changed under it, until it is op
   await open({ type: "view", eventId: other.id });
   await press("edit");
   await press("this-only");
-  expect(container.textContent).toBe(`details ${other.id} ${SERIES_SAVING_NOTICE}`);
+  expect(container.textContent).toBe(`details ${other.id}`);
+  expect(mockToast).toHaveBeenLastCalledWith(SERIES_SAVING_NOTICE, "error");
   await finish();
   await press("edit");
   await press("this-only");
-  expect(container.textContent).toBe(`details ${other.id} ${SERIES_CHANGED_NOTICE}`);
+  expect(container.textContent).toBe(`details ${other.id}`);
+  expect(mockToast).toHaveBeenLastCalledWith(SERIES_CHANGED_NOTICE, "error");
 
   await wait();
   await open({ type: "view", eventId: occurrenceOn(18).id });

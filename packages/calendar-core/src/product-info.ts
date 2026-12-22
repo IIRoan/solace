@@ -19,6 +19,10 @@ export const MAP_ICON_NOTICE =
 /** Without a recovery kit, support is the only way back into an account. */
 export const FORGOT_PASSWORD_NOTICE = `No recovery kit? Email ${product.supportEmail} from a different email address and include your Solace address.`;
 
+/** Shown while a new recovery key is on screen, because it cannot be shown again. */
+export const RECOVERY_KEY_ONCE_NOTICE =
+  "This is the only time the key is shown, so save it before you continue.";
+
 /** Shown beside a new recovery key, which the server cannot replace or read back. */
 export const RECOVERY_KIT_NOTICE =
   "Keep this key somewhere safe. Anyone with it and your email can reset your password.";
@@ -37,6 +41,13 @@ export const RECOVERY_KIT_USED_NOTICE =
 /** What deleting an account removes, beside the password both apps ask for first. */
 export const DELETE_ACCOUNT_NOTICE =
   "This permanently deletes your account, your mailbox and all its mail, your calendars, events, passkeys and settings. It can't be undone. Enter your password to confirm.";
+
+/** Shown once the account is gone, where the person lands signed out. */
+export const ACCOUNT_DELETED_NOTICE = "Your account is deleted.";
+
+/** A deletion also ends the session, so its lost answer and an expired session look the same to the app. */
+export const DELETION_UNCONFIRMED_NOTICE =
+  "Your session ended before Solace could confirm the deletion. Sign in to check.";
 
 /** A session that cannot open the account key ends; signing in with the password opens it again. */
 export const SIGN_IN_TO_UNLOCK_NOTICE =

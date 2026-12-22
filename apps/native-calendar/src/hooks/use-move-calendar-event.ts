@@ -60,7 +60,7 @@ function undoTimeChange(
 }
 
 function doneMessage({ undoing, resized }: EventTimeChange): string {
-  if (undoing) return "Event moved back";
+  if (undoing) return resized ? "Event length restored" : "Event moved back";
   return resized ? "Event resized" : "Event moved";
 }
 
@@ -110,19 +110,19 @@ export function useMoveCalendarEvent(timezone: string) {
           : undefined,
       );
     },
-    onError: (err: unknown, { scope }, context) => {
+    onError: (err: unknown, { scope, resized }, context) => {
       if (!context) return;
       const { write } = context;
       const outcome = { failed: true, touched: [scope ? undefined : write.event] };
       if (!settleEventWrite(queryClient, write, outcome)) return;
-      toast(getErrorMessage(err, "Failed to move event"), "error");
+      toast(getErrorMessage(err, resized ? "Failed to resize event" : "Failed to move event"), "error");
     },
   });
 
   /** An older offer would also throw away what was changed after it. */
   const undoMove = (undo: EventTimeChange, write: PendingEventWrite) => {
     if (isLatestEventWrite(write)) mutate(undo);
-    else toast("This event changed again since, so it stays where it is", "error");
+    else toast("This event was changed again, so this can't be undone.", "error");
   };
 
   /** Settles once the grid shows the outcome, so the drag preview never uncovers the old place; it never rejects. */
@@ -146,7 +146,7 @@ export function useMoveCalendarEvent(timezone: string) {
           ? undefined
           : findCachedEvent(queryClient, currentEventId(queryClient, event.id, scope));
         if (!event) {
-          toast(refusal === SERIES_SAVING_NOTICE ? refusal : "This event has changed. Move it again.", "error");
+          toast(refusal === SERIES_SAVING_NOTICE ? refusal : "This event changed in the meantime. Try again.", "error");
           return;
         }
       }

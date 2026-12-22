@@ -1,16 +1,22 @@
 import { createLogger } from "@workspace/logger";
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  isApiError,
   solaceProfileImageQueryKey,
   type UpdateSettingsRequest,
   type UserSettings,
 } from "@workspace/calendar-core";
+import {
+  ACCOUNT_DELETED_NOTICE,
+  DELETION_UNCONFIRMED_NOTICE,
+} from "@workspace/calendar-core/product-info";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { calendarApiService } from "@/lib/calendar-api-service";
+import { leaveDepartureNotice } from "@/lib/departure-notice";
 import { changePasswordWithEnvelope } from "@workspace/calendar-client";
 import { authClient } from "@/lib/auth-client";
 import { signOutAndClearLocalState } from "@/lib/auth-local-state";
+import { beginAuthNavigation } from "@/lib/auth-navigation";
+import { LOGIN_PATH } from "@/lib/app-routes";
 import { e2eeApiService } from "@/lib/e2ee-api-service";
 import { createPasswordEnvelope, deriveAuthKey } from "@/lib/e2ee-crypto";
 import { getEncryptionSession } from "@/lib/e2ee-payloads";
@@ -72,7 +78,20 @@ export async function persistSettingsReset(input: {
   }
 }
 
-/** Throws when the account still exists, so the prompt that asked for the password can say why. */
+/** Clears what this browser keeps of a deleted account and answers with what to tell the person. */
+async function clearDeletedAccount(userId: string): Promise<string> {
+  try {
+    await signOutAndClearLocalState();
+    // Sign-out keeps a key no envelope is known to hold, which only a confirmed deletion makes useless.
+    await deleteStoredE2eeDevice(userId);
+    return ACCOUNT_DELETED_NOTICE;
+  } catch (error) {
+    log.warn("Failed to clear the deleted account", sanitizeContext({ error }));
+    return `${ACCOUNT_DELETED_NOTICE} Some data may still be in this browser. Clear this site's data in your browser to remove it.`;
+  }
+}
+
+/** Signs out once the account is gone or the session ended, and throws while both exist, so the prompt can say why. */
 export async function persistAccountDeletion(input: {
   queryClient: QueryClient;
   userId: string | null;
@@ -82,22 +101,21 @@ export async function persistAccountDeletion(input: {
   if (!input.userId || !input.email) {
     throw new Error("Your session is unavailable. Reload the page and try again.");
   }
-  const currentPassword = await deriveAuthKey(input.password, input.email);
-  const confirmed = await calendarApiService.deleteAccount({ currentPassword }).then(
-    () => true,
-    (error: unknown) => {
-      // The session ends with the account, so a 401 is what a retry hears after a lost answer.
-      if (isApiError(error) && error.statusCode === 401) return false;
-      throw error;
-    },
-  );
-  input.queryClient.clear();
-  await signOutAndClearLocalState();
-  // Only a confirmed deletion makes a key no envelope is known to hold useless; an expired session may still need it.
-  if (confirmed) {
-    await deleteStoredE2eeDevice(input.userId).catch((error: unknown) => {
-      log.warn("Failed to remove the local device key", sanitizeContext({ error }));
-    });
+  const { confirmed } = await calendarApiService.deleteAccount({
+    currentPassword: await deriveAuthKey(input.password, input.email),
+  });
+  // Reserved first, or the page's own session guard opens the login page before this browser is cleared.
+  const finishNavigation = beginAuthNavigation(confirmed ? "/" : LOGIN_PATH);
+  try {
+    input.queryClient.clear();
+    if (confirmed) {
+      leaveDepartureNotice(await clearDeletedAccount(input.userId));
+    } else {
+      leaveDepartureNotice(DELETION_UNCONFIRMED_NOTICE);
+      await signOutAndClearLocalState();
+    }
+  } finally {
+    finishNavigation?.();
   }
 }
 

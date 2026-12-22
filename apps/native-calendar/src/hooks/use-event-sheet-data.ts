@@ -15,7 +15,12 @@ export function useEventSheetData(
   editing: boolean,
 ) {
   const isCreate = mode?.type === "create";
-  const { eventId, event, isLoading: eventLoading } = useEventSheetEvent(mode, visible);
+  const {
+    eventId,
+    event,
+    isLoading: eventLoading,
+    refetch: refetchEvent,
+  } = useEventSheetEvent(mode, visible);
   const { data: calendars, isLoading: calendarsLoading } =
     useEventSheetCalendars(visible);
   const { data: settings } = useEventSheetSettings(visible);
@@ -31,6 +36,7 @@ export function useEventSheetData(
     isCreate,
     eventId,
     event,
+    refetchEvent,
     calendars,
     settings,
     categories,

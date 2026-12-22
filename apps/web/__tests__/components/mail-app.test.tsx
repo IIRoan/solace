@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { UntrustedMailDomainError } from "@workspace/calendar-core";
+import { UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
@@ -521,7 +521,7 @@ jest.mock("@/components/mail/message-reader", () => ({
         </button>
         <button
           type="button"
-          onClick={() => void onSendReply?.("Thanks!", mockQuickReplyFiles)}
+          onClick={() => void Promise.resolve(onSendReply?.("Thanks!", mockQuickReplyFiles)).catch(() => undefined)}
         >
           Send reply
         </button>
@@ -2960,6 +2960,24 @@ describe("MailApp", () => {
       contentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
+  });
+
+  it("asks to try an unanswered quick reply again in the same scope, without a draft it never had", async () => {
+    mockJmapClient.sendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const press = (label: string) =>
+      act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await press("Encrypted hello");
+    await press("Send reply");
+    await waitForExpectation(() => expect(mockToastError.mock.calls.map(([message]) => message)).toEqual([UNKNOWN_SUBMISSION_WITHOUT_DRAFT]));
+    await press("Send reply");
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
+    const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.sendScope);
+    expect(second).toBe(first);
   });
 
   describe("keyword edits against server answers that were read earlier", () => {

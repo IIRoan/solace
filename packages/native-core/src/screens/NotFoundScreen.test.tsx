@@ -43,7 +43,7 @@ it("warns about unsaved changes before it signs out", async () => {
   );
   await act(async () => container.querySelector<HTMLButtonElement>("[aria-label='Sign out']")?.click());
   const [, detail, buttons] = mockAlert.mock.calls[0] ?? [];
-  expect(detail).toContain("still being saved");
+  expect(detail).toContain("aren't saved or sent yet");
   expect(mockSignOut).not.toHaveBeenCalled();
   await act(async () => buttons?.find(({ text }) => text === "Sign Out")?.onPress?.());
   expect(mockSignOut).toHaveBeenCalledTimes(1);

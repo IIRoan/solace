@@ -39,5 +39,8 @@ describe("toast queue", () => {
     expect(toastAnnouncement({ message: "Event deleted", action: { label: "Undo", onPress: jest.fn() } })).toBe(
       "Event deleted. Undo is available at the bottom of the screen.",
     );
+    expect(toastAnnouncement({ message: "The message wasn't sent.", action: { label: "Open", onPress: jest.fn() } })).toBe(
+      "The message wasn't sent. Open is available at the bottom of the screen.",
+    );
   });
 });

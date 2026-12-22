@@ -51,6 +51,7 @@ import { TimelineDraggingEvent } from "./TimelineDraggingEvent";
 import { TimelineEventBlock } from "./TimelineEventBlock";
 import { TimelineSelectedEvent } from "./TimelineSelectedEvent";
 import { timelineMinEventMinutes } from "./timeline-event-content";
+import { timelineEventTime } from "./timeline-event-time";
 import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
 import { useKitEvents } from "./use-kit-events";
 import { useTimelineDrag } from "./use-timeline-drag";
@@ -252,10 +253,11 @@ export const NativeTimelineCalendar = forwardRef<
       <TimelineSelectedEvent
         {...props}
         narrow={view === "week"}
+        time={timelineEventTime(eventsById.get(selectedId ?? ""), resolvedTimezone, timeFormat, theme)}
         onResizeStart={handleResizeStart}
       />
     ),
-    [handleResizeStart, view],
+    [eventsById, handleResizeStart, resolvedTimezone, selectedId, theme, timeFormat, view],
   );
 
   const renderEventBlock = useCallback(

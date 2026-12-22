@@ -6,6 +6,7 @@ import { SignInScreen } from "./SignInScreen";
 import { SignUpScreen } from "./SignUpScreen";
 
 const mockAnnounce = jest.fn<void, [string]>();
+let mockInvite: { status: string; reason?: string };
 const mockSignIn = jest.fn(async () => {
   throw new Error("That password is not right.");
 });
@@ -56,7 +57,7 @@ jest.mock("@workspace/native-core/components/ThemeToggle", () => ({ ThemeToggle:
 jest.mock("@workspace/native-core/components/AppInformationLinks", () => ({ AppInformationLinks: () => null }));
 jest.mock("@workspace/native-core/components/auth/RecoverAccountSheet", () => ({ RecoverAccountSheet: () => null }));
 jest.mock("@workspace/native-core/hooks/use-signup", () => ({
-  useInviteTokenValidation: () => ({ status: "idle" }),
+  useInviteTokenValidation: () => mockInvite,
   useSignupDomain: () => "solace.test",
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({
@@ -87,6 +88,7 @@ const alerts = () => Array.from(container.querySelectorAll("[role=alert]"), (ele
 
 beforeEach(() => {
   mockAnnounce.mockClear();
+  mockInvite = { status: "idle" };
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -121,6 +123,16 @@ it("reads out what is wrong with the sign-up form", async () => {
 
   expect(alerts()).toEqual(["Name is required", "Solace email is required", "Password is required"]);
   expect(mockAnnounce).toHaveBeenCalledWith(expect.stringMatching(/^Name is required\. Solace email is required\. .+\. Password is required$/));
+});
+
+it("reads out what became of the invite check, once, and not while it runs", async () => {
+  mockInvite = { status: "checking" };
+  await act(async () => root.render(<SignUpScreen />));
+  expect(mockAnnounce).not.toHaveBeenCalled();
+  mockInvite = { status: "invalid", reason: "That invite has expired." };
+  await act(async () => root.render(<SignUpScreen />));
+  await act(async () => root.render(<SignUpScreen />));
+  expect(mockAnnounce.mock.calls).toEqual([[expect.stringContaining("That invite has expired.")]]);
 });
 
 it.each([

@@ -32,6 +32,7 @@ export function FirstRunPrompts({ notifications }: FirstRunPromptsProps) {
   const { isNewAccount, finishNewAccount } = useAuth();
   const { permissionStatus, refreshRegistration } = usePushNotifications();
   const [isKitClosed, setIsKitClosed] = useState(false);
+  const [isKitCreated, setIsKitCreated] = useState(false);
   const [isPrimerClosed, setIsPrimerClosed] = useState(false);
 
   return (
@@ -45,9 +46,10 @@ export function FirstRunPrompts({ notifications }: FirstRunPromptsProps) {
           <BottomSheetTitle>Save a recovery kit</BottomSheetTitle>
         </BottomSheetHeader>
         <BottomSheetScrollView contentContainerStyle={styles.content}>
-          <SheetMessage text={RECOVERY_KIT_FIRST_RUN_NOTICE} />
+          {isKitCreated ? null : <SheetMessage text={RECOVERY_KIT_FIRST_RUN_NOTICE} />}
           <RecoveryKitPage
             cancelLabel="Not now"
+            onCreated={() => setIsKitCreated(true)}
             onClose={() => setIsKitClosed(true)}
           />
         </BottomSheetScrollView>

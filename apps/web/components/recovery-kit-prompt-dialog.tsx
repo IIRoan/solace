@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { RECOVERY_KIT_FIRST_RUN_NOTICE } from "@workspace/calendar-core/product-info";
+import {
+  RECOVERY_KEY_ONCE_NOTICE,
+  RECOVERY_KIT_FIRST_RUN_NOTICE,
+} from "@workspace/calendar-core/product-info";
 import {
   Dialog,
   DialogContent,
@@ -24,9 +27,7 @@ export function RecoveryKitPromptDialog() {
         <DialogHeader>
           <DialogTitle>Save a recovery kit</DialogTitle>
           <DialogDescription>
-            {isCreated
-              ? "This is the only time the key is shown, so save it before you continue."
-              : RECOVERY_KIT_FIRST_RUN_NOTICE}
+            {isCreated ? RECOVERY_KEY_ONCE_NOTICE : RECOVERY_KIT_FIRST_RUN_NOTICE}
           </DialogDescription>
         </DialogHeader>
         <div className="px-5 pb-5">

@@ -57,5 +57,7 @@ export function toastsForScope(
 
 /** What a screen reader says when the toast appears, since its focus stays where it was. */
 export function toastAnnouncement({ message, action }: Pick<ToastMessage, "message" | "action">): string {
-  return action ? `${message}. ${action.label} is available at the bottom of the screen.` : message;
+  return action
+    ? `${message.replace(/\.$/, "")}. ${action.label} is available at the bottom of the screen.`
+    : message;
 }

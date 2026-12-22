@@ -37,7 +37,7 @@ it("sends the password proof once, so a failure never uses up the attempts left"
 
 it("treats an account another request already deleted as deleted, but never a gateway's 404", async () => {
   const gone = { error: "Not Found", message: "User account not found", statusCode: 404 };
-  await expect(serviceAnswering(404, JSON.stringify(gone)).deleteAccount(request)).resolves.toBeUndefined();
+  await expect(serviceAnswering(404, JSON.stringify(gone)).deleteAccount(request)).resolves.toEqual({ confirmed: true });
   await expect(serviceAnswering(404, "404 page not found").deleteAccount(request)).rejects.toMatchObject({
     statusCode: 404,
   });
@@ -75,5 +75,20 @@ it("never shows a proxy's error page as a message", async () => {
     message: "Solace did not answer as expected. Try again in a moment.",
     statusCode: 502,
     details: [],
+  });
+});
+
+it("answers whether the deletion is confirmed, because an ended session proves nothing", async () => {
+  const deleted = { success: true, message: "Account deleted successfully", deletedUserId: "user-1" };
+  await expect(serviceAnswering(200, JSON.stringify(deleted)).deleteAccount(request)).resolves.toEqual({
+    confirmed: true,
+  });
+  const ended = { error: "Unauthorized", message: "Unauthorized access", statusCode: 401 };
+  await expect(serviceAnswering(401, JSON.stringify(ended)).deleteAccount(request)).resolves.toEqual({
+    confirmed: false,
+  });
+  const refused = { error: "Validation Error", message: "Incorrect password", statusCode: 400 };
+  await expect(serviceAnswering(400, JSON.stringify(refused)).deleteAccount(request)).rejects.toMatchObject({
+    message: "Incorrect password",
   });
 });

@@ -233,7 +233,6 @@ function ToastItem({
                   .medium as import("react-native").TextStyle["fontWeight"],
             },
           ]}
-          numberOfLines={2}
         >
           {item.message}
         </Text>

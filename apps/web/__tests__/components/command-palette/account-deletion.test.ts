@@ -1,13 +1,22 @@
 import { beforeEach, expect, it, jest } from "@jest/globals";
 import type { QueryClient } from "@tanstack/react-query";
 
-const mockDeleteAccount = jest.fn<(request: unknown) => Promise<void>>();
+const mockDeleteAccount = jest.fn<(request: unknown) => Promise<{ confirmed: boolean }>>();
 const mockClearLocalState = jest.fn<() => Promise<void>>();
 const mockDeleteStoredDevice = jest.fn<(userId: string) => Promise<void>>();
+const mockFinishNavigation = jest.fn<() => void>();
+const mockBeginNavigation = jest.fn<(href: string) => () => void>();
+const mockLeaveNotice = jest.fn<(notice: string) => void>();
 
 jest.mock("@/lib/auth-client", () => ({ authClient: {} }));
 jest.mock("@/lib/auth-local-state", () => ({
   signOutAndClearLocalState: () => mockClearLocalState(),
+}));
+jest.mock("@/lib/auth-navigation", () => ({
+  beginAuthNavigation: (href: string) => mockBeginNavigation(href),
+}));
+jest.mock("@/lib/departure-notice", () => ({
+  leaveDepartureNotice: (notice: string) => mockLeaveNotice(notice),
 }));
 jest.mock("@/lib/e2ee-api-service", () => ({ e2eeApiService: {} }));
 jest.mock("@/lib/e2ee-crypto", () => ({
@@ -48,9 +57,10 @@ const apiError = (statusCode: number, message: string) => ({
 
 beforeEach(() => {
   jest.resetAllMocks();
-  mockDeleteAccount.mockResolvedValue(undefined);
+  mockDeleteAccount.mockResolvedValue({ confirmed: true });
   mockClearLocalState.mockResolvedValue(undefined);
   mockDeleteStoredDevice.mockResolvedValue(undefined);
+  mockBeginNavigation.mockReturnValue(mockFinishNavigation);
 });
 
 it("proves the owner with the derived auth key, never the password, then forgets the account here", async () => {
@@ -59,19 +69,41 @@ it("proves the owner with the derived auth key, never the password, then forgets
   expect(clear).toHaveBeenCalled();
   expect(mockClearLocalState).toHaveBeenCalled();
   expect(mockDeleteStoredDevice).toHaveBeenCalledWith("user-1");
+  expect(mockLeaveNotice.mock.calls).toEqual([["Your account is deleted."]]);
 });
 
-it("leaves when the session ended, but keeps a key only an existing account could still need", async () => {
-  mockDeleteAccount.mockRejectedValue(apiError(401, "Unauthorized access"));
-  await expect(persistAccountDeletion(input)).resolves.toBeUndefined();
+it("never presents an ended session as a deletion, and keeps a key the account may still need", async () => {
+  mockDeleteAccount.mockResolvedValue({ confirmed: false });
+  await persistAccountDeletion(input);
   expect(clear).toHaveBeenCalled();
   expect(mockClearLocalState).toHaveBeenCalled();
   expect(mockDeleteStoredDevice).not.toHaveBeenCalled();
+  expect(mockBeginNavigation.mock.calls).toEqual([["/login"]]);
+  expect(mockLeaveNotice.mock.calls).toEqual([
+    ["Your session ended before Solace could confirm the deletion. Sign in to check."],
+  ]);
+  expect(mockFinishNavigation).toHaveBeenCalledTimes(1);
 });
 
-it("still leaves when the device key cannot be removed", async () => {
-  mockDeleteStoredDevice.mockRejectedValue(new Error("IndexedDB unavailable"));
+it("reserves the way out before the session ends, and leaves only once this browser is cleared", async () => {
+  mockClearLocalState.mockImplementation(async () => {
+    expect(mockBeginNavigation).toHaveBeenCalledWith("/");
+  });
+  mockDeleteStoredDevice.mockImplementation(async () => {
+    expect(mockFinishNavigation).not.toHaveBeenCalled();
+  });
+  await persistAccountDeletion(input);
+  expect(mockDeleteStoredDevice).toHaveBeenCalled();
+  expect(mockFinishNavigation).toHaveBeenCalledTimes(1);
+});
+
+it.each([mockClearLocalState, mockDeleteStoredDevice])("says how to clear the browser when Solace could not", async (step) => {
+  step.mockRejectedValue(new Error("IndexedDB unavailable"));
   await expect(persistAccountDeletion(input)).resolves.toBeUndefined();
+  expect(mockLeaveNotice.mock.calls).toEqual([
+    ["Your account is deleted. Some data may still be in this browser. Clear this site's data in your browser to remove it."],
+  ]);
+  expect(mockFinishNavigation).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -84,6 +116,8 @@ it.each([
   expect(clear).not.toHaveBeenCalled();
   expect(mockClearLocalState).not.toHaveBeenCalled();
   expect(mockDeleteStoredDevice).not.toHaveBeenCalled();
+  expect(mockBeginNavigation).not.toHaveBeenCalled();
+  expect(mockLeaveNotice).not.toHaveBeenCalled();
 });
 
 it.each([{ email: null }, { userId: null }])("asks nothing of the server without a session: %p", async (missing) => {

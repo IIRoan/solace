@@ -3,6 +3,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
@@ -168,6 +169,7 @@ it("shows the new key once, copies or shares it, and forgets it when saved", asy
   act(() => root.render(<RecoveryKitPage onClose={onClose} />));
 
   expect(container.textContent).toContain(mockKitState.data);
+  expect(container.textContent).toContain(RECOVERY_KEY_ONCE_NOTICE);
   expect(container.textContent).toContain(RECOVERY_KIT_NOTICE);
   click("Copy");
   click("Share");

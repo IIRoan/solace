@@ -178,13 +178,13 @@ describe("WorkspaceLoadingScreen", () => {
     act(() => root.render(<WorkspaceLoadingScreen active message="Loading" />));
     expect(button("Try now")).toBeNull();
 
-    const show = (retrying: boolean, signingOut = false) =>
+    const show = (retrying: boolean, signingOut = false, canRetry = true) =>
       act(() =>
         root.render(
           <WorkspaceLoadingScreen
             active
             message="Waiting to reconnect…"
-            recovery={{ retrying, signingOut, onRetry, onSignOut }}
+            recovery={{ canRetry, retrying, signingOut, onRetry, onSignOut }}
           />,
         ),
       );
@@ -200,6 +200,9 @@ describe("WorkspaceLoadingScreen", () => {
     show(false, true);
     expect(button("Try now")?.disabled).toBe(true);
     expect(button("Sign out")?.disabled).toBe(true);
+    show(true, false, false);
+    expect(button("Try now")).toBeNull();
+    expect(button("Sign out")?.disabled).toBe(false);
     expect(mockAnnounce.mock.calls).toEqual([["Loading"], ["Waiting to reconnect…"]]);
   });
 

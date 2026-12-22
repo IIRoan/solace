@@ -206,7 +206,6 @@ export function UnifiedSettingsWorkspace({
     }).finally(() =>
       dispatchBusy({ type: "setDeletingAccount", value: false }),
     );
-    router.replace("/");
   };
 
   const handleChangePassword = async (input: {

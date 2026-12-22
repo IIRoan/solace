@@ -51,7 +51,7 @@ const CALENDAR_AUTH_LIFECYCLE: AuthLifecycle = {
 /** Shown before iOS asks for permission; the reminder's title is decrypted by the notification extension. */
 const NOTIFICATION_PRIMER = {
   title: "Event reminders",
-  body: "Solace can remind you before an event starts. The notification that passes through Apple doesn't name the event. This iPhone fills in the title itself.",
+  body: "Solace can remind you before an event starts. Apple delivers the reminder without the event's name. Your iPhone adds it.",
 };
 
 function RootLayout() {

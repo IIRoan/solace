@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { Alert } from "react-native";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   newClientEntityId,
   type CalendarEvent,
@@ -20,6 +21,20 @@ import {
 const EVENT_UNAVAILABLE_NOTICE =
   "This event isn't loaded, so your changes aren't saved yet. Check your connection and try again.";
 
+/** Counts a failed event as unsaved work, so signing out asks first, until the result is called. */
+function holdUnsavedEvent(queryClient: QueryClient): () => void {
+  let release: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  queryClient
+    .getMutationCache()
+    .build(queryClient, { mutationFn: () => waiting, networkMode: "always", gcTime: 0 })
+    .execute(undefined)
+    .catch(() => undefined);
+  return release;
+}
+
 /** Closes the sheet at once and saves behind it; a save that fails offers back exactly what was typed. */
 export function useEventSheetSubmit({
   mode,
@@ -27,7 +42,6 @@ export function useEventSheetSubmit({
   openedAt,
   editScope,
   onDismiss,
-  onRefuse,
   onReopen,
 }: {
   mode: EventSheetMode | null;
@@ -35,8 +49,6 @@ export function useEventSheetSubmit({
   openedAt: number;
   editScope?: RecurrenceEditScope;
   onDismiss: () => void;
-  /** The event cannot be saved right now, so the form stays open and says why. */
-  onRefuse: (message: string) => void;
   /** `keepWaiting` puts the offer back when another open form is kept instead. */
   onReopen: (mode: EventSheetMode, keepWaiting: () => void) => void;
 }) {
@@ -59,14 +71,26 @@ export function useEventSheetSubmit({
 
   return useCallback(
     (submission: EventFormSubmission) => {
-      const offer = (draftMode: EventSheetMode) =>
+      const offer = (draftMode: EventSheetMode) => {
+        const release = holdUnsavedEvent(queryClient);
+        const reopen = () => {
+          release();
+          onReopen(draftMode, () => offer(draftMode));
+        };
         toast(`Couldn't save “${submission.request.title}”`, "error", {
           duration: null,
-          action: {
-            label: "Open",
-            onPress: () => onReopen(draftMode, () => offer(draftMode)),
-          },
+          action: { label: "Open", onPress: reopen },
+          onDismiss: () =>
+            Alert.alert(
+              draftMode.type === "create" ? "Discard this event?" : "Discard your changes?",
+              draftMode.type === "create" ? "The event isn't saved." : "They aren't saved.",
+              [
+                { text: "Open Event", onPress: reopen },
+                { text: "Discard", style: "destructive", onPress: release },
+              ],
+            ),
         });
+      };
       const draftOf = (error: string): EventSheetDraft => ({ fields: submission.fields, error });
 
       if (mode?.type === "create") {
@@ -84,7 +108,7 @@ export function useEventSheetSubmit({
         ? seriesRefusal(queryClient, event, mode?.eventId ?? event.id, openedAt)
         : EVENT_UNAVAILABLE_NOTICE;
       if (!event || refusal) {
-        onRefuse(refusal ?? EVENT_UNAVAILABLE_NOTICE);
+        toast(refusal ?? EVENT_UNAVAILABLE_NOTICE, "error");
         return;
       }
       const editing = mode?.type === "edit" ? mode : undefined;
@@ -114,6 +138,6 @@ export function useEventSheetSubmit({
           ),
       });
     },
-    [mode, event, openedAt, editScope, onDismiss, onRefuse, onReopen, queryClient, toast, createEvent, updateEvent],
+    [mode, event, openedAt, editScope, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
   );
 }

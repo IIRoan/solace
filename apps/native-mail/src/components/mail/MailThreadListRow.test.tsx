@@ -10,6 +10,7 @@ type RowProps = {
   children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
   accessibilityLabel?: string;
   accessibilityActions?: { name: string; label: string }[];
+  accessibilityState?: { expanded?: boolean };
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
 };
 
@@ -19,7 +20,7 @@ jest.mock("react-native", () => {
   return {
     Pressable: (props: RowProps) => {
       mockPressables.push(props);
-      return <div>{typeof props.children === "function" ? null : props.children}</div>;
+      return <div role="button" aria-label={props.accessibilityLabel}>{typeof props.children === "function" ? null : props.children}</div>;
     },
     StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
     Text: Box,
@@ -69,11 +70,14 @@ const latest: JmapEmailMessage = {
   keywords: { $flagged: true },
 };
 
-async function renderRow(handlers: Partial<MailThreadRowHandlers>) {
+const earlier: JmapEmailMessage = { ...latest, id: "a", from: [{ name: "Ann Lee", email: "ann@example.com" }], keywords: { $seen: true } };
+
+async function renderRow(handlers: Partial<MailThreadRowHandlers>, messages = [latest]) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mockPressables.length = 0;
-  const root = createRoot(document.createElement("div"));
-  const row = { id: "t", latestMessage: latest, messages: [latest] } as MailConversation;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const row = { id: "t", latestMessage: latest, messages } as MailConversation;
   await act(async () =>
     root.render(
       <MailThreadListRow
@@ -106,7 +110,7 @@ async function renderRow(handlers: Partial<MailThreadRowHandlers>) {
       />,
     ),
   );
-  return { root, focused: mockPressables.find((props) => props.accessibilityActions) };
+  return { root, container, focused: mockPressables.find((props) => props.accessibilityActions) };
 }
 
 describe("mail list row for screen readers", () => {
@@ -127,6 +131,21 @@ describe("mail list row for screen readers", () => {
     });
     expect(onArchive).toHaveBeenCalledWith(["b"]);
     expect(onToggleSelect).toHaveBeenCalledWith(latest, ["b"]);
+    await act(async () => root.unmount());
+  });
+
+  it("opens and closes a conversation from an action, with its messages outside the row that would hide them", async () => {
+    const { root, container } = await renderRow({}, [latest, earlier]);
+    const row = () => mockPressables.filter((props) => props.accessibilityActions).at(-1);
+    const toggle = () => act(async () => row()?.onAccessibilityAction?.({ nativeEvent: { actionName: "conversation" } }));
+    const label = () => row()?.accessibilityActions?.find(({ name }) => name === "conversation")?.label;
+    const shown = () => container.querySelector("[aria-label^='Ann Lee, ']");
+    expect([label(), row()?.accessibilityState?.expanded, shown()]).toEqual(["Show 2 messages", false, null]);
+    await toggle();
+    expect([label(), row()?.accessibilityState?.expanded]).toEqual(["Collapse conversation", true]);
+    expect(shown()?.parentElement?.closest("[role=button]")).toBeNull();
+    await toggle();
+    expect([label(), shown()]).toEqual(["Show 2 messages", null]);
     await act(async () => root.unmount());
   });
 });

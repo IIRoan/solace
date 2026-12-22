@@ -10,6 +10,7 @@ import {
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
+import { takeDepartureNotice } from "@/lib/departure-notice";
 import { setNewAccount } from "@/lib/new-account";
 import { Key, Eye, EyeOff, ArrowRight, Check, X, Ticket } from "lucide-react";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
@@ -293,6 +294,11 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
   }
 
   useEffect(() => () => clearPendingAuthPassword(), []);
+
+  useEffect(() => {
+    const left = takeDepartureNotice();
+    if (left) dispatchChrome({ type: "set-notice", notice: left });
+  }, []);
 
   function switchMode(mode: AuthMode) {
     clearPendingAuthPassword();

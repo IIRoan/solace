@@ -176,7 +176,6 @@ export function useCommandPaletteController({
       dispatchBusy({ type: "setDeletingAccount", value: false }),
     );
     onOpenChange(false);
-    window.location.href = "/";
   };
 
   const handleChangePassword = async ({

@@ -26,9 +26,11 @@ export function TimelineSelectedEvent({
   visibleDates,
   index,
   narrow,
+  time,
   onResizeStart,
 }: DraggableEventProps & {
   narrow: boolean;
+  time?: { label: string; color: string };
   onResizeStart: (edge: KitResizeEdge) => void;
 }) {
   const { theme } = useTheme();
@@ -77,11 +79,14 @@ export function TimelineSelectedEvent({
     >
       <View
         pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
         style={[styles.event, { backgroundColor: selectedEvent.color ?? theme.colors.muted }]}
       >
         <TimelineEventContent
           title={selectedEvent.title ?? ""}
           titleColor={selectedEvent.titleColor ?? theme.colors.foreground}
+          time={time}
           durationMinutes={timelineDisplayMinutes(
             kitEventMinutes(selectedEvent),
             KIT_HOUR_HEIGHT / textScale,

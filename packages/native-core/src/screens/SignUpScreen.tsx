@@ -186,6 +186,10 @@ export function SignUpScreen() {
   ]);
 
   const inviteMessage = inviteError ?? describeInviteValidation(inviteValidation);
+  const isInviteChecked =
+    inviteValidation.status === "valid" || inviteValidation.status === "invalid";
+  // A refused submit announces its own errors.
+  useAnnounce(isInviteChecked && !inviteError ? inviteMessage : null);
   const inviteMessageStyle =
     inviteError || inviteValidation.status === "invalid"
       ? styles.fieldError

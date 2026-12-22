@@ -129,6 +129,23 @@ test("a replacement 256-bit recovery kit unlocks the existing account on a fresh
   }
 });
 
+test("a session that ended before a deletion never looks like a deleted account", async ({ page }) => {
+  const { inviteEmail } = readFixture();
+  await independentClient(page.context(), "192.0.2.211");
+  await signIn(page, inviteEmail, newPassword);
+  const settings = await openSettingsPage(page, /^Privacy and security/);
+  await settings.getByRole("button", { name: "Delete account", exact: true }).click();
+  const prompt = page.getByRole("dialog", { name: "Delete your account?" });
+  await prompt.getByLabel("Current password", { exact: true }).fill(newPassword);
+  await page.context().clearCookies();
+  await prompt.getByRole("button", { name: "Delete account", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/login" && url.search === "", { timeout: 60_000 });
+  await expect(
+    page.getByText("Your session ended before Solace could confirm the deletion. Sign in to check."),
+  ).toBeVisible();
+  await signIn(page, inviteEmail, newPassword);
+});
+
 test("deleting an account asks for its password and removes the account", async ({ page }) => {
   const { inviteEmail } = readFixture();
   await independentClient(page.context(), "192.0.2.210");
@@ -148,6 +165,7 @@ test("deleting an account asks for its password and removes the account", async 
   await password.fill(newPassword);
   await confirm.click();
   await page.waitForURL((url) => url.pathname === "/", { timeout: 60_000 });
+  await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
   await expect
     .poll(() => localAccountState(page))
     .toEqual({ devices: 0, databases: [], mailSettings: [] });

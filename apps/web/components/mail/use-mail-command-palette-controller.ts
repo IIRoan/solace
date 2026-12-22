@@ -159,10 +159,7 @@ export function useMailCommandPaletteController({
       password,
       setBusy: (value) =>
         dispatchBusy({ type: "setDeletingAccount", value }),
-      onDeleted: () => {
-        onOpenChange(false);
-        window.location.href = "/";
-      },
+      onDeleted: () => onOpenChange(false),
     });
 
   const handleChangePassword = (input: {

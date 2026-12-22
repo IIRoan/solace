@@ -4,15 +4,18 @@ import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ComposeFields } from "./ComposeFields";
 
+const mockSpoken = jest.fn();
 jest.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: (message: string) => mockSpoken(message) },
   ActivityIndicator: () => null,
+  Platform: { OS: "ios" },
   Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string }) => (
     <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
       {typeof children === "function" ? children({ pressed: false }) : children}
     </button>
   ),
   StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  Text: ({ children, accessibilityRole }: { children?: ReactNode; accessibilityRole?: string }) => <span role={accessibilityRole}>{children}</span>,
   TextInput: ({ value, placeholder, accessibilityLabel }: { value?: string; placeholder?: string; accessibilityLabel?: string }) => (
     <input aria-label={accessibilityLabel} value={value} placeholder={placeholder} readOnly />
   ),
@@ -48,7 +51,7 @@ beforeEach(() => {
 
 afterEach(() => act(() => root.unmount()));
 
-function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@example.com", lockedTo = threadReply) {
+function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@example.com", lockedTo = threadReply, error: string | null = null) {
   act(() =>
     root.render(
       <ComposeFields
@@ -68,7 +71,7 @@ function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@exa
         lockedTo={lockedTo}
         mailboxLoading={false}
         attachments={[]}
-        error={null}
+        error={error}
       />,
     ),
   );
@@ -84,6 +87,17 @@ it("shows a reply's recipients and subject as the thread's own, with Cc and Bcc 
 
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Show Cc, Bcc, and From"]')?.click());
   expect(dispatch).toHaveBeenCalledWith({ type: "toggleCcBcc" });
+});
+
+it("speaks an error a reopened message arrives with, and each one after it", () => {
+  mockSpoken.mockClear();
+  const fail = (error: string | null) => render(false, "bo@example.com", false, error);
+  fail("Offline");
+  expect(container.querySelector("[role=alert]")?.textContent).toBe("Offline");
+  fail(null);
+  expect(container.querySelector("[role=alert]")).toBeNull();
+  fail("Offline");
+  expect(mockSpoken.mock.calls).toEqual([["Offline"], ["Offline"]]);
 });
 
 it("keeps To editable on a reply that seeded no recipient, so a reply to your own message can still be addressed", () => {

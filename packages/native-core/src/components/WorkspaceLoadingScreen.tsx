@@ -36,6 +36,7 @@ interface WorkspaceLoadingScreenProps {
   message: string;
   /** Given once startup has failed or drags on: starting it again now, or leaving the account. */
   recovery?: {
+    canRetry: boolean;
     retrying: boolean;
     signingOut: boolean;
     onRetry: () => void;
@@ -262,13 +263,15 @@ export function WorkspaceLoadingScreen({
           </View>
           {recovery ? (
             <View style={styles.recovery}>
-              <SheetButton
-                label="Try now"
-                variant="secondary"
-                onPress={recovery.onRetry}
-                pending={recovery.retrying && !recovery.signingOut}
-                disabled={recovery.signingOut}
-              />
+              {recovery.canRetry ? (
+                <SheetButton
+                  label="Try now"
+                  variant="secondary"
+                  onPress={recovery.onRetry}
+                  pending={recovery.retrying && !recovery.signingOut}
+                  disabled={recovery.signingOut}
+                />
+              ) : null}
               <SheetButton
                 label="Sign out"
                 variant="destructive"

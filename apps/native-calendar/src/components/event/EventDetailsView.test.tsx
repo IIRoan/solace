@@ -142,7 +142,6 @@ function renderDetails(
         recurrenceLabel={null}
         categoryInfo={null}
         eventReminders={[]}
-        serverErrors={[]}
         viewActions={resolveEventSheetViewActions(event)}
         isPending={false}
         exporting={false}

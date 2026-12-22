@@ -643,6 +643,8 @@ export async function runMailSendAction(
   }).then(() => {
     completeMailSendAttempt(accountId, current.scope);
     if (actions.get(actionId) === current) actions.delete(actionId);
+  }).catch((error: unknown) => {
+    throw isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
   });
   current.inFlight = sending;
   return sending.finally(() => { current.inFlight = null; });
@@ -673,7 +675,10 @@ type SendContext = {
 };
 
 export const UNKNOWN_SUBMISSION =
-  "Could not confirm whether this message was sent. A copy in Sent does not confirm queue acceptance or delivery. Your edits and draft are kept; try confirming again before resending.";
+  "Solace couldn't confirm whether this message was sent. Press Send to check again; it won't go out twice. If that keeps failing, you can send it from Drafts, but it could then arrive twice.";
+/** The same for a quick reply or a list command, which never had a draft; trying again keeps its scope. */
+export const UNKNOWN_SUBMISSION_WITHOUT_DRAFT =
+  "Solace couldn't confirm whether this was sent. Try again to check; it won't go out twice.";
 const EARLIER_VERSION =
   "An earlier version of this message was already sent. Your current edits and draft are kept.";
 

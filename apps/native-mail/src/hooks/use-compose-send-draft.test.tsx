@@ -12,6 +12,7 @@ import {
   isMailSendScopeOpen,
   resolveMailServerPolicy,
   sendJmapMessage,
+  UNKNOWN_SUBMISSION,
   type JmapRequest,
 } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
@@ -77,8 +78,6 @@ const runtime = {
 } as unknown as MailRuntime; // Only the client calls a send and a draft save make are exercised.
 const photo: PendingComposeAttachment = { id: "photo", name: "photo.txt", type: "text/plain", size: 1, bytes: new Uint8Array([1]) };
 const onHandOff = jest.fn();
-const UNCONFIRMED =
-  "Could not confirm whether this message was sent. A copy in Sent does not confirm queue acceptance or delivery. Your edits and draft are kept; try confirming again before resending.";
 const setDraftId = jest.fn();
 
 type ComposerProps = { open: boolean; attachments: PendingComposeAttachment[]; htmlBody?: string; flushBody?: () => Promise<string | null> };
@@ -159,7 +158,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
 function neverAnswer() {
   sendMessage.mockImplementation(async (_session, input) => {
     getMailSendAttemptStore("account").get(String(input.sendScope), "self@solace.test").mayHaveSubmitted = true;
-    throw new Error(UNCONFIRMED);
+    throw new Error(UNKNOWN_SUBMISSION);
   });
 }
 
@@ -247,7 +246,7 @@ describe("a message sent before its draft was autosaved", () => {
     await sendAndClose([photo]);
     const { title, buttons } = dismissFailure();
     expect(title).toBe("Discard the attachments?");
-    expect(buttons?.map((button) => button.text)).toEqual(["Open message", "Discard"]);
+    expect(buttons?.map((button) => button.text)).toEqual(["Open Message", "Discard"]);
     await settle(() => buttons?.[0]?.onPress?.());
     expect(mockSheet).toMatchObject({ visible: true, request: { restore: { attachments: [photo], draftId: "draft-final" } } });
   });
@@ -312,7 +311,7 @@ describe("a message sent before its draft was autosaved", () => {
   });
 
   it("asks before an unconfirmed message is dismissed, though Drafts has all of it", async () => {
-    sendMessage.mockRejectedValue(new Error(UNCONFIRMED));
+    sendMessage.mockRejectedValue(new Error(UNKNOWN_SUBMISSION));
     await sendAndClose();
     const { title, detail, buttons } = dismissFailure();
     expect([title, detail]).toEqual(["This message may have been sent", "Check Sent before you send it again. Your message is in Drafts."]);
@@ -329,7 +328,7 @@ describe("a message sent before its draft was autosaved", () => {
     await openDraft(draftId);
     expect(mockSheet).toMatchObject({
       visible: true,
-      request: { restore: { sendScope: "compose:one", draftId: "draft-final", attachments: [photo], error: UNCONFIRMED } },
+      request: { restore: { sendScope: "compose:one", draftId: "draft-final", attachments: [photo], error: UNKNOWN_SUBMISSION } },
     });
     // The toast has nothing left to ask about.
     failure().onDismiss();
@@ -359,7 +358,7 @@ describe("a message sent before its draft was autosaved", () => {
     expect(mockToast.mock.calls[0]?.[0]).toBe("Couldn't confirm your message was sent.");
     expect(dismissFailure().title).toBe("This message may have been sent");
     await openDraft("draft-final");
-    expect(mockSheet.request?.restore?.error).toBe(UNCONFIRMED);
+    expect(mockSheet.request?.restore?.error).toBe(UNKNOWN_SUBMISSION);
   });
 
   it.each([[[true]], [[false, true]]])("says an earlier version was sent when an edited message finds the first one, answered %j", async (answers) => {

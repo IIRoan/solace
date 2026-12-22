@@ -26,7 +26,6 @@ import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
 import { EncryptionStatusIcon } from "@/components/calendar/EncryptionStatusIcon";
 import { useCurrentDateTime } from "@/components/calendar/useCurrentDateTime";
 import { EventInvitationAnswer } from "./EventInvitationAnswer";
-import { FormErrorList } from "./FormErrorList";
 import {
   formatEventDate,
   formatEventTime,
@@ -412,7 +411,6 @@ export function EventDetailsView({
   recurrenceLabel,
   categoryInfo,
   eventReminders,
-  serverErrors,
   viewActions,
   isPending,
   exporting,
@@ -427,7 +425,6 @@ export function EventDetailsView({
   recurrenceLabel: string | null;
   categoryInfo: { name: string; color: string } | null;
   eventReminders: number[];
-  serverErrors: string[];
   viewActions: EventSheetViewActions;
   isPending: boolean;
   exporting: boolean;
@@ -523,8 +520,6 @@ export function EventDetailsView({
           />
         ) : null}
       </View>
-
-      <FormErrorList errors={serverErrors} styles={styles} />
     </BottomSheetScrollView>
   );
 }

@@ -10,7 +10,7 @@ import { DeleteAccountContent } from "./DeleteAccountContent";
 // Node's WebCrypto matches the provider at runtime; only the DOM-shaped declarations differ.
 const mockCrypto = webcrypto as unknown as CryptoProvider;
 const mockDeleteAccount = jest.fn();
-const mockSignOut = jest.fn(async (): Promise<void> => undefined);
+const mockSignOut = jest.fn(async (_notice?: string): Promise<void> => undefined);
 const mockSheetLock = jest.fn<void, [boolean]>();
 const mockPreventRemove = jest.fn<void, [boolean]>();
 const mockClear = jest.fn();
@@ -74,17 +74,23 @@ jest.mock("@workspace/native-core/components/sheet/SheetSections", () => {
       secureTextEntry,
       value,
       onChangeText,
+      onSubmitEditing,
+      returnKeyType,
     }: {
       accessibilityLabel: string;
       secureTextEntry?: boolean;
       value: string;
       onChangeText: (value: string) => void;
+      onSubmitEditing?: () => void;
+      returnKeyType?: string;
     }) => (
       <input
         type={secureTextEntry ? "password" : "text"}
         aria-label={accessibilityLabel}
         value={value}
+        enterKeyHint={returnKeyType === "done" ? "done" : undefined}
         onChange={(event) => onChangeText(event.target.value)}
+        onKeyDown={(event) => event.key === "Enter" && onSubmitEditing?.()}
       />
     ),
   };
@@ -140,7 +146,7 @@ it("says what is lost and asks for the password before it does anything", () => 
 });
 
 it("sends the derived auth key, never the password, then clears the session", async () => {
-  mockDeleteAccount.mockResolvedValue({ success: true });
+  mockDeleteAccount.mockResolvedValue({ confirmed: true });
   typePassword("synthetic password");
   act(() => button("Delete account")?.click());
   expect(button("Delete account")?.disabled).toBe(true);
@@ -152,6 +158,8 @@ it("sends the derived auth key, never the password, then clears the session", as
     ),
   });
   expect(mockClear).toHaveBeenCalled();
+  expect(mockSignOut).toHaveBeenCalledWith();
+  expect(mockToast.mock.calls).toEqual([["Your account is deleted."]]);
 });
 
 it("keeps the account and the page open when the password is wrong", async () => {
@@ -188,9 +196,9 @@ it("cannot be left while the request runs, so a refusal is always shown", async 
 
 it("blocks a settings route from being left too, until the account is deleted", async () => {
   const onClose = jest.fn();
-  let confirm: () => void = () => undefined;
+  let confirm: (answer: { confirmed: boolean }) => void = () => undefined;
   let signedOut: () => void = () => undefined;
-  mockDeleteAccount.mockImplementation(() => new Promise<void>((resolve) => (confirm = resolve)));
+  mockDeleteAccount.mockImplementation(() => new Promise((resolve) => (confirm = resolve)));
   mockSignOut.mockImplementationOnce(() => new Promise<void>((resolve) => (signedOut = resolve)));
   expect(mockPreventRemove).not.toHaveBeenCalled();
   act(() => root.render(<DeleteAccountContent onClose={onClose} />));
@@ -200,23 +208,59 @@ it("blocks a settings route from being left too, until the account is deleted", 
   act(() => button("Back")?.click());
   expect(onClose).not.toHaveBeenCalled();
   await waitFor(() => mockDeleteAccount.mock.calls.length > 0);
-  await act(async () => confirm());
+  await act(async () => confirm({ confirmed: true }));
   // Signing out replaces this route, which a lock would refuse.
   expect(mockSignOut).toHaveBeenCalled();
   expect(mockPreventRemove).toHaveBeenLastCalledWith(false);
   expect(button("Delete account")?.disabled).toBe(true);
+  // A toast shown before the session ends goes with it.
+  expect(mockToast).not.toHaveBeenCalled();
   await act(async () => signedOut());
+  expect(mockToast).toHaveBeenCalledWith("Your account is deleted.");
 });
 
-it("says the account is deleted when only this device could not be cleared", async () => {
-  mockDeleteAccount.mockResolvedValue(undefined);
+it("says how to clear the device when only that failed", async () => {
+  mockDeleteAccount.mockResolvedValue({ confirmed: true });
   mockSignOut.mockRejectedValueOnce(new Error("Keychain unavailable"));
   typePassword("synthetic password");
   act(() => button("Delete account")?.click());
   await waitFor(() => mockToast.mock.calls.length > 0);
-  expect(mockToast).toHaveBeenCalledWith(
-    "Your account is deleted, but this device could not be cleared",
-    "error",
-  );
+  expect(mockToast.mock.calls).toEqual([
+    [
+      "Your account is deleted. Some data may still be on this device. Delete the app to remove it.",
+      "error",
+    ],
+  ]);
   expect(alertText()).toBeUndefined();
+});
+
+it("never presents an ended session as a deletion", async () => {
+  mockDeleteAccount.mockResolvedValue({ confirmed: false });
+  typePassword("synthetic password");
+  act(() => button("Delete account")?.click());
+  await waitFor(() => mockSignOut.mock.calls.length > 0);
+  expect(mockSignOut).toHaveBeenCalledWith(
+    "Your session ended before Solace could confirm the deletion. Sign in to check.",
+  );
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(alertText()).toBeUndefined();
+});
+
+it("submits from the keyboard's done key exactly as the button does", async () => {
+  mockDeleteAccount.mockImplementation(() => new Promise(() => undefined));
+  const input = container.querySelector<HTMLInputElement>('input[type="password"]');
+  const pressDone = () =>
+    act(() => {
+      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  expect(input?.getAttribute("enterkeyhint")).toBe("done");
+  pressDone();
+  expect(alertText()).toBe("Enter your password.");
+  typePassword("synthetic password");
+  pressDone();
+  pressDone();
+  await waitFor(() => mockDeleteAccount.mock.calls.length > 0);
+  // A second derivation would finish right after the first.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(mockDeleteAccount).toHaveBeenCalledTimes(1);
 });

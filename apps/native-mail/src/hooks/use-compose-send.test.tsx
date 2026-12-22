@@ -12,6 +12,7 @@ import {
   MailServerError,
   DEFAULT_MAIL_COMPOSE_SETTINGS,
   toHoldUntil,
+  UNKNOWN_SUBMISSION,
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
 } from "@workspace/calendar-core";
@@ -35,8 +36,6 @@ const mockSetError = jest.fn();
 const mockOnHandOff = jest.fn();
 const mockOnRestore = jest.fn();
 const mockSettleDraftSave = jest.fn(async (_sentHtml: string): Promise<SettledDraft> => ({ draftId: null, saved: true }));
-const UNCONFIRMED =
-  "Could not confirm whether this message was sent. A copy in Sent does not confirm queue acceptance or delivery. Your edits and draft are kept; try confirming again before resending.";
 type FailureToast = [string, string, { duration: null; action: { label: string; onPress: () => void } }];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const mockUploadBlob = jest.fn(async () => ({ blobId: "plain-blob", size: 3 }));
@@ -611,21 +610,21 @@ describe("native reply send headers", () => {
   });
 
   it("asks once more in the same scope when the connection dropped before the answer", async () => {
-    mockSendMessage.mockRejectedValueOnce(new Error(UNCONFIRMED));
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
     await send(undefined, { sends: 2 });
     expect(mockSendMessage.mock.calls.map(([, input]) => input.sendScope)).toEqual(["compose:test-session", "compose:test-session"]);
     expect(mockToast.mock.calls).toEqual([["Encrypted message sent"]]);
   });
 
   it("never calls a message that may be out unsent, and keeps its scope for confirming", async () => {
-    mockSendMessage.mockRejectedValueOnce(new Error(UNCONFIRMED)).mockRejectedValueOnce(new Error("Network request failed"));
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(new Error("Network request failed"));
     await send(undefined, { sends: 2 });
     const [message, , options] = mockToast.mock.calls[0] as FailureToast;
     expect(message).toBe("Couldn't confirm your message was sent.");
     options.action.onPress();
     expect(mockOnRestore).toHaveBeenCalledWith(
       expect.objectContaining({
-        restore: expect.objectContaining({ sendScope: "compose:test-session", error: UNCONFIRMED }),
+        restore: expect.objectContaining({ sendScope: "compose:test-session", error: UNKNOWN_SUBMISSION }),
       }),
     );
   });
@@ -827,7 +826,7 @@ describe("native reply send headers", () => {
 
   it("gives an inserted image the same id when a failed send is tried again", async () => {
     jest.mocked(resolveOutgoingMessageBody).mockResolvedValue(plaintextBody);
-    mockSendMessage.mockRejectedValueOnce(new Error(UNCONFIRMED)).mockRejectedValueOnce(new Error("Network request failed"));
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(new Error("Network request failed"));
     const photo = { recipient: "peer@example.com", htmlBody: `<p><img src="${IMAGE}" alt="chart.png"></p>`, body: "" };
     await send(undefined, { ...photo, sends: 2 });
     await send(undefined, { ...photo, sends: 3 });

@@ -3,6 +3,8 @@ import {
   buildDraftMethodCalls,
   buildSendMessageMethodCalls,
   sendJmapMessage,
+  UNKNOWN_SUBMISSION,
+  UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
   createMailSendAttempt,
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -499,7 +501,7 @@ describe("sendJmapMessage", () => {
       base,
     );
 
-    await expect(result).rejects.toThrow("Could not confirm whether");
+    await expect(result).rejects.toThrow("couldn't confirm whether");
   });
 });
 
@@ -664,7 +666,7 @@ describe("compose submission receipts", () => {
       loseResponse: true,
     });
     await expect(sendJmapMessage(message, context)).rejects.toThrow(
-      "Could not confirm whether",
+      "couldn't confirm whether",
     );
     expect(
       request.mock.calls.some(([, calls]) => calls[0]?.[0] === "Email/set"),
@@ -699,7 +701,7 @@ describe("compose submission receipts", () => {
       headerIndexed: false,
     });
     await expect(sendJmapMessage(message, context)).rejects.toThrow(
-      "Could not confirm whether",
+      "couldn't confirm whether",
     );
     await expect(sendJmapMessage(message, context)).resolves.toMatchObject({
       emailId: "imported",
@@ -742,7 +744,7 @@ describe("compose submission receipts", () => {
         loseResponse: true,
       });
       await expect(sendJmapMessage(message, context)).rejects.toThrow(
-        "Could not confirm whether",
+        "couldn't confirm whether",
       );
       const refused = await sendJmapMessage({ ...message, ...edit }, context).catch((error: unknown) => error);
       expect([isEarlierVersionSent(refused), isUnconfirmedMailSend(refused)]).toEqual([true, false]);
@@ -760,10 +762,10 @@ describe("compose submission receipts", () => {
       accepted: false,
     });
     await expect(sendJmapMessage(message, context)).rejects.toThrow(
-      "Could not confirm whether",
+      "couldn't confirm whether",
     );
     await expect(sendJmapMessage(message, context)).rejects.toThrow(
-      "Could not confirm whether",
+      "couldn't confirm whether",
     );
     expect(imports()).toBe(1);
     expect(uploadMessage).toHaveBeenCalledTimes(1);
@@ -963,6 +965,13 @@ describe("account send intent lifetime", () => {
     await runMailSendAction("action-account", "pending", async (scope) => { failedScopes.push(scope); });
     expect(failedScopes[1]).toBe(failedScopes[0]);
   });
+
+  it("never tells someone to keep a draft of an action that has none", async () => {
+    clearMailSendAttempts();
+    const unanswered = runMailSendAction("action-account", "unsubscribe:opaque-message", async () => { throw new Error(UNKNOWN_SUBMISSION); });
+    await expect(unanswered).rejects.toThrow(new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT));
+    expect(UNKNOWN_SUBMISSION_WITHOUT_DRAFT).not.toMatch(/draft/i);
+  });
 });
 
 describe("external single-batch nonce receipts", () => {
@@ -1019,7 +1028,7 @@ describe("external single-batch nonce receipts", () => {
 
   it("submits external mail in one request and recovers its exact nonce after response loss", async () => {
     const h = harness({ loseResponse: true });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     expect(JSON.stringify(h.request.mock.calls)).not.toContain('"destroy":["source-draft"]');
     await expect(sendJmapMessage(message, h.context)).resolves.toEqual({ emailId: "stored", threadId: "same-thread", submissionId: "submission" });
     expect(h.batches()).toBe(1);
@@ -1028,15 +1037,15 @@ describe("external single-batch nonce receipts", () => {
 
   it.each([{ accepted: false }, { wrongNonce: true }])("does not infer acceptance from a Sent copy or the same thread: %p", async (options) => {
     const h = harness({ loseResponse: true, ...options });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("A copy in Sent does not confirm queue acceptance or delivery");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("it could then arrive twice");
     expect(h.batches()).toBe(1);
     expect(JSON.stringify(h.request.mock.calls)).not.toContain('"destroy":["source-draft"]');
   });
 
   it("paginates only the original time window and finds the exact nonce on a later page", async () => {
     const h = harness({ loseResponse: true, windowSize: 250, matchPosition: 150 });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     const originalTime = h.attempt.requestedAt;
     const now = jest.spyOn(Date, "now").mockReturnValue((originalTime ?? 0) + 86_400_000);
     try {
@@ -1051,7 +1060,7 @@ describe("external single-batch nonce receipts", () => {
     const h = harness({ loseResponse: true, windowSize: 6, matchPosition: 3 });
     const policy = (await import("../mail-server-policy")).resolveMailServerPolicy({ jmapSettings: { getMaxResults: 2, queryMaxResults: 5 } });
     const context = { ...h.context, policy };
-    await expect(sendJmapMessage(message, context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, context)).rejects.toThrow("couldn't confirm whether");
     await expect(sendJmapMessage(message, context)).resolves.toMatchObject({ submissionId: "submission" });
     for (const [, calls] of h.request.mock.calls) for (const [method, params] of calls) {
       if (method.endsWith("/query")) expect(params.limit).toBeLessThanOrEqual(2);
@@ -1062,7 +1071,7 @@ describe("external single-batch nonce receipts", () => {
 
   it.each([-36, 36])("allows a device clock skew of %s hours without weakening nonce matching", async (hours) => {
     const h = harness({ loseResponse: true });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     const serverTime = (h.attempt.requestedAt ?? 0) + hours * 60 * 60_000;
     await expect(sendJmapMessage(message, h.context)).resolves.toMatchObject({ submissionId: "submission" });
     const query = h.request.mock.calls.find(([, calls]) => calls[0]?.[0] === "EmailSubmission/query")?.[1][0]?.[1].filter as { after: string; before: string };
@@ -1091,8 +1100,8 @@ describe("external single-batch nonce receipts", () => {
 
   it("keeps an over-cap nonce search unknown without retrying the submission", async () => {
     const h = harness({ loseResponse: true, windowSize: 2_000, matchPosition: 1_500 });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     expect(h.request.mock.calls.filter(([, calls]) => calls[0]?.[0] === "EmailSubmission/query")).toHaveLength(10);
     expect(h.batches()).toBe(1);
   });
@@ -1117,7 +1126,7 @@ describe("external single-batch nonce receipts", () => {
 
   it("keeps current edits and draft when the earlier accepted version already has its encrypted Sent copy", async () => {
     const h = harness({ loseResponse: true });
-    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Could not confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     await expect(sendJmapMessage({ ...message, textBody: "New edits", previousDraftId: "current-draft", isUiCurrent: () => false, getCurrentDraftId: () => "other-draft" }, h.context)).rejects.toThrow("An earlier version");
     expect(h.submissions()).toBe(1);
     expect(JSON.stringify(h.request.mock.calls)).not.toContain('"destroy":["current-draft"]');

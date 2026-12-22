@@ -2,6 +2,7 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { RECOVERY_KIT_FIRST_RUN_NOTICE } from "@workspace/calendar-core/product-info";
 import { FirstRunPrompts } from "./FirstRunPrompts";
 
 let mockReady: boolean;
@@ -75,8 +76,11 @@ jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
   ),
 }));
 jest.mock("@workspace/native-core/components/settings/sections/RecoveryKitPage", () => ({
-  RecoveryKitPage: ({ onClose, cancelLabel }: { onClose: () => void; cancelLabel: string }) => (
-    <button aria-label={cancelLabel} onClick={onClose} />
+  RecoveryKitPage: ({ onClose, onCreated, cancelLabel }: { onClose: () => void; onCreated: () => void; cancelLabel: string }) => (
+    <>
+      <button aria-label="Create kit" onClick={onCreated} />
+      <button aria-label={cancelLabel} onClick={onClose} />
+    </>
   ),
 }));
 
@@ -130,6 +134,14 @@ it("offers the recovery kit after sign-up and explains notifications only after 
   expect(mockFinishNewAccount).toHaveBeenCalledTimes(1);
   expect(mockRefreshRegistration).not.toHaveBeenCalled();
   expect(title()).toBe("Event reminders");
+});
+
+it("says a kit can be made later only until its key is on screen", () => {
+  mockNewAccount = true;
+  render();
+  expect(container.textContent).toContain(RECOVERY_KIT_FIRST_RUN_NOTICE);
+  click("Create kit");
+  expect(container.textContent).not.toContain(RECOVERY_KIT_FIRST_RUN_NOTICE);
 });
 
 it.each(["Continue", "Swipe away"])("asks iOS for permission after %s", (control) => {

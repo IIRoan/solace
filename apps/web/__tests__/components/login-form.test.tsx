@@ -177,6 +177,7 @@ jest.mock("@/lib/auth-client", () => ({
 import { LoginForm } from "@/app/(app)/login/login-form-entry";
 import { accountApiService, inviteApiService } from "@/lib/api-clients";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
+import { leaveDepartureNotice, takeDepartureNotice } from "@/lib/departure-notice";
 import { isNewAccount, setNewAccount } from "@/lib/new-account";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import {
@@ -323,6 +324,15 @@ describe("LoginForm", () => {
     expect(source?.getAttribute("media")).toBe("(width >= 64rem)");
     expect(source?.getAttribute("srcset")).toContain("/wallpapers/ruins-2538.webp 2538w");
     expect(container.querySelector("picture img")?.getAttribute("src")).toMatch(/^data:/);
+  });
+
+  it("shows once why the page before it ended the session", async () => {
+    leaveDepartureNotice("Your session ended before Solace could confirm the deletion. Sign in to check.");
+    await renderForm();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Your session ended before Solace could confirm the deletion. Sign in to check.",
+    );
+    expect(takeDepartureNotice()).toBeNull();
   });
 
   it("shows the clarified sign-up subtitle when switching to sign-up mode", async () => {

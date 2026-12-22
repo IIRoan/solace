@@ -42,7 +42,7 @@ const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {
 /** Shown before iOS asks for permission; the notification extension looks up the sender and subject. */
 const NOTIFICATION_PRIMER = {
   title: "New mail notifications",
-  body: "Solace can tell you when mail arrives. The notification that passes through Apple doesn't name the sender or subject. This iPhone looks those up itself.",
+  body: "Solace can tell you when mail arrives. Apple delivers the notification without the sender or subject. Your iPhone looks them up.",
 };
 
 function RootLayout() {

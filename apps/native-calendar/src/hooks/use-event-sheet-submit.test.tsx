@@ -18,6 +18,10 @@ const mockApi = {
   editRecurringEvent: jest.fn<Promise<CalendarEvent>, [string, { newEventId?: string }]>(),
   updateEventNotifications: jest.fn(),
 };
+const mockAlert = jest.fn<void, [string, string, { text: string; onPress: () => void }[]]>();
+jest.mock("react-native", () => ({
+  Alert: { alert: (...args: Parameters<typeof mockAlert>) => mockAlert(...args) },
+}));
 jest.mock("@workspace/native-core/lib/api", () => ({
   get calendarApiService() {
     return mockApi;
@@ -44,9 +48,9 @@ const submission: EventFormSubmission = {
   reminders: [10],
 };
 const onDismiss = jest.fn();
-const onRefuse = jest.fn<void, [string]>();
 const onReopen = jest.fn<void, [EventSheetMode, () => void]>();
 let root: Root;
+let client: QueryClient;
 let submit: ReturnType<typeof useEventSheetSubmit>;
 
 function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope }) {
@@ -56,7 +60,6 @@ function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: Calenda
     openedAt: 0,
     editScope: scope ?? (mode.type === "edit" ? mode.scope : undefined),
     onDismiss,
-    onRefuse,
     onReopen,
   });
   useEffect(() => {
@@ -67,7 +70,8 @@ function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: Calenda
 
 function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope) {
   root = createRoot(document.createElement("div"));
-  act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe mode={mode} loaded={loaded} scope={scope} /></QueryClientProvider>));
+  client = new QueryClient();
+  act(() => root.render(<QueryClientProvider client={client}><Probe mode={mode} loaded={loaded} scope={scope} /></QueryClientProvider>));
 }
 
 beforeEach(() => {
@@ -100,6 +104,29 @@ it("closes at once and offers a new event that was not saved back as it was type
   expect(mockToast).toHaveBeenCalledTimes(2);
 });
 
+it("counts a failed event as unsaved work until it is opened again or knowingly discarded", async () => {
+  mockApi.createEvent.mockRejectedValue(new Error("offline"));
+  open({ type: "create" });
+  await act(async () => submit(submission));
+  expect(client.isMutating()).toBe(1);
+
+  mockToast.mock.calls[0]?.[2]?.onDismiss?.();
+  const [title, , buttons] = mockAlert.mock.calls[0] ?? [];
+  expect(title).toBe("Discard this event?");
+  expect(client.isMutating()).toBe(1);
+  await act(async () => buttons?.find(({ text }) => text === "Open Event")?.onPress());
+  expect(onReopen).toHaveBeenCalledTimes(1);
+  expect(client.isMutating()).toBe(0);
+
+  // Another half-typed form is kept, so this one waits again.
+  onReopen.mock.calls[0]?.[1]();
+  expect(client.isMutating()).toBe(1);
+  mockToast.mock.calls[1]?.[2]?.onDismiss?.();
+  await act(async () => mockAlert.mock.calls[1]?.[2].find(({ text }) => text === "Discard")?.onPress());
+  expect(onReopen).toHaveBeenCalledTimes(1);
+  expect(client.isMutating()).toBe(0);
+});
+
 it("offers a failed edit back with its scope and listeners", async () => {
   mockApi.updateEvent.mockRejectedValue(new Error("offline"));
   const listeners = { onSaved: jest.fn(), onDeleted: jest.fn() };
@@ -119,7 +146,7 @@ it("keeps the form open when the event it edits is not loaded", async () => {
   root = createRoot(document.createElement("div"));
   act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe mode={{ type: "edit", eventId: "event-1" }} /></QueryClientProvider>));
   await act(async () => submit(submission));
-  expect(onRefuse).toHaveBeenCalledWith(expect.stringContaining("aren't saved yet"));
+  expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("aren't saved yet"), "error");
   expect(onDismiss).not.toHaveBeenCalled();
   expect(mockApi.updateEvent).not.toHaveBeenCalled();
 });

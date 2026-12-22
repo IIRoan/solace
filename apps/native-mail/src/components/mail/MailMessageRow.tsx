@@ -55,6 +55,9 @@ const NO_SWIPE_ACTIONS: MailSwipeSpec[] = [];
 const MAX_VISIBLE_LABELS = 3;
 const PREVIEW_LINE_HEIGHT = 20;
 const THREAD_TOGGLE_HEIGHT = 22;
+const ROW_PADDING_LEFT = 10;
+const ROW_PADDING_RIGHT = 12;
+const AVATAR_GAP = 14;
 
 type MailRowStyles = ReturnType<typeof createStyles>;
 
@@ -139,6 +142,7 @@ function useThreadExpansion({
   };
   return {
     threadExpanded,
+    threadToggleLabel: threadExpanded ? "Collapse conversation" : `Show ${threadCount} messages`,
     canExpandThread,
     earlierMessages,
     toggleThreadExpanded,
@@ -232,6 +236,7 @@ export function MailMessageRow({
   const subject = message.subject?.trim() || "(no subject)";
   const {
     threadExpanded,
+    threadToggleLabel,
     canExpandThread,
     earlierMessages,
     toggleThreadExpanded,
@@ -255,9 +260,12 @@ export function MailMessageRow({
   const dateLabel = scheduledSendAt
     ? `Scheduled · ${formatMessageDate(scheduledSendAt, { timeFormat, timezone })}`
     : formatMessageDate(message.receivedAt, { timeFormat, timezone });
-  // The row hides its avatar checkbox from screen readers on iOS, so selecting is an action too.
+  // The row hides its avatar checkbox and message count from screen readers on iOS, so both are actions too.
   const rowActions = [
     ...swipeActions,
+    ...(canExpandThread
+      ? [{ name: "conversation", label: threadToggleLabel, run: toggleThreadExpanded }]
+      : []),
     ...(onToggleSelect
       ? [{ name: "select", label: selected ? "Deselect" : "Select", run: applyToggle }]
       : []),
@@ -265,108 +273,114 @@ export function MailMessageRow({
 
   return (
     <View style={styles.canvas}>
-      <Pressable
-        onPress={handleRowPress}
-        onLongPress={handleLongPress}
-        delayLongPress={350}
-        style={({ pressed }) => [
-          styles.row,
-          comfortable && styles.rowComfortable,
-          (selected || pressed) && styles.rowActive,
-        ]}
-        accessibilityRole={selectionActive ? "checkbox" : "button"}
-        accessibilityLabel={mailRowAccessibilityLabel({
-          read,
-          flagged,
-          name,
-          subject,
-          messageCount: threadCount,
-          hasAttachments,
-          dateLabel,
-          labelNames: shownLabels.map((label) => label.name),
-        })}
-        accessibilityState={selectionActive ? { checked: selected } : undefined}
-        accessibilityActions={rowActions.map(({ name: action, label }) => ({ name: action, label }))}
-        onAccessibilityAction={(event) => {
-          const action = rowActions.find((entry) => entry.name === event.nativeEvent.actionName);
-          // Each action toasts its own failures; the row only needs it started.
-          if (action) void Promise.resolve(action.run()).catch(() => undefined);
-        }}
-      >
+      <View style={[styles.conversation, selected && styles.rowActive]}>
         <Pressable
-          onPress={applyToggle}
-          hitSlop={6}
-          style={styles.avatar}
-          accessibilityRole="checkbox"
-          accessibilityLabel={
-            selected ? "Deselect conversation" : "Select conversation"
-          }
-          accessibilityState={{ checked: selected }}
+          onPress={handleRowPress}
+          onLongPress={handleLongPress}
+          delayLongPress={350}
+          style={({ pressed }) => [
+            styles.row,
+            comfortable && styles.rowComfortable,
+            pressed && styles.rowActive,
+          ]}
+          accessibilityRole={selectionActive ? "checkbox" : "button"}
+          accessibilityLabel={mailRowAccessibilityLabel({
+            read,
+            flagged,
+            name,
+            subject,
+            messageCount: threadCount,
+            hasAttachments,
+            dateLabel,
+            labelNames: shownLabels.map((label) => label.name),
+          })}
+          accessibilityState={{
+            checked: selectionActive ? selected : undefined,
+            expanded: canExpandThread ? threadExpanded : undefined,
+          }}
+          accessibilityActions={rowActions.map(({ name: action, label }) => ({ name: action, label }))}
+          onAccessibilityAction={(event) => {
+            const action = rowActions.find((entry) => entry.name === event.nativeEvent.actionName);
+            // Each action toasts its own failures; the row only needs it started.
+            if (action) void Promise.resolve(action.run()).catch(() => undefined);
+          }}
         >
-          <IdentityAvatar
-            email={addresses?.[0]?.email}
-            name={addresses?.[0]?.name}
-            logoDomain={senderLogoDomainFor(addresses?.[0]?.email, message)}
-            size={MAIL_LAYOUT.rowAvatarSize}
-          />
-          <Animated.View
-            style={[styles.checkFill, checkFillStyle]}
-            pointerEvents="none"
+          <Pressable
+            onPress={applyToggle}
+            hitSlop={6}
+            style={styles.avatar}
+            accessibilityRole="checkbox"
+            accessibilityLabel={
+              selected ? "Deselect conversation" : "Select conversation"
+            }
+            accessibilityState={{ checked: selected }}
           >
-            <Feather name="check" size={18} color={skin.ctaForeground} />
-          </Animated.View>
-        </Pressable>
+            <IdentityAvatar
+              email={addresses?.[0]?.email}
+              name={addresses?.[0]?.name}
+              logoDomain={senderLogoDomainFor(addresses?.[0]?.email, message)}
+              size={MAIL_LAYOUT.rowAvatarSize}
+            />
+            <Animated.View
+              style={[styles.checkFill, checkFillStyle]}
+              pointerEvents="none"
+            >
+              <Feather name="check" size={18} color={skin.ctaForeground} />
+            </Animated.View>
+          </Pressable>
 
-        <View style={styles.content}>
-          <MailRowTopLine
-            name={name}
-            read={read}
-            message={message}
-            identities={identities}
-            threadCount={threadCount}
-            threadExpanded={threadExpanded}
-            canExpandThread={canExpandThread}
-            onToggleThreadExpanded={toggleThreadExpanded}
-            dateLabel={dateLabel}
+          <View style={styles.content}>
+            <MailRowTopLine
+              name={name}
+              read={read}
+              message={message}
+              identities={identities}
+              threadCount={threadCount}
+              threadExpanded={threadExpanded}
+              threadToggleLabel={threadToggleLabel}
+              canExpandThread={canExpandThread}
+              onToggleThreadExpanded={toggleThreadExpanded}
+              dateLabel={dateLabel}
+              styles={styles}
+            />
+
+            <View style={styles.subjectLine}>
+              <Text
+                style={[styles.subject, !read && styles.subjectUnread]}
+                numberOfLines={1}
+              >
+                {subject}
+              </Text>
+              <MailRowMeta
+                flagged={flagged}
+                hasAttachments={hasAttachments}
+                labels={shownLabels}
+                styles={styles}
+              />
+            </View>
+
+            {comfortable ? (
+              <MailRowPreview
+                message={message}
+                override={previewOverride}
+                styles={styles}
+              />
+            ) : null}
+          </View>
+        </Pressable>
+        {/* Beside the row, not inside it: iOS hides everything within a focusable row from VoiceOver. */}
+        {earlierMessages ? (
+          <MailRowThreadList
+            messages={earlierMessages}
+            showRecipient={showRecipient}
+            selectionActive={selectionActive}
+            timeFormat={timeFormat}
+            timezone={timezone}
+            onPress={onPress}
             styles={styles}
           />
-
-          <View style={styles.subjectLine}>
-            <Text
-              style={[styles.subject, !read && styles.subjectUnread]}
-              numberOfLines={1}
-            >
-              {subject}
-            </Text>
-            <MailRowMeta
-              flagged={flagged}
-              hasAttachments={hasAttachments}
-              labels={shownLabels}
-              styles={styles}
-            />
-          </View>
-
-          {comfortable ? (
-            <MailRowPreview
-              message={message}
-              override={previewOverride}
-              styles={styles}
-            />
-          ) : null}
-
-          {earlierMessages ? (
-            <MailRowThreadList
-              messages={earlierMessages}
-              showRecipient={showRecipient}
-              selectionActive={selectionActive}
-              timeFormat={timeFormat}
-              timezone={timezone}
-              onPress={onPress}
-              styles={styles}
-            />
-          ) : null}
-        </View>
-      </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -378,6 +392,7 @@ function MailRowTopLine({
   identities,
   threadCount,
   threadExpanded,
+  threadToggleLabel,
   canExpandThread,
   onToggleThreadExpanded,
   dateLabel,
@@ -389,6 +404,7 @@ function MailRowTopLine({
   identities: JmapIdentity[];
   threadCount: number;
   threadExpanded: boolean;
+  threadToggleLabel: string;
   canExpandThread: boolean;
   onToggleThreadExpanded: () => void;
   dateLabel: string;
@@ -413,11 +429,7 @@ function MailRowTopLine({
               pressed && styles.threadTogglePressed,
             ]}
             accessibilityRole="button"
-            accessibilityLabel={
-              threadExpanded
-                ? "Collapse conversation"
-                : `Show ${threadCount} messages`
-            }
+            accessibilityLabel={threadToggleLabel}
             accessibilityState={{ expanded: threadExpanded }}
           >
             <Text style={styles.threadCount}>{threadCount}</Text>
@@ -588,13 +600,16 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       alignItems: "flex-start" as const,
       minHeight: 68,
-      paddingLeft: 10,
-      paddingRight: 12,
+      paddingLeft: ROW_PADDING_LEFT,
+      paddingRight: ROW_PADDING_RIGHT,
       paddingVertical: pad.rowV,
       borderRadius: MAIL_LAYOUT.rowRadius,
     },
     rowComfortable: {
       paddingVertical: pad.rowV + theme.spacing["1"],
+    },
+    conversation: {
+      borderRadius: MAIL_LAYOUT.rowRadius,
     },
     rowActive: {
       backgroundColor: skin.selected,
@@ -611,8 +626,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       backgroundColor: skin.pressed,
     },
     threadList: {
-      marginTop: pad.tight,
-      marginLeft: -pad.rowGap,
+      marginBottom: pad.tight,
+      marginLeft: ROW_PADDING_LEFT + MAIL_LAYOUT.rowAvatarSize + AVATAR_GAP - pad.rowGap,
+      marginRight: ROW_PADDING_RIGHT,
     },
     threadItem: {
       flexDirection: "row" as const,
@@ -629,7 +645,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     avatar: {
       width: MAIL_LAYOUT.rowAvatarSize,
       height: MAIL_LAYOUT.rowAvatarSize,
-      marginRight: 14,
+      marginRight: AVATAR_GAP,
       borderRadius: theme.borderRadius.xl,
       overflow: "hidden" as const,
     },

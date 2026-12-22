@@ -33,7 +33,7 @@ export function useEventSheetEvent(mode: EventSheetMode | null, visible: boolean
   const cachedEvent = eventId
     ? findCachedEvent(queryClient, currentId)
     : undefined;
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: QUERY_KEYS.eventDetail(currentId),
     queryFn: async () => {
       // Until an unsaved change is stored, the server still answers with the event from before it.
@@ -48,7 +48,7 @@ export function useEventSheetEvent(mode: EventSheetMode | null, visible: boolean
         ? event
         : (cachedEvent ?? occurrenceOfSeries(event, currentId)),
   });
-  return { eventId, event: data ?? cachedEvent, isLoading };
+  return { eventId, event: data ?? cachedEvent, isLoading, refetch };
 }
 
 export function useEventSheetCalendars(visible: boolean) {

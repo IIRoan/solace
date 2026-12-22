@@ -508,6 +508,20 @@ describe("useMoveCalendarEvent", () => {
     expect(new Date(shown()?.start ?? 0)).toEqual(at(8));
   });
 
+  it("says a resize was put back, or could not be saved, in its own words", async () => {
+    mockApi.updateEvent.mockResolvedValueOnce({ ...event, start: at(8), end: at(11) }).mockResolvedValueOnce(event);
+    const longer = { eventId: event.id, start: at(8).toISOString(), end: at(11).toISOString(), resized: true };
+    await act(async () => probe.drag.moveEvent(longer));
+    await settle();
+    await act(async () => mockToast.mock.calls.at(-1)?.[2]?.action?.onPress());
+    expect(mockToast.mock.calls.map(([message]) => message)).toEqual(["Event resized", "Event length restored"]);
+
+    mockApi.updateEvent.mockRejectedValueOnce({});
+    await act(async () => probe.drag.moveEvent(longer));
+    await settle();
+    expect(mockToast.mock.calls.at(-1)).toEqual(["Failed to resize event", "error"]);
+  });
+
   it("asks which occurrences a repeating event moves and leaves it alone when told none", async () => {
     show(occurrence);
     const asked = probe.drag.moveEvent({ eventId: occurrence.id, ...target, resized: false });

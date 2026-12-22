@@ -53,6 +53,7 @@ import type { PushTapHandler } from "@workspace/native-core/lib/push-notificatio
 const log = createLogger("native:navigation-guard");
 /** A start that hangs offers its way out this soon, long before its requests give up. */
 const SLOW_STARTUP_MS = 10_000;
+const SLOW_STARTUP_NOTICE = "This is taking longer than usual…";
 
 export interface NavigationGuardProps {
   children: ReactNode;
@@ -79,6 +80,8 @@ interface StartupState {
   isAttempting: boolean;
   /** Set by the first failure or a slow start and kept through retries, so the way out of the loading screen stays put. */
   offersWayOut: boolean;
+  /** An attempt has failed, so starting one now can help; a first attempt that is only slow keeps running. */
+  hasFailed: boolean;
   /** Sign-out was confirmed and is still telling the server. */
   isSigningOut: boolean;
   message: string;
@@ -101,6 +104,7 @@ function initialStartup(userId: string | null): StartupState {
     isPreparing: false,
     isAttempting: false,
     offersWayOut: false,
+    hasFailed: false,
     isSigningOut: false,
     message: STARTUP_CRYPTO_INITIAL_PHASE,
     restored: null,
@@ -135,10 +139,13 @@ function startupReducer(
         ...state,
         isAttempting: false,
         offersWayOut: true,
+        hasFailed: true,
         message: action.message,
       };
     case "slow":
-      return { ...state, offersWayOut: true };
+      return state.hasFailed
+        ? state
+        : { ...state, offersWayOut: true, message: SLOW_STARTUP_NOTICE };
     case "signing-out":
       return { ...state, isSigningOut: true };
     case "finished":
@@ -147,6 +154,7 @@ function startupReducer(
         isPreparing: false,
         isAttempting: false,
         offersWayOut: false,
+        hasFailed: false,
       };
   }
 }
@@ -223,6 +231,7 @@ function StartupScreen({
       recovery={
         startup.offersWayOut
           ? {
+              canRetry: startup.hasFailed,
               retrying: startup.isAttempting,
               signingOut: startup.isSigningOut,
               onRetry,

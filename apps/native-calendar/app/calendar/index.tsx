@@ -35,7 +35,10 @@ import { CalendarDrawerSheet } from "@/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "@/components/CalendarAccountSheet";
 import { CalendarsSheet } from "@/components/calendars/CalendarsSheet";
 import { CalendarBottomChrome } from "@/components/calendar/CalendarBottomChrome";
-import { calendarBottomChromeHeight } from "@/components/calendar/calendar-bottom-chrome-layout";
+import {
+  CALENDAR_BAR_HEIGHT,
+  calendarBottomChromeHeight,
+} from "@/components/calendar/calendar-bottom-chrome-layout";
 import {
   API_REACHABILITY_PROBES,
   ConnectionStatusCard,
@@ -52,12 +55,14 @@ import { useNativeRiftboundAutoSync } from "@/hooks/use-riftbound";
 import { useCalendars, useFeedSyncWhileOpen } from "@/hooks/use-calendar-management";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
 
 export default function CalendarScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const scopeStyles = useMemo(() => createEventSheetStyles(theme), [theme]);
+  useToastBottomOffset(CALENDAR_BAR_HEIGHT + theme.spacing["2"]);
   const { openEventSheet } = useSheet();
   const { open: openSearch } = useCommandPalette();
   const queryClient = useQueryClient();
@@ -254,7 +259,7 @@ export default function CalendarScreen() {
         }
       >
         <ListsCard lists={lists} style={styles.sheet}>
-          <CalendarLoadGate queries={screenQueries} waiting={settingsFirstLoad} theme={theme}>
+          <CalendarLoadGate queries={screenQueries} events={eventsQuery} waiting={settingsFirstLoad} theme={theme}>
             {isTimelineCalendarView(activeView) ? (
               <NativeTimelineCalendar
                 ref={timelineRef}
@@ -328,14 +333,21 @@ export default function CalendarScreen() {
   );
 }
 
+interface LoadedQuery {
+  isLoadingError: boolean;
+  refetch: () => Promise<unknown>;
+}
+
 /** Views wait for the account time zone so they never paint a day in the wrong zone first, and give way to an error that can be retried. */
 function CalendarLoadGate({
   queries,
+  events,
   waiting,
   theme,
   children,
 }: {
-  queries: readonly { isLoadingError: boolean; refetch: () => Promise<unknown> }[];
+  queries: readonly LoadedQuery[];
+  events: LoadedQuery;
   waiting: boolean;
   theme: ThemeTokens;
   children: ReactNode;
@@ -344,7 +356,7 @@ function CalendarLoadGate({
   if (failed.length > 0) {
     return (
       <LoadError
-        title="Couldn't load your calendar"
+        title={failed.every((query) => query === events) ? "Couldn't load these dates" : "Couldn't load your calendar"}
         onRetry={() => {
           // repo-rules-allow async-promise-handling: a refetch reports its failure on the query and never rejects.
           for (const query of failed) void query.refetch();

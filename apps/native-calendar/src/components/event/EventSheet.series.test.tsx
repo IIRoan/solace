@@ -72,12 +72,15 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   ),
 }));
 jest.mock("@workspace/native-core/components/ui/loading", () => ({ CenteredLoader: () => <i>loading</i> }));
+jest.mock("@workspace/native-core/components/ui/LoadError", () => ({
+  LoadError: ({ title, onRetry }: { title: string; onRetry: () => void }) => <button name="retry" onClick={onRetry}>{title}</button>,
+}));
 jest.mock("@/hooks/use-event-ics-export", () => ({ useEventIcsExport: () => ({}) }));
 jest.mock("@/hooks/use-categories", () => ({ useCategories: () => ({ data: [] }) }));
 jest.mock("@/hooks/use-reminder-title-encryptor", () => ({ useReminderTitleEncryptor: () => async () => null }));
 jest.mock("./EventDetailsView", () => ({
-  EventDetailsView: ({ event, serverErrors }: { event: CalendarEvent; serverErrors: string[] }) => (
-    <p>{`details ${event.title} ${new Date(event.start).toISOString().slice(8, 13)} [${serverErrors.join()}]`}</p>
+  EventDetailsView: ({ event }: { event: CalendarEvent }) => (
+    <p>{`details ${event.title} ${new Date(event.start).toISOString().slice(8, 13)}`}</p>
   ),
 }));
 jest.mock("./RecurringScopeModal", () => ({
@@ -455,7 +458,7 @@ describe("after a series moved to another day", () => {
     await choose("this_only");
 
     expect(sent).toEqual([]);
-    expect(lastToast()).toBe("This event has changed. Move it again.");
+    expect(lastToast()).toBe("This event changed in the meantime. Try again.");
     expect(timesOnScreen()).toEqual(["11T08", "12T14", "18T08"]);
   });
 
@@ -472,7 +475,8 @@ describe("after a series moved to another day", () => {
     await pressToast("Open");
     await press("save");
 
-    expect(sheetText()).toBe(`form Typed 17T08 [${SERIES_CHANGED_NOTICE}]`);
+    expect(sheetText()).toContain("form Typed 17T08");
+    expect(lastToast()).toBe(SERIES_CHANGED_NOTICE);
     expect(sent).toEqual([]);
   });
 
@@ -488,7 +492,8 @@ describe("after a series moved to another day", () => {
 
     await open({ type: "view", eventId: occurrence(17) });
     await press("edit", "this-only");
-    expect(sheetText()).toBe(`details Standup 17T08 [${SERIES_CHANGED_NOTICE}]`);
+    expect(sheetText()).toContain("details Standup 17T08");
+    expect(lastToast()).toBe(SERIES_CHANGED_NOTICE);
     await move(occurrence(17), at(17, 12), "this_only");
     expect(sent).toEqual([]);
 
@@ -507,7 +512,7 @@ describe("after a series moved to another day", () => {
     await swipeTo(NEXT_WEEKS);
     sent = [];
     await move(occurrence(24), at(24, 12), "this_only");
-    expect(lastToast()).toBe("This event has changed. Move it again.");
+    expect(lastToast()).toBe("This event changed in the meantime. Try again.");
     expect(sent).toEqual([]);
 
     held.clear();
@@ -524,7 +529,8 @@ describe("after a series moved to another day", () => {
     await move(occurrence(10), at(11), "all");
     sent = [];
     await press("save");
-    expect(sheetText()).toBe(`form Standup 05T08 [${SERIES_CHANGED_NOTICE}]`);
+    expect(sheetText()).toContain("form Standup 05T08");
+    expect(lastToast()).toBe(SERIES_CHANGED_NOTICE);
     expect(sent).toEqual([]);
 
     await open({ type: "view", eventId: occurrence(67) });
@@ -568,10 +574,10 @@ describe("after a series moved to another day", () => {
     await open({ type: "view", eventId: occurrence(10) });
     held.clear();
     await answer("write");
-    expect(sheetText()).toBe("details Standup 11T08 []");
+    expect(sheetText()).toBe("details Standup 11T08");
     await act(async () => before());
     await open({ type: "view", eventId: occurrence(10) });
-    expect(sheetText()).toBe("details Standup 10T08 []");
+    expect(sheetText()).toBe("details Standup 10T08");
   });
 
   it.each(["weekly", "daily"] as const)("keeps an open sheet on the occurrence of a %s series it shows", async (frequency) => {
@@ -579,9 +585,9 @@ describe("after a series moved to another day", () => {
     held.add("write");
     await move(occurrence(10), at(11), "all");
     await open({ type: "view", eventId: occurrence(10) });
-    expect(sheetText()).toBe("details Standup 11T08 []");
+    expect(sheetText()).toBe("details Standup 11T08");
     await answer("write");
-    expect(sheetText()).toBe("details Standup 11T08 []");
+    expect(sheetText()).toBe("details Standup 11T08");
 
     sent = [];
     await press("delete", "this-only");
@@ -595,7 +601,7 @@ describe("after a series moved to another day", () => {
     await move(occurrence(18), at(17), "all");
     expect(timesOnScreen()).toEqual(["10T08", "12T14", "17T08"]);
     await open({ type: "view", eventId: occurrence(10) });
-    expect(sheetText()).toBe("details Standup 10T08 []");
+    expect(sheetText()).toBe("details Standup 10T08");
 
     sent = [];
     await press("delete", "this-only");
@@ -638,7 +644,7 @@ describe("after a series moved to another day", () => {
     offline.clear();
     await act(async () => screen.refetch());
     await settle();
-    expect(sheetText()).toBe("details Standup 10T08 []");
+    expect(sheetText()).toBe("details Standup 10T08");
     expect(onScreen()).toEqual(onServer());
   });
 
@@ -743,10 +749,12 @@ it("does not save an open form while its series is being changed", async () => {
   await move(occurrence(10), at(11), "all");
   sent = [];
   await press("save");
-  expect(sheetText()).toBe(`form Typed 17T08 [${SERIES_SAVING_NOTICE}]`);
+  expect(sheetText()).toContain("form Typed 17T08");
+  expect(lastToast()).toBe(SERIES_SAVING_NOTICE);
   await answer("write");
   await press("save");
-  expect(sheetText()).toBe(`form Typed 17T08 [${SERIES_CHANGED_NOTICE}]`);
+  expect(sheetText()).toContain("form Typed 17T08");
+  expect(lastToast()).toBe(SERIES_CHANGED_NOTICE);
   expect(sent).toEqual([]);
 });
 
@@ -793,7 +801,7 @@ it("shows and edits the newest title, not the one from a month read before it ch
   held.add("write");
   await drop("review", at(12, 16));
   await open({ type: "view", eventId: "review" });
-  expect(sheetText()).toBe("details Renamed elsewhere 12T16 []");
+  expect(sheetText()).toBe("details Renamed elsewhere 12T16");
   await press("edit");
   expect(sheetText()).toBe("loading");
   held.clear();

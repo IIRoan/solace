@@ -11,6 +11,7 @@ import {
 import * as Clipboard from "expo-clipboard";
 import { getErrorMessage } from "@workspace/calendar-core";
 import {
+  RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
@@ -30,9 +31,11 @@ import {
 /** Creates a recovery kit behind the current password and shows its key once; the key is never written anywhere. */
 export function RecoveryKitPage({
   onClose,
+  onCreated,
   cancelLabel = "Cancel",
 }: {
   onClose: () => void;
+  onCreated?: () => void;
   cancelLabel?: string;
 }) {
   const { theme } = useTheme();
@@ -52,7 +55,12 @@ export function RecoveryKitPage({
 
   const create = () => {
     if (!password) return;
-    createMutation.mutate(password, { onSuccess: () => setPassword("") });
+    createMutation.mutate(password, {
+      onSuccess: () => {
+        setPassword("");
+        onCreated?.();
+      },
+    });
   };
 
   const remove = () => {
@@ -84,7 +92,10 @@ export function RecoveryKitPage({
   if (recoveryKey) {
     return (
       <View style={styles.form}>
-        <SheetSection title="Your recovery key" footer={RECOVERY_KIT_NOTICE}>
+        <SheetSection
+          title="Your recovery key"
+          footer={`${RECOVERY_KEY_ONCE_NOTICE} ${RECOVERY_KIT_NOTICE}`}
+        >
           <SheetGroup>
             <Text
               style={styles.key}

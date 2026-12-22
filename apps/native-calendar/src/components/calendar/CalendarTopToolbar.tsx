@@ -109,7 +109,7 @@ export function CalendarTopToolbar({
               style={styles.titleText}
               numberOfLines={1}
               adjustsFontSizeToFit
-              minimumFontScale={0.7}
+              minimumFontScale={0.6}
               maxFontSizeMultiplier={1.4}
             >
               {month}

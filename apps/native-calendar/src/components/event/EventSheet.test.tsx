@@ -15,6 +15,7 @@ let mockEvent: CalendarEvent | undefined;
 let mockLoading = false;
 const mockAlert = jest.fn<void, [string, undefined, { text: string; onPress?: () => void }[]]>();
 
+const mockRefetch = jest.fn(async () => undefined);
 jest.mock("react-native", () => ({
   Alert: { alert: (...args: Parameters<typeof mockAlert>) => mockAlert(...args) },
   Keyboard: { dismiss: () => undefined },
@@ -28,12 +29,17 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   BottomSheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 jest.mock("@workspace/native-core/components/ui/loading", () => ({ CenteredLoader: () => null }));
+jest.mock("@workspace/native-core/components/ui/LoadError", () => ({
+  LoadError: ({ title, onRetry }: { title: string; onRetry: () => void }) => <button name="retry" onClick={onRetry}>{title}</button>,
+}));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/hooks/use-event-duplicate", () => ({ useEventDuplicate: () => null }));
 jest.mock("@/hooks/use-event-ics-export", () => ({ useEventIcsExport: () => ({}) }));
 jest.mock("@/hooks/use-event-sheet-data", () => ({
   useEventSheetData: (mode: EventSheetMode | null) => ({
     isCreate: mode?.type === "create",
     event: mockEvent,
+    refetchEvent: mockRefetch,
     reminders: [],
     timezone: "UTC",
     isLoading: mockLoading,
@@ -129,12 +135,14 @@ it("does not bring back changes that were discarded", () => {
   expect(container.querySelector("form")?.textContent).toBe("saved title | ");
 });
 
-it("offers no form to type into for an event that did not load", () => {
+it("offers to load an event again, and no form to type into, when it did not load", () => {
   mockEvent = undefined;
   open({ type: "edit", eventId: event.id });
   expect(container.querySelector("form")).toBeNull();
   expect(container.querySelector("header")?.dataset.editing).toBe("false");
-  expect(container.textContent).toContain("Couldn't load this event.");
+  expect(container.textContent).toContain("Couldn't load this event");
+  press("retry");
+  expect(mockRefetch).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the form on screen when its event goes away", () => {

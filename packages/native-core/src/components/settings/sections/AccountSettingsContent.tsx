@@ -22,7 +22,7 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { authClient } from "@workspace/native-core/lib/auth-client";
-import { confirmSignOut } from "@workspace/native-core/lib/confirm-sign-out";
+import { confirmSignOut } from "@workspace/native-core/lib/unsaved-work";
 import {
   getSettingsAccountActions,
   type SettingsAccountActionKey,

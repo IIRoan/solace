@@ -16,7 +16,7 @@ import {
   AUTH_SIGN_IN_ROUTE,
   SETTINGS_ROUTE,
 } from "@workspace/native-core/lib/auth-routing";
-import { confirmSignOut } from "@workspace/native-core/lib/confirm-sign-out";
+import { confirmSignOut } from "@workspace/native-core/lib/unsaved-work";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
 

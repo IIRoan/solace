@@ -3,7 +3,6 @@ import type { PackedAllDayEvent, PackedEvent } from "@howljs/calendar-kit";
 import type { DecoratedCalendarEvent, TimeFormat } from "@workspace/calendar-core";
 import {
   eventSpansMultipleCalendarDays,
-  formatClockTime,
   formatEventSpanLabel,
   isCancelledCalendarEvent,
 } from "@workspace/calendar-core";
@@ -11,6 +10,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import { AllDayEventContent } from "./AllDayEventContent";
 import { TimelineEventContent } from "./TimelineEventContent";
+import { timelineEventTime } from "./timeline-event-time";
 
 export function TimelineEventBlock({
   event,
@@ -50,18 +50,7 @@ export function TimelineEventBlock({
     <TimelineEventContent
       title={title}
       titleColor={titleColor}
-      time={
-        source
-          ? {
-              label: formatClockTime(
-                new Date(source.start),
-                timezone,
-                timeFormat,
-              ),
-              color: colors.time,
-            }
-          : undefined
-      }
+      time={timelineEventTime(source, timezone, timeFormat, theme)}
       cancelled={cancelled}
       durationMinutes={event._internal.duration ?? 0}
       narrow={narrow}
