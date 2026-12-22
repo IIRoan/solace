@@ -16,7 +16,7 @@ The worker never sees reminder titles or mail sender/subject. `notification_job.
 
 - Reminder email: generic ("You have an event at 3:04 PM. Open Solace to view the details."), no title/location/description/calendar names.
 - No duplicate reminders: email is skipped when the reminder push goes out and the account email is the user's own Solace mailbox; that push carries `emailFallback`, so if it ends skipped (e.g. the device was unregistered) the email is queued instead. Reminder mail is sent from noreply with a `solace-reminder.…@<noreply domain>` Message-ID so the Stalwart webhook doesn't also send a `new_mail` push for it; both must match, since either header alone is forgeable (`REMINDER_MESSAGE_ID_PREFIX` in `apps/backend/src/mail/webhook.rs`, which the worker imports).
-- APNs payloads are generic with `mutable-content: 1`; the iOS Notification Service Extension replaces the alert on-device. `body` keeps the `t`/`eid`/`mid` tap keys for older binaries.
+- APNs payloads are generic with `mutable-content: 1`; the iOS Notification Service Extension replaces the alert on-device. The tap body carries both the JMAP account and message IDs so a tap after an account switch opens only the inbox.
 
 ```jsonc
 // event_reminder: generic alert; the extension opens enc and encl and adds the sealed lead to due
@@ -24,7 +24,7 @@ The worker never sees reminder titles or mail sender/subject. `notification_job.
   "type": "event_reminder", "eventId": "<id>", "enc": "v1.<iv>.<ciphertext>", "encl": "v1.<iv>.<sealedLead>", "due": 1797062400, "body": { "t": "event", "eid": "<id>" } }
 // new_mail: the extension POSTs notificationJobId to /api/push/mail-preview with its scoped credential
 { "aps": { "alert": { "title": "New mail", "body": "You have a new message" }, "sound": "default", "mutable-content": 1, "thread-id": "mail:<emailId>" },
-  "type": "new_mail", "notificationJobId": "<opaqueJobId>", "emailId": "<emailId>", "accountId": "<jmapAccountId>", "body": { "t": "mail", "mid": "<emailId>" } }
+  "type": "new_mail", "notificationJobId": "<opaqueJobId>", "emailId": "<emailId>", "accountId": "<jmapAccountId>", "body": { "t": "mail", "mid": "<emailId>", "accountId": "<jmapAccountId>" } }
 ```
 
 New-mail preview credentials are bound to a live session and enabled Mail push registration. APNs expiration and preview lookup both use the job creation time plus 24 hours, including retries. The extension never holds an app session cookie or chooses arbitrary mailbox/message IDs. Deploy the additive API and worker before runtime `1.0.8` native clients; older binaries keep generic/tap-compatible payloads.

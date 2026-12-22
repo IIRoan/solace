@@ -9,7 +9,7 @@ use solace_api_types::mail::{MailCalendarImportSummary, MailSyncResult};
 use crate::calendars::create_calendar;
 use crate::event_fixtures::{DEFAULT_CALENDARS, seed_default_calendars};
 use crate::helpers::{TestApp, count, expect_unauthorized, expect_unknown_field, hex, ok};
-use crate::mail_support::{Mailbox, mailbox, method, row_json, sync};
+use crate::mail_support::{Mailbox, mailbox, method, post_signed, row_json, sync};
 
 const SEAL_REQUIRED: &str = "Decrypted mail invitation: This calendar requires encrypted event details; automatic server-side mail import is unavailable.";
 
@@ -370,6 +370,126 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
         r.email.destroyed.contains(&email_id)
     })
     .await;
+}
+
+#[tokio::test]
+async fn startup_reconciles_missed_mail_and_a_folder_only_change_in_another_account() {
+    let app = TestApp::spawn_with_config(|_| {}).await;
+    let mut inbox = mailbox(&app).await;
+    let mut folders = mailbox(&app).await;
+    let inbox_id = inbox.account_id().to_owned();
+    let folders_id = folders.account_id().to_owned();
+    let mail_before = sync(&mut inbox.user, &inbox_id).await;
+    let folders_before = sync(&mut folders.user, &folders_id).await;
+
+    inbox
+        .append(
+            "inbox",
+            json!({
+                "from": [{"email": "sam@example.com"}], "to": [{"email": inbox.user.email}],
+                "subject": "Offline", "bodyValues": {"t": {"value": "Missed delivery."}},
+                "textBody": [{"partId": "t", "type": "text/plain"}]
+            }),
+        )
+        .await;
+    let created = folders
+        .jmap(json!([["Mailbox/set", {
+            "accountId": folders_id, "create": {"f": {"name": format!("Suite {}", hex(3))}}
+        }, "m"]]))
+        .await;
+    assert!(method(&created, "m")["created"]["f"]["id"].is_string());
+
+    let worker = app.start_receipt_polling().await;
+    let recovered = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let mail = stored_states(&app, &inbox_id).await;
+            let folders = stored_states(&app, &folders_id).await;
+            if mail.0 != mail_before.email.new_state
+                && folders.1 != folders_before.mailbox.new_state
+            {
+                assert_eq!(folders.0, folders_before.email.new_state);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    worker.abort();
+    recovered.expect("startup reconciliation must recover both mailboxes without a webhook");
+}
+
+#[tokio::test]
+async fn signed_receipts_file_invitations_with_no_subscriber_and_push_muted() {
+    // Enable background receipt processing without starting a sweep that could mask a missed webhook.
+    let app = TestApp::spawn_with_config(|config| config.mail_receipt_polling = true).await;
+    let replica = app
+        .replica(|config| config.mail_receipt_polling = true)
+        .await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    ok(owner
+        .user
+        .put("/api/settings", json!({"pushNotifications": false}))
+        .await
+        .expect_status(200));
+    let before = sync(&mut owner.user, &account).await.email.new_state;
+    let email = &owner.user.email;
+    let uid = format!("{}@example.com", hex(8));
+    let invitation = invitation_email(email, &invitation_ics("REQUEST", &uid, "Offline", 0, email));
+    let id = owner.append("inbox", invitation).await;
+    let batch = json!({"events": [{
+        "id": hex(8), "type": "message-ingest.ham",
+        "data": {"accountId": owner.telemetry_account_id(), "id": id, "documentId": 1}
+    }]});
+    let (first, replay) = tokio::join!(post_signed(&app, &batch), post_signed(&replica, &batch));
+    ok(first.expect_status(200));
+    ok(replay.expect_status(200));
+
+    // Only observe the database here. Calling /sync would file the invitation itself.
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let filed = count(
+                &app.db,
+                "SELECT count(*) FROM calendar_event WHERE external_id = $1",
+                &uid,
+            )
+            .await;
+            if filed > 0 {
+                assert_eq!(filed, 1);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("a webhook alone must import the invitation");
+    assert_eq!(stored_states(&app, &account).await.0, before);
+    let next = sync(&mut owner.user, &account).await;
+    assert!(
+        next.email.created.contains(&id),
+        "another replica's client still gets the delivery"
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_event WHERE external_id = $1",
+            &uid
+        )
+        .await,
+        1
+    );
+    let staged = row_json(&app.db, &event_sql(), &uid).await;
+    assert_eq!(staged["userId"], owner.user.id);
+    assert_eq!(staged["calendar"]["name"], "Invitations");
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM notification_job WHERE user_id = $1 AND kind = 'new_mail'",
+            &owner.user.id
+        )
+        .await,
+        0
+    );
 }
 
 #[tokio::test]

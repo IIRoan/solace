@@ -4,7 +4,7 @@ mod routes;
 
 pub use routes::routes;
 
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::Json;
@@ -12,26 +12,22 @@ use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
+use encodify::base32::STALWART;
 use hmac::{KeyInit, Mac};
-use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use solace_api_types::mail::{StalwartWebhookError, StalwartWebhookResult};
 
 use super::bridge::LENIENT_BASE64;
-use super::sync::{self, IngestLookup, IngestedEmailRef};
-use super::{push, queries};
-use crate::db::entities::mail_directory_entry;
+use super::{push, queries, realtime, sync};
 use crate::error::AppError;
 use crate::http;
 use crate::http::client_ip::client_ip;
 use crate::http::extract::validate;
 use crate::http::rate_limit::{self, Limit};
-use crate::http::zod::{self, is_js_whitespace, js_number_string, js_trim};
+use crate::http::zod::{self, js_trim};
 use crate::request_schema;
 use crate::state::AppState;
-use crate::telemetry::{log_ref, redact_pii};
-
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 const SIGNED_LIMIT: Limit = Limit {
     requests: 120,
@@ -120,74 +116,36 @@ request_schema!(Payload => zod::object([(
     .default(json!([])),
 )]));
 
-/// `messageIngestDataSchema`; its passthrough keys are read from the raw data.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IngestData {
-    account_id: String,
-    document_id: Option<String>,
-    from: Option<Addresses>,
-    to: Option<Addresses>,
-    subject: Option<String>,
-    message_id: Option<String>,
+    account_id: AccountId,
+    id: String,
+    document_id: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum Addresses {
-    One(String),
-    Many(Vec<Address>),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Address {
-    Plain(String),
-    Mailbox { email: String },
-}
-
-/// Telemetry ids arrive as strings or numbers.
-fn stalwart_id() -> zod::Schema {
-    zod::union(vec![zod::string(), zod::number()])
-        .transform(|value| {
-            let text = match &value {
-                Value::Number(number) => js_number_string(number.as_f64().unwrap_or_default()),
-                other => other.as_str().unwrap_or_default().to_owned(),
-            };
-            Value::String(js_trim(&text).to_owned())
-        })
-        .refine(
-            |value| value.as_str().is_some_and(|id| !id.is_empty()),
-            "Expected a non-empty id",
-            &[],
-        )
-}
-
-fn mailbox() -> zod::Schema {
-    zod::object([("email", zod::string()), ("name", zod::string().nullish())])
+enum AccountId {
+    Numeric(u32),
+    Jmap(String),
 }
 
 request_schema!(IngestData => zod::object([
-    ("accountId", stalwart_id()),
-    ("documentId", stalwart_id().optional()),
-    ("from", zod::union(vec![zod::string(), zod::array(mailbox())]).optional()),
-    (
-        "to",
-        zod::union(vec![zod::string(), zod::array(zod::string()), zod::array(mailbox())]).optional(),
-    ),
-    ("subject", zod::string().nullish()),
-    ("messageId", zod::string().nullish()),
+    ("accountId", zod::union(vec![zod::number().int(), zod::string()])),
+    ("id", zod::string()),
+    ("documentId", zod::number().int().optional()),
 ]));
 
-/// `StalwartMailIngestEvent`; the subject is transient, used only to find the JMAP email.
 #[derive(Debug, PartialEq, Eq)]
 struct MailIngestEvent {
     account_id: String,
-    document_id: String,
-    recipient_emails: Vec<String>,
-    message_id: Option<String>,
-    subject: Option<String>,
-    from_email: Option<String>,
+    email_id: String,
+}
+
+fn canonical_id(id: &str) -> Option<u64> {
+    let value = STALWART.decode_u64(id).ok()?;
+    (value != u64::MAX && STALWART.encode_u64(value).as_str() == id).then_some(value)
 }
 
 /// Checks the post as the TypeScript route did, in its order: configuration, size, signature with its rate limits, then JSON and shape.
@@ -275,79 +233,35 @@ fn signature_is_valid(body: &str, header: Option<&str>, secret: &str) -> bool {
     mac.verify_slice(&provided).is_ok()
 }
 
-/// `parseStalwartMailIngestEvents`: ham events with a document id; anything else is ignored.
 fn ingest_events(payload: Payload) -> Vec<MailIngestEvent> {
     payload
         .events
         .into_iter()
         .filter(|event| event.kind == MAIL_INGEST_EVENT)
         .filter_map(|event| {
-            let raw = event.data.unwrap_or_else(|| json!({}));
-            let data: IngestData = validate(Some(&raw)).ok()?;
-            let message_id = data
-                .message_id
-                .as_deref()
-                .map(js_trim)
-                .filter(|id| !id.is_empty())
-                .or_else(|| {
-                    ["message_id", "message-id", "Message-Id"]
-                        .iter()
-                        .filter_map(|key| raw.get(*key)?.as_str().map(js_trim))
-                        .find(|id| !id.is_empty())
-                })
-                .map(str::to_owned);
+            let data: IngestData = validate(event.data.as_ref()).ok()?;
+            // Telemetry carries a numeric account, but the directory uses Stalwart's JMAP numeral.
+            let account_id = match data.account_id {
+                AccountId::Numeric(id) => STALWART.encode_u64(u64::from(id)).to_string(),
+                AccountId::Jmap(id) => {
+                    u32::try_from(canonical_id(&id)?).ok()?;
+                    id
+                }
+            };
+            // Stalwart packs the document number into the low half of the thread-qualified email id.
+            let email = canonical_id(&data.id)?;
+            if data
+                .document_id
+                .is_some_and(|doc| u64::from(doc) != (email & u64::from(u32::MAX)))
+            {
+                return None;
+            }
             Some(MailIngestEvent {
-                account_id: data.account_id,
-                document_id: data.document_id?,
-                recipient_emails: recipient_emails(data.to.as_ref()),
-                message_id,
-                subject: data.subject.as_deref().and_then(normalize_subject),
-                from_email: from_email(data.from.as_ref()),
+                account_id,
+                email_id: data.id,
             })
         })
         .collect()
-}
-
-fn recipient_emails(to: Option<&Addresses>) -> Vec<String> {
-    let lowered = |email: &str| Some(js_trim(email).to_lowercase()).filter(|e| !e.is_empty());
-    match to {
-        None => Vec::new(),
-        Some(Addresses::One(email)) => lowered(email).into_iter().collect(),
-        Some(Addresses::Many(entries)) => entries
-            .iter()
-            .filter_map(|entry| match entry {
-                Address::Plain(email) | Address::Mailbox { email } => lowered(email),
-            })
-            .collect(),
-    }
-}
-
-/// The first `<address>` in a header, else the whole value; it must contain `@`.
-fn from_email(from: Option<&Addresses>) -> Option<String> {
-    static ANGLE_ADDRESS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("<([^>]+)>").ok());
-    let email = match from? {
-        Addresses::One(header) => {
-            let trimmed = js_trim(header);
-            ANGLE_ADDRESS
-                .as_ref()
-                .and_then(|pattern| pattern.captures(trimmed)?.get(1))
-                .map_or(trimmed, |found| found.as_str())
-                .to_owned()
-        }
-        Addresses::Many(entries) => match entries.first()? {
-            Address::Plain(email) | Address::Mailbox { email } => email.clone(),
-        },
-    };
-    Some(js_trim(&email).to_lowercase()).filter(|email| email.contains('@'))
-}
-
-fn normalize_subject(subject: &str) -> Option<String> {
-    let collapsed = js_trim(subject)
-        .split(is_js_whitespace)
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some(collapsed).filter(|subject| !subject.is_empty())
 }
 
 /// `isSolaceReminderMail`: both headers are sender-controlled, so the noreply From and a reminder Message-ID on the noreply domain are both required.
@@ -375,7 +289,7 @@ fn is_solace_reminder_mail<'a>(
     })
 }
 
-/// `handlePayload`: `ignoredCount` is every event that was not a usable ham event.
+/// `handlePayload`: deliveries are grouped by the mailbox their account id names, pushed by exact id after one header read per mailbox, then each mailbox is synced once; `ignoredCount` is every event that was not a usable ham event.
 #[tracing::instrument(skip_all)]
 pub async fn handle_payload(
     state: &AppState,
@@ -383,16 +297,50 @@ pub async fn handle_payload(
 ) -> Result<StalwartWebhookResult, AppError> {
     let total = payload.events.len();
     let events = ingest_events(payload);
-    let mut enqueued = 0;
-    for event in &events {
-        if enqueue_event(state, event).await? {
-            enqueued += 1;
-        }
+    let processed = events.len();
+    let mut by_account = BTreeMap::<String, Vec<String>>::new();
+    for event in events {
+        by_account
+            .entry(event.account_id)
+            .or_default()
+            .push(event.email_id);
     }
-    let ignored = total - events.len();
-    if !events.is_empty() {
+    let mut delivered = Vec::new();
+    let mut enqueued = 0;
+    for (account_id, email_ids) in by_account {
+        let Some(user_id) = queries::linked_mailbox(&state.db, &account_id).await? else {
+            continue;
+        };
+        let mut ids = sync::unique(email_ids);
+        // Return lookup failures to Stalwart for retry. A missing message must never redirect a push.
+        let headers = sync::ingested_emails(state, &account_id, &ids).await?;
+        ids.retain(|id| headers.contains_key(id));
+        if ids.is_empty() {
+            continue;
+        }
+        let pushed: Vec<_> = ids
+            .iter()
+            .filter(|id| {
+                let found = &headers[*id];
+                !is_solace_reminder_mail(
+                    found.from_email.as_deref(),
+                    found.message_ids.iter().map(String::as_str),
+                    &state.config.noreply_email,
+                )
+            })
+            .cloned()
+            .collect();
+        push::enqueue(&state.db, &account_id, &user_id, &pushed).await?;
+        enqueued += pushed.len();
+        delivered.push((account_id, user_id, ids));
+    }
+    for (account_id, user_id, ids) in delivered {
+        realtime::on_delivery(state, &account_id, &user_id, ids);
+    }
+    let ignored = total - processed;
+    if processed > 0 {
         tracing::info!(
-            event_count = events.len(),
+            event_count = processed,
             enqueued_count = enqueued,
             ignored_count = ignored,
             "Processed Stalwart mail ingest webhook"
@@ -401,115 +349,10 @@ pub async fn handle_payload(
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     Ok(StalwartWebhookResult {
         ok: true,
-        processed_count: count(events.len()),
+        processed_count: count(processed),
         enqueued_count: count(enqueued),
         ignored_count: count(ignored),
     })
-}
-
-/// The mailbox by its Stalwart account id, else by the first linked recipient, since telemetry ids may differ from the account id.
-async fn linked_mailbox(
-    state: &AppState,
-    event: &MailIngestEvent,
-) -> Result<Option<queries::LinkedMailbox>, AppError> {
-    use mail_directory_entry::Column;
-    if let Some(found) =
-        queries::linked_mailbox(&state.db, Column::StalwartAccountId, &event.account_id).await?
-    {
-        return Ok(Some(found));
-    }
-    for email in &event.recipient_emails {
-        if let Some(found) = queries::linked_mailbox(&state.db, Column::Email, email).await? {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
-}
-
-/// `true` when the event was handed to the push outbox, which may still skip it as a duplicate or muted.
-async fn enqueue_event(state: &AppState, event: &MailIngestEvent) -> Result<bool, AppError> {
-    let Some(mailbox) = linked_mailbox(state, event).await? else {
-        let recipient_refs: Vec<String> =
-            event.recipient_emails.iter().map(|e| log_ref(e)).collect();
-        tracing::info!(
-            account_ref = log_ref(&event.account_id),
-            document_ref = log_ref(&event.document_id),
-            recipient_refs = ?recipient_refs,
-            "Skipped Stalwart mail ingest webhook for unlinked account"
-        );
-        return Ok(false);
-    };
-    let noreply = &state.config.noreply_email;
-    let skipped_reminder = || {
-        tracing::info!(
-            account_ref = log_ref(&mailbox.stalwart_account_id),
-            document_ref = log_ref(&event.document_id),
-            "Skipped mail push for Solace reminder mail"
-        );
-        Ok(false)
-    };
-    if is_solace_reminder_mail(
-        event.from_email.as_deref(),
-        event.message_id.as_deref(),
-        noreply,
-    ) {
-        return skipped_reminder();
-    }
-    let lookup = IngestLookup {
-        document_id: &event.document_id,
-        subject: event.subject.as_deref(),
-        message_id: event.message_id.as_deref(),
-        from_email: event.from_email.as_deref(),
-    };
-    let resolved = sync::resolve_ingested_email(state, &mailbox.stalwart_account_id, &lookup).await;
-    let Some(email_id) = push_email_id(
-        &mailbox.stalwart_account_id,
-        &event.document_id,
-        resolved,
-        noreply,
-    ) else {
-        return skipped_reminder();
-    };
-    push::enqueue(
-        &state.db,
-        &mailbox.stalwart_account_id,
-        &mailbox.user_id,
-        &[email_id],
-    )
-    .await?;
-    Ok(true)
-}
-
-/// The JMAP id to push, or `None` for a stored reminder; a failed or empty lookup keeps the telemetry document id, and only an exact match can veto.
-fn push_email_id(
-    account_id: &str,
-    document_id: &str,
-    resolved: Result<Option<IngestedEmailRef>, AppError>,
-    noreply_email: &str,
-) -> Option<String> {
-    match resolved {
-        Ok(Some(found))
-            if found.exact_match
-                && is_solace_reminder_mail(
-                    found.from_email.as_deref(),
-                    found.message_ids.iter().map(String::as_str),
-                    noreply_email,
-                ) =>
-        {
-            None
-        }
-        Ok(Some(found)) => Some(found.id),
-        Ok(None) => Some(document_id.to_owned()),
-        Err(error) => {
-            tracing::warn!(
-                account_ref = log_ref(account_id),
-                document_ref = log_ref(document_id),
-                error = %redact_pii(&error.to_string()),
-                "Failed to resolve JMAP email id for Stalwart ingest webhook"
-            );
-            Some(document_id.to_owned())
-        }
-    }
 }
 
 #[cfg(test)]
@@ -521,10 +364,14 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::db::scratch::ScratchDatabase;
-    use crate::mail::push::tests::{USER, email_ids, seed_user};
+    use crate::integrations::stalwart::fake::{FakeStalwart, Recorded, Reply};
+    use crate::mail::service::tests::{
+        OWNER, cache_token, cache_token_for, insert_user, mail_state, seed_entry, seed_mailbox,
+    };
 
     const NOREPLY: &str = "noreply@solace.onl";
     const SECRET: &str = "solace-test-webhook-secret";
+    const SECOND: &str = "mail-test-second";
 
     fn sign(body: &str) -> String {
         let mut mac =
@@ -541,13 +388,75 @@ mod tests {
         json!({"type": MAIL_INGEST_EVENT, "data": data})
     }
 
-    fn found(id: &str, from: &str, message_id: &str, exact_match: bool) -> IngestedEmailRef {
-        IngestedEmailRef {
-            id: id.into(),
-            message_ids: vec![message_id.into()],
-            from_email: Some(from.into()),
-            exact_match,
+    /// The `message-ingest.ham` data pinned Stalwart sends, with the delivery span's SMTP envelope.
+    fn delivered(account_id: Value, id: &str, to: &[&str]) -> Value {
+        json!({
+            "accountId": account_id, "id": id, "mailboxId": [0], "blobId": "b1",
+            "changeId": 5, "messageId": "x@example.com", "size": 512, "elapsed": 3, "spanId": 77,
+            "from": "sender@example.com", "to": to, "queueId": 9, "queueName": "local",
+        })
+    }
+
+    #[test]
+    fn stalwart_ids_match_the_pinned_encoder() {
+        for (value, text) in [
+            (0, "a"),
+            (3, "d"),
+            (31, "3"),
+            (32, "ba"),
+            (u64::from(u32::MAX), "d333333"),
+            ((1 << 32) | 1, "eaaaaab"),
+            (20_080_258_862_541, "singleton"),
+        ] {
+            assert_eq!(STALWART.encode_u64(value).as_str(), text);
+            assert_eq!(canonical_id(text), Some(value));
         }
+        for bad in [
+            "",
+            "A",
+            "aa",
+            "q333333333333",
+            "eaaaaa4",
+            "e-aaaab",
+            "1553 ",
+            &"a".repeat(14),
+        ] {
+            assert!(canonical_id(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn ingest_events_take_the_numeric_account_and_the_exact_email_id() {
+        let events = ingest_events(payload(json!([
+            ingest(delivered(json!(3), "eaaaaab", &["sink@solace.test"])),
+            ingest(delivered(json!(u32::MAX), "singleton", &[])),
+            ingest(delivered(json!("ad"), "eaaaaac", &[])),
+            ingest(delivered(json!("eaaaaaa"), "eaaaaac", &[])),
+            ingest(delivered(json!(-1), "eaaaaac", &[])),
+            ingest(delivered(json!(4_294_967_296_u64), "eaaaaac", &[])),
+            ingest(delivered(json!(3.5), "eaaaaac", &[])),
+            ingest(json!({"accountId": 3, "documentId": 1})),
+            ingest(delivered(json!(3), "", &[])),
+            ingest(delivered(json!(3), "1553", &[])),
+            ingest(delivered(json!(3), "Eaaaaab", &[])),
+            ingest(json!({"accountId": 3, "id": 1})),
+            {"type": "message-ingest.spam", "data": delivered(json!(3), "eaaaaad", &[])},
+            {"type": MAIL_INGEST_EVENT},
+            {"type": MAIL_INGEST_EVENT, "data": null},
+        ])));
+        assert_eq!(
+            events,
+            [
+                MailIngestEvent {
+                    account_id: "d".into(),
+                    email_id: "eaaaaab".into(),
+                },
+                MailIngestEvent {
+                    account_id: "d333333".into(),
+                    email_id: "singleton".into(),
+                },
+            ]
+        );
     }
 
     #[tokio::test]
@@ -600,47 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn pushes_when_the_jmap_lookup_fails() {
-        let failed = Err(AppError::internal("Stalwart unavailable"));
-        assert_eq!(
-            push_email_id("n", "1704", failed, NOREPLY).as_deref(),
-            Some("1704")
-        );
-        assert_eq!(
-            push_email_id("n", "1705", Ok(None), NOREPLY).as_deref(),
-            Some("1705"),
-            "nothing found"
-        );
-    }
-
-    #[test]
-    fn only_an_exact_lookup_match_vetoes_a_reminder_push() {
-        let reminder = "<solace-reminder.x@solace.onl>";
-        let exact = found("gc1", "noreply@solace.onl", reminder, true);
-        assert_eq!(push_email_id("n", "1", Ok(Some(exact)), NOREPLY), None);
-        let guessed = found("gc2", "noreply@solace.onl", reminder, false);
-        assert_eq!(
-            push_email_id("n", "1", Ok(Some(guessed)), NOREPLY).as_deref(),
-            Some("gc2")
-        );
-        let spoofed = found("gc3", "mallory@evil.example", reminder, true);
-        assert_eq!(
-            push_email_id("n", "1", Ok(Some(spoofed)), NOREPLY).as_deref(),
-            Some("gc3")
-        );
-        let foreign = found(
-            "gc4",
-            "noreply@solace.onl",
-            "<solace-reminder.x@evil.example>",
-            true,
-        );
-        assert_eq!(
-            push_email_id("n", "1", Ok(Some(foreign)), NOREPLY).as_deref(),
-            Some("gc4")
-        );
-    }
-
-    #[test]
     fn reminder_mail_needs_the_noreply_sender_and_a_reminder_id_on_its_domain() {
         let is = |from: Option<&str>, id: &str| is_solace_reminder_mail(from, [id], NOREPLY);
         assert!(is(
@@ -677,140 +545,30 @@ mod tests {
     }
 
     #[test]
-    fn ingest_events_parse_telemetry_ids_addresses_and_message_id_aliases() {
+    fn only_a_canonical_email_id_in_the_signed_event_data_can_identify_a_delivery() {
         let events = ingest_events(payload(json!([
-            ingest(json!({"accountId": 13, "documentId": 1553, "to": ["Owner@Solace.onl", " "],
-                          "subject": "  Quarterly \n numbers ", "from": "Avery <Avery@Example.com>"})),
-            ingest(json!({"accountId": " n ", "documentId": "7", "to": [{"email": " A@B.c ", "name": null}],
-                          "from": [{"email": "noreply@solace.onl"}], "message-id": " <x@solace.onl> "})),
-            ingest(json!({"accountId": "n", "documentId": "8", "to": " c@d.e ", "from": "no address",
-                          "messageId": "  ", "message_id": "y@solace.onl"})),
-            ingest(json!({"accountId": "n", "subject": "no document id"})),
-            ingest(json!({"accountId": "", "documentId": "9"})),
-            ingest(json!({"accountId": "n", "documentId": "10", "from": 5})),
-            {"type": "message-ingest.spam", "data": {"accountId": "n", "documentId": "11"}},
-            {"type": MAIL_INGEST_EVENT},
+            ingest(json!({"accountId": 13, "documentId": 5000, "id": "d0aaaae2i"})),
+            ingest(json!({"accountId": "n", "documentId": 5001, "id": "d0aaaae2i"})),
+            ingest(json!({"accountId": 13, "documentId": 5000})),
+            ingest(json!({"accountId": 13, "id": "ab"})),
+            ingest(json!({"accountId": 13, "id": " b "})),
+            ingest(json!({"accountId": 13, "id": "p333333333333"})),
+            ingest(json!({"accountId": -1, "id": "d0aaaae2i"})),
+            ingest(json!({"accountId": 32, "id": "b"})),
         ])));
         assert_eq!(
             events,
             [
                 MailIngestEvent {
-                    account_id: "13".into(),
-                    document_id: "1553".into(),
-                    recipient_emails: vec!["owner@solace.onl".into()],
-                    message_id: None,
-                    subject: Some("Quarterly numbers".into()),
-                    from_email: Some("avery@example.com".into()),
+                    account_id: "n".into(),
+                    email_id: "d0aaaae2i".into()
                 },
                 MailIngestEvent {
-                    account_id: "n".into(),
-                    document_id: "7".into(),
-                    recipient_emails: vec!["a@b.c".into()],
-                    message_id: Some("<x@solace.onl>".into()),
-                    subject: None,
-                    from_email: Some("noreply@solace.onl".into()),
-                },
-                MailIngestEvent {
-                    account_id: "n".into(),
-                    document_id: "8".into(),
-                    recipient_emails: vec!["c@d.e".into()],
-                    message_id: Some("y@solace.onl".into()),
-                    subject: None,
-                    from_email: None,
+                    account_id: "ba".into(),
+                    email_id: "b".into()
                 },
             ]
         );
-    }
-
-    async fn linked_state(database: &ScratchDatabase) -> AppState {
-        let config = Config::from_lookup(|name| match name {
-            "DATABASE_URL" => Some(database.url.clone()),
-            "BETTER_AUTH_SECRET" => Some("solace-test-auth-secret-0123456789abcdef".into()),
-            "EMAIL_FROM" => Some(NOREPLY.into()),
-            _ => Config::test_value(name),
-        })
-        .unwrap();
-        seed_user(&database.db).await;
-        database
-            .db
-            .execute_unprepared(&format!(
-                "INSERT INTO mail_directory_entry (id, user_id, email, local_part, domain, stalwart_account_id, \
-                 stalwart_domain_id, public_key_armored, public_key_fingerprint, updated_at) \
-                 VALUES ('dir-1', '{USER}', 'owner@solace.onl', 'owner', 'solace.onl', 'n', 'd', 'key', 'fp', now())"
-            ))
-            .await
-            .unwrap();
-        AppState::new(config, database.db.clone()).unwrap()
-    }
-
-    async fn post(state: &AppState, events: Value) -> StalwartWebhookResult {
-        handle_payload(state, payload(events)).await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn linked_mailboxes_get_one_push_per_message_unless_muted_or_reminders() {
-        let database = ScratchDatabase::create().await;
-        let state = linked_state(&database).await;
-        let result = post(
-            &state,
-            json!([
-                ingest(json!({"accountId": "n", "documentId": "501", "from": "Sam <sam@example.com>"})),
-                ingest(json!({"accountId": 13, "documentId": "502", "to": ["OWNER@solace.onl"]})),
-                ingest(json!({"accountId": "unlinked", "documentId": "503", "to": "stranger@solace.onl"})),
-                ingest(json!({"accountId": "n", "documentId": "504", "from": NOREPLY,
-                              "messageId": "<solace-reminder.a@solace.onl>"})),
-                ingest(json!({"accountId": "n", "documentId": 501})),
-                {"type": "telemetry.alert"},
-            ]),
-        )
-        .await;
-        assert_eq!(
-            result,
-            StalwartWebhookResult {
-                ok: true,
-                processed_count: 5,
-                enqueued_count: 3,
-                ignored_count: 1
-            }
-        );
-        assert_eq!(email_ids(&database.db).await, ["501", "502"]);
-        let payload: Value = serde_json::from_str(
-            &database
-                .db
-                .query_one_raw(sea_orm::Statement::from_string(
-                    database.db.get_database_backend(),
-                    "SELECT payload::text AS p FROM notification_job WHERE payload->>'emailId' = '502'",
-                ))
-                .await
-                .unwrap()
-                .unwrap()
-                .try_get::<String>("", "p")
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            payload,
-            json!({"kind": "new_mail", "inboundCount": 1, "emailId": "502", "accountId": "n"}),
-            "the linked account id, and nothing about the sender"
-        );
-
-        database
-            .db
-            .execute_unprepared(&format!(
-                "INSERT INTO user_settings (id, user_id, push_notifications, updated_at) VALUES ('s-1', '{USER}', false, now())"
-            ))
-            .await
-            .unwrap();
-        let muted = post(
-            &state,
-            json!([ingest(json!({"accountId": "n", "documentId": "505"}))]),
-        )
-        .await;
-        assert_eq!(
-            muted.enqueued_count, 1,
-            "handed over, then skipped as muted"
-        );
-        assert_eq!(email_ids(&database.db).await, ["501", "502"]);
     }
 
     #[test]
@@ -837,5 +595,232 @@ mod tests {
         assert!(!signature_is_valid(body, None, SECRET));
         assert!(!signature_is_valid(body, Some(&good), "another-secret"));
         assert!(!signature_is_valid("{}", Some(&good), SECRET));
+    }
+    /// Owner `alice` linked to Stalwart account 3 (`d`) and `bob` to account 4 (`e`), each with a cached token.
+    async fn two_mailboxes(database: &ScratchDatabase, fake: &FakeStalwart) -> AppState {
+        let state = mail_state(database, fake).await;
+        seed_mailbox(&state, "d").await;
+        cache_token(&state, "owner-token");
+        insert_user(&state, SECOND, "bob@solace.test").await;
+        seed_entry(&state, "entry-2", "bob@solace.test", "e", Some(SECOND)).await;
+        cache_token_for(&state, SECOND, "second-token");
+        state
+    }
+
+    /// Stalwart for `two_mailboxes`: `answer(account, id)` gives a delivered email, `Some(None)` for not found and `None` for no answer; body fetches list nothing.
+    async fn stalwart(
+        answer: impl Fn(&str, &str) -> Option<Option<Value>> + Send + Sync + 'static,
+    ) -> FakeStalwart {
+        FakeStalwart::start(move |request| {
+            if request.path.starts_with("/jmap/eventsource") {
+                return Reply::status(204);
+            }
+            let body = request.json();
+            let call = &body["methodCalls"][0];
+            let account = call[1]["accountId"].as_str().unwrap_or_default();
+            let token = match account {
+                "d" => "Bearer owner-token",
+                "e" => "Bearer second-token",
+                _ => return Reply::status(500),
+            };
+            assert_eq!(request.authorization.as_deref(), Some(token), "as the owner");
+            assert_eq!(call[0], json!("Email/get"));
+            if call[1]["fetchAllBodyValues"] == json!(true) {
+                return Reply::json(
+                    json!({"methodResponses": [["Email/get", {"list": [], "notFound": []}, call[2]]]}),
+                );
+            }
+            let (mut list, mut not_found) = (Vec::new(), Vec::new());
+            for id in call[1]["ids"].as_array().unwrap() {
+                match answer(account, id.as_str().unwrap()) {
+                    Some(Some(email)) => list.push(email),
+                    Some(None) => not_found.push(id.clone()),
+                    None => {}
+                }
+            }
+            let result = json!({"accountId": account, "list": list, "notFound": not_found});
+            Reply::json(json!({"methodResponses": [["Email/get", result, call[2]]]}))
+        })
+        .await
+    }
+
+    async fn jobs(state: &AppState) -> Vec<(String, Value)> {
+        let rows = state
+            .db
+            .query_all_raw(sea_orm::Statement::from_string(
+                state.db.get_database_backend(),
+                "SELECT user_id, payload::text AS p FROM notification_job WHERE kind = 'new_mail' ORDER BY created_at, id",
+            ))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| {
+                (
+                    row.try_get::<String>("", "user_id").unwrap(),
+                    serde_json::from_str(&row.try_get::<String>("", "p").unwrap()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn header_reads(fake: &FakeStalwart) -> Vec<Recorded> {
+        fake.requests()
+            .into_iter()
+            .filter(|r| {
+                r.path == "/jmap/"
+                    && r.json()["methodCalls"][0][1]["fetchAllBodyValues"] != json!(true)
+            })
+            .collect()
+    }
+
+    /// Waits up to thirty seconds for one body fetch of exactly `ids`, the delivery-time invitation filing.
+    async fn filed(fake: &FakeStalwart, ids: &[&str]) -> bool {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        while tokio::time::Instant::now() < deadline {
+            if fake.requests().iter().any(|r| {
+                let call = &r.json()["methodCalls"][0];
+                call[1]["fetchAllBodyValues"] == json!(true) && call[1]["ids"] == json!(ids)
+            }) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        false
+    }
+
+    fn reminder(id: &str) -> Option<Option<Value>> {
+        Some(Some(
+            json!({"id": id, "from": [{"email": "noreply@solace.test"}], "messageId": [format!("solace-reminder.{id}@solace.test")]}),
+        ))
+    }
+
+    fn regular(id: &str) -> Option<Option<Value>> {
+        Some(Some(
+            json!({"id": id, "from": [{"email": "sam@example.com"}], "messageId": ["m@example.com"]}),
+        ))
+    }
+
+    #[tokio::test]
+    async fn pushes_each_delivery_by_exact_id_to_the_mailbox_its_account_id_names() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|account, id| match (account, id) {
+            ("d", "eaaaaac") => reminder(id),
+            ("d", "eaaaaad") => Some(None),
+            ("d", "eaaaaae") => None,
+            _ => regular(id),
+        })
+        .await;
+        let state = two_mailboxes(&database, &fake).await;
+        let result = handle_payload(
+            &state,
+            payload(json!([
+                ingest(delivered(json!(3), "eaaaaab", &["bob@solace.test", "alice@solace.test"])),
+                ingest(delivered(json!(4), "faaaaab", &["alice@solace.test", "bob@solace.test"])),
+                ingest(delivered(json!(3), "eaaaaac", &[])),
+                ingest(delivered(json!(3), "eaaaaad", &[])),
+                ingest(delivered(json!(3), "eaaaaae", &[])),
+                ingest(delivered(json!(99), "eaaaaab", &["alice@solace.test"])),
+                ingest(delivered(json!(3), "eaaaaab", &[])),
+                ingest(delivered(json!("ad"), "eaaaaaf", &[])),
+                ingest(json!({"accountId": 3, "documentId": 1})),
+                {"type": "telemetry.alert"},
+            ])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result,
+            StalwartWebhookResult {
+                ok: true,
+                processed_count: 7,
+                enqueued_count: 2,
+                ignored_count: 3
+            }
+        );
+        let job = |user: &str, email: &str, account: &str| {
+            (
+                user.to_owned(),
+                json!({"kind": "new_mail", "inboundCount": 1, "emailId": email, "accountId": account}),
+            )
+        };
+        assert_eq!(
+            jobs(&state).await,
+            [job(OWNER, "eaaaaab", "d"), job(SECOND, "faaaaab", "e"),],
+            "each owner gets only their own deliveries, never by a listed recipient, and a replayed one once"
+        );
+        let reads: Vec<Value> = header_reads(&fake)
+            .iter()
+            .map(|r| r.json()["methodCalls"][0][1].clone())
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                json!({"accountId": "d", "ids": ["eaaaaab", "eaaaaac", "eaaaaad", "eaaaaae"], "properties": ["id", "from", "messageId"]}),
+                json!({"accountId": "e", "ids": ["faaaaab"], "properties": ["id", "from", "messageId"]}),
+            ],
+            "one exact read per mailbox, none for the unlinked account"
+        );
+        assert_eq!(fake.requests().len(), 2, "no offline body reads by default");
+    }
+
+    #[tokio::test]
+    async fn a_failed_header_read_is_retryable_and_never_queues_unverified_mail() {
+        let database = ScratchDatabase::create().await;
+        let fake = FakeStalwart::start(|request| {
+            let body = request.json();
+            let call = &body["methodCalls"][0];
+            Reply::json(json!({"methodResponses": [["error", {"type": "serverFail"}, call[2]]]}))
+        })
+        .await;
+        let state = two_mailboxes(&database, &fake).await;
+        let result = handle_payload(
+            &state,
+            payload(json!([
+                ingest(delivered(json!(3), "eaaaaab", &[])),
+                ingest(delivered(json!(3), "eaaaaac", &[])),
+            ])),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(jobs(&state).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn muted_and_reminder_deliveries_still_file_their_invitations() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|account, id| match account {
+            "d" => reminder(id),
+            _ => regular(id),
+        })
+        .await;
+        let mut state = two_mailboxes(&database, &fake).await;
+        std::sync::Arc::make_mut(&mut state.config).mail_receipt_polling = true;
+        state
+            .db
+            .execute_unprepared(&format!(
+                "INSERT INTO user_settings (id, user_id, push_notifications, updated_at) VALUES ('s-2', '{SECOND}', false, now())"
+            ))
+            .await
+            .unwrap();
+        let result = handle_payload(
+            &state,
+            payload(json!([
+                ingest(delivered(json!(3), "eaaaaab", &[])),
+                ingest(delivered(json!(3), "eaaaaac", &[])),
+                ingest(delivered(json!(4), "faaaaab", &[])),
+            ])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.enqueued_count, 1,
+            "bob's is handed over, then skipped as muted"
+        );
+        assert!(jobs(&state).await.is_empty());
+        assert!(filed(&fake, &["faaaaab"]).await, "muted");
+        assert!(
+            filed(&fake, &["eaaaaab", "eaaaaac"]).await,
+            "one body fetch for both of alice's reminders"
+        );
     }
 }

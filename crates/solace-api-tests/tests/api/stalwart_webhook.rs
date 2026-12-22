@@ -29,6 +29,17 @@ fn result(response: &ApiResponse) -> StalwartWebhookResult {
     .and_then(|r| r.dto()))
 }
 
+async fn append(owner: &mut Mailbox, sender: &str, message_id: &str) -> String {
+    owner.append("inbox", json!({
+        "from": [{"email": sender}], "to": [{"email": owner.user.email}], "subject": "Lunch?",
+        "messageId": [message_id], "bodyValues": {"t": {"value": "Noon."}}, "textBody": [{"partId": "t", "type": "text/plain"}]
+    })).await
+}
+
+async fn regular(owner: &mut Mailbox) -> String {
+    append(owner, "sam@example.com", &format!("{}@example.com", hex(8))).await
+}
+
 fn ingest(data: Value) -> Value {
     json!({"id": hex(8), "createdAt": "2026-10-14T12:00:00Z", "type": "message-ingest.ham", "data": data})
 }
@@ -36,10 +47,11 @@ fn ingest(data: Value) -> Value {
 #[tokio::test]
 async fn an_outbox_insert_failure_is_retryable_and_replay_queues_once() {
     let app = TestApp::spawn().await;
-    let owner = mailbox(&app).await;
+    let mut owner = mailbox(&app).await;
+    let id = regular(&mut owner).await;
     let trigger = format!("audit_outbox_{}", hex(8));
     sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.user_id = '{}' THEN RAISE EXCEPTION 'synthetic insert failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER {trigger} BEFORE INSERT ON notification_job FOR EACH ROW EXECUTE FUNCTION {trigger}();", owner.user.id)).execute(&app.db).await.unwrap();
-    let payload = json!({"events": [ingest(json!({"accountId": owner.account_id(), "documentId": "synthetic-replay"}))]});
+    let payload = json!({"events": [ingest(json!({"accountId": owner.account_id(), "id": id}))]});
     assert_eq!(post_signed(&app, &payload).await.status.as_u16(), 500);
     assert!(new_mail_jobs(&app, &owner.user.id).await.is_empty());
     sqlx::raw_sql(&format!(
@@ -235,7 +247,7 @@ async fn events_for_unlinked_mailboxes_and_other_types_are_not_pushed() {
     let response = post_signed(
         &app,
         &json!({"events": [
-            ingest(json!({"accountId": format!("unlinked{}", hex(4)), "documentId": "7", "to": [stranger]})),
+            ingest(json!({"accountId": 99_999_999, "id": "b", "to": [stranger]})),
             {"type": "message-ingest.spam", "data": {"accountId": "x", "documentId": "8"}},
             {"type": "jmap-append", "data": {"accountId": "x", "documentId": "9"}},
             {"type": "telemetry.alert"},
@@ -261,11 +273,12 @@ async fn linked_mailboxes_get_one_opaque_push_job_per_message() {
     let mut owner = mailbox(&app).await;
     let account = owner.account_id().to_owned();
     let email = owner.user.email.clone();
+    let id = regular(&mut owner).await;
 
     let first = post_signed(
         &app,
         &json!({"events": [
-            ingest(json!({"accountId": account, "documentId": "501", "to": [email], "from": "Sam <sam@example.com>", "subject": "Quarterly numbers", "messageId": "<abc@example.com>"})),
+            ingest(json!({"accountId": account, "id": id, "to": [email], "from": "Sam <sam@example.com>", "subject": "Quarterly numbers", "messageId": "<abc@example.com>"})),
             {"type": "telemetry.alert"},
         ]}),
     )
@@ -292,7 +305,7 @@ async fn linked_mailboxes_get_one_opaque_push_job_per_message() {
             "kind": "new_mail",
             "channel": "push",
             "event_id": null,
-            "payload": {"kind": "new_mail", "inboundCount": 1, "emailId": "501", "accountId": account},
+            "payload": {"kind": "new_mail", "inboundCount": 1, "emailId": id, "accountId": account},
             "status": "pending",
             "attempts": 0,
             "claimed_at": null,
@@ -301,70 +314,67 @@ async fn linked_mailboxes_get_one_opaque_push_job_per_message() {
         "no sender, subject or Message-ID reaches the outbox"
     );
 
-    // A redelivered event is counted but not queued twice.
-    let again = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": 501}))]}),
-    )
-    .await;
-    assert_eq!(result(&again).enqueued_count, 1);
-    assert_eq!(
-        email_ids(&new_mail_jobs(&app, &owner.user.id).await),
-        ["501"]
-    );
+    let second = regular(&mut owner).await;
+    assert_ne!(id, second);
+    let account_number = owner.telemetry_account_id();
+    let batch = json!({"events": [
+        ingest(json!({"accountId": account_number, "id": second, "subject": "Lunch?"})),
+        ingest(json!({"accountId": account_number, "id": id, "subject": "Lunch?"})),
+    ]});
+    for _ in 0..2 {
+        assert_eq!(result(&post_signed(&app, &batch).await).enqueued_count, 2);
+        assert_eq!(
+            email_ids(&new_mail_jobs(&app, &owner.user.id).await),
+            [id.clone(), second.clone()]
+        );
+    }
 
-    // An unknown telemetry account resolves through a linked recipient address.
-    let by_recipient = post_signed(
-        &app,
-        &json!({"events": [
-            ingest(json!({"accountId": format!("telemetry{}", hex(3)), "documentId": "502", "to": [{"email": email.to_uppercase(), "name": "Owner"}]})),
-            ingest(json!({"accountId": 99_999_999, "documentId": "503", "to": format!(" {email} ")})),
-        ]}),
-    )
-    .await;
-    assert_eq!(result(&by_recipient).enqueued_count, 2);
-    let jobs = new_mail_jobs(&app, &owner.user.id).await;
-    assert_eq!(email_ids(&jobs), ["501", "502", "503"]);
-    assert!(
-        jobs.iter().all(|job| job["accountId"] == json!(account)),
-        "the linked mailbox's account id is stored: {jobs:?}"
-    );
-
-    // With app notifications off the event still counts as enqueued, but nothing is queued.
+    let third = regular(&mut owner).await;
+    let invalid = json!({"events": [
+        ingest(json!({"accountId": account, "documentId": third, "subject": "Lunch?"})),
+        ingest(json!({"accountId": account, "id": third, "documentId": 0})),
+        ingest(json!({"accountId": account, "id": 123})),
+        ingest(json!({"accountId": account, "id": "bad id"})),
+        ingest(json!({"accountId": account, "id": "p333333333331"})),
+        ingest(json!({"accountId": 99_999_999, "id": third, "to": [email]})),
+    ]});
+    assert_eq!(result(&post_signed(&app, &invalid).await).enqueued_count, 0);
     ok(owner
         .user
         .put("/api/settings", json!({"pushNotifications": false}))
         .await
         .expect_status(200));
-    let muted = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": "504"}))]}),
-    )
-    .await;
-    assert_eq!(result(&muted).enqueued_count, 1);
-    assert_eq!(new_mail_jobs(&app, &owner.user.id).await.len(), 3);
+    let muted = json!({"events":[ingest(json!({"accountId": account, "id": third}))]});
+    assert_eq!(result(&post_signed(&app, &muted).await).enqueued_count, 1);
+    assert_eq!(
+        email_ids(&new_mail_jobs(&app, &owner.user.id).await),
+        [id, second]
+    );
 }
 
 #[tokio::test]
 async fn a_redelivered_message_is_pushed_again_only_after_its_push_was_skipped() {
     let app = TestApp::spawn().await;
-    let owner = mailbox(&app).await;
-    let delivery =
-        json!({"events": [ingest(json!({"accountId": owner.account_id(), "documentId": "601"}))]});
-    assert_eq!(deliver(&app, &owner, &delivery).await, ["601"]);
+    let mut owner = mailbox(&app).await;
+    let id = regular(&mut owner).await;
+    let delivery = json!({"events": [ingest(json!({"accountId": owner.account_id(), "id": id}))]});
     assert_eq!(
         deliver(&app, &owner, &delivery).await,
-        ["601"],
+        std::slice::from_ref(&id)
+    );
+    assert_eq!(
+        deliver(&app, &owner, &delivery).await,
+        std::slice::from_ref(&id),
         "a pending push is not queued twice"
     );
     set_job_status(&app, &owner, "sent").await;
     assert_eq!(
         deliver(&app, &owner, &delivery).await,
-        ["601"],
+        std::slice::from_ref(&id),
         "a sent push is not repeated"
     );
     set_job_status(&app, &owner, "skipped").await;
-    assert_eq!(deliver(&app, &owner, &delivery).await, ["601", "601"]);
+    assert_eq!(deliver(&app, &owner, &delivery).await, [id.clone(), id]);
 }
 
 #[tokio::test]
@@ -376,132 +386,82 @@ async fn reminder_mail_is_not_pushed_but_lookalikes_are() {
     let reminder_id =
         |label: &str| format!("solace-reminder.{label}{}@{}", hex(3), app.env.mail_domain);
 
-    let skipped = [
-        json!({"documentId": "601", "from": format!("Reminder in 15 minutes <{noreply}>"), "messageId": format!("<{}>", reminder_id("a"))}),
-        json!({"documentId": "602", "from": [{"email": noreply.to_uppercase(), "name": null}], "messageId": reminder_id("b")}),
-        json!({"documentId": "603", "from": noreply, "message-id": format!("<{}>", reminder_id("c"))}),
-        json!({"documentId": "604", "from": noreply, "message_id": reminder_id("d")}),
-    ];
-    for data in skipped {
-        let mut data = data;
-        data["accountId"] = json!(account);
-        let response = post_signed(&app, &json!({"events": [ingest(data.clone())]})).await;
-        assert_eq!(result(&response).enqueued_count, 0, "{data}");
-    }
-    assert!(new_mail_jobs(&app, &owner.user.id).await.is_empty());
-
-    let pushed = [
-        json!({"documentId": "611", "from": "Mallory <mallory@example.com>", "messageId": format!("<{}>", reminder_id("e"))}),
-        json!({"documentId": "612", "from": noreply, "messageId": format!("<solace-reminder.f{}@example.com>", hex(3))}),
-        json!({"documentId": "613", "from": noreply, "messageId": format!("<re.solace-reminder.g@{}>", app.env.mail_domain)}),
-        json!({"documentId": "614", "from": noreply, "messageId": format!("<{}@{}>", hex(6), app.env.mail_domain)}),
-        json!({"documentId": "615", "from": noreply}),
-    ];
-    for data in pushed {
-        let mut data = data;
-        data["accountId"] = json!(account);
-        let response = post_signed(&app, &json!({"events": [ingest(data.clone())]})).await;
-        assert_eq!(result(&response).enqueued_count, 1, "{data}");
-    }
+    let reminder = append(&mut owner, &noreply, &reminder_id("real")).await;
+    let other_sender = append(&mut owner, "sam@example.com", &reminder_id("lookalike")).await;
+    let other_domain = append(&mut owner, &noreply, "solace-reminder.a@example.com").await;
+    let mixed = json!({"events": [
+        ingest(json!({"accountId": account, "id": reminder})),
+        ingest(json!({"accountId": account, "id": other_sender})),
+        ingest(json!({"accountId": account, "id": other_domain})),
+    ]});
+    assert_eq!(result(&post_signed(&app, &mixed).await).enqueued_count, 2);
     assert_eq!(
         email_ids(&new_mail_jobs(&app, &owner.user.id).await),
-        ["611", "612", "613", "614", "615"]
-    );
-
-    let mixed = post_signed(
-        &app,
-        &json!({"events": [
-            ingest(json!({"accountId": account, "documentId": "621", "from": noreply, "messageId": reminder_id("m")})),
-            ingest(json!({"accountId": account, "documentId": "622", "from": "sam@example.com"})),
-        ]}),
-    )
-    .await;
-    assert_eq!(
-        result(&mixed),
-        StalwartWebhookResult {
-            ok: true,
-            processed_count: 2,
-            enqueued_count: 1,
-            ignored_count: 0
-        },
-        "only the regular mail in a mixed batch is pushed"
-    );
-    assert_eq!(
-        email_ids(&new_mail_jobs(&app, &owner.user.id).await).last(),
-        Some(&"622".to_owned())
-    );
-
-    // Resolved through JMAP as the owner: the stored message's own Message-ID decides, unless only a heuristic found it.
-    let stored_reminder = owner
-        .append(
-            "inbox",
-            json!({"from": [{"email": noreply}], "to": [{"email": owner.user.email}], "subject": "Reminder: standup",
-                   "messageId": [reminder_id("h")], "bodyValues": {"t": {"value": "Soon."}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
-        )
-        .await;
-    let response = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": stored_reminder}))]}),
-    )
-    .await;
-    assert_eq!(
-        result(&response).enqueued_count,
-        0,
-        "exact JMAP match on a reminder"
-    );
-    let response = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": format!("doc{}", hex(3)), "from": noreply}))]}),
-    )
-    .await;
-    assert_eq!(result(&response).enqueued_count, 1);
-    let jobs = email_ids(&new_mail_jobs(&app, &owner.user.id).await);
-    assert_eq!(
-        jobs.last(),
-        Some(&stored_reminder),
-        "a recent-delivery guess is pushed under the guessed message's id"
+        [other_sender, other_domain]
     );
 }
 
 #[tokio::test]
-async fn telemetry_document_ids_resolve_to_jmap_email_ids() {
+async fn a_deleted_delivery_never_redirects_a_push_to_a_recent_message() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let id = append(&mut owner, "sam@example.com", "gone@example.com").await;
+    append(&mut owner, "sam@example.com", "newer@example.com").await;
+    let deleted = owner
+        .jmap(json!([["Email/set", {
+        "accountId": owner.account_id(), "destroy": [id]
+    }, "delete"]]))
+        .await;
+    assert_eq!(method(&deleted, "delete")["destroyed"], json!([id]));
+    let delivery = ingest(json!({"accountId": owner.telemetry_account_id(), "id": id}));
+    let response = post_signed(&app, &json!({"events": [delivery]})).await;
+    assert_eq!(result(&response).enqueued_count, 0);
+    assert!(new_mail_jobs(&app, &owner.user.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn identical_subjects_keep_the_exact_jmap_id_even_with_conflicting_metadata() {
     let app = TestApp::spawn().await;
     let mut owner = mailbox(&app).await;
     let account = owner.account_id().to_owned();
-    let message_id = format!("{}@example.com", hex(8));
-    let regular = owner
-        .append(
-            "inbox",
-            json!({"from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}], "subject": "Lunch?",
-                   "messageId": [message_id], "bodyValues": {"t": {"value": "Noon."}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
-        )
-        .await;
+    let subject = "Lunch?";
+    let mail = |label: &str| {
+        json!({
+            "from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}],
+            "subject": subject, "messageId": [format!("{label}@example.com")],
+            "bodyValues": {"t": {"value": label}}, "textBody": [{"partId": "t", "type": "text/plain"}],
+        })
+    };
+    let (a, b) = (mail("first"), mail("second"));
+    let first = owner.append("inbox", a).await;
+    let second = owner.append("inbox", b).await;
+    assert_ne!(first, second);
+
+    let batch = json!({"events": [
+        ingest(json!({"accountId": owner.telemetry_account_id(), "id": first,
+                      "subject": subject, "messageId": "<second@example.com>"})),
+        ingest(json!({"accountId": owner.telemetry_account_id(), "id": second})),
+    ]});
+    for _ in 0..2 {
+        assert_eq!(result(&post_signed(&app, &batch).await).enqueued_count, 2);
+    }
+    let ids = email_ids(&new_mail_jobs(&app, &owner.user.id).await);
+    assert_eq!(ids, [first, second]);
     let reply = owner
-        .jmap(json!([["Email/get", {"accountId": account, "ids": [regular], "properties": ["messageId"]}, "g"]]))
+        .jmap(json!([["Email/get", {
+            "accountId": account, "ids": ids, "properties": ["id", "messageId"]
+        }, "g"]]))
         .await;
-    assert_eq!(
-        method(&reply, "g")["list"][0]["messageId"],
-        json!([message_id])
-    );
-
-    // An unknown document id carrying the RFC Message-ID resolves to the stored message.
-    let response = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": format!("doc{}", hex(3)), "messageId": format!("<{message_id}>")}))]}),
-    )
-    .await;
-    assert_eq!(result(&response).enqueued_count, 1);
-    assert_eq!(
-        email_ids(&new_mail_jobs(&app, &owner.user.id).await),
-        std::slice::from_ref(&regular)
-    );
-
-    // The JMAP id itself resolves directly; the existing job dedupes it.
-    let response = post_signed(
-        &app,
-        &json!({"events": [ingest(json!({"accountId": account, "documentId": regular}))]}),
-    )
-    .await;
-    assert_eq!(result(&response).enqueued_count, 1);
-    assert_eq!(new_mail_jobs(&app, &owner.user.id).await.len(), 1);
+    let opened = method(&reply, "g");
+    for (id, label) in ids.iter().zip(["first", "second"]) {
+        assert!(
+            opened["list"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["id"] == *id
+                    && message["messageId"] == json!([format!("{label}@example.com")])),
+            "the pushed id must open the corresponding stored message"
+        );
+    }
 }

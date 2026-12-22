@@ -389,32 +389,19 @@ pub async fn delete_entry<C: ConnectionTrait>(db: &C, entry_id: &str) -> Result<
         .map(|_| ())
 }
 
-/// A directory entry owned by a Solace user.
-pub struct LinkedMailbox {
-    pub user_id: String,
-    pub stalwart_account_id: String,
-}
-
-/// The linked entry whose unique `column` (Stalwart account id or address) equals `value`.
 pub async fn linked_mailbox<C: ConnectionTrait>(
     db: &C,
-    column: mail_directory_entry::Column,
-    value: &str,
-) -> Result<Option<LinkedMailbox>, DbErr> {
-    let row: Option<(Option<String>, String)> = mail_directory_entry::Entity::find()
+    account_id: &str,
+) -> Result<Option<String>, DbErr> {
+    use mail_directory_entry::Column;
+    Ok(mail_directory_entry::Entity::find()
         .select_only()
-        .column(mail_directory_entry::Column::UserId)
-        .column(mail_directory_entry::Column::StalwartAccountId)
-        .filter(column.eq(value))
-        .into_tuple()
+        .column(Column::UserId)
+        .filter(Column::StalwartAccountId.eq(account_id))
+        .into_tuple::<Option<String>>()
         .one(db)
-        .await?;
-    Ok(row.and_then(|(user_id, stalwart_account_id)| {
-        Some(LinkedMailbox {
-            user_id: user_id?,
-            stalwart_account_id,
-        })
-    }))
+        .await?
+        .flatten())
 }
 
 /// The user's app-notification switch; `None` before their settings exist.

@@ -1,5 +1,5 @@
 # The installer uses the official binary as the version reference for our patched release.
-FROM stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65 AS installer
+FROM stalwartlabs/stalwart:v1.3.2@sha256:387e8b7a1ff8b51356c67b7f9df2e4832d6f9015ed17237324a5d0207619028a AS installer
 USER root
 COPY scripts/install-stalwart.sh /tmp/install-stalwart.sh
 # No file capabilities: the pods drop every capability and forbid privilege escalation, so the kernel would refuse to exec it.

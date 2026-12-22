@@ -7,7 +7,7 @@ trap 'rm -f "$stalwart_download"' EXIT
 
 curl -fsSL --retry 3 --max-time 180 \
     -o "$stalwart_download" \
-    https://github.com/IIRoan/solace/releases/download/stalwart-v1.3.0-solace.2/stalwart-x86_64-linux-gnu
-printf 'df2bb592a138a1128b35799d176dd9c4a3870dc3025f66382b12a0c6ebd91ed3  %s\n' "$stalwart_download" | sha256sum -c -
+    https://github.com/IIRoan/solace/releases/download/stalwart-v1.3.2-solace.1/stalwart-x86_64-linux-gnu
+printf '135bcd9a334a8d3ac60595a41a7faaa98cee39f04b5fc6cb9e10bb68cc4a3202  %s\n' "$stalwart_download" | sha256sum -c -
 install -m755 "$stalwart_download" /usr/local/bin/stalwart
 test "$(/usr/local/bin/stalwart --version)" = "$upstream_version"
