@@ -74,6 +74,26 @@ async fn serve_rust(
         .await
         .expect("bind a port");
     let port = listener.local_addr().expect("local address").port();
+    let mut state = backend_state(env, mode, database_url, port, configure).await;
+    if local_feed {
+        state.safe_fetch = solace_server::integrations::safe_fetch::SafeFetch::local_test_server()
+            .expect("local feed fixture");
+    }
+    tokio::spawn(solace_server::serve(
+        listener,
+        state,
+        std::future::pending(),
+    ));
+    format!("http://localhost:{port}")
+}
+
+async fn backend_state(
+    env: &TestEnv,
+    mode: Mode,
+    database_url: &str,
+    port: u16,
+    configure: impl FnOnce(&mut Config),
+) -> solace_server::state::AppState {
     static PROVISION_KEY: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
     let provision_key = PROVISION_KEY
         .get_or_try_init(|| solace_api_tests::stalwart::provision_key(env))
@@ -95,17 +115,7 @@ async fn serve_rust(
     let pool = solace_server::db::connect(database_url, config.database_pool_size)
         .await
         .expect("server pool");
-    let mut state = solace_server::state::AppState::new(config, pool).expect("server state");
-    if local_feed {
-        state.safe_fetch = solace_server::integrations::safe_fetch::SafeFetch::local_test_server()
-            .expect("local feed fixture");
-    }
-    tokio::spawn(solace_server::serve(
-        listener,
-        state,
-        std::future::pending(),
-    ));
-    format!("http://localhost:{port}")
+    solace_server::state::AppState::new(config, pool).expect("server state")
 }
 
 pub struct TestUser {
@@ -119,6 +129,27 @@ pub struct TestUser {
 }
 
 impl TestApp {
+    /// Another API process with its own caches and listeners on this test's database.
+    pub async fn replica(&self, configure: impl FnOnce(&mut Config)) -> Self {
+        assert!(
+            self.scratch.is_some(),
+            "requires an isolated in-process database"
+        );
+        let url = serve_rust(&self.env, self.mode, &self.database_url, configure, false).await;
+        Self::connect(self.env.clone(), self.mode, url, &self.database_url, None).await
+    }
+
+    /// Start a fresh receipt worker after a missed webhook, with only persisted cursors to recover from.
+    pub async fn start_receipt_polling(&self) -> tokio::task::JoinHandle<()> {
+        assert!(
+            self.scratch.is_some(),
+            "requires an isolated in-process database"
+        );
+        let port = url::Url::parse(&self.base_url).unwrap().port().unwrap();
+        let state = backend_state(&self.env, self.mode, &self.database_url, port, |_| {}).await;
+        solace_server::mail::realtime::start(state)
+    }
+
     pub async fn spawn_with_feed() -> Self {
         let env = TestEnv::from_env().expect("test environment");
         let mode = mode();

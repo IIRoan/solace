@@ -16,6 +16,8 @@ appId: ${APP_ID}
     file: ../common/type.yaml
     env:
       TEXT: Maestro retained draft
+      VERIFY_TEXT: "true"
+      VERIFY_ID: compose-subject
 - pressKey: Enter
 - waitForAnimationToEnd
 - tapOn: Message body
@@ -64,6 +66,8 @@ appId: ${APP_ID}
     file: ../common/type.yaml
     env:
       TEXT: Maestro round trip
+      VERIFY_TEXT: "true"
+      VERIFY_ID: compose-subject
 - assertVisible: Maestro round trip
 - pressKey: Enter
 - waitForAnimationToEnd

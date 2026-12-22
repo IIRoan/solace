@@ -162,22 +162,29 @@ export function createAttachmentBlobLoader() {
     session: JmapSession;
     pending: ReturnType<typeof resolveAttachmentBlob>;
   }>();
-  return (attachment: MailAttachment, activeMailbox: AttachmentMailbox | null) => {
+  let controller = new AbortController();
+  const load = (attachment: MailAttachment, activeMailbox: AttachmentMailbox | null) => {
     if (!activeMailbox || !attachment.blobId) return resolveAttachmentBlob({ attachment, activeMailbox });
     const cached = downloads.get(attachment);
     if (cached?.session === activeMailbox.session) return cached.pending;
-    const pending = resolveAttachmentBlob({ attachment, activeMailbox }).catch((error: unknown) => {
+    const pending = resolveAttachmentBlob({ attachment, activeMailbox, signal: controller.signal }).catch((error: unknown) => {
       if (downloads.get(attachment)?.pending === pending) downloads.delete(attachment);
       throw error;
     });
     downloads.set(attachment, { session: activeMailbox.session, pending });
     return pending;
   };
+  load.cancel = () => {
+    controller.abort();
+    controller = new AbortController();
+  };
+  return load;
 }
 
 async function resolveAttachmentBlob(input: {
   attachment: MailAttachment;
   activeMailbox: AttachmentMailbox | null;
+  signal?: AbortSignal;
 }): Promise<{ blob: Blob; filename: string }> {
   const filename = input.attachment.name?.trim() || "attachment";
   const contentType = input.attachment.type ?? "application/octet-stream";
@@ -191,6 +198,7 @@ async function resolveAttachmentBlob(input: {
       input.attachment.blobId,
       filename,
       contentType,
+      input.signal,
     );
     return { blob, filename };
   }

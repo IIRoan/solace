@@ -614,7 +614,8 @@ it("macOS and container mail fixtures use the same Stalwart release", () => {
   const tools = read(join(REPO, "scripts/e2e/tools.json"));
   for (const architecture of ["arm64", "x86_64"]) {
     const { url, sha256 } = tools[`stalwart-${architecture}`];
-    expect(url).toContain(`/releases/download/v${release}/`);
+    const target = architecture === "arm64" ? "aarch64" : "x86_64";
+    expect(url).toBe(`https://github.com/stalwartlabs/stalwart/releases/download/v${release}/stalwart-${target}-apple-darwin.tar.gz`);
     expect(sha256).toMatch(/^[0-9a-f]{64}$/);
   }
 });
