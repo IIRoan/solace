@@ -9,3 +9,7 @@ ssh/
 target
 **/.next
 apps/web/public/wallpapers/
+
+# Generated license inventories
+packages/calendar-core/src/third-party-notices.json
+apps/web/app/licenses/server-notices.json

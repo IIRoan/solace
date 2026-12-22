@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { getDefaultConfig, type MetroConfig } from "expo/metro-config";
 
@@ -6,6 +7,7 @@ export function createNativeMetroConfig(
   projectRoot: string,
   openpgpShim = join(import.meta.dirname, "src/lib/openpgp-hermes.ts"),
 ): MetroConfig {
+  execFileSync("bun", ["run", "notices"], { cwd: join(projectRoot, "../.."), stdio: "inherit" });
   const config = getDefaultConfig(projectRoot);
   return {
     ...config,

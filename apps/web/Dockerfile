@@ -1,3 +1,13 @@
+FROM docker.io/library/rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730 AS notices
+WORKDIR /source
+COPY Cargo.toml Cargo.lock ./
+COPY apps/backend apps/backend
+COPY apps/notifications apps/notifications
+COPY crates crates
+COPY xtask xtask
+COPY scripts/licenses/server.sh scripts/licenses/
+RUN sh scripts/licenses/server.sh > /server-tree
+
 FROM cgr.dev/lunary.roan.zip/bun:1.4.5@sha256:05cee98c75ab6ce837bc0a589e868120560652887add8d4bb253a9f5819c49eb AS bun
 
 FROM cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05 AS build
@@ -25,6 +35,8 @@ COPY packages/typescript-config/package.json packages/typescript-config/
 COPY packages/ui/package.json packages/ui/
 RUN bun install --frozen-lockfile
 COPY . .
+COPY --from=notices /server-tree /server-tree
+ENV SOLACE_SERVER_TREE=/server-tree
 ENV NEXT_TELEMETRY_DISABLED=1 SOLACE_SELF_HOSTED=1
 WORKDIR /source/apps/web
 RUN bun run build

@@ -7,6 +7,12 @@ import PrivacyPage from "@/app/privacy/page";
 import SupportPage from "@/app/support/page";
 import { AccountMoreLinks } from "@/components/command-palette/account-settings-more-links";
 
+jest.mock(
+  "../../app/licenses/server-notices.json",
+  () => ({ release: "stalwart-test", crates: { "axum@0.8.9": "MIT" } }),
+  { virtual: true },
+);
+
 jest.mock("lucide-react", () => ({
   ArrowLeft: () => <svg aria-hidden="true" />,
   FileText: () => <svg aria-hidden="true" />,

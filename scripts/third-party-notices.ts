@@ -1,8 +1,7 @@
-/** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry; `--check` only compares. */
+/** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry. */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { nativeNotices } from "./licenses/native";
-import { serverNotices } from "./licenses/server";
+import { execFileSync } from "node:child_process";
 
 const ROOT = join(import.meta.dir, "..");
 const OUTPUT = join(ROOT, "packages/calendar-core/src/third-party-notices.json");
@@ -36,6 +35,36 @@ const EXTRA_PACKAGES = [
   { name: "postal-mime (HTML entity data)", version: "2.7.4", license: "MIT-0", file: "packages/calendar-core/src/vendor/postal-mime-LICENSE.txt" },
   { name: "Inter", version: "4.1", license: "OFL-1.1", file: "packages/ui/src/font/inter-font/LICENSE.txt" },
 ];
+
+// Reviewed native releases. Check these files when upgrading React Native or QuickCrypto.
+const native = [
+  ["Boost", "1.83.0", "BSL-1.0", "boost"],
+  ["Boost", "1.84.0", "BSL-1.0", "boost"],
+  ["double-conversion", "1.1.6", "BSD-3-Clause", "double-conversion"],
+  ["fast_float", "8.0.0", "MIT", "fast_float"],
+  ["fmt", "12.1.0", "MIT", "fmt"],
+  ["Folly", "2024.11.18.00", "Apache-2.0 AND MIT", "folly"],
+  ["glog", "0.3.5", "BSD-3-Clause", "glog"],
+  ["Hermes", "260318099.0.5", "MIT", "hermes"],
+  ["OpenSSL", "3.6.2", "Apache-2.0", "openssl"],
+] as const;
+
+function writeServerNotices() {
+  const tree = process.env.SOLACE_SERVER_TREE
+    ? readFileSync(process.env.SOLACE_SERVER_TREE, "utf8")
+    : execFileSync("sh", ["scripts/licenses/server.sh"], { cwd: ROOT, encoding: "utf8" });
+  const crates = new Map<string, string>();
+  for (const line of tree.split(/\r?\n/)) {
+    if (!line || line.includes(`(${ROOT}/`)) continue;
+    const match = line.replace(/ \(\*\)$/, "").match(/^([\w-]+) v(\S+)(?: \(proc-macro\))?\|(.+)$/);
+    if (!match) throw new Error(`Missing server license or unexpected Cargo output: ${line}`);
+    crates.set(`${match[1]}@${match[2]}`, match[3]);
+  }
+  const installer = readFileSync(join(ROOT, "apps/stalwart/scripts/install-stalwart.sh"), "utf8");
+  const release = installer.match(/releases\/download\/(stalwart-[^/]+)\//)?.[1];
+  if (!release || !crates.size) throw new Error("Missing server notices");
+  writeFileSync(join(ROOT, "apps/web/app/licenses/server-notices.json"), JSON.stringify({ release, crates: Object.fromEntries([...crates].sort()) }));
+}
 
 interface PackageJson {
   name: string;
@@ -198,10 +227,13 @@ function collectNotices(): { notices: Notice[]; rejected: string[]; stale: strin
     const { copyright, body } = splitLicense(readFileSync(join(ROOT, extra.file), "utf8"));
     byId.set(`${extra.name}@${extra.version}`, { name: extra.name, version: extra.version, license: extra.license, copyright, body });
   }
-  for (const entry of nativeNotices(ROOT)) {
-    const id = `${entry.name}@${entry.version}`;
-    if (!isAgplCompatible(entry.license)) rejected.push(id);
-    byId.set(id, entry);
+  for (const wrapper of ["react-native@0.88.1", "react-native-quick-crypto@1.1.9"]) {
+    if (!byId.has(wrapper)) throw new Error(`Review native licenses after replacing ${wrapper}`);
+  }
+  for (const [name, version, license, file] of native) {
+    const body = readFileSync(join(import.meta.dir, "licenses", file + ".txt"), "utf8").trim();
+    if (!body || !isAgplCompatible(license)) rejected.push(name);
+    byId.set(`${name}@${version}`, { name, version, license, body, copyright: [] });
   }
   return { notices: [...byId.values()], rejected, stale };
 }
@@ -257,16 +289,8 @@ if (import.meta.main) {
     process.exit(1);
   }
   const output = `${JSON.stringify({ groups: groupNotices(notices) }, null, 1)}\n`;
-  const check = process.argv.includes("--check");
-  const server = serverNotices(ROOT, check);
-  if (server) writeFileSync(server.path, server.text);
-  if (check) {
-    const current = existsSync(OUTPUT) ? readFileSync(OUTPUT, "utf8") : "";
-    if (current !== output) {
-      console.error(`${relative(ROOT, OUTPUT)} is stale; run \`bun run notices\` and commit it.`);
-      process.exit(1);
-    }
-  } else {
+  if (process.argv.includes("--web")) writeServerNotices();
+  if (!existsSync(OUTPUT) || readFileSync(OUTPUT, "utf8") !== output) {
     writeFileSync(OUTPUT, output);
     console.log(`Wrote ${notices.length} client entries to ${relative(ROOT, OUTPUT)}`);
   }
