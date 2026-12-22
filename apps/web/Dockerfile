@@ -18,6 +18,7 @@ COPY packages/e2ee/package.json packages/e2ee/
 COPY packages/eslint-config/package.json packages/eslint-config/
 COPY packages/logger/package.json packages/logger/
 COPY packages/mail-editor/package.json packages/mail-editor/
+COPY packages/mail-reader/package.json packages/mail-reader/
 COPY packages/native-core/package.json packages/native-core/
 COPY packages/runtime/package.json packages/runtime/
 COPY packages/typescript-config/package.json packages/typescript-config/
