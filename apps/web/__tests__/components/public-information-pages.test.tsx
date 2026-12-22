@@ -7,6 +7,12 @@ import PrivacyPage from "@/app/privacy/page";
 import SupportPage from "@/app/support/page";
 import { AccountMoreLinks } from "@/components/command-palette/account-settings-more-links";
 
+jest.mock(
+  "../../app/licenses/server-notices.json",
+  () => ({ release: "stalwart-test", crates: { "axum@0.8.9": "MIT" } }),
+  { virtual: true },
+);
+
 jest.mock("lucide-react", () => ({
   ArrowLeft: () => <svg aria-hidden="true" />,
   FileText: () => <svg aria-hidden="true" />,
@@ -94,7 +100,15 @@ it("publishes the AGPL notice, the source, artwork credits and the bundled packa
   expect(gracileLink?.getAttribute("rel")).toContain("noopener");
   expect(page.textContent).toContain("non-commercial project built for private");
   expect(page.textContent).toContain("not covered by Solace's AGPL-3.0 license");
-  expect(page.textContent).toContain("openpgp");
+  expect(page.textContent).toContain("Apple Maps and Google Maps");
+  const apps = page.querySelector("#licenses-third-party")?.parentElement;
+  for (const name of ["OpenSSL", "Boost", "Hermes", "Folly", "openpgp"]) {
+    expect(apps?.textContent).toContain(name);
+  }
+  const server = page.querySelector('section[aria-labelledby="licenses-server"]');
+  expect(server).not.toBeNull();
+  expect(server?.querySelector('a[href*="/releases/tag/stalwart-"]')).toBeTruthy();
+  expect(server?.querySelector('a[href^="https://docs.rs/crate/axum/"]')).toBeTruthy();
   expect(page.textContent).toContain("Permission is hereby granted");
   expect(page.textContent).not.toContain("gsap");
 });
@@ -104,8 +118,22 @@ it("explains actual retention windows and the limits of account deletion", () =>
   expect(page.textContent).toContain("30 days");
   expect(page.textContent).toContain("180 days");
   expect(page.textContent).toContain("recipients retain messages");
-  expect(page.querySelector("#providers")?.textContent).toContain("Expo");
+  expect(page.querySelector("#retention")?.textContent).toContain("14-day recovery window");
   expect(page.querySelector("#calendar-encryption")).not.toBeNull();
+});
+
+it("names the providers that host, route and back up Solace data", () => {
+  const page = render(<PrivacyPage />);
+  const rows = Array.from(page.querySelectorAll("#providers tbody tr"));
+  const role = (name: string) =>
+    rows.find((row) => row.querySelector("th")?.textContent?.includes(name))
+      ?.querySelector("td")?.textContent;
+  expect(role("Webdock")).toContain("Hosts the website");
+  expect(role("Cloudflare")).toContain("HTTPS");
+  expect(role("Cloudflare")).toContain("IP address");
+  expect(role("Storj")).toContain("encrypts the backups before uploading");
+  expect(role("Expo")).toContain("app updates");
+  expect(page.textContent).not.toContain("Vercel");
 });
 
 it("provides recovery and deletion help and keeps private data out of public reports", () => {

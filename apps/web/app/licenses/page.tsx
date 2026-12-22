@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import {
+  MAP_ICON_NOTICE,
   PRODUCT_LICENSE_NOTICE,
   PRODUCT_ROUTES,
   PRODUCT_SOURCE_URL,
@@ -10,6 +11,7 @@ import {
   licenseGroupLabel,
 } from "@workspace/calendar-core/third-party-notices";
 import { PublicInformationPage } from "@/components/public-information-page";
+import server from "./server-notices.json";
 
 export const metadata: Metadata = {
   title: "Licenses",
@@ -22,7 +24,7 @@ export default function LicensesPage() {
     <PublicInformationPage
       eyebrow="Licenses"
       title="Open source licenses"
-      description="Solace is open source and built on open source software. This page lists the packages the web and iPhone apps are built from, with their copyright notices and licenses."
+      description="Licenses and credits for the Solace web and mobile apps, artwork and server software."
       currentPath={PRODUCT_ROUTES.licenses}
       wallpaper="forest"
     >
@@ -64,19 +66,20 @@ export default function LicensesPage() {
           >
             Gracile
           </a>{" "}
-          (&copy; Gracile). Solace is a non-commercial project built for private,
-          personal use rather than as a commercial product, and these
+          (&copy; Gracile). Solace is a non-commercial project built for
+          private, personal use rather than as a commercial product, and these
           illustrations are used under the artist&apos;s personal-use terms.
           They remain the artist&apos;s property and are not covered by
           Solace&apos;s AGPL-3.0 license.
         </p>
+        <p className="mt-2">{MAP_ICON_NOTICE}</p>
       </section>
       <section aria-labelledby="licenses-third-party">
         <h2
           id="licenses-third-party"
           className="text-base font-semibold text-foreground"
         >
-          Third-party software
+          Web and mobile apps
         </h2>
         <p className="mt-2">
           Packages that share a license text are grouped. Open a group to read
@@ -129,6 +132,47 @@ export default function LicensesPage() {
             );
           })}
         </div>
+      </section>
+      <section aria-labelledby="licenses-server">
+        <h2
+          id="licenses-server"
+          className="text-base font-semibold text-foreground"
+        >
+          Server software
+        </h2>
+        <p className="mt-2">
+          Solace uses Stalwart under AGPL-3.0-only. The{" "}
+          <a
+            href={`${PRODUCT_SOURCE_URL}/releases/tag/${server.release}`}
+            className="text-accent underline underline-offset-4"
+          >
+            Stalwart source release
+          </a>{" "}
+          includes the patches, license and build instructions.
+        </p>
+        <details className="mt-4 rounded-lg border border-border">
+          <summary className="cursor-pointer px-3 py-3 font-medium text-foreground">
+            API and notification worker dependencies (
+            {Object.keys(server.crates).length})
+          </summary>
+          <p className="px-3 pb-3">
+            These are the licenses declared by Rust packages in the Linux
+            dependency tree. Each link opens the package source.
+          </p>
+          <ul className="flex flex-col gap-2 border-t border-border p-3 text-xs">
+            {Object.entries(server.crates).map(([id, license]) => (
+              <li key={id} className="break-words">
+                <a
+                  href={`https://docs.rs/crate/${id.replace("@", "/")}/source/`}
+                  className="text-accent underline underline-offset-4"
+                >
+                  {id}
+                </a>{" "}
+                {license}
+              </li>
+            ))}
+          </ul>
+        </details>
       </section>
     </PublicInformationPage>
   );
