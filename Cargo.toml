@@ -38,7 +38,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "json", "ansi"] }
 uuid = { version = "1", features = ["v4"] }
 hex = "0.4"
-# Picked over mimalloc and glibc by `cargo xtask mem-budget` (plan 001, step 4a).
+# Picked over mimalloc and glibc by `cargo xtask mem-budget`.
 tikv-jemallocator = "0.7"
 # Better Auth password hashes: scrypt over the NFKC-normalized auth key.
 scrypt = { version = "0.12", default-features = false }

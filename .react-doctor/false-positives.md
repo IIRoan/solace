@@ -12,7 +12,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 - `effect-needs-cleanup`, `packages/ui/src/hooks/use-cycling-message.ts`: cleanup clears the initial delay and interval and calls `stopTransition`, which clears the nested transition timeout. Its existing lifecycle tests exercise cleanup.
 - `effect-needs-cleanup`, `packages/ui/src/hooks/use-event-visibility.ts`: the returned layout-effect cleanup disconnects the observer stored in `observerRef`, including Strict Mode restarts.
 - `no-hydration-branch-on-browser-global`, `apps/web/app/(app)/login/_content.tsx`: the passkey support snapshot can differ, but the only markup branch using it is also guarded by `requiresPasskeyStepUp`, initially false on both server and client. That flag changes after authentication checks in effects or event handlers.
-- `no-unguarded-browser-global-in-render-or-hook-init`, `packages/ui/src/components/calendar/events-popup.tsx` (two occurrences): viewport reads sit inside `if (popupRef.current)`. That component-owned DOM ref is null during server rendering and the initial hydration render, so neither reads `window`.
 
 ## react-doctor/no-giant-component — native AuthProvider
 
@@ -57,7 +56,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 
 ## react-doctor/only-export-components — Next.js page metadata
 
-
 - **Files**: `apps/web/app/(app)/calendar/page.tsx`, `apps/web/app/(app)/mail/page.tsx`
   (same pattern as `app/(app)/login/page.tsx`, `app/(app)/home/page.tsx`,
   `app/reset-password/page.tsx`, `app/(app)/passkey/native/page.tsx`)
@@ -100,47 +98,14 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   This is the canonical colocation pattern for a component and its associated
   utilities.
 
-## react-doctor/nextjs-no-use-search-params-without-suspense — _content.tsx
-
-- **File**: `apps/web/app/reset-password/_content.tsx:23`
-- **Why FP**: The component always renders inside `<Suspense>` — enforced by
-  `page.tsx` which wraps `<ResetPasswordContent />` in a Suspense boundary.
-  The static rule cannot see the parent's Suspense boundary.
-
 ## react-doctor/react-compiler-destructure-method — useSearchParams().get()
 
-- **File**: `apps/web/app/reset-password/_content.tsx:24,25`,
-  `apps/web/app/(app)/calendar/calendar-link-params.ts` (`readCalendarLinkSearchParams`)
+- **File**: `apps/web/app/(app)/calendar/calendar-link-params.ts` (`readCalendarLinkSearchParams`)
 - **Why FP**: `useSearchParams()` returns a `ReadonlyURLSearchParams` object
   where `.get()` is a method requiring `this` context. Destructuring
   `const { get } = useSearchParams()` would produce an unbound function that
   throws at runtime. The correct pattern is `searchParams.get("key")` inside a
   helper that receives the params object (same as `readLoginSearchParams`).
-
-## react-doctor/exhaustive-deps — mailCalendarInvite in message-reader.tsx
-
-- **File**: `apps/web/components/mail/message-reader.tsx:949`
-- **Why FP**: The effect intentionally uses `mailCalendarInvite?.icsContent`
-  and `mailCalendarInvite?.method` as deps (not the full object) to avoid
-  re-running on reference changes when the invite content hasn't changed.
-  The eslint-disable-next-line comment documents this.
-
-## react-doctor/nextjs-no-img-element — email attachment preview
-
-- **File**: `apps/web/components/mail/message-reader.tsx:2015`
-- **Why FP**: The image preview renders an attachment served as a blob/data URL
-  generated client-side. `next/image` requires a configured domain allowlist
-  and cannot optimize blob/data URLs. The eslint-disable comment is intentional.
-
-## react-doctor/js-tosorted-immutable — native tsconfig ES2022
-
-- **Files**: `apps/native-calendar/app/calendar-manage/index.tsx:76`,
-  `apps/native-calendar/app/settings/index.tsx` (timezone/calendar sort),
-  `apps/native-calendar/app/(tabs)/settings/index.tsx:197` (legacy path)
-- **Why FP**: `Array.prototype.toSorted` is ES2023. The native app tsconfig
-  uses `lib: ["DOM", "ES2022"]` and `target: ES2022`. The existing
-  `[...arr].sort(compareFn)` pattern is already immutable (spread creates a
-  new array). Upgrading to ES2023 lib is deferred.
 
 ## react-doctor/no-giant-component — LoginForm auth surface
 
@@ -151,73 +116,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   without improving testability — tests target the exported `LoginForm` wrapper.
 - **Config**: Suppressed via `doctor.config.json` →
   `ignore.overrides` for `**/login/_content.tsx`.
-
-## react-doctor/async-await-in-loop — e2ee password setup retries (resolved)
-
-- **File**: `apps/web/components/e2ee-bootstrap.tsx`
-- **Note**: Retry loop refactored to recursive `attemptEncryptionPasswordSetup`
-  (2026-07-15). Attempts remain sequential by design.
-
-## react-doctor/no-cascading-set-state — E2eeBootstrap sign-out reset (resolved)
-
-- **File**: `apps/web/components/e2ee-bootstrap.tsx`
-- **Note**: Gate fields consolidated into `e2eeGateReducer` in
-  `e2ee-bootstrap-gate-state.ts` (2026-07-15). Sign-out and bootstrap resolution
-  dispatch single reducer actions.
-
-## react-doctor/prefer-useReducer — E2eeBootstrap gate fields (resolved)
-
-- **File**: `apps/web/components/e2ee-bootstrap.tsx`
-- **Note**: See `e2ee-bootstrap-gate-state.ts` (2026-07-15).
-
-## react-doctor/rerender-state-only-in-handlers — E2eeBootstrap reloadKey (resolved)
-
-- **File**: `apps/web/components/e2ee-bootstrap.tsx`
-- **Note**: Replaced `reloadKey` state with `bootstrapRunIdRef` + direct
-  `rerunBootstrap()` invocation (2026-07-15).
-
-## react-doctor/no-giant-component — E2eeBootstrap encryption gate (resolved)
-
-- **File**: `apps/web/components/e2ee-bootstrap.tsx`
-- **Note**: Dialog chrome extracted to `e2ee-bootstrap-dialog.tsx`; orchestrator
-  is under 300 lines (2026-07-15).
-
-## react-doctor/no-cascading-set-state — login session overlay + recovery (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx`
-- **Note**: `overlayVisible`, `overlayFading`, and `requiresPasskeyStepUp` merged
-  into `loginSessionUi` with single-object updates on recovery (2026-07-15).
-
-## react-doctor/no-cascading-set-state — login invite URL prefill (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx`
-- **Note**: Invite token and sign-up mode initialize from `LoginSearchParams`
-  props; signup-domain fetch is the only remaining mount effect setter
-  (2026-07-15).
-
-## react-doctor/prefer-useReducer — LoginForm auth fields (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx` (`LoginFormBody`)
-- **Note**: Form fields, chrome, and debounced validation slices consolidated
-  into reducers in `login-form-state.ts` (2026-07-15).
-
-## react-doctor/no-cascading-set-state — login debounced validation effects (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx`
-- **Note**: Email availability and invite validation effects dispatch single
-  reducer actions per transition (2026-07-15).
-
-## react-doctor/async-await-in-loop — login auth status settle retries (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx`
-- **Note**: `waitForSettledAuthStatus` refactored to recursive
-  `settleAuthStatusAtIndex` with intentional staggered delays (2026-07-15).
-
-## react-doctor/no-cascading-set-state — login session overlay fade (resolved)
-
-- **File**: `apps/web/app/(app)/login/_content.tsx`
-- **Note**: Overlay fade/hide uses two phased `loginSessionUi` updates (below
-  cascading threshold); recovery path uses one object update (2026-07-15).
 
 ## react-doctor/nextjs-no-use-search-params-without-suspense — login entry wrapper
 
@@ -303,38 +201,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
 - **Config**: Suppressed via `ignore.overrides` for
   `**/components/mail/compose-dialog.tsx`.
 
-## react-doctor/no-giant-component — MessageReader (resolved)
-
-- **Note**: Split into `use-message-reader-controller.tsx` plus focused subcomponents
-  under `message-reader/` (2026-06-26). Orchestrator is ~38 lines.
-
-## react-doctor/no-many-boolean-props — MessageReader loading flags (resolved)
-
-- **File**: `apps/web/components/mail/message-reader-types.ts`
-- **Note**: Async loading and navigation flags grouped into `loading` and
-  `navigation` object props (2026-06-26). `isBusy` remains the sole top-level
-  boolean workload flag.
-
-## react-doctor/prefer-useReducer — MessageReader overlay chrome (resolved)
-
-- **File**: `apps/web/components/mail/message-reader.tsx`
-- **Note**: Popover/drawer/dialog visibility state was consolidated into
-  `messageReaderChromeReducer` in `message-reader-ui-state.ts` (2026-06-26).
-  Remaining `useState` slices (`allowExternalContent`, nested helper components)
-  are independent and below the rule threshold.
-
-## react-doctor/no-giant-component — MailAppContent (resolved)
-
-- **File**: `apps/web/components/mail/mail-app.tsx`
-- **Note**: Split into `use-mail-app-content-controller.tsx` and layout
-  subcomponents under `mail-app/` (2026-06-26). `MailAppContent` is ~10 lines.
-
-## react-doctor/prefer-useReducer — MailAppContent list chrome (resolved)
-
-- **File**: `apps/web/components/mail/use-mail-app-content-controller.tsx`
-- **Note**: List/search/filter dialog state uses `mailAppListChromeReducer` in
-  `mail-app-list-chrome-state.ts` (2026-06-26).
-
 ## react-doctor/only-export-components — MailCompose bridge helpers
 
 - **File**: `apps/web/components/mail/mail-compose-bridge.ts`
@@ -342,26 +208,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   `registerComposeDraftSaver`, etc.) must live outside React components so
   mail hooks and autosave can call compose state without mounting context.
   `mail-compose-context.tsx` now exports only hooks and `MailComposeProvider`.
-
-## react-doctor/no-giant-component — MailComposeProvider (resolved)
-
-- **File**: `apps/web/components/mail/mail-compose-provider.tsx`
-- **Note**: Provider logic moved out of `mail-compose-context.tsx`; seed
-  builders live in `mail-compose-seed.ts`, reducer in `mail-compose-state.ts`
-  (2026-06-26).
-
-## react-doctor/prefer-useReducer — MailComposeProvider (resolved)
-
-- **File**: `apps/web/components/mail/mail-compose-provider.tsx`
-- **Note**: Draft and chrome fields consolidated into `mailComposeReducer` in
-  `mail-compose-state.ts` (2026-06-26).
-
-## react-doctor/no-giant-component — RichTextEditor (resolved)
-
-- **File**: `apps/web/components/mail/rich-text-editor.tsx`
-- **Note**: Toolbar, table picker, and TipTap extensions split into
-  `rich-text-editor-toolbar.tsx`, `rich-text-editor-table-picker.tsx`, and
-  `rich-text-editor-extensions.ts` (2026-06-26).
 
 ## react-doctor/no-event-handler — RichTextEditor TipTap prop sync
 
@@ -371,19 +217,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   TipTap's `useEditor` hook owns editor lifecycle. Callback refs are synced in
   effects so drop/paste handlers always invoke the latest parent callbacks
   without recreating the editor.
-
-## react-doctor/prefer-useReducer — MessageList overlay chrome (resolved)
-
-- **File**: `apps/web/components/mail/message-list.tsx`
-- **Note**: Selection and thread-expand UI state consolidated into
-  `messageListReducer` in `message-list/message-list-state.ts` (2026-07-01).
-
-## react-doctor/no-giant-component — MessageList (resolved)
-
-- **File**: `apps/web/components/mail/message-list.tsx`
-- **Note**: Split into `message-list-bulk-bar.tsx`, `message-list-row.tsx`,
-  `message-list-virtualized.tsx`, and `message-list-utils.ts` (2026-07-01).
-  Orchestrator is ~220 lines.
 
 ## react-hooks-js/incompatible-library — @tanstack/react-virtual
 
@@ -431,13 +264,6 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   buttons). Native `<datalist>` cannot render avatars, sections, or keyboard
   highlight state (2026-06-26).
 
-## react-doctor/no-many-boolean-props — MobileMailHeader (resolved)
-
-- **File**: `apps/web/components/mail/mail-app-mobile-header.tsx`
-- **Note**: List-only mobile header; refresh affordance grouped as
-  `refresh: { disabled, spinning }` (2026-06-26). Reader/compose chrome on
-  mobile remains in `MessageReader` / compose surfaces.
-
 ## react-doctor/no-giant-component — CalendarDndProvider
 
 - **File**: `packages/ui/src/components/calendar/calendar-dnd-context.tsx`
@@ -470,38 +296,3 @@ These findings remain visible in the scan; no scanner rules are disabled for the
   https://github.com/pacocoursey/next-themes/issues/385. We filter that
   specific `console.error` in development only (same approach as the shadcn
   Next.js dark-mode docs).
-
-## react-doctor/no-giant-component — native MailScreen (resolved)
-
-- **File**: `apps/native-mail/app/mail/index.tsx` (`MailScreen`)
-- **Note**: Screen logic moved to `src/hooks/use-mail-list-controller.ts`, which
-  now composes `use-mail-account-state`, `use-mail-list-search`,
-  `use-mailbox-thread-rows`, `use-mail-list-selection`, `use-mail-bulk-actions`,
-  and `use-mail-row-handlers`. The screen is a gate (`MailScreenBody`) plus
-  `MailThreadList`, `MailListEmptyState`, and `MailBulkActionSheet`, and row
-  derivation lives in `lib/mail/thread-row-state.ts` (2026-09-28).
-
-## react-doctor/no-high-complexity-react-function — MailMessageRowComponent (resolved)
-
-- **File**: `apps/native-mail/src/components/mail/MailMessageRow.tsx`
-- **Note**: Row branches extracted into `MailRowTopLine`, `MailRowLabels`, and
-  `MailRowThreadList` subcomponents plus `useThreadExpansion`,
-  `useMailRowSelection`, and the `getRowIdentity` helper; the memoized
-  `MailMessageRow` API is unchanged (2026-09-28).
-
-## react-doctor/async-await-in-loop — jmap-client chunked requests (resolved)
-
-- **Files**: `apps/native-mail/src/lib/mail/jmap-client.ts`,
-  `apps/web/lib/mail/jmap-client.ts`
-- **Note**: Chunked `Email/get` fetches, the `call` method-call splitter, and the
-  web blob-upload refresh now run their independent units via `Promise.all`; the
-  splitter only runs when no method call references another's result, so chunks
-  are independent by construction. Tests assert concurrency and merged response
-  order (2026-09-28).
-
-## react-doctor/no-adjust-state-on-prop-change — mail list selection (resolved)
-
-- **File**: `apps/native-mail/src/hooks/use-mail-list-selection.ts`
-- **Note**: Selection no longer clears in an effect keyed on the mailbox id;
-  `handleSelectMailbox` (the only event that switches mailbox) clears it
-  alongside the cache invalidation (2026-09-28).
