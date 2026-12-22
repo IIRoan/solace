@@ -118,8 +118,22 @@ it("explains actual retention windows and the limits of account deletion", () =>
   expect(page.textContent).toContain("30 days");
   expect(page.textContent).toContain("180 days");
   expect(page.textContent).toContain("recipients retain messages");
-  expect(page.querySelector("#providers")?.textContent).toContain("Expo");
+  expect(page.querySelector("#retention")?.textContent).toContain("14-day recovery window");
   expect(page.querySelector("#calendar-encryption")).not.toBeNull();
+});
+
+it("names the providers that host, route and back up Solace data", () => {
+  const page = render(<PrivacyPage />);
+  const rows = Array.from(page.querySelectorAll("#providers tbody tr"));
+  const role = (name: string) =>
+    rows.find((row) => row.querySelector("th")?.textContent?.includes(name))
+      ?.querySelector("td")?.textContent;
+  expect(role("Webdock")).toContain("Hosts the website");
+  expect(role("Cloudflare")).toContain("HTTPS");
+  expect(role("Cloudflare")).toContain("IP address");
+  expect(role("Storj")).toContain("encrypts the backups before uploading");
+  expect(role("Expo")).toContain("app updates");
+  expect(page.textContent).not.toContain("Vercel");
 });
 
 it("provides recovery and deletion help and keeps private data out of public reports", () => {
