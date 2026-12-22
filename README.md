@@ -5,7 +5,7 @@ A calendar and mail monorepo: web frontend, native Calendar and Mail apps, API b
 ## Project Structure
 
 - **apps/web** - Next.js frontend with shadcn/ui components
-- **apps/backend** - The Rust API (axum + SeaORM) serving `api.solace.onl`; DTOs, the API suite and tooling live in `crates/` and `xtask/` (see [plans/001-rust-backend-migration.md](plans/001-rust-backend-migration.md))
+- **apps/backend** - The Rust API (axum + SeaORM) serving `api.solace.onl`; DTOs, the API suite and tooling live in `crates/` and `xtask/`
 - **apps/native-calendar** - Expo app "Solace Calendar". See [apps/native-calendar/README.md](apps/native-calendar/README.md).
 - **apps/native-mail** - Expo app "Solace Mail". See [apps/native-mail/README.md](apps/native-mail/README.md).
 - **apps/notifications** - Rust worker for reminder email, APNs push and hourly retention cleanup. See [apps/notifications/README.md](apps/notifications/README.md).
