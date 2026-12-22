@@ -1,5 +1,5 @@
 /** Writes the third-party notices both apps show and fails on a dependency whose license AGPL-3.0 cannot carry. */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 
@@ -49,6 +49,13 @@ const native = [
   ["OpenSSL", "3.6.2", "Apache-2.0", "openssl"],
 ] as const;
 
+// Both Metro processes can start at once. Readers must only see complete inventories.
+function writeInventory(path: string, data: unknown) {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(data) + "\n", { flag: "wx" });
+  renameSync(temp, path);
+}
+
 function writeServerNotices() {
   const tree = process.env.SOLACE_SERVER_TREE
     ? readFileSync(process.env.SOLACE_SERVER_TREE, "utf8")
@@ -63,7 +70,7 @@ function writeServerNotices() {
   const installer = readFileSync(join(ROOT, "apps/stalwart/scripts/install-stalwart.sh"), "utf8");
   const release = installer.match(/releases\/download\/(stalwart-[^/]+)\//)?.[1];
   if (!release || !crates.size) throw new Error("Missing server notices");
-  writeFileSync(join(ROOT, "apps/web/app/licenses/server-notices.json"), JSON.stringify({ release, crates: Object.fromEntries([...crates].sort()) }));
+  writeInventory(join(ROOT, "apps/web/app/licenses/server-notices.json"), { release, crates: Object.fromEntries([...crates].sort()) });
 }
 
 interface PackageJson {
@@ -288,10 +295,7 @@ if (import.meta.main) {
     console.error(`Licenses not compatible with AGPL-3.0 (see AGENTS.md §2):\n  ${rejected.sort().join("\n  ")}`);
     process.exit(1);
   }
-  const output = `${JSON.stringify({ groups: groupNotices(notices) }, null, 1)}\n`;
   if (process.argv.includes("--web")) writeServerNotices();
-  if (!existsSync(OUTPUT) || readFileSync(OUTPUT, "utf8") !== output) {
-    writeFileSync(OUTPUT, output);
-    console.log(`Wrote ${notices.length} client entries to ${relative(ROOT, OUTPUT)}`);
-  }
+  writeInventory(OUTPUT, { groups: groupNotices(notices) });
+  console.log(`Wrote ${notices.length} client entries to ${relative(ROOT, OUTPUT)}`);
 }
