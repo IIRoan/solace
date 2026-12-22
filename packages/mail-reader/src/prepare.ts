@@ -142,6 +142,7 @@ export function prepareMailReader(input: MailReaderInput & { rewriteLink?: MailL
   const hosts: string[] = [];
   const onTracker = (host: string) => hosts.push(host);
   let hasRemoteContent = false;
+  let hasBlockedImages = false;
 
   for (const element of root.querySelectorAll("*")) {
     for (const name of element.getAttributeNames()) {
@@ -162,7 +163,10 @@ export function prepareMailReader(input: MailReaderInput & { rewriteLink?: MailL
     }
     if (!isRemoteUrl(src)) continue;
     hasRemoteContent = true;
-    if (blockRemoteImages) markBlockedImage(img);
+    if (blockRemoteImages) {
+      markBlockedImage(img);
+      hasBlockedImages = true;
+    }
   }
 
   for (const element of root.querySelectorAll(BACKGROUND_ATTRIBUTE_SELECTOR)) {
@@ -218,12 +222,16 @@ export function prepareMailReader(input: MailReaderInput & { rewriteLink?: MailL
   root.append(wrapper);
 
   const colored = adaptEmailColors(root.innerHTML, { isDark: renderedDark, canvasColor: input.darkCanvas });
-  // Nothing after this sanitize reads mail markup; only our own placeholders are painted in.
-  const final = parseBody(sanitizeUntrustedEmailHtml(colored, { profile: "reader" }));
-  paintBlockedImages(final.body, renderedDark);
+  // Only blocked images need another DOM pass to paint the reader's placeholders.
+  let html = sanitizeUntrustedEmailHtml(colored, { profile: "reader" });
+  if (hasBlockedImages) {
+    const final = parseBody(html);
+    paintBlockedImages(final.body, renderedDark);
+    html = final.body.innerHTML;
+  }
 
   return {
-    html: final.body.innerHTML,
+    html,
     blockRemoteImages,
     analysis: {
       hasRemoteContent,
