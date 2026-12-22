@@ -116,7 +116,7 @@ export type MessageReaderViewModel = {
   canReportSpam: boolean;
   canNotSpam: boolean;
   plaintextBody: string;
-  plaintextQuote: string;
+  plaintextQuote: string | null;
   prepared: PreparedMailReader;
   htmlHasQuote: boolean;
   remoteContentPrompt: ReturnType<typeof resolveReaderRemoteContent>["prompt"];

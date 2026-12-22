@@ -88,11 +88,7 @@ export function MailAppOverlays({
         }
         labels={labels}
         onCreateLabel={(name, color) => handleCreateLabel(name, color)}
-        onUpdateLabel={(id, updates) =>
-          void handleUpdateLabel(id, updates).catch((error) =>
-            log.error("Failed to update label", error),
-          )
-        }
+        onUpdateLabel={(id, updates) => handleUpdateLabel(id, updates)}
         onDeleteLabel={(id) => handleDeleteLabel(id)}
         mailConnection={
           activeMailbox

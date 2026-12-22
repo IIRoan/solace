@@ -117,7 +117,7 @@ export function useUpdateSubscriptionMutation(
   const { refetchCalendars, onUpdated } = input;
 
   return useMutation<
-    Omit<CalendarSubscription, "_count">,
+    CalendarSubscription,
     ApiError,
     { id: string; request: UpdateSubscriptionRequest }
   >({

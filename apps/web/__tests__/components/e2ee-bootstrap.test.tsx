@@ -62,7 +62,7 @@ jest.mock("next/navigation", () => ({
 import { webQueryKeys } from "@/lib/query-keys";
 import { E2eeBootstrap } from "@/components/e2ee-bootstrap";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
-import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
+import type { E2eeBootstrapResponse } from "@workspace/calendar-client";
 import { useSession } from "@/lib/auth-client";
 import { ensureE2eeBootstrap } from "@/lib/e2ee-bootstrap";
 import {
@@ -90,6 +90,7 @@ function createBootstrap(
   overrides?: Partial<E2eeBootstrapResponse>,
 ): E2eeBootstrapResponse {
   return {
+    enabled: true,
     algorithms: {
       content: "AES-GCM-256",
       blindIndex: "HMAC-SHA-256",

@@ -103,12 +103,13 @@ export function AvatarCropper({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
-    const step = {
+    const steps: Record<string, [x: number, y: number]> = {
       ArrowLeft: [KEYBOARD_STEP_PX, 0],
       ArrowRight: [-KEYBOARD_STEP_PX, 0],
       ArrowUp: [0, KEYBOARD_STEP_PX],
       ArrowDown: [0, -KEYBOARD_STEP_PX],
-    }[event.key];
+    };
+    const step = steps[event.key];
     if (!step) return;
     event.preventDefault();
     panBy(step[0], step[1]);

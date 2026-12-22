@@ -3,17 +3,22 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::common::{CalendarId, EventId};
 use crate::events::{InvitationContent, ParticipantInput, TrashedEventId};
+
+crate::text_enums!(
+    RecurrenceFrequency { Daily = "daily", Weekly = "weekly", Monthly = "monthly", Yearly = "yearly" }
+    RecurrenceScope { ThisOnly = "this_only", ThisAndFuture = "this_and_future", All = "all" }
+    RecurringDeleteAction { DeleteOccurrence = "delete_occurrence", DeleteFuture = "delete_future", DeleteAll = "delete_all" }
+);
 
 /// The JSON object stored (as text) in `calendar_event.recurrence`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecurrenceRule {
-    /// `daily`, `weekly`, `monthly` or `yearly`.
-    pub frequency: String,
+    pub frequency: RecurrenceFrequency,
     pub interval: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -79,8 +84,7 @@ pub struct RecurrencePattern {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditRecurringRequest {
-    /// `this_only`, `this_and_future` or `all`.
-    pub edit_scope: String,
+    pub edit_scope: RecurrenceScope,
     /// The occurrence instant; required for `this_only` and `this_and_future`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -146,11 +150,11 @@ pub struct RecurringUpdates {
 }
 
 /// Query of `DELETE /api/recurring/event/:id`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct DeleteRecurringQuery {
-    /// `this_only`, `this_and_future` or `all`.
-    pub delete_scope: String,
+    pub delete_scope: RecurrenceScope,
     /// The occurrence instant; required for `this_only` and `this_and_future`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_date: Option<String>,
@@ -162,8 +166,7 @@ pub struct RecurringDeleted {
     pub success: bool,
     pub message: String,
     pub deleted_event_id: EventId,
-    /// `delete_occurrence`, `delete_future` or `delete_all`.
-    pub action: String,
+    pub action: RecurringDeleteAction,
     /// Set when `delete_all` moved the series to the trash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]

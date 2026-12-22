@@ -214,11 +214,7 @@ export function MailAppDetailPane({
                   )
                 }
                 onCreateLabel={(name, color) => handleCreateLabel(name, color)}
-                onUpdateLabel={(id, updates) =>
-                  void handleUpdateLabel(id, updates).catch((error) =>
-                    log.error("Failed to update label", error),
-                  )
-                }
+                onUpdateLabel={(id, updates) => handleUpdateLabel(id, updates)}
                 onDeleteLabel={(id) =>
                   void handleDeleteLabel(id).catch((error) =>
                     log.error("Failed to delete label", error),

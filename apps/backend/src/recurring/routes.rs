@@ -84,7 +84,7 @@ pub async fn edit(
 }
 
 /// Deletes one occurrence (an exception), this and future occurrences (ends the rule), or the series with its children.
-#[utoipa::path(delete, path = "/api/recurring/event/{id}", operation_id = "deleteRecurringEvent", tag = "Recurring", params(("id" = String, Path), ("deleteScope" = String, Query), ("occurrenceDate" = Option<String>, Query)), responses((status = 200, body = RecurringDeleted)))]
+#[utoipa::path(delete, path = "/api/recurring/event/{id}", operation_id = "deleteRecurringEvent", tag = "Recurring", params(("id" = String, Path), DeleteRecurringQuery), responses((status = 200, body = RecurringDeleted)))]
 #[tracing::instrument(skip_all)]
 pub async fn delete(
     State(state): State<AppState>,

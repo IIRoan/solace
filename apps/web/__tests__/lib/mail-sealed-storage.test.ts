@@ -94,14 +94,15 @@ describe("drafts and Sent copies sealed to the account key", () => {
     expect(stored).not.toContain("quarterly");
     expect(stored).not.toContain(ATTACHMENT_BASE64);
 
-    const [[, emailSet]] = buildDraftMethodCalls({
+    const [draftSet] = buildDraftMethodCalls({
       draftsMailboxId: "drafts",
       fromEmail: "alice@solace.onl",
       to: ["friend@example.com"],
       subject: "Plans",
       ciphertext,
     });
-    const created = (emailSet.create as Record<string, Record<string, unknown>>).draft1;
+    const created = (draftSet?.[1].create as Record<string, Record<string, unknown>> | undefined)?.draft1;
+    if (!created) throw new Error("No draft was created");
     expect(JSON.stringify(created)).not.toContain("harbour");
     const draft: JmapEmailMessage = {
       id: "draft-1",

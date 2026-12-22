@@ -1669,14 +1669,15 @@ export interface components {
             /** Format: int32 */
             size?: number | null;
         };
+        /** @enum {string} */
+        BulkEventAction: "move" | "delete" | "duplicate";
         BulkEventRequest: {
-            /** @description `move`, `delete` or `duplicate`. */
-            action: string;
+            action: components["schemas"]["BulkEventAction"];
             eventIds: components["schemas"]["EventId"][];
             targetCalendarId?: components["schemas"]["CalendarId"];
         };
         BulkEventResult: {
-            action: string;
+            action: components["schemas"]["BulkEventAction"];
             createdEvents?: components["schemas"]["Event"][];
             /** Format: int64 */
             eventsProcessed: number;
@@ -1691,13 +1692,13 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CalendarId"];
             isDefault: boolean;
             isPublic: boolean;
             isSyncOnly: boolean;
             isVisible: boolean;
-            kind: string;
+            kind: components["schemas"]["CalendarKind"];
             /** @description Empty when the name is encrypted. */
             name: string;
             stalwartAccountId: string | null;
@@ -1707,7 +1708,7 @@ export interface components {
             userId: components["schemas"]["UserId"];
         };
         CalendarDeleteResult: {
-            action: string;
+            action: components["schemas"]["DeleteCalendarAction"];
             deletedCalendarId: components["schemas"]["CalendarId"];
             /** Format: int64 */
             eventsAffected: number;
@@ -1715,6 +1716,11 @@ export interface components {
             success: boolean;
         };
         CalendarId: string;
+        /**
+         * @description `subscribed` and `public_holiday` calendars mirror a feed and are read-only.
+         * @enum {string}
+         */
+        CalendarKind: "owned" | "subscribed" | "public_holiday";
         CalendarList: {
             calendars: components["schemas"]["Calendar"][];
         };
@@ -1732,8 +1738,7 @@ export interface components {
             lastErrorMessage: string | null;
             lastModified: string | null;
             lastSyncAt: components["schemas"]["Timestamp"] | null;
-            /** @description `pending`, `success` or `error`. */
-            lastSyncStatus: string;
+            lastSyncStatus: components["schemas"]["SyncStatus"];
             name: string;
             /** @description An opaque revision of the two stored names, bound to this subscription and never persisted. */
             nameRevision: string;
@@ -1744,6 +1749,8 @@ export interface components {
             url: string;
             userId: components["schemas"]["UserId"];
         };
+        /** @enum {string} */
+        CalendarView: "month" | "week" | "3day" | "day" | "agenda";
         Category: {
             /** @description A JSON array of blind-index tokens, stored as text. */
             blindIndexTokens: string | null;
@@ -1752,7 +1759,7 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CategoryId"];
             isActive: boolean;
             /** @description Empty when the name is encrypted. */
@@ -1862,7 +1869,7 @@ export interface components {
             notificationTime: components["schemas"]["Timestamp"];
             notificationTimezone: string;
             /** @description The notification type. */
-            type: string;
+            type: components["schemas"]["NotificationType"];
         };
         DeclineInvitationRequest: {
             icsContent: string;
@@ -1872,15 +1879,16 @@ export interface components {
             message: string;
             success: boolean;
         };
+        /** @enum {string} */
+        DeleteCalendarAction: "delete_events" | "move_events";
         /** @description Query of `DELETE /api/calendars/:id`; `action` is `delete_events` (default) or `move_events`. */
         DeleteCalendarQuery: {
-            action?: string | null;
+            action?: components["schemas"]["DeleteCalendarAction"] | null;
             targetCalendarId?: components["schemas"]["CalendarId"] | null;
         };
         /** @description Query of `DELETE /api/recurring/event/:id`. */
         DeleteRecurringQuery: {
-            /** @description `this_only`, `this_and_future` or `all`. */
-            deleteScope: string;
+            deleteScope: components["schemas"]["RecurrenceScope"];
             /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
             occurrenceDate?: string | null;
         };
@@ -1907,8 +1915,7 @@ export interface components {
             recoveryKitRequired?: boolean;
         };
         EditRecurringRequest: {
-            /** @description `this_only`, `this_and_future` or `all`. */
-            editScope: string;
+            editScope: components["schemas"]["RecurrenceScope"];
             /** @description The row id a `this_only` or `this_and_future` child takes, which its new content is bound to. */
             newEventId?: components["schemas"]["EventId"];
             /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
@@ -1963,11 +1970,11 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CalendarId"];
             isDefault: boolean;
             isVisible: boolean;
-            kind: string;
+            kind: components["schemas"]["CalendarKind"];
             name: string;
             updatedAt: components["schemas"]["Timestamp"];
         };
@@ -1978,7 +1985,7 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CategoryId"];
             isActive: boolean;
             name: string;
@@ -2015,7 +2022,7 @@ export interface components {
             encryptedContent: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             end: components["schemas"]["Timestamp"];
             id: components["schemas"]["EventId"];
             location: string | null;
@@ -2028,6 +2035,11 @@ export interface components {
             title: string;
             updatedAt: components["schemas"]["Timestamp"];
         };
+        /**
+         * @description Whether a row's readable columns hold placeholders for ciphertext.
+         * @enum {string}
+         */
+        EncryptionState: "plaintext" | "encrypted";
         /** @description What the caller's account still stores in an older form, which the client re-seals in the background after unlock. */
         EncryptionUpgrades: {
             /** @description Sealed events whose colour or category still sits in a readable column. */
@@ -2055,12 +2067,28 @@ export interface components {
             /** @description Whether the app preferences are still stored readable. */
             unsealedSettings: boolean;
         };
-        /** @description The `lib/errors.ts` envelope; `requestId` is absent on the auth guard's 401/403. */
+        /**
+         * @description What went wrong, for clients to branch on; `message` is only for people.
+         * @enum {string}
+         */
+        ErrorCode: "VALIDATION" | "PARSE" | "UNAUTHORIZED" | "PASSKEY_STEP_UP_REQUIRED" | "FORBIDDEN" | "NOT_FOUND" | "EVENT_NOT_FOUND" | "DUPLICATE_REMINDERS" | "CONFLICT" | "RATE_LIMITED" | "UPSTREAM_SERVICE" | "SERVICE_UNAVAILABLE" | "INTERNAL";
+        /** @description Where a `VALIDATION` error lies: every schema issue, or the one field a service check refused. */
+        ErrorDetails: {
+            field?: string;
+            issues?: components["schemas"]["ErrorIssue"][];
+        };
+        /** @description A rejected request value: its dotted path and what is wrong with it. */
+        ErrorIssue: {
+            message: string;
+            path: string;
+        };
+        /** @description The envelope of every API error; `requestId` is absent on the auth guard's 401/403. */
         ErrorResponse: {
-            details?: unknown;
+            code: components["schemas"]["ErrorCode"];
+            details?: components["schemas"]["ErrorDetails"];
             error: string;
             message: string;
-            requestId?: string | null;
+            requestId?: string;
             /** Format: int32 */
             statusCode: number;
             timestamp: components["schemas"]["Timestamp"];
@@ -2080,7 +2108,7 @@ export interface components {
             encryptedContent: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             end: components["schemas"]["Timestamp"];
             externalId: string | null;
             /** @description A recurring instance in a list is `<seriesId>_<occurrence ISO instant>`. */
@@ -2123,13 +2151,13 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CalendarId"];
             isDefault: boolean;
             isPublic: boolean;
             isSyncOnly: boolean;
             isVisible: boolean;
-            kind: string;
+            kind: components["schemas"]["CalendarKind"];
             name: string;
             stalwartAccountId: string | null;
             stalwartCalendarId: string | null;
@@ -2145,7 +2173,7 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CategoryId"];
             isActive: boolean;
             name: string;
@@ -2183,7 +2211,7 @@ export interface components {
             notificationDateLocal: string;
             notificationTime: components["schemas"]["Timestamp"];
             notificationTimezone: string;
-            notificationType: string;
+            notificationType: components["schemas"]["NotificationType"];
             updatedAt: components["schemas"]["Timestamp"];
         };
         EventNotificationList: {
@@ -2204,8 +2232,8 @@ export interface components {
             id: components["schemas"]["EventParticipantId"];
             /** @description A Solace avatar path (`/api/profiles/avatars/:id`), never a remote URL. */
             image: string | null;
-            role: string;
-            status: string;
+            role: components["schemas"]["ParticipantRole"];
+            status: components["schemas"]["ParticipantStatus"];
             updatedAt: components["schemas"]["Timestamp"];
             userId: components["schemas"]["UserId"] | null;
         };
@@ -2248,8 +2276,10 @@ export interface components {
         GetMailTrustRecordRequest: {
             recordId: string;
         };
+        /** @enum {string} */
+        HealthState: "ok" | "error";
         HealthStatus: {
-            status: string;
+            status: components["schemas"]["HealthState"];
         };
         ImportIcsResponse: {
             /** @description Per-event problems; absent when there were none. */
@@ -2265,8 +2295,8 @@ export interface components {
             calendarId?: components["schemas"]["CalendarId"];
             encryption?: components["schemas"]["InvitationEncryptionEntry"][];
             icsContent: string;
-            /** @description `accepted` or `tentative`; without it the invitation is staged. */
-            status?: string;
+            /** @description Without it the invitation is staged. */
+            status?: components["schemas"]["InvitationImportStatus"];
         };
         /** @description `GET /api/events/invitations/by-external-id`. */
         InvitationByExternalIdQuery: {
@@ -2291,6 +2321,8 @@ export interface components {
             eventId: components["schemas"]["EventId"];
             externalId: string;
         };
+        /** @enum {string} */
+        InvitationImportStatus: "accepted" | "tentative";
         /** @description What an ICS invitation import did. */
         InvitationImportSummary: {
             errors: string[];
@@ -2631,10 +2663,11 @@ export interface components {
             accountId: components["schemas"]["MailAccountId"];
             changedTypes: string[];
             receivedAt: components["schemas"]["Timestamp"];
-            sync?: components["schemas"]["MailSyncResult"] | null;
-            /** @description Always `mail.changed`. */
-            type: string;
+            sync?: components["schemas"]["MailSyncResult"];
+            type: components["schemas"]["MailChangedEventKind"];
         };
+        /** @enum {string} */
+        MailChangedEventKind: "mail.changed";
         /** @description `GET /api/mail/config`, public. */
         MailConfig: {
             defaultDomain: string;
@@ -2654,11 +2687,11 @@ export interface components {
             email: string;
             fingerprint: string;
             publicKeyArmored: string;
-            source: string;
-            trust: string;
+            source: components["schemas"]["MailKeySource"];
+            trust: components["schemas"]["MailKeyTrust"];
         };
         MailHealthFailure: {
-            status: string;
+            status: components["schemas"]["HealthState"];
             /** Format: int32 */
             upstreamStatus: number;
         };
@@ -2677,6 +2710,10 @@ export interface components {
             wrapAlgorithm: string;
             wrappedSecret: string;
         };
+        /** @enum {string} */
+        MailKeySource: "internal";
+        /** @enum {string} */
+        MailKeyTrust: "verified";
         MailNotificationPreview: {
             preview: string | null;
             sender: string | null;
@@ -2843,9 +2880,10 @@ export interface components {
             isEnabled: boolean;
             /** Format: int32 */
             minutesBefore: number;
-            /** @description `email` or `browser`. */
-            notificationType: string;
+            notificationType: components["schemas"]["NotificationType"];
         };
+        /** @enum {string} */
+        NotificationType: "browser" | "email";
         NotificationUpdateData: {
             /** Format: int64 */
             created: number;
@@ -2872,16 +2910,22 @@ export interface components {
         };
         /** @description A non-fatal problem attached to a successful mutation, such as an invite mail that could not be delivered. */
         OperationWarning: {
-            code: string;
+            code: components["schemas"]["OperationWarningCode"];
             message: string;
             target?: string;
         };
+        /** @enum {string} */
+        OperationWarningCode: "email_delivery_failed" | "reminder_schedule_failed";
         ParticipantInput: {
             displayName?: string;
             email: string;
-            role?: string;
-            status?: string;
+            role?: components["schemas"]["ParticipantRole"];
+            status?: components["schemas"]["ParticipantStatus"];
         };
+        /** @enum {string} */
+        ParticipantRole: "organizer" | "attendee";
+        /** @enum {string} */
+        ParticipantStatus: "pending" | "accepted" | "declined" | "tentative";
         /** @description A passkey row as the passkey plugin returns it: the COSE key in standard base64, the credential id in base64url. */
         Passkey: {
             aaguid: string | null;
@@ -2964,11 +3008,11 @@ export interface components {
         PushDevice: {
             bundleId: string;
             createdAt: components["schemas"]["Timestamp"];
-            environment: string;
+            environment: components["schemas"]["PushEnvironment"];
             id: components["schemas"]["PushDeviceId"];
             isEnabled: boolean;
             lastSeenAt: components["schemas"]["Timestamp"];
-            platform: string;
+            platform: components["schemas"]["PushPlatform"];
         };
         PushDeviceId: string;
         PushDeviceList: {
@@ -2983,6 +3027,10 @@ export interface components {
             deletedCount: number;
             success: boolean;
         };
+        /** @enum {string} */
+        PushEnvironment: "sandbox" | "production";
+        /** @enum {string} */
+        PushPlatform: "ios" | "android";
         PushTestResult: {
             /** @description Id of the queued `notification_job` row. */
             jobId: string;
@@ -3061,11 +3109,14 @@ export interface components {
             id: components["schemas"]["RecurrenceExceptionId"];
             modifiedEventId: components["schemas"]["EventId"] | null;
             parentEventId: components["schemas"]["EventId"];
-            /** @description `modified` or `deleted`. */
-            type: string;
+            type: components["schemas"]["RecurrenceExceptionKind"];
             updatedAt: components["schemas"]["Timestamp"];
         };
         RecurrenceExceptionId: string;
+        /** @enum {string} */
+        RecurrenceExceptionKind: "modified" | "deleted";
+        /** @enum {string} */
+        RecurrenceFrequency: "daily" | "weekly" | "monthly" | "yearly";
         RecurrencePattern: {
             description: string;
             rule: components["schemas"]["RecurrenceRule"];
@@ -3083,8 +3134,7 @@ export interface components {
             byWeekDay?: number[];
             /** Format: int32 */
             count?: number;
-            /** @description `daily`, `weekly`, `monthly` or `yearly`. */
-            frequency: string;
+            frequency: components["schemas"]["RecurrenceFrequency"];
             /** Format: int32 */
             interval: number;
             timezone?: string;
@@ -3092,6 +3142,8 @@ export interface components {
         };
         /** @description A rule object, or the JSON text of one as events store it. */
         RecurrenceRuleInput: string | components["schemas"]["RecurrenceRule"];
+        /** @enum {string} */
+        RecurrenceScope: "this_only" | "this_and_future" | "all";
         RecurrenceValidation: {
             description: string | null;
             errors: string[];
@@ -3099,9 +3151,10 @@ export interface components {
             rule?: Record<string, never>;
             valid: boolean;
         };
+        /** @enum {string} */
+        RecurringDeleteAction: "delete_occurrence" | "delete_future" | "delete_all";
         RecurringDeleted: {
-            /** @description `delete_occurrence`, `delete_future` or `delete_all`. */
-            action: string;
+            action: components["schemas"]["RecurringDeleteAction"];
             deletedEventId: components["schemas"]["EventId"];
             message: string;
             success: boolean;
@@ -3143,10 +3196,9 @@ export interface components {
         };
         RegisterPushDeviceRequest: {
             bundleId: string;
-            /** @description `sandbox` or `production`; only the first registration's value is kept. */
-            environment: string;
-            /** @description `ios` or `android`. */
-            platform: string;
+            /** @description Only the first registration's value is kept. */
+            environment: components["schemas"]["PushEnvironment"];
+            platform: components["schemas"]["PushPlatform"];
             token: string;
         };
         ResealRetainedContentRequest: {
@@ -3240,11 +3292,12 @@ export interface components {
             deleted: true;
         };
         RsvpRequest: {
-            /** @description `accepted`, `declined` or `tentative`. */
-            status: string;
+            status: components["schemas"]["RsvpStatus"];
         };
         /** @description A decline answers `{ deleted: true }`; accept and tentative answer the updated event. */
         RsvpResult: components["schemas"]["RsvpDeleted"] | components["schemas"]["Event"];
+        /** @enum {string} */
+        RsvpStatus: "accepted" | "declined" | "tentative";
         SealEncryptionRequest: {
             blindIndexTokens?: string[];
             encryptedContent: string;
@@ -3286,7 +3339,7 @@ export interface components {
             encryptedContent: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             end: components["schemas"]["Timestamp"];
             id: components["schemas"]["EventId"];
             location: string | null;
@@ -3330,10 +3383,11 @@ export interface components {
         SkippedNotification: {
             /** Format: int32 */
             minutesBefore: number;
-            notificationType: string;
-            /** @description `disabled`, `notification_time_in_past` or `event_in_past`. */
-            reason: string;
+            notificationType: components["schemas"]["NotificationType"];
+            reason: components["schemas"]["SkippedNotificationReason"];
         };
+        /** @enum {string} */
+        SkippedNotificationReason: "disabled" | "notification_time_in_past" | "event_in_past";
         /** @description A Solace user with a picture: the normalized email and an API-relative avatar path. */
         SolaceProfile: {
             email: string;
@@ -3366,13 +3420,13 @@ export interface components {
             encryptedName: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             id: components["schemas"]["CalendarId"];
             isDefault: boolean;
             isPublic: boolean;
             isSyncOnly: boolean;
             isVisible: boolean;
-            kind: string;
+            kind: components["schemas"]["CalendarKind"];
             name: string;
             stalwartAccountId: string | null;
             stalwartCalendarId: string | null;
@@ -3391,7 +3445,7 @@ export interface components {
             /** Format: int64 */
             eventsUpdated?: number;
             message?: string;
-            status: string;
+            status: components["schemas"]["SyncStatus"];
         };
         SuccessFlag: {
             success: boolean;
@@ -3405,10 +3459,16 @@ export interface components {
             /** Format: int64 */
             syncLogs: number;
         };
+        /** @enum {string} */
+        SyncStatus: "pending" | "success" | "error";
         /** @description Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored. */
         SyncSubscriptionRequest: {
             url?: string;
         };
+        /** @enum {string} */
+        Theme: "light" | "dark" | "system";
+        /** @enum {string} */
+        TimeFormat: "12h" | "24h";
         /**
          * Format: date-time
          * @description A UTC instant as JavaScript's `toISOString()` writes it: three fractional digits and `Z`.
@@ -3423,7 +3483,7 @@ export interface components {
             encryptedContent: string | null;
             /** Format: int32 */
             encryptionKeyVersion: number;
-            encryptionState: string;
+            encryptionState: components["schemas"]["EncryptionState"];
             end: components["schemas"]["Timestamp"];
             /** @description The id the event keeps when restored. */
             eventId: components["schemas"]["EventId"];
@@ -3511,8 +3571,7 @@ export interface components {
             defaultCalendarId?: components["schemas"]["CalendarId"] | null;
             /** Format: int32 */
             defaultEventDuration?: number;
-            /** @description `month`, `week`, `3day`, `day` or `agenda`. */
-            defaultView?: string;
+            defaultView?: components["schemas"]["CalendarView"];
             emailNotifications?: boolean;
             /** @description Replaces the sealed preferences; their plaintext fields go back to the defaults and any sent with it are ignored. */
             encryptedPreferences?: string;
@@ -3522,10 +3581,8 @@ export interface components {
             reminderSound?: boolean;
             showDeclinedEvents?: boolean;
             showWeekNumbers?: boolean;
-            /** @description `light`, `dark` or `system`. */
-            theme?: string;
-            /** @description `12h` or `24h`. */
-            timeFormat?: string;
+            theme?: components["schemas"]["Theme"];
+            timeFormat?: components["schemas"]["TimeFormat"];
             timezone?: string;
             /**
              * Format: int32
@@ -3568,7 +3625,7 @@ export interface components {
             defaultCalendarId: components["schemas"]["CalendarId"] | null;
             /** Format: int32 */
             defaultEventDuration: number;
-            defaultView: string;
+            defaultView: components["schemas"]["CalendarView"];
             emailNotifications: boolean;
             /** @description App-only preferences sealed on the device; while set, their fields above hold the defaults. */
             encryptedPreferences: string | null;
@@ -3577,8 +3634,8 @@ export interface components {
             reminderSound: boolean;
             showDeclinedEvents: boolean;
             showWeekNumbers: boolean;
-            theme: string;
-            timeFormat: string;
+            theme: components["schemas"]["Theme"];
+            timeFormat: components["schemas"]["TimeFormat"];
             timezone: string;
             updatedAt: components["schemas"]["Timestamp"];
             userId: components["schemas"]["UserId"];
@@ -3683,6 +3740,14 @@ export interface operations {
                     "application/json": components["schemas"]["InviteClaimResult"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteClaimResult"];
+                };
+            };
         };
     };
     validateInvite: {
@@ -3697,6 +3762,14 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteValidation"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3899,8 +3972,8 @@ export interface operations {
     deleteCalendar: {
         parameters: {
             query?: {
-                action?: string;
-                targetCalendarId?: string;
+                action?: components["schemas"]["DeleteCalendarAction"];
+                targetCalendarId?: components["schemas"]["CalendarId"];
             };
             header?: never;
             path: {
@@ -4427,7 +4500,9 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 updatedAfter?: string;
+                /** @description Only invitation copies still stored readable, declined ones included, for the device to seal. */
                 readableInvitations?: boolean;
+                /** @description Series rows carry `recurrenceExceptions`, for an export built on the device. */
                 includeExceptions?: boolean;
             };
             header?: never;
@@ -5581,7 +5656,7 @@ export interface operations {
     syncMail: {
         parameters: {
             query: {
-                accountId: string;
+                accountId: components["schemas"]["MailAccountId"];
             };
             header?: never;
             path?: never;
@@ -6027,7 +6102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "text/event-stream": components["schemas"]["MailChangedEvent"];
                 };
             };
         };
@@ -6102,7 +6177,8 @@ export interface operations {
     deleteRecurringEvent: {
         parameters: {
             query: {
-                deleteScope: string;
+                deleteScope: components["schemas"]["RecurrenceScope"];
+                /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
                 occurrenceDate?: string;
             };
             header?: never;

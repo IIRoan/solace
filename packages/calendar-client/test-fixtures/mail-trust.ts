@@ -9,15 +9,14 @@ export class MailTrustStore {
 
   fetchRecord = async (
     _path: string,
-    { recordId }: Schema<"GetMailTrustRecordRequest">,
-    _options: { retries: number; isCurrent: () => boolean },
+    { body }: { body: Schema<"GetMailTrustRecordRequest">; retries: number; isCurrent: () => boolean },
   ) => {
-    const encryptedRecord = this.records.get(recordId);
+    const encryptedRecord = this.records.get(body.recordId);
     if (!encryptedRecord) throw { statusCode: 404 };
     return { encryptedRecord };
   };
 
-  write = async (_path: string, body: Schema<"PutMailTrustRequest">) => this.commit(body);
+  write = async (_path: string, { body }: { body: Schema<"PutMailTrustRequest"> }) => this.commit(body);
 
   commit = (body: Schema<"PutMailTrustRequest">) => {
     if (this.row !== body.expectedEncryptedTrust) throw { statusCode: 409 };

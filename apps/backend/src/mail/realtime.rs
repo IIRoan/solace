@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use serde::Deserialize;
-use solace_api_types::mail::{MailChangedEvent, MailSyncResult};
+use solace_api_types::mail::{MailChangedEvent, MailChangedEventKind, MailSyncResult};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
@@ -116,7 +116,7 @@ fn event(
     sync: Option<MailSyncResult>,
 ) -> MailChangedEvent {
     MailChangedEvent {
-        kind: "mail.changed".into(),
+        kind: MailChangedEventKind::MailChanged,
         account_id: account_id.into(),
         changed_types,
         received_at: solace_api_types::Timestamp(received_at.to_owned()),

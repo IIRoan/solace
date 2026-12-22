@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use solace_api_types::events::{EventParticipant, ParticipantInput};
+use solace_api_types::events::{
+    EventParticipant, ParticipantInput, ParticipantRole, ParticipantStatus,
+};
 
 use super::queries;
 use crate::addresses::is_reserved_system_email;
@@ -20,8 +22,8 @@ pub struct Resolved {
     pub email: String,
     pub display_name: String,
     pub user_id: Option<String>,
-    pub role: &'static str,
-    pub status: String,
+    pub role: ParticipantRole,
+    pub status: ParticipantStatus,
 }
 
 /// An input after `resolveParticipantInputs`: deduped by address, the owner as organizer.
@@ -29,8 +31,8 @@ pub struct Resolved {
 pub struct Input {
     pub email: String,
     pub display_name: Option<String>,
-    pub role: &'static str,
-    pub status: String,
+    pub role: ParticipantRole,
+    pub status: ParticipantStatus,
 }
 
 pub struct Owner {
@@ -38,20 +40,20 @@ pub struct Owner {
     pub name: String,
 }
 
-pub fn normalize_role(role: Option<&str>) -> &'static str {
-    if role == Some("organizer") {
-        "organizer"
-    } else {
-        "attendee"
-    }
+/// A stored role; anything but the organizer is an attendee.
+pub fn stored_role(role: &str) -> ParticipantRole {
+    ParticipantRole::parse(role).unwrap_or(ParticipantRole::Attendee)
 }
 
-pub fn normalize_status(status: Option<&str>, role: &str) -> String {
-    match status {
-        Some(status @ ("pending" | "accepted" | "declined" | "tentative")) => status.to_owned(),
-        _ if role == "organizer" => "accepted".into(),
-        _ => "pending".into(),
-    }
+/// Without an answer of their own, an organizer has accepted and an attendee is pending.
+fn status_or_default(
+    status: Option<ParticipantStatus>,
+    role: ParticipantRole,
+) -> ParticipantStatus {
+    status.unwrap_or(match role {
+        ParticipantRole::Organizer => ParticipantStatus::Accepted,
+        ParticipantRole::Attendee => ParticipantStatus::Pending,
+    })
 }
 
 /// `mergeParticipantInput`: a repeated address keeps the strongest role and the latest status.
@@ -59,15 +61,10 @@ fn merge(existing: Option<Input>, next: Input) -> Input {
     let Some(existing) = existing else {
         return next;
     };
-    let role = if existing.role == "organizer" || next.role == "organizer" {
-        "organizer"
+    let (role, status) = if [existing.role, next.role].contains(&ParticipantRole::Organizer) {
+        (ParticipantRole::Organizer, ParticipantStatus::Accepted)
     } else {
-        "attendee"
-    };
-    let status = if role == "organizer" {
-        "accepted".into()
-    } else {
-        next.status.clone()
+        (ParticipantRole::Attendee, next.status)
     };
     Input {
         display_name: trimmed_text(next.display_name.as_deref())
@@ -92,8 +89,8 @@ pub fn resolve_inputs(owner: Option<&Owner>, participants: &[ParticipantInput]) 
                 display_name: Some(
                     trimmed_text(Some(&owner.name)).unwrap_or_else(|| email.clone()),
                 ),
-                role: "organizer",
-                status: "accepted".into(),
+                role: ParticipantRole::Organizer,
+                status: ParticipantStatus::Accepted,
             },
         );
     }
@@ -106,15 +103,15 @@ pub fn resolve_inputs(owner: Option<&Owner>, participants: &[ParticipantInput]) 
             .as_deref()
             .is_some_and(|owner| !owner.is_empty() && owner == email)
         {
-            "organizer"
+            ParticipantRole::Organizer
         } else {
-            normalize_role(participant.role.as_deref())
+            participant.role.unwrap_or(ParticipantRole::Attendee)
         };
         let next = Input {
             email: email.clone(),
             display_name: trimmed_text(participant.display_name.as_deref()),
             role,
-            status: normalize_status(participant.status.as_deref(), role),
+            status: status_or_default(participant.status, role),
         };
         if !deduped.contains_key(&email) {
             order.push(email.clone());
@@ -136,7 +133,7 @@ pub fn dto(row: &event_participant::Model, user: Option<&user::Model>) -> EventP
             user.map(|user| normalize_email(&user.email))
                 .unwrap_or_default()
         });
-    let role = normalize_role(Some(&row.role));
+    let role = stored_role(&row.role);
     let display_name = row
         .display_name
         .clone()
@@ -148,8 +145,8 @@ pub fn dto(row: &event_participant::Model, user: Option<&user::Model>) -> EventP
         user_id: row.user_id.clone().map(Into::into),
         image: participant_image(user.and_then(|user| user.image.as_deref())),
         display_name,
-        role: role.into(),
-        status: normalize_status(Some(&row.status), role),
+        role,
+        status: status_or_default(ParticipantStatus::parse(&row.status), role),
         email,
         created_at: instant::iso(row.created_at),
         updated_at: instant::iso(row.updated_at),
@@ -170,7 +167,7 @@ fn label(participant: &EventParticipant) -> &str {
 
 /// `sortEventParticipants`: organizers first, then by name as the browser collates it.
 pub fn sort(mut participants: Vec<EventParticipant>) -> Vec<EventParticipant> {
-    let rank = |p: &EventParticipant| u8::from(p.role != "organizer");
+    let rank = |p: &EventParticipant| u8::from(p.role != ParticipantRole::Organizer);
     participants.sort_by(|left, right| {
         rank(left)
             .cmp(&rank(right))
@@ -268,8 +265,8 @@ pub async fn sync<C: sea_orm::ConnectionTrait>(
             .is_some_and(|row| {
                 row.user_id == participant.user_id
                     && row.display_name.as_deref() == Some(participant.display_name.as_str())
-                    && row.role == participant.role
-                    && row.status == participant.status
+                    && row.role == participant.role.as_str()
+                    && row.status == participant.status.as_str()
             });
         if !unchanged {
             let row = stored.get(participant.email.as_str()).copied().cloned();
@@ -278,7 +275,9 @@ pub async fn sync<C: sea_orm::ConnectionTrait>(
     }
     let new_invitees = resolved
         .iter()
-        .filter(|p| p.role != "organizer" && !existing_by_email.contains_key(&p.email))
+        .filter(|p| {
+            p.role != ParticipantRole::Organizer && !existing_by_email.contains_key(&p.email)
+        })
         .filter(|p| !is_reserved_system_email(&p.email, None))
         .cloned()
         .collect();
@@ -328,10 +327,9 @@ async fn resolve<C: sea_orm::ConnectionTrait>(
                 user_id: user
                     .map(|user| user.id.clone())
                     .or_else(|| directory.get(&input.email).cloned().flatten()),
-                status: if role == "organizer" {
-                    "accepted".into()
-                } else {
-                    normalize_status(Some(&input.status), role)
+                status: match role {
+                    ParticipantRole::Organizer => ParticipantStatus::Accepted,
+                    ParticipantRole::Attendee => input.status,
                 },
                 role,
                 email: input.email,
@@ -344,12 +342,16 @@ async fn resolve<C: sea_orm::ConnectionTrait>(
 mod tests {
     use super::*;
 
-    fn input(email: &str, role: Option<&str>, status: Option<&str>) -> ParticipantInput {
+    fn input(
+        email: &str,
+        role: Option<ParticipantRole>,
+        status: Option<ParticipantStatus>,
+    ) -> ParticipantInput {
         ParticipantInput {
             email: email.into(),
             display_name: None,
-            role: role.map(Into::into),
-            status: status.map(Into::into),
+            role,
+            status,
         }
     }
 
@@ -371,9 +373,13 @@ mod tests {
         let resolved = resolve_inputs(
             Some(&owner),
             &[
-                input("ann@example.com", None, Some("tentative")),
-                input("OWNER@solace.test", Some("attendee"), Some("declined")),
-                input("ann@example.com", Some("organizer"), None),
+                input("ann@example.com", None, Some(ParticipantStatus::Tentative)),
+                input(
+                    "OWNER@solace.test",
+                    Some(ParticipantRole::Attendee),
+                    Some(ParticipantStatus::Declined),
+                ),
+                input("ann@example.com", Some(ParticipantRole::Organizer), None),
             ],
         );
         assert_eq!(resolved.len(), 2);
@@ -381,39 +387,43 @@ mod tests {
             (
                 resolved[0].email.as_str(),
                 resolved[0].role,
-                resolved[0].status.as_str()
+                resolved[0].status
             ),
-            ("owner@solace.test", "organizer", "accepted")
+            (
+                "owner@solace.test",
+                ParticipantRole::Organizer,
+                ParticipantStatus::Accepted
+            )
         );
         assert_eq!(
             resolved[0].display_name.as_deref(),
             Some("owner@solace.test")
         );
         assert_eq!(
-            (resolved[1].role, resolved[1].status.as_str()),
-            ("organizer", "accepted")
+            (resolved[1].role, resolved[1].status),
+            (ParticipantRole::Organizer, ParticipantStatus::Accepted)
         );
     }
 
     #[test]
     fn organizers_sort_first_then_names_ignore_case_and_accents() {
-        let participant = |name: &str, role: &str| EventParticipant {
+        let participant = |name: &str, role: ParticipantRole| EventParticipant {
             id: name.to_owned().into(),
             event_id: "e".to_owned().into(),
             user_id: None,
             email: format!("{name}@example.com"),
             display_name: name.into(),
             image: None,
-            role: role.into(),
-            status: "pending".into(),
+            role,
+            status: ParticipantStatus::Pending,
             created_at: instant::iso(instant::now()),
             updated_at: instant::iso(instant::now()),
         };
         let sorted = sort(vec![
-            participant("émile", "attendee"),
-            participant("Zoe", "organizer"),
-            participant("bob", "attendee"),
-            participant("Ann", "attendee"),
+            participant("émile", ParticipantRole::Attendee),
+            participant("Zoe", ParticipantRole::Organizer),
+            participant("bob", ParticipantRole::Attendee),
+            participant("Ann", ParticipantRole::Attendee),
         ]);
         let names: Vec<&str> = sorted.iter().map(|p| p.display_name.as_str()).collect();
         assert_eq!(names, ["Zoe", "Ann", "bob", "émile"]);

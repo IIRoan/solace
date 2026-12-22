@@ -6,7 +6,9 @@ describe("formatMessageDate", () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date("2026-11-26T12:00:00.000Z"));
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
   it("shows today's time and one day-month format for every other date, whatever the browser locale", () => {
     expect(formatMessageDate("2026-11-26T08:15:00.000Z", "24h", "Europe/Amsterdam")).toBe("09:15");

@@ -105,7 +105,7 @@ pub async fn update(
 }
 
 /// Deletes a feed; `deleteEvents=true` also deletes its events and calendar, otherwise both become the owner's.
-#[utoipa::path(delete, path = "/api/subscriptions/{id}", operation_id = "deleteSubscription", tag = "Calendar Subscriptions", params(("id" = String, Path), ("deleteEvents" = Option<bool>, Query)), responses((status = 200, body = DeleteSubscriptionResponse)))]
+#[utoipa::path(delete, path = "/api/subscriptions/{id}", operation_id = "deleteSubscription", tag = "Calendar Subscriptions", params(("id" = String, Path), DeleteSubscriptionQuery), responses((status = 200, body = DeleteSubscriptionResponse)))]
 #[tracing::instrument(skip_all)]
 pub async fn delete(
     State(state): State<AppState>,

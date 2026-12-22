@@ -91,10 +91,10 @@ export function mergePreviewCalendarEvents({
 }: {
   baseEvents: DecoratedCalendarEvent[];
   calendarMap: Map<string, Calendar>;
-  previewEvents: Array<DecoratedCalendarEvent | null | undefined>;
+  previewEvents: Array<CalendarEvent | DecoratedCalendarEvent | null | undefined>;
 }): DecoratedCalendarEvent[] {
   const activePreviewEvents = previewEvents.filter(
-    (event): event is DecoratedCalendarEvent => Boolean(event),
+    (event): event is CalendarEvent | DecoratedCalendarEvent => Boolean(event),
   );
 
   if (activePreviewEvents.length === 0) {
@@ -114,10 +114,10 @@ export function mergePreviewCalendarEvents({
   return mergedEvents;
 }
 
-export function normalizePreviewEventCalendarId(
-  event: DecoratedCalendarEvent | null,
+export function normalizePreviewEventCalendarId<T extends { calendarId: string }>(
+  event: T | null,
   fallbackCalendarId: string,
-): DecoratedCalendarEvent | null {
+): T | null {
   if (!event) {
     return null;
   }

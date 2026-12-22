@@ -23,6 +23,7 @@ import {
   upgradeStoredEncryption,
 } from "../encryption-upgrade";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 class SealingProvider extends NoopE2eeProvider {
   async hasActiveSession() {
@@ -71,7 +72,7 @@ function setup(
   reminders: { minutesBefore: number; isSent: boolean }[] = [],
 ) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  jest.spyOn(client, "get").mockImplementation(async (path: string) => {
+  spyOnRequests(client, "get").mockImplementation(async (path: string) => {
     const id = decodeURIComponent(path.split("/").pop() ?? "");
     if (path.startsWith("/api/notifications/event/")) {
       return {
@@ -85,9 +86,8 @@ function setup(
     }
     return events[id] as never;
   });
-  const post = jest.spyOn(client, "post").mockResolvedValue({} as never);
-  const put = jest
-    .spyOn(client, "put")
+  const post = spyOnRequests(client, "post").mockResolvedValue({} as never);
+  const put = spyOnRequests(client, "put")
     .mockResolvedValue({ updated: 1 } as never);
   return {
     post,
@@ -137,8 +137,8 @@ describe("resealEventAttributes", () => {
       baseURL: "https://api.example.test",
       retries: 0,
     });
-    jest.spyOn(client, "get").mockResolvedValue(stored as never);
-    const post = jest.spyOn(client, "post").mockResolvedValue({} as never);
+    spyOnRequests(client, "get").mockResolvedValue(stored as never);
+    const post = spyOnRequests(client, "post").mockResolvedValue({} as never);
     const service = new CalendarApiService(client, new MigratedProvider());
     await expect(service.resealEventAttributes(id)).resolves.toBe(true);
     const body = post.mock.calls[0]?.[1];

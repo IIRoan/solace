@@ -112,9 +112,14 @@ export function pickUserSettingsPreferences(
   ) as UserSettingsPreferences;
 }
 
+type ReadableSettings = Omit<
+  UpdateSettingsRequest,
+  keyof UserSettingsPreferences
+>;
+
 /** Splits an update into what the server may read and the preferences to seal; throws on values the server used to refuse. */
 export function splitUserSettingsUpdate(update: UpdateSettingsRequest): {
-  readable: UpdateSettingsRequest;
+  readable: ReadableSettings;
   preferences: Partial<UserSettingsPreferences> | null;
 } {
   const readable: Record<string, unknown> = {};
@@ -139,7 +144,7 @@ export function splitUserSettingsUpdate(update: UpdateSettingsRequest): {
     throw new Error("Working hours start must be before working hours end");
   }
   return {
-    readable: readable as UpdateSettingsRequest,
+    readable: readable as ReadableSettings,
     preferences: Object.keys(preferences).length
       ? (preferences as Partial<UserSettingsPreferences>)
       : null,

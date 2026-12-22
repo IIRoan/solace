@@ -41,7 +41,8 @@ describe.each([true, false])(
       { parallelism: 100 },
       { saltB64: "A".repeat(516) },
     ])("rejects %j before dispatch or derivation", async (invalid) => {
-      const fixture = mailVaultFixtures.fixtures[0];
+      const [fixture] = mailVaultFixtures.fixtures;
+      if (!fixture) throw new Error("No mail vault fixture");
       const params = { ...fixture.kdfParams, ...invalid };
       await expect(
         unlockEncryptedMailVault(

@@ -4,6 +4,7 @@ use reqwest::header::{COOKIE, HeaderMap, HeaderName, HeaderValue, ORIGIN, SET_CO
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use solace_api_types::ErrorResponse;
 
 use crate::{Error, Result};
 
@@ -254,8 +255,9 @@ impl ApiResponse {
         Ok(decoded)
     }
 
-    /// Fails unless this is the error envelope with this status, error label and message.
+    /// Fails unless this is exactly the documented error envelope with this status, error label and message.
     pub fn expect_error(&self, status: u16, error: &str, message: &str) -> Result<Value> {
+        self.dto::<ErrorResponse>()?;
         let body = self.value()?;
         let matches = self.status.as_u16() == status
             && body["statusCode"] == serde_json::json!(status)
@@ -268,6 +270,18 @@ impl ApiResponse {
             Err(Error::Unexpected(format!(
                 "expected {status} {error:?} {message:?}, got {}: {body}",
                 self.status.as_u16()
+            )))
+        }
+    }
+
+    /// A missing or foreign event, told apart from other 404s by its code.
+    pub fn expect_event_not_found(&self) -> Result<Value> {
+        let body = self.expect_error(404, "Not Found", "Event not found or access denied")?;
+        if body["code"] == "EVENT_NOT_FOUND" {
+            Ok(body)
+        } else {
+            Err(Error::Unexpected(format!(
+                "expected EVENT_NOT_FOUND: {body}"
             )))
         }
     }

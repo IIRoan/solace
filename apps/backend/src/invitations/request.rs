@@ -8,7 +8,7 @@ use crate::email::{self, InvitedEvent, Message};
 use crate::events::participants::Synced;
 use crate::instant::resolve_timezone;
 use crate::integrations::ics::build::{self, Calendar};
-use crate::integrations::ics::{Participant, ParticipantRole, ParticipantStatus, normalize_email};
+use crate::integrations::ics::{Participant, normalize_email};
 use crate::integrations::stalwart::mailer::Attachment;
 use crate::state::AppState;
 use crate::telemetry::log_ref;
@@ -51,12 +51,8 @@ pub async fn send_pending(
                     .map(|p| Participant {
                         email: p.email.clone(),
                         display_name: Some(p.display_name.clone()),
-                        role: Some(if p.role == "organizer" {
-                            ParticipantRole::Organizer
-                        } else {
-                            ParticipantRole::Attendee
-                        }),
-                        status: ParticipantStatus::parse(&p.status),
+                        role: Some(p.role),
+                        status: Some(p.status),
                     })
                     .collect(),
             ),

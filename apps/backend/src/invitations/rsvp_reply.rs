@@ -10,46 +10,14 @@ use crate::integrations::ics::build::{self, Calendar};
 use crate::integrations::ics::{Participant, ParticipantRole, ParticipantStatus, normalize_email};
 use crate::integrations::stalwart::mailer::Attachment;
 use crate::state::AppState;
+use solace_api_types::events::RsvpStatus;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RsvpStatus {
-    Accepted,
-    Declined,
-    Tentative,
-}
-
-impl RsvpStatus {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "accepted" => Some(Self::Accepted),
-            "declined" => Some(Self::Declined),
-            "tentative" => Some(Self::Tentative),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Accepted => "accepted",
-            Self::Declined => "declined",
-            Self::Tentative => "tentative",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Accepted => "Accepted",
-            Self::Declined => "Declined",
-            Self::Tentative => "Tentative",
-        }
-    }
-
-    fn partstat(self) -> ParticipantStatus {
-        match self {
-            Self::Accepted => ParticipantStatus::Accepted,
-            Self::Declined => ParticipantStatus::Declined,
-            Self::Tentative => ParticipantStatus::Tentative,
-        }
+/// The answer's calendar name and `PARTSTAT`.
+fn label(status: RsvpStatus) -> (&'static str, ParticipantStatus) {
+    match status {
+        RsvpStatus::Accepted => ("Accepted", ParticipantStatus::Accepted),
+        RsvpStatus::Declined => ("Declined", ParticipantStatus::Declined),
+        RsvpStatus::Tentative => ("Tentative", ParticipantStatus::Tentative),
     }
 }
 
@@ -103,7 +71,7 @@ fn reply_ics(reply: &Reply<'_>, organizer: &str, attendee: &str) -> String {
                     email: attendee.to_owned(),
                     display_name: reply.attendee_display_name.map(str::to_owned),
                     role: Some(ParticipantRole::Attendee),
-                    status: Some(reply.status.partstat()),
+                    status: Some(label(reply.status).1),
                 },
             ]),
             recurrence_id: None,
@@ -127,7 +95,7 @@ fn message(reply: &Reply<'_>) -> Option<(String, Message)> {
         .unwrap_or(&attendee);
     let status = reply.status.as_str();
     let message = Message {
-        subject: format!("{}: {}", reply.status.label(), reply.title),
+        subject: format!("{}: {}", label(reply.status).0, reply.title),
         text: format!("{who} {status} the invitation."),
         // TypeScript interpolated the name unescaped; a display name can come from a mailed CN.
         html: format!("<p>{} {status} the invitation.</p>", escape_html(who)),

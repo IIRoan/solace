@@ -8,6 +8,7 @@ import {
   type MailTrustObservedKey,
   type PgpSignatureVerificationState,
 } from "@workspace/calendar-core";
+import type { ApiResponse } from "@workspace/calendar-client";
 import type { ParsedMailAttachment } from "@workspace/calendar-core/mail-mime-parser";
 import * as z from "@workspace/calendar-core/zod";
 
@@ -31,11 +32,7 @@ export type {
   MailVaultKdfParams,
 } from "@workspace/calendar-core";
 
-type MailRealtimeEvent = {
-  type: "mail.changed";
-  accountId: string;
-  changedTypes: string[];
-  receivedAt: string;
+type MailRealtimeEvent = Omit<ApiResponse<"MailChangedEvent">, "sync"> & {
   sync?: MailSyncResponse;
 };
 
@@ -44,32 +41,22 @@ type MailSyncThreadRecord = {
   emailIds: string[];
 };
 
-export type MailCalendarImportSummary = {
-  messagesScanned: number;
-  icsPartsFound: number;
-  eventsCreated: number;
-  eventsUpdated: number;
-  eventsDeleted: number;
-  errors: string[];
-};
+export type MailCalendarImportSummary =
+  ApiResponse<"MailCalendarImportSummary">;
 
-export type MailSyncCollection<T> = {
-  oldState: string | null;
-  newState: string;
-  created: string[];
-  updated: string[];
-  destroyed: string[];
-  records: T[];
-};
+/** The API passes Stalwart's records through unread, so their shape is checked here. */
+export type MailSyncCollection<T> = Omit<
+  ApiResponse<"MailSyncCollection">,
+  "records"
+> & { records: T[] };
 
-export type MailSyncResponse = {
-  accountId: string;
-  initialized: boolean;
-  changedTypes: string[];
+export type MailSyncResponse = Omit<
+  ApiResponse<"MailSyncResult">,
+  "email" | "mailbox" | "thread"
+> & {
   email: MailSyncCollection<JmapEmailMessage>;
   mailbox: MailSyncCollection<JmapMailbox>;
   thread: MailSyncCollection<MailSyncThreadRecord>;
-  calendarImport?: MailCalendarImportSummary;
 };
 
 const mailAddressSchema = z.object({
@@ -198,7 +185,7 @@ const mailSyncResponseSchema = z.object({
   email: mailSyncCollectionSchema(jmapEmailMessageSchema),
   mailbox: mailSyncCollectionSchema(jmapMailboxSchema),
   thread: mailSyncCollectionSchema(mailSyncThreadRecordSchema),
-  calendarImport: mailCalendarImportSummarySchema.optional(),
+  calendarImport: mailCalendarImportSummarySchema,
 });
 
 const mailRealtimeEventSchema = z.object({
@@ -210,12 +197,12 @@ const mailRealtimeEventSchema = z.object({
 });
 
 export function parseMailRealtimeEvent(value: unknown): MailRealtimeEvent {
-  return mailRealtimeEventSchema.parse(value) as MailRealtimeEvent;
+  return mailRealtimeEventSchema.parse(value);
 }
 
 /** The sync answer with its JMAP records checked; the shared client checks only the envelope. */
 export function parseMailSyncResponse(value: unknown): MailSyncResponse {
-  return mailSyncResponseSchema.parse(value) as MailSyncResponse;
+  return mailSyncResponseSchema.parse(value);
 }
 
 export type { MessageEncryptionState } from "@workspace/calendar-core";

@@ -2,7 +2,6 @@ import type { Schema } from "@workspace/api-contracts";
 import type {
   CalendarKind,
   CalendarSubscriptionSummary,
-  CalendarSubscriptionSyncResponse,
   CreateCalendarSubscriptionRequest,
   DeleteCalendarSubscriptionResponse,
   ImportIcsRequest,
@@ -321,7 +320,7 @@ export interface CreateEventRequest extends EventContentEncryptionShadowRequest 
   color?: EventColor;
   calendarId: string;
   categoryId?: string;
-  reminder?: number;
+  reminder?: number | null;
   recurrence?: string;
   participants?: EventParticipantInput[];
 }
@@ -336,7 +335,19 @@ export interface UpdateCalendarRequest extends Partial<CreateCalendarRequest> {
   isVisible?: boolean;
 }
 
-export type UpdateEventRequest = Partial<CreateEventRequest>;
+/** `recurrence: null` turns a series into a single event. */
+export type UpdateEventRequest = Partial<
+  Omit<CreateEventRequest, "recurrence">
+> & {
+  recurrence?: string | null;
+};
+
+/** The recurring edit endpoint rejects a null reminder or recurrence. */
+export type RecurringEventUpdates = Partial<
+  Omit<CreateEventRequest, "reminder">
+> & {
+  reminder?: number;
+};
 
 export interface CreateCategoryRequest extends NameEncryptionShadowRequest {
   name: string;
@@ -368,30 +379,6 @@ export interface TrashedCalendarEvent {
   recurrence: string | null;
   trashedAt: Date;
   purgeAt: Date;
-}
-
-export interface ApiError {
-  error: string;
-  message: string;
-  statusCode: number;
-  details?: unknown;
-}
-
-/** Type guard for API errors thrown by the calendar HTTP client. */
-export function isApiError(value: unknown): value is ApiError {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as ApiError).statusCode === "number" &&
-    typeof (value as ApiError).message === "string"
-  );
-}
-
-/** The API answers a missing or foreign event with 400 and this message, pinned by its suite. */
-export const EVENT_NOT_FOUND_MESSAGE = "Event not found or access denied";
-
-export function isEventNotFoundError(value: unknown): boolean {
-  return isApiError(value) && value.message === EVENT_NOT_FOUND_MESSAGE;
 }
 
 export interface UserSettings {
@@ -449,16 +436,12 @@ export type RecurrenceDeleteScope = "this_only" | "this_and_future" | "all";
 export interface EditRecurringEventRequest {
   editScope: RecurrenceEditScope;
   occurrenceDate?: string;
-  updates: UpdateEventRequest;
+  updates: RecurringEventUpdates;
 }
 
-export interface CalendarDeleteResponse {
-  success: boolean;
-  message: string;
-  deletedCalendarId: string;
-  eventsAffected: number;
-  action: string;
-}
+export type DeleteCalendarAction = Schema<"DeleteCalendarAction">;
+
+export type CalendarDeleteResponse = Schema<"CalendarDeleteResult">;
 
 export interface BulkEventResponse {
   success: boolean;
@@ -499,7 +482,7 @@ export type UpdateSubscriptionRequest = UpdateCalendarSubscriptionRequest &
     url?: string;
   };
 export type DeleteSubscriptionResponse = DeleteCalendarSubscriptionResponse;
-export type SyncSubscriptionResponse = CalendarSubscriptionSyncResponse;
+export type SyncSubscriptionResponse = Schema<"SubscriptionSyncResult">;
 export type ImportICSRequest = ImportIcsRequest;
 export type ImportICSResponse = ImportIcsResponse;
 
@@ -508,76 +491,3 @@ export function formatIcsImportSummary(result: ImportICSResponse): string {
     result.calendarName ? ` into ${result.calendarName}` : ""
   }`;
 }
-
-export interface E2eeDeviceRecord {
-  id: string;
-  userId: string;
-  deviceId: string;
-  deviceLabel: string | null;
-  publicKey: string;
-  publicKeyAlgorithm: string;
-  wrappedAccountKey: string;
-  wrappedSearchKey: string;
-  wrapAlgorithm: string;
-  keyVersion: number;
-  lastSeenAt: Date;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface E2eePasswordRecord {
-  id: string;
-  userId: string;
-  kdfAlgorithm: string;
-  kdfSalt: string;
-  kdfIterations: number;
-  kdfMemoryKiB: number | null;
-  kdfParallelism: number | null;
-  wrappedAccountKey: string;
-  wrappedSearchKey: string;
-  wrapAlgorithm: string;
-  keyVersion: number;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface E2eeBootstrapCalendar {
-  id: string;
-  name: string;
-  encryptedName: string | null;
-  blindIndexTokens: string[];
-  encryptionState: EncryptionState;
-  encryptionKeyVersion: number;
-  color: EventColor;
-  kind: CalendarKind;
-  isDefault: boolean;
-  isVisible: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface E2eeBootstrapResponse {
-  recoveryKitRequired?: boolean;
-  algorithms: {
-    content: "AES-GCM-256";
-    blindIndex: "HMAC-SHA-256";
-    wrapping: string;
-    passwordWrapping: string;
-  };
-  devices: E2eeDeviceRecord[];
-  passwordEnvelope: E2eePasswordRecord | null;
-  calendars: E2eeBootstrapCalendar[];
-}
-
-export interface UpsertE2eeDeviceRequest {
-  deviceId: string;
-  deviceLabel?: string;
-  publicKey: string;
-  publicKeyAlgorithm?: string;
-  wrappedAccountKey?: string;
-  wrappedSearchKey?: string;
-  wrapAlgorithm?: string;
-  keyVersion?: number;
-}
-
-export type UpsertE2eePasswordRequest = Schema<"PasswordEnvelopeRequest">;

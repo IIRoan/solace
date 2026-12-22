@@ -29,7 +29,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// Signals that the caller's mailbox changed, with the synced deltas.
-#[utoipa::path(get, path = "/api/realtime/mail", operation_id = "streamMailEvents", tag = "Mail", responses((status = 200, content_type = "text/event-stream", body = String)))]
+#[utoipa::path(get, path = "/api/realtime/mail", operation_id = "streamMailEvents", tag = "Mail", responses((status = 200, content_type = "text/event-stream", body = MailChangedEvent)))]
 #[tracing::instrument(skip_all)]
 pub async fn stream(State(state): State<AppState>, user: RouteUser) -> Result<Response, AppError> {
     let account_ids = sync::authorized_account_ids(&state, &user.id).await?;

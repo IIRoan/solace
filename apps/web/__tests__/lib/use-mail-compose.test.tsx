@@ -298,7 +298,7 @@ describe("useMailCompose", () => {
 
   it("clearCompose wipes fields without closing chrome", async () => {
     let latest: ReturnType<typeof useMailCompose> | null = null;
-    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const chrome: { current: ReturnType<typeof useMailComposeChrome> | null } = { current: null };
 
     await act(async () => {
       root.render(
@@ -306,7 +306,7 @@ describe("useMailCompose", () => {
           mailServerLimits={fallbackMailServerLimits}
           quoteDateOptions={{ timeFormat: "24h" }}
         >
-          <ChromeProbe onReady={(value) => { chrome = value; }} />
+          <ChromeProbe onReady={(value) => { chrome.current = value; }} />
           <ComposeProbe onReady={(value) => { latest = value; }} />
         </MailComposeProvider>,
       );
@@ -315,8 +315,8 @@ describe("useMailCompose", () => {
     await act(async () => {
       latest!.setComposeTo("alice@solace.onl");
       latest!.setComposeBody("Draft body");
-      chrome!.setIsComposeOpen(true);
-      chrome!.setIsFullCompose(true);
+      chrome.current?.setIsComposeOpen(true);
+      chrome.current?.setIsFullCompose(true);
     });
 
     await act(async () => {
@@ -325,8 +325,8 @@ describe("useMailCompose", () => {
 
     expect(getMailComposeBridge()?.getDraft().to).toBe("");
     expect(getMailComposeBridge()?.getDraft().body).toBe("");
-    expect(chrome?.isComposeOpen).toBe(true);
-    expect(chrome?.isFullCompose).toBe(true);
+    expect(chrome.current?.isComposeOpen).toBe(true);
+    expect(chrome.current?.isFullCompose).toBe(true);
   });
 
   it("seedDraft opens full compose with message fields", async () => {
@@ -350,7 +350,7 @@ describe("useMailCompose", () => {
       keywords: { $draft: true },
     } as const;
 
-    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const chrome: { current: ReturnType<typeof useMailComposeChrome> | null } = { current: null };
 
     await act(async () => {
       root.render(
@@ -358,7 +358,7 @@ describe("useMailCompose", () => {
           mailServerLimits={fallbackMailServerLimits}
           quoteDateOptions={{ timeFormat: "24h" }}
         >
-          <ChromeProbe onReady={(value) => { chrome = value; }} />
+          <ChromeProbe onReady={(value) => { chrome.current = value; }} />
         </MailComposeProvider>,
       );
     });
@@ -374,8 +374,8 @@ describe("useMailCompose", () => {
         subject: "Saved draft",
       }),
     );
-    expect(chrome?.isFullCompose).toBe(true);
-    expect(chrome?.isComposeOpen).toBe(false);
+    expect(chrome.current?.isFullCompose).toBe(true);
+    expect(chrome.current?.isComposeOpen).toBe(false);
     expect(getMailComposeBridge()?.getDraftIdRef()).toBe("draft-1");
   });
 

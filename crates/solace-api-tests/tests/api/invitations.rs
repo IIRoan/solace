@@ -5,8 +5,9 @@ use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::events::{
     BulkEventResult, Event, EventDeleted, EventList, EventSearchCorpus, ImportInvitationRequest,
-    InvitationContent, InvitationDeclined, InvitationEncryptionEntry, InvitationImportSummary,
-    InvitationLookup, ParticipantInput, RsvpDeleted, UpdateEventRequest,
+    InvitationContent, InvitationDeclined, InvitationEncryptionEntry, InvitationImportStatus,
+    InvitationImportSummary, InvitationLookup, ParticipantInput, ParticipantRole,
+    ParticipantStatus, RsvpDeleted, UpdateEventRequest,
 };
 
 use crate::event_fixtures::{
@@ -14,8 +15,6 @@ use crate::event_fixtures::{
     encrypted_event, list_events, row_snapshot, sent_mail, stored_content, to_json, unfold,
 };
 use crate::helpers::{TestApp, TestUser, count, expect_unknown_field, hex, ok};
-
-const NOT_FOUND: &str = "Event not found or access denied";
 
 fn guest() -> String {
     format!("guest-{}@example.com", hex(6))
@@ -45,7 +44,7 @@ fn people(event: &Event) -> Vec<(String, String, String)> {
         .clone()
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (p.email, p.role, p.status))
+        .map(|p| (p.email, p.role.into(), p.status.into()))
         .collect();
     people.sort();
     people
@@ -130,7 +129,7 @@ async fn invitation_content_sealed_without_its_row_id_is_refused_and_stores_noth
     let email = attendee.email.clone();
     let mut request = import_request(
         series_request(&uid, "organizer@example.com", &email, true),
-        Some("accepted"),
+        Some(InvitationImportStatus::Accepted),
     );
     for version in [None, Some(1)] {
         request.encryption = Some(vec![InvitationEncryptionEntry {
@@ -229,10 +228,10 @@ async fn import(user: &mut TestUser, request: &ImportInvitationRequest) -> Invit
         .and_then(|r| r.dto()))
 }
 
-fn import_request(ics: String, status: Option<&str>) -> ImportInvitationRequest {
+fn import_request(ics: String, status: Option<InvitationImportStatus>) -> ImportInvitationRequest {
     ImportInvitationRequest {
         ics_content: ics,
-        status: status.map(str::to_owned),
+        status,
         calendar_id: None,
         encryption: None,
     }
@@ -294,8 +293,8 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         ParticipantInput {
             email: attendee.email.to_uppercase(),
             display_name: Some("  Bee  ".into()),
-            role: Some("attendee".into()),
-            status: Some("pending".into()),
+            role: Some(ParticipantRole::Attendee),
+            status: Some(ParticipantStatus::Pending),
         },
         participant(&outsider),
     ]);
@@ -467,32 +466,32 @@ async fn participant_lists_are_merged_and_normalized() {
         ParticipantInput {
             email: owner.email.clone(),
             display_name: Some("Me".into()),
-            role: Some("attendee".into()),
-            status: Some("declined".into()),
+            role: Some(ParticipantRole::Attendee),
+            status: Some(ParticipantStatus::Declined),
         },
         ParticipantInput {
             email: first.clone(),
             display_name: Some("First".into()),
             role: None,
-            status: Some("tentative".into()),
+            status: Some(ParticipantStatus::Tentative),
         },
         ParticipantInput {
             email: first.to_uppercase(),
             display_name: None,
             role: None,
-            status: Some("accepted".into()),
+            status: Some(ParticipantStatus::Accepted),
         },
         ParticipantInput {
             email: second.clone(),
             display_name: None,
             role: None,
-            status: Some("declined".into()),
+            status: Some(ParticipantStatus::Declined),
         },
         ParticipantInput {
             email: chair.clone(),
             display_name: None,
-            role: Some("organizer".into()),
-            status: Some("pending".into()),
+            role: Some(ParticipantRole::Organizer),
+            status: Some(ParticipantStatus::Pending),
         },
     ]);
     request.invitation_content = Some(invitation("Planning"));
@@ -502,7 +501,13 @@ async fn participant_lists_are_merged_and_normalized() {
         participants
             .iter()
             .find(|p| p.email == email)
-            .map(|p| (p.display_name.clone(), p.role.clone(), p.status.clone()))
+            .map(|p| {
+                (
+                    p.display_name.clone(),
+                    String::from(p.role),
+                    String::from(p.status),
+                )
+            })
             .expect("participant")
     };
     assert_eq!(participants.len(), 4, "duplicates merge");
@@ -836,7 +841,7 @@ async fn staged_invitations_land_in_the_hidden_invitations_calendar() {
         .clone()
         .expect("participants")
         .into_iter()
-        .find(|p| p.role == "organizer")
+        .find(|p| p.role == ParticipantRole::Organizer)
         .expect("organizer");
     assert_eq!(
         (
@@ -891,7 +896,11 @@ async fn accepting_needs_a_writable_calendar() {
     let ics = request_ics(&uid, "REQUEST", &owner.email, &attendee.email);
     import(&mut attendee, &import_request(ics.clone(), None)).await;
     assert_eq!(
-        import(&mut attendee, &import_request(ics, Some("accepted"))).await,
+        import(
+            &mut attendee,
+            &import_request(ics, Some(InvitationImportStatus::Accepted))
+        )
+        .await,
         summary(
             0,
             0,
@@ -1103,7 +1112,7 @@ async fn declining_keeps_a_hidden_tombstone_that_blocks_restaging() {
     assert!(people(&fetched).contains(&person(&attendee.email, "attendee", "declined")));
     let unsealed = import(
         &mut attendee,
-        &import_request(ics.clone(), Some("accepted")),
+        &import_request(ics.clone(), Some(InvitationImportStatus::Accepted)),
     )
     .await;
     assert_eq!(
@@ -1113,7 +1122,7 @@ async fn declining_keeps_a_hidden_tombstone_that_blocks_restaging() {
         ],
         "an accepted copy outside staging needs its sealed details"
     );
-    let mut sealed = import_request(ics, Some("accepted"));
+    let mut sealed = import_request(ics, Some(InvitationImportStatus::Accepted));
     sealed.encryption = Some(vec![InvitationEncryptionEntry {
         event_id: hex(16).into(),
         external_id: uid.clone(),
@@ -1397,7 +1406,7 @@ async fn only_the_invited_attendee_can_rsvp() {
                 json!({"status": "accepted"}),
             )
             .await
-            .expect_error(400, "Validation Error", NOT_FOUND));
+            .expect_event_not_found());
     }
     let error = ok(attendee
         .post(
@@ -1439,7 +1448,7 @@ async fn only_the_invited_attendee_can_rsvp() {
             json!({"status": "accepted"}),
         )
         .await
-        .expect_error(400, "Validation Error", NOT_FOUND));
+        .expect_event_not_found());
     assert_eq!(
         lookup(&mut attendee, &event.external_id.clone().expect("uid")).await,
         None,
@@ -1458,7 +1467,7 @@ async fn assert_unreachable(user: &mut TestUser, event: &Event) {
             .await,
         user.delete(&path).await,
     ] {
-        ok(response.expect_error(400, "Validation Error", NOT_FOUND));
+        ok(response.expect_event_not_found());
     }
 }
 
@@ -1812,7 +1821,7 @@ async fn imports_with_ciphertext_store_no_plaintext() {
     );
 
     let ciphertext = fake_envelope();
-    let mut request = import_request(ics, Some("accepted"));
+    let mut request = import_request(ics, Some(InvitationImportStatus::Accepted));
     request.encryption = Some(vec![InvitationEncryptionEntry {
         event_id: staged.id.clone(),
         external_id: uid.clone(),

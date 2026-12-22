@@ -36,7 +36,7 @@ Admin-gate configuration cases always use a single isolated in-process fixture t
 - One module per domain in `tests/api/`, registered in `tests/api/main.rs`. Shared helpers live in `tests/api/helpers.rs`.
 - Each test calls `TestApp::spawn()` and creates its own users with `app.user().await`. Tests run in parallel against one backend and one database, so never rely on global state or row counts across users; scope every query by the test's own ids.
 - Decode success bodies with `response.dto::<T>()`, using the DTOs in `solace-api-types`. It fails unless the DTO round-trips the exact JSON, so a DTO can't silently drop a field or change `null` into absent. Model absent-or-value as `Option<T>` with `#[serde(default, skip_serializing_if = "Option::is_none")]`, always-present nullable as plain `Option<T>`, and present-but-maybe-null-or-absent as `Option<Option<T>>` with `serde_with::rust::double_option`.
-- Errors: `response.expect_error(status, error, message)` checks the `AppError` envelope (`apps/backend/src/error.rs`). Validation errors carry Zod v3's message and `details.issues[].path`; service errors carry `details.field`. The auth guard's 401 and 403 have no `requestId` (`expect_unauthorized`).
+- Errors: `response.expect_error(status, error, message)` checks the `AppError` envelope (`apps/backend/src/error.rs`) and round-trips it through the `ErrorResponse` DTO. Validation errors carry Zod v3's message and `details.issues[].path`; service errors carry `details.field`. The auth guard's 401 and 403 have no `requestId` (`expect_unauthorized`).
 - Cover each route for every role that applies:
   - **owner**: response DTO plus database (and `notification_job` outbox) state;
   - **permitted sharee**: an event participant;

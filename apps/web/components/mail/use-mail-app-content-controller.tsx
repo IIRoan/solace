@@ -396,10 +396,12 @@ export function useMailAppContentController(
     selectedIndex >= 0 && selectedIndex < filteredListMessages.length - 1;
 
   const handleNavigatePrev = () => {
-    if (hasPrev) handleSelectMessage(filteredListMessages[selectedIndex - 1].id);
+    const previous = hasPrev ? filteredListMessages[selectedIndex - 1] : undefined;
+    if (previous) handleSelectMessage(previous.id);
   };
   const handleNavigateNext = () => {
-    if (hasNext) handleSelectMessage(filteredListMessages[selectedIndex + 1].id);
+    const next = hasNext ? filteredListMessages[selectedIndex + 1] : undefined;
+    if (next) handleSelectMessage(next.id);
   };
 
   const { settings: listSettings } = useMailListSettings();

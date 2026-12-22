@@ -95,17 +95,21 @@ describe("mergeInlineSearchResults", () => {
   });
 
   it("ranks merged server and local matches by relevance", () => {
-    const server = [
-      message("server-1", "Weekly digest", "2026-06-01T10:00:00.000Z"),
-      message("server-2", "hello world", "2026-05-01T10:00:00.000Z"),
+    const greeting = message(
+      "server-2",
+      "hello world",
+      "2026-05-01T10:00:00.000Z",
+    );
+    const server: JmapEmailMessage[] = [
+      {
+        ...message("server-1", "Weekly digest", "2026-06-01T10:00:00.000Z"),
+        bodyValues: { text: { value: "hello from the newsletter" } },
+        textBody: [{ partId: "text" }],
+      },
+      greeting,
     ];
-    server[0] = {
-      ...server[0],
-      bodyValues: { text: { value: "hello from the newsletter" } },
-      textBody: [{ partId: "text" }],
-    };
     const loaded = [
-      server[1]!,
+      greeting,
       message("local-2", "hello team", "2026-06-02T10:00:00.000Z"),
     ];
     expect(

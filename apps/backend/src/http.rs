@@ -15,11 +15,18 @@ pub mod zod;
 use std::time::Duration;
 
 use axum::extract::Request;
-use axum::http::Uri;
+use axum::http::{HeaderName, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::error::AppError;
+
+/// A JSON answer with its own `cache-control`, typed so it cannot drift from the documented body.
+pub type CacheJson<T> = ([(HeaderName, &'static str); 1], axum::Json<T>);
+
+pub fn no_store<T>(body: T) -> CacheJson<T> {
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(body))
+}
 
 /// Vercel's request body limit, which every shipped client already lives within.
 pub const BODY_LIMIT_BYTES: usize = 4_500_000;

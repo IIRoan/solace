@@ -86,7 +86,7 @@ describe("CalendarApiService encryption wrappers", () => {
     const id = mockE2ee.attachEventEncryptionShadow.mock.calls[0]?.[1];
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     expect(mockE2ee.attachEventEncryptionShadow).toHaveBeenCalledWith(request, id);
-    expect(client.post).toHaveBeenCalledWith("/api/events", { ...payload, id });
+    expect(client.post).toHaveBeenCalledWith("/api/events", { body: { ...payload, id } });
   });
 
   it("puts attached event payloads on update", async () => {
@@ -104,7 +104,7 @@ describe("CalendarApiService encryption wrappers", () => {
     await service.updateEvent("event-1", request as any);
 
     expect(mockE2ee.attachEventEncryptionShadow).toHaveBeenCalledWith(request, "event-1");
-    expect(client.put).toHaveBeenCalledWith("/api/events/event-1", payload);
+    expect(client.put).toHaveBeenCalledWith("/api/events/{id}", { path: { id: "event-1" }, body: payload });
   });
 
   it("decrypts encrypted events on reads", async () => {
@@ -235,8 +235,8 @@ describe("CalendarApiService encryption wrappers", () => {
 
     expect(client.post).toHaveBeenNthCalledWith(
       2,
-      "/api/events/event-1/seal-encryption",
-      { encryptedContent: "sealed" },
+      "/api/events/{id}/seal-encryption",
+      { path: { id: "event-1" }, body: { encryptedContent: "sealed" } },
     );
   });
 
@@ -246,8 +246,8 @@ describe("CalendarApiService encryption wrappers", () => {
     await service.getEventSearchCorpus({ readableInvitations: true, limit: 100 });
 
     expect(client.get).toHaveBeenCalledWith(
-      "/api/events/search-corpus?limit=100&readableInvitations=true",
-      { signal: undefined },
+      "/api/events/search-corpus",
+      { query: { limit: 100, readableInvitations: true }, signal: undefined },
     );
   });
 
@@ -290,7 +290,7 @@ describe("CalendarApiService encryption wrappers", () => {
     expect(mockE2ee.attachCalendarEncryptionShadow).toHaveBeenCalledWith(
       request,
     );
-    expect(client.post).toHaveBeenCalledWith("/api/calendars", payload);
+    expect(client.post).toHaveBeenCalledWith("/api/calendars", { body: payload });
   });
 
   it("puts attached calendar payloads on update", async () => {
@@ -304,7 +304,7 @@ describe("CalendarApiService encryption wrappers", () => {
     expect(mockE2ee.attachCalendarEncryptionShadow).toHaveBeenCalledWith(
       request,
     );
-    expect(client.put).toHaveBeenCalledWith("/api/calendars/cal-1", payload);
+    expect(client.put).toHaveBeenCalledWith("/api/calendars/{id}", { path: { id: "cal-1" }, body: payload });
   });
 
   it("posts attached category payloads on create", async () => {
@@ -318,7 +318,7 @@ describe("CalendarApiService encryption wrappers", () => {
     expect(mockE2ee.attachCategoryEncryptionShadow).toHaveBeenCalledWith(
       request,
     );
-    expect(client.post).toHaveBeenCalledWith("/api/categories", payload);
+    expect(client.post).toHaveBeenCalledWith("/api/categories", { body: payload });
   });
 
   it("puts attached category payloads on update", async () => {
@@ -332,7 +332,7 @@ describe("CalendarApiService encryption wrappers", () => {
     expect(mockE2ee.attachCategoryEncryptionShadow).toHaveBeenCalledWith(
       request,
     );
-    expect(client.put).toHaveBeenCalledWith("/api/categories/cat-1", payload);
+    expect(client.put).toHaveBeenCalledWith("/api/categories/{id}", { path: { id: "cat-1" }, body: payload });
   });
 
   it("normalizes calendars for UI renders", async () => {

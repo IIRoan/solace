@@ -5,7 +5,7 @@ use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::e2ee::EncryptionUpgrades;
 use solace_api_types::events::EventDeleted;
-use solace_api_types::notifications::{NotificationSetting, SealedReminders};
+use solace_api_types::notifications::{NotificationSetting, NotificationType, SealedReminders};
 use sqlx::PgPool;
 
 use crate::event_fixtures::{
@@ -43,15 +43,18 @@ async fn legacy_event(app: &TestApp, user: &mut TestUser) -> String {
 
 /// Reminders as an older client set them: no sealed title, no sealed leads.
 async fn legacy_reminders(user: &mut TestUser, event: &str) {
-    let settings: Vec<NotificationSetting> = [("browser", 15), ("email", 60)]
-        .into_iter()
-        .map(|(kind, minutes)| NotificationSetting {
-            notification_type: kind.into(),
-            minutes_before: minutes,
-            is_enabled: true,
-            encrypted_lead: None,
-        })
-        .collect();
+    let settings: Vec<NotificationSetting> = [
+        (NotificationType::Browser, 15),
+        (NotificationType::Email, 60),
+    ]
+    .into_iter()
+    .map(|(kind, minutes)| NotificationSetting {
+        notification_type: kind,
+        minutes_before: minutes,
+        is_enabled: true,
+        encrypted_lead: None,
+    })
+    .collect();
     ok(user
         .put(
             &format!("/api/notifications/event/{event}"),
@@ -434,12 +437,7 @@ async fn a_reseal_over_a_ciphertext_that_changed_since_it_was_read_is_refused() 
             seal_body(&fake_envelope(), stored.0.as_deref().unwrap_or_default()),
         )
         .await;
-    assert_eq!(foreign.status.as_u16(), 400);
-    assert!(
-        foreign.text().contains("Event not found or access denied"),
-        "{}",
-        foreign.text()
-    );
+    ok(foreign.expect_event_not_found());
     assert_eq!(stored_content(&app.db, &event).await, stored);
 }
 

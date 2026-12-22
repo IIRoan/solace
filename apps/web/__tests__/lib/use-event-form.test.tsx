@@ -252,9 +252,9 @@ describe("useEventForm reminder hydration", () => {
           }),
       )
       .mockResolvedValueOnce({
-        data: { notifications: [] },
+        data: { count: 0, eventId: "event-2", notifications: [] },
         success: true,
-      } as NotificationsResponse);
+      });
 
     let firstLoad: unknown;
     act(() => {

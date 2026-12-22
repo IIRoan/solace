@@ -4,6 +4,12 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 use serde_json::Value;
+use solace_api_types::calendars::DeleteCalendarAction;
+use solace_api_types::events::{
+    BulkEventAction, InvitationImportStatus, ParticipantRole, ParticipantStatus, RsvpStatus,
+};
+use solace_api_types::recurring::{RecurrenceFrequency, RecurrenceScope};
+use solace_api_types::settings::{CalendarView, Theme, TimeFormat};
 
 use super::zod::{self, RefineCtx, Schema};
 use crate::addresses::is_reserved_system_email;
@@ -22,7 +28,7 @@ pub fn calendar_color_schema() -> Schema {
 }
 
 pub fn calendar_delete_action_schema() -> Schema {
-    zod::enumeration(&["delete_events", "move_events"])
+    zod::enumeration(DeleteCalendarAction::VALUES)
 }
 
 /// A calendar, category or feed name, sealed or not: a 100-character name seals to about 250 characters, and this fits about 2,900.
@@ -43,11 +49,11 @@ pub fn encrypted_name_fields() -> [(&'static str, Schema); 3] {
 }
 
 pub fn rsvp_status_schema() -> Schema {
-    zod::enumeration(&["accepted", "declined", "tentative"])
+    zod::enumeration(RsvpStatus::VALUES)
 }
 
 pub fn bulk_event_action_schema() -> Schema {
-    zod::enumeration(&["move", "delete", "duplicate"])
+    zod::enumeration(BulkEventAction::VALUES)
 }
 
 /// `eventInvitationContentSchema`: the transient plaintext for invitation mail.
@@ -122,30 +128,29 @@ pub fn recurrence_rule_schema() -> Schema {
 }
 
 pub fn recurrence_scope_schema() -> Schema {
-    zod::enumeration(&["this_only", "this_and_future", "all"])
+    zod::enumeration(RecurrenceScope::VALUES)
 }
 
 pub fn invitation_import_status_schema() -> Schema {
-    zod::enumeration(&["accepted", "tentative"])
+    zod::enumeration(InvitationImportStatus::VALUES)
 }
 
 /// `themeSchema`.
 pub fn theme_schema() -> Schema {
-    zod::enumeration(&["light", "dark", "system"])
+    zod::enumeration(Theme::VALUES)
 }
 
-/// Includes `3day`, which web and native both render and offer as the default.
 pub fn default_view_schema() -> Schema {
-    zod::enumeration(&["month", "week", "3day", "day", "agenda"])
+    zod::enumeration(CalendarView::VALUES)
 }
 
 pub fn time_format_schema() -> Schema {
-    zod::enumeration(&["12h", "24h"])
+    zod::enumeration(TimeFormat::VALUES)
 }
 
 /// `recurrenceFrequencySchema`.
 pub fn recurrence_frequency_schema() -> Schema {
-    zod::enumeration(&["daily", "weekly", "monthly", "yearly"])
+    zod::enumeration(RecurrenceFrequency::VALUES)
 }
 
 /// `recurrenceRuleObjectSchema`.
@@ -169,12 +174,12 @@ pub fn recurrence_rule_object_schema() -> Schema {
 
 /// `eventParticipantRoleSchema`.
 pub fn event_participant_role_schema() -> Schema {
-    zod::enumeration(&["organizer", "attendee"])
+    zod::enumeration(ParticipantRole::VALUES)
 }
 
 /// `eventParticipantStatusSchema`.
 pub fn event_participant_status_schema() -> Schema {
-    zod::enumeration(&["pending", "accepted", "declined", "tentative"])
+    zod::enumeration(ParticipantStatus::VALUES)
 }
 
 static PARTICIPANT_EMAIL: LazyLock<Regex> = LazyLock::new(|| {

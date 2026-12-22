@@ -4,7 +4,6 @@ import {
   CLIENT_ENTITY_ID_PATTERN,
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
   MAX_EVENT_CONTENT_LENGTH,
-  type Calendar,
   type CalendarEvent,
   type CreateEventRequest,
   type UpdateEventRequest,
@@ -19,10 +18,12 @@ import {
   openEncryptedEvents,
   type CryptoProvider,
   type E2eeSessionKeys,
+  type EncryptedNameRecord,
 } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 // Node's webcrypto implements the subset of SubtleCrypto the module uses.
 const e2ee = createE2eeModule(webcrypto as unknown as CryptoProvider);
@@ -50,7 +51,7 @@ class SessionProvider extends NoopE2eeProvider {
   async markEventContentBound() {
     this.bound = true;
   }
-  async hydrateEncryptedCalendar(calendar: Calendar) {
+  async hydrateEncryptedCalendar<T extends EncryptedNameRecord>(calendar: T) {
     return hydrateEncryptedName(e2ee, keys, "calendar", calendar);
   }
   async hydrateEncryptedEvents(events: CalendarEvent[]) {
@@ -75,15 +76,15 @@ function stored(overrides: Partial<CalendarEvent> & { id: string }) {
 
 function setup(rows: Record<string, unknown> = {}) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  const get = jest.spyOn(client, "get").mockImplementation(async (path: string) => {
+  const get = spyOnRequests(client, "get").mockImplementation(async (path: string) => {
     const id = decodeURIComponent(path.split("/").pop() ?? "");
     return rows[id] as never;
   });
-  const post = jest.spyOn(client, "post").mockImplementation(async (_path: string, body: unknown) => {
+  const post = spyOnRequests(client, "post").mockImplementation(async (_path: string, body: unknown) => {
     const { id, encryptedContent, encryptionKeyVersion } = body as Record<string, unknown>;
     return stored({ id: String(id), encryptedContent: String(encryptedContent), encryptionKeyVersion: Number(encryptionKeyVersion) }) as never;
   });
-  const put = jest.spyOn(client, "put").mockImplementation(async (path: string) => {
+  const put = spyOnRequests(client, "put").mockImplementation(async (path: string) => {
     return rows[decodeURIComponent(path.split("/").pop() ?? "")] as never;
   });
   const provider = new SessionProvider();

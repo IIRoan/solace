@@ -1,10 +1,15 @@
 //! `/api/subscriptions`: external ICS feeds mirrored into read-only calendars, and ICS file imports.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::common::{CalendarId, EventId, SubscriptionId, Timestamp, UserId};
+use crate::calendars::CalendarKind;
+use crate::common::{CalendarId, EncryptionState, EventId, SubscriptionId, Timestamp, UserId};
 use crate::events::ParticipantInput;
+
+crate::text_enums!(
+    SyncStatus { Pending = "pending", Success = "success", Error = "error" }
+);
 
 /// A feed subscription with its mirrored calendar; only the list carries `_count`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -23,8 +28,7 @@ pub struct CalendarSubscription {
     pub sync_interval_minutes: i32,
     #[schema(required = true)]
     pub last_sync_at: Option<Timestamp>,
-    /// `pending`, `success` or `error`.
-    pub last_sync_status: String,
+    pub last_sync_status: SyncStatus,
     #[schema(required = true)]
     pub last_error_message: Option<String>,
     #[schema(required = true)]
@@ -52,10 +56,10 @@ pub struct SubscribedCalendar {
     /// Raw stored JSON text, not a parsed list.
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
-    pub kind: String,
+    pub kind: CalendarKind,
     pub is_public: bool,
     pub is_visible: bool,
     pub is_default: bool,
@@ -133,8 +137,9 @@ pub struct SyncSubscriptionRequest {
 }
 
 /// Query of `DELETE /api/subscriptions/:id`; `true` also deletes the synced events and calendar.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct DeleteSubscriptionQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_events: Option<bool>,
@@ -150,7 +155,7 @@ pub struct DeleteSubscriptionResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionSyncResult {
-    pub status: String,
+    pub status: SyncStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub message: Option<String>,

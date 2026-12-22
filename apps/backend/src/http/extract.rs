@@ -5,7 +5,8 @@ use axum::extract::{FromRequest, FromRequestParts, OptionalFromRequest, Path, Re
 use axum::http::header;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
+use solace_api_types::{ErrorDetails, ErrorIssue};
 
 use super::zod::{Issue, Schema};
 use crate::error::AppError;
@@ -43,12 +44,18 @@ pub fn rejection(issues: &[Issue]) -> AppError {
             .first()
             .map(|i| i.message.clone())
             .unwrap_or_default(),
-        details: Some(json!({
-            "issues": issues
-                .iter()
-                .map(|issue| json!({"path": issue.path_string(), "message": issue.message}))
-                .collect::<Vec<_>>(),
-        })),
+        details: Some(ErrorDetails {
+            field: None,
+            issues: Some(
+                issues
+                    .iter()
+                    .map(|issue| ErrorIssue {
+                        path: issue.path_string(),
+                        message: issue.message.clone(),
+                    })
+                    .collect(),
+            ),
+        }),
     }
 }
 
@@ -165,6 +172,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

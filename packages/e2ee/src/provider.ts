@@ -1,5 +1,4 @@
 import type {
-  Calendar,
   CalendarEvent,
   EventCategory,
   EventWireRequest,
@@ -16,6 +15,7 @@ import {
   hydrateEncryptedNameWithoutSession,
   withoutPlaintextEventContent,
   withoutPlaintextName,
+  type EncryptedNameRecord,
 } from "./payloads";
 
 /** Platform-agnostic interface for E2EE operations; web and native each supply their own crypto backend. */
@@ -43,7 +43,9 @@ export interface E2eeProvider {
   ): Promise<NameWireRequest<T>>;
 
   /** Returns a placeholder name when this device cannot decrypt it. */
-  hydrateEncryptedCalendar(calendar: Calendar): Promise<Calendar>;
+  hydrateEncryptedCalendar<T extends EncryptedNameRecord>(
+    calendar: T,
+  ): Promise<T>;
 
   hydrateEncryptedCategory(category: EventCategory): Promise<EventCategory>;
 
@@ -139,7 +141,9 @@ export class NoopE2eeProvider implements E2eeProvider {
     return withoutPlaintextName(request);
   }
 
-  async hydrateEncryptedCalendar(calendar: Calendar): Promise<Calendar> {
+  async hydrateEncryptedCalendar<T extends EncryptedNameRecord>(
+    calendar: T,
+  ): Promise<T> {
     return hydrateEncryptedNameWithoutSession("calendar", calendar);
   }
 

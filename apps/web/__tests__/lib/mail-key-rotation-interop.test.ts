@@ -48,7 +48,9 @@ afterEach(() => {
   mockCachedVaultKey = null;
 });
 
-const fixture = mailVaultFixtures.fixtures[0];
+const [firstFixture] = mailVaultFixtures.fixtures;
+if (!firstFixture) throw new Error("No mail vault fixture");
+const fixture = firstFixture;
 
 async function startSession(accountKey: CryptoKey) {
   setActiveE2eeSession({

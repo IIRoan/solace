@@ -5,6 +5,11 @@ use utoipa::ToSchema;
 
 use crate::common::{EventId, NotificationId, Timestamp};
 
+crate::text_enums!(
+    NotificationType { Browser = "browser", Email = "email" }
+    SkippedNotificationReason { Disabled = "disabled", NotificationTimeInPast = "notification_time_in_past", EventInPast = "event_in_past" }
+);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateEventNotificationsRequest {
@@ -29,8 +34,7 @@ pub struct UpdateEventNotificationsRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NotificationSetting {
-    /// `email` or `browser`.
-    pub notification_type: String,
+    pub notification_type: NotificationType,
     pub minutes_before: i32,
     pub is_enabled: bool,
     /// `minutes_before` sealed under the notification key, so a push shows the start time without carrying it; omitted keeps a stored one.
@@ -84,7 +88,7 @@ pub struct EventNotificationList {
 pub struct EventNotification {
     pub id: NotificationId,
     pub event_id: EventId,
-    pub notification_type: String,
+    pub notification_type: NotificationType,
     pub minutes_before: i32,
     pub notification_time: Timestamp,
     /// Wall-clock `YYYY-MM-DDTHH:mm:ss` in `notificationTimezone`.
@@ -129,7 +133,7 @@ pub struct CreatedNotification {
     pub id: NotificationId,
     /// The notification type.
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: NotificationType,
     pub minutes_before: i32,
     pub notification_time: Timestamp,
     pub notification_date_local: String,
@@ -140,10 +144,9 @@ pub struct CreatedNotification {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedNotification {
-    pub notification_type: String,
+    pub notification_type: NotificationType,
     pub minutes_before: i32,
-    /// `disabled`, `notification_time_in_past` or `event_in_past`.
-    pub reason: String,
+    pub reason: SkippedNotificationReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

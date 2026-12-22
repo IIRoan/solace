@@ -3,8 +3,10 @@
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::calendars::{
-    Calendar, CalendarDeleteResult, CalendarList, CreateCalendarRequest, UpdateCalendarRequest,
+    Calendar, CalendarDeleteResult, CalendarList, CreateCalendarRequest, DeleteCalendarAction,
+    UpdateCalendarRequest,
 };
+use solace_api_types::common::EncryptionState;
 use sqlx::PgPool;
 
 use crate::event_fixtures::{
@@ -769,7 +771,8 @@ async fn encrypted_names_are_stored_byte_for_byte_beside_a_blank_name() {
         "search tokens from a shipped binary are dropped"
     );
     assert_eq!(
-        created.encryption_state, "encrypted",
+        created.encryption_state,
+        EncryptionState::Encrypted,
         "ciphertext presence decides the state"
     );
     assert_eq!(created.encryption_key_version, 2);
@@ -1193,7 +1196,7 @@ async fn deleting_removes_the_calendar_and_its_events() {
                 message: message.into(),
                 deleted_calendar_id: calendar.id.clone(),
                 events_affected: affected,
-                action: "delete_events".into(),
+                action: DeleteCalendarAction::DeleteEvents,
             }
         );
         assert_eq!(calendar_row(&app.db, &calendar.id.0).await, None);
@@ -1262,7 +1265,7 @@ async fn deleting_can_move_the_events_to_another_calendar() {
             message: "Calendar deleted successfully. 2 events moved to target calendar.".into(),
             deleted_calendar_id: source.id.clone(),
             events_affected: 2,
-            action: "move_events".into(),
+            action: DeleteCalendarAction::MoveEvents,
         }
     );
     assert_eq!(calendar_row(&app.db, &source.id.0).await, None);
@@ -1368,7 +1371,7 @@ async fn moving_out_of_an_empty_calendar_skips_the_target_checks() {
             message: "Calendar deleted successfully. 0 events moved to target calendar.".into(),
             deleted_calendar_id: empty.id.clone(),
             events_affected: 0,
-            action: "move_events".into(),
+            action: DeleteCalendarAction::MoveEvents,
         }
     );
     assert_eq!(calendar_row(&app.db, &empty.id.0).await, None);

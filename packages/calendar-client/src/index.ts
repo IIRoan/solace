@@ -18,6 +18,12 @@ export type {
 } from "./http-client";
 
 export { AccountApiService } from "./account-api-service";
+export { E2eeApiService } from "./e2ee-api-service";
+export type {
+  E2eeBootstrapResponse,
+  E2eeDeviceRecord,
+  E2eePasswordRecord,
+} from "./e2ee-api-service";
 
 export { CalendarApiService } from "./calendar-api-service";
 export {

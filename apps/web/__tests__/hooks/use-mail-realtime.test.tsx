@@ -72,6 +72,12 @@ class MockEventSource {
   }
 }
 
+function openedSource(): MockEventSource {
+  const [source] = MockEventSource.instances;
+  if (!source) throw new Error("No event source was opened");
+  return source;
+}
+
 function HookHarness({
   accountId,
   enabled = true,
@@ -168,7 +174,7 @@ describe("useMailRealtime", () => {
     });
 
     expect(mockApi.syncAccount).toHaveBeenCalledTimes(1);
-    const source = MockEventSource.instances[0];
+    const source = openedSource();
 
     act(() => {
       source.emit(
@@ -215,7 +221,7 @@ describe("useMailRealtime", () => {
     });
 
     expect(mockApi.syncAccount).toHaveBeenCalledTimes(1);
-    const source = MockEventSource.instances[0];
+    const source = openedSource();
 
     await act(async () => {
       source.emit(
@@ -265,6 +271,14 @@ describe("useMailRealtime", () => {
         destroyed: [],
         records: [],
       },
+      calendarImport: {
+        messagesScanned: 0,
+        icsPartsFound: 0,
+        eventsCreated: 0,
+        eventsUpdated: 0,
+        eventsDeleted: 0,
+        errors: [],
+      },
     };
 
     await act(async () => {
@@ -275,7 +289,7 @@ describe("useMailRealtime", () => {
     });
 
     expect(mockApi.syncAccount).toHaveBeenCalledTimes(1);
-    const source = MockEventSource.instances[0];
+    const source = openedSource();
 
     await act(async () => {
       source.emit(

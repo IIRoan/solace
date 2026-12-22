@@ -52,7 +52,7 @@ describe("mail token invalidation", () => {
   it("asks for a token as an app that reads the current account key", async () => {
     setEncryptionAccountVersion(2);
     const fetcher = jest
-      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValue(Response.json({ access_token: "token", expires_in: 3600 }));
     globalThis.fetch = Object.assign(fetcher, {
       preconnect: originalFetch.preconnect,

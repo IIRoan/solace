@@ -56,7 +56,7 @@ function Harness(props: {
   return (
     <LabelManager
       labels={labels}
-      currentView={stack[stack.length - 1]}
+      currentView={stack[stack.length - 1] ?? "labels"}
       onBack={() => setStack((s) => s.slice(0, -1))}
       onNavigateTo={(view) => setStack((s) => [...s, view])}
       {...props}

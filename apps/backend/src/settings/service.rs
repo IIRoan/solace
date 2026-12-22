@@ -3,7 +3,9 @@
 use sea_orm::TransactionTrait;
 use serde_json::Value;
 use solace_api_types::SuccessMessage;
-use solace_api_types::settings::{UpdateSettingsRequest, UserSettings};
+use solace_api_types::settings::{
+    CalendarView, Theme, TimeFormat, UpdateSettingsRequest, UserSettings,
+};
 
 use super::queries;
 use crate::auth::guard::RouteUser;
@@ -118,11 +120,11 @@ fn record(settings: user_settings::Model) -> UserSettings {
     UserSettings {
         id: settings.id,
         user_id: settings.user_id.into(),
-        theme: settings.theme,
-        default_view: settings.default_view,
+        theme: Theme::parse(&settings.theme).unwrap_or(Theme::System),
+        default_view: CalendarView::parse(&settings.default_view).unwrap_or(CalendarView::Week),
         week_start_day: settings.week_start_day,
         timezone: settings.timezone,
-        time_format: settings.time_format,
+        time_format: TimeFormat::parse(&settings.time_format).unwrap_or(TimeFormat::TwentyFourHour),
         working_hours_start: settings.working_hours_start,
         working_hours_end: settings.working_hours_end,
         working_days: settings.working_days,

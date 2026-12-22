@@ -313,8 +313,9 @@ function restoreSessionTokenIntoJar(value: string, previousJoined: string | null
           const name = Object.keys(previous).find((key) =>
             key.includes("session_token"),
           );
-          if (name) {
-            restored = { name, entry: previous[name] };
+          const entry = name ? previous[name] : undefined;
+          if (name && entry) {
+            restored = { name, entry };
           }
         }
       } catch {

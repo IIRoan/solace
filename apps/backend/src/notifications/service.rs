@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use sea_orm::{Set, TransactionTrait};
 use solace_api_types::notifications::{
     CreatedNotification, EventNotification, EventNotificationList, EventNotifications,
-    NotificationDeleteData, NotificationDeleteResult, NotificationSetting, NotificationUpdateData,
-    NotificationUpdateDetails, NotificationUpdateResult, SealEventRemindersRequest,
-    SealedReminders, SkippedNotification,
+    NotificationDeleteData, NotificationDeleteResult, NotificationSetting, NotificationType,
+    NotificationUpdateData, NotificationUpdateDetails, NotificationUpdateResult,
+    SealEventRemindersRequest, SealedReminders, SkippedNotification, SkippedNotificationReason,
 };
 
 use super::{calculator, queries};
@@ -30,7 +30,7 @@ async fn owned_event(
     }
     let event = events::find(&state.db, &user.id, event_id)
         .await?
-        .ok_or_else(|| AppError::NotFound("Event not found or access denied".into()))?;
+        .ok_or(AppError::EventNotFound)?;
     Ok((!event.is_synced).then_some(event))
 }
 
@@ -38,7 +38,8 @@ fn dto(row: event_notification::Model) -> EventNotification {
     EventNotification {
         id: row.id.into(),
         event_id: row.event_id.into(),
-        notification_type: row.notification_type,
+        notification_type: NotificationType::parse(&row.notification_type)
+            .unwrap_or(NotificationType::Browser),
         minutes_before: row.minutes_before,
         notification_time: instant::iso(row.notification_time),
         notification_date_local: row.notification_date_local,
@@ -113,18 +114,16 @@ pub async fn set(
             data: None,
         });
     };
-    let keys: Vec<String> = settings
+    let distinct: HashSet<_> = settings
         .iter()
-        .map(|s| format!("{}-{}", s.notification_type, s.minutes_before))
+        .map(|s| (s.notification_type, s.minutes_before))
         .collect();
-    if keys.iter().collect::<HashSet<_>>().len() != keys.len() {
-        return Err(AppError::validation(
-            "Duplicate notification configurations are not allowed",
-        ));
+    if distinct.len() != settings.len() {
+        return Err(AppError::DuplicateReminders);
     }
     let reminder_minutes = settings
         .iter()
-        .filter(|s| s.is_enabled && s.notification_type == "email")
+        .filter(|s| s.is_enabled && s.notification_type == NotificationType::Email)
         .map(|s| s.minutes_before)
         .min();
     let stored = events::reminders(&state.db, event_id).await?;
@@ -148,17 +147,17 @@ pub async fn set(
     let mut rows = Vec::new();
     let mut skipped = Vec::new();
     for setting in &settings {
-        let skip = |reason: &str| SkippedNotification {
-            notification_type: setting.notification_type.clone(),
+        let skip = |reason| SkippedNotification {
+            notification_type: setting.notification_type,
             minutes_before: setting.minutes_before,
-            reason: reason.into(),
+            reason,
         };
         if in_past {
-            skipped.push(skip("event_in_past"));
+            skipped.push(skip(SkippedNotificationReason::EventInPast));
             continue;
         }
         if !setting.is_enabled {
-            skipped.push(skip("disabled"));
+            skipped.push(skip(SkippedNotificationReason::Disabled));
             continue;
         }
         let schedule = calculator::schedule_upcoming_reminder(
@@ -169,7 +168,7 @@ pub async fn set(
         )
         .map_err(AppError::internal)?;
         let Some(schedule) = schedule else {
-            skipped.push(skip("notification_time_in_past"));
+            skipped.push(skip(SkippedNotificationReason::NotificationTimeInPast));
             continue;
         };
         let notification_time = instant::from_unix_millis(schedule.notification_time_ms)
@@ -178,7 +177,7 @@ pub async fn set(
         rows.push(event_notification::ActiveModel {
             id: Set(id.clone()),
             event_id: Set(event_id.to_owned()),
-            notification_type: Set(setting.notification_type.clone()),
+            notification_type: Set(setting.notification_type.into()),
             minutes_before: Set(setting.minutes_before),
             notification_time: Set(notification_time),
             notification_date_local: Set(schedule.notification_date_local.clone()),
@@ -195,7 +194,7 @@ pub async fn set(
         });
         created.push(CreatedNotification {
             id: id.into(),
-            kind: setting.notification_type.clone(),
+            kind: setting.notification_type,
             minutes_before: setting.minutes_before,
             notification_time: instant::iso(notification_time),
             notification_date_local: schedule.notification_date_local,

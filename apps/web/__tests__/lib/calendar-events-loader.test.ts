@@ -96,18 +96,18 @@ describe("buildViewPrefetchRanges", () => {
   it("prefetch ranges do not overlap with each other", () => {
     const ranges = buildViewPrefetchRanges(center);
 
-    for (let i = 0; i < ranges.length; i++) {
-      for (let j = i + 1; j < ranges.length; j++) {
+    for (const [index, first] of ranges.entries()) {
+      for (const second of ranges.slice(index + 1)) {
         // Two month ranges can share a boundary day due to padding, but
         // their core months should be distinct.  We check that the midpoints
         // fall in different calendar months.
-        const midI = new Date(
-          (ranges[i].start.getTime() + ranges[i].end.getTime()) / 2,
+        const firstMiddle = new Date(
+          (first.start.getTime() + first.end.getTime()) / 2,
         );
-        const midJ = new Date(
-          (ranges[j].start.getTime() + ranges[j].end.getTime()) / 2,
+        const secondMiddle = new Date(
+          (second.start.getTime() + second.end.getTime()) / 2,
         );
-        expect(monthKey(midI)).not.toBe(monthKey(midJ));
+        expect(monthKey(firstMiddle)).not.toBe(monthKey(secondMiddle));
       }
     }
   });

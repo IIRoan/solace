@@ -543,7 +543,7 @@ describe("LoginForm", () => {
       Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Sign up")?.click();
     });
     await act(async () => {
-      for (const [selector, value] of [["#name", "Avery"], ["#desired-email", "avery"], ["#invite-token", "valid-invite-token"], ["#password", "Secret123!"]]) {
+      for (const [selector, value] of [["#name", "Avery"], ["#desired-email", "avery"], ["#invite-token", "valid-invite-token"], ["#password", "Secret123!"]] as const) {
         const input = container.querySelector<HTMLInputElement>(selector);
         if (!input) throw new Error("Missing signup input");
         setInputValue(input, value);
@@ -745,16 +745,8 @@ describe("LoginForm", () => {
       hasPasskeys: true,
       requiresPasskeyStepUp: true,
     });
-    (
-      globalThis as typeof globalThis & {
-        PublicKeyCredential?: typeof PublicKeyCredential;
-      }
-    ).PublicKeyCredential = undefined;
-    (
-      window as typeof window & {
-        PublicKeyCredential?: typeof PublicKeyCredential;
-      }
-    ).PublicKeyCredential = undefined;
+    Reflect.set(globalThis, "PublicKeyCredential", undefined);
+    Reflect.set(window, "PublicKeyCredential", undefined);
 
     await renderForm();
 

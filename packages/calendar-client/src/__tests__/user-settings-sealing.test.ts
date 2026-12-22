@@ -3,6 +3,7 @@ import { NoopE2eeProvider } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 import { DEFAULT_RIFTBOUND_PREFERENCES } from "@workspace/calendar-core/riftbound-settings";
 
 class SealingProvider extends NoopE2eeProvider {
@@ -55,8 +56,8 @@ function sealed(preferences: object) {
 function setup(stored: Partial<typeof serverDefaults>, e2ee = new SealingProvider()) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const row = { ...serverDefaults, ...stored };
-  const get = jest.spyOn(client, "get").mockResolvedValue(row as never);
-  const put = jest.spyOn(client, "put").mockImplementation(
+  const get = spyOnRequests(client, "get").mockResolvedValue(row as never);
+  const put = spyOnRequests(client, "put").mockImplementation(
     async (_path: string, body: unknown) =>
       ({ ...row, ...(body as object) }) as never,
   );
@@ -237,8 +238,8 @@ function statefulServer(stored: Partial<typeof serverDefaults>) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const row = { ...serverDefaults, ...stored };
   let interleave: (() => void) | null = null;
-  jest.spyOn(client, "get").mockImplementation(async () => ({ ...row }) as never);
-  jest.spyOn(client, "put").mockImplementation(async (_path: string, body: unknown) => {
+  spyOnRequests(client, "get").mockImplementation(async () => ({ ...row }) as never);
+  spyOnRequests(client, "put").mockImplementation(async (_path: string, body: unknown) => {
     const { expectedEncryptedPreferences, ...changes } = body as Record<string, unknown>;
     interleave?.();
     interleave = null;

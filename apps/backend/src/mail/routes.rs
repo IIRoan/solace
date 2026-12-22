@@ -6,11 +6,11 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use solace_api_types::SuccessMessage;
 use solace_api_types::mail::{
     MailAccessToken, MailAccountStatus, MailBootstrapRequest, MailConfig, MailDirectoryKey,
     MailKeyRotationRequest, MailSignup, MailVaultBackup, MailVaultBackupRequest,
 };
+use solace_api_types::{ErrorCode, SuccessMessage};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -203,7 +203,7 @@ pub async fn directory_key(
     Path(email): Path<String>,
     headers: HeaderMap,
     MaybeSession(session): MaybeSession,
-) -> Result<Response, AppError> {
+) -> Result<Json<MailDirectoryKey>, AppError> {
     let signed_in = session
         .unwrap_or_else(|error| {
             tracing::debug!(error = %telemetry::redact_pii(&error.to_string()), "Mail key session lookup failed");
@@ -214,51 +214,34 @@ pub async fn directory_key(
         Some(active) => format!("user:{}", active.user.id),
         None => format!("ip:{}", client_ip(&headers)),
     };
-    match rate_limit::enforce(&state, "mail-directory-keys", &key, DIRECTORY_KEY_LIMIT).await {
-        Ok(()) => {}
-        Err(AppError::RateLimited { message, .. }) => {
-            return Ok(plain_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many requests",
-                &message,
-                None,
-            ));
+    rate_limit::enforce(&state, "mail-directory-keys", &key, DIRECTORY_KEY_LIMIT).await?;
+    let key = service::directory_key(&state, &email).await;
+    key.map(Json).inspect_err(|error| {
+        if !matches!(error, AppError::NotFound(_)) {
+            tracing::error!(
+                recipient_ref = telemetry::log_ref(&email),
+                error = %telemetry::redact_pii(&error.to_string()),
+                "Failed to look up internal recipient key"
+            );
         }
-        Err(error) => return Err(error),
-    }
-    match service::directory_key(&state, &email).await {
-        Ok(key) => Ok(Json(key).into_response()),
-        Err(error) => {
-            if !matches!(error, AppError::NotFound(_)) {
-                tracing::error!(
-                    recipient_ref = telemetry::log_ref(&email),
-                    error = %telemetry::redact_pii(&error.to_string()),
-                    "Failed to look up internal recipient key"
-                );
-            }
-            Err(error)
-        }
-    }
+    })
 }
 
 /// A Stalwart bearer for the caller's own mailbox, minted server-side; refused while the session still needs passkey step-up.
 #[utoipa::path(get, path = "/api/mail/oauth/access-token", operation_id = "getMailAccessToken", tag = "Mail", responses((status = 200, body = MailAccessToken)))]
 #[tracing::instrument(skip_all)]
-pub async fn access_token(
-    State(state): State<AppState>,
-    user: RouteUser,
-) -> Result<Response, AppError> {
+pub async fn access_token(State(state): State<AppState>, user: RouteUser) -> Response {
     let email = user.email.trim();
     if email.is_empty() {
-        return Ok(plain_error(
+        return plain_error(
             StatusCode::UNAUTHORIZED,
             "Unauthorized",
+            ErrorCode::Unauthorized,
             "A valid session is required to obtain a mail token.",
-            None,
-        ));
+        );
     }
     match service::access_token_for_user(&state, &user.id, email).await {
-        Ok(token) => Ok(Json(token).into_response()),
+        Ok(token) => Json::<MailAccessToken>(token).into_response(),
         Err(error) => {
             tracing::error!(
                 user_id = user.id,
@@ -266,12 +249,12 @@ pub async fn access_token(
                 error = %telemetry::redact_pii(&error.to_string()),
                 "Failed to issue mail access token"
             );
-            Ok(plain_error(
+            plain_error(
                 StatusCode::BAD_REQUEST,
                 "mail_token_error",
+                error.code(),
                 &error.client_message(),
-                None,
-            ))
+            )
         }
     }
 }

@@ -5,15 +5,19 @@ use utoipa::ToSchema;
 
 use crate::common::{PushDeviceId, Timestamp};
 
+crate::text_enums!(
+    PushPlatform { Ios = "ios", Android = "android" }
+    PushEnvironment { Sandbox = "sandbox", Production = "production" }
+);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterPushDeviceRequest {
     pub token: String,
-    /// `ios` or `android`.
-    pub platform: String,
+    pub platform: PushPlatform,
     pub bundle_id: String,
-    /// `sandbox` or `production`; only the first registration's value is kept.
-    pub environment: String,
+    /// Only the first registration's value is kept.
+    pub environment: PushEnvironment,
 }
 
 /// Without a token every device of the user is removed.
@@ -49,9 +53,9 @@ pub struct PushDeviceList {
 #[serde(rename_all = "camelCase")]
 pub struct PushDevice {
     pub id: PushDeviceId,
-    pub platform: String,
+    pub platform: PushPlatform,
     pub bundle_id: String,
-    pub environment: String,
+    pub environment: PushEnvironment,
     pub is_enabled: bool,
     pub last_seen_at: Timestamp,
     pub created_at: Timestamp,

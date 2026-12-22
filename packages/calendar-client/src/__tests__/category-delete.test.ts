@@ -4,6 +4,7 @@ import { NoopE2eeProvider, withDecryptedEventContent } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 class OpeningProvider extends NoopE2eeProvider {
   async hydrateEncryptedEvent(event: CalendarEvent) {
@@ -35,7 +36,7 @@ const row = (id: string, encryptedContent: string, categoryId: string | null = n
 function setup(pages: ReturnType<typeof row>[][]) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const calls: string[] = [];
-  jest.spyOn(client, "get").mockImplementation(async (path: string) => {
+  spyOnRequests(client, "get").mockImplementation(async (path: string) => {
     const offset = Number(new URL(path, "https://api.test").searchParams.get("offset"));
     const index = offset / 200;
     return {
@@ -44,11 +45,11 @@ function setup(pages: ReturnType<typeof row>[][]) {
       nextOffset: index + 1 < pages.length ? (index + 1) * 200 : null,
     } as never;
   });
-  const put = jest.spyOn(client, "put").mockImplementation(async (path: string, body: unknown) => {
+  const put = spyOnRequests(client, "put").mockImplementation(async (path: string, body: unknown) => {
     calls.push(`put ${path}`);
     return { ...row(path.split("/").pop() ?? "", ""), ...(body as object) } as never;
   });
-  jest.spyOn(client, "delete").mockImplementation(async (path: string) => {
+  spyOnRequests(client, "delete").mockImplementation(async (path: string) => {
     calls.push(`delete ${path}`);
     return { success: true } as never;
   });

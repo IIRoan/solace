@@ -30,7 +30,7 @@ function normalizeNamedEventColorToken(color?: EventColor | string): string {
   return NAMED_EVENT_COLOR_TOKENS[color] || "default";
 }
 
-export function resolveInlineColorValue(color?: EventColor | string): string {
+export function resolveInlineColorValue(color?: EventColor | null): string {
   if (!color) {
     return "var(--event-default)";
   }
@@ -43,7 +43,7 @@ export function resolveInlineColorValue(color?: EventColor | string): string {
 }
 
 export function getEventColorStyles(
-  color?: EventColor | string,
+  color?: EventColor | null,
 ): React.CSSProperties {
   return { "--event-color": resolveInlineColorValue(color) } as React.CSSProperties;
 }

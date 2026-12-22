@@ -1,7 +1,7 @@
 //! `/api/profiles`: profile-picture lookup by email and uploaded avatars (binary WebP responses have no DTO).
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,8 +24,9 @@ pub struct SolaceProfile {
 }
 
 /// Query of `GET /api/profiles/avatars/:avatarId`; `size` is rounded up to a stored variant.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct AvatarSizeQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,

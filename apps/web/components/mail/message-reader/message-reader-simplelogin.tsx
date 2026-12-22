@@ -34,7 +34,7 @@ async function copyAlias(alias: string) {
 /** A mailto command only works from the mailbox SimpleLogin forwards to. */
 function runnableAction({ action }: SimpleLoginForward, { message, props }: MessageReaderController) {
   if (action?.target.type !== "mailto") return action;
-  return resolveMessageReplyFrom(props.identities ?? [], message) ? action : null;
+  return message && resolveMessageReplyFrom(props.identities ?? [], message) ? action : null;
 }
 
 /** The alias a SimpleLogin forward came through: at the top of its mail's page, or one of its `details`. */
@@ -50,7 +50,7 @@ export function MessageReaderSimpleLoginSection({
     open: boolean;
     mode: SimpleLoginActionMode;
   }>({ open: false, mode: "run" });
-  const forward = getSimpleLoginForward(message);
+  const forward = message && getSimpleLoginForward(message);
   if (!forward) return null;
   const { alias, label, detail } = getSimpleLoginForwardNotice(forward, message.from);
   const title = alias ?? label;

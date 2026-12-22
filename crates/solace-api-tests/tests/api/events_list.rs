@@ -2,8 +2,10 @@
 
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
+use solace_api_types::calendars::CalendarKind;
+use solace_api_types::common::EncryptionState;
 use solace_api_types::events::{Event, EventSearchCorpus, EventSearchResults, RecurrenceException};
-use solace_api_types::recurring::RecurringDeleted;
+use solace_api_types::recurring::{RecurringDeleteAction, RecurringDeleted};
 
 use crate::event_fixtures::{
     DEFAULT_CALENDARS, FUTURE_END, FUTURE_START, calendar_id, create_event, encrypted_event,
@@ -117,8 +119,8 @@ async fn the_first_list_creates_no_calendars() {
     assert!(list.calendars.iter().all(|c| c.user_id.0 == user.id
         && c.name.is_empty()
         && c.encrypted_name.is_some()
-        && c.encryption_state == "encrypted"
-        && c.kind == "owned"));
+        && c.encryption_state == EncryptionState::Encrypted
+        && c.kind == CalendarKind::Owned));
 }
 #[tokio::test]
 async fn the_range_must_be_valid() {
@@ -460,7 +462,7 @@ async fn listed_series_apply_their_occurrence_exceptions() {
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
-    assert_eq!(deleted.action, "delete_occurrence");
+    assert_eq!(deleted.action, RecurringDeleteAction::DeleteOccurrence);
     let modified: Event = ok(user
         .put(
             &format!("/api/recurring/event/{}", weekly.id),
@@ -493,7 +495,7 @@ async fn listed_series_apply_their_occurrence_exceptions() {
             .map(|e| {
                 (
                     e.exception_date.0.clone(),
-                    e.kind.clone(),
+                    e.kind.into(),
                     e.modified_event_id.as_ref().map(|id| id.0.clone()),
                 )
             })

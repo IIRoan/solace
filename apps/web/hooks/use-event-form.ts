@@ -33,7 +33,7 @@ import {
   type RecurrenceRule,
   type UserSettings,
   type CreateNotificationRequest,
-  isApiError,
+  isEventNotFoundError,
   isAutomatedMailAddress,
   isCurrentUserMailAddress,
   isReservedSystemEmail,
@@ -60,6 +60,7 @@ import { useRecentContacts } from "./use-recent-contacts";
 import type { UseCalendarDataReturn } from "./use-calendar-data";
 import { useEventTrashUndo } from "./use-event-trash";
 import {
+  describeEventSaveError,
   RECURRING_DELETE_FAILURE_MESSAGES,
   RECURRING_DELETE_SUCCESS_MESSAGES,
 } from "@/lib/event-editor-view-model";
@@ -710,6 +711,9 @@ export function useEventForm({
         ? {}
         : { categoryId: submittedCategoryId };
 
+    const notificationData = normalizeNotificationPayload(
+      showNotifications ? eventNotifications : [],
+    );
     const eventData = {
       id: selectedEvent?.id || "",
       title: eventTitle.trim(),
@@ -725,7 +729,7 @@ export function useEventForm({
       userId: selectedEvent?.userId || "demo-user",
       createdAt: selectedEvent?.createdAt || new Date(),
       updatedAt: new Date(),
-      reminder: undefined,
+      reminder: getReminderFromNotifications(notificationData),
       recurrence:
         isRecurring && recurrenceRule ? JSON.stringify(recurrenceRule) : null,
       participants: eventParticipants.map((participant) => ({
@@ -737,11 +741,6 @@ export function useEventForm({
     } satisfies Omit<CalendarEvent, "participants"> & {
       participants: EventParticipantInput[];
     };
-
-    const notificationData = normalizeNotificationPayload(
-      showNotifications ? eventNotifications : [],
-    );
-    eventData.reminder = getReminderFromNotifications(notificationData);
 
     setEventSaving(true);
     const saveEvent = async () => {
@@ -911,40 +910,8 @@ export function useEventForm({
     await saveEvent().catch((error: unknown) => {
       log.error("Failed to save event:", error);
 
-      let errorMessage = "Failed to save event";
-      if (isApiError(error)) {
-        if (error.message.includes("Network")) {
-          errorMessage =
-            "Network error - please check your connection and try again";
-        } else if (error.message.includes("validation")) {
-          errorMessage = "Invalid event data - please check all fields";
-        } else if (error.statusCode === 422) {
-          if (
-            error.message.includes("Duplicate notification") ||
-            error.message.includes("duplicate")
-          ) {
-            errorMessage =
-              "Cannot have multiple notifications for the same time. Please remove duplicate notification times.";
-          } else {
-            errorMessage =
-              "Invalid data - please check all fields and try again";
-          }
-        } else if (error.statusCode === 404) {
-          errorMessage = "This event is no longer available.";
-          setSelectedEvent(null);
-        } else if (error.statusCode === 403) {
-          errorMessage = "You don't have permission to save this event";
-        } else if (error.statusCode === 500) {
-          errorMessage = "Server error - please try again later";
-        }
-      } else if (error instanceof Error) {
-        if (error.message.includes("Network")) {
-          errorMessage =
-            "Network error - please check your connection and try again";
-        }
-      }
-
-      toast.error(errorMessage);
+      if (isEventNotFoundError(error)) setSelectedEvent(null);
+      toast.error(describeEventSaveError(error));
     }).finally(() => setEventSaving(false));
   };
 

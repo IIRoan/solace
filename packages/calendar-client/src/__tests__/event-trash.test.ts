@@ -15,6 +15,7 @@ import {
 } from "../event-trash-query-options";
 import { HttpClient } from "../http-client";
 import { persistRecurringEventDelete } from "../recurring-event-persistence";
+import { spyOnRequests } from "./spy-on-requests";
 
 class OpeningProvider extends NoopE2eeProvider {
   async hydrateEncryptedEvent(event: CalendarEvent) {
@@ -43,11 +44,10 @@ const entry = (id: string, encryptedContent: string) => ({
 
 function setup() {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  const get = jest
-    .spyOn(client, "get")
+  const get = spyOnRequests(client, "get")
     .mockResolvedValue({ events: [entry("t1", "sealed:Dentist"), entry("t2", "other-key")] } as never);
-  const post = jest.spyOn(client, "post").mockResolvedValue({ id: "event-t1", encryptedContent: "sealed:Dentist", encryptionState: "encrypted" } as never);
-  const del = jest.spyOn(client, "delete").mockResolvedValue({ success: true, message: "" } as never);
+  const post = spyOnRequests(client, "post").mockResolvedValue({ id: "event-t1", encryptedContent: "sealed:Dentist", encryptionState: "encrypted" } as never);
+  const del = spyOnRequests(client, "delete").mockResolvedValue({ success: true, message: "" } as never);
   return { get, post, del, service: new CalendarApiService(client, new OpeningProvider()) };
 }
 
@@ -72,7 +72,7 @@ describe("event trash", () => {
     await service.deleteTrashedEvent("t/1");
     await service.emptyEventTrash();
 
-    expect(post).toHaveBeenCalledWith("/api/events/trash/t%2F1/restore", {});
+    expect(post).toHaveBeenCalledWith("/api/events/trash/t%2F1/restore");
     expect(del.mock.calls.map(([path]) => path)).toEqual(["/api/events/trash/t%2F1", "/api/events/trash"]);
   });
 

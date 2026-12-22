@@ -11,6 +11,8 @@ mod zones;
 
 use regex_lite::Regex;
 use serde::Serialize;
+pub use solace_api_types::events::{ParticipantRole, ParticipantStatus};
+pub use solace_api_types::recurring::RecurrenceFrequency as Frequency;
 
 use crate::http::zod::js_trim;
 
@@ -54,36 +56,6 @@ pub fn calendar_method(content: &str) -> &'static str {
         .find(|method| **method == name)
         .copied()
         .unwrap_or(DEFAULT_METHOD)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Frequency {
-    Daily,
-    Weekly,
-    Monthly,
-    Yearly,
-}
-
-impl Frequency {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Daily => "daily",
-            Self::Weekly => "weekly",
-            Self::Monthly => "monthly",
-            Self::Yearly => "yearly",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "daily" => Some(Self::Daily),
-            "weekly" => Some(Self::Weekly),
-            "monthly" => Some(Self::Monthly),
-            "yearly" => Some(Self::Yearly),
-            _ => None,
-        }
-    }
 }
 
 /// `IcsRecurrenceRule`; serializes with parse-ics' key order, which is the JSON stored in `calendar_event.recurrence`.
@@ -132,52 +104,6 @@ impl RecurrenceRule {
         };
         let json = rule.to_json();
         crate::events::recurrence::is_valid(&json).then_some(json)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ParticipantRole {
-    Organizer,
-    Attendee,
-}
-
-impl ParticipantRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Organizer => "organizer",
-            Self::Attendee => "attendee",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ParticipantStatus {
-    Pending,
-    Accepted,
-    Declined,
-    Tentative,
-}
-
-impl ParticipantStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Accepted => "accepted",
-            Self::Declined => "declined",
-            Self::Tentative => "tentative",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "pending" => Some(Self::Pending),
-            "accepted" => Some(Self::Accepted),
-            "declined" => Some(Self::Declined),
-            "tentative" => Some(Self::Tentative),
-            _ => None,
-        }
     }
 }
 

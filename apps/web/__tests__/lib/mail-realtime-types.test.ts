@@ -1,6 +1,15 @@
 import { describe, expect, it } from "@jest/globals";
 import { parseMailRealtimeEvent } from "@/lib/mail/types";
 
+const calendarImport = {
+  messagesScanned: 0,
+  icsPartsFound: 0,
+  eventsCreated: 0,
+  eventsUpdated: 0,
+  eventsDeleted: 0,
+  errors: [],
+};
+
 describe("parseMailRealtimeEvent", () => {
   it("accepts JMAP null for optional cc, bcc, and body structure fields", () => {
     const event = parseMailRealtimeEvent({
@@ -10,6 +19,7 @@ describe("parseMailRealtimeEvent", () => {
       receivedAt: "2026-06-08T15:26:45.000Z",
       sync: {
         accountId: "acc-1",
+        calendarImport,
         initialized: false,
         changedTypes: ["Email"],
         email: {
@@ -67,6 +77,7 @@ describe("parseMailRealtimeEvent", () => {
       receivedAt: "2026-06-08T15:26:45.000Z",
       sync: {
         accountId: "acc-1",
+        calendarImport,
         initialized: false,
         changedTypes: ["Email"],
         email: {
@@ -115,6 +126,7 @@ describe("parseMailRealtimeEvent", () => {
       receivedAt: "2026-06-08T15:26:45.000Z",
       sync: {
         accountId: "acc-1",
+        calendarImport,
         initialized: false,
         changedTypes: ["Email"],
         email: {

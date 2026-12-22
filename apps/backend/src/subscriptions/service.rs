@@ -15,7 +15,7 @@ use solace_api_types::events::ParticipantInput;
 use solace_api_types::subscriptions::{
     CalendarSubscription, CreateSubscriptionRequest, DeleteSubscriptionResponse,
     EncryptedIcsImportRequest, ImportIcsResponse, SubscribedCalendar, SubscriptionSyncResult,
-    SyncLogCount, UpdateSubscriptionRequest,
+    SyncLogCount, SyncStatus, UpdateSubscriptionRequest,
 };
 
 use super::holidays;
@@ -24,7 +24,9 @@ use crate::auth::guard::RouteUser;
 use crate::db::entities::{
     calendar, calendar_event, calendar_subscription, calendar_sync_log, event_participant,
 };
-use crate::entity_metadata::{EncryptedName, NameInput, resolve_name_persistence};
+use crate::entity_metadata::{
+    EncryptedName, NameInput, calendar_kind, encryption_state, resolve_name_persistence,
+};
 use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
 use crate::events::participants;
@@ -152,10 +154,10 @@ fn calendar_dto(model: calendar::Model) -> SubscribedCalendar {
         name: model.name,
         encrypted_name: model.encrypted_name,
         blind_index_tokens: model.blind_index_tokens,
-        encryption_state: model.encryption_state,
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         color: model.color,
-        kind: model.kind,
+        kind: calendar_kind(&model.kind),
         is_public: model.is_public,
         is_visible: model.is_visible,
         is_default: model.is_default,
@@ -203,7 +205,7 @@ fn dto(
         is_active: feed.is_active,
         sync_interval_minutes: feed.sync_interval_minutes,
         last_sync_at: feed.last_sync_at.map(instant::iso),
-        last_sync_status: feed.last_sync_status,
+        last_sync_status: SyncStatus::parse(&feed.last_sync_status).unwrap_or(SyncStatus::Pending),
         last_error_message: feed.last_error_message,
         etag: feed.etag,
         last_modified: feed.last_modified,
@@ -520,7 +522,7 @@ async fn mirror(
         queries::finish_sync_log(&state.db, log, outcome).await?;
         queries::record_sync(&state.db, &feed.id, None, None).await?;
         return Ok(SubscriptionSyncResult {
-            status: "success".into(),
+            status: SyncStatus::Success,
             message: Some("Calendar not modified, no sync needed".into()),
             events_added: None,
             events_updated: None,
@@ -561,7 +563,7 @@ async fn apply(
     };
     queries::finish_sync_log(&state.db, log, outcome).await?;
     Ok(SubscriptionSyncResult {
-        status: "success".into(),
+        status: SyncStatus::Success,
         message: None,
         events_added: Some(i64::from(counts.added)),
         events_updated: Some(i64::from(counts.updated)),
@@ -585,8 +587,8 @@ pub(crate) fn participant_inputs(participants: Option<&[Participant]>) -> Vec<Pa
         .map(|participant| ParticipantInput {
             email: participant.email.clone(),
             display_name: participant.display_name.clone(),
-            role: participant.role.map(|role| role.as_str().into()),
-            status: participant.status.map(|status| status.as_str().into()),
+            role: participant.role,
+            status: participant.status,
         })
         .collect()
 }

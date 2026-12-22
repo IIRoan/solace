@@ -7,6 +7,7 @@ import {
   type CalendarSubscription,
   type CreateCalendarRequest,
   type CreateSubscriptionRequest,
+  type DeleteCalendarAction,
   type UpdateCalendarRequest,
   type UpdateSubscriptionRequest,
 } from "@workspace/calendar-core";
@@ -16,8 +17,6 @@ import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { calendarsQueryOptions } from "@/lib/calendar-query-options";
-
-export type DeleteCalendarAction = "delete_events" | "move_events";
 
 function invalidateCalendarData(
   queryClient: QueryClient,

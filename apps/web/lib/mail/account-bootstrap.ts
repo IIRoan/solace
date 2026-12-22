@@ -149,13 +149,7 @@ export async function bootstrapMailboxForAccount(input: {
 
   let provisionedMailbox: MailSignupResponse | null = null;
 
-  for (
-    let attempt = 0;
-    attempt < BOOTSTRAP_RETRY_DELAYS_MS.length;
-    attempt += 1
-  ) {
-    const delayMs = BOOTSTRAP_RETRY_DELAYS_MS[attempt];
-
+  for (const [attempt, delayMs] of BOOTSTRAP_RETRY_DELAYS_MS.entries()) {
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }

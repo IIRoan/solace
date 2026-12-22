@@ -26,6 +26,7 @@ import {
   resolveRecurringEventTarget,
   resolveTimezone,
   utcToPickerDate,
+  type DeleteCalendarAction,
   type RecurrenceDeleteScope,
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
@@ -228,7 +229,7 @@ export interface UseCalendarDataReturn {
   ) => Promise<Calendar>;
   deleteCalendar: (
     id: string,
-    action?: string,
+    action?: DeleteCalendarAction,
     targetCalendarId?: string,
   ) => Promise<void>;
   setMonth: (date: Date) => void;
@@ -447,7 +448,7 @@ export function useCalendarData(
       targetCalendarId,
     }: {
       id: string;
-      action?: string;
+      action?: DeleteCalendarAction;
       targetCalendarId?: string;
     }) =>
       calendarApiService.deleteCalendarAdvanced(id, action, targetCalendarId),
@@ -484,7 +485,7 @@ export function useCalendarData(
 
   const deleteCalendar = async (
     id: string,
-    action = "delete_events",
+    action: DeleteCalendarAction = "delete_events",
     targetCalendarId?: string,
   ) => {
     await deleteCalendarMutation.mutateAsync({

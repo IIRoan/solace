@@ -4,11 +4,20 @@ import {
   encryptionProtocolHeaders,
   isUnreachableError,
   isUnreachableStatus,
+  parseApiError,
   reportReachability,
   type ApiError,
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
+import {
+  apiPath,
+  type ApiInput,
+  type ApiResult,
+  type Method,
+  type PathFor,
+  type RequestArgs,
+} from "./api-paths";
 
 const log = createLogger("http-client");
 
@@ -35,12 +44,19 @@ export interface HttpClientConfig {
   ) => void | Promise<void>;
 }
 
-export interface RequestOptions extends RequestInit {
+export interface RequestOptions extends Omit<RequestInit, "body" | "method"> {
   isCurrent?: () => boolean;
   /** Opt in for side-effect-free POST endpoints (e.g. validation/preview) that are safe to retry on transient network/5xx errors. */
   idempotent?: boolean;
   timeout?: number;
   retries?: number;
+}
+
+/** A request before its path and body are written out; the public methods type each part per route. */
+interface RouteRequest extends RequestOptions {
+  path?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  body?: unknown;
 }
 
 const REVIVED_DATE_KEYS = [
@@ -56,7 +72,11 @@ const revivedDateKeys = new Set<string>(REVIVED_DATE_KEYS);
 
 type RevivedDateKey = (typeof REVIVED_DATE_KEYS)[number];
 
-const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
+const IDEMPOTENT_METHODS: ReadonlySet<Method> = new Set([
+  "get",
+  "put",
+  "delete",
+]);
 
 type RevivedField<Value, Revived> = Value extends string
   ? Revived
@@ -81,23 +101,6 @@ export type JsonRevived<T> = T extends Date
 export type ApiResponse<Name extends keyof components["schemas"]> = JsonRevived<
   Schema<Name>
 >;
-
-/** Parsed JSON error body, or null when the body is not JSON at all (callers then fall back to the raw text). */
-function asJsonRecord(text: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return null;
-  }
-}
-
-/** Non-empty string field, or undefined when the API sent something else. */
-function asNonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
 
 export class HttpClient {
   readonly baseURL: string;
@@ -176,21 +179,11 @@ export class HttpClient {
 
   private async parseErrorResponse(response: Response): Promise<ApiError> {
     try {
-      const errorText = await response.text();
-
-      const parsed = asJsonRecord(errorText);
-      const fallbackMessage = parsed
-        ? response.statusText
-        : errorText || response.statusText;
-
-      const apiError: ApiError = {
-        error: asNonEmptyString(parsed?.error) ?? "HTTP Error",
-        message:
-          asNonEmptyString(parsed?.message) ??
-          (fallbackMessage || `HTTP ${response.status}`),
-        statusCode: response.status,
-        details: parsed?.details ?? [],
-      };
+      const apiError = parseApiError(
+        response.status,
+        response.statusText,
+        await response.text(),
+      );
 
       // Paths can carry an email (mail key lookups) and messages user input, so the shared policy drops both.
       this.logHttpError(
@@ -208,22 +201,25 @@ export class HttpClient {
     }
   }
 
-  private async makeRequest<T>(
-    url: string,
-    options: RequestOptions = {},
-  ): Promise<JsonRevived<T>> {
+  private async send<Result>(
+    method: Method,
+    template: string,
+    request: RouteRequest = {},
+  ): Promise<Result> {
     const {
+      path,
+      query,
+      body,
       timeout = this.timeout,
       retries = this.retries,
       isCurrent,
-      idempotent: idempotentOption,
+      idempotent = IDEMPOTENT_METHODS.has(method),
+      signal: externalSignal,
+      headers,
       ...fetchOptions
-    } = options;
+    } = request;
 
-    const fullUrl = url.startsWith("http") ? url : `${this.baseURL}${url}`;
-    const idempotent =
-      idempotentOption ??
-      IDEMPOTENT_METHODS.has((fetchOptions.method ?? "GET").toUpperCase());
+    const fullUrl = `${this.baseURL}${apiPath(template, path, query)}`;
 
     // Resolve platform-specific headers once per request
     const extraHeaders = this.getHeaders ? await this.getHeaders() : {};
@@ -236,8 +232,6 @@ export class HttpClient {
       const timeoutId = setTimeout(() => controller.abort(), timeout);
 
       // Wire external AbortSignal (if provided) to our internal controller
-      const externalSignal = (fetchOptions as RequestInit).signal as
-        AbortSignal | undefined;
       let abortListener: (() => void) | null = null;
       if (externalSignal) {
         if (externalSignal.aborted) {
@@ -250,20 +244,18 @@ export class HttpClient {
         }
       }
 
-      const rawBody = (fetchOptions as RequestInit).body;
-      const hasBody =
-        rawBody !== undefined && rawBody !== null && rawBody !== "";
-
       const requestOptions: RequestInit = {
         ...fetchOptions,
+        method: method.toUpperCase(),
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
         credentials: this.credentials,
         headers: {
           ...encryptionProtocolHeaders(),
           // Only set JSON Content-Type when a body is present. Empty DELETE/GET with application/json makes the API try to parse and return 400 PARSE.
-          ...(hasBody ? { "Content-Type": "application/json" } : {}),
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           ...extraHeaders,
-          ...(fetchOptions as RequestInit).headers,
+          ...headers,
         },
       };
 
@@ -321,12 +313,12 @@ export class HttpClient {
         // Handle empty responses (like DELETE operations)
         const contentType = response.headers.get("content-type");
         if (!contentType || !contentType.includes("application/json")) {
-          return {} as JsonRevived<T>;
+          return {} as Result;
         }
 
         const data: unknown = await response.json();
-        // The caller's `T` is the declared contract for this endpoint's payload.
-        return this.transformDates(data) as JsonRevived<T>;
+        // The API's own suite pins every answer to the contract `Result` comes from.
+        return this.transformDates(data) as Result;
       } catch (error) {
         clearTimeout(timeoutId);
         if (abortListener && externalSignal) {
@@ -382,10 +374,7 @@ export class HttpClient {
           continue;
         }
 
-        if (
-          revivedDateKeys.has(key) &&
-          typeof item === "string"
-        ) {
+        if (revivedDateKeys.has(key) && typeof item === "string") {
           const dateValue = new Date(item);
           transformed[key] = dateValue;
         } else {
@@ -398,38 +387,35 @@ export class HttpClient {
     return value;
   }
 
-  async get<T>(url: string, options?: RequestOptions): Promise<JsonRevived<T>> {
-    return this.makeRequest<T>(url, { ...options, method: "GET" });
+  get<P extends PathFor<"get">, const I extends ApiInput<P, "get">>(
+    path: P,
+    ...request: RequestArgs<I, ApiInput<P, "get">, RequestOptions>
+  ): Promise<ApiResult<P, "get">>;
+  get(path: string, request?: RouteRequest): Promise<unknown> {
+    return this.send("get", path, request);
   }
 
-  async post<T>(
-    url: string,
-    data?: unknown,
-    options?: RequestOptions,
-  ): Promise<JsonRevived<T>> {
-    return this.makeRequest<T>(url, {
-      ...options,
-      method: "POST",
-      body: data ? JSON.stringify(data) : undefined,
-    });
+  post<P extends PathFor<"post">, const I extends ApiInput<P, "post">>(
+    path: P,
+    ...request: RequestArgs<I, ApiInput<P, "post">, RequestOptions>
+  ): Promise<ApiResult<P, "post">>;
+  post(path: string, request?: RouteRequest): Promise<unknown> {
+    return this.send("post", path, request);
   }
 
-  async put<T>(
-    url: string,
-    data?: unknown,
-    options?: RequestOptions,
-  ): Promise<JsonRevived<T>> {
-    return this.makeRequest<T>(url, {
-      ...options,
-      method: "PUT",
-      body: data ? JSON.stringify(data) : undefined,
-    });
+  put<P extends PathFor<"put">, const I extends ApiInput<P, "put">>(
+    path: P,
+    ...request: RequestArgs<I, ApiInput<P, "put">, RequestOptions>
+  ): Promise<ApiResult<P, "put">>;
+  put(path: string, request?: RouteRequest): Promise<unknown> {
+    return this.send("put", path, request);
   }
 
-  async delete<T>(
-    url: string,
-    options?: RequestOptions,
-  ): Promise<JsonRevived<T>> {
-    return this.makeRequest<T>(url, { ...options, method: "DELETE" });
+  delete<P extends PathFor<"delete">, const I extends ApiInput<P, "delete">>(
+    path: P,
+    ...request: RequestArgs<I, ApiInput<P, "delete">, RequestOptions>
+  ): Promise<ApiResult<P, "delete">>;
+  delete(path: string, request?: RouteRequest): Promise<unknown> {
+    return this.send("delete", path, request);
   }
 }

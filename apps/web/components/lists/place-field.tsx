@@ -190,7 +190,10 @@ function PlaceSearch({
     if (active >= 0) document.getElementById(`${listboxId}-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [active, listboxId]);
 
-  const choose = (option: Option | undefined) => onPick(option?.type === "result" ? listPlaceFromResult(option.result) : listPlaceFromText(typed));
+  const choose = (option: Option | undefined) => {
+    const place = option?.type === "result" ? listPlaceFromResult(option.result) : listPlaceFromText(typed);
+    if (place) onPick(place);
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && options.length > 0) {

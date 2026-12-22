@@ -6,6 +6,8 @@ use regex_lite::Regex;
 
 use crate::error::AppError;
 use crate::http::zod::js_trim;
+use solace_api_types::calendars::CalendarKind;
+use solace_api_types::common::EncryptionState;
 
 pub const CALENDAR_COLORS: [&str; 12] = [
     "blue", "orange", "violet", "rose", "emerald", "red", "cyan", "lime", "amber", "indigo",
@@ -55,6 +57,16 @@ macro_rules! apply_name {
     };
 }
 pub(crate) use apply_name;
+
+/// A stored `encryption_state`; anything but the encrypted marker reads as plaintext, as clients always did.
+pub fn encryption_state(stored: &str) -> EncryptionState {
+    EncryptionState::parse(stored).unwrap_or(EncryptionState::Plaintext)
+}
+
+/// A stored calendar `kind`; an unknown one reads as a feed, which nobody can edit.
+pub fn calendar_kind(stored: &str) -> CalendarKind {
+    CalendarKind::parse(stored).unwrap_or(CalendarKind::Subscribed)
+}
 
 pub struct NameInput<'a> {
     pub entity_label: &'static str,
