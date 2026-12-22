@@ -85,6 +85,27 @@ function click(element: Element | null | undefined): MouseEvent {
   return event;
 }
 
+describe("buildReaderFrameDocument", () => {
+  const options = { html: "<p>Message</p>", renderedDark: false, blockRemoteImages: true, quotesShown: false };
+
+  it("preserves native theme colors and asymmetric pixel padding", () => {
+    const html = buildReaderFrameDocument({ ...options, style: { canvas: "#1a1a1a", padding: "0px 20px", fontSize: 14 } });
+    expect(html).toContain("background:#1a1a1a;");
+    expect(html).toContain("padding:0px 20px!important");
+    expect(html).toContain("font-size:14px;");
+  });
+
+  it("uses safe defaults for malformed frame styles", () => {
+    const style = { canvas: "#fff;display:none", padding: "20px</style>", fontSize: Number.NaN };
+    const html = buildReaderFrameDocument({ ...options, style });
+    expect(html).toContain("background:transparent;");
+    expect(html).toContain("padding:0!important");
+    expect(html).toContain("font-size:16px;");
+    expect(html).not.toContain(style.canvas);
+    expect(html).not.toContain(style.padding);
+  });
+});
+
 describe("fitZoom", () => {
   it.each([
     [300, 400, 0.6, 1],
