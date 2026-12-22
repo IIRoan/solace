@@ -60,6 +60,12 @@
       ],
       "@workspace/mail-editor/webview-script": [
         "../../packages/mail-editor/src/generated/webview-script.ts"
+      ],
+      "@workspace/mail-reader/protocol": [
+        "../../packages/mail-reader/src/protocol.ts"
+      ],
+      "@workspace/mail-reader/webview-script": [
+        "../../packages/mail-reader/src/generated/webview-script.ts"
       ]
     }
   },

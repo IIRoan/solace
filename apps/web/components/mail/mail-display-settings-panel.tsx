@@ -17,8 +17,8 @@ const REMOTE_IMAGES_OPTIONS = [
 ] as const;
 
 const EMAIL_APPEARANCE_OPTIONS = [
-  { value: "dark", label: "Dark (adapt colors)" },
-  { value: "light", label: "Light" },
+  { value: "auto", label: "Automatic" },
+  { value: "dark", label: "Always dark" },
   { value: "original", label: "Original (as sent)" },
 ] as const;
 
@@ -67,7 +67,7 @@ export function MailDisplaySettingsPanel({
         <PaletteField
           label="Email appearance"
           htmlFor="mail-email-appearance"
-          hint="How HTML messages are rendered in the reader"
+          hint="Automatic darkens plain mail and keeps newsletters as designed"
         >
           <PaletteSelect
             id="mail-email-appearance"

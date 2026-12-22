@@ -38,9 +38,9 @@ export function MessageReaderMoreActionsPopover({
     isBusy,
     canReply,
     isFlagged,
-    canShowOriginalLook,
-    showOriginalLook,
-    toggleOriginalLook,
+    appIsDark,
+    isDark,
+    toggleAppearance,
     message,
     props,
   } = controller;
@@ -173,12 +173,12 @@ export function MessageReaderMoreActionsPopover({
         {displayHtml ? (
           <>
             <DropdownDivider />
-            {canShowOriginalLook ? (
+            {appIsDark ? (
               <DropdownItem
-                icon={showOriginalLook ? Icon.Moon : Icon.Sun}
-                label={showOriginalLook ? "Show in dark mode" : "Show original"}
+                icon={isDark ? Icon.Sun : Icon.Moon}
+                label={isDark ? "Show original" : "Show in dark mode"}
                 onSelect={() => {
-                  toggleOriginalLook();
+                  toggleAppearance();
                   dispatchChrome({ type: "patch", patch: { morePopoverOpen: false } });
                 }}
               />

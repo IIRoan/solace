@@ -15,7 +15,6 @@ import {
   getErrorMessage,
   isCurrentUserMailAddress,
   isAutomatedMailAddress,
-  resolveMailContentIsDark,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -49,6 +48,7 @@ import { useMailMessageContent } from "@/hooks/use-mail-message-content";
 import { useMailMessageCalendar } from "@/hooks/use-mail-message-calendar";
 import { useMailMessageActions } from "@/hooks/use-mail-message-actions";
 import { useMailDisplaySettings } from "@/hooks/use-mail-settings";
+import { useMailReaderAppearance } from "@/hooks/use-mail-reader-appearance";
 import { useLabels } from "@/lib/mail/use-labels";
 
 /** Canvas left between the status bar and the sheet. */
@@ -84,14 +84,8 @@ export default function MailMessageScreen() {
   });
   const actions = useMailMessageActions({ messageId, message, runtime });
   const { settings: displaySettings } = useMailDisplaySettings();
-  // Per-message override: never written back to the saved appearance setting.
-  const [originalLookMessageId, setOriginalLookMessageId] = useState<
-    string | null
-  >(null);
-  const showOriginalLook = originalLookMessageId === messageId;
+  const appearance = useMailReaderAppearance(messageId, isDark, displaySettings.emailAppearance);
   const [conversationOpen, setConversationOpen] = useState(false);
-  const canShowOriginalLook =
-    isDark && resolveMailContentIsDark(displaySettings);
   const { recordUsage } = useRecentContacts();
   const recordedContactMessageRef = useRef<string | null>(null);
 
@@ -181,7 +175,9 @@ export default function MailMessageScreen() {
                   labels={labels}
                   accountEmail={accountEmail}
                   accountName={user?.name?.trim() || undefined}
-                  showOriginalLook={showOriginalLook}
+                  flipped={appearance.flipped}
+                  analysis={appearance.analysis}
+                  onAnalysis={appearance.onAnalysis}
                   onOpenConversation={() => setConversationOpen(true)}
                 />
               </MailZoomScrollView>
@@ -246,12 +242,8 @@ export default function MailMessageScreen() {
         messageKeywords={message?.keywords}
         rawHtmlSource={content.rawHtmlSource}
         originalLook={
-          canShowOriginalLook && content.htmlContent
-            ? {
-                showing: showOriginalLook,
-                toggle: () =>
-                  setOriginalLookMessageId(showOriginalLook ? null : messageId),
-              }
+          isDark && content.htmlContent
+            ? { showing: !appearance.renderedDark, toggle: appearance.toggle }
             : null
         }
         createLabel={createLabel}

@@ -1,6 +1,6 @@
 import { useColorScheme } from "react-native";
-import { resolveMailContentIsDark, type EmailTrackerSummary } from "@workspace/calendar-core";
-import { analyzeEmailHtml } from "@workspace/calendar-core/mail-html";
+import type { EmailTrackerSummary } from "@workspace/calendar-core";
+import type { MailReaderAnalysis } from "@workspace/mail-reader/protocol";
 import type { useMailMessageCalendar } from "./use-mail-message-calendar";
 import type { useMailMessageContent } from "./use-mail-message-content";
 import { useMailDisplaySettings } from "./use-mail-settings";
@@ -8,22 +8,17 @@ import { useQuotedText } from "./use-quoted-text";
 
 const NO_TRACKERS: EmailTrackerSummary = { count: 0, hosts: [] };
 
-/** What the open mail's body shows; the header reads its tracker count. */
+/** What the open mail's body shows; the header reads its tracker count, which the reader frame reports once it has read the mail. */
 export function useMailReaderBody(
   messageId: string,
   content: ReturnType<typeof useMailMessageContent>,
   calendar: ReturnType<typeof useMailMessageCalendar>,
-  showOriginalLook: boolean,
+  appearance: { flipped: boolean; analysis: MailReaderAnalysis | null; onAnalysis: (analysis: MailReaderAnalysis) => void },
 ) {
   const isDark = useColorScheme() === "dark";
   const { settings } = useMailDisplaySettings();
-  const quoted = useQuotedText(messageId, content.htmlContent, content.plainContent);
-  const emailIsDark = isDark && resolveMailContentIsDark(settings) && !showOriginalLook;
-  const { hasRemoteContent, trackers } = analyzeEmailHtml({
-    html: quoted.html ?? "",
-    isDark: emailIsDark,
-    blockTrackingPixels: settings.blockTrackingPixels,
-  });
+  const { analysis } = appearance;
+  const quoted = useQuotedText(messageId, content.htmlContent, content.plainContent, analysis?.hasQuote ?? false);
   const { isEventReminderEmail, isLinkedEventSuccess } = calendar;
   const showsReminder = isEventReminderEmail && calendar.eventReminderView !== null && isLinkedEventSuccess;
   const showsMailText =
@@ -34,9 +29,11 @@ export function useMailReaderBody(
   return {
     quoted,
     isDark,
-    emailIsDark,
-    hasRemoteContent,
-    trackers: showsHtml ? trackers : NO_TRACKERS,
+    emailAppearance: settings.emailAppearance,
+    flipped: appearance.flipped,
+    onAnalysis: appearance.onAnalysis,
+    hasRemoteContent: analysis?.hasRemoteContent ?? false,
+    trackers: showsHtml && analysis ? analysis.trackers : NO_TRACKERS,
     showsReminder,
     showsMailText,
     showsHtml,

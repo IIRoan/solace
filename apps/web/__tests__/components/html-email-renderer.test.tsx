@@ -15,16 +15,31 @@ jest.mock("@/lib/mail/mail-link-handoff", () => ({
 }));
 
 import { HtmlEmailRenderer } from "@/components/mail/message-reader/html-email-renderer";
+import { useMailReaderDocument } from "@/components/mail/message-reader/use-mail-reader-document";
+
+function Reader({
+  html,
+  blockRemoteImages,
+  confirmExternalLinks = false,
+  appIsDark = false,
+  quotesShown = false,
+}: {
+  html: string;
+  blockRemoteImages: boolean;
+  confirmExternalLinks?: boolean;
+  appIsDark?: boolean;
+  quotesShown?: boolean;
+}) {
+  const prepared = useMailReaderDocument(
+    { html, appIsDark, emailAppearance: "auto", flipped: false, blockRemoteImages, blockTrackingPixels: true },
+    confirmExternalLinks,
+  );
+  return <HtmlEmailRenderer prepared={prepared} quotesShown={quotesShown} />;
+}
 
 function renderFrame(html: string, blockRemoteImages: boolean, confirmExternalLinks = false) {
   const markup = renderToStaticMarkup(
-    <HtmlEmailRenderer
-      html={html}
-      blockRemoteImages={blockRemoteImages}
-      blockTrackingPixels
-      confirmExternalLinks={confirmExternalLinks}
-      isDark={false}
-    />,
+    <Reader html={html} blockRemoteImages={blockRemoteImages} confirmExternalLinks={confirmExternalLinks} />,
   );
   const frame = new DOMParser()
     .parseFromString(markup, "text/html")
@@ -50,8 +65,9 @@ describe("HtmlEmailRenderer", () => {
     const srcDoc = frame.getAttribute("srcdoc") ?? "";
 
     expect(srcDoc).toContain("script-src 'none'");
-    expect(srcDoc).toContain("img-src data: blob: cid:;");
+    expect(srcDoc).toContain("img-src data: blob:;");
     expect(srcDoc).not.toMatch(/onclick|<script|t\.example/);
+    expect(srcDoc).toContain('aria-label="Image blocked"');
     expect(srcDoc).toContain('href="https://example.com"');
     expect(srcDoc).toContain('rel="noopener noreferrer"');
   });
@@ -60,7 +76,7 @@ describe("HtmlEmailRenderer", () => {
     const frame = renderFrame('<img src="https://example.com/banner.png">', false);
     const srcDoc = frame.getAttribute("srcdoc") ?? "";
 
-    expect(srcDoc).toContain("img-src data: blob: cid: https: http:");
+    expect(srcDoc).toContain("img-src data: blob: https: http:");
     expect(srcDoc).toContain("https://example.com/banner.png");
   });
 
@@ -104,12 +120,8 @@ describe("HtmlEmailRenderer", () => {
       const shown = [...(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").matchAll(/\/mail\/link#([0-9a-f.-]+)"/g)];
       expect(shown.map((match) => registered.get(match[1] ?? ""))).toEqual(hrefs);
     };
-    const render = (html: string, isDark = false, blockRemoteImages = true) =>
-      act(() =>
-        root.render(
-          <HtmlEmailRenderer html={html} blockRemoteImages={blockRemoteImages} blockTrackingPixels confirmExternalLinks={false} isDark={isDark} />,
-        ),
-      );
+    const render = (html: string, appIsDark = false, blockRemoteImages = true) =>
+      act(() => root.render(<Reader html={html} appIsDark={appIsDark} blockRemoteImages={blockRemoteImages} />));
     const mail = '<p>Write a@example.org or <a href="mailto:b@example.org">B</a></p>';
     const both = ["mailto:a@example.org", "mailto:b@example.org"];
 
@@ -126,5 +138,16 @@ describe("HtmlEmailRenderer", () => {
     const hrefsById = new Map<string, Set<string>>();
     for (const [id, href] of registrations()) hrefsById.set(id, (hrefsById.get(id) ?? new Set()).add(href));
     expect([...hrefsById.values()].every((hrefs) => hrefs.size === 1)).toBe(true);
+  });
+
+  it("keeps quoted history in the frame and hides it until the reader shows it", () => {
+    const srcDoc = renderFrame(
+      '<p>Thanks!</p><div class="gmail_quote"><div class="gmail_attr">On Mon, Ada wrote:</div><blockquote>Earlier</blockquote></div>',
+      true,
+    ).getAttribute("srcdoc") ?? "";
+
+    expect(srcDoc).toContain('data-solace-quotes="hidden"');
+    expect(srcDoc).toContain("data-solace-quote");
+    expect(srcDoc).toContain("Earlier");
   });
 });

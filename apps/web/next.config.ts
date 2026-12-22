@@ -15,6 +15,7 @@ const workspacePackages = [
   "@workspace/e2ee",
   "@workspace/logger",
   "@workspace/mail-editor",
+  "@workspace/mail-reader",
   "@workspace/runtime",
 ] as const;
 

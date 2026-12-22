@@ -8,6 +8,7 @@ import type { useMailMessageCalendar } from "@/hooks/use-mail-message-calendar";
 import type { useMailMessageContent } from "@/hooks/use-mail-message-content";
 import type { MailMessageActions } from "@/hooks/use-mail-message-actions";
 import { useMailReaderBody } from "@/hooks/use-mail-reader-body";
+import type { MailReaderAnalysis } from "@workspace/mail-reader/protocol";
 import { reviewMailSenderKey } from "@/lib/mail/mail-trust";
 import type { JmapEmailMessage, LabelDef } from "@/lib/mail/types";
 import { getAllMessageLabels } from "@/lib/mail/use-labels";
@@ -27,7 +28,9 @@ type MailReaderPageProps = {
   labels: LabelDef[];
   accountEmail?: string;
   accountName?: string;
-  showOriginalLook: boolean;
+  flipped: boolean;
+  analysis: MailReaderAnalysis | null;
+  onAnalysis: (analysis: MailReaderAnalysis) => void;
   onOpenConversation: () => void;
 };
 
@@ -41,7 +44,9 @@ export function MailReaderPage({
   labels,
   accountEmail,
   accountName,
-  showOriginalLook,
+  flipped,
+  analysis,
+  onAnalysis,
   onOpenConversation,
 }: MailReaderPageProps) {
   const { theme } = useTheme();
@@ -50,7 +55,7 @@ export function MailReaderPage({
   const styles = createStyles(theme);
   const { runtime } = content;
   const timezone = calendar.userSettings?.timezone ?? undefined;
-  const body = useMailReaderBody(messageId, content, calendar, showOriginalLook);
+  const body = useMailReaderBody(messageId, content, calendar, { flipped, analysis, onAnalysis });
   const subject = message.subject?.trim() || "(no subject)";
 
   const reviewSenderKey = () => {

@@ -105,11 +105,11 @@ export const clientRules: Rule[] = [
   {
     id: "secure-email-html",
     summary: "Raw HTML is only inserted by the reviewed sanitizing renderers, and frames never allow scripts.",
-    files: appSourceUnder(CLIENT_SOURCE),
+    files: appSourceUnder([...CLIENT_SOURCE, "packages/mail-reader/src/"]),
     check: (file) =>
       find(file, (node) => {
         if (ts.isJsxAttribute(node) && node.name.getText() === "dangerouslySetInnerHTML") {
-          return "dangerouslySetInnerHTML outside a reviewed sanitizing renderer; sanitize via processEmailHtml/buildEmailHtmlDocument and allow-comment the boundary";
+          return "dangerouslySetInnerHTML outside a reviewed sanitizing renderer; render mail through @workspace/mail-reader (prepareMailReader/buildReaderFrameDocument) and allow-comment the boundary";
         }
         if (ts.isStringLiteralLike(node) && /\ballow-scripts\b/.test(node.text)) return "sandbox allows scripts; email frames must not run scripts";
         return null;
@@ -118,8 +118,8 @@ export const clientRules: Rule[] = [
       path: "apps/web/components/mail/message-body.tsx",
       bad: ["const a = <div dangerouslySetInnerHTML={{ __html: message.html }} />;", 'const b = <iframe sandbox="allow-scripts" />;'],
       good: [
-        'const c = <iframe sandbox="allow-popups" srcDoc={buildEmailHtmlDocument(html)} />;',
-        "{/* repo-rules-allow secure-email-html: input is sanitized by processEmailHtml */}\nconst d = <div dangerouslySetInnerHTML={{ __html: safe }} />;",
+        'const c = <iframe sandbox="allow-same-origin" srcDoc={buildReaderFrameDocument(frame)} />;',
+        "{/* repo-rules-allow secure-email-html: input is sanitized by prepareMailReader */}\nconst d = <div dangerouslySetInnerHTML={{ __html: safe }} />;",
       ],
     },
   },
