@@ -158,8 +158,11 @@ export async function listRecoverableE2eeDevices(): Promise<
   return (records ?? []).filter((record) => record.envelopeSalt);
 }
 
-/** Sign-out also forgets the bound-content marker of a device key it keeps. */
-export async function deleteRecoverableE2eeDevices(): Promise<void> {
+/** Sign-out also forgets the bound-content marker of a device key it keeps; `deviceIds` spares devices added since they were listed. */
+export async function deleteRecoverableE2eeDevices(
+  deviceIds?: string[],
+): Promise<void> {
+  const listed = deviceIds && new Set(deviceIds);
   await readWriteStore((store) => {
     const read = store.getAll();
     read.onsuccess = () => {
@@ -169,9 +172,10 @@ export async function deleteRecoverableE2eeDevices(): Promise<void> {
         retainedContentProgress,
         ...record
       } of records) {
-        if (record.envelopeSalt) store.delete(record.userId);
-        else if (eventContentBound || retainedContentProgress)
-          store.put(record);
+        if (!record.envelopeSalt) {
+          if (eventContentBound || retainedContentProgress) store.put(record);
+        } else if (!listed || listed.has(record.deviceId))
+          store.delete(record.userId);
       }
     };
   });

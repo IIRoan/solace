@@ -13,7 +13,7 @@ import {
 } from "@workspace/ui/components/ui/select";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import type { RecentContactEntry } from "@workspace/calendar-core";
-import { isReservedSystemEmail, normalizeParticipantEmail } from "@workspace/calendar-core";
+import { eventGuests, isReservedSystemEmail, normalizeParticipantEmail } from "@workspace/calendar-core";
 
 import {
   getEnabledEmailReminderMinutes,
@@ -116,6 +116,7 @@ export function EventEditorBody({
         email,
         role: "attendee",
         status: "pending",
+        invite: true,
       },
     ]);
   }
@@ -145,6 +146,7 @@ export function EventEditorBody({
         displayName: entry.displayName?.trim() || undefined,
         role: "attendee",
         status: "pending",
+        invite: true,
       },
     ]);
   }
@@ -162,7 +164,10 @@ export function EventEditorBody({
           answer={answer}
           categories={categories}
           eventForm={eventForm}
-          participantItems={participantItems}
+          guests={eventGuests({
+            participants: participantItems,
+            attendees: eventForm.selectedEvent?.attendees,
+          })}
           recurrenceSummary={recurrenceSummary}
           reminderMinutes={reminderMinutes}
           settings={localSettings}

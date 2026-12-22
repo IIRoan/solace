@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { ENCRYPTION_NOT_READY_MESSAGE, NoopE2eeProvider, type E2eeProvider } from "@workspace/e2ee";
-import type { Calendar, EventCategory } from "@workspace/calendar-core";
+import { EVENT_CONTENT_FIELDS, type Calendar, type EventCategory } from "@workspace/calendar-core";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
@@ -24,7 +24,7 @@ function decryptingProvider(): E2eeProvider {
     encryptJson: async (value: unknown) => `sealed:${JSON.stringify(value)}`,
     attachEventEncryptionShadow: async (request: Record<string, unknown>) => {
       const wire = { ...request, encryptedContent: "ciphertext" };
-      for (const field of ["title", "description", "location", "color", "categoryId"]) {
+      for (const field of EVENT_CONTENT_FIELDS) {
         delete wire[field];
       }
       return wire;

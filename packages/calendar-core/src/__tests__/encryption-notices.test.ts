@@ -4,6 +4,7 @@ import {
   MAIL_ENCRYPTION_HINT,
   resolveMailMessageContext,
   resolveMailReadState,
+  type MailSecurityNoticeInput,
 } from "../encryption-notices";
 import { getMailReadLimitNotice } from "../mail-mime-limits";
 import { MailTrustBlockedError, mailSignerReviewError } from "../mail-key-continuity";
@@ -372,4 +373,108 @@ it("explains why a saved key cannot confirm an unsigned message", () => {
   expect(getMailSignatureNotice({ ...unsigned, readState: "pending" })).toBeNull();
   expect(getMailSignatureNotice({ ...unsigned, signatureVerificationState: "failed" })?.confirmed).toBe(false);
   expect(getMailSecurityNotice(unsigned)).toEqual(getMailSecurityNotice(mail));
+});
+
+describe("encrypted mail without a signature", () => {
+  const sender = "alice@solace.test";
+  const passed = (domain: string) => [
+    `mx.solace.test; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain} policy.dmarc=reject`,
+  ];
+  const message = { from: [{ email: sender }], to: [{ email: "bob@solace.test" }] };
+  const unsigned: MailSecurityNoticeInput = {
+    ...mail,
+    messageState: "pgp_mime",
+    accountEncryptedAtRest: true,
+    senderKeyTrustState: { kind: "unpinned" },
+    message,
+  };
+  const quiet = (input: MailSecurityNoticeInput) => {
+    expect(getMailSecurityNotice(input).tone).toBe("encrypted");
+    return getMailSignatureNotice(input);
+  };
+
+  it.each([
+    ["never saved", { kind: "unpinned" }],
+    ["saved", { kind: "pinned" }],
+    ["your own", { kind: "self" }],
+  ] as const)("warns that the sender is not confirmed when a Solace address is %s", (_name, senderKeyTrustState) => {
+    const input = { ...unsigned, senderKeyTrustState };
+    const notice = getMailSecurityNotice(input);
+    expect(notice).toMatchObject({ label: "Encrypted, not signed", tone: "warning" });
+    expect(notice.description).toContain("has no signature, so the sender is not confirmed");
+    expect(notice.description).not.toMatch(/forg|fake|\bmay\b/i);
+    expect(getMailSignatureNotice(input)).toMatchObject({ label: "Not signed", tone: "warning", confirmed: false });
+  });
+
+  it("does not call unencrypted mail from a Solace address encrypted", () => {
+    expect(getMailSecurityNotice({ ...unsigned, messageState: "plain" })).toMatchObject({ label: "Not signed", tone: "warning" });
+  });
+
+  it("warns when any of several From addresses is a Solace address", () => {
+    const from = [{ email: "sam@example.com" }, { email: sender }];
+    expect(getMailSecurityNotice({ ...unsigned, message: { ...message, from } }).tone).toBe("warning");
+  });
+
+  it("stays quiet about outside mail, which the server encrypts after receipt", () => {
+    const outside = { ...message, from: [{ email: "sam@example.com" }] };
+    for (const email of ["sam@example.com", "alice@solace.test.example.com", "alice@notsolace.test"])
+      expect(
+        quiet({ ...unsigned, senderKeyTrustState: { kind: "not_applicable" }, message: { ...message, from: [{ email }] } }),
+      ).toBeNull();
+    expect(quiet({ ...unsigned, senderKeyTrustState: { kind: "pinned" }, message: outside })).toMatchObject({
+      caption: "Unsigned",
+      tone: "plain",
+    });
+  });
+
+  it("names Solace's own mail automatic only when the server verified its address", () => {
+    const system = { ...message, from: [{ email: "noreply@solace.test" }] };
+    const verified = { ...system, "header:Authentication-Results:asText:all": passed("solace.test") };
+    expect(quiet({ ...unsigned, message: verified })).toMatchObject({
+      caption: "Automatic message, not signed",
+      tone: "plain",
+      confirmed: false,
+      description: expect.stringContaining("the sender is not confirmed"),
+    });
+    expect(getMailSecurityNotice({ ...unsigned, message: system }).tone).toBe("warning");
+    expect(
+      getMailSecurityNotice({ ...unsigned, message: { ...verified, from: [{ email: "alice@solace.test" }] } }).tone,
+    ).toBe("warning");
+  });
+
+  it("names an automatic reply without confirming who sent it", () => {
+    for (const value of ["auto-replied", " Auto-Generated; owner-email=\"a@solace.test\""]) {
+      expect(quiet({ ...unsigned, message: { ...message, "header:Auto-Submitted:asText": value } })).toMatchObject({
+        caption: "Automatic message, not signed",
+        confirmed: false,
+        description: expect.stringContaining("the sender is not confirmed"),
+      });
+    }
+    for (const value of ["no", " No", "", null])
+      expect(
+        getMailSecurityNotice({ ...unsigned, message: { ...message, "header:Auto-Submitted:asText": value } }).tone,
+      ).toBe("warning");
+  });
+
+  it("explains mail that also left Solace, which is unsigned by default, once the server verified the sender", () => {
+    const mixed = { ...message, cc: [{ email: "sam@example.com" }] };
+    expect(
+      quiet({ ...unsigned, message: { ...mixed, "header:Authentication-Results:asText:all": passed("solace.test") } }),
+    ).toMatchObject({ caption: "Unsigned", tone: "plain", description: expect.stringContaining("someone outside Solace") });
+    expect(getMailSecurityNotice({ ...unsigned, message: mixed }).tone).toBe("warning");
+  });
+
+  it("leaves signed mail, key warnings and unread mail as they were", () => {
+    for (const extra of [
+      { signatureVerificationState: "verified", senderKeyTrustState: { kind: "pinned" } },
+      { signatureVerificationState: "verified", senderKeyTrustState: { kind: "self" } },
+      { signatureVerificationState: "failed" },
+      { senderKeyTrustState: { kind: "missing" } },
+      { readState: "pending" },
+    ] as const) {
+      const { message: _message, ...before } = { ...unsigned, ...extra };
+      expect(getMailSecurityNotice({ ...unsigned, ...extra })).toEqual(getMailSecurityNotice(before));
+    }
+    expect(getMailSignatureNotice({ ...unsigned, readState: "pending" })).toBeNull();
+  });
 });

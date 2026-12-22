@@ -42,7 +42,7 @@ const HEADER_PROPERTIES: [&str; 9] = [
     "header:X-Solace-SimpleLogin:asText",
 ];
 // A synced body can open without another Email/get. Include the original blob reference and server checks.
-const FULL_PROPERTIES: [&str; 19] = [
+const FULL_PROPERTIES: [&str; 20] = [
     "id",
     "blobId",
     "size",
@@ -56,6 +56,7 @@ const FULL_PROPERTIES: [&str; 19] = [
     "cc",
     "bcc",
     "header:Authentication-Results:asText:all",
+    "header:Auto-Submitted:asText",
     "header:X-Solace-SimpleLogin:asText",
     "bodyStructure",
     "bodyValues",
@@ -1066,6 +1067,7 @@ pub(super) mod tests {
                 let properties = arguments["properties"].as_array().unwrap();
                 assert!(properties.contains(&json!("blobId")));
                 assert!(properties.contains(&json!("size")));
+                assert!(properties.contains(&json!("header:Auto-Submitted:asText")));
                 *counted.lock().unwrap() += 1;
                 ("error".into(), json!({"type": "invalidArguments"}))
             }

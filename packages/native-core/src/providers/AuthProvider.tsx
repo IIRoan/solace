@@ -46,6 +46,10 @@ import {
 import { registerClearSession } from "@workspace/native-core/lib/session-clear";
 import { registerPasskeyStepUpRequired } from "@workspace/native-core/lib/passkey-step-up-required";
 import { unregisterNativePushDevice } from "@workspace/native-core/lib/push-notifications";
+import {
+  finishReinstall,
+  isReinstalled,
+} from "@workspace/native-core/lib/keychain-install";
 import { clearNotificationExtensionSecrets } from "@workspace/native-core/lib/notification-extension-store";
 import {
   clearRecoverableStoredDevice,
@@ -456,8 +460,9 @@ export function AuthProvider({
   }, [fetchAuthStatus]);
 
   const clearSession = useCallback((closeStorage = false) => {
+    let storageClosed: Promise<void> | undefined;
     if (closeStorage) {
-      void closeSessionData().catch(() =>
+      storageClosed = closeSessionData().catch(() =>
         sessionDataLog.warn("Local session data cleanup needs a retry"),
       );
     } else {
@@ -470,15 +475,17 @@ export function AuthProvider({
     dispatch({ type: "cleared" });
     // The cache holds decrypted events, mail and the search corpus, so none of it outlives the session.
     queryClient.clear();
+    return storageClosed;
   }, []);
 
   // A session the server ended (revoked, expired, 401/403) gets the sign-out wipe; a network failure keeps the device's data.
-  const endSession = useCallback(() => {
-    clearSession(true);
-    void Promise.all([
+  const endSession = useCallback(async (): Promise<boolean> => {
+    const results = await Promise.allSettled([
+      clearSession(true),
       clearAuthSessionCache(),
       wipeSessionData(lifecycleRef.current),
-    ]).catch(() => undefined);
+    ]);
+    return results.every((result) => result.status === "fulfilled");
   }, [clearSession]);
 
   // Register the end-session callback so the HTTP layer can terminate sessions on 401/403 without a React hook.
@@ -715,6 +722,10 @@ export function AuthProvider({
 
     async function loadSession() {
       try {
+        if (isReinstalled()) {
+          if (await endSession()) await finishReinstall();
+          return;
+        }
         // Heal the cookie jar before network validation while reading the independent session cache.
         [storedSession] = await Promise.all([readAuthSessionCache(), healAuthCookieJar()]);
         if (isStale()) return;

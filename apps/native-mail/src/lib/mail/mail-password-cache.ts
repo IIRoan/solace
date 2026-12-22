@@ -7,6 +7,7 @@ import {
 import * as SecureStore from "expo-secure-store";
 import { createLogger } from "@workspace/logger";
 import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
+import { DEVICE_ONLY } from "@workspace/native-core/lib/secure-store-chunked";
 
 const log = createLogger("native:mail-password-cache");
 
@@ -49,12 +50,14 @@ async function persistCachedPrivateKey(armoredKey: string): Promise<void> {
     await SecureStore.setItemAsync(
       SECURE_STORE_KEYS.MAIL_VAULT_PGP_KEY_COUNT,
       String(chunks.length),
+      DEVICE_ONLY,
     );
     const writes = await Promise.allSettled(
       chunks.map((chunk, i) =>
         SecureStore.setItemAsync(
           `${SECURE_STORE_KEYS.MAIL_VAULT_PGP_KEY_PART}${i}`,
           chunk,
+          DEVICE_ONLY,
         ),
       ),
     );

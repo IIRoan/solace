@@ -15,6 +15,7 @@ import {
 } from "@workspace/calendar-core";
 import { createSessionDataStore } from "@workspace/native-core/lib/session-data-lifecycle";
 import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
+import { DEVICE_ONLY } from "@workspace/native-core/lib/secure-store-chunked";
 
 const SHARD_FILE = "solace-private-title-index.json";
 
@@ -36,7 +37,15 @@ export function subscribeNativeTitleIndexEnabled(
 }
 
 function shardPath(): string {
-  return `${FileSystem.documentDirectory ?? ""}${SHARD_FILE}`;
+  return `${FileSystem.cacheDirectory ?? ""}${SHARD_FILE}`;
+}
+
+/** Earlier versions kept the index in Documents, which phone backups include; it is rebuilt in the cache instead. */
+function deleteBackedUpShard(): Promise<void> {
+  return FileSystem.deleteAsync(
+    `${FileSystem.documentDirectory ?? ""}${SHARD_FILE}`,
+    { idempotent: true },
+  );
 }
 
 function additionalData(accountId: string): string {
@@ -74,6 +83,7 @@ export function setNativeTitleIndexEnabled(value: boolean): Promise<void> {
       SecureStore.setItemAsync(
         SECURE_STORE_KEYS.SEARCH_INDEX_ENABLED,
         String(value),
+        DEVICE_ONLY,
       ),
     ),
   ]).then((results) => {
@@ -95,6 +105,7 @@ async function readKey(): Promise<CryptoKey | null> {
 const store = createSessionDataStore(async () => {
   const results = await Promise.allSettled([
     FileSystem.deleteAsync(shardPath(), { idempotent: true }),
+    deleteBackedUpShard(),
     SecureStore.deleteItemAsync(SECURE_STORE_KEYS.SEARCH_INDEX_KEY),
   ]);
   if (results.some((result) => result.status === "rejected")) {
@@ -120,7 +131,11 @@ async function getOrCreateKey(): Promise<CryptoKey> {
 
   const key = await generateLocalSearchIndexKey({ extractable: true });
   const exported = await exportLocalSearchIndexKey(key);
-  await SecureStore.setItemAsync(SECURE_STORE_KEYS.SEARCH_INDEX_KEY, exported);
+  await SecureStore.setItemAsync(
+    SECURE_STORE_KEYS.SEARCH_INDEX_KEY,
+    exported,
+    DEVICE_ONLY,
+  );
   return key;
 }
 
@@ -131,6 +146,7 @@ export async function loadNativeTitleIndexSnapshot(
   const empty = () => ({ documents: [], coverage: unknownPrivateSearchCoverage() });
   const result = await store.run(request.isCurrent, async () => {
     try {
+      await deleteBackedUpShard();
       const info = await FileSystem.getInfoAsync(shardPath());
       if (!info.exists) return empty();
       const key = await readKey();

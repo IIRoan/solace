@@ -43,6 +43,7 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("./secure-store-chunked", () => {
   const values = new Map<string, string>();
   return {
+    setDeviceKeyClass: () => true,
     writeChunkedSecureValue: async (key: string, value: string) => {
       values.set(key, value);
     },

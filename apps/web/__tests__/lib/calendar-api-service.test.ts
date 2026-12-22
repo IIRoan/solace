@@ -96,6 +96,8 @@ describe("CalendarApiService encryption wrappers", () => {
       location: "",
       color: "blue",
       categoryId: "",
+      invited: [],
+      attendees: [],
     };
     const payload = { ...request, encryptedContent: "ciphertext" };
     mockE2ee.attachEventEncryptionShadow.mockResolvedValue(payload);

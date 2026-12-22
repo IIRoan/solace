@@ -8,7 +8,7 @@ import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import { ENCRYPTED_CALENDAR_EXTERNAL_LABEL } from "./content-encryption";
 import { isDecryptedEventReminderContent } from "./event-reminder-mail";
 import { resolveTimezone } from "./timezone";
-import type { CalendarEvent } from "./types";
+import { eventGuests, type CalendarEvent } from "./types";
 
 const ICS_UID_DOMAIN = "solace-calendar.local";
 
@@ -65,6 +65,7 @@ function eventUid(event: CalendarEvent): string {
 }
 
 function toIcsEvent(event: CalendarEvent): IcsBuildEventInput {
+  const guests = eventGuests(event);
   return {
     uid: eventUid(event),
     title: event.title,
@@ -77,8 +78,8 @@ function toIcsEvent(event: CalendarEvent): IcsBuildEventInput {
     recurrence: toIcsRecurrenceRule(event.recurrence),
     createdAt: new Date(event.createdAt),
     updatedAt: new Date(event.updatedAt),
-    participants: event.participants?.length
-      ? event.participants.map((participant) => ({
+    participants: guests.length
+      ? guests.map((participant) => ({
           email: participant.email,
           displayName: participant.displayName ?? undefined,
           role: participant.role,

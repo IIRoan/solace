@@ -1628,6 +1628,7 @@ describe("parallel chunked JMAP requests", () => {
 
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(tracker.getPeak()).toBe(2);
+    expect(parseMethodCalls(fetcher.mock.calls[0]?.[1])[0]?.[1].properties).toContain("header:Auto-Submitted:asText");
     expect(messages.map((message) => message.id)).toEqual([
       "m1",
       "m2",

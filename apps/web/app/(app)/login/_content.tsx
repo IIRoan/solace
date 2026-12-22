@@ -33,6 +33,7 @@ import {
   clearOrphanedClientAuthArtifacts,
   endLockedSession,
   reconcileAuthSession,
+  settleLocalWipe,
 } from "@/lib/auth-local-state";
 import { isPasskeyAuthCancelled } from "@/lib/native-passkey-bridge";
 import { AnimatedCollapse } from "@workspace/ui/components/ui/animated-collapse";
@@ -351,6 +352,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
     dispatchChrome({ type: "start-passkey-auth" });
 
     const verifyPasskey = async () => {
+      await settleLocalWipe();
       const result = await authClient.signIn.passkey();
 
       if (result?.error) {
@@ -534,10 +536,13 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
   }, [isPending, isCheckingSession, session?.user]);
 
   useEffect(() => {
-    if (!isPending && !session?.user) {
-      clearOrphanedClientAuthArtifacts();
+    if (!isPending && !session?.user && !emailLoading && !passkeyLoading) {
+      reconcileAuthSession({
+        hasClientSession: false,
+        reason: "login-page-reconcile",
+      }).catch(() => undefined);
     }
-  }, [isPending, session?.user]);
+  }, [isPending, session?.user, emailLoading, passkeyLoading]);
 
   // Load signup domain on mount
   useEffect(() => {
@@ -661,6 +666,8 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
     }
 
     dispatchChrome({ type: "start-email-auth" });
+    // A wipe ending later would take the password and the keys this sign-in stores.
+    await settleLocalWipe();
 
     if (isSignUp) {
       if (!trimmedName) {

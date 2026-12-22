@@ -9,6 +9,7 @@ import {
   type MailSenderKeyTrustState,
   type MailReadState,
   type MailMessageContext,
+  type UnsignedMailFields,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -23,6 +24,7 @@ type MailSecurityIndicatorProps = {
   messageContext?: MailMessageContext;
   senderKeyTrustState?: MailSenderKeyTrustState;
   onReviewSenderKey?: () => void;
+  message?: UnsignedMailFields;
 };
 
 export function MailSecurityIndicator(props: MailSecurityIndicatorProps) {
@@ -35,6 +37,7 @@ export function MailSecurityIndicator(props: MailSecurityIndicatorProps) {
     senderKeyTrustState: props.senderKeyTrustState,
     readState: props.readState,
     messageContext: props.messageContext,
+    message: props.message,
   });
   const readingLimit = props.readState === "read_limit";
   const warning = meta.tone === "warning";

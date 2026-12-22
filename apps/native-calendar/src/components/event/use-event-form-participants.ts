@@ -56,6 +56,7 @@ export function useEventFormParticipants(
             ...(displayName ? { displayName } : {}),
             role: "attendee",
             status: "pending",
+            invite: true,
           },
         ],
       }));

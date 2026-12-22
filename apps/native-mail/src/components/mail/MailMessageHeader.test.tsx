@@ -72,11 +72,11 @@ const message = {
   cc: [{ name: "Bo Jansen", email: "bo@jansen.nl" }],
 } as unknown as JmapEmailMessage; // A partial message is enough for the header.
 
-function render(trackers = { count: 0, hosts: [] as string[] }, signature?: "verified" | "failed" | "attached_key" | "not_signed") {
+function render(trackers = { count: 0, hosts: [] as string[] }, signature?: "verified" | "failed" | "attached_key" | "not_signed", shown: JmapEmailMessage = message) {
   act(() =>
     root.render(
       <MailMessageHeader
-        message={message}
+        message={shown}
         accountEmail="sam@solace.onl"
         accountName="Sam Rivera"
         identities={[]}
@@ -127,8 +127,12 @@ it("opens a drawer listing To and Cc, you first, with the full date", () => {
 it("distinguishes confirmed, unconfirmed, failed and absent PGP signatures beside the sender", () => {
   render(undefined, "verified");
   expect(container.querySelector('[aria-label="PGP verified"]')?.textContent).toBe("PGP verified");
-  render(undefined, "not_signed");
+  render(undefined, "not_signed", { ...message, from: [{ email: "sam@example.com" }] });
   expect(container.querySelector('[aria-label="Unsigned"]')?.textContent).toBe("Unsigned");
+  render(undefined, "not_signed");
+  expect(container.querySelector('[aria-label="Not signed"]')).not.toBeNull();
+  render(undefined, "not_signed", { ...message, "header:Auto-Submitted:asText": "auto-replied" });
+  expect(container.querySelector('[aria-label="Automatic message, not signed"]')?.textContent).toBe("Automatic message, not signed");
   expect(container.textContent).not.toContain("PGP verified");
   render(undefined, "attached_key");
   expect(container.querySelector('[aria-label="PGP-signed message · Unconfirmed key"]')).not.toBeNull();

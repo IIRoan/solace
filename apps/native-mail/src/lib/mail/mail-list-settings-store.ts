@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
+import { DEVICE_ONLY } from "@workspace/native-core/lib/secure-store-chunked";
 import {
   parseMailListSettings,
   serializeMailListSettings,
@@ -18,6 +19,7 @@ export async function saveMailListSettings(
   await SecureStore.setItemAsync(
     SECURE_STORE_KEYS.MAIL_LIST_SETTINGS,
     serializeMailListSettings(settings),
+    DEVICE_ONLY,
   );
 }
 

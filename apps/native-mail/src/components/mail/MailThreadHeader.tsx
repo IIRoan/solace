@@ -20,13 +20,14 @@ import {
   type MailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 import type { MailSignatureVerificationState } from "@/lib/mail/mail-crypto";
-import type { LabelDef, MessageEncryptionState } from "@/lib/mail/types";
+import type { JmapEmailMessage, LabelDef, MessageEncryptionState } from "@/lib/mail/types";
 import { MailLabelChip } from "./MailLabelChip";
 import { MailSecurityIndicator } from "./MailSecurityIndicator";
 
 const CONVERSATION_HEIGHT = 26;
 
 type MailThreadHeaderProps = {
+  message: JmapEmailMessage;
   subject: string;
   messageCount: number;
   onOpenConversation: () => void;
@@ -42,6 +43,7 @@ type MailThreadHeaderProps = {
 
 /** The subject, then its labels, how it is protected and, in a conversation, the way to its other messages. */
 export function MailThreadHeader({
+  message,
   subject,
   messageCount,
   onOpenConversation,
@@ -89,6 +91,7 @@ export function MailThreadHeader({
           onReviewSenderKey={onReviewSenderKey}
           readState={readState}
           messageContext={messageContext}
+          message={message}
         />
       </View>
     </View>
