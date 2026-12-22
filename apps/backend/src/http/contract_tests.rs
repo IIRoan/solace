@@ -324,6 +324,7 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<lists::CreateListShareRequest>(),
         check::<subscriptions::CreateSubscriptionRequest>(),
         check::<events::DeclineInvitationRequest>(),
+        check::<account::DeleteAccountRequest>(),
         check::<calendars::DeleteCalendarQuery>(),
         check::<recurring::DeleteRecurringQuery>(),
         check::<subscriptions::DeleteSubscriptionQuery>(),

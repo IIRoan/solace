@@ -4,6 +4,7 @@ import {
   formatDateTimeLabel,
   resolveMessageReplyRecipients,
   resolveTimezone,
+  isSpamMailboxRole,
   validateComposeRecipients,
   type TimeFormat,
 } from "@workspace/calendar-core";
@@ -27,6 +28,17 @@ const MAILBOX_ROLE_ORDER: Record<string, number> = {
   spam: 4,
   trash: 5,
 };
+
+/** Sent and Drafts hold only what the account wrote, so no mail is moved into them. */
+export function canMoveToMailboxRole(role: string | null | undefined): boolean {
+  return !["sent", "drafts"].includes(role?.toLowerCase() ?? "");
+}
+
+/** Names the way back to Inbox after the folder the message is leaving. */
+export function restoreToInboxLabel(role: string | null | undefined): string {
+  if (isSpamMailboxRole(role)) return "Not spam";
+  return role === "trash" ? "Restore to inbox" : "Move to inbox";
+}
 
 export type FormatMessageDateOptions = {
   timeFormat: TimeFormat;

@@ -1,0 +1,117 @@
+import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { usePreventRemove } from "expo-router";
+import { getErrorMessage } from "@workspace/calendar-core";
+import { DELETE_ACCOUNT_NOTICE } from "@workspace/calendar-core/product-info";
+import { createE2eeModule } from "@workspace/e2ee";
+import { useSheetLock } from "@workspace/native-core/components/BottomSheet";
+import {
+  SettingsPage,
+  useSettingsBack,
+} from "@workspace/native-core/components/settings/SettingsPage";
+import {
+  SheetButton,
+  SheetGroup,
+  SheetMessage,
+  SheetScroll,
+  SheetSection,
+  SheetTextField,
+} from "@workspace/native-core/components/sheet/SheetSections";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
+
+/** Blocks the back gesture and button of a settings route, which the drawer's own lock does not reach. */
+function RouteLock({ locked }: { locked: boolean }) {
+  usePreventRemove(locked, () => undefined);
+  return null;
+}
+
+/** Asks for the current password, which the server checks before it deletes anything; `onClose` leaves it outside the drawer. */
+export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
+  const back = useSettingsBack();
+  const queryClient = useQueryClient();
+  const { user, signOut } = useAuth();
+  const { toast } = useToast();
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [stage, setStage] = useState<"form" | "deleting" | "deleted">("form");
+  const isPending = stage !== "form";
+  // A refusal shows only here; once the account is gone, signing out must be free to leave.
+  const isLocked = stage === "deleting";
+  useSheetLock(isLocked);
+
+  const close = () => {
+    if (!isPending) (onClose ?? back)();
+  };
+
+  const deleteAccount = async () => {
+    const e2ee = createE2eeModule(createNativeCryptoProvider());
+    await calendarApiService.deleteAccount({
+      currentPassword: await e2ee.deriveAuthKey(password, user?.email ?? ""),
+    });
+    setStage("deleted");
+    queryClient.clear();
+    await signOut().catch(() => {
+      toast("Your account is deleted, but this device could not be cleared", "error");
+    });
+  };
+
+  const submit = () => {
+    if (!password) {
+      setError("Enter your password.");
+      return;
+    }
+    setError(null);
+    setStage("deleting");
+    deleteAccount().catch((reason: unknown) => {
+      setError(getErrorMessage(reason, "Failed to delete account"));
+      setStage("form");
+    });
+  };
+
+  return (
+    <SettingsPage title="Delete account" onBack={close}>
+      {onClose ? <RouteLock locked={isLocked} /> : null}
+      <SheetScroll>
+        <SheetMessage text={DELETE_ACCOUNT_NOTICE} />
+        <SheetSection>
+          <SheetGroup>
+            <SheetTextField
+              value={password}
+              onChangeText={(value) => {
+                setPassword(value);
+                setError(null);
+              }}
+              editable={!isPending}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
+              placeholder="Current password"
+              accessibilityLabel="Current password"
+            />
+          </SheetGroup>
+          {error ? <SheetMessage tone="destructive" text={error} /> : null}
+        </SheetSection>
+        <SheetSection>
+          <SheetButton
+            label="Delete account"
+            icon="trash-2"
+            variant="destructive"
+            onPress={submit}
+            pending={isPending}
+          />
+          <SheetButton
+            label="Cancel"
+            variant="secondary"
+            onPress={close}
+            disabled={isPending}
+          />
+        </SheetSection>
+      </SheetScroll>
+    </SettingsPage>
+  );
+}

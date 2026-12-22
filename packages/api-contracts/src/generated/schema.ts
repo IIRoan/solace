@@ -14,7 +14,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Deletes the caller's account with its Stalwart mailbox and stored avatar; any body or query is ignored. */
+        /** Deletes the caller's account with its Stalwart mailbox and stored avatar after checking the current password. */
         delete: operations["deleteAccount"];
         options?: never;
         head?: never;
@@ -1867,6 +1867,10 @@ export interface components {
         DeclineInvitationRequest: {
             icsContent: string;
         };
+        DeleteAccountRequest: {
+            /** @description The auth key the client derived from the current password. */
+            currentPassword: string;
+        };
         DeleteAccountResponse: {
             deletedUserId: components["schemas"]["UserId"];
             message: string;
@@ -3610,7 +3614,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountRequest"];
+            };
+        };
         responses: {
             200: {
                 headers: {

@@ -6,7 +6,11 @@ import {
   createMailSendAttempt,
   createMailSendSessionId,
   createMailSendScopeLifetime,
+  continueMailSendInBackground,
   getCurrentMailComposeDraftId,
+  hasUnansweredMailSend,
+  isEarlierVersionSent,
+  isUnconfirmedMailSend,
   isMailSendScopeOpen,
   bindMailSendOwner,
   discardMailSendAttempt,
@@ -712,7 +716,9 @@ describe("compose submission receipts", () => {
 
   it("confirms exact recent metadata even when the mailbox is larger than the scan cap", async () => {
     const { context, request, imports } = setup({ loseResponse: true, headerIndexed: false, recentTotal: 5_000 });
-    await expect(sendJmapMessage(message, context)).rejects.toThrow("Could not confirm whether");
+    const unconfirmed = await sendJmapMessage(message, context).catch((error: unknown) => error);
+    expect(isUnconfirmedMailSend(unconfirmed)).toBe(true);
+    expect(isUnconfirmedMailSend(new Error("Quota"))).toBe(false);
     await expect(sendJmapMessage(message, context)).resolves.toMatchObject({ submissionId: "submission" });
     expect(imports()).toBe(1);
     expect(request.mock.calls.filter(([, calls]) => calls[0]?.[2] === "confirmRecentEmails")).toHaveLength(1);
@@ -738,9 +744,8 @@ describe("compose submission receipts", () => {
       await expect(sendJmapMessage(message, context)).rejects.toThrow(
         "Could not confirm whether",
       );
-      await expect(
-        sendJmapMessage({ ...message, ...edit }, context),
-      ).rejects.toThrow("An earlier version");
+      const refused = await sendJmapMessage({ ...message, ...edit }, context).catch((error: unknown) => error);
+      expect([isEarlierVersionSent(refused), isUnconfirmedMailSend(refused)]).toEqual([true, false]);
       expect(imports()).toBe(1);
       expect(uploadMessage).toHaveBeenCalledTimes(1);
       expect(
@@ -834,6 +839,18 @@ describe("account send intent lifetime", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("counts a submission as unanswered until it is acknowledged, whether or not its editor closed", () => {
+    clearMailSendAttempts();
+    const scope = createMailSendSessionId();
+    const attempt = getMailSendAttemptStore("mail-account").get(scope, base.fromEmail);
+    expect(hasUnansweredMailSend(scope)).toBe(false);
+    attempt.mayHaveSubmitted = true;
+    discardMailSendAttempt(scope);
+    expect(hasUnansweredMailSend(scope)).toBe(true);
+    attempt.acknowledged = { emailId: "email", threadId: null, submissionId: "submission" };
+    expect(hasUnansweredMailSend(scope)).toBe(false);
+  });
+
   it("keeps a pending attempt on same-owner refresh and cancels it when the owner changes", () => {
     clearMailSendAttempts();
     bindMailSendOwner("opaque-owner-one");
@@ -870,6 +887,27 @@ describe("account send intent lifetime", () => {
     expect(isMailSendScopeOpen(scope)).toBe(false);
     await Promise.resolve();
     expect(() => getMailSendAttemptStore("strict-lifetime").get(scope, base.fromEmail)).toThrow("finished");
+  });
+
+  it("keeps a handed-off send open after its editor unmounts, until it finishes or an editor takes it up again", async () => {
+    clearMailSendAttempts();
+    const scope = createMailSendSessionId();
+    const close = createMailSendScopeLifetime().activate(() => scope, () => "draft");
+    continueMailSendInBackground(scope);
+    close();
+    await Promise.resolve();
+    expect(isMailSendScopeOpen(scope)).toBe(true);
+    expect(getCurrentMailComposeDraftId()).toBeNull();
+
+    const closeReopened = createMailSendScopeLifetime().activate(() => scope);
+    closeReopened();
+    await Promise.resolve();
+    expect(isMailSendScopeOpen(scope)).toBe(false);
+
+    const finished = createMailSendSessionId();
+    continueMailSendInBackground(finished);
+    discardMailSendAttempt(finished);
+    expect(isMailSendScopeOpen(finished)).toBe(false);
   });
 
   it("retires an old scope when a new identity replaces it", async () => {

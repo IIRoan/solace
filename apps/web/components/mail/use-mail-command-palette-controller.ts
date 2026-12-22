@@ -151,9 +151,12 @@ export function useMailCommandPaletteController({
     });
   };
 
-  const handleDeleteAccount = () =>
+  const handleDeleteAccount = (password: string) =>
     runMailAccountDeletion({
       queryClient,
+      userId: sessionUserId,
+      email: sessionEmail,
+      password,
       setBusy: (value) =>
         dispatchBusy({ type: "setDeletingAccount", value }),
       onDeleted: () => {

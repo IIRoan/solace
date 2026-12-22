@@ -1,3 +1,5 @@
+import { JmapHttpStatusError } from "@workspace/calendar-core";
+
 const RANGE_SIZE = 4 * 1024 * 1024;
 const MAX_RETRIES = 4;
 
@@ -121,7 +123,7 @@ async function transfer(fetchRange: FetchRange, signal: AbortSignal) {
       throw new InvalidBody("Incomplete blob download.");
     }
     if (fullOnly || (response.status !== 206 && response.status !== 416)) {
-      throw new Error(`Blob download failed with status ${response.status}.`);
+      throw new JmapHttpStatusError(response.status, `Blob download failed with status ${response.status}.`);
     }
     const range =
       response.status === 206 ? partialRange(response, offset, end) : null;

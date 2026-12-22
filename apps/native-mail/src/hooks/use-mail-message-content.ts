@@ -27,13 +27,8 @@ export function useMailMessageContent(messageId: string) {
   const runtimeQuery = useMailRuntime(true);
   const runtime = runtimeQuery.data;
 
-  const {
-    data: messageData,
-    isLoading: isMessageLoading,
-    isError: isMessageError,
-    error: messageError,
-  } = useMailMessage(runtime, messageId);
-  const message = messageData ?? null;
+  const messageQuery = useMailMessage(runtime, messageId);
+  const message = messageQuery.data ?? null;
 
   const { conversationMessages } =
     useConversationThread(runtime, message);
@@ -143,9 +138,9 @@ export function useMailMessageContent(messageId: string) {
   return {
     runtime,
     message,
-    isMessageLoading,
-    isMessageError,
-    messageError,
+    isMessageLoading: messageQuery.isLoading || (!runtime && !runtimeQuery.isError),
+    isMessageError: messageQuery.isError || (!runtime && runtimeQuery.isError),
+    retryMessage: () => (runtime ? messageQuery : runtimeQuery).refetch(),
     conversationMessages,
     threadMessages,
     conversationPreviews,

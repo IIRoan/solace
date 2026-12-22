@@ -16,14 +16,12 @@ use super::{recovery, service, upgrades};
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::http::extract::{ValidJson, ValidQuery};
-use crate::http::rate_limit::{self, Limit};
+use crate::http::rate_limit::{self, CREDENTIAL_PROOF_LIMIT, Limit};
 use crate::http::zod;
 use crate::request_schema;
 use crate::state::AppState;
 
 const DELETE_DEVICE_LIMIT: Limit = Limit::per_minute(30);
-/// Each store checks the password, so it shares the hashing slots every sign-in needs.
-const CREDENTIAL_PROOF_LIMIT: Limit = Limit::per_minute(5);
 
 request_schema!(RegisterDeviceRequest => zod::object([
     ("deviceId", zod::string().min(1).max(128)),

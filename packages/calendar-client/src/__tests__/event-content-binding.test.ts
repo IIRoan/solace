@@ -178,6 +178,33 @@ describe("event content binding", () => {
     expect(child).toMatchObject({ title: "Therapy", start: "2099-03-09T14:00:00.000Z" });
   });
 
+  it("finishes a single-occurrence edit whose earlier try was stored but never answered", async () => {
+    const conflict = { error: "Conflict", message: "Resource already exists", statusCode: 409 };
+    const edit = {
+      editScope: "this_only" as const,
+      occurrenceDate: "2099-03-09T09:00:00.000Z",
+      newEventId: "a".repeat(32),
+      updates: { start: "2099-03-09T14:00:00.000Z", end: "2099-03-09T15:00:00.000Z" },
+    };
+    const series = stored({ id: "series", ...(await sealed("series")) });
+    const child = stored({ id: edit.newEventId, ...(await sealed(edit.newEventId)) });
+
+    const { put, service } = setup({ series, [edit.newEventId]: child });
+    put.mockRejectedValueOnce(conflict);
+    await expect(service.editRecurringEvent("series", edit)).resolves.toMatchObject({ id: edit.newEventId });
+    expect(put.mock.calls.map(([path]) => path)).toEqual(["/api/recurring/event/series", `/api/events/${edit.newEventId}`]);
+
+    // Without a row under its id, the conflict is about something else.
+    const other = setup({ series });
+    other.get.mockImplementation(async (path: string) => {
+      if (path.endsWith("series")) return series as never;
+      throw { error: "Validation", message: "Event not found", statusCode: 400 };
+    });
+    other.put.mockRejectedValue(conflict);
+    await expect(other.service.editRecurringEvent("series", edit)).rejects.toEqual(conflict);
+    expect(other.put).toHaveBeenCalledTimes(1);
+  });
+
   it("binds an update of a generated occurrence to its series row", async () => {
     const occurrence = "series_2099-03-09T09:00:00.000Z";
     const { put, service } = setup({ [occurrence]: stored({ id: occurrence, ...(await sealed("series")) }) });

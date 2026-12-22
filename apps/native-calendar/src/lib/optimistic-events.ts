@@ -1,5 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
-import { invalidateEventRangesTouching } from "@workspace/calendar-client/use-event-trash";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import {
   resolveRecurringEventTarget,
   type CalendarEvent,
@@ -7,11 +6,6 @@ import {
   type CreateEventRequest,
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
-
-export type CacheSnapshot = {
-  queryKey: readonly unknown[];
-  data: EventsResponse | undefined;
-}[];
 
 const OPTIMISTIC_ID_PREFIX = "__optimistic__";
 
@@ -24,33 +18,76 @@ export function isOptimisticId(id: string): boolean {
   return id.startsWith(OPTIMISTIC_ID_PREFIX);
 }
 
+/** A new event or an edit shown before the server has it; a new one already carries its own id, so later changes to it still find it. */
+type UnsavedEvent = CalendarEvent & { unsaved: true };
+
+export function isUnsavedEvent(event: object): boolean {
+  return "unsaved" in event;
+}
+
+/** Shows a change in a loaded range, which still counts as read when the server last answered. */
+function showInRange(queryClient: QueryClient, queryKey: QueryKey, data: EventsResponse): void {
+  queryClient.setQueryData(queryKey, data, {
+    updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt,
+  });
+}
+
+/** The copy in the range read last; an older month can still hold the event from before it changed elsewhere. */
+function newestCachedCopy(queryClient: QueryClient, eventId: string) {
+  let newest: { event: CalendarEvent; current: boolean; readAt: number } | undefined;
+  for (const { state } of queryClient.getQueryCache().findAll({ queryKey: QUERY_KEYS.eventsRoot() })) {
+    // Why: every query under the events root holds a range response.
+    const data = state.data as EventsResponse | undefined;
+    const event = data?.events.find(({ id }) => id === eventId);
+    if (event && (!newest || state.dataUpdatedAt > newest.readAt)) {
+      newest = { event, current: !state.isInvalidated, readAt: state.dataUpdatedAt };
+    }
+  }
+  return newest;
+}
+
 /** Recurring instances and synced events come from list payloads, so the sheet can open even when `/api/events/:id` cannot load that row. */
 export function findCachedEvent(
   queryClient: QueryClient,
   eventId: string,
 ): CalendarEvent | undefined {
-  const allEventQueries = queryClient.getQueriesData<EventsResponse>({
-    queryKey: QUERY_KEYS.eventsRoot(),
-  });
+  return newestCachedCopy(queryClient, eventId)?.event;
+}
 
-  for (const [, data] of allEventQueries) {
-    const match = data?.events.find((event) => event.id === eventId);
-    if (match) {
-      return match;
-    }
-  }
+/** True when the server listed this id since its last change, so it names a stored event. */
+export function isListedEvent(queryClient: QueryClient, eventId: string): boolean {
+  const copy = newestCachedCopy(queryClient, eventId);
+  return !!copy?.current && !isUnsavedEvent(copy.event);
+}
 
-  return undefined;
+/** Whether the ranges read since `time` still list an event; undefined when none of them covers its day. */
+export function isListedSince(
+  queryClient: QueryClient,
+  event: CalendarEvent,
+  eventId: string,
+  time: number,
+): boolean | undefined {
+  const copy = newestCachedCopy(queryClient, eventId);
+  if (copy) return copy.readAt >= time;
+  const covered = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: QUERY_KEYS.eventsRoot() })
+    .some(({ queryKey, state }) => {
+      const range = parseEventsQueryRange(queryKey);
+      return !!range && state.dataUpdatedAt >= time && eventOverlapsRange(event, range.start, range.end);
+    });
+  return covered ? false : undefined;
 }
 
 export function buildOptimisticEvent(
   data: CreateEventRequest,
   userId: string,
-  tempId: string,
-): CalendarEvent {
+  eventId: string,
+): UnsavedEvent {
   const now = new Date();
   return {
-    id: tempId,
+    unsaved: true,
+    id: eventId,
     title: data.title,
     description: data.description ?? null,
     start: new Date(data.start),
@@ -68,6 +105,32 @@ export function buildOptimisticEvent(
     isRecurringInstance: false,
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+type EventPatch = Partial<CalendarEvent> & Pick<CalendarEvent, "start" | "end">;
+
+/** What an edit changes on a saved event right away; one occurrence keeps the series' own rule until the server answers. */
+export function optimisticEventEdit(
+  event: CalendarEvent,
+  request: CreateEventRequest,
+  scoped: boolean,
+): EventPatch {
+  const { title, description, start, end, timezone, allDay, location, color, calendarId, categoryId, reminder, recurrence } =
+    buildOptimisticEvent(request, event.userId, event.id);
+  return {
+    title,
+    description,
+    start,
+    end,
+    timezone,
+    allDay,
+    location,
+    color: color ?? event.color,
+    calendarId,
+    categoryId,
+    reminder,
+    ...(scoped ? {} : { recurrence }),
   };
 }
 
@@ -122,10 +185,8 @@ export function parseEventsQueryRange(
 export async function optimisticallyInsertEvent(
   queryClient: QueryClient,
   event: CalendarEvent,
-): Promise<CacheSnapshot> {
+): Promise<void> {
   await cancelLoadedEventQueries(queryClient);
-
-  const snapshot: CacheSnapshot = [];
 
   const allEventQueries = queryClient.getQueriesData<EventsResponse>({
     queryKey: QUERY_KEYS.eventsRoot(),
@@ -133,60 +194,61 @@ export async function optimisticallyInsertEvent(
 
   for (const [queryKey, data] of allEventQueries) {
     const range = parseEventsQueryRange(queryKey);
-    if (!range || !eventOverlapsRange(event, range.start, range.end)) continue;
+    if (!data || !range || !eventOverlapsRange(event, range.start, range.end)) continue;
 
-    snapshot.push({ queryKey, data });
-
-    queryClient.setQueryData<EventsResponse>(queryKey, (prev) => {
-      if (!prev) return prev;
-      return { ...prev, events: [event, ...prev.events] };
+    showInRange(queryClient, queryKey, {
+      ...data,
+      events: [event, ...data.events.filter(({ id }) => id !== event.id)],
     });
   }
-
-  return snapshot;
 }
 
 export async function optimisticallyRemoveEvent(
   queryClient: QueryClient,
   eventId: string,
-): Promise<CacheSnapshot> {
+): Promise<void> {
   await cancelLoadedEventQueries(queryClient, eventId);
+  dropCachedEvent(queryClient, eventId);
+}
 
-  const snapshot: CacheSnapshot = [];
-
+/** Takes one event out of every range, leaving other unsaved changes in place. */
+export function dropCachedEvent(queryClient: QueryClient, eventId: string): void {
   const allEventQueries = queryClient.getQueriesData<EventsResponse>({
     queryKey: QUERY_KEYS.eventsRoot(),
   });
 
   for (const [queryKey, data] of allEventQueries) {
     if (!data?.events.some((event) => event.id === eventId)) continue;
-    snapshot.push({ queryKey, data });
-    queryClient.setQueryData(queryKey, {
+    showInRange(queryClient, queryKey, {
       ...data,
       events: data.events.filter((event) => event.id !== eventId),
     });
   }
-
-  return snapshot;
 }
 
 /** Moves the event between ranges too, so a drag-rescheduled event does not snap back. */
 export async function optimisticallyPatchEvent(
   queryClient: QueryClient,
   eventId: string,
-  patch: Pick<CalendarEvent, "start" | "end">,
-): Promise<CacheSnapshot> {
-  await cancelLoadedEventQueries(queryClient, eventId, patch);
-
-  const snapshot: CacheSnapshot = [];
+  patch: EventPatch,
+): Promise<void> {
+  const detailKey = QUERY_KEYS.eventDetail(eventId);
+  await Promise.all([
+    cancelLoadedEventQueries(queryClient, eventId, patch),
+    queryClient.cancelQueries({ queryKey: detailKey }),
+  ]);
+  // An occurrence's detail holds its series row, which this edit does not describe.
+  queryClient.setQueryData<CalendarEvent>(detailKey, (detail) =>
+    detail?.id === eventId ? { ...detail, ...patch } : detail,
+  );
 
   const allEventQueries = queryClient.getQueriesData<EventsResponse>({
     queryKey: QUERY_KEYS.eventsRoot(),
   });
 
   const previous = findCachedEvent(queryClient, eventId);
-  if (!previous) return snapshot;
-  const moved = { ...previous, ...patch };
+  if (!previous) return;
+  const moved = { ...previous, ...patch, unsaved: true };
   for (const [queryKey, data] of allEventQueries) {
     if (!data) continue;
     const range = parseEventsQueryRange(queryKey);
@@ -194,22 +256,19 @@ export async function optimisticallyPatchEvent(
     const overlaps = range ? eventOverlapsRange(moved, range.start, range.end) : exists;
     if (!exists && !overlaps) continue;
 
-    snapshot.push({ queryKey, data });
     const events = !exists
       ? [moved, ...data.events]
       : !overlaps
         ? data.events.filter((event) => event.id !== eventId)
-        : data.events.map((event) => event.id === eventId ? { ...event, ...patch } : event);
-    queryClient.setQueryData(queryKey, { ...data, events });
+        : data.events.map((event) => event.id === eventId ? moved : event);
+    showInRange(queryClient, queryKey, { ...data, events });
   }
-
-  return snapshot;
 }
 
-/** Swaps the optimistic placeholder for the saved event, including ranges that reloaded without it. */
+/** Swaps the version on screen for the saved event, including ranges that reloaded without it. */
 export function commitOptimisticEvent(
   queryClient: QueryClient,
-  tempId: string,
+  shownId: string,
   saved: CalendarEvent,
 ): void {
   const allEventQueries = queryClient.getQueriesData<EventsResponse>({
@@ -224,23 +283,15 @@ export function commitOptimisticEvent(
       ? eventOverlapsRange(saved, range.start, range.end)
       : false;
     const others = data.events.filter(
-      (event) => event.id !== tempId && event.id !== saved.id,
+      (event) => event.id !== shownId && event.id !== saved.id,
     );
     if (!overlaps && others.length === data.events.length) continue;
 
-    queryClient.setQueryData<EventsResponse>(queryKey, {
+    showInRange(queryClient, queryKey, {
       ...data,
       events: overlaps ? [saved, ...others] : others,
     });
   }
-}
-
-/** Invalidates only ranges the event can appear in; a recurring series can expand into any later range. */
-export function invalidateEventRanges(
-  queryClient: QueryClient,
-  event: Pick<CalendarEvent, "start" | "end" | "recurrence">,
-): Promise<void> {
-  return invalidateEventRangesTouching(queryClient, event, parseEventsQueryRange);
 }
 
 function isSingleEvent(event: CalendarEvent | undefined): event is CalendarEvent {
@@ -252,13 +303,13 @@ function isSingleEvent(event: CalendarEvent | undefined): event is CalendarEvent
   );
 }
 
-/** Refresh overlapping ranges once, even when both the old and new times fall in the same range. */
+/** Refresh overlapping ranges once, even when both the old and new times fall in the same range; settles once those on screen are read. */
 export function invalidateWrittenEvent(
   queryClient: QueryClient,
   versions: readonly (CalendarEvent | undefined)[],
-): void {
+): Promise<void> {
   const known = versions.every(isSingleEvent) ? versions : undefined;
-  void queryClient.invalidateQueries({
+  return queryClient.invalidateQueries({
     queryKey: QUERY_KEYS.eventsRoot(),
     predicate: (query) => {
       const range = parseEventsQueryRange(query.queryKey);
@@ -310,13 +361,4 @@ export function readCachedEventsForRange(
     // The oldest source decides staleness so the seeded range refetches no later than its inputs would.
     updatedAt: Math.min(...sources.map((source) => source.updatedAt)),
   };
-}
-
-export function rollbackFromSnapshot(
-  queryClient: QueryClient,
-  snapshot: CacheSnapshot,
-): void {
-  for (const { queryKey, data } of snapshot) {
-    queryClient.setQueryData(queryKey, data);
-  }
 }

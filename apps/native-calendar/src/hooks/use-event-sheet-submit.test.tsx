@@ -1,0 +1,149 @@
+/** @jest-environment jsdom */
+
+import React, { act, useEffect } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { CalendarEvent, RecurrenceEditScope } from "@workspace/calendar-core";
+import type { ToastOptions } from "@workspace/native-core/providers/ToastProvider";
+import { activateSessionData, suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
+import type { EventFormSubmission } from "@/components/event/EventForm";
+import type { EventSheetMode } from "@/components/event/EventSheet";
+import type { EventFormFields } from "@/components/event/use-event-form-state";
+import { useEventSheetSubmit } from "./use-event-sheet-submit";
+
+const mockToast = jest.fn<void, [string, string?, ToastOptions?]>();
+const mockApi = {
+  createEvent: jest.fn<Promise<CalendarEvent>, [object, string]>(),
+  updateEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
+  editRecurringEvent: jest.fn<Promise<CalendarEvent>, [string, { newEventId?: string }]>(),
+  updateEventNotifications: jest.fn(),
+};
+jest.mock("@workspace/native-core/lib/api", () => ({
+  get calendarApiService() {
+    return mockApi;
+  },
+}));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
+  useToast: () => ({ toast: mockToast }),
+}));
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "user-1", email: "owner@solace.test" } }),
+}));
+jest.mock("@workspace/native-core/hooks/use-recent-contacts", () => ({
+  useRecentContacts: () => ({ recordUsage: () => undefined }),
+}));
+jest.mock("./use-reminder-title-encryptor", () => ({
+  useReminderTitleEncryptor: () => async () => null,
+}));
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const event = { id: "event-1", title: "Dentist", calendarId: "cal-1", userId: "user-1", start: new Date(0), end: new Date(1) } as CalendarEvent;
+const submission: EventFormSubmission = {
+  fields: { title: "Dentist" } as EventFormFields,
+  request: { title: "Dentist", calendarId: "cal-1", start: "2099-03-02T08:00:00.000Z", end: "2099-03-02T09:00:00.000Z" },
+  reminders: [10],
+};
+const onDismiss = jest.fn();
+const onRefuse = jest.fn<void, [string]>();
+const onReopen = jest.fn<void, [EventSheetMode, () => void]>();
+let root: Root;
+let submit: ReturnType<typeof useEventSheetSubmit>;
+
+function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope }) {
+  const value = useEventSheetSubmit({
+    mode,
+    event: loaded,
+    openedAt: 0,
+    editScope: scope ?? (mode.type === "edit" ? mode.scope : undefined),
+    onDismiss,
+    onRefuse,
+    onReopen,
+  });
+  useEffect(() => {
+    submit = value;
+  });
+  return null;
+}
+
+function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope) {
+  root = createRoot(document.createElement("div"));
+  act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe mode={mode} loaded={loaded} scope={scope} /></QueryClientProvider>));
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  activateSessionData("user-1");
+});
+afterEach(() => {
+  act(() => root.unmount());
+  suspendSessionData();
+});
+
+it("closes at once and offers a new event that was not saved back as it was typed, under the same id", async () => {
+  mockApi.createEvent.mockRejectedValue(new Error("offline"));
+  const onSaved = jest.fn();
+  open({ type: "create", onSaved });
+  await act(async () => {
+    submit(submission);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  const [message, variant, options] = mockToast.mock.calls[0] ?? [];
+  expect([message, variant, options?.duration, options?.action?.label]).toEqual(["Couldn't save “Dentist”", "error", null, "Open"]);
+  options?.action?.onPress();
+  const [mode, keepWaiting] = onReopen.mock.calls[0] ?? [];
+  const firstId = mockApi.createEvent.mock.calls[0]?.[1];
+  expect(mode).toEqual({ type: "create", onSaved, eventId: firstId, draft: { fields: submission.fields, error: "offline" } });
+
+  // Keeping another half-typed form puts the offer back.
+  keepWaiting?.();
+  expect(mockToast).toHaveBeenCalledTimes(2);
+});
+
+it("offers a failed edit back with its scope and listeners", async () => {
+  mockApi.updateEvent.mockRejectedValue(new Error("offline"));
+  const listeners = { onSaved: jest.fn(), onDeleted: jest.fn() };
+  open({ type: "edit", eventId: event.id, ...listeners });
+  await act(async () => submit(submission));
+  mockToast.mock.calls[0]?.[2]?.action?.onPress();
+  expect(onReopen.mock.calls[0]?.[0]).toEqual({
+    type: "edit",
+    eventId: event.id,
+    scope: undefined,
+    ...listeners,
+    draft: { fields: submission.fields, error: "offline" },
+  });
+});
+
+it("keeps the form open when the event it edits is not loaded", async () => {
+  root = createRoot(document.createElement("div"));
+  act(() => root.render(<QueryClientProvider client={new QueryClient()}><Probe mode={{ type: "edit", eventId: "event-1" }} /></QueryClientProvider>));
+  await act(async () => submit(submission));
+  expect(onRefuse).toHaveBeenCalledWith(expect.stringContaining("aren't saved yet"));
+  expect(onDismiss).not.toHaveBeenCalled();
+  expect(mockApi.updateEvent).not.toHaveBeenCalled();
+});
+
+it("saves an occurrence again under the id its failed try proposed", async () => {
+  const occurrence = { ...event, id: "series-1_1970-01-01T00:00:00.000Z", parentEventId: "series-1", isRecurringInstance: true };
+  mockApi.editRecurringEvent.mockRejectedValue(new Error("offline"));
+  open({ type: "edit", eventId: occurrence.id, scope: "this_only" }, occurrence);
+  await act(async () => submit(submission));
+  const proposed = mockApi.editRecurringEvent.mock.calls[0]?.[1].newEventId;
+  expect(proposed).toMatch(/^[0-9a-f]{32}$/);
+
+  mockToast.mock.calls[0]?.[2]?.action?.onPress();
+  const reopened = onReopen.mock.calls[0]?.[0];
+  if (!reopened) throw new Error("Nothing was offered back");
+  act(() => root.unmount());
+  open(reopened, occurrence);
+  await act(async () => submit(submission));
+  expect(mockApi.editRecurringEvent.mock.calls[1]?.[1].newEventId).toBe(proposed);
+
+  // Another part of the series is another row, so it must not take the id the first try may have stored.
+  act(() => root.unmount());
+  open(reopened, occurrence, "this_and_future");
+  await act(async () => submit(submission));
+  expect(mockApi.editRecurringEvent.mock.calls[2]?.[1].newEventId).toMatch(/^[0-9a-f]{32}$/);
+  expect(mockApi.editRecurringEvent.mock.calls[2]?.[1].newEventId).not.toBe(proposed);
+});

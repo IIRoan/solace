@@ -287,26 +287,21 @@ export async function registerDeviceForSession({
   });
 
   await withDeviceStorage(async () => {
+    // Once begun the writes all finish, since sign-out deletes the key it finds only when the salt is stored beside it.
+    assertCurrent(isCurrent);
     // The old device's salt must never vouch for the new key, even if the app dies between writes.
-    assertCurrent(isCurrent);
     await writeDeviceEnvelopeSalt(null);
-    assertCurrent(isCurrent);
     await rememberOwnDeviceKeys({
       deviceId,
       wrappedAccountKey,
       wrappedSearchKey,
     });
-    assertCurrent(isCurrent);
     await SecureStore.setItemAsync(SECURE_STORE_KEYS.E2EE_DEVICE_ID, deviceId);
-    assertCurrent(isCurrent);
     await writeChunkedSecureValue(
       SECURE_STORE_KEYS.E2EE_PRIVATE_KEY,
       exportedPrivateKeyJson,
     );
-    if (envelopeSalt) {
-      assertCurrent(isCurrent);
-      await writeDeviceEnvelopeSalt(envelopeSalt);
-    }
+    if (envelopeSalt) await writeDeviceEnvelopeSalt(envelopeSalt);
     assertCurrent(isCurrent);
   });
 

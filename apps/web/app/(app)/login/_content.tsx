@@ -10,6 +10,7 @@ import {
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
+import { setNewAccount } from "@/lib/new-account";
 import { Key, Eye, EyeOff, ArrowRight, Check, X, Ticket } from "lucide-react";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import {
@@ -704,6 +705,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
         return;
       }
 
+      setNewAccount(signUpResult?.data?.user.id ?? null);
       dispatchFields({
         type: "set-email",
         email: availability.normalizedEmail,

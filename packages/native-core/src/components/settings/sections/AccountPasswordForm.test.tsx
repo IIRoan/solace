@@ -14,6 +14,7 @@ const mockUploadPasswordEnvelope = jest.fn(async (_envelope: unknown) => undefin
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
 jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 jest.mock("@workspace/native-core/components/settings/SettingsPage", () => ({}));
+jest.mock("./DeleteAccountContent", () => ({}));
 jest.mock("@workspace/native-core/components/IdentityAvatar", () => ({}));
 jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({}));
 jest.mock("@workspace/native-core/lib/settings-screen-utils", () => ({}));

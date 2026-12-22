@@ -44,6 +44,8 @@ export const SECURE_STORE_KEYS = {
   /** User id whose events are all bound to their row ids, so unbound event content is refused; cleared on sign-out. */
   E2EE_EVENT_CONTENT_BOUND: "E2EE_EVENT_CONTENT_BOUND",
   E2EE_RETAINED_CONTENT_PROGRESS: "E2EE_RETAINED_CONTENT_PROGRESS",
+  /** User id of an account created on this device that was not yet offered a recovery kit; cleared on sign-out. */
+  NEW_ACCOUNT_USER_ID: "NEW_ACCOUNT_USER_ID",
   PUSH_TOKEN: "PUSH_TOKEN",
   /** Login password persisted for mail vault decryption. Cleared on sign-out. */
   MAIL_VAULT_PASSWORD: "MAIL_VAULT_PASSWORD",

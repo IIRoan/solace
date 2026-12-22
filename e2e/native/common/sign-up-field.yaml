@@ -1,0 +1,14 @@
+appId: ${APP_ID}
+---
+- scrollUntilVisible:
+    element:
+      id: ${INPUT_ID}
+    direction: DOWN
+- runFlow: focus-input.yaml
+- runFlow: type.yaml
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- waitForAnimationToEnd

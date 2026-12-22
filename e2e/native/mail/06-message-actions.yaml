@@ -77,8 +77,9 @@ appId: ${APP_ID}
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - runFlow: ../common/roundtrip-body.yaml
-- tapOn: More
-- tapOn: Restore to inbox
+- tapOn:
+    text: Restore to inbox
+    enabled: true
 - extendedWaitUntil:
     visible: Compose message
     timeout: 30000
@@ -96,7 +97,19 @@ appId: ${APP_ID}
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - runFlow: ../common/roundtrip-body.yaml
 - takeScreenshot: ${SCREENSHOT_DIR}/restored-from-trash
-- runFlow: ../common/go-back.yaml
+- tapOn:
+    text: Archive
+    enabled: true
+    retryTapIfNoChange: false
+- tapOn:
+    text: Undo
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: Compose message
+    timeout: 30000
+- extendedWaitUntil:
+    visible: ".*Maestro round trip.*"
+    timeout: 30000
 - tapOn: Settings
 - runFlow:
     file: ../common/select-settings-page.yaml

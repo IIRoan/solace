@@ -16,6 +16,7 @@ import {
   AuthenticatedChrome,
   NavigationGuard,
 } from "@workspace/native-core/providers/NavigationGuard";
+import { FirstRunPrompts } from "@workspace/native-core/components/FirstRunPrompts";
 import type { NotificationExtensionSecrets } from "@workspace/native-core/hooks/use-notification-extension-sync";
 import {
   NATIVE_ROOT_NON_GESTURE_SCREEN_OPTIONS,
@@ -36,6 +37,12 @@ import {
 const NOTIFICATION_EXTENSION_SECRETS: NotificationExtensionSecrets = {
   mailAuth: true,
   notificationKey: false,
+};
+
+/** Shown before iOS asks for permission; the notification extension looks up the sender and subject. */
+const NOTIFICATION_PRIMER = {
+  title: "New mail notifications",
+  body: "Solace can tell you when mail arrives. The notification that passes through Apple doesn't name the sender or subject. This iPhone looks those up itself.",
 };
 
 function RootLayout() {
@@ -79,6 +86,7 @@ function RootLayout() {
                               <AuthenticatedChrome>
                                 <CommandPalette />
                                 <MailTrustReview />
+                                <FirstRunPrompts notifications={NOTIFICATION_PRIMER} />
                               </AuthenticatedChrome>
                             </CommandPaletteProvider>
                           </MailComposeProvider>

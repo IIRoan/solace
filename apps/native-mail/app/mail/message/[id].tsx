@@ -10,7 +10,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppScreen } from "@workspace/native-core/components/layout/AppScreen";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
   isCurrentUserMailAddress,
@@ -31,11 +30,12 @@ import {
 } from "@/lib/mail/attachment-cache";
 import { MailZoomScrollView } from "@/components/mail/MailZoomScrollView";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import { AttachmentPreviewModal } from "@/components/mail/AttachmentPreviewModal";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useMailCompose } from "@/providers/MailComposeProvider";
 import { useMailSelection } from "@/providers/MailSelectionProvider";
-import { MAIL_HOME_ROUTE } from "@/lib/mail-routes";
+import { leaveReader } from "@/lib/mail-routes";
 import { MailReaderToolbar } from "@/components/mail/MailReaderToolbar";
 import { MAIL_BAR_TOAST_OFFSET } from "@/components/mail/mail-bottom-action-bar-layout";
 import { MailReaderHeader } from "@/components/mail/MailReaderHeader";
@@ -120,18 +120,11 @@ export default function MailMessageScreen() {
     if (isDraftMessage(message, null, runtime.mailboxes)) {
       openedDraftRef.current = message.id;
       openCompose({ mode: "draft", messageId: message.id });
-      if (canGoBack()) {
-        back();
-      } else {
-        replace(MAIL_HOME_ROUTE as never);
-      }
+      leaveReader({ back, canGoBack, replace });
     }
   }, [back, canGoBack, message, openCompose, replace, runtime]);
 
-  const closeReader = () => {
-    if (canGoBack()) back();
-    else replace(MAIL_HOME_ROUTE as never);
-  };
+  const closeReader = () => leaveReader({ back, canGoBack, replace });
 
   // Decrypting unlocks the vault, so refresh label names/colors from its backup.
   useEffect(() => {
@@ -264,20 +257,12 @@ function MailReaderState({
   const styles = createStyles(theme);
   if (content.message) return children;
   if (content.isMessageLoading) return <CenteredLoader theme={theme} />;
+  if (content.isMessageError) {
+    return <LoadError title="Couldn't load this message" onRetry={content.retryMessage} />;
+  }
   return (
     <View style={styles.centered}>
-      {content.isMessageError ? (
-        <Feather
-          name="alert-triangle"
-          size={36}
-          color={theme.colors.destructive}
-        />
-      ) : null}
-      <Text style={styles.mutedText}>
-        {content.isMessageError
-          ? getErrorMessage(content.messageError, "Failed to load message")
-          : "Message not found."}
-      </Text>
+      <Text style={styles.mutedText}>Message not found.</Text>
     </View>
   );
 }

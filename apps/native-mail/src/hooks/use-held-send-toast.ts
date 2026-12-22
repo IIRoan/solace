@@ -9,21 +9,30 @@ import {
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import {
+  captureSessionDataScope,
+  isSessionDataScopeCurrent,
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
+import { holdOutgoingMessage } from "@/lib/mail/outgoing-messages";
 import { useMailListSettings } from "./use-mail-list-settings";
 
 /** The send is canceled but its copy stayed in Sent; Retry moves it to Drafts again. */
 export function useCopyInSentToast() {
   const { toast } = useToast();
   const announce = (moveToDrafts: () => Promise<void>) => {
-    const retry = () => {
-      moveToDrafts().then(
-        () => toast("Moved to Drafts.", "success"),
-        () => announce(moveToDrafts),
-      );
+    const session = captureSessionDataScope();
+    const inSession = (act: () => void) => () => {
+      if (isSessionDataScopeCurrent(session)) act();
     };
+    const retry = inSession(() => {
+      moveToDrafts().then(
+        inSession(() => toast("Moved to Drafts.", "success")),
+        inSession(() => announce(moveToDrafts)),
+      );
+    });
     toast(CANCELED_SEND_IN_SENT_NOTICE, "error", { action: { label: "Retry", onPress: retry } });
   };
   return announce;
@@ -41,7 +50,8 @@ export function useHeldSendToast(
   const { settings } = useMailListSettings();
   const announceCopyInSent = useCopyInSentToast();
 
-  const undo = async (receipt: SentJmapMessage, reopen: ComposeRequest) => {
+  const undo = async (receipt: SentJmapMessage, reopen: ComposeRequest, isSessionCurrent: () => boolean) => {
+    if (!isSessionCurrent()) return;
     const draftsMailboxId = getPrimaryMailboxId(runtime?.mailboxes ?? [], "drafts");
     if (!runtime || !draftsMailboxId) throw new Error("Your mailbox is not connected.");
     const result = await runtime.client.cancelHeldSubmission(runtime.session, {
@@ -50,6 +60,7 @@ export function useHeldSendToast(
       draftsMailboxId,
     });
     await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailScheduledSends() });
+    if (!isSessionCurrent()) return;
     if (result === "sent") {
       toast("Too late to undo. The message was sent.", "info");
       return;
@@ -59,14 +70,20 @@ export function useHeldSendToast(
         runtime.client.moveCanceledSendToDrafts(runtime.session, { copyEmailId: receipt.emailId, draftsMailboxId }),
       );
     }
+    // Counted until compose shows it, which waits while another message is being written.
+    holdOutgoingMessage(queryClient, `undone:${receipt.submissionId}`, reopen);
     openCompose(reopen);
   };
 
   return ({ hold, receipt, reopen }: { hold: MailSendHold; receipt: SentJmapMessage; reopen: ComposeRequest }) => {
+    const session = captureSessionDataScope();
+    const isSessionCurrent = () => isSessionDataScopeCurrent(session);
     const action = {
       label: "Undo",
       onPress: () => {
-        undo(receipt, reopen).catch(() => toast("Could not cancel the send.", "error"));
+        undo(receipt, reopen, isSessionCurrent).catch(() => {
+          if (isSessionCurrent()) toast("Could not cancel the send.", "error");
+        });
       },
     };
     if ("forSeconds" in hold) {

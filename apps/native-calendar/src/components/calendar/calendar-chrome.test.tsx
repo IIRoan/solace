@@ -106,6 +106,23 @@ it("opens the date drawer, calendars and account from the header", () => {
   expect(container.textContent).toBe("January 2027");
 });
 
+it("keeps Today one tap away in the header when Lists has its place in the bottom bar", () => {
+  const onTodayPress = jest.fn();
+  render(
+    <CalendarTopToolbar
+      currentDate={new Date(2026, 10, 3)}
+      timezone="Europe/Amsterdam"
+      onTodayPress={onTodayPress}
+      onOpenDrawer={jest.fn()}
+      onOpenCalendars={jest.fn()}
+      onOpenAccount={jest.fn()}
+    />,
+  );
+  expect(container.querySelector('button[aria-label="Go to today"]')?.textContent).toBe("3");
+  press("Go to today");
+  expect(onTodayPress).toHaveBeenCalledTimes(1);
+});
+
 it("goes to today, searches and creates from the bottom bar", () => {
   const onTodayPress = jest.fn();
   const onSearchPress = jest.fn();

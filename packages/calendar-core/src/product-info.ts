@@ -23,9 +23,17 @@ export const RECOVERY_KIT_NOTICE =
 export const RECOVERY_KIT_RENEWAL_NOTICE =
   "Your previous recovery kit no longer works. Create a new kit and save it somewhere safe.";
 
+/** Shown once after sign-up, before the kit can be created. */
+export const RECOVERY_KIT_FIRST_RUN_NOTICE =
+  "Solace can't unlock your encrypted data if you forget your password. A recovery kit can. You can also create one later in Settings, under Security.";
+
 /** After a recovery the used kit is gone, so the next sign-in asks for a new one. */
 export const RECOVERY_KIT_USED_NOTICE =
   "Your recovery kit was used up. Create a new one in Settings, under Security.";
+
+/** What deleting an account removes, beside the password both apps ask for first. */
+export const DELETE_ACCOUNT_NOTICE =
+  "This permanently deletes your account, your mailbox and all its mail, your calendars, events, passkeys and settings. It can't be undone. Enter your password to confirm.";
 
 /** A session that cannot open the account key ends; signing in with the password opens it again. */
 export const SIGN_IN_TO_UNLOCK_NOTICE =

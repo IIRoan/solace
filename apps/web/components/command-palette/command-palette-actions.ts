@@ -1,6 +1,7 @@
 import { createLogger } from "@workspace/logger";
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  isApiError,
   solaceProfileImageQueryKey,
   type UpdateSettingsRequest,
   type UserSettings,
@@ -8,11 +9,15 @@ import {
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { changePasswordWithEnvelope } from "@workspace/calendar-client";
-import { authClient, signOut } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
+import { signOutAndClearLocalState } from "@/lib/auth-local-state";
 import { e2eeApiService } from "@/lib/e2ee-api-service";
-import { createPasswordEnvelope } from "@/lib/e2ee-crypto";
+import { createPasswordEnvelope, deriveAuthKey } from "@/lib/e2ee-crypto";
 import { getEncryptionSession } from "@/lib/e2ee-payloads";
-import { rememberStoredDeviceEnvelopeSalt } from "@/lib/e2ee-storage";
+import {
+  deleteStoredE2eeDevice,
+  rememberStoredDeviceEnvelopeSalt,
+} from "@/lib/e2ee-storage";
 
 const log = createLogger("command-palette");
 
@@ -67,21 +72,32 @@ export async function persistSettingsReset(input: {
   }
 }
 
+/** Throws when the account still exists, so the prompt that asked for the password can say why. */
 export async function persistAccountDeletion(input: {
   queryClient: QueryClient;
-}): Promise<{ ok: true } | { ok: false }> {
-  try {
-    await calendarApiService.deleteAccount();
-    input.queryClient.clear();
-    try {
-      await signOut();
-    } catch {
-      // The session may already be invalid after the account is removed.
-    }
-    return { ok: true };
-  } catch (err) {
-    log.error("Failed to delete account", sanitizeContext({ error: err }));
-    return { ok: false };
+  userId: string | null;
+  email: string | null;
+  password: string;
+}): Promise<void> {
+  if (!input.userId || !input.email) {
+    throw new Error("Your session is unavailable. Reload the page and try again.");
+  }
+  const currentPassword = await deriveAuthKey(input.password, input.email);
+  const confirmed = await calendarApiService.deleteAccount({ currentPassword }).then(
+    () => true,
+    (error: unknown) => {
+      // The session ends with the account, so a 401 is what a retry hears after a lost answer.
+      if (isApiError(error) && error.statusCode === 401) return false;
+      throw error;
+    },
+  );
+  input.queryClient.clear();
+  await signOutAndClearLocalState();
+  // Only a confirmed deletion makes a key no envelope is known to hold useless; an expired session may still need it.
+  if (confirmed) {
+    await deleteStoredE2eeDevice(input.userId).catch((error: unknown) => {
+      log.warn("Failed to remove the local device key", sanitizeContext({ error }));
+    });
   }
 }
 

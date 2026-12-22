@@ -6,11 +6,13 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 export const userSettingsQueryOptions = queryOptions({
   queryKey: QUERY_KEYS.settings(),
   queryFn: () => calendarApiService.getUserSettings(),
+  refetchOnWindowFocus: true,
 });
 
 export const calendarsQueryOptions = queryOptions({
   queryKey: QUERY_KEYS.calendars(),
   queryFn: () => calendarApiService.getCalendars(),
+  refetchOnWindowFocus: true,
 });
 
 function keepInstant(previous: Date, next: Date): Date {

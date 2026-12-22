@@ -31,7 +31,10 @@ import { scheduleOnRN } from "react-native-worklets";
 import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { SheetScrollFocusProvider } from "@workspace/native-core/components/BottomSheet";
+import {
+  SheetScrollFocusProvider,
+  useIsSheetLocked,
+} from "@workspace/native-core/components/BottomSheet";
 import { HeaderIconButton } from "@workspace/native-core/components/layout/HeaderIconButton";
 import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import {
@@ -163,11 +166,12 @@ export function SheetPageStack({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { width: screenWidth } = useWindowDimensions();
   const { stack, topIndex, position, push, pop, animatePopTo } = state;
+  const locked = useIsSheetLocked();
 
   const backGesture = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(topIndex > 0)
+        .enabled(topIndex > 0 && !locked)
         .activeOffsetX(12)
         .failOffsetX(-12)
         .failOffsetY([-12, 12])
@@ -194,7 +198,7 @@ export function SheetPageStack({
             });
           }
         }),
-    [animatePopTo, position, screenWidth, topIndex],
+    [animatePopTo, locked, position, screenWidth, topIndex],
   );
 
   const navigator = useMemo(() => ({ push, back: pop }), [push, pop]);
@@ -278,12 +282,13 @@ export function SheetSubPage({
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { back } = useSheetPageNavigator();
+  const locked = useIsSheetLocked();
 
   return (
     <View style={styles.page}>
       <View style={styles.pageHeader}>
         {backLabel ? (
-          <HeaderIconButton name="chevron-left" onPress={back} accessibilityLabel={backLabel} />
+          <HeaderIconButton name="chevron-left" onPress={back} disabled={locked} accessibilityLabel={backLabel} />
         ) : (
           <View style={styles.pageHeaderSpacer} />
         )}

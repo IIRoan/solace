@@ -123,6 +123,16 @@ impl Agent {
             .await
     }
 
+    pub async fn delete_with(&mut self, path: &str, body: Value) -> Result<ApiResponse> {
+        self.send(
+            Method::DELETE,
+            path,
+            Some(body),
+            &CURRENT_ENCRYPTION_HEADERS,
+        )
+        .await
+    }
+
     pub async fn post(&mut self, path: &str, body: Value) -> Result<ApiResponse> {
         self.send(Method::POST, path, Some(body), &CURRENT_ENCRYPTION_HEADERS)
             .await

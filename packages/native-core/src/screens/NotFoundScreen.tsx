@@ -8,6 +8,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
@@ -15,6 +16,7 @@ import {
   AUTH_SIGN_IN_ROUTE,
   SETTINGS_ROUTE,
 } from "@workspace/native-core/lib/auth-routing";
+import { confirmSignOut } from "@workspace/native-core/lib/confirm-sign-out";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { ThemeTokens } from "@workspace/design-tokens";
 
@@ -27,22 +29,22 @@ export function NotFoundScreen({
   homeLabel: string;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { signOut, isAuthenticated } = useAuth();
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
-  const handleSignOut = useCallback(async () => {
-    setIsSigningOut(true);
-    try {
-      await signOut();
-      router.replace(AUTH_SIGN_IN_ROUTE);
-    } catch {
-      // Best-effort — navigation guard will redirect anyway.
-    } finally {
-      setIsSigningOut(false);
-    }
-  }, [signOut, router]);
+  const handleSignOut = useCallback(() => {
+    confirmSignOut(queryClient, () => {
+      setIsSigningOut(true);
+      signOut()
+        .then(() => router.replace(AUTH_SIGN_IN_ROUTE))
+        // The navigation guard redirects anyway.
+        .catch(() => undefined)
+        .finally(() => setIsSigningOut(false));
+    });
+  }, [queryClient, signOut, router]);
 
   return (
     <SafeAreaView style={styles.flex} edges={["top", "bottom"]}>

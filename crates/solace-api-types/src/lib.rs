@@ -40,6 +40,7 @@ pub use common::{ErrorResponse, SuccessMessage, Timestamp};
     account::InviteClaimResult,
     account::InviteClaimed,
     account::InviteClaimRefused,
+    account::DeleteAccountRequest,
     account::DeleteAccountResponse,
     account::EmailAvailabilityQuery,
     account::InviteTokenQuery,

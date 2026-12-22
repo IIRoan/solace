@@ -16,6 +16,7 @@ import {
 } from "@workspace/calendar-core/product-info";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
+import { useSheetLock } from "@workspace/native-core/components/BottomSheet";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
@@ -27,7 +28,13 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 
 /** Creates a recovery kit behind the current password and shows its key once; the key is never written anywhere. */
-export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
+export function RecoveryKitPage({
+  onClose,
+  cancelLabel = "Cancel",
+}: {
+  onClose: () => void;
+  cancelLabel?: string;
+}) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { toast } = useToast();
@@ -35,6 +42,8 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState("");
   const recoveryKey = createMutation.data;
   const exists = statusQuery.data?.exists === true;
+  // The server keeps the kit from the moment it is asked for one, and its key is shown only here.
+  useSheetLock(createMutation.isPending || Boolean(recoveryKey));
 
   const close = () => {
     createMutation.reset();
@@ -163,7 +172,12 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
             pending={deleteMutation.isPending}
           />
         ) : null}
-        <SheetButton label="Cancel" variant="secondary" onPress={close} />
+        <SheetButton
+          label={cancelLabel}
+          variant="secondary"
+          onPress={close}
+          disabled={createMutation.isPending}
+        />
       </View>
     </View>
   );

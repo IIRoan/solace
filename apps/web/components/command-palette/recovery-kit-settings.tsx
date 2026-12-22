@@ -33,6 +33,8 @@ type KitState =
       saved: boolean;
     };
 
+type PasswordState = Extract<KitState, { stage: "password" }>;
+
 type KitAction =
   | { type: "open" }
   | { type: "password"; value: string }
@@ -43,11 +45,17 @@ type KitAction =
   | { type: "close" };
 
 const IDLE: KitState = { stage: "idle" };
+const PASSWORD: PasswordState = {
+  stage: "password",
+  password: "",
+  pending: false,
+  error: null,
+};
 
 function reducer(state: KitState, action: KitAction): KitState {
   switch (action.type) {
     case "open":
-      return { stage: "password", password: "", pending: false, error: null };
+      return PASSWORD;
     case "password":
       return state.stage === "password"
         ? { ...state, password: action.value, error: null }
@@ -137,14 +145,21 @@ function statusText(
   return `${formatSavedDate(status.data.createdAt)} · The only way back in without your password`;
 }
 
+/** Creating the kit removed the field that had focus, so a screen reader is taken to what replaced it. */
+function focusOnMount(node: HTMLElement | null) {
+  node?.focus();
+}
+
 function ShownKit({
   recoveryKey,
   saved,
   dispatch,
+  onDone,
 }: {
   recoveryKey: string;
   saved: boolean;
   dispatch: (action: KitAction) => void;
+  onDone: () => void;
 }) {
   const copy = () => {
     navigator.clipboard.writeText(recoveryKey).then(
@@ -156,6 +171,13 @@ function ShownKit({
 
   return (
     <div className="py-2">
+      <h3
+        ref={focusOnMount}
+        tabIndex={-1}
+        className="mb-1.5 text-[13px] font-medium text-muted-foreground"
+      >
+        Your recovery key
+      </h3>
       <p
         aria-label="Recovery key"
         className="select-all break-all rounded-lg bg-muted px-3 py-3 text-center font-mono text-[15px] tracking-wide text-foreground ring-1 ring-inset ring-border/70"
@@ -194,7 +216,7 @@ function ShownKit({
           variant="primary"
           disabled={!saved}
           onClick={() => {
-            dispatch({ type: "close" });
+            onDone();
             toast.success("Recovery kit ready.");
           }}
         >
@@ -205,11 +227,79 @@ function ShownKit({
   );
 }
 
-/** The recovery kit row: creating one needs the current password, and the key is shown once and never kept. */
-export function RecoveryKitSettings() {
+function KitPasswordForm({
+  state,
+  replacesKit,
+  cancelLabel,
+  dispatch,
+  onSubmit,
+  onCancel,
+}: {
+  state: PasswordState;
+  replacesKit: boolean;
+  cancelLabel: string;
+  dispatch: (action: KitAction) => void;
+  onSubmit: (event: React.FormEvent) => void;
+  onCancel: () => void;
+}) {
   const fieldId = useId();
+
+  return (
+    <form onSubmit={onSubmit}>
+      <PaletteField
+        label="Current password"
+        htmlFor={`${fieldId}-current`}
+        hint={
+          replacesKit
+            ? "A new kit replaces the earlier one, which stops working."
+            : undefined
+        }
+      >
+        <input
+          id={`${fieldId}-current`}
+          type="password"
+          value={state.password}
+          onChange={(event) =>
+            dispatch({ type: "password", value: event.target.value })
+          }
+          autoComplete="current-password"
+          aria-invalid={state.error ? true : undefined}
+          disabled={state.pending}
+          className={PALETTE_INPUT_CLASS}
+        />
+        {state.error ? (
+          <p role="alert" className="text-[13px] text-destructive">
+            {state.error}
+          </p>
+        ) : null}
+      </PaletteField>
+      <PaletteFormActions>
+        <PaletteButton
+          variant="ghost"
+          onClick={onCancel}
+          disabled={state.pending}
+        >
+          {cancelLabel}
+        </PaletteButton>
+        <PaletteButton type="submit" variant="primary" loading={state.pending}>
+          Create recovery kit
+        </PaletteButton>
+      </PaletteFormActions>
+    </form>
+  );
+}
+
+/** The recovery kit row, or with `onClose` its form alone: creating one needs the current password, and the key is shown once and never kept. */
+export function RecoveryKitSettings({
+  onClose,
+  onCreated,
+}: {
+  onClose?: () => void;
+  onCreated?: () => void;
+}) {
   const { status, create, remove } = useRecoveryKit();
-  const [state, dispatch] = useReducer(reducer, IDLE);
+  const [state, dispatch] = useReducer(reducer, onClose ? PASSWORD : IDLE);
+  const close = onClose ?? (() => dispatch({ type: "close" }));
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -220,7 +310,10 @@ export function RecoveryKitSettings() {
     }
     dispatch({ type: "submit" });
     create(state.password).then(
-      (recoveryKey) => dispatch({ type: "created", recoveryKey }),
+      (recoveryKey) => {
+        dispatch({ type: "created", recoveryKey });
+        onCreated?.();
+      },
       (error: unknown) => {
         const message = getAccountSettingsErrorMessage(error);
         dispatch({ type: "fail", text: message });
@@ -276,53 +369,21 @@ export function RecoveryKitSettings() {
         </PaletteSettingRow>
       ) : null}
       {state.stage === "password" ? (
-        <form onSubmit={submit}>
-          <PaletteField
-            label="Current password"
-            htmlFor={`${fieldId}-current`}
-            hint="A new kit replaces any earlier one, which stops working."
-          >
-            <input
-              id={`${fieldId}-current`}
-              type="password"
-              value={state.password}
-              onChange={(event) =>
-                dispatch({ type: "password", value: event.target.value })
-              }
-              autoComplete="current-password"
-              aria-invalid={state.error ? true : undefined}
-              disabled={state.pending}
-              className={PALETTE_INPUT_CLASS}
-            />
-            {state.error ? (
-              <p role="alert" className="text-[13px] text-destructive">
-                {state.error}
-              </p>
-            ) : null}
-          </PaletteField>
-          <PaletteFormActions>
-            <PaletteButton
-              variant="ghost"
-              onClick={() => dispatch({ type: "close" })}
-              disabled={state.pending}
-            >
-              Cancel
-            </PaletteButton>
-            <PaletteButton
-              type="submit"
-              variant="primary"
-              loading={state.pending}
-            >
-              Create recovery kit
-            </PaletteButton>
-          </PaletteFormActions>
-        </form>
+        <KitPasswordForm
+          state={state}
+          replacesKit={status.data?.exists === true}
+          cancelLabel={onClose ? "Not now" : "Cancel"}
+          dispatch={dispatch}
+          onSubmit={submit}
+          onCancel={close}
+        />
       ) : null}
       {state.stage === "shown" ? (
         <ShownKit
           recoveryKey={state.recoveryKey}
           saved={state.saved}
           dispatch={dispatch}
+          onDone={close}
         />
       ) : null}
     </div>

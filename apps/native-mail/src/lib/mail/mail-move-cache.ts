@@ -5,6 +5,11 @@ import {
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
+  captureSessionDataScope,
+  isSessionDataScopeCurrent,
+  type SessionDataScope,
+} from "@workspace/native-core/lib/session-data-lifecycle";
+import {
   flattenMailboxMessagesCache,
   insertMessagesIntoMailboxCache,
   removeMessagesFromMailboxCache,
@@ -13,14 +18,23 @@ import {
 } from "./mail-message-cache";
 import type { JmapEmailMessage } from "./types";
 
+/** Shared by every move, so lists wait for the last of several quick ones instead of bringing the others back. */
+export const MAIL_MOVE_MUTATION_KEY = ["mail-move"] as const;
+
 /** Cache state captured before a move or delete, used to roll back a failure or undo a finished move. */
 export interface MailMoveSnapshot {
+  session: SessionDataScope | null;
   messageIds: string[];
   messages: JmapEmailMessage[];
   restores: MailMailboxRestore[];
   previousLists: [QueryKey, MailboxMessagesCacheData][];
   previousDetails: [QueryKey, JmapEmailMessage][];
   targetMailboxId: string | null;
+}
+
+/** False once the account that moved the mail has left: its mail never returns to the cleared cache, and its toasts stay silent. */
+export function isMoveSessionCurrent(snapshot: MailMoveSnapshot | undefined): boolean {
+  return snapshot === undefined || isSessionDataScopeCurrent(snapshot.session);
 }
 
 function isTargetListKey(key: QueryKey, targetMailboxId: string | null) {
@@ -43,12 +57,13 @@ export function beginOptimisticMove(
     if (detail) {
       found.set(messageId, detail);
       previousDetails.push([QUERY_KEYS.mailMessage(messageId), detail]);
-      queryClient.setQueryData(
-        QUERY_KEYS.mailMessage(messageId),
-        targetMailboxId
-          ? { ...detail, mailboxIds: { [targetMailboxId]: true } }
-          : null,
-      );
+      // A message being deleted stays readable while its reader slides away.
+      if (targetMailboxId) {
+        queryClient.setQueryData(QUERY_KEYS.mailMessage(messageId), {
+          ...detail,
+          mailboxIds: { [targetMailboxId]: true },
+        });
+      }
     }
   }
   const previousLists: MailMoveSnapshot["previousLists"] = [];
@@ -77,6 +92,7 @@ export function beginOptimisticMove(
     return message ? [message] : [];
   });
   return {
+    session: captureSessionDataScope(),
     messageIds,
     messages,
     restores: collectMailboxRestores(messages),
@@ -86,37 +102,48 @@ export function beginOptimisticMove(
   };
 }
 
+/** Puts back only this move's messages, so a failure never revives mail moved after it. */
 export function rollbackOptimisticMove(
   queryClient: QueryClient,
   snapshot: MailMoveSnapshot | undefined,
 ) {
-  if (!snapshot) return;
-  for (const [key, data] of snapshot.previousLists) {
-    queryClient.setQueryData(key, data);
-  }
-  for (const [key, data] of snapshot.previousDetails)
-    queryClient.setQueryData(key, data);
+  if (snapshot) reinsertUndoneMessages(queryClient, snapshot);
 }
 
-export function invalidateMoveLists(
+/** Marks what the move touched as stale; the last of several overlapping moves refetches what all of them left stale. */
+export async function invalidateMoveLists(
   queryClient: QueryClient,
   snapshot: MailMoveSnapshot | undefined,
 ) {
+  if (!isMoveSessionCurrent(snapshot)) return;
   if (!snapshot) {
     return queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.mailMessagesAll(),
     });
   }
-  const keys: QueryKey[] = [
-    ...snapshot.previousLists.map(([key]) => key),
-    ...snapshot.previousDetails.map(([key]) => key),
-  ];
+  const lists: QueryKey[] = snapshot.previousLists.map(([key]) => key);
+  const details: QueryKey[] = snapshot.previousDetails.map(([key]) => key);
   if (snapshot.targetMailboxId) {
-    keys.push(QUERY_KEYS.mailMessages(snapshot.targetMailboxId));
+    lists.push(QUERY_KEYS.mailMessages(snapshot.targetMailboxId));
   }
-  return Promise.all(
-    keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  const othersPending =
+    queryClient.isMutating({ mutationKey: MAIL_MOVE_MUTATION_KEY }) > 1;
+  await Promise.all(
+    [...lists, ...details].map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey, refetchType: "none" }),
+    ),
   );
+  if (othersPending) return;
+  const refetchStale = (queryKey: QueryKey) =>
+    queryClient.refetchQueries({
+      queryKey,
+      type: "active",
+      predicate: (query) => query.state.isInvalidated,
+    });
+  await Promise.all([
+    refetchStale(QUERY_KEYS.mailMessagesAll()),
+    ...(snapshot.targetMailboxId === null ? [] : details.map(refetchStale)),
+  ]);
 }
 
 /** Puts undone messages back into the lists they left and drops them from the target list. */
@@ -124,6 +151,7 @@ export function reinsertUndoneMessages(
   queryClient: QueryClient,
   snapshot: MailMoveSnapshot,
 ) {
+  if (!isMoveSessionCurrent(snapshot)) return;
   const idSet = new Set(snapshot.messageIds);
   for (const [key, data] of snapshot.previousDetails)
     queryClient.setQueryData(key, data);

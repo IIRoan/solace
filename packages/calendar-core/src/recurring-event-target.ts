@@ -28,6 +28,25 @@ export function storedEventId(id: string): string {
   return occurrenceMatch ? id.slice(0, -occurrenceMatch[0].length) : id;
 }
 
+/** The occurrence an id names, read from its series row, whose own dates belong to the first occurrence. */
+export function occurrenceOfSeries(
+  series: CalendarEvent,
+  occurrenceId: string,
+): CalendarEvent {
+  const date = occurrenceId.match(OCCURRENCE_ID_SUFFIX)?.[1];
+  const start = date ? new Date(date) : new Date(series.start);
+  const duration =
+    new Date(series.end).getTime() - new Date(series.start).getTime();
+  return {
+    ...series,
+    id: occurrenceId,
+    parentEventId: series.id,
+    isRecurringInstance: true,
+    start,
+    end: new Date(start.getTime() + duration),
+  };
+}
+
 function toIsoInstant(value: Date | string): string {
   return (value instanceof Date ? value : new Date(value)).toISOString();
 }

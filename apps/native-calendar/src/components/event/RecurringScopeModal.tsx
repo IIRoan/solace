@@ -7,6 +7,12 @@ import type { EventSheetStyles } from "./event-sheet-styles";
 
 export type RecurringScope = RecurrenceEditScope & RecurrenceDeleteScope;
 
+const TITLES = {
+  edit: "Edit recurring event",
+  reschedule: "Reschedule recurring event",
+  delete: "Delete recurring event",
+};
+
 const SCOPE_OPTIONS: { label: string; scope: RecurringScope }[] = [
   { label: "This occurrence", scope: "this_only" },
   { label: "This and future", scope: "this_and_future" },
@@ -20,7 +26,7 @@ export function RecurringScopeModal({
   onSelect,
   onClose,
 }: {
-  action: "edit" | "delete";
+  action: keyof typeof TITLES;
   visible: boolean;
   styles: EventSheetStyles;
   onSelect: (scope: RecurringScope) => void;
@@ -40,9 +46,7 @@ export function RecurringScopeModal({
           onStartShouldSetResponder={() => true}
         >
           <Text style={styles.modalTitle}>
-            {action === "edit"
-              ? "Edit recurring event"
-              : "Delete recurring event"}
+            {TITLES[action]}
           </Text>
           {SCOPE_OPTIONS.map((option) => (
             <Pressable

@@ -15,7 +15,7 @@ import {
  * candidate ordering, cache behaviour, error propagation, and logging.
  */
 
-import { buildOutgoingMimeMessage, resolveMailServerPolicy, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
+import { buildOutgoingMimeMessage, JmapHttpStatusError, resolveMailServerPolicy, MAX_PGP_DECRYPT_BYTES } from "@workspace/calendar-core";
 import {
   ensureVaultLoaded,
   decryptMailMessage,
@@ -25,16 +25,18 @@ import {
   releaseVaultUnlock,
   isVaultLoaded,
   isMailVaultCurrent,
+  saveVaultLabels,
   type MailDecryptResult,
 } from "./mail-crypto";
 import type { MailRuntime } from "./mail-runtime";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
+const mockLogWarn = jest.fn();
 jest.mock("@workspace/logger", () => ({
   createLogger: () => ({
     debug: jest.fn(),
-    warn: jest.fn(),
+    warn: (...args: unknown[]) => mockLogWarn(...args),
     error: jest.fn(),
     info: jest.fn(),
   }),
@@ -74,6 +76,7 @@ jest.mock("./native-vault-crypto", () => {
   return {
     ...actual,
     unlockEncryptedMailVault: (...args: unknown[]) => mockUnlockVault(...args),
+    createEncryptedMailVault: async () => ({ encryptedVaultB64: "resealed==", kdf: "argon2id", kdfParams: MOCK_VAULT_BACKUP.kdfParams }),
   };
 });
 
@@ -584,6 +587,18 @@ describe("mail-crypto", () => {
       );
     });
 
+    it("lets a send in progress go on while a label is saved, and still ends it at sign-out", async () => {
+      mockSuccessfulVaultLoad(3);
+      const sending = await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockResolvedValue({});
+      await saveVaultLabels(() => [{ id: "work", name: "Work", color: "blue" }]);
+
+      expect(await ensureVaultLoaded()).not.toBe(sending);
+      expect(isMailVaultCurrent(sending)).toBe(true);
+      await closeSessionData();
+      expect(isMailVaultCurrent(sending)).toBe(false);
+    });
+
     it("invalidates the opened vault when the cache is cleared", async () => {
       mockSuccessfulVaultLoad();
       const opened = await ensureVaultLoaded();
@@ -690,23 +705,26 @@ describe("mail-crypto", () => {
       await expect(decryptPgpMimeMessage(buildRuntime(), "msg-limit", MOCK_BODY_STRUCTURE)).rejects.toThrow("too many lines to open");
     });
 
-    it("throws when ciphertext blobId cannot be located", async () => {
+    it("says in plain words that the ciphertext cannot be located", async () => {
       mockExtractBlobId.mockReturnValue(null);
 
       const runtime = buildRuntime();
       await expect(
         decryptPgpMimeMessage(runtime, "msg-mime-004", MOCK_BODY_STRUCTURE as any),
-      ).rejects.toThrow(/ciphertext blob/i);
+      ).rejects.toThrow(/^This message's encrypted content could not be found\.$/);
     });
 
-    it("throws when blob fetch fails", async () => {
+    it.each([
+      [new Error("Network timeout"), "This message's encrypted content could not be loaded. Check your connection and try again.", { errorName: "Error", statusCode: undefined }],
+      [new JmapHttpStatusError(404, "Not here: blob-xyz"), "This message is no longer in your mailbox. It may have been deleted on another device.", { errorName: "JmapHttpStatusError", statusCode: 404 }],
+    ])("says why the ciphertext did not load and logs only the kind of failure: %s", async (failure, sentence, logged) => {
       mockExtractBlobId.mockReturnValue("blob-xyz");
-      mockGetBlobAsText.mockRejectedValueOnce(new Error("Network timeout"));
+      mockGetBlobAsText.mockRejectedValueOnce(failure);
+      mockLogWarn.mockClear();
 
-      const runtime = buildRuntime();
-      await expect(
-        decryptPgpMimeMessage(runtime, "msg-mime-005", MOCK_BODY_STRUCTURE as any),
-      ).rejects.toThrow(/Network timeout/);
+      await expect(decryptPgpMimeMessage(buildRuntime(), "msg-mime-005", MOCK_BODY_STRUCTURE)).rejects.toThrow(new Error(sentence));
+      expect(mockLogWarn.mock.calls).toEqual([[expect.any(String), logged]]);
+      expect(JSON.stringify(mockLogWarn.mock.calls)).not.toMatch(/Network timeout|Not here|blob-xyz|msg-mime-005/);
     });
   });
 });

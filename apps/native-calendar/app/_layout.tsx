@@ -19,6 +19,7 @@ import {
   AuthenticatedChrome,
   NavigationGuard,
 } from "@workspace/native-core/providers/NavigationGuard";
+import { FirstRunPrompts } from "@workspace/native-core/components/FirstRunPrompts";
 import type { NotificationExtensionSecrets } from "@workspace/native-core/hooks/use-notification-extension-sync";
 import {
   NATIVE_ROOT_NON_GESTURE_SCREEN_OPTIONS,
@@ -45,6 +46,12 @@ const CALENDAR_AUTH_LIFECYCLE: AuthLifecycle = {
   onSignedOut: async () => {
     await Promise.all([clearIcsExportCache(), clearSealedLists()]);
   },
+};
+
+/** Shown before iOS asks for permission; the reminder's title is decrypted by the notification extension. */
+const NOTIFICATION_PRIMER = {
+  title: "Event reminders",
+  body: "Solace can remind you before an event starts. The notification that passes through Apple doesn't name the event. This iPhone fills in the title itself.",
 };
 
 function RootLayout() {
@@ -89,6 +96,7 @@ function RootLayout() {
                               </Stack>
                               <AuthenticatedChrome>
                                 <CommandPalette />
+                                <FirstRunPrompts notifications={NOTIFICATION_PRIMER} />
                               </AuthenticatedChrome>
                             </CommandPaletteProvider>
                           </SheetProvider>

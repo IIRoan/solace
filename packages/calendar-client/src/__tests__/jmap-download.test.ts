@@ -125,3 +125,9 @@ it("bounds network retries and never returns a truncated transfer", async () => 
     jest.useRealTimers();
   }
 });
+
+it("names the status of a blob the server no longer has, without asking again", async () => {
+  const fetchRange = jest.fn(async () => new Response(null, { status: 404 }));
+  await expect(downloadJmapBlob(fetchRange, subscribe)).rejects.toMatchObject({ name: "JmapHttpStatusError", status: 404 });
+  expect(fetchRange).toHaveBeenCalledTimes(1);
+});

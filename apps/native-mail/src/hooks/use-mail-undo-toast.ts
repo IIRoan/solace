@@ -1,9 +1,9 @@
-import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
   useUndoMailMove,
   type MailMoveSnapshot,
 } from "@/lib/mail/use-mail";
+import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useMailListSettings } from "./use-mail-list-settings";
 
@@ -19,7 +19,7 @@ export function useMailUndoToast(runtime: MailRuntime | undefined) {
           : `Restored ${snapshot.restores.length} messages`,
       ),
     onError: (error) =>
-      toast(getErrorMessage(error, "Could not undo the move."), "error"),
+      toast(mailErrorMessage(error, "Could not undo the move."), "error"),
   });
   const duration = settings.undoToastDurationMs;
 

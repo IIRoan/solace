@@ -49,7 +49,10 @@ import type { UserKeyVault } from "./native-vault-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import { loadStalwart110MailFixtures } from "../../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
-jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+jest.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
+}));
 jest.mock("@workspace/calendar-core", () => ({
   ...jest.requireActual<typeof import("@workspace/calendar-core")>(
     "@workspace/calendar-core",

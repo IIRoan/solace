@@ -36,7 +36,9 @@ import {
 } from "@workspace/native-core/hooks/use-signup";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { ThemeToggle } from "@workspace/native-core/components/ThemeToggle";
+import { announce, useAnnounce } from "@workspace/native-core/hooks/use-announce";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { PasswordInput } from "@workspace/native-core/components/auth/PasswordInput";
 import { AppInformationLinks } from "@workspace/native-core/components/AppInformationLinks";
 
 const log = createLogger("auth:sign-up");
@@ -90,6 +92,7 @@ export function SignUpScreen() {
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  useAnnounce(serverError);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const emailRef = useRef<TextInputInstance>(null);
@@ -124,6 +127,7 @@ export function SignUpScreen() {
     if (iErr) setInviteError(iErr);
     if (pErr) setPasswordError(pErr);
     if (nErr || eErr || iErr || pErr) {
+      announce([nErr, eErr, iErr, pErr].filter(Boolean).join(". "));
       log.warn("Sign-up validation failed", {
         nameError: nErr,
         emailError: eErr,
@@ -142,6 +146,7 @@ export function SignUpScreen() {
 
       if (!availability.available) {
         setEmailError(availability.message);
+        announce(availability.message);
         return;
       }
 
@@ -152,6 +157,7 @@ export function SignUpScreen() {
       );
       if (!claim.ok) {
         setInviteError(claim.error);
+        announce(claim.error);
         return;
       }
 
@@ -214,7 +220,13 @@ export function SignUpScreen() {
 
             {serverError && (
               <View style={styles.serverErrorContainer}>
-                <Text style={styles.serverErrorText}>{serverError}</Text>
+                <Text
+                  style={styles.serverErrorText}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {serverError}
+                </Text>
               </View>
             )}
 
@@ -222,6 +234,7 @@ export function SignUpScreen() {
               <Text style={styles.label}>Name</Text>
               <TextInput
                 style={[styles.input, nameError && styles.inputError]}
+                testID="sign-up-name"
                 placeholder="Your name"
                 placeholderTextColor={theme.colors.mutedForeground}
                 value={name}
@@ -239,7 +252,15 @@ export function SignUpScreen() {
                 accessibilityLabel="Full name"
                 accessibilityHint="Enter your full name"
               />
-              {nameError && <Text style={styles.fieldError}>{nameError}</Text>}
+              {nameError && (
+                <Text
+                  style={styles.fieldError}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {nameError}
+                </Text>
+              )}
             </View>
 
             <View style={styles.fieldContainer}>
@@ -253,6 +274,7 @@ export function SignUpScreen() {
                 <TextInput
                   ref={emailRef}
                   style={styles.inputInner}
+                  testID="sign-up-email"
                   placeholder="your-name"
                   placeholderTextColor={theme.colors.mutedForeground}
                   value={desiredEmail}
@@ -271,7 +293,13 @@ export function SignUpScreen() {
                 <Text style={styles.inputSuffix}>@{signupDomain}</Text>
               </View>
               {emailError && (
-                <Text style={styles.fieldError}>{emailError}</Text>
+                <Text
+                  style={styles.fieldError}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {emailError}
+                </Text>
               )}
             </View>
 
@@ -287,6 +315,7 @@ export function SignUpScreen() {
                 <TextInput
                   ref={inviteRef}
                   style={styles.inputInner}
+                  testID="sign-up-invite"
                   placeholder="Paste your invite token"
                   placeholderTextColor={theme.colors.mutedForeground}
                   value={inviteToken}
@@ -330,25 +359,27 @@ export function SignUpScreen() {
                   )}
                 </View>
               </View>
-              <Text style={inviteMessageStyle}>{inviteMessage}</Text>
+              <Text
+                style={inviteMessageStyle}
+                accessibilityLiveRegion="polite"
+              >
+                {inviteMessage}
+              </Text>
             </View>
 
             <View style={styles.fieldContainer}>
               <Text style={styles.label}>Password</Text>
-              <TextInput
+              <PasswordInput
                 ref={passwordRef}
-                style={[styles.input, passwordError && styles.inputError]}
+                testID="sign-up-password"
+                invalid={passwordError !== null}
                 placeholder="At least 8 characters"
-                placeholderTextColor={theme.colors.mutedForeground}
                 value={password}
                 onChangeText={(text) => {
                   setPassword(text);
                   if (passwordError) setPasswordError(null);
                 }}
-                secureTextEntry
-                autoCapitalize="none"
                 autoComplete="new-password"
-                autoCorrect={false}
                 textContentType="newPassword"
                 returnKeyType="done"
                 onSubmitEditing={handleSignUp}
@@ -357,7 +388,13 @@ export function SignUpScreen() {
                 accessibilityHint="Create a password with at least 8 characters"
               />
               {passwordError && (
-                <Text style={styles.fieldError}>{passwordError}</Text>
+                <Text
+                  style={styles.fieldError}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {passwordError}
+                </Text>
               )}
             </View>
 
@@ -383,7 +420,7 @@ export function SignUpScreen() {
             <View style={styles.footer}>
               <Text style={styles.footerText}>Already have an account? </Text>
               <Link href={AUTH_SIGN_IN_ROUTE} asChild>
-                <Pressable accessibilityRole="link">
+                <Pressable accessibilityRole="link" hitSlop={12}>
                   <Text style={styles.footerLink}>Sign in</Text>
                 </Pressable>
               </Link>
@@ -398,15 +435,6 @@ export function SignUpScreen() {
 
 function createStyles(theme: ThemeTokens) {
   const view = {
-    inputWithSuffix: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      borderWidth: 1,
-      borderColor: theme.colors.input,
-      borderRadius: theme.borderRadius.lg,
-      backgroundColor: theme.colors.background,
-      overflow: "hidden" as const,
-    },
     inputStatusIcon: {
       width: 44,
       alignItems: "center" as const,
@@ -421,14 +449,6 @@ function createStyles(theme: ThemeTokens) {
   } satisfies Record<string, ViewStyle>;
 
   const text = {
-    inputInner: {
-      flex: 1,
-      paddingHorizontal: theme.spacing["3"],
-      paddingVertical: theme.spacing["3"],
-      fontSize: theme.typography.fontSize.base.size,
-      color: theme.colors.foreground,
-      backgroundColor: theme.colors.background,
-    },
     inputSuffix: {
       borderLeftWidth: 1,
       borderLeftColor: theme.colors.input,

@@ -2,6 +2,8 @@ import React, {
   createContext,
   useContext,
   useState,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 
 export interface MailSelectionContextValue {
@@ -11,7 +13,7 @@ export interface MailSelectionContextValue {
   setSelectedMailboxId: (id: string | null) => void;
   /** Message ids in list order when the reader was opened from a row, for auto-advance. */
   readerOrder: string[];
-  setReaderOrder: (ids: string[]) => void;
+  setReaderOrder: Dispatch<SetStateAction<string[]>>;
 }
 
 const MailSelectionContext = createContext<MailSelectionContextValue | null>(

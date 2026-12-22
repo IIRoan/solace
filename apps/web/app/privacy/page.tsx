@@ -247,8 +247,8 @@ export default function PrivacyPage() {
           <p className="mt-3">
             To delete your account, open the account drawer in either app,
             choose Account, then Delete account. On the web, open the command
-            palette and choose Account. After you confirm, Solace removes
-            the mailbox, profile pictures and account-owned application records.
+            palette and choose Account. After you confirm with your password,
+            Solace removes the mailbox, profile pictures and account-owned application records.
             Account deletion does not remove participant addresses held by other
             organizers, and recipients retain messages already delivered to them.
           </p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,10 +21,13 @@ import { readCachedEventsForRange } from "@/lib/optimistic-events";
 import {
   useCalendarScreenEvents,
   useCalendarScreenSettings,
-  useMoveCalendarEvent,
+  refetchAfterWrites,
+  useRefreshAfterOutage,
 } from "@/hooks/use-calendar-screen-queries";
+import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { AppScreen } from "@workspace/native-core/components/layout";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import { CalendarScreenToolbar, ListsCard } from "@/components/lists/ListsPage";
 import { ListsSheet } from "@/components/lists/ListsSheet";
 import { useListsPage } from "@/hooks/use-lists-page";
@@ -43,7 +46,8 @@ import { NativeTimelineCalendar } from "@/components/calendar/NativeTimelineCale
 import { NativeMonthCalendar } from "@/components/calendar/NativeMonthCalendar";
 import { useCalendarViewNavigation } from "@/components/calendar/use-calendar-view-navigation";
 import { NativeAgendaView } from "@/components/calendar/NativeAgendaView";
-import type { KitEventMove } from "@/components/calendar/calendar-kit-adapter";
+import { RecurringScopeModal } from "@/components/event/RecurringScopeModal";
+import { createEventSheetStyles } from "@/components/event/event-sheet-styles";
 import { useNativeRiftboundAutoSync } from "@/hooks/use-riftbound";
 import { useCalendars, useFeedSyncWhileOpen } from "@/hooks/use-calendar-management";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
@@ -53,6 +57,7 @@ export default function CalendarScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const scopeStyles = useMemo(() => createEventSheetStyles(theme), [theme]);
   const { openEventSheet } = useSheet();
   const { open: openSearch } = useCommandPalette();
   const queryClient = useQueryClient();
@@ -75,14 +80,16 @@ export default function CalendarScreen() {
   const closeAccount = useCallback(() => setAccountOpen(false), []);
   const lists = useListsPage();
 
+  const settingsQuery = useCalendarScreenSettings();
   const {
     data: settings,
     isPending: settingsPending,
     isLoading: settingsFirstLoad,
-  } = useCalendarScreenSettings();
+  } = settingsQuery;
   const settingsLoading = settingsPending && !settings;
   useNativeRiftboundAutoSync(settings?.riftbound);
   useFeedSyncWhileOpen();
+  useRefreshAfterOutage();
   const resolvedTimezone = resolveTimezone(settings?.timezone);
   const {
     timelineRef,
@@ -100,7 +107,8 @@ export default function CalendarScreen() {
     [settings?.workingDays],
   );
 
-  const { data: calendars } = useCalendars();
+  const calendarsQuery = useCalendars();
+  const calendars = calendarsQuery.data;
 
   const detailDateRange = useMemo(
     () =>
@@ -126,13 +134,18 @@ export default function CalendarScreen() {
     [queryClient, detailDateRange],
   );
 
-  const { data: detailEventsData, isLoading: detailEventsLoading } =
-    useCalendarScreenEvents({
-      start: detailDateRange.start,
-      end: detailDateRange.end,
-      enabled: !settingsLoading,
-      seed: detailSeed,
-    });
+  const eventsQuery = useCalendarScreenEvents({
+    start: detailDateRange.start,
+    end: detailDateRange.end,
+    enabled: !settingsLoading,
+    seed: detailSeed,
+  });
+  const detailEventsData = eventsQuery.data;
+  // Without its calendars no event is visible, so until they load the views are loading too.
+  const viewLoading =
+    eventsQuery.isLoading || eventsQuery.isPlaceholderData || calendarsQuery.isLoading;
+  const screenQueries = [settingsQuery, calendarsQuery, eventsQuery];
+  const refresh = () => refetchAfterWrites(screenQueries);
 
   useEffect(() => {
     for (const range of buildPaddedCalendarMonthRanges(currentDate, {
@@ -146,7 +159,7 @@ export default function CalendarScreen() {
     }
   }, [currentDate, queryClient, resolvedTimezone]);
 
-  const moveEventMutation = useMoveCalendarEvent(resolvedTimezone);
+  const { moveEvent, asking, answerScope } = useMoveCalendarEvent(resolvedTimezone);
 
   const calendarList = useMemo(() => calendars ?? [], [calendars]);
   const calendarMap = useMemo(
@@ -211,13 +224,6 @@ export default function CalendarScreen() {
     [setCurrentDate, setSelectedDate],
   );
 
-  const handleTimelineEventMove = useCallback(
-    async (move: KitEventMove) => {
-      await moveEventMutation.mutateAsync(move);
-    },
-    [moveEventMutation],
-  );
-
   const switcherDate = resolveCalendarSwitcherDate({
     view: activeView,
     currentDate,
@@ -232,6 +238,7 @@ export default function CalendarScreen() {
             lists={lists}
             currentDate={switcherDate}
             timezone={resolvedTimezone}
+            onTodayPress={lists.enabled ? handleTodayPress : undefined}
             onOpenDrawer={openDrawer}
             onOpenCalendars={openCalendars}
             onOpenAccount={openAccount}
@@ -247,57 +254,53 @@ export default function CalendarScreen() {
         }
       >
         <ListsCard lists={lists} style={styles.sheet}>
-          {settingsFirstLoad ? (
-            // Views wait for the account time zone so they never paint a day in the wrong zone first.
-            <CenteredLoader
-              theme={theme}
-              size="small"
-              color={theme.colors.mutedForeground}
-            />
-          ) : isTimelineCalendarView(activeView) ? (
-            <NativeTimelineCalendar
-              ref={timelineRef}
-              view={activeView}
-              selectedDate={selectedDate}
-              events={decoratedDetailEvents}
-              timezone={resolvedTimezone}
-              weekStartDay={settings?.weekStartDay ?? 1}
-              workingDays={workingDays}
-              timeFormat={timeFormat}
-              defaultEventDuration={settings?.defaultEventDuration ?? 60}
-              swipeEnabled
-              isLoading={detailEventsLoading}
-              onEventPress={handleTimelineEventPress}
-              onTimeSlotPress={handleTimeSlotPress}
-              onTimeRangeCreate={handleTimeRangeCreate}
-              onDateChange={handleTimelineDateChange}
-              onEventMove={handleTimelineEventMove}
-            />
-          ) : activeView === "month" ? (
-            <NativeMonthCalendar
-              ref={monthRef}
-              selectedDate={selectedDate}
-              events={decoratedDetailEvents}
-              timezone={resolvedTimezone}
-              weekStartDay={settings?.weekStartDay ?? 1}
-              workingDays={workingDays}
-              timeFormat={timeFormat}
-              isLoading={detailEventsLoading}
-              onDayPress={handleMonthDayPress}
-              onCreateAtDay={handleMonthCreateAtDay}
-              onEventPress={handleTimelineEventPress}
-              onMonthChange={handleMonthChange}
-            />
-          ) : (
-            <NativeAgendaView
-              selectedDate={selectedDate}
-              events={decoratedDetailEvents}
-              timezone={resolvedTimezone}
-              timeFormat={timeFormat}
-              isLoading={detailEventsLoading}
-              onEventPress={handleTimelineEventPress}
-            />
-          )}
+          <CalendarLoadGate queries={screenQueries} waiting={settingsFirstLoad} theme={theme}>
+            {isTimelineCalendarView(activeView) ? (
+              <NativeTimelineCalendar
+                ref={timelineRef}
+                view={activeView}
+                selectedDate={selectedDate}
+                events={decoratedDetailEvents}
+                timezone={resolvedTimezone}
+                weekStartDay={settings?.weekStartDay ?? 1}
+                workingDays={workingDays}
+                timeFormat={timeFormat}
+                defaultEventDuration={settings?.defaultEventDuration ?? 60}
+                swipeEnabled
+                isLoading={viewLoading}
+                onEventPress={handleTimelineEventPress}
+                onTimeSlotPress={handleTimeSlotPress}
+                onTimeRangeCreate={handleTimeRangeCreate}
+                onDateChange={handleTimelineDateChange}
+                onEventMove={moveEvent}
+              />
+            ) : activeView === "month" ? (
+              <NativeMonthCalendar
+                ref={monthRef}
+                selectedDate={selectedDate}
+                events={decoratedDetailEvents}
+                timezone={resolvedTimezone}
+                weekStartDay={settings?.weekStartDay ?? 1}
+                workingDays={workingDays}
+                timeFormat={timeFormat}
+                isLoading={viewLoading}
+                onDayPress={handleMonthDayPress}
+                onCreateAtDay={handleMonthCreateAtDay}
+                onEventPress={handleTimelineEventPress}
+                onMonthChange={handleMonthChange}
+              />
+            ) : (
+              <NativeAgendaView
+                selectedDate={selectedDate}
+                events={decoratedDetailEvents}
+                timezone={resolvedTimezone}
+                timeFormat={timeFormat}
+                isLoading={viewLoading}
+                onRefresh={refresh}
+                onEventPress={handleTimelineEventPress}
+              />
+            )}
+          </CalendarLoadGate>
         </ListsCard>
       </AppScreen>
       <ConnectionStatusCard
@@ -314,8 +317,45 @@ export default function CalendarScreen() {
       <CalendarsSheet visible={calendarsOpen} onDismiss={closeCalendars} />
       <CalendarAccountSheet visible={accountOpen} onDismiss={closeAccount} />
       <ListsSheet lists={lists} />
+      <RecurringScopeModal
+        action="reschedule"
+        visible={asking}
+        styles={scopeStyles}
+        onSelect={answerScope}
+        onClose={() => answerScope(null)}
+      />
     </>
   );
+}
+
+/** Views wait for the account time zone so they never paint a day in the wrong zone first, and give way to an error that can be retried. */
+function CalendarLoadGate({
+  queries,
+  waiting,
+  theme,
+  children,
+}: {
+  queries: readonly { isLoadingError: boolean; refetch: () => Promise<unknown> }[];
+  waiting: boolean;
+  theme: ThemeTokens;
+  children: ReactNode;
+}) {
+  const failed = queries.filter((query) => query.isLoadingError);
+  if (failed.length > 0) {
+    return (
+      <LoadError
+        title="Couldn't load your calendar"
+        onRetry={() => {
+          // repo-rules-allow async-promise-handling: a refetch reports its failure on the query and never rejects.
+          for (const query of failed) void query.refetch();
+        }}
+      />
+    );
+  }
+  if (waiting) {
+    return <CenteredLoader theme={theme} size="small" color={theme.colors.mutedForeground} />;
+  }
+  return children;
 }
 
 function createStyles(theme: ThemeTokens) {

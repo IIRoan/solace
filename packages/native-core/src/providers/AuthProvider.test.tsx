@@ -17,6 +17,7 @@ import {
   getFallbackSessionToken,
   setFallbackSessionToken,
 } from "@workspace/native-core/lib/session-token-fallback";
+import { triggerSessionClear } from "@workspace/native-core/lib/session-clear";
 import { AuthProvider, useAuth } from "./AuthProvider";
 import { queryClient } from "./QueryProvider";
 
@@ -41,10 +42,12 @@ jest.mock("expo-linking", () => ({
   createURL: jest.fn(() => "solace://"),
 }));
 
+const mockSecureStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
-  deleteItemAsync: jest.fn(),
+  getItem: (key: string) => mockSecureStore.get(key) ?? null,
+  deleteItemAsync: jest.fn(async (key: string) => void mockSecureStore.delete(key)),
   getItemAsync: jest.fn(),
-  setItemAsync: jest.fn(),
+  setItemAsync: jest.fn(async (key: string, value: string) => void mockSecureStore.set(key, value)),
 }));
 
 jest.mock("@workspace/native-core/lib/auth-client", () => ({
@@ -234,6 +237,7 @@ describe("AuthProvider", () => {
   });
 
   beforeEach(() => {
+    mockSecureStore.clear();
     setFallbackSessionToken(null);
     AppState.currentState = "active";
     globalThis.fetch = mockFetch as typeof fetch;
@@ -340,6 +344,86 @@ describe("AuthProvider", () => {
     expect(getAuth().consumePendingAuthPassword()).toBe("new-account-password");
     expect(getAuth().consumePendingAuthPassword()).toBeNull();
   });
+
+  it("marks an account as new from its sign-up until its prompt is closed or it signs out", async () => {
+    await renderProvider();
+    const signUp = () =>
+      act(async () => {
+        await getAuth().signUp("Avery", "avery@example.com", "new-account-password");
+      });
+    expect(getAuth().isNewAccount).toBe(false);
+    await signUp();
+    expect(getAuth().isNewAccount).toBe(true);
+    act(() => getAuth().finishNewAccount());
+    expect(getAuth().isNewAccount).toBe(false);
+
+    await signUp();
+    await act(async () => {
+      await getAuth().signOut();
+    });
+    expect(getAuth().isNewAccount).toBe(false);
+    await act(async () => {
+      await getAuth().signIn("avery@example.com", "secret-password");
+    });
+    expect(getAuth().isNewAccount).toBe(false);
+  });
+
+  it("still offers a new account its recovery kit after the app was closed or its first sign-in failed", async () => {
+    await renderProvider();
+    mockEmailSignUp.mockResolvedValue({ data: { user: createSessionData().user, token: null }, error: null } as never);
+    await act(async () => {
+      await expect(getAuth().signUp("Avery", "avery@example.com", "new-account-password")).rejects.toThrow();
+    });
+    expect(getAuth().isNewAccount).toBe(false);
+    await act(async () => {
+      await getAuth().signIn("avery@example.com", "new-account-password");
+    });
+    expect(getAuth().isNewAccount).toBe(true);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    mockGetSession.mockResolvedValue({ data: createSessionData() });
+    await renderProvider(false);
+    await flushPromises();
+    expect(getAuth().isNewAccount).toBe(true);
+
+    await act(async () => {
+      await getAuth().signOut();
+    });
+    expect([...mockSecureStore.keys()]).toEqual([]);
+  });
+
+  it("does not offer a recovery kit to another account on the same device", async () => {
+    mockSecureStore.set("NEW_ACCOUNT_USER_ID", "someone-else");
+    await renderProvider();
+    await act(async () => {
+      await getAuth().signIn("avery@example.com", "secret-password");
+    });
+    expect(getAuth().isAuthenticated).toBe(true);
+    expect(mockSecureStore.get("NEW_ACCOUNT_USER_ID")).toBe("someone-else");
+    expect(getAuth().isNewAccount).toBe(false);
+  });
+
+  it.each(["the server ends the session", "the app signs out with a notice"])(
+    "still offers a new account its recovery kit at the next sign-in after %s",
+    async (ending) => {
+      await renderProvider();
+      await act(async () => {
+        await getAuth().signUp("Avery", "avery@example.com", "new-account-password");
+      });
+      await act(async () => {
+        if (ending === "the server ends the session") triggerSessionClear();
+        else await getAuth().signOut("Sign in again to unlock Solace.");
+      });
+      expect(getAuth().isAuthenticated).toBe(false);
+      expect(getAuth().isNewAccount).toBe(false);
+
+      await act(async () => {
+        await getAuth().signIn("avery@example.com", "new-account-password");
+      });
+      expect(getAuth().isNewAccount).toBe(true);
+    },
+  );
 
   it.each([
     ["the server reports no session", { data: null }, 1],

@@ -1,5 +1,13 @@
-import { useEffect, useEffectEvent, useReducer, type ReactNode } from "react";
-import { View } from "react-native";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from "react";
+import { Alert, View } from "react-native";
 import { useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { createLogger } from "@workspace/logger";
@@ -36,9 +44,15 @@ import {
   retrySessionStartup,
   type AuthenticatedSessionInput,
 } from "@workspace/native-core/lib/startup-crypto";
+import {
+  captureSessionDataScope,
+  isSessionDataScopeCurrent,
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import type { PushTapHandler } from "@workspace/native-core/lib/push-notifications";
 
 const log = createLogger("native:navigation-guard");
+/** A start that hangs offers its way out this soon, long before its requests give up. */
+const SLOW_STARTUP_MS = 10_000;
 
 export interface NavigationGuardProps {
   children: ReactNode;
@@ -61,6 +75,12 @@ interface StartupState {
   /** Signed-in user this startup belongs to; a different user resets it during render. */
   userId: string | null;
   isPreparing: boolean;
+  /** An attempt is running now, not waiting for the next retry. */
+  isAttempting: boolean;
+  /** Set by the first failure or a slow start and kept through retries, so the way out of the loading screen stays put. */
+  offersWayOut: boolean;
+  /** Sign-out was confirmed and is still telling the server. */
+  isSigningOut: boolean;
   message: string;
   restored: boolean | null;
 }
@@ -70,12 +90,18 @@ type StartupAction =
   | { type: "started" }
   | { type: "restored"; userId: string; restored: boolean }
   | { type: "phase"; message: string }
+  | { type: "failed"; message: string }
+  | { type: "slow" }
+  | { type: "signing-out" }
   | { type: "finished" };
 
 function initialStartup(userId: string | null): StartupState {
   return {
     userId,
     isPreparing: false,
+    isAttempting: false,
+    offersWayOut: false,
+    isSigningOut: false,
     message: STARTUP_CRYPTO_INITIAL_PHASE,
     restored: null,
   };
@@ -92,7 +118,11 @@ function startupReducer(
       return {
         ...state,
         isPreparing: true,
-        message: STARTUP_CRYPTO_INITIAL_PHASE,
+        isAttempting: true,
+        // A retry keeps saying what it waits for, so the text neither flickers nor is read out again each time.
+        message: state.offersWayOut
+          ? state.message
+          : STARTUP_CRYPTO_INITIAL_PHASE,
       };
     case "restored":
       return action.userId === state.userId
@@ -100,9 +130,32 @@ function startupReducer(
         : state;
     case "phase":
       return { ...state, message: action.message };
+    case "failed":
+      return {
+        ...state,
+        isAttempting: false,
+        offersWayOut: true,
+        message: action.message,
+      };
+    case "slow":
+      return { ...state, offersWayOut: true };
+    case "signing-out":
+      return { ...state, isSigningOut: true };
     case "finished":
-      return { ...state, isPreparing: false };
+      return {
+        ...state,
+        isPreparing: false,
+        isAttempting: false,
+        offersWayOut: false,
+      };
   }
+}
+
+const WorkspaceReadyContext = createContext(false);
+
+/** True once the signed-in workspace has started up, so nothing opens over or under the loading screen. */
+export function useWorkspaceReady(): boolean {
+  return use(WorkspaceReadyContext);
 }
 
 function WorkspaceContent({
@@ -121,6 +174,63 @@ function WorkspaceContent({
     >
       {children}
     </View>
+  );
+}
+
+/** The loading screen, which offers to try again or sign out once a start has failed or takes long. */
+function StartupScreen({
+  active,
+  startup,
+  dispatch,
+  onRetry,
+  signOut,
+}: {
+  active: boolean;
+  startup: StartupState;
+  dispatch: (action: StartupAction) => void;
+  onRetry: () => void;
+  signOut: () => Promise<void>;
+}) {
+  useEffect(() => {
+    if (!active) return;
+    const slow = setTimeout(() => dispatch({ type: "slow" }), SLOW_STARTUP_MS);
+    return () => clearTimeout(slow);
+  }, [active, dispatch, startup.userId]);
+
+  const confirmSignOut = () => {
+    Alert.alert(
+      "Sign out?",
+      "You need a connection to sign in again on this device.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Sign Out",
+          style: "destructive",
+          // The session ends even when a cleanup step fails.
+          onPress: () => {
+            dispatch({ type: "signing-out" });
+            signOut().catch(() => undefined);
+          },
+        },
+      ],
+    );
+  };
+
+  return (
+    <WorkspaceLoadingScreen
+      active={active}
+      message={startup.isSigningOut ? "Signing out…" : startup.message}
+      recovery={
+        startup.offersWayOut
+          ? {
+              retrying: startup.isAttempting,
+              signingOut: startup.isSigningOut,
+              onRetry,
+              onSignOut: confirmSignOut,
+            }
+          : null
+      }
+    />
   );
 }
 
@@ -158,6 +268,7 @@ export function NavigationGuard({
     sessionUserId !== null &&
     startup.restored === null;
   const isRestored = startup.restored === true;
+  const retryStartupRef = useRef<(() => void) | null>(null);
 
   // The splash covers the short restore so neither the loading screen nor an empty inbox flashes first.
   useEffect(() => {
@@ -192,27 +303,36 @@ export function NavigationGuard({
     }
 
     let cancelled = false;
+    // Sign-out closes the session's data before it ends the session, and startup must not touch the device's keys after that.
+    const sessionScope = captureSessionDataScope(user.id);
+    const isCancelled = () =>
+      cancelled || !isSessionDataScopeCurrent(sessionScope);
     let restoreAttempted = false;
     let encryptionReady = false;
     let restoreRetired = false;
 
     const initializeSession = async () => {
+      if (isCancelled()) return;
       dispatchStartup({ type: "started" });
       if (restoreSession && !restoreAttempted) {
         restoreAttempted = true;
         // Live preparation or a lock's sign-out owns the vault lock and caches from then on, so a snapshot must never land after that.
         const restore = restoreWithTimeout(
-          (isCancelled) =>
-            restoreSession({ queryClient, userId: user.id, isCancelled }),
-          () => cancelled || restoreRetired,
+          (isRestoreCancelled) =>
+            restoreSession({
+              queryClient,
+              userId: user.id,
+              isCancelled: isRestoreCancelled,
+            }),
+          () => isCancelled() || restoreRetired,
         );
         const restored = await restore.inTime;
-        if (cancelled) return;
+        if (isCancelled()) return;
         dispatchStartup({ type: "restored", userId: user.id, restored });
         if (!restored) {
           void restore.settled
             .then((late) => {
-              if (late && !cancelled && !restoreRetired) {
+              if (late && !isCancelled() && !restoreRetired) {
                 dispatchStartup({
                   type: "restored",
                   userId: user.id,
@@ -226,7 +346,7 @@ export function NavigationGuard({
 
       if (!encryptionReady) {
         const lock = await bootstrap(user.id, API_BASE_URL, user.email);
-        if (cancelled) return;
+        if (isCancelled()) return;
         // An authoritative lock ends the session; an unavailable API keeps the password for the next attempt.
         if (lock) {
           restoreRetired = true;
@@ -249,14 +369,14 @@ export function NavigationGuard({
         email: user.email,
         displayName: user.name,
         onPhaseChange: (phase) => {
-          if (!cancelled) {
+          if (!isCancelled()) {
             dispatchStartup({ type: "phase", message: phase });
           }
         },
-        isCancelled: () => cancelled,
+        isCancelled,
       });
 
-      if (cancelled) return;
+      if (isCancelled()) return;
 
       // repo-rules-allow async-promise-handling: resetPreSessionQueries is Promise.all of resetQueries, which never rejects.
       void resetPreSessionQueries(queryClient);
@@ -265,7 +385,7 @@ export function NavigationGuard({
       void calendarApiService
         .ensureDefaultCalendars()
         .then(async (seeded) => {
-          if (seeded && !cancelled) {
+          if (seeded && !isCancelled()) {
             await queryClient.invalidateQueries({
               queryKey: QUERY_KEYS.calendars(),
             });
@@ -275,7 +395,7 @@ export function NavigationGuard({
       // What the server reports is still stored in an older form is re-sealed now; anything that fails waits for the next launch.
       void upgradeStoredEncryption(calendarApiService)
         .then(async (settingsSealed) => {
-          if (settingsSealed && !cancelled) {
+          if (settingsSealed && !isCancelled()) {
             await queryClient.invalidateQueries({
               queryKey: QUERY_KEYS.settings(),
             });
@@ -285,12 +405,12 @@ export function NavigationGuard({
       dispatchStartup({ type: "finished" });
     };
 
-    const stopRetry = retrySessionStartup(initializeSession, (error) => {
+    const { stop, retryNow } = retrySessionStartup(initializeSession, (error) => {
       log.warn("Session startup failed", {
         errorName: error instanceof Error ? error.name : typeof error,
       });
       dispatchStartup({
-        type: "phase",
+        type: "failed",
         message:
           error instanceof UntrustedMailDomainError
             ? error.message
@@ -298,9 +418,12 @@ export function NavigationGuard({
       });
     });
 
+    retryStartupRef.current = retryNow;
+
     return () => {
       cancelled = true;
-      stopRetry();
+      retryStartupRef.current = null;
+      stop();
     };
   }, [
     isAuthenticated,
@@ -331,15 +454,20 @@ export function NavigationGuard({
       testID={isPushNavigationReady ? "workspace-ready" : "workspace-preparing"}
     >
       <WorkspaceContent blocked={isPreparingWorkspace}>
-        {children}
+        <WorkspaceReadyContext.Provider value={isPushNavigationReady}>
+          {children}
+        </WorkspaceReadyContext.Provider>
       </WorkspaceContent>
       <PushNotificationNavigation
         navigationReady={isPushNavigationReady}
         handler={pushTapHandler}
       />
-      <WorkspaceLoadingScreen
+      <StartupScreen
         active={isPreparingWorkspace}
-        message={startup.message}
+        startup={startup}
+        dispatch={dispatchStartup}
+        onRetry={() => retryStartupRef.current?.()}
+        signOut={signOut}
       />
     </View>
   );

@@ -2,15 +2,20 @@
 
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { AppState } from "react-native";
+import { Alert, AppState, type AlertButton } from "react-native";
 import {
   SIGN_IN_TO_UNLOCK_NOTICE,
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
 } from "@workspace/calendar-core/product-info";
 import { UntrustedMailDomainError } from "@workspace/calendar-core";
-import { NavigationGuard } from "./NavigationGuard";
+import { NavigationGuard, useWorkspaceReady } from "./NavigationGuard";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import {
+  activateSessionData,
+  closeSessionData,
+  suspendSessionData,
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import type { AuthenticatedSessionInput } from "@workspace/native-core/lib/startup-crypto";
 
 const mockQueryClient = { invalidateQueries: jest.fn(async () => undefined) };
@@ -36,6 +41,7 @@ let mockAuth: {
 };
 
 jest.mock("react-native", () => ({
+  Alert: { alert: jest.fn() },
   AppState: {
     currentState: "active",
     addEventListener: jest.fn(() => ({ remove: jest.fn() })),
@@ -92,10 +98,28 @@ jest.mock("@workspace/native-core/components/WorkspaceLoadingScreen", () => ({
   WorkspaceLoadingScreen: ({
     active,
     message,
+    recovery,
   }: {
     active: boolean;
     message: string;
-  }) => (active ? <p role="status">{message}</p> : null),
+    recovery: {
+      retrying: boolean;
+      signingOut: boolean;
+      onRetry: () => void;
+      onSignOut: () => void;
+    } | null;
+  }) =>
+    active ? (
+      <>
+        <p role="status">{message}</p>
+        {recovery ? (
+          <>
+            <button aria-label="Try now" disabled={recovery.retrying || recovery.signingOut} onClick={recovery.onRetry} />
+            <button aria-label="Sign out" disabled={recovery.signingOut} onClick={recovery.onSignOut} />
+          </>
+        ) : null}
+      </>
+    ) : null,
 }));
 
 jest.mock("@workspace/calendar-client", () => ({
@@ -134,6 +158,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 const signIn = (id: string) => {
+  activateSessionData(id);
   mockAuth = {
     isAuthenticated: true,
     isLoading: false,
@@ -141,6 +166,13 @@ const signIn = (id: string) => {
     signOut: mockSignOut,
   };
 };
+
+function WorkspaceReadyProbe() {
+  return <output>{String(useWorkspaceReady())}</output>;
+}
+
+const button = (label: string) =>
+  container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
 
 const renderGuard = async (prepareSession = mockPrepareSession) => {
   await act(async () => {
@@ -156,6 +188,7 @@ const renderGuard = async (prepareSession = mockPrepareSession) => {
         }}
       >
         <button data-testid="workspace-action">Create event</button>
+        <WorkspaceReadyProbe />
       </NavigationGuard>,
     );
   });
@@ -167,6 +200,7 @@ beforeEach(() => {
   mockPrepareSession.mockReset().mockResolvedValue(undefined);
   mockRestoreSession.mockClear();
   jest.mocked(AppState.addEventListener).mockClear();
+  jest.mocked(Alert.alert).mockClear();
   AppState.currentState = "active";
   mockBootstrap = jest.fn(() => new Promise<string | null>(() => undefined));
   mockPlatform = "ios";
@@ -178,6 +212,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  suspendSessionData();
   jest.useRealTimers();
   container.remove();
 });
@@ -583,6 +618,107 @@ it("retries immediately on foreground return without overlapping startup", async
     jest.advanceTimersByTime(60_000);
   });
   expect(mockBootstrap).toHaveBeenCalledTimes(2);
+});
+
+it("starts again at once on Try now and keeps the way out in place while it runs", async () => {
+  jest.useFakeTimers();
+  let finish: ((lock: string | null) => void) | undefined;
+  mockBootstrap = jest
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  signIn("fresh");
+  await renderGuard();
+  expect(button("Try now")?.disabled).toBe(false);
+  await act(async () => button("Try now")?.click());
+
+  expect(mockBootstrap).toHaveBeenCalledTimes(2);
+  expect(button("Try now")?.disabled).toBe(true);
+  expect(button("Sign out")).not.toBeNull();
+  await act(async () => {
+    jest.advanceTimersByTime(60_000);
+  });
+  expect(mockBootstrap).toHaveBeenCalledTimes(2);
+
+  mockE2eeReady = true;
+  await act(async () => finish?.(null));
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  expect(button("Try now")).toBeNull();
+});
+
+it("offers a way out of a first attempt only once it drags on", async () => {
+  jest.useFakeTimers();
+  signIn("fresh");
+  await renderGuard();
+  await act(async () => jest.advanceTimersByTime(9_999));
+  expect(container.querySelector('[role="status"]')).not.toBeNull();
+  expect(button("Try now")).toBeNull();
+  expect(button("Sign out")).toBeNull();
+
+  await act(async () => jest.advanceTimersByTime(1));
+  expect(button("Try now")?.disabled).toBe(true);
+  expect(button("Sign out")?.disabled).toBe(false);
+});
+
+it("says it is signing out and starts nothing again once the session's data closed", async () => {
+  jest.useFakeTimers();
+  mockBootstrap = jest.fn().mockRejectedValue(new Error("offline"));
+  mockSignOut.mockImplementationOnce(async () => {
+    await closeSessionData();
+    await new Promise<void>(() => undefined);
+  });
+  signIn("fresh");
+  await renderGuard();
+  await act(async () => button("Sign out")?.click());
+  const actions: AlertButton[] = jest.mocked(Alert.alert).mock.calls[0]?.[2] ?? [];
+  await act(async () => {
+    actions.find((action) => action.style === "destructive")?.onPress?.();
+  });
+
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("Signing out…");
+  expect(button("Try now")?.disabled).toBe(true);
+  expect(button("Sign out")?.disabled).toBe(true);
+  await act(async () => jest.advanceTimersByTime(60_000));
+  expect(mockBootstrap).toHaveBeenCalledTimes(1);
+});
+
+it("signs out of a workspace that cannot start only once that is confirmed", async () => {
+  jest.useFakeTimers();
+  mockBootstrap = jest.fn().mockRejectedValue(new Error("offline"));
+  mockSignOut.mockRejectedValueOnce(new Error("cleanup"));
+  signIn("fresh");
+  await renderGuard();
+  await act(async () => button("Sign out")?.click());
+  expect(mockSignOut).not.toHaveBeenCalled();
+
+  const actions: AlertButton[] = jest.mocked(Alert.alert).mock.calls[0]?.[2] ?? [];
+  await act(async () => {
+    actions.find((action) => action.style === "destructive")?.onPress?.();
+  });
+  expect(mockSignOut).toHaveBeenCalledTimes(1);
+});
+
+it("tells the app the workspace is ready only after startup finished", async () => {
+  mockE2eeReady = true;
+  let finish: (() => void) | undefined;
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  mockPrepareSession.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(undefined);
+      }),
+  );
+  signIn("fresh");
+  await renderGuard();
+  expect(container.querySelector("output")?.textContent).toBe("false");
+
+  await act(async () => finish?.());
+  expect(container.querySelector("output")?.textContent).toBe("true");
 });
 
 it("cancels pending retries when the user signs out", async () => {

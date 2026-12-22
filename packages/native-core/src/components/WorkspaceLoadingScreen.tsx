@@ -15,7 +15,9 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { SheetButton } from "@workspace/native-core/components/sheet/SheetSections";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useAnnounce } from "@workspace/native-core/hooks/use-announce";
 import { useReduceMotion } from "@workspace/native-core/lib/use-reduce-motion";
 import {
   afterPaint,
@@ -32,6 +34,13 @@ interface WorkspaceLoadingScreenProps {
   /** When true the gate is shown; when it flips to false the screen fades out. */
   active: boolean;
   message: string;
+  /** Given once startup has failed or drags on: starting it again now, or leaving the account. */
+  recovery?: {
+    retrying: boolean;
+    signingOut: boolean;
+    onRetry: () => void;
+    onSignOut: () => void;
+  } | null;
 }
 
 const WEEKDAY_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: "long" });
@@ -49,12 +58,14 @@ function getDateParts(now: Date) {
 export function WorkspaceLoadingScreen({
   active,
   message,
+  recovery = null,
 }: WorkspaceLoadingScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const reduceMotion = useReduceMotion();
+  useAnnounce(active ? message : null);
 
   const [now, setNow] = useState(() => new Date());
   const [mounted, setMounted] = useState(false);
@@ -64,7 +75,7 @@ export function WorkspaceLoadingScreen({
   }
   const logoPulse = useSharedValue(0);
   const sweep = useSharedValue(0);
-  const messageOpacity = useSharedValue(0.7);
+  const messageOpacity = useSharedValue(1);
 
   const { weekday, day, month, year } = useMemo(() => getDateParts(now), [now]);
 
@@ -119,12 +130,12 @@ export function WorkspaceLoadingScreen({
 
   useEffect(() => {
     if (reduceMotion) {
-      messageOpacity.value = 0.7;
+      messageOpacity.value = 1;
       return;
     }
     messageOpacity.value = 0.35;
     return afterPaint(() => {
-      messageOpacity.value = withTiming(0.7, {
+      messageOpacity.value = withTiming(1, {
         duration: 320,
         easing: Easing.out(Easing.quad),
       });
@@ -230,7 +241,10 @@ export function WorkspaceLoadingScreen({
         </View>
 
         <View style={styles.footer}>
-          <Animated.Text style={[styles.status, messageStyle]}>
+          <Animated.Text
+            accessibilityLiveRegion="polite"
+            style={[styles.status, messageStyle]}
+          >
             {message.replace(/…$/, "")}
           </Animated.Text>
           <View style={styles.track}>
@@ -246,6 +260,23 @@ export function WorkspaceLoadingScreen({
               ]}
             />
           </View>
+          {recovery ? (
+            <View style={styles.recovery}>
+              <SheetButton
+                label="Try now"
+                variant="secondary"
+                onPress={recovery.onRetry}
+                pending={recovery.retrying && !recovery.signingOut}
+                disabled={recovery.signingOut}
+              />
+              <SheetButton
+                label="Sign out"
+                variant="destructive"
+                onPress={recovery.onSignOut}
+                pending={recovery.signingOut}
+              />
+            </View>
+          ) : null}
         </View>
       </View>
     </Animated.View>
@@ -284,14 +315,12 @@ function createStyles(theme: ThemeTokens) {
       fontSize: theme.typography.fontSize.sm.size,
       fontWeight: "700",
       letterSpacing: 3,
-      opacity: 0.6,
     },
     weekday: {
       color: theme.colors.mutedForeground,
       fontSize: theme.typography.fontSize.sm.size,
       fontWeight: "600",
       letterSpacing: 2,
-      opacity: 0.6,
       flexShrink: 1,
       textAlign: "right",
     },
@@ -335,10 +364,13 @@ function createStyles(theme: ThemeTokens) {
       fontSize: 15,
       fontWeight: "500",
       fontVariant: ["tabular-nums"],
-      opacity: 0.65,
     },
     footer: {
       gap: theme.spacing["3"],
+    },
+    recovery: {
+      gap: theme.spacing["2"],
+      marginTop: theme.spacing["3"],
     },
     status: {
       color: theme.colors.mutedForeground,

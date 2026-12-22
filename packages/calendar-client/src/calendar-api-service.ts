@@ -121,6 +121,10 @@ import {
 
 const SETTINGS_WRITE_RETRIES = 2;
 const ICS_SEAL_BATCH_SIZE = 8;
+/** The mailbox and everything in it go before the answer comes. */
+const DELETE_ACCOUNT_TIMEOUT_MS = 60_000;
+/** Compared exactly, because a gateway's own 404 must never read as a deleted account. */
+const ACCOUNT_GONE_MESSAGE = "User account not found";
 
 function hasSealedContent(event: CalendarEvent): boolean {
   return (
@@ -1939,13 +1943,19 @@ export class CalendarApiService {
     }
   }
 
-  async deleteAccount(): Promise<Schema<"DeleteAccountResponse">> {
+  /** `currentPassword` is the derived auth key; each attempt counts against a small budget, so nothing is retried. */
+  async deleteAccount(request: Schema<"DeleteAccountRequest">): Promise<void> {
     try {
-      return await this.client.delete<Schema<"DeleteAccountResponse">>(
+      await this.client.delete<Schema<"DeleteAccountResponse">>(
         "/api/account",
+        { retries: 0, timeout: DELETE_ACCOUNT_TIMEOUT_MS },
+        request,
       );
     } catch (error) {
-      throw this.transformError(error, "Failed to delete account");
+      const failure = this.transformError(error, "Failed to delete account");
+      // Another request already deleted it, which is what this one asked for.
+      if (failure.statusCode === 404 && failure.message === ACCOUNT_GONE_MESSAGE) return;
+      throw failure;
     }
   }
 
@@ -1982,10 +1992,12 @@ export class CalendarApiService {
     id: string,
     request: EditRecurringEventRequest,
   ): Promise<CalendarEvent> {
+    // A detached occurrence gets its own id and ciphertext bound to it, since series content opens only under the series id.
+    const newEventId =
+      request.editScope === "all"
+        ? undefined
+        : (request.newEventId ?? newClientEntityId());
     try {
-      // A detached occurrence gets its own id and ciphertext bound to it, since series content opens only under the series id.
-      const newEventId =
-        request.editScope === "all" ? undefined : newClientEntityId();
       const fillContent = newEventId
         ? !hasAllContent(request.updates)
         : needsStoredContent(request.updates);
@@ -2005,7 +2017,16 @@ export class CalendarApiService {
       );
       return await this.hydrateEncryptedEvent(response as CalendarEvent);
     } catch (error) {
-      throw this.transformError(error, "Failed to edit recurring event");
+      const failure = this.transformError(error, "Failed to edit recurring event");
+      // The id is this device's own, so a row under it means an earlier try was stored and only its answer was lost.
+      if (
+        newEventId &&
+        failure.statusCode === 409 &&
+        (await this.getEvent(newEventId).catch(() => null))
+      ) {
+        return this.updateEvent(newEventId, request.updates);
+      }
+      throw failure;
     }
   }
 

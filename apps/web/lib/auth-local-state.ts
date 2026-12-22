@@ -16,6 +16,7 @@ import {
   deleteRecoverableE2eeDevices,
   listRecoverableE2eeDevices,
 } from "@/lib/e2ee-storage";
+import { setNewAccount } from "@/lib/new-account";
 import { clearLocalMailSettings } from "@/lib/mail/mail-settings-storage";
 import { clearMailLinkHandoff } from "@/lib/mail/mail-link-handoff";
 import { clearMailTrustAnchors } from "@/lib/mail/mail-trust-anchor-storage";
@@ -45,6 +46,7 @@ export function clearSolaceClientAuthArtifacts(): void {
   suspendPrivateSearch();
   clearMailSendAttempts();
   clearAuthPasswords();
+  setNewAccount(null);
   resetE2eeBootstrap();
   clearLocalMailSettings();
   clearMailLinkHandoff();
@@ -75,13 +77,17 @@ export async function signOutAndClearLocalState(): Promise<void> {
   suspendPrivateSearch();
   clearMailSendAttempts();
   // A device row is useless once its key is gone, and deleting it needs the session that sign-out ends.
-  await Promise.all(
-    (await listRecoverableE2eeDevices()).map((record) =>
-      calendarApiService.deleteE2eeDevice(record.deviceId),
-    ),
-  ).catch((error: unknown) => {
-    log.warn("Encryption device rows could not be deleted", { error });
-  });
+  await listRecoverableE2eeDevices()
+    .then((records) =>
+      Promise.all(
+        records.map((record) =>
+          calendarApiService.deleteE2eeDevice(record.deviceId),
+        ),
+      ),
+    )
+    .catch((error: unknown) => {
+      log.warn("Encryption device rows could not be deleted", { error });
+    });
 
   try {
     await signOut();

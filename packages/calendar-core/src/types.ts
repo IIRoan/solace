@@ -450,6 +450,8 @@ export interface EditRecurringEventRequest {
   editScope: RecurrenceEditScope;
   occurrenceDate?: string;
   updates: UpdateEventRequest;
+  /** The id a detached occurrence or split-off half takes; send the same one again when the answer to an earlier try was lost. */
+  newEventId?: string;
 }
 
 export interface CalendarDeleteResponse {

@@ -220,7 +220,7 @@ async fn mail_trust_survives_old_settings_writers_and_is_deleted_with_the_accoun
         unchanged.encrypted_trust.as_deref(),
         Some("SYNTHETIC-history")
     );
-    ok(owner.delete("/api/account").await.expect_status(200));
+    ok(owner.delete_account().await.expect_status(200));
     assert_eq!(
         count(
             &app.db,

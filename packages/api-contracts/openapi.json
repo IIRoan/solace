@@ -15,8 +15,18 @@
         "tags": [
           "Account"
         ],
-        "summary": "Deletes the caller's account with its Stalwart mailbox and stored avatar; any body or query is ignored.",
+        "summary": "Deletes the caller's account with its Stalwart mailbox and stored avatar after checking the current password.",
         "operationId": "deleteAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -4529,6 +4539,19 @@
         "properties": {
           "icsContent": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeleteAccountRequest": {
+        "type": "object",
+        "required": [
+          "currentPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "description": "The auth key the client derived from the current password."
           }
         },
         "additionalProperties": false

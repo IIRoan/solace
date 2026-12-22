@@ -19,6 +19,7 @@ export interface EditRecurringEventInput {
   event: CalendarEvent;
   scope: RecurrenceEditScope;
   updates: UpdateEventRequest;
+  newEventId?: string;
 }
 
 export interface DeleteRecurringEventInput {
@@ -28,7 +29,7 @@ export interface DeleteRecurringEventInput {
 
 export async function persistRecurringEventEdit(
   api: RecurringEventApi,
-  { event, scope, updates }: EditRecurringEventInput,
+  { event, scope, updates, newEventId }: EditRecurringEventInput,
 ): Promise<CalendarEvent> {
   const target = resolveRecurringEventTarget(event);
   if (!target) return api.updateEvent(event.id, updates);
@@ -58,6 +59,7 @@ export async function persistRecurringEventEdit(
     editScope: scope,
     occurrenceDate: scope === "all" ? undefined : target.occurrenceDate,
     updates: recurringUpdates,
+    ...(newEventId && scope !== "all" ? { newEventId } : {}),
   });
 }
 

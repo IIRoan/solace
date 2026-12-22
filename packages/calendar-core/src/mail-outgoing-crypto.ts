@@ -271,6 +271,8 @@ export async function sealOutgoingMessageBody(input: {
   hasSavedRecipientKey: (recipients: string[]) => Promise<boolean>;
   /** Sign mail to outside recipients as PGP/MIME; encrypted mail is always signed inside its ciphertext. */
   sign?: boolean;
+  /** Runs once every recipient's key is settled, so nothing is left to ask the sender; throwing stops the send. */
+  onRecipientsReady?: () => void;
 }): Promise<OutgoingMessageBody> {
   const isCurrent = input.sealer.isCurrent;
   assertCurrent(isCurrent);
@@ -291,6 +293,7 @@ export async function sealOutgoingMessageBody(input: {
         "Someone on this message has a saved encryption key, so it can't be sent unencrypted.",
       );
     assertCurrent(isCurrent);
+    input.onRecipientsReady?.();
     const signedMimeMessage = input.sign ? await signOutgoingMailContent(content, input.sealer) : null;
     const sentCopyCiphertext = await sealMailForSelf(input.sentCopyContent ?? content, input.sealer);
     assertCurrent(isCurrent);
@@ -325,6 +328,7 @@ export async function sealOutgoingMessageBody(input: {
   const plaintext = hasAttachments || content.html?.trim() ? buildOutgoingMimeMessage(content) : content.text;
   if (hasAttachments || content.html?.trim()) assertMailMimeLimits(plaintext);
   else if (!fitsMailUtf8ByteLimit(plaintext, MAX_MAIL_MIME_BYTES)) throw new Error("Mail content exceeds the size limit.");
+  input.onRecipientsReady?.();
   const { armoredMessage } = await input.sealer.encrypt({
     plaintext,
     recipientPublicKeysArmored: [...recipientPublicKeysArmored],

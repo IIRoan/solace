@@ -1,93 +1,119 @@
-import { useCallback, useState } from "react";
-import type {
-  CalendarEvent,
-  RecurrenceEditScope,
+import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  newClientEntityId,
+  type CalendarEvent,
+  type RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
-import { calendarApiService } from "@workspace/native-core/lib/api";
-import { checkEventRecurrence } from "@/lib/event-recurrence-validation";
 import type { EventFormSubmission } from "@/components/event/EventForm";
+import type { EventSheetDraft, EventSheetMode } from "@/components/event/EventSheet";
 import { useReminderTitleEncryptor } from "./use-reminder-title-encryptor";
+import { seriesRefusal } from "@/lib/pending-event-writes";
 import {
   useCreateEventMutation,
   useUpdateEventMutation,
 } from "./use-event-sheet-mutations";
 
+const EVENT_UNAVAILABLE_NOTICE =
+  "This event isn't loaded, so your changes aren't saved yet. Check your connection and try again.";
+
+/** Closes the sheet at once and saves behind it; a save that fails offers back exactly what was typed. */
 export function useEventSheetSubmit({
-  isCreate,
+  mode,
   event,
+  openedAt,
   editScope,
   onDismiss,
-  onServerErrors,
-  onSaved,
-  newEventId,
+  onRefuse,
+  onReopen,
 }: {
-  isCreate: boolean;
+  mode: EventSheetMode | null;
   event?: CalendarEvent;
+  openedAt: number;
   editScope?: RecurrenceEditScope;
   onDismiss: () => void;
-  onServerErrors: (errors: string[]) => void;
-  onSaved?: (event: CalendarEvent) => void;
-  newEventId?: string;
+  /** The event cannot be saved right now, so the form stays open and says why. */
+  onRefuse: (message: string) => void;
+  /** `keepWaiting` puts the offer back when another open form is kept instead. */
+  onReopen: (mode: EventSheetMode, keepWaiting: () => void) => void;
 }) {
+  const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { toast } = useToast();
   const { recordUsage } = useRecentContacts();
   const encryptReminderTitle = useReminderTitleEncryptor();
-  const [validatingRecurrence, setValidatingRecurrence] = useState(false);
-
-  const createMutation = useCreateEventMutation({
+  const { mutate: createEvent } = useCreateEventMutation({
     userId: user?.id,
     userEmail: user?.email,
     encryptReminderTitle,
     recordUsage,
-    onDismiss,
-    onServerErrors,
-    onSaved,
-    newEventId,
   });
-
-  const updateMutation = useUpdateEventMutation({
-    event,
-    editScope,
+  const { mutate: updateEvent } = useUpdateEventMutation({
     userEmail: user?.email,
     encryptReminderTitle,
     recordUsage,
-    onDismiss,
-    onServerErrors,
-    onSaved,
   });
 
-  const submitEvent = useCallback(
-    async (submission: EventFormSubmission) => {
-      onServerErrors([]);
-      setValidatingRecurrence(true);
-      const recurrenceError = await checkEventRecurrence(
-        submission.request.recurrence,
-        (rule) => calendarApiService.validateRecurrence(rule),
-      );
-      setValidatingRecurrence(false);
-      if (recurrenceError) {
-        onServerErrors([recurrenceError]);
+  return useCallback(
+    (submission: EventFormSubmission) => {
+      const offer = (draftMode: EventSheetMode) =>
+        toast(`Couldn't save “${submission.request.title}”`, "error", {
+          duration: null,
+          action: {
+            label: "Open",
+            onPress: () => onReopen(draftMode, () => offer(draftMode)),
+          },
+        });
+      const draftOf = (error: string): EventSheetDraft => ({ fields: submission.fields, error });
+
+      if (mode?.type === "create") {
+        const eventId = mode.eventId ?? newClientEntityId();
+        onDismiss();
+        createEvent({
+          ...submission,
+          eventId,
+          onSaved: mode.onSaved,
+          onFailed: (error) => offer({ ...mode, eventId, draft: draftOf(error) }),
+        });
         return;
       }
-      if (isCreate) createMutation.mutate(submission);
-      else updateMutation.mutate(submission);
+      const refusal = event
+        ? seriesRefusal(queryClient, event, mode?.eventId ?? event.id, openedAt)
+        : EVENT_UNAVAILABLE_NOTICE;
+      if (!event || refusal) {
+        onRefuse(refusal ?? EVENT_UNAVAILABLE_NOTICE);
+        return;
+      }
+      const editing = mode?.type === "edit" ? mode : undefined;
+      // The failed try can have been stored after all, so only the same change may take its id again.
+      const proposedId = editing?.scope === editScope ? editing?.newEventId : undefined;
+      const newEventId = editScope && (proposedId ?? newClientEntityId());
+      onDismiss();
+      updateEvent({
+        ...submission,
+        event,
+        editScope,
+        newEventId,
+        onSaved: editing?.onSaved,
+        onFailed: (error, neverStored) =>
+          offer(
+            neverStored
+              ? { type: "create", eventId: event.id, onSaved: editing?.onSaved, draft: draftOf(error) }
+              : {
+                  type: "edit",
+                  eventId: event.id,
+                  scope: editScope,
+                  newEventId,
+                  onSaved: editing?.onSaved,
+                  onDeleted: editing?.onDeleted,
+                  draft: draftOf(error),
+                },
+          ),
+      });
     },
-    [isCreate, createMutation, updateMutation, onServerErrors],
+    [mode, event, openedAt, editScope, onDismiss, onRefuse, onReopen, queryClient, toast, createEvent, updateEvent],
   );
-
-  const handleSubmit = useCallback(
-    // repo-rules-allow async-promise-handling: submitEvent awaits only checkEventRecurrence, which catches internally; mutate() reports via onError.
-    (submission: EventFormSubmission) => void submitEvent(submission),
-    [submitEvent],
-  );
-
-  return {
-    handleSubmit,
-    isSubmitting:
-      validatingRecurrence ||
-      createMutation.isPending ||
-      updateMutation.isPending,
-  };
 }

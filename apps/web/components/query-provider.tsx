@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { AuthSessionGuard } from "@/components/auth-session-guard";
 import { E2eeBootstrap } from "@/components/e2ee-bootstrap";
+import { RecoveryKitPrompt } from "@/components/recovery-kit-prompt";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 
 export function QueryProvider({ children }: { children: React.ReactNode }) {
@@ -27,6 +28,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
       <AuthSessionGuard>
         <E2eeBootstrap />
         {children}
+        <RecoveryKitPrompt />
       </AuthSessionGuard>
     </QueryClientProvider>
   );

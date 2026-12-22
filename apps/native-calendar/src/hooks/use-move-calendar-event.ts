@@ -1,0 +1,162 @@
+import { useCallback, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { persistRecurringEventEdit } from "@workspace/calendar-client";
+import {
+  afterPaint,
+  getErrorMessage,
+  resolveRecurringEventTarget,
+  type CalendarEvent,
+  type RecurrenceEditScope,
+} from "@workspace/calendar-core";
+import { calendarApiService } from "@workspace/native-core/lib/api";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import type { KitEventMove } from "@/components/calendar/calendar-kit-adapter";
+import { findCachedEvent, optimisticallyPatchEvent } from "@/lib/optimistic-events";
+import {
+  EVENT_WRITES,
+  SERIES_SAVING_NOTICE,
+  beginEventWrite,
+  currentEvent,
+  currentEventId,
+  editedEventOutcome,
+  isLatestEventWrite,
+  seriesRefusal,
+  settleEventWrite,
+  type PendingEventWrite,
+} from "@/lib/pending-event-writes";
+
+interface EventTimeChange {
+  event: CalendarEvent;
+  start: string;
+  end: string;
+  /** Which part of a series changes; left out for an event that stands alone. */
+  scope?: RecurrenceEditScope;
+  resized: boolean;
+  undoing?: boolean;
+}
+
+/** The change that puts the old times back, or null when a series was split and has no single way back. */
+function undoTimeChange(
+  { event, scope, start, end, resized }: EventTimeChange,
+  saved: CalendarEvent,
+): EventTimeChange | null {
+  if (scope === "this_and_future") return null;
+  const before = {
+    start: new Date(event.start).toISOString(),
+    end: new Date(event.end).toISOString(),
+    resized,
+    undoing: true,
+  };
+  // One moved occurrence now has a row of its own, so it goes back like any single event.
+  if (scope !== "all") return { ...before, event: saved };
+  const isSeriesRow = resolveRecurringEventTarget(event)?.parentEventId === event.id;
+  return {
+    ...before,
+    scope,
+    event: isSeriesRow
+      ? saved
+      : { ...event, start: new Date(start), end: new Date(end) },
+  };
+}
+
+function doneMessage({ undoing, resized }: EventTimeChange): string {
+  if (undoing) return "Event moved back";
+  return resized ? "Event resized" : "Event moved";
+}
+
+/** Moves or resizes an event dropped on the timeline: a repeating one asks which occurrences change, and Undo puts it back. */
+export function useMoveCalendarEvent(timezone: string) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const answerRef = useRef<((scope: RecurrenceEditScope | null) => void) | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  const answerScope = useCallback((scope: RecurrenceEditScope | null) => {
+    const answer = answerRef.current;
+    answerRef.current = null;
+    setAsking(false);
+    answer?.(scope);
+  }, []);
+
+  const { mutate } = useMutation({
+    scope: EVENT_WRITES,
+    mutationFn: ({ event: shown, scope, start, end }: EventTimeChange) => {
+      const event = currentEvent(queryClient, shown, scope);
+      return scope
+        ? persistRecurringEventEdit(calendarApiService, {
+            event,
+            scope,
+            updates: { start, end },
+          })
+        : calendarApiService.updateEvent(event.id, { start, end, timezone });
+    },
+    onMutate: async ({ event, scope, start, end }) => {
+      const write = beginEventWrite(queryClient, event, scope);
+      await optimisticallyPatchEvent(queryClient, write.event.id, {
+        start: new Date(start),
+        end: new Date(end),
+      });
+      return { write };
+    },
+    onSuccess: (saved, change, { write }) => {
+      const outcome = editedEventOutcome(write, change.scope, saved, change);
+      if (!settleEventWrite(queryClient, write, outcome)) return;
+      const undo = change.undoing ? null : undoTimeChange(change, saved);
+      toast(
+        doneMessage(change),
+        "success",
+        undo
+          ? { action: { label: "Undo", onPress: () => undoMove(undo, write) } }
+          : undefined,
+      );
+    },
+    onError: (err: unknown, { scope }, context) => {
+      if (!context) return;
+      const { write } = context;
+      const outcome = { failed: true, touched: [scope ? undefined : write.event] };
+      if (!settleEventWrite(queryClient, write, outcome)) return;
+      toast(getErrorMessage(err, "Failed to move event"), "error");
+    },
+  });
+
+  /** An older offer would also throw away what was changed after it. */
+  const undoMove = (undo: EventTimeChange, write: PendingEventWrite) => {
+    if (isLatestEventWrite(write)) mutate(undo);
+    else toast("This event changed again since, so it stays where it is", "error");
+  };
+
+  /** Settles once the grid shows the outcome, so the drag preview never uncovers the old place; it never rejects. */
+  const moveEvent = useCallback(
+    async ({ eventId, start, end, resized }: KitEventMove) => {
+      const droppedAt = Date.now();
+      let event = findCachedEvent(queryClient, eventId);
+      if (!event) return;
+      let scope: RecurrenceEditScope | undefined;
+      if (resolveRecurringEventTarget(event)) {
+        answerRef.current?.(null);
+        const answer = await new Promise<RecurrenceEditScope | null>((resolve) => {
+          answerRef.current = resolve;
+          setAsking(true);
+        });
+        if (!answer) return;
+        scope = answer;
+        // An earlier change to the series can have been saved while the prompt was open.
+        const refusal = seriesRefusal(queryClient, event, event.id, droppedAt);
+        event = refusal
+          ? undefined
+          : findCachedEvent(queryClient, currentEventId(queryClient, event.id, scope));
+        if (!event) {
+          toast(refusal === SERIES_SAVING_NOTICE ? refusal : "This event has changed. Move it again.", "error");
+          return;
+        }
+      }
+      mutate({ event, scope, start, end, resized });
+      await new Promise<void>((resolve) => {
+        afterPaint(resolve);
+      });
+    },
+    [mutate, queryClient, toast],
+  );
+
+  return { moveEvent, asking, answerScope };
+}

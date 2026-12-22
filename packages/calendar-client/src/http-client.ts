@@ -179,9 +179,10 @@ export class HttpClient {
       const errorText = await response.text();
 
       const parsed = asJsonRecord(errorText);
+      // A proxy in front of the API answers in HTML or plain text, which is not a message for a person.
       const fallbackMessage = parsed
         ? response.statusText
-        : errorText || response.statusText;
+        : "Solace did not answer as expected. Try again in a moment.";
 
       const apiError: ApiError = {
         error: asNonEmptyString(parsed?.error) ?? "HTTP Error",
@@ -429,7 +430,12 @@ export class HttpClient {
   async delete<T>(
     url: string,
     options?: RequestOptions,
+    data?: unknown,
   ): Promise<JsonRevived<T>> {
-    return this.makeRequest<T>(url, { ...options, method: "DELETE" });
+    return this.makeRequest<T>(url, {
+      ...options,
+      method: "DELETE",
+      body: data ? JSON.stringify(data) : undefined,
+    });
   }
 }

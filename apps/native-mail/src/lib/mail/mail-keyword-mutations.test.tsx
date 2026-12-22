@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { cancelMailMessageReads } from "@workspace/calendar-client/mail-query-coordination";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
 import type { MailRuntime } from "./mail-runtime";
 import type {
@@ -137,6 +138,7 @@ describe("mail keyword mutations against stale reads", () => {
       globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
     jest.clearAllMocks();
+    activateSessionData("owner");
     mockGetMessagesByIds.mockReset().mockResolvedValue([]);
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
@@ -148,6 +150,7 @@ describe("mail keyword mutations against stale reads", () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    await closeSessionData();
     queryClient.clear();
   });
 
@@ -408,6 +411,20 @@ describe("mail keyword mutations against stale reads", () => {
       reject(new Error("Write refused"));
     });
     expect(keywords()).toEqual([{ $flagged: true }, { $seen: true }]);
+  });
+
+  it("brings no mail back when marking a folder read fails after sign-out", async () => {
+    let reject: (error: Error) => void = () => undefined;
+    mockMarkMailboxAsRead.mockImplementationOnce(
+      () => new Promise((_resolve, rejectWrite) => { reject = rejectWrite; }),
+    );
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><MarkFolderRead /></QueryClientProvider>));
+    await act(async () => container.querySelector<HTMLButtonElement>("#folder-read")?.click());
+    await act(async () => root.render(<></>));
+    await closeSessionData();
+    queryClient.clear();
+    await act(async () => reject(new Error("Signed out")));
+    expect(queryClient.getQueryCache().getAll()).toEqual([]);
   });
 
   it("does not resume a previous account's read after its query was replaced", async () => {

@@ -8,6 +8,7 @@ import {
 import {
   assertSuccessfulJmapResponses,
   findJmapResponseError,
+  MailServerError,
 } from "./mail-jmap-validation";
 import {
   validateOutgoingJmapMessage,
@@ -499,8 +500,13 @@ export class MailSendAttemptStore {
   discard(scope: string): void {
     const attempt = this.records.get(scope);
     if (attempt) attempt.retired = true;
-    if (!attempt?.inFlight && !attempt?.authorizedCommands && (!attempt?.mayHaveSubmitted || attempt.acknowledged)) this.records.delete(scope);
+    if (!attempt?.inFlight && !attempt?.authorizedCommands && !this.isUnanswered(scope)) this.records.delete(scope);
     this.completed.add(scope);
+  }
+
+  isUnanswered(scope: string): boolean {
+    const attempt = this.records.get(scope);
+    return Boolean(attempt?.mayHaveSubmitted && !attempt.acknowledged);
   }
 
   cancelAll(): void {
@@ -517,6 +523,7 @@ export class MailSendAttemptStore {
 
 const discardedSendScopes = new Set<string>();
 const retiringSendScopes = new Map<string, object>();
+const backgroundSendScopes = new Set<string>();
 type MailSendScopeRegistration = { readScope: () => string | null; readDraftId?: () => string | null };
 let currentDraftRegistration: MailSendScopeRegistration | null = null;
 let mailSendOwner: string | null = null;
@@ -541,6 +548,11 @@ export function completeMailSendAttempt(accountId: string | null, scope: string)
   if (accountId) accountSendAttempts.get(accountId)?.complete(scope);
 }
 
+/** The server may have queued this scope's message and never said so, whatever a later try failed on. */
+export function hasUnansweredMailSend(scope: string): boolean {
+  return [...accountSendAttempts.values()].some((store) => store.isUnanswered(scope));
+}
+
 export function createMailSendScopeLifetime() {
   let active: MailSendScopeRegistration | null = null;
   return {
@@ -549,11 +561,14 @@ export function createMailSendScopeLifetime() {
       if (readDraftId) currentDraftRegistration = lifetime;
       active = lifetime;
       const resumed = readScope();
-      if (resumed) retiringSendScopes.delete(resumed);
+      if (resumed) {
+        retiringSendScopes.delete(resumed);
+        backgroundSendScopes.delete(resumed);
+      }
       return () => {
         if (currentDraftRegistration === lifetime) currentDraftRegistration = null;
         const scope = readScope();
-        if (!scope) return;
+        if (!scope || backgroundSendScopes.has(scope)) return;
         const retirement = {};
         retiringSendScopes.set(scope, retirement);
         queueMicrotask(() => {
@@ -563,6 +578,11 @@ export function createMailSendScopeLifetime() {
       };
     },
   };
+}
+
+/** Keeps a send going after its editor closes; an editor that takes the scope up again owns it as before. */
+export function continueMailSendInBackground(scope: string): void {
+  backgroundSendScopes.add(scope);
 }
 
 export function getCurrentMailComposeDraftId(): string | null {
@@ -577,6 +597,7 @@ export function isMailSendScopeOpen(scope: string): boolean {
 
 export function discardMailSendAttempt(scope: string): void {
   discardedSendScopes.add(scope);
+  backgroundSendScopes.delete(scope);
   for (const store of accountSendAttempts.values()) store.discard(scope);
 }
 
@@ -593,6 +614,7 @@ export function clearMailSendAttempts(): void {
   actionSendAttempts.clear();
   discardedSendScopes.clear();
   retiringSendScopes.clear();
+  backgroundSendScopes.clear();
   mailSendOwner = null;
   currentDraftRegistration = null;
 }
@@ -633,7 +655,7 @@ export async function withMailSendCommand<T>(attempt: MailSendAttempt, run: () =
   return run().finally(() => { attempt.authorizedCommands -= 1; });
 }
 
-export class JmapHttpStatusError extends Error {
+export class JmapHttpStatusError extends MailServerError {
   constructor(readonly status: number, message: string) {
     super(message);
     this.name = "JmapHttpStatusError";
@@ -650,10 +672,20 @@ type SendContext = {
   onCleanupError: (error: unknown) => void;
 };
 
-const UNKNOWN_SUBMISSION =
+export const UNKNOWN_SUBMISSION =
   "Could not confirm whether this message was sent. A copy in Sent does not confirm queue acceptance or delivery. Your edits and draft are kept; try confirming again before resending.";
 const EARLIER_VERSION =
   "An earlier version of this message was already sent. Your current edits and draft are kept.";
+
+/** The server may have queued the message; sending again in the same scope only looks for that submission. */
+export function isUnconfirmedMailSend(error: unknown): boolean {
+  return error instanceof Error && error.message === UNKNOWN_SUBMISSION;
+}
+
+/** The message went out as it was before its last edits, which were not sent. */
+export function isEarlierVersionSent(error: unknown): boolean {
+  return error instanceof Error && error.message === EARLIER_VERSION;
+}
 
 export function assertMailSendCurrent(message: Pick<OutgoingJmapMessage, "isCurrent">): void {
   if (message.isCurrent && !message.isCurrent())

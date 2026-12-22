@@ -223,7 +223,7 @@ export const lightTheme: ThemeTokens = {
     mutedForeground: "oklch(0.46 0.01 70)",
     accent: "oklch(0.918 0.008 80)",
     accentForeground: "oklch(0.22 0.008 70)",
-    destructive: "oklch(0.6271 0.1936 33.339)",
+    destructive: "oklch(0.53 0.1936 33.339)",
     destructiveForeground: "oklch(1 0 0)",
     success: SUCCESS_LIGHT,
     overlay: "#000000",
@@ -282,8 +282,8 @@ export const darkTheme: ThemeTokens = {
     mutedForeground: "oklch(0.68 0.009 75)",
     accent: "oklch(0.262 0.006 70)",
     accentForeground: "oklch(0.955 0.006 80)",
-    destructive: "oklch(0.6271 0.1936 33.339)",
-    destructiveForeground: "oklch(1 0 0)",
+    destructive: "oklch(0.677 0.1936 33.339)",
+    destructiveForeground: "oklch(0.2 0.03 33.339)",
     success: SUCCESS_DARK,
     overlay: "#000000",
     border: "oklch(0.29 0.008 75)",
@@ -433,7 +433,7 @@ export const mailDarkPalette: MailPaletteTokens = convertColors({
 /** Mail shares the app palette; only destructive follows `[data-solace]` on web. */
 export const nativeMailLightTheme: ThemeTokens = {
   ...nativeLightTheme,
-  colors: { ...nativeLightTheme.colors, destructive: "#d72828" },
+  colors: { ...nativeLightTheme.colors, destructive: "#cb161d" },
 };
 
 export const nativeMailDarkTheme: ThemeTokens = {

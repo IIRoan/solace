@@ -11,7 +11,10 @@ import { WorkspaceLoadingScreen } from "./WorkspaceLoadingScreen";
 
 let mockReduceMotion = false;
 
+const mockAnnounce = jest.fn();
 jest.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: (text: string) => mockAnnounce(text) },
+  Platform: { OS: "ios" },
   StyleSheet: {
     absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
     create: <T,>(styles: T) => styles,
@@ -68,6 +71,22 @@ jest.mock("react-native-reanimated", () => ({
   withRepeat: jest.fn((value: number) => value),
   withSequence: (...values: number[]) => values[values.length - 1] ?? 0,
   withTiming: jest.fn((toValue: number) => toValue),
+}));
+
+jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
+  SheetButton: ({
+    label,
+    onPress,
+    pending = false,
+    disabled = false,
+  }: {
+    label: string;
+    onPress: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+  }) => (
+    <button aria-label={label} disabled={pending || disabled} onClick={onPress} />
+  ),
 }));
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -149,6 +168,39 @@ describe("WorkspaceLoadingScreen", () => {
     expect(container.textContent).toContain("December");
     expect(container.textContent).toContain("2026");
     expect(container.textContent).toContain("Booting up your schedule");
+  });
+
+  it("offers Try now and Sign out only once startup has failed", () => {
+    const onRetry = jest.fn();
+    const onSignOut = jest.fn();
+    const button = (label: string) =>
+      container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    act(() => root.render(<WorkspaceLoadingScreen active message="Loading" />));
+    expect(button("Try now")).toBeNull();
+
+    const show = (retrying: boolean, signingOut = false) =>
+      act(() =>
+        root.render(
+          <WorkspaceLoadingScreen
+            active
+            message="Waiting to reconnect…"
+            recovery={{ retrying, signingOut, onRetry, onSignOut }}
+          />,
+        ),
+      );
+    show(false);
+    act(() => button("Try now")?.click());
+    act(() => button("Sign out")?.click());
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+
+    show(true);
+    expect(button("Try now")?.disabled).toBe(true);
+    expect(button("Sign out")?.disabled).toBe(false);
+    show(false, true);
+    expect(button("Try now")?.disabled).toBe(true);
+    expect(button("Sign out")?.disabled).toBe(true);
+    expect(mockAnnounce.mock.calls).toEqual([["Loading"], ["Waiting to reconnect…"]]);
   });
 
   it("runs the synchronized 3200ms split-ink sweep and logo pulse", () => {

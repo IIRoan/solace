@@ -36,6 +36,8 @@ const STAGE_MARK: Record<ListHideableStage, keyof typeof Feather.glyphMap> = { h
 interface CalendarTopToolbarProps {
   currentDate: Date;
   timezone: string;
+  /** Given only when the bottom bar has no Today button, because Lists' switch has its place. */
+  onTodayPress?: () => void;
   onOpenDrawer: () => void;
   onOpenCalendars: () => void;
   onOpenAccount: () => void;
@@ -45,6 +47,7 @@ interface CalendarTopToolbarProps {
 export function CalendarTopToolbar({
   currentDate,
   timezone,
+  onTodayPress,
   onOpenDrawer,
   onOpenCalendars,
   onOpenAccount,
@@ -54,10 +57,8 @@ export function CalendarTopToolbar({
   const { user } = useAuth();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const now = useCurrentDateTime();
-  const { month, year } = formatCalendarHeaderTitle(
-    currentDate,
-    utcToPickerDate(now, timezone),
-  );
+  const today = utcToPickerDate(now, timezone);
+  const { month, year } = formatCalendarHeaderTitle(currentDate, today);
 
   return (
     <View style={styles.shell}>
@@ -120,6 +121,23 @@ export function CalendarTopToolbar({
               color={theme.colors.mutedForeground}
             />
           </Pressable>
+          {onTodayPress ? (
+            <Pressable
+              onPress={onTodayPress}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Go to today"
+            >
+              <View style={styles.todayTile}>
+                <Text style={styles.todayNumber} allowFontScaling={false}>
+                  {today.getDate()}
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={onOpenCalendars}
             style={({ pressed }) => [
@@ -222,6 +240,15 @@ function createStyles(theme: ThemeTokens) {
     pressed: {
       opacity: 0.6,
     },
+    todayTile: {
+      width: 22,
+      height: 22,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      borderWidth: 2,
+      borderColor: theme.colors.foreground,
+      borderRadius: 6,
+    },
     stageMark: {
       position: "absolute" as const,
       right: 3,
@@ -248,6 +275,14 @@ function createStyles(theme: ThemeTokens) {
     },
     listsTitle: {
       flex: 1,
+    },
+    todayNumber: {
+      fontSize: 11,
+      lineHeight: 13,
+      includeFontPadding: false,
+      fontWeight: theme.typography.fontWeight.bold as TextStyle["fontWeight"],
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
+      color: theme.colors.foreground,
     },
     year: {
       fontWeight: theme.typography.fontWeight.normal as TextStyle["fontWeight"],

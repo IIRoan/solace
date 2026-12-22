@@ -87,12 +87,6 @@ function MailThreadListRowComponent({
       enabled={!selectionActive}
       right={resolveMailSwipeSpec(swipeRight, swipeRow, handlers)}
       left={resolveMailSwipeSpec(swipeLeft, swipeRow, handlers)}
-      accessibilityActions={resolveMailSwipeAccessibilityActions(
-        swipeRight,
-        swipeLeft,
-        swipeRow,
-        handlers,
-      )}
     >
       <MailMessageRow
         message={row.latestMessage}
@@ -115,6 +109,12 @@ function MailThreadListRowComponent({
         onPress={onOpen}
         onLongPress={handleToggleSelect}
         onToggleSelect={handleToggleSelect}
+        swipeActions={resolveMailSwipeAccessibilityActions(
+          swipeRight,
+          swipeLeft,
+          swipeRow,
+          handlers,
+        )}
       />
     </MailSwipeRow>
   );

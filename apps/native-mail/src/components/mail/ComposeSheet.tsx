@@ -16,6 +16,7 @@ import {
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { JmapIdentity } from "@/lib/mail/types";
 import {
+  continueMailSendInBackground,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
@@ -137,11 +138,11 @@ function ComposeSession({
   const sourceMessage =
     useMailMessage(runtime, params.messageId ?? "").data ?? null;
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(params.restore?.error ?? null);
   const [draftSaveStatus, setDraftSaveStatus] =
     useState<DraftSaveStatus>("idle");
   const [bodyFocused, setBodyFocused] = useState(false);
-  const schedule = useComposeSchedule();
+  const schedule = useComposeSchedule(params.restore?.sendAt);
   const bodyEditorRef = useRef<ComposeBodyEditorHandle>(null);
 
   const { settings: composeSettings, isLoaded: composeSettingsLoaded } =
@@ -152,6 +153,7 @@ function ComposeSession({
     sourceMessage,
     mode: params.mode,
     autoSelectReplyIdentity: composeSettings.autoSelectReplyIdentity,
+    initialIdentityId: params.restore?.identityId,
   });
   const { identities, selectedIdentity, selectedIdentityId, composeContext } =
     identity;
@@ -193,7 +195,7 @@ function ComposeSession({
 
   const { saveDraft, settleDraftSave } = useComposeDraftAutosave({
     runtime,
-    enabled: Boolean(composeContext) && hasUserContent,
+    enabled: visible && Boolean(composeContext) && hasUserContent,
     to,
     cc,
     bcc,
@@ -222,10 +224,11 @@ function ComposeSession({
     onRestore,
     flushBody: () => bodyEditorRef.current?.flush() ?? Promise.resolve(null),
     finalizeQuotedImages: quotedImages.finalize,
-    onSent: sendSession.onSent,
+    onHandOff: sendSession.onHandOff,
   });
 
   const { cancel, dismiss } = useComposeLeave({
+    sendScope: sendSession.scope,
     runtime,
     mode: params.mode,
     form,
@@ -267,7 +270,7 @@ function ComposeSession({
         <BottomSheetHeader showClose={false} style={styles.sheetHeader}>
           <ComposeHeader
             title={composeTitle(params.mode)}
-            canSend={canSend}
+            canSend={canSend && !bodyTools.readingFile}
             sending={sending}
             onClose={cancel}
             onSend={() => send(schedule.sendAt ?? undefined)}
@@ -375,7 +378,7 @@ function ComposeSession({
   );
 }
 
-/** The send scope of one compose: discarded on close and renewed after a send, so a late result never reaches a newer compose. */
+/** The send scope of one compose: discarded on close, and left to finish on its own once the send is handed off. */
 function useComposeSendSession({
   visible,
   params,
@@ -389,23 +392,31 @@ function useComposeSendSession({
 }) {
   const currentDraftIdRef = useRef(draftId);
   useEffect(() => { currentDraftIdRef.current = draftId; }, [draftId]);
-  const [sendSessionId, setSendSessionId] = useState(createMailSendSessionId);
+  const [scope, setScope] = useState(() => params.restore?.sendScope ?? newComposeSendScope());
+  const handedOffRef = useRef(false);
   const [sendLifetime] = useState(createMailSendScopeLifetime);
-  useEffect(() => sendLifetime.activate(() => `compose:${sendSessionId}`, () => visible ? currentDraftIdRef.current ?? (params.mode === "draft" ? params.messageId ?? null : null) : null), [sendLifetime, sendSessionId, visible, params.mode, params.messageId]);
-  const scope = `compose:${sendSessionId}`;
+  useEffect(() => sendLifetime.activate(() => scope, () => visible ? currentDraftIdRef.current ?? (params.mode === "draft" ? params.messageId ?? null : null) : null), [sendLifetime, scope, visible, params.mode, params.messageId]);
   const closeSendSession = () => {
+    // A draft save that finishes after the hand-off must not stop the send or close the next compose.
+    if (handedOffRef.current) return;
     discardMailSendAttempt(scope);
     onClose();
   };
   return {
     scope,
     closeSendSession,
-    onSent: () => {
+    onHandOff: () => {
       if (!isMailSendScopeOpen(scope)) return;
-      closeSendSession();
-      setSendSessionId(createMailSendSessionId());
+      handedOffRef.current = true;
+      continueMailSendInBackground(scope);
+      onClose();
+      setScope(newComposeSendScope());
     },
   };
+}
+
+function newComposeSendScope(): string {
+  return `compose:${createMailSendSessionId()}`;
 }
 
 /** The signature compose uses: the choice made in its picker, else the sender's default; null is none. */
@@ -504,6 +515,15 @@ function useComposeBodyTools({
 }) {
   const [formatState, setFormatState] = useState<MailEditorFormatState>(EMPTY_MAIL_EDITOR_FORMAT_STATE);
   const [linkOpen, setLinkOpen] = useState(false);
+  // Counted because a photo can still be read while files are picked; sending waits for all of them.
+  const [reads, setReads] = useState(0);
+  const trackRead = (read: Promise<void>, failureMessage: string) => {
+    setReads((count) => count + 1);
+    read
+      .catch((err: unknown) => setError(getErrorMessage(err, failureMessage)))
+      .finally(() => setReads((count) => count - 1))
+      .catch(() => undefined);
+  };
   const stripNotice = stripImageMetadata ? setError : null;
   const setLink = (href: string | null) => {
     setLinkOpen(false);
@@ -512,6 +532,7 @@ function useComposeBodyTools({
   return {
     formatState,
     setFormatState,
+    readingFile: reads > 0,
     openLink: () => setLinkOpen(true),
     linkSheet: {
       visible: linkOpen,
@@ -520,21 +541,23 @@ function useComposeBodyTools({
       onRemove: () => setLink(null),
       onDismiss: () => setLinkOpen(false),
     },
-    attach: () => {
-      void pickComposeAttachments(
-        maxAttachmentBytes,
-        stripNotice,
-        (attachment) => dispatch({ type: "attach", attachment }),
-        setError,
-      ).catch((err: unknown) => setError(getErrorMessage(err, "Failed to attach file.")));
-    },
-    insertPhoto: () => {
-      void pickComposePhoto(maxAttachmentBytes, stripNotice)
-        .then((photo) => {
+    attach: () =>
+      trackRead(
+        pickComposeAttachments(
+          maxAttachmentBytes,
+          stripNotice,
+          (attachment) => dispatch({ type: "attach", attachment }),
+          setError,
+        ),
+        "Failed to attach file.",
+      ),
+    insertPhoto: () =>
+      trackRead(
+        pickComposePhoto(maxAttachmentBytes, stripNotice).then((photo) => {
           if (photo) bodyEditorRef.current?.insertImage(photo.src, photo.alt);
-        })
-        .catch((err: unknown) => setError(getErrorMessage(err, "Failed to insert photo.")));
-    },
+        }),
+        "Failed to insert photo.",
+      ),
   };
 }
 

@@ -8,9 +8,12 @@ use solace_api_types::account::{
 
 use super::queries;
 use crate::addresses;
-use crate::auth::guard::{RouteUser, has_passkeys, step_up_verified};
+use crate::auth::guard::{
+    RouteUser, ensure_password_unchanged, has_passkeys, prove_password, step_up_verified,
+};
 use crate::auth::session::ActiveSession;
 use crate::auth::store;
+use crate::e2ee;
 use crate::error::AppError;
 use crate::invites;
 use crate::mail;
@@ -85,21 +88,57 @@ pub async fn status(
     })
 }
 
-/// Records deletion before external cleanup; a failed step stays pending and can be retried idempotently.
-pub async fn delete(state: &AppState, user: &RouteUser) -> Result<DeleteAccountResponse, AppError> {
-    let existing = store::find_user(&state.db, &user.id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User account not found".into()))?;
-    let _provisioning = crate::mail::queries::acquire_provisioning_lock(state, &user.id).await?;
-    let mailbox = queries::mailbox(&state.db, &user.id).await?;
-    state
-        .db
+/// What a caller hears when a recorded deletion could not finish in its request; the worker finishes it.
+const DELETION_STARTED: &str = "Your account is being deleted. One step could not finish yet, so Solace keeps trying until it is done. You do not need to do anything else.";
+
+/// The current password proves the caller is the owner, not just a session, before anything is recorded or removed.
+pub async fn delete(
+    state: &AppState,
+    user: &RouteUser,
+    current_password: &str,
+) -> Result<DeleteAccountResponse, AppError> {
+    let proven = prove_password(&state.db, &user.id, current_password).await?;
+    match remove(state, user, Some(&proven)).await {
+        Err(AppError::Upstream { status, .. }) if deletion_pending(&state.db, &user.id).await? => {
+            Err(AppError::Upstream {
+                status,
+                message: DELETION_STARTED.into(),
+            })
+        }
+        outcome => outcome,
+    }
+}
+
+async fn record_deletion(state: &AppState, user_id: &str, proven: &str) -> Result<(), AppError> {
+    let transaction = state.db.begin().await?;
+    e2ee::service::lock_account(&transaction, user_id).await?;
+    ensure_password_unchanged(&transaction, user_id, proven).await?;
+    transaction
         .execute_raw(Statement::from_sql_and_values(
             state.db.get_database_backend(),
             "INSERT INTO account_deletion (user_id) VALUES ($1) ON CONFLICT DO NOTHING",
-            [user.id.clone().into()],
+            [user_id.into()],
         ))
         .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Records a proven deletion before external cleanup; without a proof it retries one already recorded, and a failed step stays pending.
+async fn remove(
+    state: &AppState,
+    user: &RouteUser,
+    proven: Option<&str>,
+) -> Result<DeleteAccountResponse, AppError> {
+    let _provisioning = crate::mail::queries::acquire_provisioning_lock(state, &user.id).await?;
+    // Read under the lock, so a request that waited for another deletion finds the account gone.
+    let existing = store::find_user(&state.db, &user.id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User account not found".into()))?;
+    let mailbox = queries::mailbox(&state.db, &user.id).await?;
+    if let Some(proven) = proven {
+        record_deletion(state, &user.id, proven).await?;
+    }
     // Read before the mailbox and its directory entry are removed.
     let mut emails: Vec<String> = [Some(&existing.email), mailbox.as_ref().map(|m| &m.email)]
         .into_iter()
@@ -157,7 +196,11 @@ pub async fn retry_deletions(state: &AppState) -> Result<(), AppError> {
             name: row.try_get("", "name")?,
         };
         if !matches!(
-            tokio::time::timeout(std::time::Duration::from_secs(30), delete(state, &user)).await,
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                remove(state, &user, None)
+            )
+            .await,
             Ok(Ok(_))
         ) {
             tracing::warn!("Account deletion remains pending");
@@ -283,7 +326,7 @@ mod tests {
     async fn deleting_a_vanished_account_is_not_found() {
         let database = ScratchDatabase::create().await;
         let state = state_with_bucket(&database, &LocalBucket::default()).await;
-        let error = delete(&state, &route_user()).await.unwrap_err();
+        let error = remove(&state, &route_user(), None).await.unwrap_err();
         assert!(
             matches!(&error, AppError::NotFound(message) if message == "User account not found"),
             "{error:?}"
@@ -307,7 +350,7 @@ mod tests {
         bucket
             .fail_deletes
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(delete(&state, &route_user()).await.is_err());
+        assert!(remove(&state, &route_user(), None).await.is_err());
         assert_eq!(users(&state).await, 1);
         assert!(bucket.ids().contains("current"));
     }

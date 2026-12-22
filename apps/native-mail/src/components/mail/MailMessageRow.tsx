@@ -30,6 +30,8 @@ import {
   messageNeedsDecryptedPreview,
 } from "@/lib/mail/mail-preview";
 import { getAllMessageLabels } from "@/lib/mail/use-labels";
+import { mailRowAccessibilityLabel } from "@/lib/mail/mail-row-label";
+import type { MailSwipeSpec } from "@/lib/mail/mail-swipe-actions";
 import { memoizeStyles } from "@/lib/memoize-styles";
 import type {
   JmapEmailMessage,
@@ -49,8 +51,10 @@ import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar
 
 const EMPTY_LABELS: LabelDef[] = [];
 const EMPTY_IDENTITIES: JmapIdentity[] = [];
+const NO_SWIPE_ACTIONS: MailSwipeSpec[] = [];
 const MAX_VISIBLE_LABELS = 3;
 const PREVIEW_LINE_HEIGHT = 20;
+const THREAD_TOGGLE_HEIGHT = 22;
 
 type MailRowStyles = ReturnType<typeof createStyles>;
 
@@ -85,6 +89,8 @@ interface MailMessageRowProps {
   onPress: (message: JmapEmailMessage) => void;
   onLongPress?: (message: JmapEmailMessage) => void;
   onToggleSelect?: (message: JmapEmailMessage) => void;
+  /** What a swipe does, offered to screen readers on the element they focus. */
+  swipeActions?: MailSwipeSpec[];
 }
 
 function getRowIdentity({
@@ -207,6 +213,7 @@ export function MailMessageRow({
   onPress,
   onLongPress,
   onToggleSelect,
+  swipeActions = NO_SWIPE_ACTIONS,
 }: MailMessageRowProps) {
   const { theme } = useTheme();
   const skin = useMailSkin();
@@ -244,6 +251,18 @@ export function MailMessageRow({
       onToggleSelect,
     });
 
+  const shownLabels = showLabelChips ? messageLabels : EMPTY_LABELS;
+  const dateLabel = scheduledSendAt
+    ? `Scheduled · ${formatMessageDate(scheduledSendAt, { timeFormat, timezone })}`
+    : formatMessageDate(message.receivedAt, { timeFormat, timezone });
+  // The row hides its avatar checkbox from screen readers on iOS, so selecting is an action too.
+  const rowActions = [
+    ...swipeActions,
+    ...(onToggleSelect
+      ? [{ name: "select", label: selected ? "Deselect" : "Select", run: applyToggle }]
+      : []),
+  ];
+
   return (
     <View style={styles.canvas}>
       <Pressable
@@ -256,13 +275,23 @@ export function MailMessageRow({
           (selected || pressed) && styles.rowActive,
         ]}
         accessibilityRole={selectionActive ? "checkbox" : "button"}
-        accessibilityLabel={rowAccessibilityLabel({
+        accessibilityLabel={mailRowAccessibilityLabel({
           read,
+          flagged,
           name,
           subject,
-          labels: showLabelChips ? messageLabels : EMPTY_LABELS,
+          messageCount: threadCount,
+          hasAttachments,
+          dateLabel,
+          labelNames: shownLabels.map((label) => label.name),
         })}
         accessibilityState={selectionActive ? { checked: selected } : undefined}
+        accessibilityActions={rowActions.map(({ name: action, label }) => ({ name: action, label }))}
+        onAccessibilityAction={(event) => {
+          const action = rowActions.find((entry) => entry.name === event.nativeEvent.actionName);
+          // Each action toasts its own failures; the row only needs it started.
+          if (action) void Promise.resolve(action.run()).catch(() => undefined);
+        }}
       >
         <Pressable
           onPress={applyToggle}
@@ -298,14 +327,7 @@ export function MailMessageRow({
             threadExpanded={threadExpanded}
             canExpandThread={canExpandThread}
             onToggleThreadExpanded={toggleThreadExpanded}
-            dateLabel={
-              scheduledSendAt
-                ? `Scheduled · ${formatMessageDate(scheduledSendAt, { timeFormat, timezone })}`
-                : formatMessageDate(message.receivedAt, {
-                    timeFormat,
-                    timezone,
-                  })
-            }
+            dateLabel={dateLabel}
             styles={styles}
           />
 
@@ -319,7 +341,7 @@ export function MailMessageRow({
             <MailRowMeta
               flagged={flagged}
               hasAttachments={hasAttachments}
-              labels={showLabelChips ? messageLabels : EMPTY_LABELS}
+              labels={shownLabels}
               styles={styles}
             />
           </View>
@@ -347,22 +369,6 @@ export function MailMessageRow({
       </Pressable>
     </View>
   );
-}
-
-/** Label dots carry only colour, so their names join the spoken row. */
-function rowAccessibilityLabel({
-  read,
-  name,
-  subject,
-  labels,
-}: {
-  read: boolean;
-  name: string;
-  subject: string;
-  labels: LabelDef[];
-}): string {
-  const labelNames = labels.map((label) => label.name).join(", ");
-  return `${read ? "" : "Unread, "}${name}: ${subject}${labelNames ? `, labels ${labelNames}` : ""}`;
 }
 
 function MailRowTopLine({
@@ -401,7 +407,7 @@ function MailRowTopLine({
         {canExpandThread ? (
           <Pressable
             onPress={onToggleThreadExpanded}
-            hitSlop={10}
+            hitSlop={(MAIL_LAYOUT.hitSize - THREAD_TOGGLE_HEIGHT) / 2}
             style={({ pressed }) => [
               styles.threadToggle,
               pressed && styles.threadTogglePressed,
@@ -537,6 +543,7 @@ function MailRowThreadList({
       {messages.map((entry) => {
         const entryRead = isMessageRead(entry);
         const entryName = formatAddress(showRecipient ? entry.to : entry.from);
+        const entryDate = formatMessageDate(entry.receivedAt, { timeFormat, timezone });
         return (
           <Pressable
             key={entry.id}
@@ -547,7 +554,7 @@ function MailRowThreadList({
               pressed && styles.threadItemPressed,
             ]}
             accessibilityRole="button"
-            accessibilityLabel={`${entryRead ? "" : "Unread, "}${entryName}`}
+            accessibilityLabel={`${entryRead ? "" : "Unread, "}${entryName}, ${entryDate}`}
           >
             {!entryRead ? <View style={styles.unreadDot} /> : null}
             <Text
@@ -559,12 +566,7 @@ function MailRowThreadList({
             >
               {entryName}
             </Text>
-            <Text style={styles.date}>
-              {formatMessageDate(entry.receivedAt, {
-                timeFormat,
-                timezone,
-              })}
-            </Text>
+            <Text style={styles.date}>{entryDate}</Text>
           </Pressable>
         );
       })}
@@ -601,7 +603,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: 2,
-      minHeight: 22,
+      minHeight: THREAD_TOGGLE_HEIGHT,
       paddingHorizontal: pad.tight,
       borderRadius: theme.borderRadius.sm,
     },
@@ -616,7 +618,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: pad.tight + 2,
-      minHeight: 40,
+      minHeight: MAIL_LAYOUT.hitSize,
       paddingHorizontal: pad.rowGap,
       marginRight: -pad.rowGap,
       borderRadius: theme.borderRadius.xl,

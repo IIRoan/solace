@@ -164,6 +164,8 @@ export function useMailboxThreadRows({
     viewabilityConfigCallbackPairs,
     fetchingNextPage: activeMessagesQuery.isFetchingNextPage,
     listPending: messagesQuery.isPending && !messagesQuery.data,
+    listFailed: activeMessagesQuery.isError && !activeMessagesQuery.data,
+    retryList: () => refetchActiveMessages(),
     pullRefreshing,
     handlePullRefresh,
   };
