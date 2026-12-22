@@ -222,8 +222,10 @@ function agendaAnchor(fixture: string): Date {
   return new Date(statSync(fixture).mtimeMs - 7 * 86_400_000);
 }
 
-export function agendaAnchorDate(fixture: string): string {
-  return agendaAnchor(fixture).toISOString().slice(0, 10);
+/** The day as Calendar's month view names it to a screen reader. */
+export function agendaAnchorDay(fixture: string): string {
+  const part = (options: Intl.DateTimeFormatOptions) => agendaAnchor(fixture).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+  return `${part({ weekday: "long" })} ${part({ day: "numeric" })} ${part({ month: "long" })}`;
 }
 
 export function agendaAnchorLabel(fixture: string): string {
@@ -897,7 +899,7 @@ export async function runJourney(
     HOME_LABEL: app === "calendar" ? "Create new event" : "Compose message",
     SCREENSHOT_DIR: "journey",
     AGENDA_DATE_LABEL: agendaAnchorLabel(fixtureFile),
-    AGENDA_DATE_KEY: agendaAnchorDate(fixtureFile),
+    AGENDA_DAY: agendaAnchorDay(fixtureFile),
     EMAIL: fixture.email,
     PASSWORD: fixture.password,
     ...("peerEmail" in fixture && { PEER_EMAIL: fixture.peerEmail }),

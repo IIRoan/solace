@@ -45,6 +45,12 @@ pub enum AppError {
     /// Anything unexpected; the client only sees the generic 500.
     #[error("{0}")]
     Internal(String),
+    /// A failure inside work the server finishes by itself: the client hears that, the log the cause.
+    #[error("{source}")]
+    Unfinished {
+        message: &'static str,
+        source: Box<AppError>,
+    },
 }
 
 impl AppError {
@@ -83,6 +89,7 @@ impl AppError {
             Self::Upstream { .. } => "UPSTREAM_SERVICE",
             Self::Unavailable => "SERVICE_UNAVAILABLE",
             Self::Internal(_) => "UNKNOWN",
+            Self::Unfinished { source, .. } => source.code(),
         }
     }
 
@@ -99,6 +106,16 @@ impl AppError {
             Self::Upstream { status, .. } => (*status, "Upstream Service Error"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"),
+            Self::Unfinished { source, .. } => source.status_and_label(),
+        }
+    }
+
+    fn retry_after(&self) -> Option<u64> {
+        match self {
+            Self::RateLimited { retry_after, .. } => Some(*retry_after),
+            Self::Unavailable => Some(UNAVAILABLE_RETRY_AFTER),
+            Self::Unfinished { source, .. } => source.retry_after(),
+            _ => None,
         }
     }
 
@@ -106,6 +123,7 @@ impl AppError {
     pub fn client_message(&self) -> String {
         match self {
             Self::Internal(_) => GENERIC_SERVER_ERROR.into(),
+            Self::Unfinished { message, .. } => (*message).into(),
             other => other.to_string(),
         }
     }
@@ -192,12 +210,7 @@ impl IntoResponse for AppError {
         if let Ok(value) = HeaderValue::from_str(&request_id) {
             response.headers_mut().insert("x-request-id", value);
         }
-        let retry_after = match &self {
-            Self::RateLimited { retry_after, .. } => Some(*retry_after),
-            Self::Unavailable => Some(UNAVAILABLE_RETRY_AFTER),
-            _ => None,
-        };
-        if let Some(retry_after) = retry_after {
+        if let Some(retry_after) = self.retry_after() {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));

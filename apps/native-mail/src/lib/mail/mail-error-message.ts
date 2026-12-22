@@ -1,4 +1,4 @@
-import { getErrorMessage, MailServerError } from "@workspace/calendar-core";
+import { getErrorMessage, isConnectionFailure, MailServerError } from "@workspace/calendar-core";
 import * as z from "@workspace/calendar-core/zod";
 
 /** The refusals a person can act on, by JMAP error type; what the server wrote beside them is never shown. */
@@ -19,5 +19,5 @@ export function mailErrorMessage(error: unknown, fallback: string): string {
   const refusal = error instanceof MailServerError && error.type ? REFUSALS.get(error.type) : undefined;
   if (refusal) return refusal;
   const technical = error instanceof MailServerError || error instanceof TypeError || error instanceof z.ZodError;
-  return technical ? fallback : getErrorMessage(error, fallback);
+  return technical && !isConnectionFailure(error) ? fallback : getErrorMessage(error, fallback);
 }

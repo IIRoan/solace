@@ -25,6 +25,7 @@ import {
 } from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   clearRecoverableStoredDevice,
+  forgetStoredDevice,
   registerDeviceForSession,
   readOwnDeviceKeys,
   unwrapStoredDeviceKeys,
@@ -996,6 +997,45 @@ describe("E2eeProvider", () => {
       expect(mockDeleteItemAsync).not.toHaveBeenCalledWith("E2EE_PRIVATE_KEY");
     },
   );
+
+  it("lets another account in once a confirmed deletion forgets a key no envelope holds", async () => {
+    const stored = storeDevice(null);
+    mockDeleteItemAsync.mockImplementation(async (key: string) => {
+      delete stored[key];
+    });
+    mockE2eeModule.decryptJsonPayload.mockRejectedValue(
+      new Error("Synthetic different account"),
+    );
+    peekPendingAuthPassword.mockReturnValue("synthetic-sign-in");
+    mockFetch.mockImplementation(async (url: string) =>
+      jsonResponse(
+        url.endsWith("/bootstrap")
+          ? createBootstrapResponse({
+              passwordEnvelope: { ...createPasswordRecord(), keyVersion: 2 },
+            })
+          : {},
+      ),
+    );
+    await renderProvider();
+    activateSessionData("next-user");
+    const unlock = async (expected: string | null) =>
+      act(async () => {
+        await expect(
+          getE2ee().bootstrap("next-user", "https://api.solace.test"),
+        ).resolves.toBe(expected);
+      });
+    await unlock("recovery-needed");
+    await clearRecoverableStoredDevice();
+    expect(stored.E2EE_PRIVATE_KEY).toBe('{"kty":"RSA"}');
+    await unlock("recovery-needed");
+
+    await forgetStoredDevice();
+    expect(stored).not.toHaveProperty("E2EE_DEVICE_ID");
+    expect(stored).not.toHaveProperty("E2EE_PRIVATE_KEY");
+    expect(stored).not.toHaveProperty("E2EE_DEVICE_KEYS");
+    await unlock(null);
+    expect(getActiveE2eeSession()?.userId).toBe("next-user");
+  });
 
   it.each([
     [null, true, 200],

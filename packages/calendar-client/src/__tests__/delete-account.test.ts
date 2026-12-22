@@ -6,7 +6,8 @@ import { HttpClient } from "../http-client";
 const request = { currentPassword: "synthetic-auth-key" };
 
 function serviceAnswering(status: number, body: string): CalendarApiService {
-  jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(body, { status }));
+  const headers = { "Content-Type": body.startsWith("{") ? "application/json" : "text/html" };
+  jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(body, { status, headers }));
   return new CalendarApiService(new HttpClient({ baseURL: "https://api.solace.test", retryDelay: 1 }));
 }
 
@@ -24,7 +25,7 @@ it("sends the password proof once, so a failure never uses up the attempts left"
       }),
   );
   const service = new CalendarApiService(new HttpClient({ baseURL: "https://api.solace.test", retryDelay: 1 }));
-  await expect(service.deleteAccount({ currentPassword: "synthetic-auth-key" })).rejects.toMatchObject({
+  await expect(service.deleteAccount("user-1", { currentPassword: "synthetic-auth-key" })).rejects.toMatchObject({
     message: "Try again in a moment.",
   });
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -37,12 +38,12 @@ it("sends the password proof once, so a failure never uses up the attempts left"
 
 it("treats an account another request already deleted as deleted, but never a gateway's 404", async () => {
   const gone = { error: "Not Found", message: "User account not found", statusCode: 404 };
-  await expect(serviceAnswering(404, JSON.stringify(gone)).deleteAccount(request)).resolves.toEqual({ confirmed: true });
-  await expect(serviceAnswering(404, "404 page not found").deleteAccount(request)).rejects.toMatchObject({
+  await expect(serviceAnswering(404, JSON.stringify(gone)).deleteAccount("user-1", request)).resolves.toEqual({ confirmed: true });
+  await expect(serviceAnswering(404, "404 page not found").deleteAccount("user-1", request)).rejects.toMatchObject({
     statusCode: 404,
   });
   const unrouted = { ...gone, message: "Not Found" };
-  await expect(serviceAnswering(404, JSON.stringify(unrouted)).deleteAccount(request)).rejects.toMatchObject({
+  await expect(serviceAnswering(404, JSON.stringify(unrouted)).deleteAccount("user-1", request)).rejects.toMatchObject({
     statusCode: 404,
   });
 });
@@ -60,7 +61,7 @@ it("waits a minute for the answer, because the mailbox goes first", async () => 
       }),
   );
   const service = new CalendarApiService(new HttpClient({ baseURL: "https://api.solace.test" }));
-  const answer = expect(service.deleteAccount(request)).rejects.toMatchObject({ error: "Timeout Error" });
+  const answer = expect(service.deleteAccount("user-1", request)).rejects.toMatchObject({ error: "Timeout Error" });
   await jest.advanceTimersByTimeAsync(59_000);
   expect(aborted).toBe(false);
   await jest.advanceTimersByTimeAsync(1_000);
@@ -70,7 +71,7 @@ it("waits a minute for the answer, because the mailbox goes first", async () => 
 
 it("never shows a proxy's error page as a message", async () => {
   const page = "<html><body><h1>502 Bad Gateway</h1></body></html>";
-  await expect(serviceAnswering(502, page).deleteAccount(request)).rejects.toEqual({
+  await expect(serviceAnswering(502, page).deleteAccount("user-1", request)).rejects.toEqual({
     error: "HTTP Error",
     message: "Solace did not answer as expected. Try again in a moment.",
     statusCode: 502,
@@ -80,15 +81,27 @@ it("never shows a proxy's error page as a message", async () => {
 
 it("answers whether the deletion is confirmed, because an ended session proves nothing", async () => {
   const deleted = { success: true, message: "Account deleted successfully", deletedUserId: "user-1" };
-  await expect(serviceAnswering(200, JSON.stringify(deleted)).deleteAccount(request)).resolves.toEqual({
+  await expect(serviceAnswering(200, JSON.stringify(deleted)).deleteAccount("user-1", request)).resolves.toEqual({
     confirmed: true,
   });
   const ended = { error: "Unauthorized", message: "Unauthorized access", statusCode: 401 };
-  await expect(serviceAnswering(401, JSON.stringify(ended)).deleteAccount(request)).resolves.toEqual({
+  await expect(serviceAnswering(401, JSON.stringify(ended)).deleteAccount("user-1", request)).resolves.toEqual({
     confirmed: false,
   });
   const refused = { error: "Validation Error", message: "Incorrect password", statusCode: 400 };
-  await expect(serviceAnswering(400, JSON.stringify(refused)).deleteAccount(request)).rejects.toMatchObject({
+  await expect(serviceAnswering(400, JSON.stringify(refused)).deleteAccount("user-1", request)).rejects.toMatchObject({
     message: "Incorrect password",
+  });
+});
+
+it.each([
+  ["a page behind a 200", "<html>Welcome to nginx</html>"],
+  ["an empty answer", ""],
+  ["an empty object", "{}"],
+  ["a refusal", JSON.stringify({ success: false, message: "Nothing deleted", deletedUserId: "user-1" })],
+  ["another account", JSON.stringify({ success: true, message: "Account deleted successfully", deletedUserId: "user-2" })],
+])("never takes %s for a confirmed deletion", async (_case, body) => {
+  await expect(serviceAnswering(200, body).deleteAccount("user-1", request)).rejects.toMatchObject({
+    message: "Solace did not answer as expected. Try again in a moment.",
   });
 });

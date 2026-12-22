@@ -17,6 +17,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { Link, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { AUTH_SIGN_IN_ROUTE } from "@workspace/native-core/lib/auth-routing";
@@ -164,10 +165,7 @@ export function SignUpScreen() {
       await signUp(trimmedName, availability.normalizedEmail, password);
       log.ok("Sign-up successful");
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : "Sign-up failed. Please try again.";
+      const message = getErrorMessage(err, "Sign-up failed. Please try again.");
       log.error("Sign-up failed", {
         errorName: err instanceof Error ? err.name : typeof err,
       });

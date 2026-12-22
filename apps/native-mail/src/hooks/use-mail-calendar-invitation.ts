@@ -8,7 +8,7 @@ import type {
 import {
   respondToMailInvitation,
 } from "@workspace/calendar-client";
-import { invitationByExternalIdQueryKey } from "@workspace/calendar-core";
+import { getErrorMessage, invitationByExternalIdQueryKey } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
@@ -184,10 +184,7 @@ export function useMailCalendarInvitation({
       })
       .catch((error: unknown) => ({
         ok: false as const,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to update invitation response.",
+        error: getErrorMessage(error, "Failed to update invitation response."),
       }));
     setInviteResponsePending(null);
     return response;
@@ -213,8 +210,7 @@ export function useMailCalendarInvitation({
     } catch (error) {
       return {
         ok: false as const,
-        error:
-          error instanceof Error ? error.message : "Failed to remove event.",
+        error: getErrorMessage(error, "Failed to remove event."),
       };
     }
   };

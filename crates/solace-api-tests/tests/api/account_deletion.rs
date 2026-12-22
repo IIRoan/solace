@@ -1180,7 +1180,11 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
         .execute(&app.db)
         .await
         .unwrap();
-    ok(mailbox.user.delete_account().await.expect_status(503));
+    ok(mailbox.user.delete_account().await.expect_error(
+        503,
+        "Upstream Service Error",
+        DELETION_STARTED,
+    ));
     assert_eq!(
         count(
             &app.db,
@@ -1232,6 +1236,57 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
             &app.db,
             "SELECT count(*) FROM mail_directory_entry WHERE user_id = $1",
             &mailbox.user.id
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_recorded_deletion_never_reads_as_one_that_can_still_be_stopped() {
+    let app = TestApp::spawn_with_config(|_| {}).await;
+    let mut user = app.user().await;
+    for (code, status, label) in [
+        ("P0001", 500, "Internal Server Error"),
+        ("57P01", 503, "Service Unavailable"),
+    ] {
+        sqlx::raw_sql(&format!(
+            "CREATE OR REPLACE FUNCTION refuse_deletion() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '{code}'; END $$; \
+             CREATE OR REPLACE TRIGGER refuse_deletion BEFORE DELETE ON \"user\" \
+             FOR EACH ROW EXECUTE FUNCTION refuse_deletion()"
+        ))
+        .execute(&app.db)
+        .await
+        .expect("failing database");
+        ok(user
+            .delete_account()
+            .await
+            .expect_error(status, label, DELETION_STARTED));
+    }
+    // A retry that cannot even start still belongs to a deletion already recorded.
+    let mut busy = app.db.acquire().await.expect("connection");
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 110013))")
+        .bind(&user.id)
+        .execute(&mut *busy)
+        .await
+        .expect("provisioning lock");
+    ok(user
+        .delete_account()
+        .await
+        .expect_error(503, "Upstream Service Error", DELETION_STARTED));
+    sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 110013))")
+        .bind(&user.id)
+        .execute(&mut *busy)
+        .await
+        .expect("release");
+    exec(&app.db, "DROP TRIGGER refuse_deletion ON \"user\"", &[]).await;
+    app.retry_deletions().await;
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM \"user\" WHERE id = $1",
+            &user.id
         )
         .await,
         0

@@ -29,11 +29,9 @@ appId: ${APP_ID}
     notVisible: Event title
     timeout: 30000
 - extendedWaitUntil:
-    visible: Event created
+    visible: "Maestro slot event.*"
     timeout: 30000
-- extendedWaitUntil:
-    notVisible: Event created
-    timeout: 30000
+- waitForAnimationToEnd
 - takeScreenshot: ${SCREENSHOT_DIR}/timeline-slot-event
 # Another day has no such event, and Today brings its place on the grid back.
 - swipe:

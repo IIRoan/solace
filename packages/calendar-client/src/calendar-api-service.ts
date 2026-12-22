@@ -1,4 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
+import * as z from "@workspace/calendar-core/zod";
 import { resealRetainedContent } from "./retained-content";
 import {
   readKeptListItems,
@@ -7,6 +8,7 @@ import {
 } from "./sealed-list-store";
 import {
   HttpClient,
+  UNEXPECTED_ANSWER_MESSAGE,
   type ApiResponse,
   type RequestOptions,
 } from "./http-client";
@@ -21,6 +23,7 @@ import {
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
   chunkArray,
+  isConnectionFailure,
   partitionCalendarsByKind,
   shouldSealImportedInvitationEncryption,
   parseMailCalendarInviteFromIcs,
@@ -123,6 +126,11 @@ const SETTINGS_WRITE_RETRIES = 2;
 const ICS_SEAL_BATCH_SIZE = 8;
 /** The mailbox and everything in it go before the answer comes. */
 const DELETE_ACCOUNT_TIMEOUT_MS = 60_000;
+/** Checked in full, because clients drop a key that may be the only copy once a deletion is confirmed. */
+const accountDeletedSchema = z.object({
+  success: z.literal(true),
+  deletedUserId: z.string(),
+});
 /** Compared exactly, because a gateway's own 404 must never read as a deleted account. */
 const ACCOUNT_GONE_MESSAGE = "User account not found";
 
@@ -1945,14 +1953,20 @@ export class CalendarApiService {
 
   /** `currentPassword` is the derived auth key; each attempt counts against a small budget, so nothing is retried. */
   async deleteAccount(
+    userId: string,
     request: Schema<"DeleteAccountRequest">,
   ): Promise<{ confirmed: boolean }> {
     try {
-      await this.client.delete<Schema<"DeleteAccountResponse">>(
-        "/api/account",
-        { retries: 0, timeout: DELETE_ACCOUNT_TIMEOUT_MS },
-        request,
+      const answer = accountDeletedSchema.safeParse(
+        await this.client.delete<unknown>(
+          "/api/account",
+          { retries: 0, timeout: DELETE_ACCOUNT_TIMEOUT_MS },
+          request,
+        ),
       );
+      if (answer.data?.deletedUserId !== userId) {
+        throw new Error(UNEXPECTED_ANSWER_MESSAGE);
+      }
       return { confirmed: true };
     } catch (error) {
       const failure = this.transformError(error, "Failed to delete account");
@@ -2706,19 +2720,22 @@ export class CalendarApiService {
       return error as ApiError;
     }
 
-    if (error instanceof Error && error.name === "TypeError") {
-      return {
-        error: "Network Error",
-        message:
-          "Unable to connect to the server. Please check your internet connection.",
-        statusCode: 0,
-      };
-    }
-
     if (error instanceof Error && error.name === "AbortError") {
       return {
         error: "Timeout Error",
         message: "The request took too long to complete. Please try again.",
+        statusCode: 0,
+      };
+    }
+
+    // A browser throws a TypeError; Expo's fetch throws a plain error of its own.
+    if (
+      isConnectionFailure(error) ||
+      (error instanceof Error && error.name === "TypeError")
+    ) {
+      return {
+        error: "Network Error",
+        message: "Couldn't reach Solace. Check your connection and try again.",
         statusCode: 0,
       };
     }

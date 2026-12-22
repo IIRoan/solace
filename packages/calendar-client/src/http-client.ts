@@ -99,6 +99,10 @@ function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** What a person reads when an answer did not come from the API, or not in a form it sends. */
+export const UNEXPECTED_ANSWER_MESSAGE =
+  "Solace did not answer as expected. Try again in a moment.";
+
 export class HttpClient {
   readonly baseURL: string;
   private timeout: number;
@@ -182,7 +186,7 @@ export class HttpClient {
       // A proxy in front of the API answers in HTML or plain text, which is not a message for a person.
       const fallbackMessage = parsed
         ? response.statusText
-        : "Solace did not answer as expected. Try again in a moment.";
+        : UNEXPECTED_ANSWER_MESSAGE;
 
       const apiError: ApiError = {
         error: asNonEmptyString(parsed?.error) ?? "HTTP Error",

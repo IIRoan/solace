@@ -45,6 +45,9 @@ export const DELETE_ACCOUNT_NOTICE =
 /** Shown once the account is gone, where the person lands signed out. */
 export const ACCOUNT_DELETED_NOTICE = "Your account is deleted.";
 
+/** Names no way to do it alone, because keychain items outlive the app. */
+export const ACCOUNT_DELETED_LEFTOVERS_NOTICE = `${ACCOUNT_DELETED_NOTICE} Some data may still be on this device. Email ${product.supportEmail} for help removing it.`;
+
 /** A deletion also ends the session, so its lost answer and an expired session look the same to the app. */
 export const DELETION_UNCONFIRMED_NOTICE =
   "Your session ended before Solace could confirm the deletion. Sign in to check.";

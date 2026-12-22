@@ -11,6 +11,7 @@ import { DeleteAccountContent } from "./DeleteAccountContent";
 const mockCrypto = webcrypto as unknown as CryptoProvider;
 const mockDeleteAccount = jest.fn();
 const mockSignOut = jest.fn(async (_notice?: string): Promise<void> => undefined);
+const mockForgetStoredDevice = jest.fn(async (): Promise<void> => undefined);
 const mockSheetLock = jest.fn<void, [boolean]>();
 const mockPreventRemove = jest.fn<void, [boolean]>();
 const mockClear = jest.fn();
@@ -29,11 +30,16 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({
 jest.mock("@workspace/native-core/lib/native-crypto-provider", () => ({
   createNativeCryptoProvider: () => mockCrypto,
 }));
+jest.mock("@workspace/native-core/lib/native-e2ee-provider", () => ({
+  forgetStoredDevice: () => mockForgetStoredDevice(),
+}));
 jest.mock("@workspace/native-core/lib/api", () => ({
-  calendarApiService: { deleteAccount: (request: unknown) => mockDeleteAccount(request) },
+  calendarApiService: {
+    deleteAccount: (userId: string, request: unknown) => mockDeleteAccount(userId, request),
+  },
 }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
-  useAuth: () => ({ user: { email: "ada@solace.test" }, signOut: mockSignOut }),
+  useAuth: () => ({ user: { id: "user-1", email: "ada@solace.test" }, signOut: mockSignOut }),
 }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
@@ -151,7 +157,7 @@ it("sends the derived auth key, never the password, then clears the session", as
   act(() => button("Delete account")?.click());
   expect(button("Delete account")?.disabled).toBe(true);
   await waitFor(() => mockSignOut.mock.calls.length > 0);
-  expect(mockDeleteAccount).toHaveBeenCalledWith({
+  expect(mockDeleteAccount).toHaveBeenCalledWith("user-1", {
     currentPassword: await createE2eeModule(mockCrypto).deriveAuthKey(
       "synthetic password",
       "ada@solace.test",
@@ -159,6 +165,9 @@ it("sends the derived auth key, never the password, then clears the session", as
   });
   expect(mockClear).toHaveBeenCalled();
   expect(mockSignOut).toHaveBeenCalledWith();
+  expect(mockForgetStoredDevice.mock.invocationCallOrder[0]).toBeLessThan(
+    mockSignOut.mock.invocationCallOrder[0] ?? 0,
+  );
   expect(mockToast.mock.calls).toEqual([["Your account is deleted."]]);
 });
 
@@ -171,6 +180,7 @@ it("keeps the account and the page open when the password is wrong", async () =>
   expect(button("Delete account")?.disabled).toBe(false);
   expect(mockClear).not.toHaveBeenCalled();
   expect(mockSignOut).not.toHaveBeenCalled();
+  expect(mockForgetStoredDevice).not.toHaveBeenCalled();
 });
 
 it("cannot be left while the request runs, so a refusal is always shown", async () => {
@@ -219,22 +229,23 @@ it("blocks a settings route from being left too, until the account is deleted", 
   expect(mockToast).toHaveBeenCalledWith("Your account is deleted.");
 });
 
-it("says how to clear the device when only that failed", async () => {
+it.each([mockSignOut, mockForgetStoredDevice])("says that data may be left on the device when clearing it failed", async (step) => {
   mockDeleteAccount.mockResolvedValue({ confirmed: true });
-  mockSignOut.mockRejectedValueOnce(new Error("Keychain unavailable"));
+  step.mockRejectedValueOnce(new Error("Keychain unavailable"));
   typePassword("synthetic password");
   act(() => button("Delete account")?.click());
   await waitFor(() => mockToast.mock.calls.length > 0);
   expect(mockToast.mock.calls).toEqual([
     [
-      "Your account is deleted. Some data may still be on this device. Delete the app to remove it.",
+      "Your account is deleted. Some data may still be on this device. Email support@solace.onl for help removing it.",
       "error",
     ],
   ]);
+  expect(mockSignOut).toHaveBeenCalledTimes(1);
   expect(alertText()).toBeUndefined();
 });
 
-it("never presents an ended session as a deletion", async () => {
+it("never presents an ended session as a deletion, and keeps a key the account may still need", async () => {
   mockDeleteAccount.mockResolvedValue({ confirmed: false });
   typePassword("synthetic password");
   act(() => button("Delete account")?.click());
@@ -243,6 +254,7 @@ it("never presents an ended session as a deletion", async () => {
     "Your session ended before Solace could confirm the deletion. Sign in to check.",
   );
   expect(mockToast).not.toHaveBeenCalled();
+  expect(mockForgetStoredDevice).not.toHaveBeenCalled();
   expect(alertText()).toBeUndefined();
 });
 

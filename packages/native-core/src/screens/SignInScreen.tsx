@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { Link } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { AUTH_SIGN_UP_ROUTE } from "@workspace/native-core/lib/auth-routing";
@@ -95,10 +96,7 @@ export function SignInScreen() {
         });
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : "Sign-in failed. Please check your credentials.";
+      const message = getErrorMessage(err, "Sign-in failed. Please try again.");
       log.error("Sign-in failed", {
         errorName: err instanceof Error ? err.name : typeof err,
       });
@@ -116,10 +114,7 @@ export function SignInScreen() {
     try {
       await completePasskeyStepUp();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Passkey verification failed. Please try again.";
+      const message = getErrorMessage(err, "Passkey verification failed. Please try again.");
       log.error("Passkey verification failed", {
         errorName: err instanceof Error ? err.name : typeof err,
       });

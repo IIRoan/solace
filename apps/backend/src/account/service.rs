@@ -99,13 +99,18 @@ pub async fn delete(
 ) -> Result<DeleteAccountResponse, AppError> {
     let proven = prove_password(&state.db, &user.id, current_password).await?;
     match remove(state, user, Some(&proven)).await {
-        Err(AppError::Upstream { status, .. }) if deletion_pending(&state.db, &user.id).await? => {
-            Err(AppError::Upstream {
-                status,
-                message: DELETION_STARTED.into(),
-            })
-        }
+        // An earlier request may have recorded the deletion this one could not even start on.
+        Err(
+            error @ (AppError::Upstream { .. } | AppError::Unavailable | AppError::Internal(_)),
+        ) if deletion_pending(&state.db, &user.id).await.unwrap_or(false) => Err(started(error)),
         outcome => outcome,
+    }
+}
+
+fn started(error: AppError) -> AppError {
+    AppError::Unfinished {
+        message: DELETION_STARTED,
+        source: Box::new(error),
     }
 }
 
@@ -140,7 +145,24 @@ async fn remove(
         record_deletion(state, &user.id, proven).await?;
     }
     // Read before the mailbox and its directory entry are removed.
-    let mut emails: Vec<String> = [Some(&existing.email), mailbox.as_ref().map(|m| &m.email)]
+    let emails = [Some(existing.email), mailbox.map(|m| m.email)];
+    // Known here without asking the database, which may be what failed.
+    erase(state, &user.id, emails).await.map_err(started)?;
+    tracing::warn!("Deleted user account");
+    Ok(DeleteAccountResponse {
+        success: true,
+        message: "Account deleted successfully".into(),
+        deleted_user_id: user.id.clone().into(),
+    })
+}
+
+/// Every external object and row of a recorded deletion.
+async fn erase(
+    state: &AppState,
+    user_id: &str,
+    emails: [Option<String>; 2],
+) -> Result<(), AppError> {
+    let mut emails: Vec<String> = emails
         .into_iter()
         .flatten()
         .map(|email| email.trim().to_lowercase())
@@ -148,16 +170,11 @@ async fn remove(
         .collect();
     emails.dedup();
     let transaction = state.db.begin().await?;
-    avatars::delete_current(state, &transaction, &user.id).await?;
-    mail::service::delete_mailbox_for_user_locked(state, &transaction, &user.id).await?;
-    queries::delete_user(&transaction, &user.id, &emails).await?;
+    avatars::delete_current(state, &transaction, user_id).await?;
+    mail::service::delete_mailbox_for_user_locked(state, &transaction, user_id).await?;
+    queries::delete_user(&transaction, user_id, &emails).await?;
     transaction.commit().await?;
-    tracing::warn!("Deleted user account");
-    Ok(DeleteAccountResponse {
-        success: true,
-        message: "Account deleted successfully".into(),
-        deleted_user_id: user.id.clone().into(),
-    })
+    Ok(())
 }
 
 pub async fn deletion_pending<C: ConnectionTrait>(
@@ -350,7 +367,8 @@ mod tests {
         bucket
             .fail_deletes
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(remove(&state, &route_user(), None).await.is_err());
+        let error = remove(&state, &route_user(), None).await.unwrap_err();
+        assert!(matches!(error, AppError::Unfinished { .. }), "{error:?}");
         assert_eq!(users(&state).await, 1);
         assert!(bucket.ids().contains("current"));
     }

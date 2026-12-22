@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, jest } from "@jest/globals";
 import type { QueryClient } from "@tanstack/react-query";
 
-const mockDeleteAccount = jest.fn<(request: unknown) => Promise<{ confirmed: boolean }>>();
+const mockDeleteAccount = jest.fn<(userId: string, request: unknown) => Promise<{ confirmed: boolean }>>();
 const mockClearLocalState = jest.fn<() => Promise<void>>();
 const mockDeleteStoredDevice = jest.fn<(userId: string) => Promise<void>>();
 const mockFinishNavigation = jest.fn<() => void>();
@@ -31,7 +31,7 @@ jest.mock("@/lib/e2ee-storage", () => ({
 }));
 jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
-    deleteAccount: (request: unknown) => mockDeleteAccount(request),
+    deleteAccount: (userId: string, request: unknown) => mockDeleteAccount(userId, request),
   },
 }));
 jest.mock("@workspace/logger", () => ({
@@ -65,7 +65,7 @@ beforeEach(() => {
 
 it("proves the owner with the derived auth key, never the password, then forgets the account here", async () => {
   await persistAccountDeletion(input);
-  expect(mockDeleteAccount).toHaveBeenCalledWith(proof);
+  expect(mockDeleteAccount).toHaveBeenCalledWith("user-1", proof);
   expect(clear).toHaveBeenCalled();
   expect(mockClearLocalState).toHaveBeenCalled();
   expect(mockDeleteStoredDevice).toHaveBeenCalledWith("user-1");
@@ -137,6 +137,6 @@ it("passes the typed password on from the mail settings menu and leaves only onc
   expect(onDeleted).not.toHaveBeenCalled();
   expect(setBusy).toHaveBeenLastCalledWith(false);
   await runMailAccountDeletion({ ...input, setBusy, onDeleted });
-  expect(mockDeleteAccount).toHaveBeenLastCalledWith(proof);
+  expect(mockDeleteAccount).toHaveBeenLastCalledWith("user-1", proof);
   expect(onDeleted).toHaveBeenCalledTimes(1);
 });

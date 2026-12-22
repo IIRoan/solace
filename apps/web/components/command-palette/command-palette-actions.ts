@@ -101,7 +101,7 @@ export async function persistAccountDeletion(input: {
   if (!input.userId || !input.email) {
     throw new Error("Your session is unavailable. Reload the page and try again.");
   }
-  const { confirmed } = await calendarApiService.deleteAccount({
+  const { confirmed } = await calendarApiService.deleteAccount(input.userId, {
     currentPassword: await deriveAuthKey(input.password, input.email),
   });
   // Reserved first, or the page's own session guard opens the login page before this browser is cleared.

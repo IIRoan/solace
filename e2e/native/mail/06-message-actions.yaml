@@ -91,6 +91,19 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
+# The longest undo window, because a slow runner can look for the button after the default five seconds.
+- tapOn: Settings
+- runFlow:
+    file: ../common/select-settings-page.yaml
+    env:
+      PAGE: mail-list
+- scrollUntilVisible:
+    element: 15 seconds
+    direction: DOWN
+- waitForAnimationToEnd
+- tapOn: 15 seconds
+- runFlow: ../common/back-to-settings.yaml
+- runFlow: ../common/close-sheet.yaml
 - runFlow:
     file: ../common/open-mail-row.yaml
     env:

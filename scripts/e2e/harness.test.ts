@@ -24,7 +24,7 @@ import { type AppName, directory, extract, glob, host, REPO } from "./common.ts"
 import { forwardingRetry } from "./connectivity.ts";
 import { startIos as bootIos } from "./device.ts";
 import {
-  agendaAnchorDate,
+  agendaAnchorDay,
   awaitBuilds,
   agendaAnchorLabel,
   apiProblems,
@@ -1260,12 +1260,12 @@ it("a successful conversation cannot skip its reader timing evidence", async () 
 it("agenda anchor stays bound to fixture time across day and year rollovers", () => {
   const fixture = join(temp(), "fixture.json");
   write(fixture, "{}");
-  for (const [iso, label, key] of [
-    ["2026-11-05T23:59:00Z", "October 29, 2026", "2026-10-29"],
-    ["2027-01-03T00:01:00Z", "December 27, 2026", "2026-12-27"],
+  for (const [iso, label, day] of [
+    ["2026-11-05T23:59:00Z", "October 29, 2026", "Thursday 29 October"],
+    ["2027-01-03T00:01:00Z", "December 27, 2026", "Sunday 27 December"],
   ]) {
     utimesSync(fixture, new Date(iso), new Date(iso));
-    expect([agendaAnchorLabel(fixture), agendaAnchorDate(fixture)]).toEqual([label, key]);
+    expect([agendaAnchorLabel(fixture), agendaAnchorDay(fixture)]).toEqual([label, day]);
   }
 });
 

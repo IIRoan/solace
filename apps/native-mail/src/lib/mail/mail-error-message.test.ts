@@ -26,10 +26,16 @@ describe("mailErrorMessage", () => {
   it.each([
     ["a JMAP refusal", new MailServerError("Email/set: forbidden (peer@solace.test)", "forbidden")],
     ["a transport status", new MailApiError("<html>Bad gateway</html>", 502)],
-    ["the network layer", new TypeError("Network request failed")],
+    ["a bug", new TypeError("undefined is not a function")],
     ["a response that did not parse", new z.ZodError([])],
     ["nothing readable", undefined],
   ])("never shows what came from %s", (_source, error) => {
     expect(mailErrorMessage(error, FALLBACK)).toBe(FALLBACK);
+  });
+
+  it("points at the connection when no answer came, without what the platform said", () => {
+    const refused = new Error("fetch failed: java.net.ConnectException: Failed to connect to localhost/127.0.0.1:4001");
+    expect(mailErrorMessage(refused, FALLBACK)).toBe(`${FALLBACK} Check your connection and try again.`);
+    expect(mailErrorMessage(new TypeError("Network request failed"), FALLBACK)).toBe(`${FALLBACK} Check your connection and try again.`);
   });
 });

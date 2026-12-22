@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePreventRemove } from "expo-router";
 import { getErrorMessage } from "@workspace/calendar-core";
 import {
+  ACCOUNT_DELETED_LEFTOVERS_NOTICE,
   ACCOUNT_DELETED_NOTICE,
   DELETE_ACCOUNT_NOTICE,
   DELETION_UNCONFIRMED_NOTICE,
@@ -23,6 +24,7 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
+import { forgetStoredDevice } from "@workspace/native-core/lib/native-e2ee-provider";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 
@@ -52,7 +54,7 @@ export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
 
   const deleteAccount = async () => {
     const e2ee = createE2eeModule(createNativeCryptoProvider());
-    const { confirmed } = await calendarApiService.deleteAccount({
+    const { confirmed } = await calendarApiService.deleteAccount(user?.id ?? "", {
       currentPassword: await e2ee.deriveAuthKey(password, user?.email ?? ""),
     });
     setStage("leaving");
@@ -62,15 +64,11 @@ export function DeleteAccountContent({ onClose }: { onClose?: () => void }) {
       await signOut(DELETION_UNCONFIRMED_NOTICE).catch(() => undefined);
       return;
     }
+    // Started first, so the key is gone before signing out opens the app to another account.
+    const cleared = await Promise.allSettled([forgetStoredDevice(), signOut()]);
     // Shown only after signing out, because no toast outlives the session it was shown in.
-    await signOut().then(
-      () => toast(ACCOUNT_DELETED_NOTICE),
-      () =>
-        toast(
-          `${ACCOUNT_DELETED_NOTICE} Some data may still be on this device. Delete the app to remove it.`,
-          "error",
-        ),
-    );
+    if (cleared.every(({ status }) => status === "fulfilled")) toast(ACCOUNT_DELETED_NOTICE);
+    else toast(ACCOUNT_DELETED_LEFTOVERS_NOTICE, "error");
   };
 
   const submit = () => {
