@@ -174,6 +174,10 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
       ["Bearer mailbox-test-token", `Basic ${login}`],
       [`Basic ${login}`, "Bearer mailbox-test-token"],
       ["Bearer mailbox-test-token", "Bearer other-token"],
+      `Bearer ${login}`,
+      `BEARER   ${login}`,
+      `Bearer \t${login}`,
+      `Bearer ${Buffer.from("operator:password").toString("base64")}`,
     ];
     const seen = upstream.requests.length;
     for (const Authorization of refused) {
@@ -184,7 +188,8 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
       }
     }
     assert.equal(upstream.requests.length, seen);
-    for (const Authorization of ["Bearer mailbox-test-token", "bearer mailbox-test-token", "BEARER   mailbox-test-token", undefined]) {
+    const binaryToken = `Bearer ${Buffer.from([0x61, 0xff, 0x3a, 0x9c, 0x41, 0x3a, 0x80, 0x62]).toString("base64")}`;
+    for (const Authorization of ["Bearer mailbox-test-token", "bearer mailbox-test-token", "BEARER   mailbox-test-token", binaryToken, undefined]) {
       const headers = Authorization ? { Authorization } : {};
       assert.equal(await request("/jmap/session", { key: "", headers, port: publicPort }), 200, Authorization);
       assert.equal(upstream.requests.at(-1)?.headers.authorization, Authorization);

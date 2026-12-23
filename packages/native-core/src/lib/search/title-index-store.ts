@@ -14,10 +14,8 @@ import {
   unknownPrivateSearchCoverage,
 } from "@workspace/calendar-core";
 import { createSessionDataStore } from "@workspace/native-core/lib/session-data-lifecycle";
-import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
+import { SECURE_STORE_KEYS, TITLE_INDEX_FILE } from "@workspace/native-core/lib/constants";
 import { DEVICE_ONLY } from "@workspace/native-core/lib/secure-store-chunked";
-
-const SHARD_FILE = "solace-private-title-index.json";
 
 type EnabledListener = (enabled: boolean) => void;
 const enabledListeners = new Set<EnabledListener>();
@@ -37,13 +35,13 @@ export function subscribeNativeTitleIndexEnabled(
 }
 
 function shardPath(): string {
-  return `${FileSystem.cacheDirectory ?? ""}${SHARD_FILE}`;
+  return `${FileSystem.cacheDirectory ?? ""}${TITLE_INDEX_FILE}`;
 }
 
 /** Earlier versions kept the index in Documents, which phone backups include; it is rebuilt in the cache instead. */
 function deleteBackedUpShard(): Promise<void> {
   return FileSystem.deleteAsync(
-    `${FileSystem.documentDirectory ?? ""}${SHARD_FILE}`,
+    `${FileSystem.documentDirectory ?? ""}${TITLE_INDEX_FILE}`,
     { idempotent: true },
   );
 }

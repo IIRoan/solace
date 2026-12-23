@@ -402,6 +402,7 @@ describe("encrypted mail without a signature", () => {
     const notice = getMailSecurityNotice(input);
     expect(notice).toMatchObject({ label: "Encrypted, not signed", tone: "warning" });
     expect(notice.description).toContain("has no signature, so the sender is not confirmed");
+    expect(notice.description).toContain("when every recipient, including Bcc, has a Solace account");
     expect(notice.description).not.toMatch(/forg|fake|\bmay\b/i);
     expect(getMailSignatureNotice(input)).toMatchObject({ label: "Not signed", tone: "warning", confirmed: false });
   });

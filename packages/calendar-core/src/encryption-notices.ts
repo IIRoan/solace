@@ -192,7 +192,7 @@ function getUnsignedSolaceMailNotice(message: UnsignedMailFields | undefined) {
   return {
     label: "Not signed",
     caption: null,
-    description: "This message has no signature, so the sender is not confirmed. Solace signs mail sent only to Solace accounts.",
+    description: "This message has no signature, so the sender is not confirmed. Solace signs mail when every recipient, including Bcc, has a Solace account.",
     tone: "warning" as const,
     confirmed: false,
   };

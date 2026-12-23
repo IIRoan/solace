@@ -33,6 +33,9 @@ const runtimeEnvironment = getNativeRuntimeEnvironment();
 export const API_BASE_URL = runtimeEnvironment.apiUrl;
 export const APP_BASE_URL = runtimeEnvironment.appUrl;
 
+/** The encrypted search index, in the cache root. */
+export const TITLE_INDEX_FILE = "solace-private-title-index.json";
+
 /** Secure-store keys used throughout the app. */
 export const SECURE_STORE_KEYS = {
   E2EE_DEVICE_ID: "E2EE_DEVICE_ID",
