@@ -3,6 +3,7 @@ import {
   formatEventSpanLabel,
   formatPickerDate,
   getEventCalendarDayRange,
+  isCancelledCalendarEvent,
   isSamePickerDay,
   resolveTimezone,
   type DecoratedCalendarEvent,
@@ -60,6 +61,24 @@ export function formatAgendaEventSubtitle(
     return formatEventSpanLabel(event, resolvedTimezone);
   }
   return event.location?.trim() || null;
+}
+
+/** When and where, read after the title by a screen reader because a row shows them only by position. */
+export function describeAgendaEvent(
+  event: DecoratedCalendarEvent,
+  sectionDay: Date,
+  timeFormat: TimeFormat,
+  timezone?: string | null,
+): string {
+  const { start, end } = formatAgendaEventTime(event, sectionDay, timeFormat, timezone);
+  return [
+    isCancelledCalendarEvent(event) ? "Cancelled" : null,
+    formatPickerDate(sectionDay, "EEEE d MMMM"),
+    end === "" ? start : start === "All day" ? `until ${end}` : `${start} to ${end}`,
+    formatAgendaEventSubtitle(event, timezone),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Section header labels for an agenda day, e.g. { day: "12", weekday: "Thu", month: "March" }. */

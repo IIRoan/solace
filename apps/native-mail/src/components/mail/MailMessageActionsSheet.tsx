@@ -20,6 +20,7 @@ import { mailSpacing } from "@workspace/native-core/components/mail/mail-ui";
 import {
   getMailboxDisplayName,
   isSpamMailboxRole,
+  restoreToInboxLabel,
 } from "@/lib/mail/mail-helpers";
 import type { JmapEmailMessage, LabelDef } from "@/lib/mail/types";
 import type {
@@ -206,15 +207,16 @@ function MessageMenuContent({
         <MailSheetList>
           <SheetRow
             variant="mail"
-            icon="corner-up-left"
-            label="Reply all"
-            onPress={actions.handleReplyAll}
-          />
-          <SheetRow
-            variant="mail"
             icon="corner-up-right"
             label="Forward"
             onPress={actions.handleForward}
+          />
+          <SheetRow
+            variant="mail"
+            icon="corner-up-left"
+            label="Reply all"
+            onPress={actions.handleReplyAll}
+            showDivider
           />
           {actions.canArchive ? (
             <SheetRow
@@ -263,7 +265,7 @@ function MessageMenuContent({
             <SheetRow
               variant="mail"
               icon="inbox"
-              label={isSpam ? "Not spam" : "Restore to inbox"}
+              label={restoreToInboxLabel(role)}
               onPress={actions.handleRestoreToInbox}
               showDivider
             />

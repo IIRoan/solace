@@ -148,8 +148,7 @@ export function AppUpdateScreen() {
       return;
     }
     if (phase === "ready") {
-      // repo-rules-allow async-promise-handling: restart() catches internally in AppUpdateProvider.
-      void restart();
+      restart();
     }
   };
 

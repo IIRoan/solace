@@ -1,8 +1,8 @@
 /** @jest-environment jsdom */
-import React, { act } from "react";
+import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import * as Notifications from "expo-notifications";
-import { PushProvider } from "./PushProvider";
+import { PushProvider, usePushNotifications } from "./PushProvider";
 import { registerNativePushDevice } from "@workspace/native-core/lib/push-notifications";
 import {
   activateSessionData,
@@ -54,8 +54,17 @@ jest.mock("@workspace/native-core/lib/push-notifications", () => ({
 }));
 
 let root: Root;
+let push: ReturnType<typeof usePushNotifications>;
+function Probe() {
+  const value = usePushNotifications();
+  useLayoutEffect(() => {
+    push = value;
+  }, [value]);
+  return null;
+}
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ status: "granted" } as never);
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   mockAuth = { isAuthenticated: true, user: { id: "account-a" } };
   mockSession = null;
@@ -70,7 +79,7 @@ async function show() {
   await act(async () =>
     root.render(
       <PushProvider>
-        <span />
+        <Probe />
       </PushProvider>,
     ),
   );
@@ -146,4 +155,32 @@ it("keeps a token-change event newer than a pending startup lookup", async () =>
   expect(registerNativePushDevice).toHaveBeenCalledWith(
     expect.objectContaining({ token: "current-token" }),
   );
+});
+
+it("leaves the iOS prompt to the app instead of asking at startup", async () => {
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ status: "undetermined" } as never);
+  mockSession = { userId: "account-a" };
+  await show();
+
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(registerNativePushDevice).not.toHaveBeenCalled();
+  expect(push.permissionStatus).toBe("undetermined");
+  expect(push.permissionDenied).toBe(false);
+
+  jest.mocked(Notifications.requestPermissionsAsync).mockResolvedValue({ status: "granted" } as never);
+  await act(async () => {
+    await push.refreshRegistration();
+  });
+  expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(push.permissionStatus).toBe("granted");
+  expect(registerNativePushDevice).toHaveBeenCalledTimes(1);
+});
+
+it("reports a refused permission without registering the device", async () => {
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ status: "denied" } as never);
+  mockSession = { userId: "account-a" };
+  await show();
+
+  expect(push.permissionDenied).toBe(true);
+  expect(registerNativePushDevice).not.toHaveBeenCalled();
 });

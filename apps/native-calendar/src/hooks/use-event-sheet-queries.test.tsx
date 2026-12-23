@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CalendarEvent } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { activateSessionData, suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
+import { beginEventWrite, settleEventWrite } from "@/lib/pending-event-writes";
 import { useEventSheetEvent } from "./use-event-sheet-queries";
 
 const mockGetEvent = jest.fn<Promise<CalendarEvent>, [string]>();
@@ -46,17 +48,21 @@ function Harness({ queryClient, onEvent }: { queryClient: QueryClient; onEvent: 
   );
 }
 
+const OPENED = { type: "view", eventId: OCCURRENCE_ID } as const;
+
 function Probe({ onEvent }: { onEvent: (event?: CalendarEvent) => void }) {
-  const { data } = useEventSheetEvent(OCCURRENCE_ID, true);
-  useEffect(() => onEvent(data));
+  const { event } = useEventSheetEvent(OPENED, true);
+  useEffect(() => onEvent(event));
   return null;
 }
 
 let root: Root;
 let queryClient: QueryClient;
+let seen: (CalendarEvent | undefined)[];
 
 beforeEach(() => {
   mockGetEvent.mockReset();
+  seen = [];
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   root = createRoot(document.createElement("div"));
 });
@@ -97,5 +103,70 @@ describe("useEventSheetEvent", () => {
     const event = await loadedEvent();
 
     expect(event).toMatchObject({ id: OCCURRENCE_ID, recurrence: series.recurrence });
+    // The series' own dates belong to its first occurrence; saved from here they would move the whole series.
+    expect(event).toMatchObject({ start: occurrence.start, end: occurrence.end, parentEventId: "series-1" });
+  });
+
+  it("waits for an unsaved change, then follows an occurrence to the row of its own", async () => {
+    activateSessionData("user-1");
+    const range = QUERY_KEYS.events("2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+    queryClient.setQueryData(range, { events: [occurrence] });
+    const child = { ...occurrence, id: "child-1", isRecurringInstance: false, recurrence: null, title: "Moved standup" };
+    mockGetEvent.mockResolvedValue(child);
+    try {
+      const write = beginEventWrite(queryClient, occurrence, "this_only");
+      expect(await loadedEvent()).toMatchObject({ id: OCCURRENCE_ID, start: occurrence.start });
+      expect(mockGetEvent).not.toHaveBeenCalled();
+
+      await act(async () => {
+        settleEventWrite(queryClient, write, { saved: child, touched: [undefined, child] });
+      });
+      expect(await loadedEvent()).toMatchObject({ id: "child-1", title: "Moved standup" });
+      expect(mockGetEvent).toHaveBeenCalledWith("child-1");
+    } finally {
+      suspendSessionData();
+    }
+  });
+
+  it("shows the occurrence's own row, never its whole series, before the row's details load", async () => {
+    activateSessionData("user-1");
+    queryClient.setQueryData(QUERY_KEYS.events("2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"), { events: [occurrence] });
+    queryClient.setQueryData(QUERY_KEYS.eventDetail(OCCURRENCE_ID), series);
+    const child = { ...occurrence, id: "child-1", isRecurringInstance: false, recurrence: null };
+    mockGetEvent.mockReturnValue(new Promise(() => undefined));
+    try {
+      const write = beginEventWrite(queryClient, occurrence, "this_only");
+      await act(async () => {
+        root.render(<Harness queryClient={queryClient} onEvent={(event) => { seen.push(event); }} />);
+      });
+      await act(async () => {
+        settleEventWrite(queryClient, write, { saved: child, touched: [undefined, child] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(seen.at(-1)).toMatchObject({ id: "child-1", start: occurrence.start });
+      expect(seen.filter((event) => event?.start !== occurrence.start)).toEqual([]);
+    } finally {
+      suspendSessionData();
+    }
+  });
+
+  it("shows a second change that is still on its way after the first gave the occurrence its row", async () => {
+    activateSessionData("user-1");
+    const range = QUERY_KEYS.events("2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+    const noon = new Date("2026-11-03T12:00:00.000Z");
+    queryClient.setQueryData(range, { events: [occurrence] });
+    const child = { ...occurrence, id: "child-1", isRecurringInstance: false, recurrence: null };
+    try {
+      const first = beginEventWrite(queryClient, occurrence, "this_only");
+      beginEventWrite(queryClient, occurrence, "this_only");
+      queryClient.setQueryData(range, { events: [{ ...occurrence, start: noon }] });
+      await act(async () => {
+        settleEventWrite(queryClient, first, { saved: child, touched: [undefined, child] });
+      });
+      expect(await loadedEvent()).toMatchObject({ start: noon });
+      expect(mockGetEvent).not.toHaveBeenCalled();
+    } finally {
+      suspendSessionData();
+    }
   });
 });

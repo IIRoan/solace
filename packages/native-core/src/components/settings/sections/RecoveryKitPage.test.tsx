@@ -3,6 +3,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
@@ -12,7 +13,13 @@ const mockMutate = jest.fn();
 const mockReset = jest.fn();
 const mockCopy = jest.fn(async (_value: string) => true);
 const mockShare = jest.fn(async (_content: { message: string }) => ({}));
-let mockKitState: { data?: string; exists: boolean; requiresRenewal?: boolean };
+const mockSheetLock = jest.fn();
+let mockKitState: {
+  data?: string;
+  exists: boolean;
+  requiresRenewal?: boolean;
+  isPending?: boolean;
+};
 
 jest.mock("react-native", () => ({
   Alert: { alert: jest.fn() },
@@ -20,6 +27,9 @@ jest.mock("react-native", () => ({
   StyleSheet: { create: (styles: object) => styles },
   Text: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+jest.mock("@workspace/native-core/components/BottomSheet", () => ({
+  useSheetLock: (locked: boolean) => mockSheetLock(locked),
 }));
 jest.mock("expo-clipboard", () => ({
   setStringAsync: (value: string) => mockCopy(value),
@@ -50,7 +60,7 @@ jest.mock("@workspace/native-core/hooks/use-recovery-kit", () => ({
     createMutation: {
       data: mockKitState.data,
       error: null,
-      isPending: false,
+      isPending: mockKitState.isPending ?? false,
       mutate: mockMutate,
       reset: mockReset,
     },
@@ -79,10 +89,14 @@ jest.mock("@workspace/native-core/components/sheet/SheetSections", () => {
     SheetButton: ({
       label,
       onPress,
+      disabled,
     }: {
       label: string;
       onPress: () => void;
-    }) => <button type="button" aria-label={label} onClick={onPress} />,
+      disabled?: boolean;
+    }) => (
+      <button type="button" aria-label={label} disabled={disabled} onClick={onPress} />
+    ),
     SheetTextField: ({
       accessibilityLabel,
       value,
@@ -155,6 +169,7 @@ it("shows the new key once, copies or shares it, and forgets it when saved", asy
   act(() => root.render(<RecoveryKitPage onClose={onClose} />));
 
   expect(container.textContent).toContain(mockKitState.data);
+  expect(container.textContent).toContain(RECOVERY_KEY_ONCE_NOTICE);
   expect(container.textContent).toContain(RECOVERY_KIT_NOTICE);
   click("Copy");
   click("Share");
@@ -167,6 +182,24 @@ it("shows the new key once, copies or shares it, and forgets it when saved", asy
 
   expect(mockReset).toHaveBeenCalled();
   expect(onClose).toHaveBeenCalled();
+});
+
+it("holds its drawer open from the moment a kit is asked for until its key was saved", () => {
+  const onClose = jest.fn();
+  const show = (state: Partial<typeof mockKitState>) => {
+    mockKitState = { exists: false, ...state };
+    act(() => root.render(<RecoveryKitPage cancelLabel="Not now" onClose={onClose} />));
+  };
+  show({});
+  expect(mockSheetLock).toHaveBeenLastCalledWith(false);
+
+  show({ isPending: true });
+  expect(mockSheetLock).toHaveBeenLastCalledWith(true);
+  click("Not now");
+  expect(onClose).not.toHaveBeenCalled();
+
+  show({ data: "ABCD-EFGH" });
+  expect(mockSheetLock).toHaveBeenLastCalledWith(true);
 });
 
 it("asks for a fresh kit after the encryption keys change", () => {

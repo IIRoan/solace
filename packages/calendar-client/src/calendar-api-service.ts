@@ -1,4 +1,5 @@
 import type { Schema } from "@workspace/api-contracts";
+import * as z from "@workspace/calendar-core/zod";
 import { resealRetainedContent } from "./retained-content";
 import {
   readKeptListItems,
@@ -21,7 +22,10 @@ import {
 import {
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
+  UNEXPECTED_ANSWER_MESSAGE,
   chunkArray,
+  isAccountNotFoundError,
+  isConnectionFailure,
   partitionCalendarsByKind,
   shouldSealImportedInvitationEncryption,
   parseMailCalendarInviteFromIcs,
@@ -124,6 +128,13 @@ import {
 
 const SETTINGS_WRITE_RETRIES = 2;
 const ICS_SEAL_BATCH_SIZE = 8;
+/** The mailbox and everything in it go before the answer comes. */
+const DELETE_ACCOUNT_TIMEOUT_MS = 60_000;
+/** Checked in full, because clients drop a key that may be the only copy once a deletion is confirmed. */
+const accountDeletedSchema = z.object({
+  success: z.literal(true),
+  deletedUserId: z.string(),
+});
 
 function hasSealedContent(event: CalendarEvent): boolean {
   return (
@@ -235,6 +246,21 @@ const GUESTS_NOT_EMAILED: OperationWarning = {
   message:
     "Guests weren’t emailed about this change. To invite them, remove them, save, then add them again.",
 };
+
+/** An occurrence that became an event of its own reaches only invited guests; the rest are named by the server alone. */
+function warnOfGuestsLeftOut(
+  event: WithOperationWarnings<CalendarEvent>,
+  edited: UpdateEventRequest["participants"],
+): WithOperationWarnings<CalendarEvent> {
+  // A change of only the times names no guests, but the new event still takes over those of the series.
+  const participants = edited ?? event.participants;
+  const isLeavingGuestsOut =
+    participants?.some((guest) => guest.role !== "organizer") &&
+    !edited?.some((guest) => guest.invite);
+  return isLeavingGuestsOut
+    ? { ...event, warnings: [...(event.warnings ?? []), GUESTS_NOT_EMAILED] }
+    : event;
+}
 
 function openedFeedUrl(opened: unknown): string | null {
   return typeof opened === "object" &&
@@ -1939,11 +1965,30 @@ export class CalendarApiService {
     }
   }
 
-  async deleteAccount(): Promise<Schema<"DeleteAccountResponse">> {
+  /** `currentPassword` is the derived auth key; each attempt counts against a small budget, so nothing is retried. */
+  async deleteAccount(
+    userId: string,
+    request: Schema<"DeleteAccountRequest">,
+  ): Promise<{ confirmed: boolean }> {
     try {
-      return await this.client.delete("/api/account");
+      const answer = accountDeletedSchema.safeParse(
+        await this.client.delete("/api/account", {
+          body: request,
+          retries: 0,
+          timeout: DELETE_ACCOUNT_TIMEOUT_MS,
+        }),
+      );
+      if (answer.data?.deletedUserId !== userId) {
+        throw new Error(UNEXPECTED_ANSWER_MESSAGE);
+      }
+      return { confirmed: true };
     } catch (error) {
-      throw this.transformError(error, "Failed to delete account");
+      const failure = this.transformError(error, "Failed to delete account");
+      // The session ends with the account, so this is what a retry hears after a lost answer, or an expired session.
+      if (failure.statusCode === 401) return { confirmed: false };
+      // Another request already deleted it, which is what this one asked for.
+      if (isAccountNotFoundError(failure)) return { confirmed: true };
+      throw failure;
     }
   }
 
@@ -1979,21 +2024,24 @@ export class CalendarApiService {
     id: string,
     request: EditRecurringEventRequest,
   ): Promise<WithOperationWarnings<CalendarEvent>> {
+    // A detached occurrence gets its own id and ciphertext bound to it, since series content opens only under the series id.
+    const newEventId =
+      request.editScope === "all"
+        ? undefined
+        : (request.newEventId ?? newClientEntityId());
     try {
-      // A detached occurrence gets its own id and ciphertext bound to it, since series content opens only under the series id.
-      const newEventId =
-        request.editScope === "all" ? undefined : newClientEntityId();
       const fillContent = newEventId
         ? !hasAllContent(request.updates)
         : needsStoredContent(request.updates);
       const filled = fillContent
         ? withStoredContent(request.updates, await this.getEvent(id))
         : request.updates;
+      // A detached occurrence is a new event to its guests, so those invited to the series are invited to it as well.
+      const inviting = newEventId
+        ? invitingGuests(filled, (email) => Boolean(filled.invited?.includes(email)))
+        : filled;
       const updates = await this.e2ee.attachEventEncryptionShadow(
-        // A detached occurrence is a new event to its guests, so those invited to the series are invited to it as well.
-        newEventId
-          ? invitingGuests(filled, (email) => Boolean(filled.invited?.includes(email)))
-          : filled,
+        inviting,
         newEventId ?? storedEventId(id),
       );
       const response = await this.client.put("/api/recurring/event/{id}", {
@@ -2004,17 +2052,26 @@ export class CalendarApiService {
           updates,
         },
       });
-      const edited: WithOperationWarnings<CalendarEvent> =
-        await this.hydrateEncryptedEvent(response);
-      const leavesGuestsOut =
-        newEventId &&
-        !updates.invitationContent &&
-        updates.participants?.some((guest) => guest.role !== "organizer");
-      return leavesGuestsOut
-        ? { ...edited, warnings: [...(edited.warnings ?? []), GUESTS_NOT_EMAILED] }
-        : edited;
+      const edited = await this.hydrateEncryptedEvent(response);
+      return newEventId ? warnOfGuestsLeftOut(edited, inviting.participants) : edited;
     } catch (error) {
-      throw this.transformError(error, "Failed to edit recurring event");
+      const failure = this.transformError(error, "Failed to edit recurring event");
+      // The id is this device's own, so a row under it means an earlier try was stored and only its answer was lost.
+      const stored =
+        newEventId && failure.statusCode === 409
+          ? await this.getEvent(newEventId).catch(() => null)
+          : null;
+      if (!newEventId || !stored) throw failure;
+      // That try can have ended before its guests were stored; the server mails only those it did not have yet.
+      const invited = request.updates.invited ?? stored.invited;
+      const { recurrence: _rule, ...content } = request.updates;
+      // The server never repeats a single occurrence, but it would repeat the event that occurrence has become.
+      const updates = request.editScope === "this_only" ? content : request.updates;
+      const inviting = invitingGuests(updates, (email) => Boolean(invited?.includes(email)));
+      return warnOfGuestsLeftOut(
+        await this.updateEvent(newEventId, inviting),
+        inviting.participants,
+      );
     }
   }
 
@@ -2671,19 +2728,22 @@ export class CalendarApiService {
       return error as ApiError;
     }
 
-    if (error instanceof Error && error.name === "TypeError") {
-      return {
-        error: "Network Error",
-        message:
-          "Unable to connect to the server. Please check your internet connection.",
-        statusCode: 0,
-      };
-    }
-
     if (error instanceof Error && error.name === "AbortError") {
       return {
         error: "Timeout Error",
         message: "The request took too long to complete. Please try again.",
+        statusCode: 0,
+      };
+    }
+
+    // A browser throws a TypeError; Expo's fetch throws a plain error of its own.
+    if (
+      isConnectionFailure(error) ||
+      (error instanceof Error && error.name === "TypeError")
+    ) {
+      return {
+        error: "Network Error",
+        message: "Couldn't reach Solace. Check your connection and try again.",
         statusCode: 0,
       };
     }

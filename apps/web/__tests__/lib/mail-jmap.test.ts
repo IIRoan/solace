@@ -1328,7 +1328,7 @@ describe("StalwartJmapClient", () => {
           sentCopyCiphertext: null,
         },
       ),
-    ).rejects.toThrow("Could not confirm whether");
+    ).rejects.toThrow("couldn't confirm whether");
   });
 
   describe("sending to external recipients", () => {
@@ -1750,7 +1750,7 @@ describe("send retries across client rebuilds", () => {
       client.setMailServerPolicy(resolveMailServerPolicy({}));
       return client;
     };
-    await expect(build().sendMessage(session, input)).rejects.toThrow("Could not confirm whether");
+    await expect(build().sendMessage(session, input)).rejects.toThrow("couldn't confirm whether");
     await expect(build().sendMessage(session, input)).resolves.toEqual({ emailId: "original", threadId: "thread", submissionId: "receipt" });
     expect(submissions).toBe(1);
   });

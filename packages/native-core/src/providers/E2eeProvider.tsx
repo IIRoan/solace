@@ -42,6 +42,10 @@ import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "./AuthProvider";
 import { setActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
+import {
+  captureSessionDataScope,
+  isSessionDataScopeCurrent,
+} from "@workspace/native-core/lib/session-data-lifecycle";
 
 const log = createLogger("native:e2ee");
 
@@ -172,7 +176,11 @@ export function E2eeProvider({
     ): Promise<E2eeLock | null> => {
       const generation = bootstrapGenerationRef.current + 1;
       bootstrapGenerationRef.current = generation;
-      const isStale = () => bootstrapGenerationRef.current !== generation;
+      // Sign-out closes the session's data first; an attempt that outlives it would forget the salt that lets sign-out delete this device's keys.
+      const sessionScope = captureSessionDataScope(userId);
+      const isStale = () =>
+        bootstrapGenerationRef.current !== generation ||
+        !isSessionDataScopeCurrent(sessionScope);
 
       sessionRef.current = null;
       setActiveE2eeSession(null);

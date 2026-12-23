@@ -57,7 +57,6 @@ jest.mock("@workspace/ui/components/ui/identity-avatar", () => {
 
 const mockToastSuccess = jest.fn();
 const mockToastError = jest.fn();
-const mockConfirmDeleteAccountToast = jest.fn();
 
 jest.mock("@workspace/ui/lib/toast", () => ({
   toast: {
@@ -70,8 +69,6 @@ jest.mock("@workspace/ui/lib/toast", () => ({
 
 jest.mock("@/components/settings/settings-confirm-toast", () => ({
   confirmActionToast: jest.fn(),
-  confirmDeleteAccountToast: (...args: unknown[]) =>
-    mockConfirmDeleteAccountToast(...args),
 }));
 
 import { AccountSettings } from "@/components/command-palette/account-settings";
@@ -108,8 +105,10 @@ describe("AccountSettings", () => {
     container.remove();
   });
 
-  it("renders account info and opens delete-account confirmation in the toaster", async () => {
-    const handleDeleteAccount = jest.fn();
+  it("renders account info and asks for the password before deleting the account", async () => {
+    const handleDeleteAccount = jest.fn<(password: string) => Promise<void>>(
+      async () => undefined,
+    );
     const handleChangePassword = jest.fn<NonNullable<React.ComponentProps<typeof AccountSettings>["handleChangePassword"]>>(
       async () => undefined,
     );
@@ -148,17 +147,9 @@ describe("AccountSettings", () => {
     });
 
     expect(handleDeleteAccount).not.toHaveBeenCalled();
-    expect(mockConfirmDeleteAccountToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        accountEmail: "avery@example.com",
-        onConfirm: handleDeleteAccount,
-      }),
-    );
-    const toastArg = mockConfirmDeleteAccountToast.mock.calls[0]?.[0] as {
-      onConfirm: () => void;
-    };
-    toastArg.onConfirm();
-    expect(handleDeleteAccount).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector('[role="dialog"] input[type="password"]'),
+    ).not.toBeNull();
   });
 
   it.each([
@@ -172,7 +163,7 @@ describe("AccountSettings", () => {
           saving={false}
           handleReset={() => {}}
           deletingAccount={false}
-          handleDeleteAccount={() => {}}
+          handleDeleteAccount={async () => {}}
           accountName="Avery"
           accountEmail="avery@example.com"
           accountImage={accountImage}
@@ -212,7 +203,7 @@ describe("AccountSettings", () => {
           saving={false}
           handleReset={() => {}}
           deletingAccount={false}
-          handleDeleteAccount={() => {}}
+          handleDeleteAccount={async () => {}}
           accountName={null}
           accountEmail={null}
           sessionLoading={true}
@@ -235,7 +226,7 @@ describe("AccountSettings", () => {
           saving={false}
           handleReset={() => {}}
           deletingAccount={false}
-          handleDeleteAccount={() => {}}
+          handleDeleteAccount={async () => {}}
           accountName="Avery"
           accountEmail="avery@example.com"
           sessionLoading={false}
@@ -263,7 +254,7 @@ describe("AccountSettings", () => {
           saving={false}
           handleReset={() => {}}
           deletingAccount={false}
-          handleDeleteAccount={() => {}}
+          handleDeleteAccount={async () => {}}
           accountName="Avery"
           accountEmail="avery@example.com"
           sessionLoading={false}
@@ -319,7 +310,7 @@ describe("AccountSettings", () => {
           saving={false}
           handleReset={() => {}}
           deletingAccount={false}
-          handleDeleteAccount={() => {}}
+          handleDeleteAccount={async () => {}}
           accountName="Avery"
           accountEmail="avery@example.com"
           sessionLoading={false}

@@ -41,6 +41,8 @@ import {
 
 const SUGGESTION_LIST_MAX_HEIGHT = 280;
 const CHIP_HEIGHT = 30;
+const CHIP_SPARE_HEIGHT = LAYOUT_METRICS.hitSize - CHIP_HEIGHT;
+const CHIP_HIT_SLOP = { top: CHIP_SPARE_HEIGHT / 2, bottom: CHIP_SPARE_HEIGHT / 2 };
 const BLUR_CLOSE_MS = 120;
 const EMPTY_EMAILS: string[] = [];
 
@@ -223,6 +225,7 @@ export function ComposeRecipientField({
                 onPress={() =>
                   focused ? handleRemove(chip.email) : inputRef.current?.focus()
                 }
+                hitSlop={CHIP_HIT_SLOP}
                 style={({ pressed }) => [
                   styles.chip,
                   pressed && styles.pressed,
@@ -244,6 +247,7 @@ export function ComposeRecipientField({
           {hiddenCount > 0 ? (
             <Pressable
               onPress={() => inputRef.current?.focus()}
+              hitSlop={CHIP_HIT_SLOP}
               style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={`Show ${hiddenCount} more recipients`}
@@ -328,7 +332,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       borderBottomColor: skin.borderPrimary,
     },
     lineSlot: {
-      height: rowHeight,
+      minHeight: rowHeight,
       justifyContent: "center" as const,
     },
     chips: {
@@ -337,7 +341,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexDirection: "row" as const,
       flexWrap: "wrap" as const,
       alignItems: "center" as const,
-      gap: 6,
+      columnGap: 6,
+      // Wrapped lines stay a full touch target apart, so a tap never removes the recipient above or below.
+      rowGap: CHIP_SPARE_HEIGHT,
       paddingVertical: (rowHeight - CHIP_HEIGHT) / 2,
     },
     chip: {
@@ -345,7 +351,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       alignItems: "center" as const,
       gap: 6,
       maxWidth: "100%" as const,
-      height: CHIP_HEIGHT,
+      minHeight: CHIP_HEIGHT,
       paddingHorizontal: 10,
       borderRadius: theme.borderRadius.md,
       borderWidth: StyleSheet.hairlineWidth,
@@ -374,7 +380,7 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
       flexGrow: 1,
       flexBasis: 120,
       minWidth: 120,
-      height: CHIP_HEIGHT,
+      minHeight: CHIP_HEIGHT,
       paddingVertical: 0,
       fontSize: skin.body.fontSize,
       color: theme.colors.foreground,

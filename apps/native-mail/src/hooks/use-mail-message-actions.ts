@@ -1,11 +1,10 @@
-import { captureSessionDataScope } from "@workspace/native-core/lib/session-data-lifecycle";
+import { captureSessionDataScope, isSessionDataScopeCurrent } from "@workspace/native-core/lib/session-data-lifecycle";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import {
   canArchiveFromMailboxRole,
-  getErrorMessage,
   getMailUnsubscribePage,
   resolveAttachmentPreviewKind,
   resolveMailAutoAdvanceTarget,
@@ -17,15 +16,22 @@ import {
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useMailCompose } from "@/providers/MailComposeProvider";
 import { useMailSelection } from "@/providers/MailSelectionProvider";
-import { mailMessageRoute } from "@/lib/mail-routes";
+import { leaveReader, mailMessageRoute } from "@/lib/mail-routes";
+import { mailErrorMessage } from "@/lib/mail/mail-error-message";
+import { restoreToReaderOrder } from "@/lib/mail/reader-order";
 import {
   releaseMarkAsReadSuppression,
   suppressMarkAsRead,
   useMailMutations,
   useMailUnsubscribeAction,
   useSimpleLoginAliasAction,
+  type MailMoveSnapshot,
 } from "@/lib/mail/use-mail";
-import { getPrimaryMailboxId, isSpamMailboxRole } from "@/lib/mail/mail-helpers";
+import {
+  canMoveToMailboxRole,
+  getPrimaryMailboxId,
+  isSpamMailboxRole,
+} from "@/lib/mail/mail-helpers";
 import { useMailListSettings } from "./use-mail-list-settings";
 import { useMailUndoToast } from "./use-mail-undo-toast";
 import { useArchiveMailbox } from "./use-archive-mailbox";
@@ -54,7 +60,7 @@ export function useMailMessageActions({
   message: JmapEmailMessage | null;
   runtime: MailRuntime | undefined;
 }) {
-  const { back, replace } = useRouter();
+  const { back, canGoBack, push, replace } = useRouter();
   const { readerOrder, setReaderOrder } = useMailSelection();
   const { openCompose: presentCompose } = useMailCompose();
   const { toast } = useToast();
@@ -83,6 +89,17 @@ export function useMailMessageActions({
   const [preview, setPreview] = useState<MailAttachmentPreview | null>(null);
   const [activeSheetView, setActiveSheetView] =
     useState<MessageSheetView>(null);
+  // Only the leaving message is busy: the next one opens while the server still answers for this one.
+  const [leavingId, setLeavingId] = useState<string | null>(null);
+  const stopLeaving = (id: string) => setLeavingId((current) => (current === id ? null : current));
+  // The message on screen, null once the reader is gone, so work that finishes late never moves another screen.
+  const openIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    openIdRef.current = messageId;
+    return () => {
+      openIdRef.current = null;
+    };
+  }, [messageId]);
   const markReadHandledIdRef = useRef<string | null>(null);
 
   const isFlagged = Boolean(message?.keywords?.["$flagged"]);
@@ -146,31 +163,28 @@ export function useMailMessageActions({
   const moveTargets =
     runtime && message
       ? runtime.mailboxes.filter(
-          (mailbox) => !Object.hasOwn(message.mailboxIds ?? {}, mailbox.id),
+          (mailbox) =>
+            !Object.hasOwn(message.mailboxIds ?? {}, mailbox.id) &&
+            canMoveToMailboxRole(mailbox.role),
         )
       : [];
-  const isActionBusy =
-    markAsUnread.isPending ||
-    moveToTrash.isPending ||
-    deleteMessage.isPending ||
-    moveToMailbox.isPending;
+  const isActionBusy = markAsUnread.isPending || leavingId === messageId;
 
   const scope = captureSessionDataScope();
 
-  /** Opens the next message in list order after the open one leaves, or returns to the list. */
+  /** Opens the next message in list order while the open one leaves, or returns to the list. */
   const leaveAfterRemoval = (removedId: string) => {
+    setLeavingId(removedId);
     const next = resolveMailAutoAdvanceTarget(
       readerOrder,
       [removedId],
       removedId,
       listSettings.autoAdvance,
     );
-    setReaderOrder(readerOrder.filter((id) => id !== removedId));
-    if (next) {
-      replace(mailMessageRoute(next) as never);
-      return;
-    }
-    back();
+    setReaderOrder((order) => order.filter((id) => id !== removedId));
+    if (openIdRef.current !== removedId) return;
+    if (next) replace(mailMessageRoute(next) as never);
+    else leaveReader({ back, canGoBack, replace });
   };
 
   const cacheAttachment = (attachment: JmapAttachment, cacheKey: string) =>
@@ -219,7 +233,7 @@ export function useMailMessageActions({
         releaseCachedAttachment(cached),
       );
     } catch (err) {
-      toast(getErrorMessage(err, "Could not download attachment."), "error");
+      toast(mailErrorMessage(err, "Could not download attachment."), "error");
     }
     setDownloadingBlobId(null);
   };
@@ -249,7 +263,7 @@ export function useMailMessageActions({
       onSuccess: () => toast("Marked as unread"),
       onError: (error) =>
         toast(
-          getErrorMessage(error, "Failed to mark message as unread."),
+          mailErrorMessage(error, "Failed to mark message as unread."),
           "error",
         ),
     });
@@ -277,28 +291,58 @@ export function useMailMessageActions({
     runTrashAction(message.id, false);
   };
 
+  const removalOutcome = (
+    removedId: string,
+    announce: (snapshot: MailMoveSnapshot | undefined) => void,
+    failureMessage: string,
+  ) => ({
+    messageId: removedId,
+    onRemoved: (snapshot: MailMoveSnapshot | undefined) => {
+      stopLeaving(removedId);
+      announce(snapshot);
+    },
+    // The message is back in its folder, so the toast leads back to it.
+    onRemoveFailed: (error: Error) => {
+      stopLeaving(removedId);
+      setReaderOrder((order) => restoreToReaderOrder(order, readerOrder, removedId));
+      toast(mailErrorMessage(error, failureMessage), "error", {
+        action: { label: "Open", onPress: () => push(mailMessageRoute(removedId) as never) },
+      });
+    },
+  });
+
   const runTrashAction = (targetMessageId: string, isTrash: boolean) => {
-    const mutation = isTrash ? deleteMessage : moveToTrash;
-    mutation.mutate(targetMessageId, {
-      onSuccess: (_data, _messageId, snapshot) => {
-        if (isTrash) {
-          toast("Message deleted");
-        } else {
-          showMoveToast("Message moved to trash", snapshot);
-        }
-        leaveAfterRemoval(targetMessageId);
-      },
-      onError: (error) =>
-        toast(
-          getErrorMessage(
-            error,
-            isTrash
-              ? "Failed to delete the message."
-              : "Failed to move message to trash.",
-          ),
-          "error",
+    if (isTrash) {
+      deleteMessage.mutate(
+        removalOutcome(targetMessageId, () => toast("Message deleted"), "Failed to delete the message."),
+      );
+    } else {
+      moveToTrash.mutate(
+        removalOutcome(
+          targetMessageId,
+          (snapshot) => showMoveToast("Message moved to trash", snapshot),
+          "Failed to move message to trash.",
         ),
+      );
+    }
+    leaveAfterRemoval(targetMessageId);
+  };
+
+  const runMove = (
+    movedId: string,
+    targetMailboxId: string,
+    successMessage: string,
+    failureMessage: string,
+  ) => {
+    moveToMailbox.mutate({
+      ...removalOutcome(
+        movedId,
+        (snapshot) => showMoveToast(successMessage, snapshot),
+        failureMessage,
+      ),
+      targetMailboxId,
     });
+    leaveAfterRemoval(movedId);
   };
 
   const moveMessage = (
@@ -307,18 +351,8 @@ export function useMailMessageActions({
     failureMessage: string,
   ) => {
     if (!message) return;
-    moveToMailbox.mutate(
-      { messageId: message.id, targetMailboxId },
-      {
-        onSuccess: (_data, _input, snapshot) => {
-          setActiveSheetView(null);
-          showMoveToast(successMessage, snapshot);
-          leaveAfterRemoval(message.id);
-        },
-        onError: (error) =>
-          toast(getErrorMessage(error, failureMessage), "error"),
-      },
-    );
+    setActiveSheetView(null);
+    runMove(message.id, targetMailboxId, successMessage, failureMessage);
   };
 
   const handleMoveToMailbox = (targetMailboxId: string) =>
@@ -329,14 +363,21 @@ export function useMailMessageActions({
     );
 
   const handleArchive = async () => {
+    if (!message) return;
+    const archivedId = message.id;
+    setActiveSheetView(null);
+    // The first archive creates the folder, and the message stays open and busy until it exists.
+    setLeavingId(archivedId);
     const archiveMailboxId = await resolveArchiveMailboxId().catch(
       (error: unknown) => {
-        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        stopLeaving(archivedId);
+        if (isSessionDataScopeCurrent(scope))
+          toast(mailErrorMessage(error, "Could not create the Archive folder."), "error");
         return null;
       },
     );
-    if (archiveMailboxId) {
-      moveMessage(archiveMailboxId, "Archived", "Failed to archive.");
+    if (archiveMailboxId && isSessionDataScopeCurrent(scope)) {
+      runMove(archivedId, archiveMailboxId, "Archived", "Failed to archive.");
     }
   };
 
@@ -374,7 +415,7 @@ export function useMailMessageActions({
         },
         onError: (error) =>
           toast(
-            getErrorMessage(error, "Could not reach SimpleLogin."),
+            mailErrorMessage(error, "Could not reach SimpleLogin."),
             "error",
           ),
       },
@@ -392,7 +433,7 @@ export function useMailMessageActions({
           WebBrowser.openBrowserAsync(url).catch(() => undefined);
         };
         toast(
-          getErrorMessage(error, MAIL_UNSUBSCRIBE_LABELS.failed),
+          mailErrorMessage(error, MAIL_UNSUBSCRIBE_LABELS.failed),
           "error",
           page ? { action: { label: MAIL_UNSUBSCRIBE_LABELS.openPage, onPress: openPage(page) } } : undefined,
         );

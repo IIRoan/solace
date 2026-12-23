@@ -77,8 +77,9 @@ appId: ${APP_ID}
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - runFlow: ../common/roundtrip-body.yaml
-- tapOn: More
-- tapOn: Restore to inbox
+- tapOn:
+    text: Restore to inbox
+    enabled: true
 - extendedWaitUntil:
     visible: Compose message
     timeout: 30000
@@ -90,13 +91,40 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*Maestro round trip.*"
     timeout: 30000
+# The longest undo window, because a slow runner can look for the button after the default five seconds.
+- tapOn: Settings
+- runFlow:
+    file: ../common/select-settings-page.yaml
+    env:
+      PAGE: mail
+- tapOn: "Message list.*"
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: 15 seconds
+    direction: DOWN
+- waitForAnimationToEnd
+- tapOn: 15 seconds
+- waitForAnimationToEnd
+- runFlow: ../common/close-sheet.yaml
 - runFlow:
     file: ../common/open-mail-row.yaml
     env:
       MAIL_SUBJECT_PATTERN: ".*Maestro round trip.*"
 - runFlow: ../common/roundtrip-body.yaml
 - takeScreenshot: ${SCREENSHOT_DIR}/restored-from-trash
-- runFlow: ../common/go-back.yaml
+- tapOn:
+    text: Archive
+    enabled: true
+    retryTapIfNoChange: false
+- tapOn:
+    text: Undo
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: Compose message
+    timeout: 30000
+- extendedWaitUntil:
+    visible: ".*Maestro round trip.*"
+    timeout: 30000
 - tapOn: Settings
 - runFlow:
     file: ../common/select-settings-page.yaml

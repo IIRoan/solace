@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { useMailMutations } from "@/lib/mail/use-mail";
+import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import type { JmapMailbox } from "@/lib/mail/types";
 import type { useMailBulkActions } from "./use-mail-bulk-actions";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
@@ -48,7 +48,7 @@ export function useMailSwipeMove({
           showMoveToast(`Moved to ${targetName}`, snapshot);
         },
         onError: (error) =>
-          toast(getErrorMessage(error, "Failed to move messages."), "error"),
+          toast(mailErrorMessage(error, "Failed to move messages."), "error"),
       },
     );
   };

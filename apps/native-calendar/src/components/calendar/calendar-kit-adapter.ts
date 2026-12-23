@@ -1,4 +1,5 @@
-import { addDays } from "date-fns";
+import { addDays, differenceInCalendarDays, isSameDay, isSameWeek } from "date-fns";
+import type { SelectedEventType } from "@howljs/calendar-kit";
 import type {
   CalendarView,
   DecoratedCalendarEvent,
@@ -23,8 +24,9 @@ export function toKitHourWidth(timeFormat: TimeFormat): number {
 
 /** A full day spans ~1.5 phone screens; below 56 a 30-minute event loses its stacked layout. */
 export const KIT_HOUR_HEIGHT = 56;
-export const KIT_INITIAL_HOUR = 8;
-export const KIT_INITIAL_SCROLL_Y = KIT_INITIAL_HOUR * KIT_HOUR_HEIGHT;
+const KIT_INITIAL_HOUR = 8;
+/** Keeps what just happened in view above the current time. */
+const KIT_HOURS_BEFORE_NOW = 2;
 export const KIT_DRAG_STEP_MINUTES = 15;
 
 export type TimelineKitView = Extract<CalendarView, "day" | "3day" | "week">;
@@ -58,16 +60,12 @@ export type KitDroppedEvent = {
   end?: KitDateOrDateTime;
 };
 
-export type KitRecurrenceEdit = {
-  parentEventId: string;
-  occurrenceDate: string;
-};
-
 export type KitEventMove = {
   eventId: string;
   start: string;
   end: string;
-  recurrenceEdit?: KitRecurrenceEdit;
+  /** One edge was dragged, so the event got longer or shorter. */
+  resized: boolean;
 };
 
 type KitDropOriginal = Pick<
@@ -79,49 +77,20 @@ type KitDropOriginal = Pick<
   | "isCancelled"
   | "start"
   | "end"
-  | "parentEventId"
-  | "isRecurringInstance"
 >;
-
-const OCCURRENCE_ID_SUFFIX =
-  /_(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z)$/;
-
-/** Non-original instances use `parentId_ISODate`; updating that id without a recurrence scope moves the whole series. */
-export function resolveKitRecurrenceEdit(
-  event: Pick<
-    DecoratedCalendarEvent,
-    "id" | "start" | "parentEventId" | "isRecurringInstance"
-  >,
-): KitRecurrenceEdit | null {
-  const occurrenceMatch = event.id.match(OCCURRENCE_ID_SUFFIX);
-  if (occurrenceMatch?.[1]) {
-    return {
-      parentEventId:
-        event.parentEventId || event.id.slice(0, -occurrenceMatch[0].length),
-      occurrenceDate: occurrenceMatch[1],
-    };
-  }
-
-  if (event.parentEventId || event.isRecurringInstance) {
-    return {
-      parentEventId: event.parentEventId || event.id,
-      occurrenceDate: toIsoInstant(event.start),
-    };
-  }
-
-  return null;
-}
 
 function toIsoInstant(value: Date | string): string {
   return (value instanceof Date ? value : new Date(value)).toISOString();
 }
 
 function kitDateTime(value: KitDateOrDateTime | undefined): string | undefined {
-  if (!value || !("dateTime" in value)) {
+  if (!value?.dateTime) {
     return undefined;
   }
 
-  return value.dateTime;
+  // The kit writes the zone's offset, which would never equal the same instant in UTC.
+  const instant = new Date(value.dateTime);
+  return Number.isNaN(instant.getTime()) ? undefined : instant.toISOString();
 }
 
 /** Keep the original duration when kit rounding or a week-page jump drifts the end. */
@@ -221,6 +190,38 @@ export function fromKitPageDate(view: TimelineKitView, kitDate: Date): Date {
   return kitDate;
 }
 
+function timelineShowsDay(
+  view: TimelineKitView,
+  selectedDate: Date,
+  day: Date,
+  weekStartDay: number,
+): boolean {
+  if (view === "day") return isSameDay(selectedDate, day);
+  if (view === "3day") {
+    return Math.abs(differenceInCalendarDays(selectedDate, day)) <= 1;
+  }
+  return isSameWeek(selectedDate, day, {
+    weekStartsOn: (((weekStartDay % 7) + 7) % 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6,
+  });
+}
+
+/** The hour at the top of the grid: just before now while today is on it, otherwise the start of the day's business. */
+export function timelineScrollHour(input: {
+  view: TimelineKitView;
+  selectedDate: Date;
+  now: Date;
+  timezone: string;
+  weekStartDay: number;
+}): number {
+  const { view, selectedDate, now, timezone, weekStartDay } = input;
+  const today = utcToPickerDate(now, timezone);
+  if (!timelineShowsDay(view, selectedDate, today, weekStartDay)) {
+    return KIT_INITIAL_HOUR;
+  }
+  const { hours, minutes } = getZonedDateParts(now, timezone);
+  return Math.max(0, hours + minutes / 60 - KIT_HOURS_BEFORE_NOW);
+}
+
 export function toKitInitialDate(date: Date): string {
   return formatCalendarDayKey(date);
 }
@@ -293,9 +294,28 @@ export function toKitEvent(
   };
 }
 
+/** The edge of a selected event that was dragged. */
+export type KitResizeEdge = "top" | "bottom";
+
+/** A dragged edge moves that end only, so the kit's own guess at the other one is ignored. */
+function kitResizeToEventMove(
+  edge: KitResizeEdge,
+  dropped: { id: string; start: string; end: string },
+  original: KitDropOriginal,
+): KitEventMove | null {
+  const start = edge === "top" ? dropped.start : toIsoInstant(original.start);
+  const end = edge === "top" ? toIsoInstant(original.end) : dropped.end;
+  const unchanged =
+    start === toIsoInstant(original.start) && end === toIsoInstant(original.end);
+  return unchanged || start >= end
+    ? null
+    : { eventId: dropped.id, start, end, resized: true };
+}
+
 export function kitDropToEventMove(
   dropped: KitDroppedEvent,
   original?: KitDropOriginal,
+  edge?: KitResizeEdge,
 ): KitEventMove | null {
   if (dropped.editable === false) {
     return null;
@@ -310,6 +330,10 @@ export function kitDropToEventMove(
 
   if (!start || !droppedEnd) {
     return null;
+  }
+
+  if (edge && original) {
+    return kitResizeToEventMove(edge, { id: dropped.id, start, end: droppedEnd }, original);
   }
 
   const end =
@@ -327,16 +351,7 @@ export function kitDropToEventMove(
     return null;
   }
 
-  const recurrenceEdit = original
-    ? (resolveKitRecurrenceEdit(original) ?? undefined)
-    : undefined;
-
-  return {
-    eventId: dropped.id,
-    start,
-    end,
-    ...(recurrenceEdit ? { recurrenceEdit } : {}),
-  };
+  return { eventId: dropped.id, start, end, resized: false };
 }
 
 export function kitDropToVisibleDate(
@@ -391,4 +406,18 @@ export function kitBackgroundToCreateSlot(
     date: formatCalendarDayKey(pickerDate),
     hour: String(parts.hours),
   };
+}
+
+export function kitEventMinutes(
+  event: SelectedEventType | undefined,
+): number {
+  const start = event?.start && "dateTime" in event.start ? event.start.dateTime : undefined;
+  const end = event?.end && "dateTime" in event.end ? event.end.dateTime : undefined;
+  if (!start || !end) {
+    return 60;
+  }
+
+  const minutes =
+    (new Date(end).getTime() - new Date(start).getTime()) / 60_000;
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : 60;
 }

@@ -45,7 +45,7 @@ import type {
   LabelDef,
   MailVaultKdfParams,
 } from "./types";
-import { looksLikeMimeMessage, decryptMailLayers, getErrorMessage, isApiError } from "@workspace/calendar-core";
+import { looksLikeMimeMessage, decryptMailLayers, getErrorMessage, isApiError, JmapHttpStatusError } from "@workspace/calendar-core";
 import type { MailVaultBackup, MailTrustObservedKey, MailSenderKeyTrustState, PgpSignatureVerificationState } from "@workspace/calendar-core";
 import {
   encryptMailForRecipients,
@@ -104,8 +104,9 @@ let vaultLoadingPromise: Promise<UnlockedVault> | null = null;
 let unlockGate: Promise<void> | null = null;
 let openUnlockGate: (() => void) | null = null;
 
+/** Whether the vault still opens with the same key; saving labels replaces the vault object but not the key. */
 export function isMailVaultCurrent(vault: UnlockedVault): boolean {
-  return cachedVault === vault;
+  return cachedVault?.privateKey === vault.privateKey;
 }
 
 /** Warm starts render mail before the E2EE session exists; unlocks wait for it instead of failing. */
@@ -385,7 +386,7 @@ export async function encryptForRecipients(
     throw new Error(CURRENT_MAIL_KEY_REQUIRED);
   return encryptMailForRecipients(
     { ...input, requirePostQuantum: true },
-    { signingKey: vault.privateKey, isCurrent: () => cachedVault === vault },
+    { signingKey: vault.privateKey, isCurrent: () => isMailVaultCurrent(vault) },
     openpgp,
   );
 }
@@ -400,7 +401,7 @@ export function signDetached(input: { data: string }): Promise<{ armoredSignatur
     return Promise.reject(new Error(CURRENT_MAIL_KEY_REQUIRED));
   return signMailDetached(
     input,
-    { signingKey: vault.privateKey, isCurrent: () => cachedVault === vault },
+    { signingKey: vault.privateKey, isCurrent: () => isMailVaultCurrent(vault) },
     openpgp,
   );
 }
@@ -442,9 +443,7 @@ export async function decryptPgpMimeMessage(
   // Step 1: locate the ciphertext blob
   const blobId = extractPgpMimeCiphertextBlobId(bodyStructure);
   if (!blobId) {
-    throw new Error(
-      `[mail-crypto] id=${messageId}: Could not locate PGP/MIME ciphertext blob in bodyStructure`,
-    );
+    throw new Error("This message's encrypted content could not be found.");
   }
   log.debug("[mail-crypto] decryptPgpMimeMessage: blobId=%s id=%s", blobId, messageId);
 
@@ -458,9 +457,15 @@ export async function decryptPgpMimeMessage(
       messageId,
     );
   } catch (err) {
+    const statusCode = err instanceof JmapHttpStatusError ? err.status : undefined;
+    log.warn("[mail-crypto] decryptPgpMimeMessage: ciphertext download failed", {
+      errorName: err instanceof Error ? err.name : typeof err,
+      statusCode,
+    });
     throw new Error(
-      `[mail-crypto] id=${messageId}: Failed to fetch PGP/MIME ciphertext blob: ` +
-      (err instanceof Error ? err.message : String(err)),
+      statusCode === 404
+        ? "This message is no longer in your mailbox. It may have been deleted on another device."
+        : "This message's encrypted content could not be loaded. Check your connection and try again.",
     );
   }
 

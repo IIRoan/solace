@@ -60,10 +60,12 @@ export async function resolveOutgoingMessageBody(input: {
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
   sign?: boolean;
+  onRecipientsReady?: () => void;
 }): Promise<OutgoingMessageBody> {
   const sealer = await createMailSealer(input.runtime);
   return sealOutgoingMessageBody({
     sign: input.sign,
+    onRecipientsReady: input.onRecipientsReady,
     recipients: input.recipients,
     senderEmail: input.runtime.identities[0]?.email ?? "",
     internalDomain: input.runtime.config.defaultDomain,

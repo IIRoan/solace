@@ -3,6 +3,7 @@
 import React, { act, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  BackHandler,
   Text,
   View,
   type ScrollViewProps,
@@ -14,6 +15,7 @@ import {
   BottomSheet,
   BottomSheetScrollView,
   SheetScrollFocusProvider,
+  useSheetLock,
   type BottomSheetHandle,
 } from "./BottomSheet";
 import { SheetSearchField, SheetTextField } from "./sheet/SheetSections";
@@ -277,6 +279,42 @@ it("retains handle dragging and swipe-down dismissal", async () => {
   expect(mockSheetProps.enableHandlePanningGesture ?? true).toBe(true);
   expect(mockSheetProps.enablePanDownToClose).toBe(true);
   act(() => mockSheetProps.onClose?.());
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+});
+
+it("cannot be closed while its content is locked, and can again afterwards", async () => {
+  const sheetRef = React.createRef<BottomSheetHandle>();
+  const onDismiss = jest.fn();
+  const remove = jest.fn();
+  jest.mocked(BackHandler.addEventListener).mockReturnValue({ remove });
+  function Content({ locked }: { locked: boolean }) {
+    useSheetLock(locked);
+    return null;
+  }
+  const renderSheet = (locked: boolean) =>
+    act(async () => {
+      root.render(
+        <BottomSheet ref={sheetRef} visible onDismiss={onDismiss}>
+          <Content locked={locked} />
+        </BottomSheet>,
+      );
+    });
+  await renderSheet(true);
+  expect(mockSheetProps.enablePanDownToClose).toBe(false);
+  const back = jest.mocked(BackHandler.addEventListener).mock.calls.map(([, handler]) => handler);
+  expect(back).toHaveLength(2);
+  act(() => {
+    sheetRef.current?.dismiss();
+    for (const handler of back) expect(handler?.({ type: "hardwareBackPress" } as never)).toBe(true);
+    mockSheetProps.onClose?.();
+  });
+  expect(onDismiss).not.toHaveBeenCalled();
+  expect(mockSnapToIndex).toHaveBeenCalledWith(0);
+
+  await renderSheet(false);
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(mockSheetProps.enablePanDownToClose).toBe(true);
+  act(() => sheetRef.current?.dismiss());
   expect(onDismiss).toHaveBeenCalledTimes(1);
 });
 

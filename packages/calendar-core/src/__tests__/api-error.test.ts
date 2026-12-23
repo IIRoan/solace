@@ -5,6 +5,7 @@ import {
   isNetworkError,
   isPasskeyStepUpRequiredError,
   parseApiError,
+  UNEXPECTED_ANSWER_MESSAGE,
 } from "../api-error";
 
 const answer = (statusCode: number, body: unknown) =>
@@ -46,8 +47,8 @@ describe("parseApiError", () => {
   });
 
   it.each([
-    ["a proxy's text", "upstream connect error", "upstream connect error"],
-    ["an empty body", "", "Bad Gateway"],
+    ["a proxy's text", "upstream connect error", UNEXPECTED_ANSWER_MESSAGE],
+    ["an empty body", "", UNEXPECTED_ANSWER_MESSAGE],
     ["a JSON body without a message", "[]", "Bad Gateway"],
   ])("describes %s", (_label, body, message) => {
     expect(parseApiError(502, "Bad Gateway", body)).toEqual({

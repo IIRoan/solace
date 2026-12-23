@@ -1,0 +1,21 @@
+appId: ${APP_ID}
+---
+# Solace explains its notifications in a drawer first; its one button leads to the system prompt.
+- runFlow:
+    when:
+      visible: Continue
+    commands:
+      - waitForAnimationToEnd
+      - tapOn:
+          text: Continue
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: ".*Would Like to Send You Notifications"
+          timeout: 15000
+- runFlow:
+    when:
+      visible: ".*Would Like to Send You Notifications"
+    commands:
+      - tapOn:
+          text: Allow
+          retryTapIfNoChange: false

@@ -179,6 +179,42 @@ describe("event content binding", () => {
     expect(child).toMatchObject({ title: "Therapy", start: "2099-03-09T14:00:00.000Z" });
   });
 
+  it("finishes a single-occurrence edit whose earlier try was stored but never answered", async () => {
+    const conflict = { error: "Conflict", message: "Resource already exists", statusCode: 409 };
+    const edit = {
+      editScope: "this_only" as const,
+      occurrenceDate: "2099-03-09T09:00:00.000Z",
+      newEventId: "a".repeat(32),
+      updates: { start: "2099-03-09T14:00:00.000Z", end: "2099-03-09T15:00:00.000Z" },
+    };
+    const series = stored({ id: "series", ...(await sealed("series")) });
+    const child = stored({ id: edit.newEventId, ...(await sealed(edit.newEventId)) });
+
+    const { put, service } = setup({ series, [edit.newEventId]: child });
+    put.mockRejectedValueOnce(conflict);
+    await expect(service.editRecurringEvent("series", edit)).resolves.toMatchObject({ id: edit.newEventId });
+    expect(put.mock.calls.map(([path]) => path)).toEqual(["/api/recurring/event/series", `/api/events/${edit.newEventId}`]);
+
+    // One occurrence never repeats by itself, although the editor sends the series' rule along.
+    const rule = "FREQ=WEEKLY";
+    for (const [editScope, sent] of [["this_only", undefined], ["this_and_future", rule]] as const) {
+      const again = setup({ series, [edit.newEventId]: child });
+      again.put.mockRejectedValueOnce(conflict);
+      await again.service.editRecurringEvent("series", { ...edit, editScope, updates: { ...edit.updates, recurrence: rule } });
+      expect((again.put.mock.calls.at(-1)?.[1] as { recurrence?: string }).recurrence).toBe(sent);
+    }
+
+    // Without a row under its id, the conflict is about something else.
+    const other = setup({ series });
+    other.get.mockImplementation(async (path: string) => {
+      if (path.endsWith("series")) return series as never;
+      throw { error: "Validation", message: "Event not found", statusCode: 400 };
+    });
+    other.put.mockRejectedValue(conflict);
+    await expect(other.service.editRecurringEvent("series", edit)).rejects.toEqual(conflict);
+    expect(other.put).toHaveBeenCalledTimes(1);
+  });
+
   it("binds an update of a generated occurrence to its series row", async () => {
     const occurrence = "series_2099-03-09T09:00:00.000Z";
     const { put, service } = setup({ [occurrence]: stored({ id: occurrence, ...(await sealed("series")) }) });
@@ -202,6 +238,26 @@ describe("event content binding", () => {
       return stored({ id, encryptedContent: wire.encryptedContent, encryptionKeyVersion: wire.encryptionKeyVersion });
     };
     const opened = (id: string, body: unknown) => openEncryptedEvent(e2ee, keys, stored({ ...(body as CalendarEvent), id }), true);
+
+    it.each([
+      ["invites again those invited to the series", [guest], true, undefined],
+      ["warns about guests only the server names", [planted], false, "guests_not_emailed"],
+    ])("%s when an occurrence's earlier try was stored but never answered", async (_case, participants, isReadable, warning) => {
+      const child = "b".repeat(32);
+      const { put, service } = setup({ series: await seal("series"), [child]: await seal(child) });
+      put.mockRejectedValueOnce({ error: "Conflict", message: "Resource already exists", statusCode: 409 });
+
+      const saved = await service.editRecurringEvent("series", {
+        editScope: "this_only",
+        occurrenceDate: "2099-03-09T09:00:00.000Z",
+        newEventId: child,
+        updates: { ...content, participants },
+      });
+
+      expect(put.mock.calls.at(-1)?.[0]).toBe(`/api/events/${child}`);
+      expect("invitationContent" in (put.mock.calls.at(-1)?.[1] as object)).toBe(isReadable);
+      expect(saved.warnings?.map(({ code }) => code)).toEqual(warning ? [warning] : undefined);
+    });
 
     it("saves an event the server added a guest to without a readable copy, keeping who was invited", async () => {
       const { put, service } = setup({ e1: await seal("e1") });
@@ -251,6 +307,24 @@ describe("event content binding", () => {
       expect(body.updates.participants).toEqual([person]);
       await expect(opened(body.newEventId, body.updates)).resolves.toMatchObject({ attendees, ...(released ? { invited: [guest.email] } : {}) });
       expect(edited.warnings?.map(({ code }) => code)).toEqual(released ? undefined : ["guests_not_emailed"]);
+    });
+
+    it.each([
+      ["this_only", [guest], ["guests_not_emailed"]],
+      ["this_and_future", [guest], ["guests_not_emailed"]],
+      ["this_and_future", [], undefined],
+    ] as const)("says that a change of only the times (%s) left the guests it copied without an email", async (editScope, people, codes) => {
+      const { put, service } = setup({ series: await seal("series") });
+      const organizer = { email: "owner@solace.test", role: "organizer" as const };
+      put.mockResolvedValue({ ...stored({ id: "child" }), participants: [organizer, ...people] } as never);
+
+      const moved = await service.editRecurringEvent("series", {
+        editScope,
+        occurrenceDate: "2099-03-09T09:00:00.000Z",
+        updates: { start: "2099-03-09T14:00:00.000Z", end: "2099-03-09T15:00:00.000Z" },
+      });
+
+      expect(moved.warnings?.map(({ code }) => code)).toEqual(codes);
     });
   });
 

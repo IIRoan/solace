@@ -143,7 +143,7 @@ async fn obsolete_kit_verifiers_require_renewal_and_cannot_recover() {
     }
 }
 
-async fn wait_for_database_waiters(app: &TestApp, expected: i64) {
+pub async fn wait_for_database_waiters(app: &TestApp, expected: i64) {
     tokio::time::timeout(std::time::Duration::from_secs(8), async {
         loop {
             let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
@@ -209,6 +209,47 @@ async fn a_password_change_cannot_overwrite_a_recovery_after_verifying_the_old_p
     assert_eq!(
         sign_in_status(&app, &user.email, &auth_key(&stale_password, &user.email)).await,
         401
+    );
+}
+
+#[tokio::test]
+async fn a_password_changed_after_its_proof_stores_no_recovery_kit() {
+    let app = TestApp::spawn().await;
+    let user = enrolled_user(&app).await;
+    let request = kit_request(&user, &recovery_auth_key());
+    let mut agent = user.agent.clone();
+    let mut change = app.db.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM \"user\" WHERE id = $1 FOR UPDATE")
+        .bind(&user.id)
+        .execute(&mut *change)
+        .await
+        .expect("owner lock");
+    let storing = tokio::spawn(async move {
+        agent
+            .put("/api/e2ee/recovery-kit", request)
+            .await
+            .expect("kit request")
+    });
+    wait_for_database_waiters(&app, 1).await;
+    sqlx::query("UPDATE account SET password = 'ak1:changed:changed' WHERE user_id = $1")
+        .bind(&user.id)
+        .execute(&mut *change)
+        .await
+        .expect("password change");
+    change.commit().await.expect("release owner");
+    expect_field_error(
+        &storing.await.expect("kit answered"),
+        "Incorrect password",
+        "currentPassword",
+    );
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM user_recovery_kit WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        0
     );
 }
 

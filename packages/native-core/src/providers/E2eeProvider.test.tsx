@@ -19,7 +19,13 @@ import { useAuth } from "./AuthProvider";
 import { E2eeProvider, useE2ee } from "./E2eeProvider";
 import { getActiveE2eeSession } from "@workspace/native-core/lib/e2ee-session";
 import {
+  activateSessionData,
+  closeSessionData,
+  suspendSessionData,
+} from "@workspace/native-core/lib/session-data-lifecycle";
+import {
   clearRecoverableStoredDevice,
+  forgetStoredDevice,
   registerDeviceForSession,
   readOwnDeviceKeys,
   unwrapStoredDeviceKeys,
@@ -183,6 +189,8 @@ function createMockAuthContext(
     signUp: jest.fn(),
     signOut: jest.fn(),
     signInNotice: null,
+    isNewAccount: false,
+    finishNewAccount: () => undefined,
     signInWithPasskey: jest.fn(),
     completePasskeyStepUp: jest.fn(),
     registerPasskey: jest.fn(),
@@ -320,6 +328,7 @@ describe("E2eeProvider", () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
+    activateSessionData("user-1");
     capturedE2ee = null;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -404,6 +413,7 @@ describe("E2eeProvider", () => {
   });
 
   afterEach(() => {
+    suspendSessionData();
     // Flush any timers that may have been scheduled during the test before
     // unmounting, to avoid "not wrapped in act" warnings from leaked updates.
     act(() => {
@@ -455,6 +465,64 @@ describe("E2eeProvider", () => {
       expect(getE2ee().isReady).toBe(true);
       expect(getActiveE2eeSession()?.accountKey).toBe(accountKey);
       expect(mockE2eeModule.generateAccountKey).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["while it waits", "before it starts"])(
+    "leaves the envelope salt sign-out needs when the session's data closed %s",
+    async (moment) => {
+      storeDevice("salt");
+      await renderProvider();
+      let answer: (response: unknown) => void = () => undefined;
+      mockFetch.mockImplementation(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      if (moment === "before it starts") await closeSessionData();
+      const lock = getE2ee().bootstrap("user-1", "https://api.test");
+      await flushBootstrap();
+      await closeSessionData();
+      answer(jsonResponse({}, 401));
+      await act(async () => {
+        await expect(lock).resolves.toBeNull();
+      });
+
+      expect(mockDeleteItemAsync).not.toHaveBeenCalledWith("E2EE_ENVELOPE_SALT");
+      expect(getActiveE2eeSession()).toBeNull();
+    },
+  );
+
+  it.each(["E2EE_DEVICE_KEYS", "E2EE_DEVICE_ID", "E2EE_PRIVATE_KEY"])(
+    "leaves no device key behind when sign-out starts while %s is being written",
+    async (moment) => {
+      const stored = new Map<string, string>();
+      let current = true;
+      let signedOut: Promise<void> | undefined;
+      mockGetItemAsync.mockImplementation(async (key) => stored.get(key) ?? null);
+      mockDeleteItemAsync.mockImplementation(async (key) => void stored.delete(key));
+      mockSetItemAsync.mockImplementation(async (key, value) => {
+        if (key.startsWith(moment) && !signedOut) {
+          current = false;
+          signedOut = clearRecoverableStoredDevice();
+        }
+        stored.set(key, value);
+      });
+      mockFetch.mockImplementation(async () => jsonResponse({}));
+
+      await expect(
+        registerDeviceForSession({
+          e2ee: createE2eeModule(createNativeCryptoProvider()),
+          userId: "user-1",
+          apiBaseUrl: "https://api.solace.test",
+          accountKey,
+          blindIndexKey,
+          envelopeSalt: "salt",
+          isCurrent: () => current,
+        }),
+      ).rejects.toThrow();
+      await signedOut;
+
+      expect(signedOut).toBeDefined();
+      expect([...stored.keys()]).toEqual([]);
     },
   );
 
@@ -922,6 +990,7 @@ describe("E2eeProvider", () => {
         ),
       );
       await renderProvider();
+      activateSessionData("different-user");
       await act(async () => {
         await expect(
           getE2ee().bootstrap("different-user", "https://api.solace.test"),
@@ -939,6 +1008,45 @@ describe("E2eeProvider", () => {
       expect(mockDeleteItemAsync).not.toHaveBeenCalledWith("E2EE_PRIVATE_KEY");
     },
   );
+
+  it("lets another account in once a confirmed deletion forgets a key no envelope holds", async () => {
+    const stored = storeDevice(null);
+    mockDeleteItemAsync.mockImplementation(async (key: string) => {
+      delete stored[key];
+    });
+    mockE2eeModule.decryptJsonPayload.mockRejectedValue(
+      new Error("Synthetic different account"),
+    );
+    peekPendingAuthPassword.mockReturnValue("synthetic-sign-in");
+    mockFetch.mockImplementation(async (url: string) =>
+      jsonResponse(
+        url.endsWith("/bootstrap")
+          ? createBootstrapResponse({
+              passwordEnvelope: { ...createPasswordRecord(), keyVersion: 2 },
+            })
+          : {},
+      ),
+    );
+    await renderProvider();
+    activateSessionData("next-user");
+    const unlock = async (expected: string | null) =>
+      act(async () => {
+        await expect(
+          getE2ee().bootstrap("next-user", "https://api.solace.test"),
+        ).resolves.toBe(expected);
+      });
+    await unlock("recovery-needed");
+    await clearRecoverableStoredDevice();
+    expect(stored.E2EE_PRIVATE_KEY).toBe('{"kty":"RSA"}');
+    await unlock("recovery-needed");
+
+    await forgetStoredDevice();
+    expect(stored).not.toHaveProperty("E2EE_DEVICE_ID");
+    expect(stored).not.toHaveProperty("E2EE_PRIVATE_KEY");
+    expect(stored).not.toHaveProperty("E2EE_DEVICE_KEYS");
+    await unlock(null);
+    expect(getActiveE2eeSession()?.userId).toBe("next-user");
+  });
 
   it.each([
     [null, true, 200],
@@ -1449,6 +1557,7 @@ describe("E2eeProvider", () => {
         });
         expect(held).toHaveBeenCalledTimes(1);
         await act(async () => {
+          activateSessionData("user-2");
           await getE2ee().bootstrap("user-2", "https://api.solace.test");
         });
         await act(async () => {

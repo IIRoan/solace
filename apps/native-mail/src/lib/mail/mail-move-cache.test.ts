@@ -1,5 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   flattenMailboxMessagesCache,
   insertMessagesIntoMailboxCache,
@@ -7,8 +8,11 @@ import {
 } from "./mail-message-cache";
 import {
   beginOptimisticMove,
+  invalidateMoveLists,
+  MAIL_MOVE_MUTATION_KEY,
   reinsertUndoneMessages,
   rollbackOptimisticMove,
+  type MailMoveSnapshot,
 } from "./mail-move-cache";
 import type { JmapEmailMessage } from "./types";
 
@@ -68,6 +72,9 @@ describe("insertMessagesIntoMailboxCache", () => {
 });
 
 describe("optimistic move and undo", () => {
+  beforeEach(() => activateSessionData("owner"));
+  afterEach(() => closeSessionData());
+
   it("undoes a second move to the current mailbox and restores detail on rollback", () => {
     const client = new QueryClient();
     client.setQueryData(QUERY_KEYS.mailMessage("m2"), m2);
@@ -140,6 +147,88 @@ describe("optimistic move and undo", () => {
     expect(
       ids(queryClient.getQueryData(QUERY_KEYS.mailMessages("project"))),
     ).toEqual(["m1"]);
+  });
+
+  it("rolls back only its own message when a later move went through", () => {
+    const queryClient = setup();
+    const failing = beginOptimisticMove(queryClient, ["m1"], "trash");
+    beginOptimisticMove(queryClient, ["m2"], "archive");
+    rollbackOptimisticMove(queryClient, failing);
+    expect(
+      ids(queryClient.getQueryData(QUERY_KEYS.mailMessages("inbox"))),
+    ).toEqual(["m1", "m3"]);
+  });
+
+  it("keeps a deleted message readable while its reader slides away", () => {
+    const queryClient = setup();
+    queryClient.setQueryData(QUERY_KEYS.mailMessage("m1"), m1);
+    beginOptimisticMove(queryClient, ["m1"], null);
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessage("m1"))).toEqual(m1);
+  });
+
+  it("refetches the lists only once the last of several quick moves settles", async () => {
+    const queryClient = setup();
+    const refetch = jest.fn(async () => inboxPages());
+    const observer = new QueryObserver(queryClient, {
+      queryKey: QUERY_KEYS.mailMessages("inbox"),
+      queryFn: refetch,
+      staleTime: Infinity,
+    });
+    const stop = observer.subscribe(() => undefined);
+    const finish: (() => void)[] = [];
+    const move = (id: string) => {
+      let snapshot: MailMoveSnapshot | undefined;
+      return new MutationObserver(queryClient, {
+        mutationKey: MAIL_MOVE_MUTATION_KEY,
+        mutationFn: () => new Promise<void>((resolve) => { finish.push(resolve); }),
+        onMutate: () => { snapshot = beginOptimisticMove(queryClient, [id], "trash"); },
+        onSettled: () => invalidateMoveLists(queryClient, snapshot),
+      }).mutate();
+    };
+    const first = move("m1");
+    const second = move("m2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finish[0]?.();
+    await first;
+    expect(refetch).not.toHaveBeenCalled();
+    finish[1]?.();
+    await second;
+    expect(refetch).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("refetches the list each overlapping move left, whichever settles last", async () => {
+    const queryClient = setup();
+    queryClient.setQueryData(QUERY_KEYS.mailMessages("project"), { messages: [m3], total: 1 });
+    queryClient.setQueryData(QUERY_KEYS.mailMessages("inbox"), { messages: [m2], total: 1 });
+    const refetched: string[] = [];
+    const stops = ["inbox", "project", "trash"].map((mailbox) =>
+      new QueryObserver(queryClient, {
+        queryKey: QUERY_KEYS.mailMessages(mailbox),
+        queryFn: async () => { refetched.push(mailbox); return { messages: [], total: 0 }; },
+        staleTime: Infinity,
+      }).subscribe(() => undefined),
+    );
+    const finish: (() => void)[] = [];
+    const move = (id: string) => {
+      let snapshot: MailMoveSnapshot | undefined;
+      return new MutationObserver(queryClient, {
+        mutationKey: MAIL_MOVE_MUTATION_KEY,
+        mutationFn: () => new Promise<void>((resolve) => { finish.push(resolve); }),
+        onMutate: () => { snapshot = beginOptimisticMove(queryClient, [id], "trash"); },
+        onSettled: () => invalidateMoveLists(queryClient, snapshot),
+      }).mutate();
+    };
+    const fromInbox = move("m2");
+    const fromProject = move("m3");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finish[0]?.();
+    await fromInbox;
+    expect(refetched).toEqual([]);
+    finish[1]?.();
+    await fromProject;
+    expect(refetched.sort()).toEqual(["inbox", "project", "trash"]);
+    stops.forEach((stop) => stop());
   });
 
   it("puts undone messages back into their lists and out of the target", () => {

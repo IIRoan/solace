@@ -86,6 +86,9 @@ export function useScheduledMailSends(
     loading:
       Boolean(connection) && query.isPending && query.fetchStatus !== "idle",
     loadError: query.error,
+    /** Nothing loaded yet, as opposed to a failed refresh of a list that is still on screen. */
+    loadFailed: query.isLoadingError,
+    reload: query.refetch,
     cancel: cancel.mutateAsync,
     moveToDrafts: moveToDrafts.mutateAsync,
     cancelingId: cancel.isPending

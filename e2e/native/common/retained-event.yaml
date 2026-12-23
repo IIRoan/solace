@@ -75,8 +75,11 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: Event title
     timeout: 30000
+# The edit shows at once, so the restart below waits until the server has it.
 - extendedWaitUntil:
-    visible: "Maestro updated event.*"
+    visible:
+      id: calendar-saved-event
+      text: "Maestro updated event.*"
     timeout: 30000
 - takeScreenshot: ${SCREENSHOT_DIR}/event-updated
 - runFlow: open-app.yaml

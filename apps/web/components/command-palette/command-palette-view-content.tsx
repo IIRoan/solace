@@ -60,7 +60,7 @@ type CommandPaletteViewContentProps = {
   saving: boolean;
   handleReset: () => void;
   deletingAccount: boolean;
-  handleDeleteAccount: () => void;
+  handleDeleteAccount: (password: string) => Promise<void>;
   accountName?: string | null;
   accountEmail?: string | null;
   accountImage: string | null;
@@ -162,7 +162,6 @@ export function CommandPaletteViewContent({
         changingPassword={changingPassword}
         handleChangePassword={handleChangePassword}
         deletingAccount={deletingAccount}
-        accountEmail={accountEmail ?? null}
         handleDeleteAccount={handleDeleteAccount}
       />
     );

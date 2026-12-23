@@ -11,11 +11,13 @@ import {
 import * as Clipboard from "expo-clipboard";
 import { getErrorMessage } from "@workspace/calendar-core";
 import {
+  RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
+import { useSheetLock } from "@workspace/native-core/components/BottomSheet";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
@@ -27,7 +29,15 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 
 /** Creates a recovery kit behind the current password and shows its key once; the key is never written anywhere. */
-export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
+export function RecoveryKitPage({
+  onClose,
+  onCreated,
+  cancelLabel = "Cancel",
+}: {
+  onClose: () => void;
+  onCreated?: () => void;
+  cancelLabel?: string;
+}) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { toast } = useToast();
@@ -35,6 +45,8 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState("");
   const recoveryKey = createMutation.data;
   const exists = statusQuery.data?.exists === true;
+  // The server keeps the kit from the moment it is asked for one, and its key is shown only here.
+  useSheetLock(createMutation.isPending || Boolean(recoveryKey));
 
   const close = () => {
     createMutation.reset();
@@ -43,7 +55,12 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
 
   const create = () => {
     if (!password) return;
-    createMutation.mutate(password, { onSuccess: () => setPassword("") });
+    createMutation.mutate(password, {
+      onSuccess: () => {
+        setPassword("");
+        onCreated?.();
+      },
+    });
   };
 
   const remove = () => {
@@ -75,7 +92,10 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
   if (recoveryKey) {
     return (
       <View style={styles.form}>
-        <SheetSection title="Your recovery key" footer={RECOVERY_KIT_NOTICE}>
+        <SheetSection
+          title="Your recovery key"
+          footer={`${RECOVERY_KEY_ONCE_NOTICE} ${RECOVERY_KIT_NOTICE}`}
+        >
           <SheetGroup>
             <Text
               style={styles.key}
@@ -163,7 +183,12 @@ export function RecoveryKitPage({ onClose }: { onClose: () => void }) {
             pending={deleteMutation.isPending}
           />
         ) : null}
-        <SheetButton label="Cancel" variant="secondary" onPress={close} />
+        <SheetButton
+          label={cancelLabel}
+          variant="secondary"
+          onPress={close}
+          disabled={createMutation.isPending}
+        />
       </View>
     </View>
   );

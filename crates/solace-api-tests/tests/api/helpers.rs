@@ -139,15 +139,25 @@ impl TestApp {
         Self::connect(self.env.clone(), self.mode, url, &self.database_url, None).await
     }
 
-    /// Start a fresh receipt worker after a missed webhook, with only persisted cursors to recover from.
-    pub async fn start_receipt_polling(&self) -> tokio::task::JoinHandle<()> {
+    async fn worker_state(&self) -> solace_server::state::AppState {
         assert!(
             self.scratch.is_some(),
             "requires an isolated in-process database"
         );
         let port = url::Url::parse(&self.base_url).unwrap().port().unwrap();
-        let state = backend_state(&self.env, self.mode, &self.database_url, port, |_| {}).await;
-        solace_server::mail::realtime::start(state)
+        backend_state(&self.env, self.mode, &self.database_url, port, |_| {}).await
+    }
+
+    /// Start a fresh receipt worker after a missed webhook, with only persisted cursors to recover from.
+    pub async fn start_receipt_polling(&self) -> tokio::task::JoinHandle<()> {
+        solace_server::mail::realtime::start(self.worker_state().await)
+    }
+
+    /// One pass of the worker that finishes recorded account deletions.
+    pub async fn retry_deletions(&self) {
+        solace_server::account::service::retry_deletions(&self.worker_state().await)
+            .await
+            .expect("deletion pass");
     }
 
     pub async fn spawn_with_feed() -> Self {
@@ -411,6 +421,16 @@ impl TestUser {
 
     pub async fn delete(&mut self, path: &str) -> ApiResponse {
         self.agent.delete(path).await.expect("request")
+    }
+
+    pub async fn delete_with(&mut self, path: &str, body: Value) -> ApiResponse {
+        self.agent.delete_with(path, body).await.expect("request")
+    }
+
+    /// Deletes the account as its owner, who proves it with the current password.
+    pub async fn delete_account(&mut self) -> ApiResponse {
+        let body = json!({"currentPassword": self.password});
+        self.delete_with("/api/account", body).await
     }
 
     pub async fn post(&mut self, path: &str, body: Value) -> ApiResponse {

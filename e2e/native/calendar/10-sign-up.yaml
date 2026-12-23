@@ -1,0 +1,51 @@
+appId: ${APP_ID}
+---
+- runFlow: ../common/open-app.yaml
+- runFlow: ../common/sign-out.yaml
+- scrollUntilVisible:
+    element: Sign up
+    direction: DOWN
+- tapOn:
+    text: Sign up
+    retryTapIfNoChange: false
+- runFlow:
+    file: ../common/sign-up-field.yaml
+    env:
+      INPUT_ID: sign-up-name
+      TEXT: Maestro Native
+- runFlow:
+    file: ../common/sign-up-field.yaml
+    env:
+      INPUT_ID: sign-up-email
+      TEXT: ${INVITE_NAME}
+- runFlow:
+    file: ../common/sign-up-field.yaml
+    env:
+      INPUT_ID: sign-up-invite
+      TEXT: ${INVITE_TOKEN}
+- runFlow:
+    file: ../common/sign-up-field.yaml
+    env:
+      INPUT_ID: sign-up-password
+      TEXT: ${INVITE_PASSWORD}
+- scrollUntilVisible:
+    element: Create account
+    direction: DOWN
+- tapOn:
+    text: Create account
+    retryTapIfNoChange: false
+# A new account is offered a recovery kit before anything else, and only once.
+- extendedWaitUntil:
+    visible: Save a recovery kit
+    timeout: 180000
+- waitForAnimationToEnd
+- takeScreenshot: ${SCREENSHOT_DIR}/sign-up-recovery-kit
+- tapOn:
+    text: Not now
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    notVisible: Save a recovery kit
+    timeout: 30000
+- runFlow: ../common/open-app.yaml
+- assertNotVisible: Save a recovery kit
+- takeScreenshot: ${SCREENSHOT_DIR}/new-account-calendar

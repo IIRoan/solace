@@ -1,6 +1,7 @@
 import type { DecoratedCalendarEvent } from "@workspace/calendar-core";
 import { pickerDateToAllDayUtcRange, wallClockToUtc } from "@workspace/calendar-core";
 import {
+  describeAgendaEvent,
   formatAgendaEventSubtitle,
   formatAgendaEventTime,
   formatAgendaSectionHeader,
@@ -24,6 +25,25 @@ function makeEvent(
     ...overrides,
   } as DecoratedCalendarEvent;
 }
+
+describe("describeAgendaEvent", () => {
+  it("says the day, the time and the place", () => {
+    expect(describeAgendaEvent(makeEvent({ location: "Room 4" }), DAY, "24h", TZ)).toBe(
+      "Thursday 12 March, 09:00 to 10:00, Room 4",
+    );
+  });
+
+  it("says that an event was cancelled and when one from an earlier day ends", () => {
+    const event = makeEvent({
+      isCancelled: true,
+      start: wallClockToUtc(new Date(2026, 2, 11), 14, 0, TZ),
+      end: wallClockToUtc(DAY, 17, 0, TZ),
+    });
+    expect(describeAgendaEvent(event, DAY, "24h", TZ)).toBe(
+      "Cancelled, Thursday 12 March, until 17:00, Mar 11 – Mar 12",
+    );
+  });
+});
 
 describe("formatAgendaEventTime", () => {
   it("labels all-day events", () => {

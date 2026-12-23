@@ -2,15 +2,19 @@
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 
 use super::cookies;
+use super::password;
 use super::session::{self, ActiveSession};
 use crate::db::entities::passkey;
 use crate::error::AppError;
 use crate::http::response_cookies::ResponseCookies;
 use crate::instant;
 use crate::state::AppState;
+
+/// Every request that asks for the password again names it this way.
+const PROOF_FIELD: &str = "currentPassword";
 
 /// The authenticated caller; the owner id of every query comes from here, never from the client.
 #[derive(Debug, Clone)]
@@ -145,6 +149,54 @@ pub fn step_up_verified(
             )
         })
         .is_some()
+}
+
+/// Proves the caller is the account's owner, not just a session; returns the stored hash the auth key matched.
+pub async fn prove_password<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    current_password: &str,
+) -> Result<String, AppError> {
+    if !password::is_auth_key(current_password) {
+        return Err(AppError::field(
+            "Only a derived auth key is accepted",
+            PROOF_FIELD,
+        ));
+    }
+    if let Some(stored) = stored_password(db, user_id).await?
+        && password::verify(&stored, current_password)
+            .await
+            .map_err(AppError::internal)?
+    {
+        return Ok(stored);
+    }
+    Err(incorrect_password())
+}
+
+/// Read again under the account lock, so a password changed since the proof no longer counts.
+pub async fn ensure_password_unchanged<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    proven: &str,
+) -> Result<(), AppError> {
+    if stored_password(db, user_id).await?.as_deref() == Some(proven) {
+        Ok(())
+    } else {
+        Err(incorrect_password())
+    }
+}
+
+async fn stored_password<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<Option<String>, sea_orm::DbErr> {
+    Ok(super::store::credential_account(db, user_id)
+        .await?
+        .and_then(|account| account.password))
+}
+
+fn incorrect_password() -> AppError {
+    AppError::field("Incorrect password", PROOF_FIELD)
 }
 
 pub async fn has_passkeys(state: &AppState, user_id: &str) -> Result<bool, AppError> {

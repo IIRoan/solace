@@ -13,6 +13,7 @@ import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import { MailThreadListRow } from "@/components/mail/MailThreadListRow";
 import {
   BottomSheet,
@@ -35,7 +36,7 @@ import {
 import { ConnectionStatusCard } from "@workspace/native-core/components/ConnectionStatusCard";
 import { useToastBottomOffset } from "@workspace/native-core/providers/ToastProvider";
 import { MailSelectionAnimProvider } from "@/components/mail/mail-selection-anim";
-import { MAIL_ICON } from "@workspace/native-core/components/mail/mail-ui";
+import { MAIL_ICON, MAIL_LAYOUT } from "@workspace/native-core/components/mail/mail-ui";
 import { MAILBOX_END_REACHED_THRESHOLD } from "@/lib/mail/mail-pagination";
 import { getThreadRowState } from "@/lib/mail/thread-row-state";
 import {
@@ -298,6 +299,14 @@ function MailListEmptyState({
   if (controller.listPending || controller.searchPending) {
     return <CenteredLoader theme={theme} />;
   }
+  if (controller.listFailed) {
+    return (
+      <LoadError
+        title={controller.searchActive ? "Couldn't search your mail" : "Couldn't load your mail"}
+        onRetry={controller.retryList}
+      />
+    );
+  }
   return (
     <View style={styles.centered}>
       <Feather
@@ -306,10 +315,9 @@ function MailListEmptyState({
         color={theme.colors.mutedForeground}
       />
       <Text style={styles.mutedText}>
-        {controller.searchErrorMessage ??
-          (controller.listFilterActive
-            ? "No messages match this filter"
-            : "No messages here")}
+        {controller.listFilterActive
+          ? "No messages match this filter"
+          : "No messages here"}
       </Text>
     </View>
   );
@@ -389,11 +397,11 @@ function ErrorState({
         color={theme.colors.destructive}
       />
       <Text style={styles.errorText}>{message}</Text>
-      <Pressable onPress={onRetry} style={styles.primaryButton}>
+      <Pressable onPress={onRetry} style={styles.primaryButton} accessibilityRole="button">
         <Text style={styles.primaryButtonText}>Try again</Text>
       </Pressable>
       {isWebMailAvailable() ? (
-        <Pressable onPress={() => openWebMail()} style={styles.secondaryButton}>
+        <Pressable onPress={() => openWebMail()} style={styles.secondaryButton} accessibilityRole="button">
           <Text style={styles.secondaryButtonText}>Open secure web mail</Text>
         </Pressable>
       ) : null}
@@ -434,6 +442,7 @@ function SetupState({
       {canCreateMailbox ? (
         <Pressable
           onPress={onSetup}
+          accessibilityRole="button"
           disabled={isSettingUp}
           style={[
             styles.primaryButton,
@@ -451,7 +460,7 @@ function SetupState({
           </Text>
         </Pressable>
       ) : isWebMailAvailable() ? (
-        <Pressable onPress={() => openWebMail()} style={styles.primaryButton}>
+        <Pressable onPress={() => openWebMail()} style={styles.primaryButton} accessibilityRole="button">
           <Text style={styles.primaryButtonText}>Open secure web mail</Text>
         </Pressable>
       ) : (
@@ -460,7 +469,7 @@ function SetupState({
         </Text>
       )}
       {canCreateMailbox && isWebMailAvailable() ? (
-        <Pressable onPress={() => openWebMail()} style={styles.secondaryButton}>
+        <Pressable onPress={() => openWebMail()} style={styles.secondaryButton} accessibilityRole="button">
           <Text style={styles.secondaryButtonText}>Open secure web mail</Text>
         </Pressable>
       ) : null}
@@ -495,6 +504,7 @@ function createStyles(theme: ThemeTokens) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: theme.spacing["2"],
+      minHeight: MAIL_LAYOUT.hitSize,
       paddingHorizontal: theme.spacing["4"],
       paddingVertical: theme.spacing["2"],
       borderRadius: theme.borderRadius.md,
@@ -504,6 +514,8 @@ function createStyles(theme: ThemeTokens) {
       opacity: 0.7,
     },
     secondaryButton: {
+      minHeight: MAIL_LAYOUT.hitSize,
+      justifyContent: "center" as const,
       paddingHorizontal: theme.spacing["4"],
       paddingVertical: theme.spacing["2"],
       borderRadius: theme.borderRadius.md,

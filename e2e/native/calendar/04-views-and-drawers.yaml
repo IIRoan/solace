@@ -12,10 +12,10 @@ appId: ${APP_ID}
     text: Month
     selected: true
 - runFlow: ../common/close-sheet.yaml
-- assertVisible: ${AGENDA_DATE_KEY}
+- assertVisible: "${AGENDA_DAY}, .*"
 - takeScreenshot: ${SCREENSHOT_DIR}/accessible-month-view
 - tapOn:
-    text: ${AGENDA_DATE_KEY}
+    text: "${AGENDA_DAY}, .*"
     retryTapIfNoChange: false
 - waitForAnimationToEnd
 - tapOn: Choose date and view

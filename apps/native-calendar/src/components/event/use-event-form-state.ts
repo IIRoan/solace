@@ -107,8 +107,8 @@ const INITIAL_UI: EventFormUi = {
   generalErrors: [],
 };
 
-export function useEventFormFields(seed: Parameters<typeof initialFields>[0]) {
-  return useReducer(merge<EventFormFields>, seed, initialFields);
+export function useEventFormFields(fields: EventFormFields) {
+  return useReducer(merge<EventFormFields>, fields);
 }
 
 export function useEventFormUi() {

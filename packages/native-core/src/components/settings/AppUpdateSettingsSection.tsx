@@ -77,8 +77,7 @@ export function AppUpdateSettingsSection() {
       return;
     }
     if (action === "ready") {
-      // repo-rules-allow async-promise-handling: restart() catches internally in AppUpdateProvider.
-      void restart();
+      restart();
       return;
     }
     if (action === "available" || action === "error") {

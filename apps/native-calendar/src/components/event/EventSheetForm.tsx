@@ -1,10 +1,6 @@
 import { useMemo, type ComponentProps } from "react";
 import { View } from "react-native";
-import type {
-  CalendarEvent,
-  RecurrenceEditScope,
-  UserSettings,
-} from "@workspace/calendar-core";
+import type { CalendarEvent, UserSettings } from "@workspace/calendar-core";
 import { EventForm } from "./EventForm";
 import type { EventSheetMode } from "./EventSheet";
 import { eventSheetInitialValues } from "./event-sheet-initial-values";
@@ -15,7 +11,6 @@ type EventFormProps = ComponentProps<typeof EventForm>;
 export function EventSheetForm({
   mode,
   event,
-  editScope,
   reminders,
   settings,
   timezone,
@@ -25,7 +20,6 @@ export function EventSheetForm({
 }: {
   mode: EventSheetMode | null;
   event: CalendarEvent | undefined;
-  editScope: RecurrenceEditScope | undefined;
   reminders: number[];
   settings: UserSettings | undefined;
   timezone: string;
@@ -34,6 +28,7 @@ export function EventSheetForm({
 } & Pick<
   EventFormProps,
   | "ref"
+  | "draft"
   | "categories"
   | "serverErrors"
   | "isSubmitting"
@@ -51,7 +46,6 @@ export function EventSheetForm({
     <View style={styles.editBody}>
       <EventForm
         {...form}
-        key={isCreate ? "create" : `edit-${mode?.eventId}-${editScope ?? "none"}`}
         actionsPlacement="external"
         calendars={calendars}
         initialValues={initialValues}

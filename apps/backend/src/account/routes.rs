@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use solace_api_types::account::{
-    AuthStatus, ClaimInviteRequest, DeleteAccountResponse, EmailAvailability,
+    AuthStatus, ClaimInviteRequest, DeleteAccountRequest, DeleteAccountResponse, EmailAvailability,
     EmailAvailabilityQuery, InviteClaimRefused, InviteClaimResult, InviteInvalid, InviteTokenQuery,
     InviteValidation, SignupConfig,
 };
@@ -18,7 +18,7 @@ use crate::error::AppError;
 use crate::http::CacheJson;
 use crate::http::client_ip::client_ip;
 use crate::http::extract::{ValidJson, ValidQuery};
-use crate::http::rate_limit::{self, Limit};
+use crate::http::rate_limit::{self, CREDENTIAL_PROOF_LIMIT, Limit};
 use crate::http::zod;
 use crate::invites;
 use crate::request_schema;
@@ -43,6 +43,8 @@ request_schema!(ClaimInviteRequest => zod::object([
         ),
     ),
 ]).strict());
+
+request_schema!(DeleteAccountRequest => zod::object([("currentPassword", zod::string().min(1).max(128))]).strict());
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -154,12 +156,16 @@ async fn over_public_invite_limit(
     }
 }
 
-/// Deletes the caller's account with its Stalwart mailbox and stored avatar; any body or query is ignored.
-#[utoipa::path(delete, path = "/api/account", operation_id = "deleteAccount", tag = "Account", responses((status = 200, body = DeleteAccountResponse)))]
+/// Deletes the caller's account with its Stalwart mailbox and stored avatar after checking the current password.
+#[utoipa::path(delete, path = "/api/account", operation_id = "deleteAccount", tag = "Account", request_body = DeleteAccountRequest, responses((status = 200, body = DeleteAccountResponse)))]
 #[tracing::instrument(skip_all)]
 pub async fn delete_account(
     State(state): State<AppState>,
     user: RouteUser,
+    ValidJson(body): ValidJson<DeleteAccountRequest>,
 ) -> Result<Json<DeleteAccountResponse>, AppError> {
-    Ok(Json(service::delete(&state, &user).await?))
+    rate_limit::enforce(&state, "account-deletion", &user.id, CREDENTIAL_PROOF_LIMIT).await?;
+    Ok(Json(
+        service::delete(&state, &user, &body.current_password).await?,
+    ))
 }
