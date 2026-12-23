@@ -20,7 +20,6 @@ const BROWSER_EMAIL: &str = "browser@solace.test";
 const BROWSER_PASSWORD: &str = "Solace-test-browser-1";
 /// The web suite gives this account data sealed with a retired account key, as an older client left it.
 const OLDER_EMAIL: &str = "older@solace.test";
-const OLDER_PASSWORD: &str = "solace-test-older-password";
 
 pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     let env = TestEnv::from_env()?;
@@ -103,10 +102,11 @@ async fn serve(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
 async fn seed(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
     let mut db = database(env).await?;
     db.execute("INSERT INTO \"user\" (id, name, email, email_verified, created_at, updated_at) VALUES ('e2einviter', 'E2E Inviter', 'inviter@solace.test', true, now(), now())").await?;
+    let older_password = hex(16);
     for (email, password, name) in [
         (EMAIL, PASSWORD, "Maestro Journey"),
         (PEER_EMAIL, PEER_PASSWORD, "Maestro Correspondent"),
-        (OLDER_EMAIL, OLDER_PASSWORD, "Playwright Older"),
+        (OLDER_EMAIL, &older_password, "Playwright Older"),
     ] {
         let token = hex(32);
         insert_invite(
@@ -156,7 +156,7 @@ async fn seed(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
             "inviteEmail": BROWSER_EMAIL,
             "invitePassword": BROWSER_PASSWORD,
             "olderEmail": OLDER_EMAIL,
-            "olderPassword": OLDER_PASSWORD,
+            "olderPassword": older_password,
         }))?,
     )?;
     println!("Created three disposable journey accounts; encryption is initialized by the apps");
