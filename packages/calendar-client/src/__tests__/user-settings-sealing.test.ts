@@ -119,6 +119,28 @@ describe("sealed user settings", () => {
     expect((await server.service.getUserSettings()).keyboardShortcuts).toBe(false);
   });
 
+  it("keeps week numbers and compact view sealed beside the preferences already there", async () => {
+    const server = statefulServer({
+      encryptedPreferences: sealed({ theme: "dark", weekStartDay: 0, futureKey: 1 }),
+    });
+
+    await server.service.updateUserSettings({ showWeekNumbers: true });
+    await server.service.updateUserSettings({ compactView: true });
+
+    expect(server.preferences()).toMatchObject({
+      theme: "dark",
+      weekStartDay: 0,
+      futureKey: 1,
+      showWeekNumbers: true,
+      compactView: true,
+    });
+    expect(server.row).toMatchObject({ showWeekNumbers: false, compactView: false });
+    expect(await server.service.getUserSettings()).toMatchObject({
+      showWeekNumbers: true,
+      compactView: true,
+    });
+  });
+
   it("keeps Lists settings with the account, sealed, so every device opens the same ones", async () => {
     const lists = { country: "NL", animeSite: "https://anime.example.com/search?q={title}", watchSite: "" };
     const server = statefulServer({});
