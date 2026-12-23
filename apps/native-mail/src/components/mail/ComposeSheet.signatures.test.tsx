@@ -56,6 +56,7 @@ jest.mock("@/hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: jest.fn() }));
 jest.mock("expo-file-system", () => ({}));
 jest.mock("expo-file-system/legacy", () => ({}));
+jest.mock("@/lib/mail/outgoing-message-store", () => ({ discardOutgoingMessage: jest.fn() }));
 jest.mock("@/lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: jest.fn() }));
 jest.mock("./ComposeFields", () => ({ ComposeFields: () => null }));
 jest.mock("./ComposeBodyEditor", () => {

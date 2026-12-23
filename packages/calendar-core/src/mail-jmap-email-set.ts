@@ -193,6 +193,10 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   references?: string[];
   /** Draft this message replaces; destroyed only once the submission is queued. */
   previousDraftId?: string;
+  /** Awaited right before the submission leaves, so a device can record it first; see `readMailSendRecord`. */
+  onSubmitting?: () => Promise<void>;
+  /** The message was accepted and no copy of it is left in Drafts, which may take a few tries after the send resolved. */
+  onFinished?: () => void;
   /** RFC 4865 hold: an undo window or a scheduled release. */
   hold?: MailSendHold;
 };
@@ -453,6 +457,8 @@ export type MailSendAttempt = {
   inFlight: Promise<SentJmapMessage> | null;
   submissionToken: string;
   requestedAt: number | null;
+  /** The submission was plaintext, so its copy in Sent is another message than the one submitted. */
+  hasSentCopy: boolean;
   cancelled: boolean;
   retired: boolean;
   authorizedCommands: number;
@@ -468,11 +474,24 @@ export function createMailSendAttempt(fromEmail: string): MailSendAttempt {
     inFlight: null,
     submissionToken: createMailSendSessionId(),
     requestedAt: null,
+    hasSentCopy: false,
     cancelled: false,
     retired: false,
     authorizedCommands: 0,
   };
 }
+
+/** What finds a submission again after the app ended before its answer came. */
+export const mailSendRecordSchema = z.strictObject({
+  accountId: z.string().min(1).max(1024),
+  messageId: z.string().min(1).max(300),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  submissionToken: z.string().regex(/^[a-f0-9]{32}$/),
+  requestedAt: z.number().int().positive(),
+  hasSentCopy: z.boolean(),
+  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string() }).nullable(),
+});
+export type MailSendRecord = z.infer<typeof mailSendRecordSchema>;
 
 /** Retry correlation stays in account-scoped process memory across client refreshes. */
 export class MailSendAttemptStore {
@@ -507,6 +526,21 @@ export class MailSendAttemptStore {
   isUnanswered(scope: string): boolean {
     const attempt = this.records.get(scope);
     return Boolean(attempt?.mayHaveSubmitted && !attempt.acknowledged);
+  }
+
+  /** Null until the message may have been submitted. */
+  read(scope: string): MailSendRecord | null {
+    const attempt = this.records.get(scope);
+    if (!attempt?.mayHaveSubmitted) return null;
+    const { accountId, messageId, fingerprint, submissionToken, requestedAt, hasSentCopy, acknowledged } = attempt;
+    if (!accountId || !fingerprint || requestedAt === null) return null;
+    return { accountId, messageId, fingerprint, submissionToken, requestedAt, hasSentCopy, acknowledged };
+  }
+
+  /** Takes up a submission an earlier launch made; one this launch already knows stays as it is. */
+  restore(scope: string, record: MailSendRecord): void {
+    if (this.records.has(scope) || this.completed.has(scope)) return;
+    this.records.set(scope, { ...createMailSendAttempt("restored@local.invalid"), ...record, mayHaveSubmitted: true });
   }
 
   cancelAll(): void {
@@ -551,6 +585,15 @@ export function completeMailSendAttempt(accountId: string | null, scope: string)
 /** The server may have queued this scope's message and never said so, whatever a later try failed on. */
 export function hasUnansweredMailSend(scope: string): boolean {
   return [...accountSendAttempts.values()].some((store) => store.isUnanswered(scope));
+}
+
+/** The submission this scope made or may have made, to keep on the device until its outcome is known. */
+export function readMailSendRecord(scope: string): MailSendRecord | null {
+  for (const store of accountSendAttempts.values()) {
+    const record = store.read(scope);
+    if (record) return record;
+  }
+  return null;
 }
 
 export function createMailSendScopeLifetime() {
@@ -679,7 +722,7 @@ export const UNKNOWN_SUBMISSION =
 /** The same for a quick reply or a list command, which never had a draft; trying again keeps its scope. */
 export const UNKNOWN_SUBMISSION_WITHOUT_DRAFT =
   "Solace couldn't confirm whether this was sent. Try again to check; it won't go out twice.";
-const EARLIER_VERSION =
+export const EARLIER_VERSION =
   "An earlier version of this message was already sent. Your current edits and draft are kept.";
 
 /** The server may have queued the message; sending again in the same scope only looks for that submission. */
@@ -771,7 +814,7 @@ function attemptTimeWindow(attempt: MailSendAttempt): { after: string; before: s
   return { after: new Date(requestedAt - clockSkew).toISOString(), before: new Date(requestedAt + clockSkew).toISOString() };
 }
 
-async function findAttemptEmails(message: OutgoingJmapMessage, context: SendContext): Promise<z.infer<typeof receiptEmails>["list"]> {
+async function findAttemptEmails(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<z.infer<typeof receiptEmails>["list"]> {
   const pageSize = context.policy ? resolveMailboxSearchPageSize(context.policy, 100) : 100;
   const request = async (calls: JmapMethodCallLike[]) => {
     assertMailSendCurrent(message);
@@ -804,7 +847,7 @@ async function findAttemptEmails(message: OutgoingJmapMessage, context: SendCont
   return [];
 }
 
-async function reconcileSubmission(message: OutgoingJmapMessage, context: SendContext): Promise<SentJmapMessage | null> {
+async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<SentJmapMessage | null> {
   const using = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:submission"];
   const pageSize = context.policy ? resolveMailboxSearchPageSize(context.policy, 100) : 100;
   const request = async (calls: JmapMethodCallLike[]) => {
@@ -826,7 +869,7 @@ async function reconcileSubmission(message: OutgoingJmapMessage, context: SendCo
       const receipt = receiptSubmissions.parse(resultOf(read, "EmailSubmission/get")).list.find((item) => (item.undoStatus === "pending" || item.undoStatus === "final") && item.envelope?.mailFrom.parameters?.ENVID === context.attempt.submissionToken);
       if (receipt) {
         const emails = await findAttemptEmails(message, context).catch(() => []);
-        const stored = message.sentCopyCiphertext ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
+        const stored = context.attempt.hasSentCopy ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
         return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id };
       }
     }
@@ -871,7 +914,7 @@ function assertRequestBudget(
 }
 
 async function cleanupEmails(
-  message: OutgoingJmapMessage,
+  message: Pick<OutgoingJmapMessage, "isCurrent">,
   context: SendContext,
   ids: string[],
 ): Promise<void> {
@@ -884,11 +927,55 @@ async function cleanupEmails(
   assertSuccessfulJmapResponses(result, "Remove draft");
 }
 
-async function finishAcceptedSend(message: OutgoingJmapMessage, context: SendContext): Promise<void> {
+type AcceptedSend = Pick<OutgoingJmapMessage, "isCurrent" | "isUiCurrent" | "getCurrentDraftId" | "previousDraftId" | "onFinished">;
+
+/** A draft left behind looks like a message that was never sent, so a failed removal is tried again. */
+const DRAFT_REMOVAL_RETRIES_MS = [5_000, 30_000, 120_000];
+
+/** Takes the draft of an accepted message out of Drafts; never called before the server accepted it. */
+async function finishAcceptedSend(message: AcceptedSend, context: SendContext): Promise<void> {
   const draftId = message.previousDraftId;
-  if (!draftId) return;
-  if (!(message.isUiCurrent?.() ?? true) && message.getCurrentDraftId?.() === draftId) return;
-  await cleanupEmails(message, context, [draftId]);
+  const remove = async () => {
+    if (draftId) {
+      if (!(message.isUiCurrent?.() ?? true) && message.getCurrentDraftId?.() === draftId) return;
+      await cleanupEmails(message, context, [draftId]).catch((error: unknown) => {
+        // Already gone, so nothing is left to remove.
+        if (!(error instanceof MailServerError && error.type === "notFound")) throw error;
+      });
+    }
+    message.onFinished?.();
+  };
+  const removeOrRetry = (attempt: number): Promise<void> =>
+    remove().catch((error: unknown) => {
+      context.onCleanupError(error);
+      const delay = DRAFT_REMOVAL_RETRIES_MS[attempt];
+      if (delay === undefined || !(message.isCurrent?.() ?? true)) return;
+      setTimeout(() => void removeOrRetry(attempt + 1).catch(context.onCleanupError), delay);
+    });
+  await removeOrRetry(0);
+}
+
+/** Looks an unanswered submission up; null while nobody can say whether the server took it. */
+async function findSubmission(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<SentJmapMessage | null> {
+  const { attempt } = context;
+  const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch(() => null);
+  assertMailSendCurrent(message);
+  if (receipt) attempt.acknowledged = receipt;
+  return receipt;
+}
+
+function assertAttemptAccount({ attempt, mailAccountId }: SendContext): void {
+  if (attempt.accountId && attempt.accountId !== mailAccountId)
+    throw new Error("This compose attempt belongs to another mailbox.");
+}
+
+/** Settles a submission an earlier launch made without its content; it never sends anything. */
+export async function confirmJmapSend(message: AcceptedSend, context: SendContext): Promise<SentJmapMessage | null> {
+  assertAttemptAccount(context);
+  if (!context.attempt.mayHaveSubmitted) return null;
+  const receipt = await findSubmission(message, context);
+  if (receipt) await finishAcceptedSend(message, context);
+  return receipt;
 }
 
 async function performSend(
@@ -897,15 +984,12 @@ async function performSend(
   fingerprint: string,
 ): Promise<SentJmapMessage> {
   const attempt = context.attempt;
-  if (attempt.accountId && attempt.accountId !== context.mailAccountId)
-    throw new Error("This compose attempt belongs to another mailbox.");
+  assertAttemptAccount(context);
   if (attempt.mayHaveSubmitted) {
-    const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch(() => null);
-    assertMailSendCurrent(message);
+    const receipt = await findSubmission(message, context);
     if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
-    attempt.acknowledged = receipt;
     if (attempt.fingerprint !== fingerprint) throw new Error(EARLIER_VERSION);
-    await finishAcceptedSend(message, context).catch(context.onCleanupError);
+    await finishAcceptedSend(message, context);
     return receipt;
   }
   assertMailSendHold(message, Date.now());
@@ -963,6 +1047,15 @@ async function performSend(
   assertRequestBudget(using, calls, context.policy);
   attempt.mayHaveSubmitted = true;
   attempt.requestedAt = Date.now();
+  attempt.hasSentCopy = Boolean(message.sentCopyCiphertext);
+  const announceSubmission = async () => {
+    await message.onSubmitting?.();
+    assertMailSendCurrent(message);
+  };
+  await announceSubmission().catch((error: unknown) => {
+    attempt.mayHaveSubmitted = false;
+    throw error;
+  });
   const envelope = await context.request(using, calls).catch(async (error: unknown) => {
     if (error instanceof JmapHttpStatusError && [400, 401, 403, 413, 429].includes(error.status)) {
       attempt.mayHaveSubmitted = false;
@@ -1023,7 +1116,7 @@ async function performSend(
   };
   attempt.acknowledged = receipt;
   if (failure) context.onCleanupError(failure);
-  await finishAcceptedSend(message, context).catch(context.onCleanupError);
+  await finishAcceptedSend(message, context);
   return receipt;
 }
 

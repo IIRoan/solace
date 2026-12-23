@@ -20,15 +20,19 @@ import {
 } from "./mail-offline-snapshot";
 
 export const MAIL_OFFLINE_SNAPSHOT_FILE = "solace-mail-offline-snapshot.json";
+/** Messages being sent and their attachments, sealed with the snapshot's key; `outgoing-message-store.ts` reads and writes it. */
+export const MAIL_OUTGOING_DIRECTORY = `${FileSystem.cacheDirectory ?? ""}mail-outgoing/`;
 
 /** This-device-only so an iCloud/device backup of the keychain can never open the snapshot elsewhere. */
 const KEY_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
-const store = createSessionDataStore(async () => {
+/** The one mail store on this device: its files share a key, take turns and are wiped together. */
+export const mailOfflineStore = createSessionDataStore(async () => {
   const results = await Promise.allSettled([
     FileSystem.deleteAsync(snapshotPath(), { idempotent: true }),
+    FileSystem.deleteAsync(MAIL_OUTGOING_DIRECTORY, { idempotent: true }),
     SecureStore.deleteItemAsync(
       SECURE_STORE_KEYS.MAIL_OFFLINE_CACHE_KEY,
       KEY_OPTIONS,
@@ -47,7 +51,7 @@ function additionalData(userId: string): string {
   return `mail-offline:v1:${userId}`;
 }
 
-function isEncryptedSearchShard(value: unknown): value is EncryptedSearchShard {
+export function isEncryptedSearchShard(value: unknown): value is EncryptedSearchShard {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   return (
@@ -60,7 +64,7 @@ function isEncryptedSearchShard(value: unknown): value is EncryptedSearchShard {
   );
 }
 
-async function readKey(): Promise<CryptoKey | null> {
+export async function readMailOfflineKey(): Promise<CryptoKey | null> {
   const stored = await SecureStore.getItemAsync(
     SECURE_STORE_KEYS.MAIL_OFFLINE_CACHE_KEY,
     KEY_OPTIONS,
@@ -68,8 +72,8 @@ async function readKey(): Promise<CryptoKey | null> {
   return stored ? importLocalSearchIndexKey(stored) : null;
 }
 
-async function getOrCreateKey(): Promise<CryptoKey> {
-  const existing = await readKey();
+export async function getOrCreateMailOfflineKey(): Promise<CryptoKey> {
+  const existing = await readMailOfflineKey();
   if (existing) return existing;
   const key = await generateLocalSearchIndexKey({ extractable: true });
   await SecureStore.setItemAsync(
@@ -84,12 +88,12 @@ async function getOrCreateKey(): Promise<CryptoKey> {
 export async function loadMailOfflineSnapshot(
   userId: string,
 ): Promise<MailOfflineSnapshot | null> {
-  const request = store.capture(userId);
-  const result = await store
+  const request = mailOfflineStore.capture(userId);
+  const result = await mailOfflineStore
     .run(request.isCurrent, async () => {
       const info = await FileSystem.getInfoAsync(snapshotPath());
       if (!info.exists) return null;
-      const key = await readKey();
+      const key = await readMailOfflineKey();
       if (!key) throw new Error("Mailbox snapshot key is unavailable.");
       const raw: unknown = JSON.parse(
         await FileSystem.readAsStringAsync(snapshotPath()),
@@ -105,7 +109,8 @@ export async function loadMailOfflineSnapshot(
       return snapshot;
     })
     .catch(async () => {
-      if (request.isCurrent()) await store.clear();
+      // Only the snapshot, which is read again from the server; a message that was being sent exists nowhere else.
+      await mailOfflineStore.run(request.isCurrent, () => FileSystem.deleteAsync(snapshotPath(), { idempotent: true }));
       return null;
     });
   return result ?? null;
@@ -115,12 +120,12 @@ export async function saveMailOfflineSnapshot(
   snapshot: MailOfflineSnapshot,
   scope?: SessionDataScope | null,
 ): Promise<void> {
-  const request = store.capture(snapshot.userId);
+  const request = mailOfflineStore.capture(snapshot.userId);
   const isCurrent = () =>
     request.isCurrent() &&
     (scope === undefined || isSessionDataScopeCurrent(scope));
-  await store.run(isCurrent, async () => {
-    const key = await getOrCreateKey();
+  await mailOfflineStore.run(isCurrent, async () => {
+    const key = await getOrCreateMailOfflineKey();
     if (!isCurrent()) return;
     const shard = await encryptSearchShard(key, snapshot, {
       additionalData: additionalData(snapshot.userId),
@@ -132,5 +137,5 @@ export async function saveMailOfflineSnapshot(
 }
 
 export function clearMailOfflineSnapshot(): Promise<void> {
-  return store.clear();
+  return mailOfflineStore.clear();
 }

@@ -47,6 +47,10 @@ jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("@/lib/mail/account-bootstrap", () => ({}));
 jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
+jest.mock("expo-file-system", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").fileSystem);
+jest.mock("expo-file-system/legacy", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").legacyFileSystem);
+jest.mock("expo-secure-store", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").secureStore);
+jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@/lib/mail/mail-runtime", () => ({ refreshMailRuntimePolicy: jest.fn(async (runtime: unknown) => runtime) }));
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   createMailSealer: async () => ({
@@ -54,6 +58,14 @@ jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
     isCurrent: () => true,
     encrypt: mockSeal,
     upload: async () => ({ blobId: "sealed-draft", size: 6 }),
+  }),
+  describeSubmittedMessage: async () => ({
+    kind: "submitted",
+    textBody: "",
+    encrypted: true,
+    isCurrent: () => true,
+    contentFingerprint: mockFingerprint,
+    sentCopyCiphertext: null,
   }),
   resolveOutgoingMessageBody: async () => ({
     kind: "inline",

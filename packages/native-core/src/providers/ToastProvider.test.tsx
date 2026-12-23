@@ -80,6 +80,18 @@ describe("closing a toast that holds unsaved work", () => {
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
+  it("shows two at a time and the next one once those are closed", async () => {
+    for (let count = 0; count < 4; count += 1) await show({ duration: null });
+    expect(container.querySelectorAll('[aria-label="Dismiss"]')).toHaveLength(2);
+    expect(container.textContent).toContain("2 more");
+    await press("Dismiss");
+    await press("Dismiss");
+    await press("Dismiss");
+    expect(container.querySelectorAll('[aria-label="Dismiss"]')).toHaveLength(1);
+    expect(container.textContent).not.toContain("more");
+    expect(onDismiss).toHaveBeenCalledTimes(3);
+  });
+
   it("says nothing when its action was used or its time is up", async () => {
     await show({ duration: null });
     await press("Open");

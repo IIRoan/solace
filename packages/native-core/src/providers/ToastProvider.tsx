@@ -31,6 +31,7 @@ import {
 } from "@workspace/native-core/lib/session-data-lifecycle";
 import {
   enqueueToast,
+  shownToasts,
   toastAnnouncement,
   toastDuration,
   toastsForScope,
@@ -278,6 +279,28 @@ function ToastItem({
   );
 }
 
+function WaitingToasts({ count }: { count: number }) {
+  const { theme } = useTheme();
+  return (
+    <Text
+      accessibilityLabel={`${count} more, shown once you close these`}
+      style={[
+        styles.waiting,
+        {
+          backgroundColor: theme.colors.card,
+          borderColor: theme.colors.border,
+          borderRadius: theme.borderRadius.xl,
+          color: theme.colors.mutedForeground,
+          fontSize: theme.typography.fontSize.xs.size,
+          lineHeight: theme.typography.fontSize.xs.lineHeight,
+        },
+      ]}
+    >
+      {`${count} more`}
+    </Text>
+  );
+}
+
 let nextId = 0;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -315,7 +338,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         id: nextId++,
         message,
         variant,
-        duration: toastDuration(variant, options),
+        duration: toastDuration(message, variant, options),
         action: options?.action,
         onDismiss: options?.onDismiss,
         scope: getSessionDataScope(),
@@ -335,6 +358,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<ToastContextValue>(() => ({ toast }), [toast]);
+  const { shown, waiting } = shownToasts(toasts);
 
   return (
     <ToastContext.Provider value={value}>
@@ -345,7 +369,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         style={[styles.overlay, { bottom: insets.bottom + 16 }, liftStyle]}
         pointerEvents="box-none"
       >
-        {toasts.map((item) => (
+        {waiting > 0 ? <WaitingToasts count={waiting} /> : null}
+        {shown.map((item) => (
           <ToastItem key={item.id} item={item} onRemove={remove} />
         ))}
       </Animated.View>
@@ -390,6 +415,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 13,
     gap: 10,
+  },
+  waiting: {
+    alignSelf: "center",
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   icon: {
     flexShrink: 0,

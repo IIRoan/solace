@@ -1,10 +1,11 @@
-import { getErrorMessage } from "@workspace/calendar-core";
+import { mailErrorMessage } from "@workspace/calendar-core";
 import {
   useMailAccount,
   useMailConfig,
   useMailRuntime,
   useProvisionMailbox,
 } from "@/lib/mail/use-mail";
+import { useInterruptedSends } from "./use-interrupted-sends";
 import { useMailOfflineSync } from "./use-mail-offline-sync";
 
 /** Mailbox availability for the screen gate: account load, provisioning, then the JMAP runtime. */
@@ -16,6 +17,7 @@ export function useMailAccountState() {
   const runtimeQuery = useMailRuntime(provisioned);
   const runtime = runtimeQuery.data;
   useMailOfflineSync(runtime);
+  useInterruptedSends(runtime);
 
   return {
     runtime,
@@ -25,7 +27,7 @@ export function useMailAccountState() {
     gate: {
       accountPending: accountQuery.isPending && !accountQuery.data,
       accountFailed: accountQuery.isError && !accountQuery.data,
-      accountErrorMessage: getErrorMessage(
+      accountErrorMessage: mailErrorMessage(
         accountQuery.error,
         "Failed to load mail",
       ),
@@ -34,7 +36,7 @@ export function useMailAccountState() {
       setupEnabled: configQuery.data?.signupEnabled ?? true,
       setupPending: provisionMailbox.isPending,
       setupErrorMessage: provisionMailbox.error
-        ? getErrorMessage(
+        ? mailErrorMessage(
             provisionMailbox.error,
             "Could not create your mailbox.",
           )
@@ -42,7 +44,7 @@ export function useMailAccountState() {
       startSetup: () => provisionMailbox.mutate(),
       runtimePending: runtimeQuery.isPending && !runtimeQuery.data,
       runtimeFailed: runtimeQuery.isError && !runtimeQuery.data,
-      runtimeErrorMessage: getErrorMessage(
+      runtimeErrorMessage: mailErrorMessage(
         runtimeQuery.error,
         "Failed to connect to your mailbox",
       ),

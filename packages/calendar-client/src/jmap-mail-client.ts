@@ -19,6 +19,7 @@ import {
   cancelHeldJmapSubmission,
   chunkArray,
   chunkJmapMethodCalls,
+  confirmJmapSend,
   createMailboxNameMigration,
   DEFAULT_JMAP_MAX_METHOD_CALLS,
   drainMailboxInBatches,
@@ -28,6 +29,7 @@ import {
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  MailServerError,
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
@@ -55,6 +57,8 @@ import {
   type JmapSession,
   type MailboxNameCipher,
   type MailServerPolicy,
+  type MailSendAttempt,
+  type MailSendRecord,
   type MailServerPolicyConfig,
   type ScheduledMailSend,
   type ScopedOutgoingJmapMessage,
@@ -183,7 +187,7 @@ export abstract class JmapMailClient {
     const accessToken = await this.accessTokenProvider();
 
     if (!accessToken) {
-      throw new Error("No mail access token is available.");
+      throw new MailServerError("No mail access token is available.");
     }
 
     return buildBearerAuthHeader(accessToken);
@@ -223,8 +227,8 @@ export abstract class JmapMailClient {
           "Mail sign-in expired or was rejected by the mail server.",
         );
       if (response.status === 503)
-        throw new Error(`Mail server is unreachable${detail}.`);
-      throw new Error(
+        throw new MailServerError(`Mail server is unreachable${detail}.`);
+      throw new MailServerError(
         `Could not connect to the mail server (${response.status})${detail}.`,
       );
     }
@@ -286,7 +290,7 @@ export abstract class JmapMailClient {
   protected blobUploadUrl(session: JmapSession): string {
     const accountId = this.requirePrimaryAccountId(session);
     if (!session.uploadUrl) {
-      throw new Error("No upload URL in JMAP session.");
+      throw new MailServerError("No upload URL in JMAP session.");
     }
     return session.uploadUrl.replace(
       "{accountId}",
@@ -302,7 +306,7 @@ export abstract class JmapMailClient {
   ): string {
     const accountId = this.requirePrimaryAccountId(session);
     if (!session.downloadUrl) {
-      throw new Error("No download URL in JMAP session.");
+      throw new MailServerError("No download URL in JMAP session.");
     }
     return session.downloadUrl
       .replace("{accountId}", encodeURIComponent(accountId))
@@ -370,7 +374,7 @@ export abstract class JmapMailClient {
     const accountId = getPrimaryMailAccountId(session);
 
     if (!accountId) {
-      throw new Error("JMAP session did not include a primary mail account.");
+      throw new MailServerError("JMAP session did not include a primary mail account.");
     }
 
     return accountId;
@@ -382,7 +386,7 @@ export abstract class JmapMailClient {
     );
 
     if (!tuple) {
-      throw new Error(`JMAP response did not include ${methodName}.`);
+      throw new MailServerError(`JMAP response did not include ${methodName}.`);
     }
 
     const result = tuple[1];
@@ -1028,20 +1032,42 @@ export abstract class JmapMailClient {
       await this.syncMailServerPolicy(session);
       assertMailSendCurrent(guardedInput);
 
-      const outgoing = await this.refreshOutgoingBlobs(session, guardedInput);
-      const mailAccountId = this.requirePrimaryAccountId(session);
+      // A submission that was never answered is only looked up, so its files are not needed again.
+      const outgoing = attempt.mayHaveSubmitted ? guardedInput : await this.refreshOutgoingBlobs(session, guardedInput);
       return sendJmapMessage(outgoing, {
-        attempt,
-        mailAccountId,
-        submissionAccountId: getSubmissionAccountId(session, mailAccountId),
-        policy: this.mailServerPolicy,
-        request: (using, calls) => this.call(session, using, calls, guardedInput.isCurrent),
+        ...this.sendContext(session, attempt, guardedInput.isCurrent),
         uploadMessage: (wire) =>
           this.uploadMessageWire(session, wire, guardedInput.isCurrent),
-        onCleanupError: (error) => {
-          this.log.warn("Sent mail cleanup failed", sanitizeContext({ error }));
-        },
       });
+    });
+  }
+
+  private sendContext(session: JmapSession, attempt: MailSendAttempt, isCurrent: () => boolean) {
+    const mailAccountId = this.requirePrimaryAccountId(session);
+    return {
+      attempt,
+      mailAccountId,
+      submissionAccountId: getSubmissionAccountId(session, mailAccountId),
+      policy: this.mailServerPolicy,
+      request: (using: string[], calls: JmapMethodCallLike[]) => this.call(session, using, calls, isCurrent),
+      onCleanupError: (error: unknown) => {
+        this.log.warn("Sent mail cleanup failed", sanitizeContext({ error }));
+      },
+    };
+  }
+
+  /** Settles what an earlier launch submitted; null while the server cannot say whether it took the message. */
+  async confirmSend(
+    session: JmapSession,
+    record: MailSendRecord,
+    input: Parameters<typeof confirmJmapSend>[0] & { sendScope: string },
+  ): Promise<SentJmapMessage | null> {
+    const store = getMailSendAttemptStore(this.requirePrimaryAccountId(session));
+    store.restore(input.sendScope, record);
+    const attempt = store.get(input.sendScope, "");
+    return withMailSendCommand(attempt, () => {
+      const guardedInput = { ...input, isCurrent: () => !attempt.cancelled && (input.isCurrent?.() ?? true) };
+      return confirmJmapSend(guardedInput, this.sendContext(session, attempt, guardedInput.isCurrent));
     });
   }
 

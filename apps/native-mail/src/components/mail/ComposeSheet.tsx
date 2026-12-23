@@ -14,12 +14,12 @@ import {
   type BottomSheetHandle,
 } from "@workspace/native-core/components/BottomSheet";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
+import { discardOutgoingMessage } from "@/lib/mail/outgoing-message-store";
 import type { JmapIdentity } from "@/lib/mail/types";
 import {
   continueMailSendInBackground,
   createMailSendSessionId,
   createMailSendScopeLifetime,
-  discardMailSendAttempt,
   isMailSendScopeOpen,
   composeSignatureCandidates,
   composeSignatureKind,
@@ -399,7 +399,7 @@ function useComposeSendSession({
   const closeSendSession = () => {
     // A draft save that finishes after the hand-off must not stop the send or close the next compose.
     if (handedOffRef.current) return;
-    discardMailSendAttempt(scope);
+    discardOutgoingMessage(scope);
     onClose();
   };
   return {

@@ -98,8 +98,11 @@ export function resolveMailSendHold(input: {
   policy: Pick<MailServerPolicy, "maxDelayedSendSeconds">;
   hasExternalRecipients: boolean;
   now: number;
+  /** A message the server may already have is only looked up, by the send time it went out with, passed or not. */
+  unanswered?: boolean;
 }): { hold?: MailSendHold; error?: string } {
   const { policy } = input;
+  if (input.sendAt && input.unanswered) return { hold: { until: input.sendAt } };
   if (input.sendAt) {
     if (policy.maxDelayedSendSeconds <= 0) return { error: "This mail server can't schedule messages." };
     const at = Date.parse(input.sendAt);
@@ -116,6 +119,11 @@ export function resolveMailSendHold(input: {
   }
   const seconds = Math.min(input.undoSendSeconds, policy.maxDelayedSendSeconds);
   return seconds > 0 ? { hold: { forSeconds: seconds } } : {};
+}
+
+/** Whether an accepted message is still waiting; a looked-up one can have been released already. */
+export function isMailSendHeld(hold: MailSendHold | undefined, now: number): hold is MailSendHold {
+  return hold !== undefined && !("until" in hold && Date.parse(hold.until) <= now);
 }
 
 /** Defence in depth: plaintext for outside recipients never waits in the queue longer than a day. */

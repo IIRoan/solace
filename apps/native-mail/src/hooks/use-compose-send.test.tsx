@@ -8,6 +8,7 @@ import {
   clearMailSendAttempts,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
+  getMailSendAttemptStore,
   isMailSendScopeOpen,
   MailServerError,
   DEFAULT_MAIL_COMPOSE_SETTINGS,
@@ -31,6 +32,7 @@ import type { SettledDraft } from "./use-compose-draft-autosave";
 import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
 import { findOutgoingDraft, settleReopenedMessage } from "@/lib/mail/outgoing-messages";
 import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
+import { deviceFiles } from "@/lib/mail/device-files.fixture";
 
 const mockSetError = jest.fn();
 const mockOnHandOff = jest.fn();
@@ -38,6 +40,14 @@ const mockOnRestore = jest.fn();
 const mockSettleDraftSave = jest.fn(async (_sentHtml: string): Promise<SettledDraft> => ({ draftId: null, saved: true }));
 type FailureToast = [string, string, { duration: null; action: { label: string; onPress: () => void } }];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The file endings of the sealed copy on the device, read once they are the ones expected or after five seconds. */
+async function storedEndings(expected: string[]): Promise<string[]> {
+  const endings = () => storedFiles().map((name) => name.split(".").at(-1) ?? "").sort();
+  const deadline = Date.now() + 5_000;
+  while (endings().join() !== expected.join() && Date.now() < deadline) await act(settle);
+  return endings();
+}
 const mockUploadBlob = jest.fn(async () => ({ blobId: "plain-blob", size: 3 }));
 
 const mockSendMessage = jest.fn(
@@ -68,11 +78,23 @@ jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("@/lib/mail/account-bootstrap", () => ({}));
 jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
+jest.mock("expo-file-system", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").fileSystem);
+jest.mock("expo-file-system/legacy", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").legacyFileSystem);
+jest.mock("expo-secure-store", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").secureStore);
+jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   resolveOutgoingMessageBody: jest.fn(async () => ({
     kind: "inline",
     textBody: "-----BEGIN PGP MESSAGE-----sealed",
     encrypted: true,
+    isCurrent: () => true,
+    contentFingerprint: "a".repeat(64),
+    sentCopyCiphertext: null,
+  })),
+  describeSubmittedMessage: jest.fn(async () => ({
+    kind: "submitted",
+    textBody: "",
+    encrypted: false,
     isCurrent: () => true,
     contentFingerprint: "a".repeat(64),
     sentCopyCiphertext: null,
@@ -116,7 +138,11 @@ const attachment: PendingComposeAttachment = {
   bytes: new Uint8Array([1, 2, 3]),
 };
 
+const STORED_SCOPE = `compose:${"b".repeat(32)}`;
+const storedFiles = () => [...deviceFiles.keys()].filter((name) => name.includes("mail-outgoing/"));
+
 function Composer({
+  sendScope = "compose:test-session",
   runtime,
   mode,
   attachments = [],
@@ -128,6 +154,7 @@ function Composer({
   finalizeQuotedImages,
   sendAt,
 }: {
+  sendScope?: string;
   runtime: MailRuntime;
   mode: ComposeMode | undefined;
   attachments?: PendingComposeAttachment[];
@@ -140,7 +167,7 @@ function Composer({
   sendAt?: string;
 }) {
   const compose = useComposeSend({
-    sendScope: "compose:test-session",
+    sendScope,
     runtime,
     mode,
     sourceMessage: original,
@@ -213,6 +240,7 @@ describe("native reply send headers", () => {
   async function send(
     mode: ComposeMode | undefined,
     options: {
+      sendScope?: string;
       attachments?: PendingComposeAttachment[];
       doubleClick?: boolean;
       recipient?: string;
@@ -240,6 +268,7 @@ describe("native reply send headers", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <Composer
+            sendScope={options.sendScope}
             runtime={runtime}
             mode={mode}
             attachments={options.attachments}
@@ -627,6 +656,46 @@ describe("native reply send headers", () => {
         restore: expect.objectContaining({ sendScope: "compose:test-session", error: UNKNOWN_SUBMISSION }),
       }),
     );
+  });
+
+  it("keeps a sealed copy with its files on the device until the message is accepted and its draft is gone", async () => {
+    let accept: (() => void) | undefined;
+    mockSendMessage.mockImplementationOnce(async (_session, input) => {
+      await (input.onSubmitting as () => Promise<void>)();
+      await new Promise<void>((resolve) => { accept = resolve; });
+      return { emailId: "sent", threadId: "thread", submissionId: "receipt" };
+    });
+    const waitForAccept = async () => {
+      const deadline = Date.now() + 5_000;
+      while (!accept && Date.now() < deadline) await act(settle);
+    };
+    const sending = send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment], expectSend: true });
+    await sending.catch(() => undefined);
+    expect(await storedEndings(["bin", "json"])).toEqual(["bin", "json"]);
+    await waitForAccept();
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([...deviceFiles.values()].map(String))).not.toMatch(/My reply|peer@solace|fixture\.txt/);
+
+    await act(async () => accept?.());
+    // Only what is needed to remove the draft is left once the server took the message.
+    expect(await storedEndings(["json"])).toEqual(["json"]);
+    await act(async () => (mockSendMessage.mock.calls[0]?.[1].onFinished as () => void)());
+    expect(await storedEndings([])).toEqual([]);
+  });
+
+  it("only looks up a message that may be out: nothing is sealed or uploaded again, and a passed send time does not matter", async () => {
+    getMailSendAttemptStore("account").restore(STORED_SCOPE, {
+      accountId: "account", messageId: "m@solace.test", fingerprint: "a".repeat(64), submissionToken: "c".repeat(32),
+      requestedAt: Date.now(), hasSentCopy: false, acknowledged: null,
+    });
+    const submitted = await send(undefined, {
+      sendScope: STORED_SCOPE, recipient: "outside@example.com", attachments: [attachment],
+      sendAt: "2026-01-01T09:00:00Z", maxDelayedSendSeconds: 600,
+    });
+    expect(submitted).toMatchObject({ sendScope: STORED_SCOPE, contentFingerprint: "a".repeat(64), hold: { until: "2026-01-01T09:00:00Z" } });
+    expect(resolveOutgoingMessageBody).not.toHaveBeenCalled();
+    expect(mockUploadBlob).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith("Message sent");
   });
 
   it("holds the send for the undo window and restores the form with attachments on undo", async () => {

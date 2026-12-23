@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { Alert, BackHandler } from "react-native";
 import { hasUnansweredMailSend } from "@workspace/calendar-core";
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
+import { useUnsavedWork } from "@workspace/native-core/lib/unsaved-work";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { ComposeFormState } from "@/lib/mail/compose-form";
 import type { ComposeMode } from "@/lib/mail/compose-request";
@@ -40,6 +41,7 @@ export function useComposeLeave({
   const { moveToTrash } = useMailMutations(runtime, null);
   const { draftId, attachments } = form;
   const isDirty = hasUserContent || attachments.length > 0;
+  useUnsavedWork(() => isDirty);
 
   // A swipe-close saves after the sheet is gone; its late close must not hit a compose opened meanwhile.
   const mountedRef = useRef(false);

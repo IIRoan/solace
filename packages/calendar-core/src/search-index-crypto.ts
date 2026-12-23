@@ -55,6 +55,29 @@ export async function importLocalSearchIndexKey(
   );
 }
 
+/** Seals a file for this device as its IV followed by the ciphertext, without the base64 a shard needs. */
+export async function encryptLocalFile(key: CryptoKey, content: Uint8Array, additionalData: string): Promise<Uint8Array<ArrayBuffer>> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const ciphertext = await requireSubtle().encrypt(
+    { name: AES_GCM_ALGORITHM.name, iv, additionalData: textEncoder.encode(additionalData) },
+    key,
+    Uint8Array.from(content),
+  );
+  const sealed = new Uint8Array(IV_BYTES + ciphertext.byteLength);
+  sealed.set(iv);
+  sealed.set(new Uint8Array(ciphertext), IV_BYTES);
+  return sealed;
+}
+
+export async function decryptLocalFile(key: CryptoKey, sealed: Uint8Array, additionalData: string): Promise<Uint8Array<ArrayBuffer>> {
+  const plaintext = await requireSubtle().decrypt(
+    { name: AES_GCM_ALGORITHM.name, iv: Uint8Array.from(sealed.subarray(0, IV_BYTES)), additionalData: textEncoder.encode(additionalData) },
+    key,
+    Uint8Array.from(sealed.subarray(IV_BYTES)),
+  );
+  return new Uint8Array(plaintext);
+}
+
 export async function encryptSearchShard<T>(
   key: CryptoKey,
   value: T,

@@ -2,6 +2,9 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   buildDraftMethodCalls,
   buildSendMessageMethodCalls,
+  confirmJmapSend,
+  mailSendRecordSchema,
+  readMailSendRecord,
   sendJmapMessage,
   UNKNOWN_SUBMISSION,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
@@ -394,7 +397,12 @@ describe("sendJmapMessage", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("destroys the draft it replaces only once the submission is queued, and a failed cleanup never fails the send", async () => {
+  it("destroys the draft it replaces only once the submission is queued, and keeps trying when that fails", async () => {
+    jest.useFakeTimers();
+    const onFinished = jest.fn();
+    const failed: Envelope = {
+      methodResponses: [["Email/set", { notDestroyed: { "draft-old": { type: "serverFail" } } }, "c1"]],
+    };
     const { result, request, onCleanupError } = send([
       {
         methodResponses: [
@@ -412,16 +420,10 @@ describe("sendJmapMessage", () => {
           ["Email/set", { destroyed: ["plain-1"] }, "c2"],
         ],
       },
-      {
-        methodResponses: [
-          [
-            "Email/set",
-            { notDestroyed: { "draft-old": { type: "notFound" } } },
-            "c1",
-          ],
-        ],
-      },
-    ]);
+      failed,
+      failed,
+      { methodResponses: [["Email/set", { destroyed: ["draft-old"] }, "c1"]] },
+    ], { ...external, onFinished });
 
     await expect(result).resolves.toEqual({
       emailId: "copy-1",
@@ -434,9 +436,43 @@ describe("sendJmapMessage", () => {
       ["Email/set", { accountId: "acc", destroy: ["draft-old"] }, "c1"],
     ]);
     expect(onCleanupError).toHaveBeenCalledTimes(1);
+    expect(onFinished).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(onCleanupError).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(request.mock.calls.slice(1).map(([, calls]) => calls)).toEqual([cleanupCalls, cleanupCalls, cleanupCalls]);
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
+  });
+
+  it("counts a draft that is already gone as removed, and stops trying once the session ended", async () => {
+    jest.useFakeTimers();
+    const accepted: Envelope = {
+      methodResponses: [["Email/set", { created: { draft1: { id: "plain-1" }, sent1: { id: "copy-1" } } }, "c1"], queued],
+    };
+    const refusal = (type: string): Envelope => ({
+      methodResponses: [["Email/set", { notDestroyed: { "draft-old": { type } } }, "c1"]],
+    });
+    const onFinished = jest.fn();
+    const gone = send([accepted, refusal("notFound")], { ...external, onFinished });
+    await gone.result;
+    expect(gone.onCleanupError).not.toHaveBeenCalled();
+    expect(onFinished).toHaveBeenCalledTimes(1);
+
+    let current = true;
+    const ended = send([accepted, refusal("serverFail")], { ...external, isCurrent: () => current });
+    await ended.result;
+    current = false;
+    await jest.advanceTimersByTimeAsync(200_000);
+    expect(ended.request).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
   });
 
   it("keeps the previous draft and removes everything a refused send created", async () => {
+    const onFinished = jest.fn();
     const { result, request } = send([
       {
         methodResponses: [
@@ -453,13 +489,14 @@ describe("sendJmapMessage", () => {
           ["Email/set", { destroyed: ["plain-1", "copy-1"] }, "c1"],
         ],
       },
-    ]);
+    ], { ...external, onFinished });
 
     await expect(result).rejects.toThrow("Quota");
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1]?.[1]).toEqual([
       ["Email/set", { accountId: "acc", destroy: ["plain-1", "copy-1"] }, "c1"],
     ]);
+    expect(onFinished).not.toHaveBeenCalled();
   });
 
   it("removes the encrypted message of a refused internal send", async () => {
@@ -773,6 +810,49 @@ describe("compose submission receipts", () => {
     expect(
       request.mock.calls.some(([, calls]) => calls[0]?.[0] === "Email/set"),
     ).toBe(false);
+  });
+
+  it("lets the device record a submission before it leaves, and sends nothing when that fails", async () => {
+    const { context, imports } = setup();
+    const onSubmitting = jest.fn(async () => {
+      expect(context.attempt.mayHaveSubmitted).toBe(true);
+      expect(imports()).toBe(0);
+    });
+    await sendJmapMessage({ ...message, onSubmitting }, context);
+    expect(onSubmitting).toHaveBeenCalledTimes(1);
+
+    const refused = setup();
+    const failing = { ...message, onSubmitting: async () => { throw new Error("disk full"); } };
+    await expect(sendJmapMessage(failing, refused.context)).rejects.toThrow("disk full");
+    expect(refused.imports()).toBe(0);
+    expect(refused.context.attempt.mayHaveSubmitted).toBe(false);
+  });
+
+  it.each([true, false])("finds out in a later launch whether a recorded submission was accepted (%s), without sending it", async (accepted) => {
+    clearMailSendAttempts();
+    const scope = createMailSendSessionId();
+    const h = setup({ loseResponse: true, accepted });
+    const attempt = getMailSendAttemptStore("account").get(scope, message.fromEmail);
+    Object.assign(h.context.attempt, { messageId: attempt.messageId, submissionToken: attempt.submissionToken });
+    expect(readMailSendRecord(scope)).toBeNull();
+    await expect(sendJmapMessage(message, { ...h.context, attempt })).rejects.toThrow("couldn't confirm whether");
+    const record = mailSendRecordSchema.parse(JSON.parse(JSON.stringify(readMailSendRecord(scope))));
+
+    clearMailSendAttempts();
+    const store = getMailSendAttemptStore("account");
+    store.restore(scope, record);
+    expect(hasUnansweredMailSend(scope)).toBe(true);
+    const restored = { ...h.context, attempt: store.get(scope, "") };
+    const onFinished = jest.fn();
+    h.request.mockClear();
+    const outcome = await confirmJmapSend({ previousDraftId: "source-draft", onFinished }, restored);
+    expect(outcome).toEqual(accepted ? { emailId: "imported", threadId: "thread", submissionId: "submission" } : null);
+    expect(h.imports()).toBe(1);
+    const destroyed = h.request.mock.calls.flatMap(([, calls]) => calls).filter(([method]) => method === "Email/set");
+    expect(destroyed).toHaveLength(accepted ? 1 : 0);
+    expect(onFinished).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    expect(hasUnansweredMailSend(scope)).toBe(!accepted);
+    await expect(confirmJmapSend({}, { ...restored, mailAccountId: "other" })).rejects.toThrow("another mailbox");
   });
 
   it("coalesces simultaneous sends from one session", async () => {
@@ -1135,11 +1215,13 @@ describe("external single-batch nonce receipts", () => {
   });
 
   it("keeps known acceptance successful when encrypted source-draft cleanup fails", async () => {
+    jest.useFakeTimers();
     const h = harness({ cleanupFailure: true });
     await expect(sendJmapMessage(message, h.context)).resolves.toMatchObject({ submissionId: "submission" });
     await expect(sendJmapMessage(message, h.context)).resolves.toMatchObject({ submissionId: "submission" });
     expect(h.submissions()).toBe(1);
     expect(h.context.onCleanupError).toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it("finishes an authorized in-flight command after discard while preserving a replacement draft", async () => {

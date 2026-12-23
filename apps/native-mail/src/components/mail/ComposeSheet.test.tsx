@@ -41,6 +41,7 @@ jest.mock("expo-file-system", () => ({
   File: class { async bytes() { return new Uint8Array([0xff, 0xd8, 0xff, 0xe1]); } },
 }));
 jest.mock("expo-file-system/legacy", () => ({ deleteAsync: (uri: string) => mockDeleteAsync(uri) }));
+jest.mock("@/lib/mail/outgoing-message-store", () => ({ discardOutgoingMessage: jest.fn() }));
 jest.mock("@/lib/mail/strip-image-metadata", () => ({ stripPickedImageMetadata: (uri: string, file: { name: string; type?: string; bytes: Uint8Array }) => mockStrip(uri, file) }));
 jest.mock("./ComposeFields", () => ({ ComposeFields: () => null }));
 jest.mock("./ComposeBodyEditor", () => ({ ComposeBodyEditor: () => null }));
