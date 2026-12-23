@@ -5,8 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
-  getReachability,
-  subscribeReachability,
+  onServiceRecovered,
   type EventsResponse,
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
@@ -77,7 +76,6 @@ export async function refetchAfterWrites(
 export function useRefreshAfterOutage(): void {
   const client = useQueryClient();
   useEffect(() => {
-    const isDown = () => getReachability().unreachable.includes("api");
     const refresh = async () => {
       await eventWritesSettled();
       const keys = [QUERY_KEYS.eventsRoot(), QUERY_KEYS.calendars(), QUERY_KEYS.settings()];
@@ -87,12 +85,6 @@ export function useRefreshAfterOutage(): void {
         ),
       );
     };
-    let wasDown = isDown();
-    return subscribeReachability(() => {
-      const recovered = wasDown && !isDown();
-      wasDown = isDown();
-      // repo-rules-allow async-promise-handling: refetchQueries settles without throwing unless asked to.
-      if (recovered) void refresh();
-    });
+    return onServiceRecovered("api", refresh);
   }, [client]);
 }

@@ -109,6 +109,43 @@ export function subscribeReachability(listener: () => void): () => void {
   };
 }
 
+const RELAPSE_WAIT_MS = { first: 30_000, longest: 300_000 };
+
+/** Refreshes each time a service answers again after it could not be reached, and later each time when that refresh takes it down again; returns the unsubscribe. */
+export function onServiceRecovered(service: ReachabilityService, refresh: () => Promise<unknown>): () => void {
+  let wasDown = state.unreachable.includes(service);
+  let refreshing = 0;
+  let hasRelapsed = false;
+  let wait = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = () => {
+    refreshing += 1;
+    hasRelapsed = false;
+    const settle = () => {
+      refreshing -= 1;
+      if (!hasRelapsed) wait = 0;
+    };
+    refresh().then(settle, settle);
+  };
+  const unsubscribe = subscribeReachability(() => {
+    const isDown = state.unreachable.includes(service);
+    if (isDown === wasDown) return;
+    wasDown = isDown;
+    clearTimeout(timer);
+    if (!isDown) {
+      if (wait === 0) run();
+      else timer = setTimeout(run, wait);
+    } else if (refreshing > 0 && !hasRelapsed) {
+      hasRelapsed = true;
+      wait = Math.min(Math.max(wait * 2, RELAPSE_WAIT_MS.first), RELAPSE_WAIT_MS.longest);
+    }
+  });
+  return () => {
+    clearTimeout(timer);
+    unsubscribe();
+  };
+}
+
 /** Reports a fetch that reached no server; whether an answer means the server is up is for its reader to say. */
 export async function trackUnreachable(
   service: ReachabilityService,

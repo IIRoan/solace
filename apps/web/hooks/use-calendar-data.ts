@@ -9,6 +9,7 @@ import { eachMonthOfInterval } from "date-fns";
 import { webQueryKeys } from "@/lib/query-keys";
 import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 import { calendarApiService } from "@/lib/calendar-api-service";
+import { useApiRecovered } from "@/hooks/use-api-recovered";
 import {
   type CalendarEvent,
   type Calendar,
@@ -259,6 +260,7 @@ export function useCalendarData(
     eventsFailed,
     setMonth,
     refetchEvents,
+    rereadShownMonths,
     prefetchRange,
     subscribeToCachedEvents,
     getCachedEventsForRange,
@@ -284,6 +286,13 @@ export function useCalendarData(
     staleTime: cacheTimeout,
   });
 
+
+  useApiRecovered(() =>
+    Promise.all([
+      rereadShownMonths(),
+      queryClient.invalidateQueries({ queryKey: CALENDARS_QUERY_KEY }),
+    ]),
+  );
 
   const createEventMutation = useMutation({
     mutationFn: (event: CreateEventRequest) =>
