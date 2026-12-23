@@ -1527,7 +1527,7 @@ export function useMailApp() {
       });
       setSelectedMessageId(null);
       setLoginPassword(effectivePassphrase);
-      resealSavedMailKeys().catch(() => log.warn("Saved mail keys wait for the next start"));
+      resealSavedMailKeys(queryClient).catch(() => log.warn("Saved mail keys wait for the next start"));
     };
     await openMailbox().catch((error: unknown) => {
       if (!isCurrent()) return;

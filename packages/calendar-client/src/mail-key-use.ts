@@ -18,8 +18,10 @@ export type MailKeyUseCount = KeyUseCount & { complete: boolean };
 
 const PAGE = 32;
 const QUERY_PAGE = 5000;
-/** Enough for several post-quantum recipients; a longer list is read again up to the second size. */
-const PREFIX_BYTES = [16_384, 262_144] as const;
+/** The first size holds mail to one or two post-quantum recipients; only a longer list is read again. */
+const PREFIX_BYTES = [4_096, 32_768, 262_144];
+/** Where inline PGP text is still looked for. */
+const TEXT_BYTES = 262_144;
 const MAX_ROUNDS = 5;
 
 type Input = {
@@ -78,23 +80,24 @@ async function allMessages({ accountId, call }: Input) {
   }
 }
 
-/** Where a message keeps its ciphertext: a text part already read, blobs, or nothing for readable mail. */
+/** Every place a message keeps ciphertext, because its text and its encrypted files can need different keys. */
 function ciphertext(message: JmapEmailMessage): {
   text?: string;
   blobIds: string[];
-} | null {
+  pgpMime: boolean;
+} {
   const encryption = classifyMessageEncryption(message);
-  if (encryption === "plain") return null;
-  if (encryption === "inline_pgp")
-    return { text: extractMessageBodies(message).text ?? "", blobIds: [] };
-  if (encryption === "pgp_mime") {
-    const blobId = extractPgpMimeCiphertextBlobId(message.bodyStructure);
-    return { blobIds: blobId ? [blobId] : [] };
-  }
+  if (encryption === "plain") return { blobIds: [], pgpMime: false };
+  const sealed = extractPgpMimeCiphertextBlobId(message.bodyStructure);
+  const files = (message.attachments ?? []).flatMap((part) =>
+    isPgpAttachment(part) && part.blobId ? [part.blobId] : [],
+  );
   return {
-    blobIds: (message.attachments ?? []).flatMap((part) =>
-      isPgpAttachment(part) && part.blobId ? [part.blobId] : [],
-    ),
+    blobIds: [...(sealed ? [sealed] : []), ...files],
+    pgpMime: encryption === "pgp_mime",
+    ...(encryption === "inline_pgp"
+      ? { text: extractMessageBodies(message).text ?? "" }
+      : {}),
   };
 }
 
@@ -141,7 +144,8 @@ async function blobUse(input: Input, blobIds: string[]) {
   return use;
 }
 
-async function countPage(input: Input, ids: string[], count: MailKeyUseCount) {
+/** What each message still on the server needs; readable mail needs no key. */
+async function pageUse(input: Input, ids: string[]) {
   const { list = [] } = result<{ list?: JmapEmailMessage[] }>(
     await input.call([
       [
@@ -158,7 +162,7 @@ async function countPage(input: Input, ids: string[], count: MailKeyUseCount) {
             "attachments",
           ],
           fetchTextBodyValues: true,
-          maxBodyValueBytes: PREFIX_BYTES[1],
+          maxBodyValueBytes: TEXT_BYTES,
         },
         "g",
       ],
@@ -166,14 +170,15 @@ async function countPage(input: Input, ids: string[], count: MailKeyUseCount) {
     "Email/get",
   );
   const sources = list.map((message) => ({
+    id: message.id,
     ...ciphertext(message),
-    pgpMime: classifyMessageEncryption(message) === "pgp_mime",
   }));
   const blobs = await blobUse(
     input,
-    sources.flatMap(({ blobIds = [] }) => blobIds),
+    sources.flatMap(({ blobIds }) => blobIds),
   );
-  for (const { text, blobIds = [], pgpMime } of sources) {
+  const found = new Map<string, MailKeyUse>();
+  for (const { id, text, blobIds, pgpMime } of sources) {
     const uses: (MailStartUse | undefined)[] = blobIds.map((id) => blobs.get(id));
     if (text !== undefined) {
       const [answer] = await input.readUse([new TextEncoder().encode(text)]);
@@ -181,10 +186,16 @@ async function countPage(input: Input, ids: string[], count: MailKeyUseCount) {
     }
     // Mail that says it is encrypted but shows no recipients cannot be cleared.
     if (pgpMime && !uses.some(Boolean)) uses.push("unknown");
-    count.total += 1;
-    if (uses.includes("unknown")) count.unknown += 1;
-    else if (uses.includes("older")) count.older += 1;
+    found.set(
+      id,
+      uses.includes("unknown")
+        ? "unknown"
+        : uses.includes("older")
+          ? "older"
+          : "current",
+    );
   }
+  return found;
 }
 
 /** Counts, across every folder, the mail whose outer encryption only an earlier key opens; content under an id never changes. */
@@ -196,18 +207,25 @@ export async function countMailKeyUse(input: Input): Promise<MailKeyUseCount> {
     complete: false,
   };
   const start = await allMessages(input);
-  const seen = new Set<string>();
+  const seen = new Map<string, MailKeyUse>();
+  const tally = (use: MailKeyUse, by: 1 | -1) => {
+    count.total += by;
+    if (use !== "current") count[use] += by;
+  };
   let { state, ids } = start;
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const fresh = ids.filter((id) => !seen.has(id));
     for (const page of chunkArray(fresh, PAGE)) {
-      await countPage(input, page, count);
-      for (const id of page) seen.add(id);
+      for (const [id, use] of await pageUse(input, page)) {
+        seen.set(id, use);
+        tally(use, 1);
+      }
       input.onProgress?.({ ...count });
     }
-    // Mail that arrived meanwhile is counted too, so the totals describe one finished moment.
+    // Mail that arrived meanwhile is counted and deleted mail is not, so the totals describe one finished moment.
     const changes = result<{
       created?: string[];
+      destroyed?: string[];
       newState: string;
       hasMoreChanges?: boolean;
     }>(
@@ -220,6 +238,10 @@ export async function countMailKeyUse(input: Input): Promise<MailKeyUseCount> {
       ]),
       "Email/changes",
     );
+    for (const id of changes.destroyed ?? []) {
+      const use = seen.get(id);
+      if (use && seen.delete(id)) tally(use, -1);
+    }
     ids = changes.created ?? [];
     state = changes.newState;
     if (ids.length === 0 && !changes.hasMoreChanges)

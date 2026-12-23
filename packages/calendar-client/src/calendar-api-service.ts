@@ -21,6 +21,8 @@ import {
   type EncryptedNameRecord,
 } from "@workspace/e2ee";
 import {
+  BOUND_EVENT_CONTENT_VERSION,
+  eventContentAad,
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
   UNEXPECTED_ANSWER_MESSAGE,
@@ -803,30 +805,40 @@ export class CalendarApiService {
     if (!(await this.e2ee.hasActiveSession())) return false;
     const stored = await this.client.get("/api/events/{id}", { path: { id } });
     if (typeof stored.encryptedContent !== "string") return false;
+    const version = stored.encryptionKeyVersion ?? 1;
+    if (
+      version < BOUND_EVENT_CONTENT_VERSION &&
+      (await this.e2ee.refusesUnboundContent())
+    )
+      return false;
     // An event this device cannot open is left as it is, so its title is never overwritten.
-    const opened = await this.openStoredEvent(stored);
-    if (!opened?.title.trim()) return false;
-    const shadow = await this.e2ee.attachEventEncryptionShadow(
-      {
-        title: opened.title,
-        description: opened.description ?? "",
-        location: opened.location ?? "",
-        color: opened.color ?? "",
-        categoryId: opened.categoryId ?? "",
-        invited: opened.invited,
-        attendees: opened.attendees,
-      },
-      id,
+    const content = await this.e2ee.decryptJson(
+      stored.encryptedContent,
+      eventContentAad(version, id),
     );
-    if (!shadow.encryptedContent) return false;
+    if (
+      typeof content !== "object" ||
+      content === null ||
+      !("title" in content) ||
+      typeof content.title !== "string" ||
+      !content.title.trim()
+    )
+      return false;
+    // The whole value is kept, fields this client does not know included; only a readable colour or category moves in.
+    const encryptedContent = await this.e2ee.encryptJson(
+      {
+        ...content,
+        ...(stored.color ? { color: stored.color } : {}),
+        ...(stored.categoryId ? { categoryId: stored.categoryId } : {}),
+      },
+      eventContentAad(BOUND_EVENT_CONTENT_VERSION, id),
+    );
     // The server stores it only over the ciphertext read here, so an edit made meanwhile wins.
     await this.client.post("/api/events/{id}/seal-encryption", {
       path: { id },
       body: {
-        encryptedContent: shadow.encryptedContent,
-        ...(shadow.encryptionKeyVersion
-          ? { encryptionKeyVersion: shadow.encryptionKeyVersion }
-          : {}),
+        encryptedContent,
+        encryptionKeyVersion: BOUND_EVENT_CONTENT_VERSION,
         expectedEncryptedContent: stored.encryptedContent,
       },
     });

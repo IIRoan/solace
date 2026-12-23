@@ -111,9 +111,11 @@ it("moves saved keys and both devices' revision marks off the retired account ke
   await phone.resealHistory();
   expect(write).toHaveBeenCalledTimes(1);
 
+  // The server has nothing left to count, but opening Mail on the laptop still renews its own mark.
   expect(versionOf(anchors.get("laptop"))).toBe(1);
-  expect(await laptop.lookupVerificationKey(ALICE)).toBe("PUBLIC-A");
+  await laptop.renewRevisionMark();
   expect(versionOf(anchors.get("laptop"))).toBe(2);
+  expect(await laptop.lookupVerificationKey(ALICE)).toBe("PUBLIC-A");
 
   // A server that puts the old history back is refused on both devices, and nothing freshens it.
   store.row = replayed;
@@ -146,33 +148,64 @@ it("leaves a newer change by another device in place and finishes on the next st
   );
 });
 
+it("never saves a replayed history as the newest one while this device cannot read its revision mark", async () => {
+  const { anchors, store, write, phone } = await setup();
+  const old = store.row;
+  anchors.set("phone", "unreadable");
+  await phone.resealHistory();
+  expect(write).not.toHaveBeenCalled();
+  expect(store.row).toBe(old);
+});
+
+it("moves every other saved key when one no longer opens, and leaves that one as it is", async () => {
+  const { store, write, phone } = await setup();
+  const [damaged] = store.records.keys();
+  if (!damaged) throw new Error("Missing saved key");
+  const payload = parseEncryptedJsonPayload(store.records.get(damaged) ?? "");
+  const ciphertext = JSON.stringify({ ...payload, ciphertext: "damaged" });
+  store.records.set(damaged, ciphertext);
+
+  await phone.resealHistory();
+  await phone.resealHistory();
+
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(store.records.get(damaged)).toBe(ciphertext);
+  expect(versionOf(store.row)).toBe(2);
+  expect([...store.records.values()].map(versionOf).sort()).toEqual([1, 2]);
+  expect(await phone.hasSavedKey([ALICE])).toBe(true);
+});
+
 it("writes nothing from a session that only holds the retired key", async () => {
   const { write, retiredOnly } = await setup();
   await retiredOnly.resealHistory();
   expect(write).not.toHaveBeenCalled();
 });
 
-it("opens the history only when the server counts records under the retired key", async () => {
+it("moves the history when the server counts records under the retired key, and otherwise only renews this device's mark", async () => {
   const client = new HttpClient({ baseURL: "http://api.test", retries: 0 });
   const get = spyOnRequests(client, "get");
-  const resealHistory = jest.fn(async () => undefined);
-  const open = jest.fn(
-    () => ({ resealHistory }) as unknown as MailTrustClient, // Only the one method is reached.
-  );
-  const answer = (accountKeyVersion: number, generationOne: number) =>
+  const trust = {
+    resealHistory: jest.fn(async () => undefined),
+    renewRevisionMark: jest.fn(async () => undefined),
+  };
+  const answer = (accountKeyVersion: number, generationOne: number, total = 2) =>
     get.mockResolvedValueOnce({
       accountKeyVersion,
       counts: [
         { kind: "calendarName", total: 4, generationOne: 4, unclassified: 0 },
-        { kind: "mailTrustRecords", total: 2, generationOne, unclassified: 0 },
+        { kind: "mailTrustRecords", total, generationOne, unclassified: 0 },
       ],
     } as never);
-  answer(2, 0);
-  await resealMailTrustHistory(client, open);
   answer(1, 2);
-  await resealMailTrustHistory(client, open);
-  expect(open).not.toHaveBeenCalled();
+  await resealMailTrustHistory(client, trust);
+  answer(2, 0, 0);
+  await resealMailTrustHistory(client, trust);
+  expect(trust.renewRevisionMark).not.toHaveBeenCalled();
+  answer(2, 0);
+  await resealMailTrustHistory(client, trust);
+  expect(trust.renewRevisionMark).toHaveBeenCalledTimes(1);
+  expect(trust.resealHistory).not.toHaveBeenCalled();
   answer(2, 1);
-  await resealMailTrustHistory(client, open);
-  expect(resealHistory).toHaveBeenCalledTimes(1);
+  await resealMailTrustHistory(client, trust);
+  expect(trust.resealHistory).toHaveBeenCalledTimes(1);
 });

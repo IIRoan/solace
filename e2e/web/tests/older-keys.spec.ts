@@ -6,7 +6,7 @@ import { OLD, OlderAccount } from "../support/older-keys";
 import { independentClient, openSettingsPage, signIn, waitForWorkspace } from "../support/session";
 
 const RESEAL = `${API_URL}/api/e2ee/retained-content`;
-const CONTACT = "saved-contact@solace.test";
+const CONTACT = "playwright-contact@solace.test";
 const oldEvent = (page: Page) =>
   page.getByRole("main").getByRole("button", { name: new RegExp(`^${OLD.event},`) });
 
@@ -14,6 +14,7 @@ test.describe.configure({ mode: "serial" });
 
 let account: OlderAccount;
 let written: Awaited<ReturnType<OlderAccount["writeOldData"]>>;
+let contactKey: string;
 
 function gate() {
   let open = () => {};
@@ -63,7 +64,7 @@ test("an interrupted re-seal of old data finishes on two devices at once without
   const { olderEmail, olderPassword } = readFixture();
   account = await OlderAccount.enrol(olderEmail, olderPassword);
   written = await account.writeOldData();
-  await account.saveOldContact(CONTACT);
+  contactKey = await account.saveOldContact(CONTACT);
   await expect(account.readWithCurrentKey(written)).rejects.toThrow("not sealed with the current key");
 
   const loaded = gate();
@@ -134,7 +135,7 @@ test("mail under a replaced key opens on a fresh device by password and by recov
   await signIn(page, olderEmail, olderPassword, "/mail");
   await sendToSelf(page, olderEmail, "Playwright older mail");
   await expect.poll(() => account.generationOne(), { timeout: 60_000 }).toEqual({});
-  expect(await account.hasContact(CONTACT)).toBe(true);
+  expect(await account.savedContact(CONTACT)).toBe(contactKey);
   await account.replaceMailKey();
 
   const fresh = await browser.newContext({ baseURL: APP_URL });

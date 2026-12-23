@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { MailSecuritySettingsContent } from "./MailSecuritySettingsContent";
 
-let mockHoldsOlder = false;
+const mockVault = jest.fn<Promise<{ decryptionKeys: string[] }>, []>();
 let mockPress: (() => void) | undefined;
 const mockToast = jest.fn();
 const mockCheck = jest.fn();
@@ -31,7 +31,7 @@ jest.mock("@workspace/native-core/components/sheet/SheetSections", () => ({
     </section>
   ),
 }));
-jest.mock("@workspace/native-core/lib/api", () => ({ calendarApiService: {} }));
+jest.mock("@workspace/native-core/lib/api", () => ({ calendarApiService: {}, mailApiService: {} }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
@@ -39,7 +39,7 @@ jest.mock("@/hooks/use-mail-settings", () => ({
   useMailComposeSettings: () => ({ settings: {}, isLoaded: true, updateSettings: jest.fn() }),
 }));
 jest.mock("@/lib/mail/mail-crypto", () => ({
-  holdsPreviousMailKeys: () => mockHoldsOlder,
+  ensureVaultLoaded: () => mockVault(),
   readKeyUse: jest.fn(),
 }));
 jest.mock("@/lib/mail/mail-trust", () => ({ holdsRetiredAccountKey: () => false }));
@@ -67,25 +67,32 @@ const press = () =>
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 
-function render() {
-  act(() =>
+const render = () =>
+  act(async () => {
     root.render(
       <QueryClientProvider client={new QueryClient()}>
         <MailSecuritySettingsContent />
       </QueryClientProvider>,
-    ),
-  );
-}
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
 
 it("offers the check only to an account that holds an earlier key, and shows its totals", async () => {
-  mockHoldsOlder = false;
-  render();
+  mockVault.mockResolvedValueOnce({ decryptionKeys: ["current"] });
+  await render();
   expect(container.textContent).not.toContain("Older encryption keys");
   act(() => root.unmount());
 
   root = createRoot(container);
-  mockHoldsOlder = true;
-  render();
+  // The page can open before the vault does, and then shows the row without being opened again.
+  let open: (vault: { decryptionKeys: string[] }) => void = () => undefined;
+  mockVault.mockReturnValueOnce(new Promise((resolve) => { open = resolve; }));
+  await render();
+  expect(container.textContent).not.toContain("Older encryption keys");
+  await act(async () => {
+    open({ decryptionKeys: ["current", "earlier"] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
   expect(container.textContent).toContain("Older encryption keys");
   mockCheck.mockResolvedValueOnce({
     messages: { ...count, older: 2, complete: true },

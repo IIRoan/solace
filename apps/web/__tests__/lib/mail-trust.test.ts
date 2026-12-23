@@ -810,7 +810,7 @@ it("reviews a signed outside message in the worker and verifies subsequent mail 
 it("moves the saved keys to the current account key once, and asks nothing for an account that never replaced its key", async () => {
   await resolveTrustedMailRecipient(fixtures.keyFor("sender").email, context());
   const before = await opened();
-  await resealSavedMailKeys();
+  await resealSavedMailKeys(queries);
   expect(mockCount).not.toHaveBeenCalled();
 
   const session = getActiveE2eeSession();
@@ -819,7 +819,9 @@ it("moves the saved keys to the current account key once, and asks nothing for a
     ...session,
     accountKey: await accountWithHistory({ generateAccountKey }, session.accountKey),
   });
-  await resealSavedMailKeys();
+  // The review dialog, which holds the query client, mounts only after the mailbox opened.
+  configureMailTrustQueryClient(queries)();
+  await resealSavedMailKeys(queries);
   expect(parseEncryptedJsonPayload(mockTrust.row?.slice(4) ?? "")?.version).toBe(2);
   expect(await opened()).toMatchObject({
     pins: (before as { pins: { email: string; fingerprint: string }[] }).pins.map(

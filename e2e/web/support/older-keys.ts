@@ -15,8 +15,10 @@ import { buildVaultEnvelope } from "@workspace/calendar-core/mail-vault-envelope
 import {
   createE2eeModule,
   decryptNotificationLead,
+  decryptNotificationTitle,
   deriveNotificationKeyBytes,
   encryptNotificationLead,
+  encryptNotificationTitle,
   importNotificationKey,
   parseEncryptedJsonPayload,
   registerAccountKeyRing,
@@ -102,7 +104,7 @@ export class OlderAccount {
     return e2ee.decryptJsonPayload(this.keys.current, payload, aad);
   }
 
-  /** Stores one of everything a client from before the key change could have left behind. */
+  /** Stores calendar data, a reminder, trash, ideas and settings the way a client from before the key change did. */
   async writeOldData() {
     const name = { name: OLD.calendar };
     const { id: calendarId } = await this.http.post("/api/calendars", {
@@ -113,11 +115,14 @@ export class OlderAccount {
         isDefault: true,
       },
     });
+    // Fields no current client knows, which a re-seal must carry over.
+    const unknown = { futureField: { keep: [1, false, "Playwright value"] } };
     const addEvent = async (title: string, start: Date) => {
       const id = newClientEntityId();
       const content = {
+        ...unknown,
         title,
-        description: `${title} description`,
+        description: `${title} description `,
         location: "Playwright room",
         color: "#7c5c3e",
         categoryId: null,
@@ -139,9 +144,16 @@ export class OlderAccount {
     today.setUTCHours(11, 0, 0, 0);
     const event = await addEvent(OLD.event, today);
     const later = await addEvent("Playwright later event", new Date(today.getTime() + 2 * 86_400_000));
+    const oldNotificationKey = await notificationKey(this.keys.retired);
     await this.http.put("/api/notifications/event/{eventId}", {
       path: { eventId: later.id },
       body: {
+        encryptedDisplayTitle: await encryptNotificationTitle(
+          provider,
+          oldNotificationKey,
+          later.id,
+          later.content.title,
+        ),
         notifications: [
           {
             isEnabled: true,
@@ -149,7 +161,7 @@ export class OlderAccount {
             notificationType: "browser",
             encryptedLead: await encryptNotificationLead(
               provider,
-              await notificationKey(this.keys.retired),
+              oldNotificationKey,
               later.id,
               REMINDER_MINUTES,
             ),
@@ -168,19 +180,27 @@ export class OlderAccount {
       });
       ideas.push({ id, content, updatedAt: new Date(updatedAt).toISOString() });
     }
-    // A field no current client knows, which a re-seal must carry over.
-    const mailSettings = { futureSetting: { keep: [1, false, "Playwright value"] } };
+    const mailSettings = unknown;
     await this.http.put("/api/mail-settings", {
       body: { encryptedContent: await this.sealOld(mailSettings, MAIL_SYNCED_SETTINGS_AAD), encryptionKeyVersion: 1 },
     });
     return {
       calendar: { id: calendarId, name },
       events: [event, later],
-      reminder: REMINDER_MINUTES,
+      reminder: { ...(await this.schedule(later.id)), title: later.content.title, lead: REMINDER_MINUTES },
       trashed: { id: trashed.id, content: trashed.content },
       ideas,
       mailSettings,
     };
+  }
+
+  /** Everything about an event's reminder but its sealed values and when the row was last written. */
+  private async schedule(eventId: string) {
+    const { data } = await this.http.get("/api/notifications/event/{eventId}", { path: { eventId } });
+    const [reminder, ...others] = data.notifications;
+    if (!reminder || others.length > 0) throw new Error("The event does not have exactly one reminder");
+    const { updatedAt: _updatedAt, ...kept } = reminder;
+    return kept;
   }
 
   /** Reads the same rows back with the current key only, so one still under the retired key fails here. */
@@ -193,7 +213,9 @@ export class OlderAccount {
       this.http.get("/api/e2ee/retained-content"),
     ]);
     const laterId = written.events[1]?.id ?? "";
-    const lead = inventory.batch.find(({ kind, eventId }) => kind === "reminderLead" && eventId === laterId);
+    const newNotificationKey = await notificationKey(this.keys.current);
+    const sealed = (kind: "reminderTitle" | "reminderLead") =>
+      inventory.batch.find((record) => record.kind === kind && record.eventId === laterId)?.encryptedContent ?? "";
     const trashed = trash.events.find(({ eventId }) => eventId === written.trashed.id);
     const calendar = calendars.find(({ id }) => id === written.calendar.id);
     return {
@@ -212,12 +234,11 @@ export class OlderAccount {
           };
         }),
       ),
-      reminder: await decryptNotificationLead(
-        provider,
-        await notificationKey(this.keys.current),
-        laterId,
-        lead?.encryptedContent ?? "",
-      ),
+      reminder: {
+        ...(await this.schedule(laterId)),
+        title: await decryptNotificationTitle(provider, newNotificationKey, laterId, sealed("reminderTitle")),
+        lead: await decryptNotificationLead(provider, newNotificationKey, laterId, sealed("reminderLead")),
+      },
       trashed: {
         id: written.trashed.id,
         content: (await this.open(trashed?.encryptedContent, eventContentAad(2, written.trashed.id))) as EventContent,
@@ -256,25 +277,31 @@ export class OlderAccount {
     });
   }
 
-  /** Saves a contact's key the way Mail did under the retired account key. */
-  async saveOldContact(email: string): Promise<void> {
+  /** Saves a contact's key the way Mail did under the retired account key, and returns that key. */
+  async saveOldContact(email: string): Promise<string> {
     const key = await generatePostQuantumMailKey({ userIDs: [{ name: "", email }], passphrase: "Playwright" }, openpgp);
     await this.trustClient((value, aad) => this.sealOld(value, aad), async () => null).ensureRecipient(
       email,
       key.publicKey,
     );
+    return key.publicKey;
   }
 
-  /** Whether the current key alone opens the saved contact. */
-  hasContact(email: string): Promise<boolean> {
-    return this.trustClient(async () => "", (encrypted, aad) => this.open(encrypted, aad)).hasSavedKey([email]);
+  /** The contact's saved key, opened with the current account key alone. */
+  savedContact(email: string): Promise<string | undefined> {
+    return this.trustClient(async () => "", (encrypted, aad) => this.open(encrypted, aad)).lookupVerificationKey(email);
   }
 
-  /** What the server still counts under the retired key, by kind. */
+  /** What the server cannot count under the current key, by kind; a reminder never names its key, so only opening it tells. */
   async generationOne(): Promise<Record<string, number>> {
     const { counts } = await this.http.get("/api/e2ee/retained-content");
     return Object.fromEntries(
-      counts.filter(({ generationOne }) => generationOne > 0).map(({ kind, generationOne }) => [kind, generationOne]),
+      counts
+        .map(({ kind, generationOne, unclassified }): [string, number] => [
+          kind,
+          generationOne + (/reminder/i.test(kind) ? 0 : unclassified),
+        ])
+        .filter(([, left]) => left > 0),
     );
   }
 

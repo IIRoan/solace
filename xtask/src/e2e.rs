@@ -169,10 +169,32 @@ async fn verify(env: &TestEnv, calendar: bool, mail: bool) -> anyhow::Result<()>
         .bind(EMAIL)
         .fetch_one(&mut db)
         .await?;
-    let readable: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM calendar_event WHERE user_id = $1 AND (title ~ '^(Maestro|Playwright)' OR coalesce(description, '') ~ '(Maestro|Playwright)' OR coalesce(location, '') ~ '(Maestro|Playwright)')) + (SELECT count(*) FROM calendar WHERE user_id = $1 AND name ~ '(Maestro|Playwright)') + (SELECT count(*) FROM event_category WHERE user_id = $1 AND name ~ '(Maestro|Playwright)') + (SELECT count(*) FROM event_trash WHERE user_id = $1 AND rows::text ~ '(Maestro|Playwright)')").bind(&user).fetch_one(&mut db).await?;
+    // Whole rows are searched where every readable column is the account's own.
+    let mut readable: i64 = 0;
+    for rows in [
+        "(SELECT user_id, title, description, location FROM calendar_event)",
+        "(SELECT e.user_id, n.* FROM event_notification n JOIN calendar_event e ON e.id = n.event_id)",
+        "calendar",
+        "event_category",
+        "event_trash",
+        "list_item",
+        "user_settings",
+        "user_mail_settings",
+        "user_mail_trust",
+        "user_mail_trust_record",
+    ] {
+        let query = format!(
+            "SELECT count(*) FROM {rows} r JOIN \"user\" u ON u.id = r.user_id WHERE u.email IN ($1, $2) AND r::text ~* '(maestro|playwright)'"
+        );
+        readable += sqlx::query_scalar::<_, i64>(&query)
+            .bind(EMAIL)
+            .bind(OLDER_EMAIL)
+            .fetch_one(&mut db)
+            .await?;
+    }
     ensure!(
         readable == 0,
-        "UI left readable event, calendar or category names in the database or trash"
+        "UI left readable content in the database or trash"
     );
     if calendar {
         let calendars: i64 = sqlx::query_scalar("SELECT count(*) FROM calendar WHERE user_id = $1 AND encrypted_name IS NOT NULL AND encryption_state = 'encrypted'").bind(&user).fetch_one(&mut db).await?;

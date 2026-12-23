@@ -12,6 +12,7 @@ import {
 } from "@/components/command-palette/palette-ui";
 import type { MailConnection } from "@/hooks/use-mail-vacation-response";
 import { calendarApiService } from "@/lib/calendar-api-service";
+import { mailDemoApiService } from "@/lib/mail/api-service";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 
 export function OlderKeysRow({ connection }: { connection: MailConnection }) {
@@ -23,6 +24,9 @@ export function OlderKeysRow({ connection }: { connection: MailConnection }) {
         client,
         session,
         api: calendarApiService,
+        mail: mailDemoApiService,
+        unlockedKey: () =>
+          mailCryptoWorkerClient.getVerificationContext()?.fingerprint,
         readUse: (starts) => mailCryptoWorkerClient.readKeyUse(starts),
       }),
     () => toast.error("The check could not finish. Try again."),

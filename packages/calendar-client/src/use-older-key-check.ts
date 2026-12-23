@@ -11,29 +11,32 @@ export function useOlderKeyCheck(
   run: (options: {
     signal: AbortSignal;
     onProgress: (messagesRead: number) => void;
-  }) => Promise<OlderKeyUse>,
+  }) => Promise<OlderKeyUse | null>,
   onError: (error: unknown) => void,
 ) {
   const controller = useRef<AbortController | null>(null);
   const [messagesRead, setMessagesRead] = useState(0);
   useEffect(() => () => controller.current?.abort(), []);
   const { data, isPending, mutate } = useMutation({
-    mutationFn: () => {
-      const { signal } = (controller.current = new AbortController());
-      setMessagesRead(0);
-      return run({ signal, onProgress: setMessagesRead });
-    },
-    onError: (error) => {
-      if (!controller.current?.signal.aborted) onError(error);
+    // Offline it fails at once instead of waiting and then running for a page that was left.
+    networkMode: "always",
+    mutationFn: (signal: AbortSignal) =>
+      run({ signal, onProgress: setMessagesRead }),
+    onError: (error, signal) => {
+      if (!signal.aborted) onError(error);
     },
   });
   return {
     detail: isPending
       ? `Checking… ${messagesRead} ${messagesRead === 1 ? "message" : "messages"} so far.`
-      : data
-        ? olderKeyUseText(data)
-        : EXPLANATION,
+      : data === undefined
+        ? EXPLANATION
+        : olderKeyUseText(data),
     isChecking: isPending,
-    start: () => mutate(),
+    start: () => {
+      controller.current = new AbortController();
+      setMessagesRead(0);
+      mutate(controller.current.signal);
+    },
   };
 }

@@ -488,25 +488,40 @@ export class MailTrustClient {
       if (needsRetiredKey(await this.checked(() => this.options.encryptJson(null, this.aad)))) return;
       for (;;) {
         const { state, encryptedTrust } = await this.open(true);
-        if (encryptedTrust === null) return;
+        // A revision mark this device cannot read would hide a rollback, so an older history is never saved as the newest one.
+        if (encryptedTrust === null || !this.localAnchorAvailable) return;
+        const history: PendingTrust = state;
         let bytes = 0;
-        const current = async (ref: MailTrustReference | TrustRecord) => {
-          if (!("recordId" in ref) || bytes >= RESEAL_BYTES) return true;
+        const move = async <T extends MailTrustReference | TrustRecord>(ref: T, open: () => Promise<T>): Promise<T> => {
+          if (!("recordId" in ref) || bytes >= RESEAL_BYTES) return ref;
           const ciphertext = await this.checked(() => this.options.readRecord(ref.recordId));
-          if (!needsRetiredKey(ciphertext)) return true;
+          if (!needsRetiredKey(ciphertext) || bytes >= RESEAL_BYTES) return ref;
           bytes += ciphertext.length;
-          return false;
+          return open().catch((error: unknown) => {
+            this.assertCurrent();
+            if (error instanceof MissingTrustRecord) throw error;
+            // A record that does not open keeps its key and never holds up the others.
+            bytes -= ciphertext.length;
+            return ref;
+          });
         };
-        const pins: PendingTrust["pins"] = [];
-        for (const pin of state.pins)
-          pins.push((await current(pin)) ? pin : await this.readRecord(pin, "pin"));
-        const externalSigners: NonNullable<PendingTrust["externalSigners"]> = [];
-        for (const signer of state.externalSigners ?? [])
-          externalSigners.push((await current(signer)) ? signer : await this.readRecord(signer, "signer"));
+        // A message waiting to be sent stands behind this pass, so records are read several at a time.
+        const [pins, externalSigners] = await Promise.all([
+          runTasksWithConcurrencyLimit(history.pins.map((pin) =>
+            () => move(pin, () => this.readRecord(pin, "pin"))
+          ), 4),
+          runTasksWithConcurrencyLimit((history.externalSigners ?? []).map((signer) =>
+            () => move(signer, () => this.readRecord(signer, "signer"))
+          ), 4),
+        ]);
         if (bytes === 0 && !needsRetiredKey(openTrustCiphertext(encryptedTrust))) return;
-        await this.save({ ...state, pins, externalSigners }, encryptedTrust);
+        await this.save({ ...history, pins, externalSigners }, encryptedTrust);
       }
     });
+  }
+  /** Opening the history renews this device's revision mark, also when another device already moved the history itself. */
+  async renewRevisionMark(): Promise<void> {
+    await this.open();
   }
   async verifySender(
     email: string,
@@ -746,17 +761,16 @@ export class MailTrustClient {
   }
 }
 
-/** Runs behind an open mailbox once the server counts saved keys under the retired account key; a conflict or outage waits for the next start. */
+/** Runs behind an open mailbox; the client is bound to the session it began in, and a conflict or outage waits for the next start. */
 export async function resealMailTrustHistory(
   http: HttpClient,
-  openClient: () => MailTrustClient | Promise<MailTrustClient>,
+  client: Pick<MailTrustClient, "renewRevisionMark" | "resealHistory">,
 ): Promise<void> {
   const { accountKeyVersion, counts } = await http.get("/api/e2ee/retained-content");
-  const retired = counts.some(
-    ({ kind, generationOne }) =>
-      (kind === "mailTrustDirectory" || kind === "mailTrustRecords") && generationOne > 0,
-  );
-  if (retired && accountKeyVersion === 2) await (await openClient()).resealHistory();
+  if (accountKeyVersion !== 2) return;
+  const saved = counts.filter(({ kind }) => kind === "mailTrustDirectory" || kind === "mailTrustRecords");
+  if (saved.some(({ generationOne }) => generationOne > 0)) await client.resealHistory();
+  else if (saved.some(({ total }) => total > 0)) await client.renewRevisionMark();
 }
 
 /** The saved key and the keys it replaced, so mail signed before a rotation still verifies. */

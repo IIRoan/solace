@@ -883,6 +883,18 @@ it("counts reminders by opening them and never writes or clears one no key opens
   expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
   expect(state.get.mock.calls.at(-1)?.[0]).toContain("afterId=lead-1");
 
+  // Reminders added between two pages open here, which says nothing about the name and the reminder that do not.
+  const added = reminders.slice(1, 2).flatMap((reminder) => [
+    { ...reminder, id: "lead-added-1" },
+    { ...reminder, id: "lead-added-2" },
+  ]);
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders, { kind: "reminderLead", id: "lead-2" }),
+    )
+    .mockResolvedValueOnce(page(2, added, null));
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
   state.get.mockResolvedValueOnce(page(1, [], null));
   expect(await count()).toEqual({ total: 7, older: 0, unknown: 0 });
   expect(state.put).not.toHaveBeenCalled();

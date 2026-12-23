@@ -62,9 +62,8 @@ export function configureMailTrustQueryClient(client: QueryClient): () => void {
   };
 }
 
-function clientFor(context: MailVaultVerificationContext): MailTrustClient {
+function clientFor(context: MailVaultVerificationContext, queries = queryClient): MailTrustClient {
   const session = getActiveE2eeSession();
-  const queries = queryClient;
   if (!session || context.ownerUserId !== session.userId)
     throw new Error("Mail encryption session changed.");
   if (!queries) throw new MailTrustBlockedError({ kind: "unavailable" });
@@ -129,7 +128,7 @@ export function holdsOlderKeys(): boolean {
 }
 
 /** Runs once behind an opened mailbox; saved keys that cannot move now are tried again at the next start. */
-export async function resealSavedMailKeys(): Promise<void> {
+export async function resealSavedMailKeys(queries: QueryClient): Promise<void> {
   const context = mailCryptoWorkerClient.getVerificationContext();
   const session = getActiveE2eeSession();
   if (
@@ -139,7 +138,7 @@ export async function resealSavedMailKeys(): Promise<void> {
     getLegacyAccountKeys(session.accountKey).length === 0
   )
     return;
-  await resealMailTrustHistory(httpClient, () => clientFor(context));
+  await resealMailTrustHistory(httpClient, clientFor(context, queries));
 }
 
 export async function resolveTrustedMailRecipient(

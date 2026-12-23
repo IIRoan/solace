@@ -11,12 +11,12 @@ import {
   SheetSection,
   SheetSwitchItem,
 } from "@workspace/native-core/components/sheet/SheetSections";
-import { calendarApiService } from "@workspace/native-core/lib/api";
+import { calendarApiService, mailApiService } from "@workspace/native-core/lib/api";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useMailComposeSettings } from "@/hooks/use-mail-settings";
-import { holdsPreviousMailKeys, readKeyUse } from "@/lib/mail/mail-crypto";
+import { useHoldsOlderKeys } from "@/hooks/use-holds-older-keys";
+import { ensureVaultLoaded, readKeyUse } from "@/lib/mail/mail-crypto";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { holdsRetiredAccountKey } from "@/lib/mail/mail-trust";
 import { useMailRuntime } from "@/lib/mail/use-mail";
 
 function OlderKeysSection({ client, session }: Pick<MailRuntime, "client" | "session">) {
@@ -28,6 +28,8 @@ function OlderKeysSection({ client, session }: Pick<MailRuntime, "client" | "ses
         client,
         session,
         api: calendarApiService,
+        mail: mailApiService,
+        unlockedKey: async () => (await ensureVaultLoaded()).vault.publicKeyFingerprint,
         readUse: readKeyUse,
       }),
     () => toast("The check could not finish. Try again.", "error"),
@@ -49,7 +51,7 @@ function OlderKeysSection({ client, session }: Pick<MailRuntime, "client" | "ses
 export function MailSecuritySettingsContent() {
   const { settings, isLoaded, updateSettings } = useMailComposeSettings();
   const { data: runtime } = useMailRuntime(true);
-  const hasOlderKeys = holdsPreviousMailKeys() || holdsRetiredAccountKey();
+  const hasOlderKeys = useHoldsOlderKeys();
   return (
     <SecuritySettingsContent>
       <SheetSection title="Signing">

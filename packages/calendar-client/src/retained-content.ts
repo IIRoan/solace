@@ -86,6 +86,13 @@ const COUNTED_TWICE = new Set([
   "trashedReminders",
 ]);
 
+const REMINDER_KINDS = new Set([
+  "reminderTitle",
+  "reminderLead",
+  "trashReminderTitle",
+  "trashReminderLead",
+]);
+
 /** Counts the calendar data, settings and saved keys that still need the earlier account key; writes nothing. */
 export async function countAccountKeyUse(
   client: HttpClient,
@@ -94,10 +101,11 @@ export async function countAccountKeyUse(
 ): Promise<KeyUseCount> {
   const sessionCurrent = await provider.captureSessionGuard();
   const isCurrent = () => sessionCurrent() && !signal.aborted;
-  let count: KeyUseCount | null = null;
   let cursor: Schema<"RetainedContentCursor"> | null = null;
+  let report: Schema<"RetainedContentInventory">;
+  const reminders = { read: 0, older: 0, unreadable: 0 };
   do {
-    const report: Schema<"RetainedContentInventory"> = await client.get(
+    report = await client.get(
       "/api/e2ee/retained-content",
       {
         query: cursor ? { afterKind: cursor.kind, afterId: cursor.id } : {},
@@ -106,19 +114,6 @@ export async function countAccountKeyUse(
     );
     signal.throwIfAborted();
     if (!isCurrent()) throw new Error("Encryption session changed.");
-    count ??= report.counts
-      .filter(({ kind }) => !COUNTED_TWICE.has(kind))
-      .reduce(
-        (sum, { total, generationOne, unclassified }) => ({
-          total: sum.total + total,
-          older: sum.older + generationOne,
-          unknown: sum.unknown + unclassified,
-        }),
-        { total: 0, older: 0, unknown: 0 },
-      );
-    // An account that never replaced its key has no earlier one to depend on.
-    if (report.accountKeyVersion < 2)
-      return { total: count.total, older: 0, unknown: 0 };
     for (const record of report.batch) {
       const kind = reminderKind(record.kind);
       if (!kind || !record.eventId) continue;
@@ -128,13 +123,30 @@ export async function countAccountKeyUse(
         kind,
         record.encryptedContent,
       );
-      if (resealed === null) continue;
-      count.unknown = Math.max(0, count.unknown - 1);
-      if (resealed !== record.encryptedContent) count.older += 1;
+      if (resealed === null) reminders.unreadable += 1;
+      else {
+        reminders.read += 1;
+        if (resealed !== record.encryptedContent) reminders.older += 1;
+      }
     }
-    cursor = report.nextCursor;
+    cursor = report.nextCursor ?? null;
   } while (cursor);
-  return count;
+  const sum = (field: "total" | "generationOne" | "unclassified", ofReminders?: boolean) =>
+    report.counts
+      .filter(({ kind }) => !COUNTED_TWICE.has(kind))
+      .filter(({ kind }) => ofReminders === undefined || REMINDER_KINDS.has(kind) === ofReminders)
+      .reduce((total, count) => total + count[field], 0);
+  // An account that never replaced its key has no earlier one to depend on.
+  if (report.accountKeyVersion < 2)
+    return { total: sum("total"), older: 0, unknown: 0 };
+  return {
+    total: sum("total"),
+    older: sum("generationOne") + reminders.older,
+    // Reminders are settled apart from the rest, so one added meanwhile never hides another unreadable item.
+    unknown:
+      sum("unclassified", false) +
+      Math.max(reminders.unreadable, sum("unclassified", true) - reminders.read),
+  };
 }
 
 /** A bounded keyset pass checkpoints attempted rows; a later pass retries unreadable ciphertext. */

@@ -378,11 +378,6 @@ export async function decryptMailMessage(
   return { ...result, ...decryptedContentFields(result.plaintext, parsed) };
 }
 
-/** A mail key was replaced before, so older mail may still need it. */
-export function holdsPreviousMailKeys(): boolean {
-  return (cachedVault?.decryptionKeys.length ?? 0) > 1;
-}
-
 /** Which mail key opens each message, given its first bytes; the message itself is not decrypted. */
 export async function readKeyUse(starts: Uint8Array[]): Promise<MailStartUse[]> {
   const { decryptionKeys } = await ensureVaultLoaded();

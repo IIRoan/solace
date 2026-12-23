@@ -5,12 +5,19 @@ import type {
 } from "@workspace/calendar-core";
 import { countMailKeyUse, type MailKeyUseCount } from "../mail-key-use";
 
-type Stored = { id: string; kind: "plain" | "sealed" | "inline"; use: MailStartUse };
+type Stored = {
+  id: string;
+  kind: "plain" | "sealed" | "inline";
+  use: MailStartUse;
+  /** What an encrypted file attached beside the text needs. */
+  file?: MailStartUse;
+};
 
 /** A mailbox whose ciphertext is a word naming the answer the device would give for it. */
 function mailbox(initial: Stored[]) {
   const stored = [...initial];
   let created: string[] = [];
+  let destroyed: string[] = [];
   let queryState = 0;
   const calls: [string, Record<string, unknown>][] = [];
   const answer = (name: string, args: Record<string, unknown>): unknown => {
@@ -29,8 +36,11 @@ function mailbox(initial: Stored[]) {
           state: "s0",
           list: stored
             .filter(({ id }) => ids.includes(id))
-            .map(({ id, kind, use }) => ({
+            .map(({ id, kind, use, file }) => ({
               id,
+              attachments: file
+                ? [{ name: "plan.pgp", type: "application/octet-stream", blobId: `f-${id}` }]
+                : [],
               bodyStructure:
                 kind === "sealed"
                   ? {
@@ -53,17 +63,22 @@ function mailbox(initial: Stored[]) {
       case "Blob/get":
         return {
           list: stored
-            .filter(({ id }) => ids.includes(`b-${id}`))
+            .flatMap(({ id, use, file }) => [
+              { id: `b-${id}`, use },
+              ...(file ? [{ id: `f-${id}`, use: file }] : []),
+            ])
+            .filter(({ id }) => ids.includes(id))
             .map(({ id, use }) => ({
-              id: `b-${id}`,
+              id,
               "data:asBase64": Buffer.from(
                 use === "cut" && Number(args.length) > 100_000 ? "older" : use,
               ).toString("base64"),
             })),
         };
       default: {
-        const answer = { created, newState: "s1" };
+        const answer = { created, destroyed, newState: "s1" };
         created = [];
+        destroyed = [];
         return answer;
       }
     }
@@ -74,6 +89,10 @@ function mailbox(initial: Stored[]) {
       stored.push(message);
       created.push(message.id);
       queryState += 1;
+    },
+    remove: (id: string) => {
+      stored.splice(stored.findIndex((message) => message.id === id), 1);
+      destroyed.push(id);
     },
     call: jest.fn(async (methodCalls: JmapMethodCallLike[]) =>
       methodCalls.map(([name, args, id]): JmapMethodCallLike => {
@@ -116,6 +135,29 @@ describe("counting which mail still needs an earlier key", () => {
       complete: true,
     });
     expect(box.calls.every(([name]) => !name.endsWith("/set"))).toBe(true);
+  });
+
+  it("reads the encrypted file beside encrypted text, which can need another key", async () => {
+    const box = mailbox([
+      { id: "1", kind: "inline", use: "current", file: "older" },
+      { id: "2", kind: "inline", use: "current", file: "current" },
+      { id: "3", kind: "sealed", use: "current", file: "unknown" },
+    ]);
+    expect(await count(box)).toEqual({ total: 3, older: 1, unknown: 1, complete: true });
+  });
+
+  it("leaves out mail deleted during the count", async () => {
+    const box = mailbox([
+      { id: "1", kind: "sealed", use: "older" },
+      { id: "2", kind: "sealed", use: "unknown" },
+      { id: "3", kind: "sealed", use: "current" },
+    ]);
+    let left = ["1", "2"];
+    const result = await count(box, undefined, () => {
+      left.forEach(box.remove);
+      left = [];
+    });
+    expect(result).toEqual({ total: 1, older: 0, unknown: 0, complete: true });
   });
 
   it("includes mail that arrives during the count", async () => {

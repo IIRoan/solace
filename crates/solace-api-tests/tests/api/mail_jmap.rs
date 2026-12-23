@@ -579,7 +579,9 @@ async fn stalwart_cannot_replace_a_stored_messages_ciphertext_and_keep_its_ident
             .await
             .value(),
     );
-    let replaced = raw.replacen("SYNTHETIC", "RESEALED", 1);
+    // The same message with its ciphertext sealed anew, which is all a re-encryption would change.
+    let replaced = raw.replacen("SAQdAQ410", "SAQdAR521", 1);
+    assert_ne!(raw, replaced);
     let second = ok(
         session_upload(&app, &owner, replaced.as_bytes(), None, "message/rfc822")
             .await

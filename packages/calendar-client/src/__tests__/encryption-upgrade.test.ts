@@ -3,8 +3,6 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { webcrypto } from "node:crypto";
 import type {
   CalendarEvent,
-  CreateEventRequest,
-  UpdateEventRequest,
   UpdateSubscriptionRequest,
 } from "@workspace/calendar-core";
 import { eventContentAad } from "@workspace/calendar-core/content-encryption";
@@ -12,8 +10,6 @@ import {
   NoopE2eeProvider,
   withDecryptedEventContent,
   createE2eeModule,
-  encryptEventContentRequest,
-  openEncryptedEvent,
   parseEncryptedJsonPayload,
   type CryptoProvider,
 } from "@workspace/e2ee";
@@ -40,8 +36,11 @@ class SealingProvider extends NoopE2eeProvider {
       JSON.parse(content.slice("sealed:".length)),
     );
   }
-  async attachEventEncryptionShadow<T>(request: T) {
-    return { encryptedContent: `sealed:${JSON.stringify(request)}` } as never;
+  async decryptJson(encrypted: string) {
+    return encrypted.startsWith("sealed:") ? JSON.parse(encrypted.slice("sealed:".length)) : null;
+  }
+  async encryptJson(value: unknown) {
+    return `sealed:${JSON.stringify(value)}`;
   }
   async encryptNotificationLead(eventId: string, minutesBefore: number) {
     return `lead:${eventId}:${minutesBefore}`;
@@ -89,10 +88,12 @@ function setup(
   const post = spyOnRequests(client, "post").mockResolvedValue({} as never);
   const put = spyOnRequests(client, "put")
     .mockResolvedValue({ updated: 1 } as never);
+  const provider = new SealingProvider();
   return {
     post,
     put,
-    service: new CalendarApiService(client, new SealingProvider()),
+    provider,
+    service: new CalendarApiService(client, provider),
   };
 }
 
@@ -110,11 +111,10 @@ describe("resealEventAttributes", () => {
     const oldPayload = await e2ee.encryptJsonPayload(
       retired,
       {
-        title: "Synthetic historical event",
+        title: " Synthetic historical event ",
         color: "green",
-        categoryId: null,
         description: null,
-        location: null,
+        futureField: { keep: [1, false, "Synthetic"] },
       },
       aad,
     );
@@ -124,13 +124,12 @@ describe("resealEventAttributes", () => {
       async hasActiveSession() {
         return true;
       }
-      async hydrateEncryptedEvent(value: CalendarEvent) {
-        return openEncryptedEvent(e2ee, keys, value, false);
+      async decryptJson(encrypted: string, context: string) {
+        const payload = parseEncryptedJsonPayload(encrypted);
+        return payload && e2ee.decryptJsonPayload(keys.accountKey, payload, context);
       }
-      async attachEventEncryptionShadow<
-        T extends CreateEventRequest | UpdateEventRequest,
-      >(request: T, eventId: string) {
-        return encryptEventContentRequest(e2ee, keys, request, eventId);
+      async encryptJson(value: unknown, context: string) {
+        return JSON.stringify(await e2ee.encryptJsonPayload(keys.accountKey, value, context));
       }
     }
     const client = new HttpClient({
@@ -161,9 +160,11 @@ describe("resealEventAttributes", () => {
     expect(body).not.toHaveProperty("end");
     await expect(
       e2ee.decryptJsonPayload(keys.accountKey, currentPayload, aad),
-    ).resolves.toMatchObject({
-      title: "Synthetic historical event",
+    ).resolves.toEqual({
+      title: " Synthetic historical event ",
       color: "green",
+      description: null,
+      futureField: { keep: [1, false, "Synthetic"] },
     });
     await expect(
       e2ee.decryptJsonPayload(retired, { ...currentPayload, version: 1 }, aad),
@@ -177,13 +178,24 @@ describe("resealEventAttributes", () => {
     await expect(service.resealEventAttributes("a")).resolves.toBe(true);
 
     expect(post).toHaveBeenCalledWith("/api/events/a/seal-encryption", {
-      encryptedContent: `sealed:${JSON.stringify({ title: "Gym", description: "Legs", location: "", color: "green", categoryId: "" })}`,
+      encryptedContent: `sealed:${JSON.stringify({ title: "Gym", description: "Legs", color: "green" })}`,
+      encryptionKeyVersion: 2,
       expectedEncryptedContent: stored,
     });
   });
 
   it("leaves an event it cannot open alone", async () => {
     const { post, service } = setup({ a: event("a", "unreadable", "green") });
+
+    await expect(service.resealEventAttributes("a")).resolves.toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("never binds unbound content once this device refuses it", async () => {
+    const { post, service, provider } = setup({
+      a: event("a", `sealed:${JSON.stringify({ title: "Planted" })}`),
+    });
+    jest.spyOn(provider, "refusesUnboundContent").mockResolvedValue(true);
 
     await expect(service.resealEventAttributes("a")).resolves.toBe(false);
     expect(post).not.toHaveBeenCalled();

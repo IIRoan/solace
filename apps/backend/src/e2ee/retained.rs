@@ -47,7 +47,7 @@ fn sources() -> [(&'static str, String, String); 13] {
                 targets::generation(kind, "content")
             )
         } else {
-            targets::generation(kind, "content")
+            targets::claimed_generation(kind, "content")
         };
         (label, source, generation)
     })
@@ -55,7 +55,7 @@ fn sources() -> [(&'static str, String, String); 13] {
 
 async fn inventory_counts<C: ConnectionTrait>(
     db: &C,
-    owner: &str,
+    owner: Option<&str>,
     sources: &[(&str, String, String)],
 ) -> Result<Vec<RetainedContentCount>, AppError> {
     let mut queries = Vec::new();
@@ -81,9 +81,9 @@ async fn inventory_counts<C: ConnectionTrait>(
         ("storedReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1".into()),
         ("trashedReminders", format!("SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) n WHERE t.user_id = $1", targets::trash_array("reminders"))),
         // Mail reseals its own key history on the device, where the saved revision guards against a rollback.
-        ("mailTrustDirectory", format!("SELECT {} AS generation FROM (SELECT regexp_replace(encrypted_trust, '^mt1\\.', '') AS content FROM user_mail_trust WHERE user_id = $1) trust", targets::written_generation("content"))),
-        ("mailTrustRecords", format!("SELECT {} AS generation FROM user_mail_trust_record WHERE user_id = $1", targets::written_generation("encrypted_record"))),
-        ("mailVaultSecret", "SELECT CASE v.wrap_algorithm WHEN 'e2ee-account-key-v2' THEN '2'::jsonb WHEN 'e2ee-account-key-v1' THEN '1'::jsonb END AS generation FROM mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE d.user_id = $1".into()),
+        ("mailTrustDirectory", format!("SELECT {} AS generation FROM (SELECT regexp_replace(encrypted_trust, '^mt1\\.', '') AS content FROM user_mail_trust WHERE user_id = $1) trust", targets::started_generation("content"))),
+        ("mailTrustRecords", format!("SELECT {} AS generation FROM user_mail_trust_record WHERE user_id = $1", targets::started_generation("encrypted_record"))),
+        ("mailVaultSecret", "SELECT CASE v.wrap_algorithm WHEN 'e2ee-account-key-v2' THEN '2'::jsonb WHEN 'e2ee-account-key-v1' THEN '1'::jsonb END AS generation FROM mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE (d.user_id = $1 OR ($1 IS NULL AND d.user_id IS NULL))".into()),
     ] {
         add(kind, &source);
     }
@@ -126,8 +126,8 @@ pub async fn inventory(
         .await?;
     let account_key_version = super::service::account_key_version(&db, &user.id).await?;
     let sources = sources();
-    let counts = inventory_counts(&db, &user.id, &sources).await?;
-    let readers = readers::counts(&db, &user.id).await?;
+    let counts = inventory_counts(&db, Some(&user.id), &sources).await?;
+    let readers = readers::counts(&db, Some(&user.id)).await?;
     let mut batch: Vec<RetainedContent> = Vec::new();
     let mut bytes = 0;
     let mut more = false;

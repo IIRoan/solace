@@ -289,6 +289,18 @@ async fn operator_totals_cover_every_account_and_name_none() {
     idea(&app, &first, &one, &written(1, 96)).await;
     idea(&app, &second, &two, &written(2, 96)).await;
     migrate(&app, &first).await;
+    // A mailbox linked to no account can still hold a vault only the oldest readers open.
+    let mailbox = hex(12);
+    sqlx::query("INSERT INTO mail_directory_entry (id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, public_key_armored, public_key_fingerprint, created_at, updated_at) VALUES ($1, $1 || '@solace.test', $1, 'solace.test', $1, 'domain', 'synthetic key', 'SYNTHETIC', now(), now())")
+        .bind(&mailbox)
+        .execute(&app.db)
+        .await
+        .expect("mailbox without an account");
+    sqlx::query("INSERT INTO mail_vault_backup (id, directory_entry_id, vault_version, encrypted_vault_b64, kdf, kdf_salt_b64, kdf_memory_kib, kdf_iterations, kdf_parallelism, wrapped_secret, wrap_algorithm, created_at, updated_at) VALUES ($1, $1, 1, 'synthetic', 'argon2id', 'synthetic', 65536, 3, 1, 'synthetic', 'e2ee-account-key-v1', now(), now())")
+        .bind(&mailbox)
+        .execute(&app.db)
+        .await
+        .expect("its vault");
     let db = solace_server::db::connect(&app.database_url, 1)
         .await
         .expect("database");
@@ -309,8 +321,16 @@ async fn operator_totals_cover_every_account_and_name_none() {
         totals["readers"]["passwordEnvelopeRootOne"],
         json!({"total": 1, "dependents": 0})
     );
+    assert_eq!(
+        totals["readers"]["mailVaultOne"],
+        json!({"total": 1, "dependents": 1})
+    );
+    assert_eq!(
+        totals["content"]["mailVaultSecret"],
+        json!({"total": 1, "generationOne": 1, "unclassified": 0})
+    );
     let printed = totals.to_string();
-    for private in [&first.id, &second.id, &one, &two, &first.email] {
+    for private in [&first.id, &second.id, &one, &two, &first.email, &mailbox] {
         assert!(!printed.contains(private.as_str()));
     }
 }

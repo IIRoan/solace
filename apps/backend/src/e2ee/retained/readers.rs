@@ -15,7 +15,7 @@ use crate::{db::entities::user, error::AppError};
 const DEVICES: &str = "user_encryption_device WHERE user_id = $1";
 const ENVELOPES: &str = "user_encryption_password WHERE user_id = $1";
 const KITS: &str = "user_recovery_kit WHERE user_id = $1";
-const VAULTS: &str = "mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE d.user_id = $1";
+const VAULTS: &str = "mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE (d.user_id = $1 OR ($1 IS NULL AND d.user_id IS NULL))";
 const EVENTS: &str = "calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted' AND encrypted_content <> ''";
 
 /// Each reader beside the rows it could be asked to open and the condition only it can satisfy.
@@ -69,7 +69,7 @@ fn queries() -> [(&'static str, String, &'static str); 10] {
 
 pub(super) async fn counts<C: ConnectionTrait>(
     db: &C,
-    owner: &str,
+    owner: Option<&str>,
 ) -> Result<Vec<HistoricalReaderCount>, AppError> {
     let sql = queries()
         .iter()
@@ -104,7 +104,7 @@ pub async fn totals(db: &DatabaseConnection) -> Result<Value, AppError> {
             Some(AccessMode::ReadOnly),
         )
         .await?;
-    let owners: Vec<String> = user::Entity::find()
+    let accounts: Vec<String> = user::Entity::find()
         .select_only()
         .column(user::Column::Id)
         .order_by_asc(user::Column::Id)
@@ -114,7 +114,9 @@ pub async fn totals(db: &DatabaseConnection) -> Result<Value, AppError> {
     let sources = sources();
     let mut content: BTreeMap<String, [i64; 3]> = BTreeMap::new();
     let mut readers: BTreeMap<String, [i64; 2]> = BTreeMap::new();
-    for owner in &owners {
+    // A mailbox can be linked to no account, so those vaults are counted after every account's.
+    let owners = accounts.iter().map(|id| Some(id.as_str())).chain([None]);
+    for owner in owners {
         for count in inventory_counts(&snapshot, owner, &sources).await? {
             let sum = content.entry(count.kind).or_default();
             sum[0] += count.total;
@@ -129,7 +131,7 @@ pub async fn totals(db: &DatabaseConnection) -> Result<Value, AppError> {
     }
     snapshot.commit().await?;
     Ok(json!({
-        "accounts": owners.len(),
+        "accounts": accounts.len(),
         "content": content.into_iter().map(|(kind, [total, generation_one, unclassified])| {
             (kind, json!({ "total": total, "generationOne": generation_one, "unclassified": unclassified }))
         }).collect::<serde_json::Map<_, _>>(),

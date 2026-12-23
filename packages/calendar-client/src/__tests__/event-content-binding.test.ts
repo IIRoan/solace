@@ -16,6 +16,7 @@ import {
   hydrateEncryptedName,
   openEncryptedEvent,
   openEncryptedEvents,
+  parseEncryptedJsonPayload,
   type CryptoProvider,
   type E2eeSessionKeys,
   type EncryptedNameRecord,
@@ -47,6 +48,16 @@ class SessionProvider extends NoopE2eeProvider {
     eventId: string,
   ) {
     return encryptEventContentRequest(e2ee, keys, request, eventId);
+  }
+  async decryptJson(encrypted: string, aad: string) {
+    const payload = parseEncryptedJsonPayload(encrypted);
+    return payload && e2ee.decryptJsonPayload(keys.accountKey, payload, aad).catch(() => null);
+  }
+  async encryptJson(value: unknown, aad: string) {
+    return JSON.stringify(await e2ee.encryptJsonPayload(keys.accountKey, value, aad));
+  }
+  async refusesUnboundContent() {
+    return this.bound;
   }
   async markEventContentBound() {
     this.bound = true;

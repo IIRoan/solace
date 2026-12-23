@@ -125,7 +125,7 @@ export function holdsRetiredAccountKey(): boolean {
 /** Runs once behind an opened mailbox; saved keys that cannot move now are tried again at the next start. */
 export async function resealSavedMailKeys(): Promise<void> {
   if (!MAIL_KEY_CONTINUITY_ENABLED || !holdsRetiredAccountKey()) return;
-  await resealMailTrustHistory(httpClient, clientFor);
+  await resealMailTrustHistory(httpClient, await clientFor());
 }
 
 export async function resolveTrustedMailRecipient(

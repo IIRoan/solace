@@ -17,10 +17,20 @@ function input() {
     unknown: 0,
     complete: true,
   }));
+  const getAccountStatus = jest.fn(async () => ({
+    displayName: null,
+    email: "user@solace.test",
+    fingerprint: "ABCD" as string | null,
+    mailboxApproved: true,
+    provisioned: true,
+  }));
   return {
     controller,
     countMessageKeyUse,
+    getAccountStatus,
     options: {
+      mail: { getAccountStatus },
+      unlockedKey: () => "abcd",
       client: {
         countMailboxNameKeyUse: async () => ({
           current: 2,
@@ -48,10 +58,28 @@ it("adds folder names, saved items and messages up without calling a readable na
 });
 
 it("reads no mail once the page was left", async () => {
-  const { controller, countMessageKeyUse, options } = input();
+  const { controller, getAccountStatus, countMessageKeyUse, options } = input();
   controller.abort();
   await expect(checkOlderKeyUse(options)).rejects.toThrow();
+  expect(getAccountStatus).not.toHaveBeenCalled();
   expect(countMessageKeyUse).not.toHaveBeenCalled();
+});
+
+it("gives no totals on a device whose mail key was replaced elsewhere, before or during the check", async () => {
+  const before = input();
+  expect(await checkOlderKeyUse({ ...before.options, unlockedKey: () => "OLD" })).toBeNull();
+  expect(before.countMessageKeyUse).not.toHaveBeenCalled();
+
+  const during = input();
+  during.countMessageKeyUse.mockImplementationOnce(async () => {
+    const status = await during.getAccountStatus();
+    during.getAccountStatus.mockResolvedValue({ ...status, fingerprint: "NEW" });
+    return { total: 1, ...clear, complete: true };
+  });
+  expect(await checkOlderKeyUse(during.options)).toBeNull();
+  expect(olderKeyUseText(null)).toBe(
+    "Your mail key changed on another device. Close Mail and open it again, then check.",
+  );
 });
 
 it("says what was checked and never reports unknown or moving mail as cleared", () => {

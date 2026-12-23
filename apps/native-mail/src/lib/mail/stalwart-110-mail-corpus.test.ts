@@ -13,7 +13,6 @@ import {
   decryptMailMessage,
   decryptPgpMimeMessage,
   ensureVaultLoaded,
-  holdsPreviousMailKeys,
   readKeyUse,
 } from "./mail-crypto";
 import type { UserKeyVault } from "./native-vault-crypto";
@@ -623,9 +622,7 @@ it("tells which vault key opens a message from its first bytes", async () => {
   const start = new TextEncoder().encode(fixtures.readCiphertext(record).slice(0, 2048));
   const starts = [start, new Uint8Array(8)];
   await loadKey("ecc");
-  expect(holdsPreviousMailKeys()).toBe(false);
   await expect(readKeyUse(starts)).resolves.toEqual(["current", "not_encrypted"]);
   await loadKey("unrelated", ["ecc"]);
-  expect(holdsPreviousMailKeys()).toBe(true);
   await expect(readKeyUse(starts)).resolves.toEqual(["older", "not_encrypted"]);
 });
