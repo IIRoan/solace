@@ -22,7 +22,10 @@ import {
   MAIL_ENCRYPTION_HINT,
   getErrorMessage,
 } from "@workspace/calendar-core";
-import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
+import {
+  SettingsPage,
+  useInSettingsSheet,
+} from "@workspace/native-core/components/settings/SettingsPage";
 import { RecoveryKitPage } from "./RecoveryKitPage";
 import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
@@ -66,6 +69,7 @@ export function SecuritySettingsContent({
   const { theme } = useTheme();
   const skin = useMailSkin();
   const styles = useMemo(() => createStyles(skin), [skin]);
+  const inSheet = useInSettingsSheet();
   const { registerPasskey, deletePasskey } = useAuth();
   const { toast } = useToast();
   const passkeysQuery = authClient.useListPasskeys();
@@ -221,7 +225,10 @@ export function SecuritySettingsContent({
         </SheetSection>
 
         {isEditingRecoveryKit ? (
-          <RecoveryKitPage onClose={() => setIsEditingRecoveryKit(false)} />
+          <RecoveryKitPage
+            onRoute={!inSheet}
+            onClose={() => setIsEditingRecoveryKit(false)}
+          />
         ) : null}
 
         <SheetSection title="Passkeys" footer={passkeyFooter}>

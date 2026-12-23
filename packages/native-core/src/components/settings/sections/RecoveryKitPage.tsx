@@ -9,6 +9,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
+import { useNavigation, usePreventRemove } from "expo-router";
 import { getErrorMessage } from "@workspace/calendar-core";
 import {
   RECOVERY_KEY_ONCE_NOTICE,
@@ -18,6 +19,8 @@ import {
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useRecoveryKit } from "@workspace/native-core/hooks/use-recovery-kit";
 import { useSheetLock } from "@workspace/native-core/components/BottomSheet";
+import { useUnsavedWork } from "@workspace/native-core/lib/unsaved-work";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import {
@@ -28,14 +31,39 @@ import {
   SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
 
+/** Asks before the back gesture or button leaves a settings route, which the drawer's own lock does not reach. */
+function RouteLock({ locked }: { locked: boolean }) {
+  const navigation = useNavigation();
+  const { isAuthenticated } = useAuth();
+  // A session that has ended must still reach the sign-in screen.
+  usePreventRemove(locked && isAuthenticated, ({ data }) => {
+    Alert.alert(
+      "Leave without your recovery key?",
+      "The new key is shown only once. If you leave before saving it, you have to create another kit.",
+      [
+        { text: "Stay", style: "cancel" },
+        {
+          text: "Leave",
+          style: "destructive",
+          onPress: () => navigation.dispatch(data.action),
+        },
+      ],
+    );
+  });
+  return null;
+}
+
 /** Creates a recovery kit behind the current password and shows its key once; the key is never written anywhere. */
 export function RecoveryKitPage({
   onClose,
   onCreated,
+  onRoute = false,
   cancelLabel = "Cancel",
 }: {
   onClose: () => void;
   onCreated?: () => void;
+  /** True on a settings route, which has no drawer to hold open. */
+  onRoute?: boolean;
   cancelLabel?: string;
 }) {
   const { theme } = useTheme();
@@ -46,7 +74,10 @@ export function RecoveryKitPage({
   const recoveryKey = createMutation.data;
   const exists = statusQuery.data?.exists === true;
   // The server keeps the kit from the moment it is asked for one, and its key is shown only here.
-  useSheetLock(createMutation.isPending || Boolean(recoveryKey));
+  const isKeyAtRisk = createMutation.isPending || Boolean(recoveryKey);
+  useSheetLock(isKeyAtRisk);
+  useUnsavedWork(() => isKeyAtRisk);
+  const routeLock = onRoute ? <RouteLock locked={isKeyAtRisk} /> : null;
 
   const close = () => {
     createMutation.reset();
@@ -92,6 +123,7 @@ export function RecoveryKitPage({
   if (recoveryKey) {
     return (
       <View style={styles.form}>
+        {routeLock}
         <SheetSection
           title="Your recovery key"
           footer={`${RECOVERY_KEY_ONCE_NOTICE} ${RECOVERY_KIT_NOTICE}`}
@@ -135,6 +167,7 @@ export function RecoveryKitPage({
 
   return (
     <View style={styles.form}>
+      {routeLock}
       <SheetSection
         title={exists ? "Replace recovery kit" : "Create recovery kit"}
         footer={

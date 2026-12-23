@@ -1,12 +1,18 @@
 "use client";
 
-import { Fragment, useId, useReducer } from "react";
+import { Fragment, useEffect, useId, useReducer, useState } from "react";
 import { Copy, Download, Printer } from "lucide-react";
 import {
+  RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
   RECOVERY_KIT_RENEWAL_NOTICE,
 } from "@workspace/calendar-core/product-info";
 import { Checkbox } from "@workspace/ui/components/ui/checkbox";
+import {
+  ConfirmationDialogContent,
+  Dialog,
+  DialogTrigger,
+} from "@workspace/ui/components/ui/dialog";
 import { toast } from "@workspace/ui/lib/toast";
 import { useRecoveryKit } from "@/hooks/use-recovery-kit";
 import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
@@ -20,7 +26,6 @@ import {
 import { PALETTE_INPUT_CLASS } from "./palette-styles";
 
 type KitState =
-  | { stage: "idle" }
   | {
       stage: "password";
       password: string;
@@ -35,16 +40,16 @@ type KitState =
 
 type PasswordState = Extract<KitState, { stage: "password" }>;
 
+/** `creating` and `shown` hold a key that closing would lose for good. */
+export type RecoveryKitStage = "password" | "creating" | "shown";
+
 type KitAction =
-  | { type: "open" }
   | { type: "password"; value: string }
   | { type: "submit" }
   | { type: "fail"; text: string }
   | { type: "created"; recoveryKey: string }
-  | { type: "saved"; value: boolean }
-  | { type: "close" };
+  | { type: "saved"; value: boolean };
 
-const IDLE: KitState = { stage: "idle" };
 const PASSWORD: PasswordState = {
   stage: "password",
   password: "",
@@ -54,8 +59,6 @@ const PASSWORD: PasswordState = {
 
 function reducer(state: KitState, action: KitAction): KitState {
   switch (action.type) {
-    case "open":
-      return PASSWORD;
     case "password":
       return state.stage === "password"
         ? { ...state, password: action.value, error: null }
@@ -82,8 +85,6 @@ function reducer(state: KitState, action: KitAction): KitState {
       return state.stage === "shown"
         ? { ...state, saved: action.value }
         : state;
-    case "close":
-      return IDLE;
   }
 }
 
@@ -298,17 +299,34 @@ function KitPasswordForm({
   );
 }
 
-/** The recovery kit row, or with `onClose` its form alone: creating one needs the current password, and the key is shown once and never kept. */
-export function RecoveryKitSettings({
+/** Starts a dialog around the form in its password field. */
+export function focusPassword(event: Event) {
+  event.preventDefault();
+  if (event.currentTarget instanceof HTMLElement) {
+    event.currentTarget.querySelector("input")?.focus();
+  }
+}
+
+/** Creates a kit behind the current password; the key is shown once and never kept, so its dialog must stay open past the password stage. */
+export function RecoveryKitForm({
+  cancelLabel,
   onClose,
-  onCreated,
+  onStageChange,
 }: {
-  onClose?: () => void;
-  onCreated?: () => void;
+  cancelLabel: string;
+  onClose: () => void;
+  onStageChange: (stage: RecoveryKitStage) => void;
 }) {
-  const { status, create, remove } = useRecoveryKit();
-  const [state, dispatch] = useReducer(reducer, onClose ? PASSWORD : IDLE);
-  const close = onClose ?? (() => dispatch({ type: "close" }));
+  const { status, create } = useRecoveryKit();
+  const [state, dispatch] = useReducer(reducer, PASSWORD);
+  const isKeyAtRisk = state.stage === "shown" || state.pending;
+
+  useEffect(() => {
+    if (!isKeyAtRisk) return;
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", askBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", askBeforeLeaving);
+  }, [isKeyAtRisk]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -318,17 +336,50 @@ export function RecoveryKitSettings({
       return;
     }
     dispatch({ type: "submit" });
+    onStageChange("creating");
     create(state.password).then(
       (recoveryKey) => {
         dispatch({ type: "created", recoveryKey });
-        onCreated?.();
+        onStageChange("shown");
       },
       (error: unknown) => {
         const message = getAccountSettingsErrorMessage(error);
         dispatch({ type: "fail", text: message });
+        onStageChange("password");
         toast.error(message);
       },
     );
+  };
+
+  return state.stage === "shown" ? (
+    <ShownKit
+      recoveryKey={state.recoveryKey}
+      saved={state.saved}
+      dispatch={dispatch}
+      onDone={onClose}
+    />
+  ) : (
+    <KitPasswordForm
+      state={state}
+      replacesKit={status.data?.exists === true}
+      cancelLabel={cancelLabel}
+      dispatch={dispatch}
+      onSubmit={submit}
+      onCancel={onClose}
+    />
+  );
+}
+
+/** The recovery kit row, whose dialog Escape and a click outside close only until a kit is asked for. */
+export function RecoveryKitSettings() {
+  const { status, remove } = useRecoveryKit();
+  const [open, setOpen] = useState(false);
+  const [stage, setStage] = useState<RecoveryKitStage>("password");
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) setStage("password");
+    else if (stage !== "password") return;
+    setOpen(next);
   };
 
   const removeKit = () => {
@@ -351,50 +402,44 @@ export function RecoveryKitSettings({
   };
 
   return (
-    <div>
-      {state.stage === "idle" ? (
-        <PaletteSettingRow
-          label="Recovery kit"
-          description={statusText(status)}
-        >
+    <PaletteSettingRow label="Recovery kit" description={statusText(status)}>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogTrigger asChild>
           <PaletteButton
             variant="secondary"
             aria-label={
               status.data?.exists ? "New recovery kit" : "Recovery kit"
             }
-            onClick={() => dispatch({ type: "open" })}
           >
             {status.data?.exists ? "New kit" : "Create kit"}
           </PaletteButton>
-          {status.data?.exists ? (
-            <PaletteButton
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={removeKit}
-            >
-              Remove
-            </PaletteButton>
-          ) : null}
-        </PaletteSettingRow>
-      ) : null}
-      {state.stage === "password" ? (
-        <KitPasswordForm
-          state={state}
-          replacesKit={status.data?.exists === true}
-          cancelLabel={onClose ? "Not now" : "Cancel"}
-          dispatch={dispatch}
-          onSubmit={submit}
-          onCancel={close}
+        </DialogTrigger>
+        <ConfirmationDialogContent
+          title="Recovery kit"
+          description={
+            stage === "shown"
+              ? RECOVERY_KEY_ONCE_NOTICE
+              : "It resets a forgotten password and keeps your encrypted data."
+          }
+          onOpenAutoFocus={focusPassword}
+          details={
+            <RecoveryKitForm
+              cancelLabel="Cancel"
+              onClose={() => setOpen(false)}
+              onStageChange={setStage}
+            />
+          }
         />
+      </Dialog>
+      {status.data?.exists ? (
+        <PaletteButton
+          variant="destructive"
+          disabled={remove.isPending}
+          onClick={removeKit}
+        >
+          Remove
+        </PaletteButton>
       ) : null}
-      {state.stage === "shown" ? (
-        <ShownKit
-          recoveryKey={state.recoveryKey}
-          saved={state.saved}
-          dispatch={dispatch}
-          onDone={close}
-        />
-      ) : null}
-    </div>
+    </PaletteSettingRow>
   );
 }
