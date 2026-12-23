@@ -50,7 +50,8 @@ async function openMessage(page: Page, subject: string) {
     await page.getByRole("menuitem", { name: "Refresh" }).click();
     await expect(row).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
-  await row.click();
+  // Mail to yourself is a thread, whose counter covers the middle of the row.
+  await row.press("Enter");
   await expect(page.frameLocator('iframe[title="Email body"]').getByText(`${subject} body`)).toBeVisible();
 }
 
@@ -82,7 +83,7 @@ test("an interrupted re-seal of old data finishes on two devices at once without
   loaded.open();
   await cut;
   const interrupted = await leftForSweep();
-  expect(interrupted).toMatchObject({ listItem: written.ideas.length });
+  expect(interrupted).toMatchObject({ listItems: written.ideas.length });
 
   // The first device picks up again while a new one has already read the same rows.
   const other = await browser.newContext({ baseURL: APP_URL });
@@ -154,7 +155,7 @@ test("mail under a replaced key opens on a fresh device by password and by recov
     });
     await expectNoSeriousViolations(device, "mail-older-keys");
 
-    await security.getByRole("button", { name: "Recovery kit", exact: true }).click();
+    await security.getByRole("button", { name: "Create kit", exact: true }).click();
     await security.getByLabel("Current password").fill(olderPassword);
     await security.getByRole("button", { name: "Create recovery kit", exact: true }).click();
     const recoveryKey = (await security.getByLabel("Recovery key", { exact: true }).textContent())?.trim() ?? "";

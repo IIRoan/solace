@@ -11,6 +11,7 @@ import {
   setEncryptionAccountVersion,
 } from "@workspace/calendar-core";
 import { generatePostQuantumMailKey } from "@workspace/calendar-core/mail-key-rotation";
+import { buildVaultEnvelope } from "@workspace/calendar-core/mail-vault-envelope";
 import {
   createE2eeModule,
   decryptNotificationLead,
@@ -23,8 +24,8 @@ import {
 } from "@workspace/e2ee";
 import * as openpgp from "openpgp";
 
-import { createEncryptedMailVault, unlockEncryptedMailVault } from "../../../apps/web/lib/mail/vault-crypto";
-import { argon2idBytes } from "../../../apps/web/lib/mail/vault-kdf";
+import { unlockEncryptedMailVaultWithDerivedKey } from "../../../apps/web/lib/mail/vault-crypto";
+import { argon2idBytes, deriveVaultKeyBytes } from "../../../apps/web/lib/mail/vault-kdf";
 import { API_URL, APP_URL } from "./fixture";
 
 // Node's Web Crypto implements every provider method with other declarations.
@@ -114,7 +115,13 @@ export class OlderAccount {
     });
     const addEvent = async (title: string, start: Date) => {
       const id = newClientEntityId();
-      const content = { title, color: "#7c5c3e" };
+      const content = {
+        title,
+        description: `${title} description`,
+        location: "Playwright room",
+        color: "#7c5c3e",
+        categoryId: null,
+      };
       const times = { start: start.toISOString(), end: new Date(start.getTime() + 3_600_000).toISOString() };
       await this.http.post("/api/events", {
         body: {
@@ -275,33 +282,50 @@ export class OlderAccount {
   async replaceMailKey(): Promise<void> {
     const backup = await this.http.get("/api/mail/account/vault-backup");
     const { secret } = (await this.open(backup.wrappedSecret, "mail-vault-secret")) as { secret: string };
-    const vault = await unlockEncryptedMailVault(backup.encryptedVaultB64, secret, backup.kdfParams);
+    const { kdf, kdfParams } = backup;
+    const keyBytes = await deriveVaultKeyBytes(secret, kdfParams);
+    const vaultKey = await webcrypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+    const vault = await unlockEncryptedMailVaultWithDerivedKey(backup.encryptedVaultB64, vaultKey);
     const createdAt = new Date().toISOString();
     const next = await generatePostQuantumMailKey(
       { userIDs: [{ name: "", email: vault.email }], passphrase: secret },
       openpgp,
     );
-    const fingerprint = (await openpgp.readKey({ armoredKey: next.publicKey })).getFingerprint().toUpperCase();
-    const sealed = await createEncryptedMailVault(
-      {
-        ...vault,
-        publicKeyArmored: next.publicKey,
-        publicKeyFingerprint: fingerprint,
-        encryptedPrivateKeyArmored: next.privateKey,
-        createdAt,
-        previousKeys: [
-          { publicKeyFingerprint: vault.publicKeyFingerprint, privateKeyArmored: vault.encryptedPrivateKeyArmored },
-          ...(vault.previousKeys ?? []),
-        ],
-      },
-      secret,
+    // The API and every correspondent accept only a successor the replaced key certified.
+    const replaced = await openpgp.decryptKey({
+      privateKey: await openpgp.readPrivateKey({ armoredKey: vault.encryptedPrivateKeyArmored }),
+      passphrase: secret,
+    });
+    const certified = await (await openpgp.readKey({ armoredKey: next.publicKey })).signPrimaryUser([replaced]);
+    const publicKeyArmored = certified.armor();
+    const fingerprint = certified.getFingerprint().toUpperCase();
+    const rotated = {
+      ...vault,
+      publicKeyArmored,
+      publicKeyFingerprint: fingerprint,
+      encryptedPrivateKeyArmored: next.privateKey,
+      createdAt,
+      previousKeys: [
+        { publicKeyFingerprint: vault.publicKeyFingerprint, privateKeyArmored: vault.encryptedPrivateKeyArmored },
+        ...(vault.previousKeys ?? []),
+      ],
+    };
+    const iv = webcrypto.getRandomValues(new Uint8Array(12));
+    const sealed = await webcrypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      vaultKey,
+      new TextEncoder().encode(JSON.stringify(rotated)),
     );
+    const base64 = (bytes: Uint8Array | ArrayBuffer) => Buffer.from(new Uint8Array(bytes)).toString("base64");
+    const envelope = buildVaultEnvelope(backup.vaultVersion, base64(iv), base64(sealed));
     await this.http.post("/api/mail/account/key-rotation", {
       body: {
-        ...sealed,
+        encryptedVaultB64: base64(new TextEncoder().encode(JSON.stringify(envelope))),
+        kdf,
+        kdfParams,
         createdAt,
         fingerprint,
-        publicKeyArmored: next.publicKey,
+        publicKeyArmored,
         vaultVersion: backup.vaultVersion,
         wrappedSecret: backup.wrappedSecret,
         wrapAlgorithm: backup.wrapAlgorithm ?? "",

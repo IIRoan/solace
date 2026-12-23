@@ -50,6 +50,7 @@ import type { UserKeyVault } from "./native-vault-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import { accountWithHistory } from "../../../../../packages/e2ee/src/__tests__/account-key-fixture";
 import { createE2eeModule, parseEncryptedJsonPayload } from "@workspace/e2ee";
+import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
 import { loadStalwart110MailFixtures } from "../../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
 jest.mock("react-native", () => ({
@@ -738,7 +739,7 @@ it("moves the saved keys to the current account key once, and asks nothing for a
   if (!session) throw new Error("Synthetic session missing");
   setActiveE2eeSession({
     ...session,
-    accountKey: await accountWithHistory(createE2eeModule(crypto), session.accountKey),
+    accountKey: await accountWithHistory(createE2eeModule(createNativeCryptoProvider()), session.accountKey),
   });
   await resealSavedMailKeys();
   expect(version()).toBe(2);
