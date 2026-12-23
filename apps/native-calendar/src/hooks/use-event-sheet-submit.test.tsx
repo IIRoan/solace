@@ -127,6 +127,32 @@ it("counts a failed event as unsaved work until it is opened again or knowingly 
   expect(client.isMutating()).toBe(0);
 });
 
+it("waits for an answer without a timer that restarts itself at once", async () => {
+  mockApi.createEvent.mockRejectedValue(new Error("offline"));
+  open({ type: "create" });
+  const timers = jest.spyOn(globalThis, "setTimeout");
+  await act(async () => {
+    submit(submission);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
+  expect(client.isMutating()).toBe(1);
+  expect(timers.mock.calls.filter(([, delay]) => !delay).length).toBeLessThan(10);
+  timers.mockRestore();
+});
+
+it("offers an edit of a deleted event back as a new one, without the guests who were already invited", async () => {
+  const gone = { statusCode: 404, code: "EVENT_NOT_FOUND", error: "Not Found", message: "Event not found or access denied" };
+  mockApi.updateEvent.mockRejectedValue(gone);
+  const old = { email: "old@example.com", role: "attendee" as const };
+  const added = { email: "new@example.com", role: "attendee" as const, invite: true as const };
+  open({ type: "edit", eventId: event.id });
+  await act(async () => submit({ ...submission, fields: { ...submission.fields, participants: [old, added] } }));
+  mockToast.mock.calls[0]?.[2]?.action?.onPress();
+  const reopened = onReopen.mock.calls[0]?.[0];
+  expect(reopened).toMatchObject({ type: "create", eventId: expect.stringMatching(/^[0-9a-f]{32}$/), draft: { fields: { title: "Dentist", participants: [added] } } });
+  expect(reopened?.type === "create" && reopened.draft?.error).toBe("This event is no longer available. Save to add it as a new event, and invite its guests again.");
+});
+
 it("offers a failed edit back with its scope and listeners", async () => {
   mockApi.updateEvent.mockRejectedValue(new Error("offline"));
   const listeners = { onSaved: jest.fn(), onDeleted: jest.fn() };

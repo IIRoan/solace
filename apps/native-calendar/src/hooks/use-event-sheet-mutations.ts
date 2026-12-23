@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getErrorMessage,
   isApiError,
+  isEventNotFoundError,
+  resolveRecurringEventTarget,
   storedEventId,
   type CalendarEvent,
   type RecentContactContext,
@@ -46,8 +48,8 @@ import { useRestoreTrashedEvent } from "./use-event-trash";
 /** A write carries what it needs, because its sheet has closed and may show another event by the time it settles. */
 interface EventWrite extends EventFormSubmission {
   onSaved?: (event: CalendarEvent) => void;
-  /** Hears why the event was not saved, so what was typed can be offered back; `neverStored` when its create had failed too. */
-  onFailed: (message: string, neverStored: boolean) => void;
+  /** Hears why the event was not saved, so what was typed can be offered back, and why there is nothing to change when that is so. */
+  onFailed: (message: string, missing?: "never-stored" | "deleted") => void;
 }
 
 export interface CreateEventWrite extends EventWrite {
@@ -70,12 +72,25 @@ interface EventSaveContext {
   ) => void;
 }
 
-/** The id is this device's own, so a conflict means an earlier try stored the event and only its answer was lost. */
+/** Ids under which a create of this device was stored, or may have been because its answer was lost. */
+const possiblyStored = new Set<string>();
+
+function isRefused(error: unknown): boolean {
+  return isApiError(error) && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
+}
+
+/** A conflict on a repeated create means its earlier try was stored; on a first one another device made the event, as for a date of a list. */
 async function createOrFinishEvent({ request, eventId }: CreateEventWrite) {
   try {
-    return await calendarApiService.createEvent(request, eventId);
+    const created = await calendarApiService.createEvent(request, eventId);
+    possiblyStored.add(eventId);
+    return created;
   } catch (error) {
+    if (!isRefused(error)) possiblyStored.add(eventId);
     if (!isApiError(error) || error.statusCode !== 409) throw error;
+    if (!possiblyStored.has(eventId)) {
+      throw new Error("This event is already in your calendar. Open it there to change it.");
+    }
     // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
     const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));
     return calendarApiService.updateEvent(eventId, { ...request, ...(participants ? { participants } : {}) });
@@ -132,7 +147,7 @@ export function useCreateEventMutation({
       // The server can have stored it before the answer was lost, so what is on screen is read again.
       const outcome = { failed: true, touched: [context.write.event] };
       if (!settleEventWrite(queryClient, context.write, outcome)) return;
-      onFailed(getErrorMessage(err, "Failed to create event"), true);
+      onFailed(getErrorMessage(err, "Failed to create event"), "never-stored");
     },
   });
 }
@@ -149,14 +164,18 @@ export function useUpdateEventMutation({
     scope: EVENT_WRITES,
     mutationFn: async ({ event: shown, editScope, newEventId, request, reminders }: UpdateEventWrite) => {
       const event = currentEvent(queryClient, shown, editScope);
+      const { recurrence: _rule, ...content } = request;
+      // An occurrence opened as part of its series carries that series' rule, and may have a row of its own by now.
+      const isOccurrence = editScope === "this_only" && !resolveRecurringEventTarget(shown)?.detachedEventId;
+      const updates = isOccurrence ? content : request;
       const saved = editScope
         ? await persistRecurringEventEdit(calendarApiService, {
             event,
             scope: editScope,
-            updates: request,
+            updates,
             newEventId,
           })
-        : await calendarApiService.updateEvent(event.id, request);
+        : await calendarApiService.updateEvent(event.id, updates);
       await persistEventReminderNotifications(
         saved.id,
         request.title,
@@ -203,10 +222,11 @@ export function useUpdateEventMutation({
     onError: (err: unknown, { editScope, onFailed }, context) => {
       if (!context) return;
       const { write } = context;
-      const neverStored = wasNeverStored(write);
+      const isGone = !editScope && isEventNotFoundError(err);
+      const missing = wasNeverStored(write) ? "never-stored" : isGone ? "deleted" : undefined;
       const outcome = { failed: true, touched: [editScope ? undefined : write.event] };
       if (!settleEventWrite(queryClient, write, outcome)) return;
-      onFailed(getErrorMessage(err, "Failed to update event"), neverStored);
+      onFailed(getErrorMessage(err, "Failed to update event"), missing);
     },
   });
 }

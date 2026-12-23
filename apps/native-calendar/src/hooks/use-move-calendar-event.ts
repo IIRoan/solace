@@ -9,6 +9,7 @@ import {
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { calendarApiService } from "@workspace/native-core/lib/api";
+import { toastOperationWarnings } from "@workspace/native-core/lib/operation-warnings";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { KitEventMove } from "@/components/calendar/calendar-kit-adapter";
 import { findCachedEvent, optimisticallyPatchEvent } from "@/lib/optimistic-events";
@@ -80,15 +81,17 @@ export function useMoveCalendarEvent(timezone: string) {
 
   const { mutate } = useMutation({
     scope: EVENT_WRITES,
-    mutationFn: ({ event: shown, scope, start, end }: EventTimeChange) => {
-      const event = currentEvent(queryClient, shown, scope);
-      return scope
-        ? persistRecurringEventEdit(calendarApiService, {
-            event,
+    mutationFn: async ({ event: shown, scope, start, end }: EventTimeChange) => {
+      // What Undo goes back to: the place on screen can be one an earlier, failed move never got stored.
+      const before = currentEvent(queryClient, shown, scope);
+      const saved = scope
+        ? await persistRecurringEventEdit(calendarApiService, {
+            event: before,
             scope,
             updates: { start, end },
           })
-        : calendarApiService.updateEvent(event.id, { start, end, timezone });
+        : await calendarApiService.updateEvent(before.id, { start, end, timezone });
+      return { saved, before };
     },
     onMutate: async ({ event, scope, start, end }) => {
       const write = beginEventWrite(queryClient, event, scope);
@@ -98,10 +101,10 @@ export function useMoveCalendarEvent(timezone: string) {
       });
       return { write };
     },
-    onSuccess: (saved, change, { write }) => {
+    onSuccess: ({ saved, before }, change, { write }) => {
       const outcome = editedEventOutcome(write, change.scope, saved, change);
       if (!settleEventWrite(queryClient, write, outcome)) return;
-      const undo = change.undoing ? null : undoTimeChange(change, saved);
+      const undo = change.undoing ? null : undoTimeChange({ ...change, event: before }, saved);
       toast(
         doneMessage(change),
         "success",
@@ -109,6 +112,7 @@ export function useMoveCalendarEvent(timezone: string) {
           ? { action: { label: "Undo", onPress: () => undoMove(undo, write) } }
           : undefined,
       );
+      toastOperationWarnings(toast, saved);
     },
     onError: (err: unknown, { scope, resized }, context) => {
       if (!context) return;
