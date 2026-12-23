@@ -15,6 +15,7 @@ import {
   getInvitationAnswerNotice,
   getSenderNotice,
   MASKED_REPLY_KEYWORD,
+  replyTargetName,
   resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
@@ -176,6 +177,7 @@ describe("getSenderNotice", () => {
   it("warns again for a saved reply to such mail, whatever address it was saved with", () => {
     const draft = { from: [{ email: "alex@solace.test" }], to: [shop], keywords: { $draft: true, [MASKED_REPLY_KEYWORD]: true } };
     expect(answersMaskedAddress(identities, draft)).toBe(true);
+    expect(answersMaskedAddress(identities, { ...draft, keywords: { $seen: true, [MASKED_REPLY_KEYWORD]: true } })).toBe(true);
     expect(answersMaskedAddress(identities, { ...draft, keywords: { $draft: true } })).toBe(false);
     expect(answersMaskedAddress(identities, received({ to: [{ email: MASKED }] }))).toBe(true);
     expect(answersMaskedAddress(identities, null)).toBe(false);
@@ -210,6 +212,7 @@ it("names the masked address that is on a list, but the real one an unsubscribe 
   expect(unsubscribeAddress(identities, message, { type: "one-click", url })).toBe(MASKED);
   expect(unsubscribeAddress(identities, message, { type: "mailto", to: "leave@shop.example", subject: "", body: "" })).toBe("alex@solace.test");
   expect(unsubscribeAddress(identities, received({ to: [{ email: "alex+a@solace.test" }] }), { type: "one-click", url })).toBe("alex+a@solace.test");
+  expect(unsubscribeAddress(identities, received({ to: [{ email: "news@list.example" }], ...sentTo("alex+news@solace.test") }), { type: "one-click", url })).toBe("alex+news@solace.test");
   expect(unsubscribeAddress([], message, { type: "mailto", to: "leave@shop.example", subject: "", body: "" })).toBeNull();
 });
 
@@ -257,6 +260,21 @@ describe("own addresses in replies", () => {
   it("treats plus addresses as one mailbox only on Solace", () => {
     expect(solaceMailboxAddress("Mira+News@Solace.Test")).toBe("mira@solace.test");
     expect(solaceMailboxAddress("mira+news@example.com")).toBe("mira+news@example.com");
+  });
+});
+
+describe("replyTargetName", () => {
+  const input = { fromEmail: alex.email, identities };
+  const ann = { email: "ann@example.com", name: "Ann Peer" };
+
+  it.each([
+    ["the sender of a received message", { from: [ann], to: [alex] }, "Ann Peer"],
+    ["the address when the sender has no name", { from: [{ email: "Ann@Example.com" }], to: [alex] }, "ann@example.com"],
+    ["Reply-To instead of the sender", { from: [ann], replyTo: [{ email: "desk@example.com" }], to: [alex] }, "desk@example.com"],
+    ["the recipient of the user's own message", { from: [alex], to: [ann] }, "Ann Peer"],
+    ["nobody when the user wrote only to themselves", { from: [alex], to: [alex] }, null],
+  ])("names %s", (_, message, name) => {
+    expect(replyTargetName(message, input)).toBe(name);
   });
 });
 

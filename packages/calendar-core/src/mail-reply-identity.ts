@@ -158,8 +158,12 @@ export function unsubscribeAddress(
   message: ReplySourceMessage,
   target: MailUnsubscribeTarget,
 ): string | null {
+  const listed =
+    target.type === "one-click"
+      ? (receivedMaskedAddress(identities, message) ?? findMailSenderByAddress(identities, getOriginalRecipient(message))?.email)
+      : null;
   return (
-    (target.type === "one-click" ? receivedMaskedAddress(identities, message) : null) ??
+    listed ??
     findMailSender(identities, resolveMessageReplyFrom(identities, message)?.identityId)?.email ??
     null
   );
@@ -174,8 +178,8 @@ export function answersMaskedAddress(
   message: (ReplySourceMessage & { keywords?: Record<string, boolean> }) | null | undefined,
 ): boolean {
   if (!message) return false;
-  if (message.keywords?.$draft) return message.keywords[MASKED_REPLY_KEYWORD] === true;
-  return receivedMaskedAddress(identities, message) !== null;
+  if (message.keywords?.[MASKED_REPLY_KEYWORD]) return true;
+  return !message.keywords?.$draft && receivedMaskedAddress(identities, message) !== null;
 }
 
 /** Said before sending whenever the address the user expects to write from can't send; null when it can. */
@@ -279,4 +283,17 @@ export function resolveMessageReplyRecipients(
   return input.mode === "reply-all"
     ? resolveReplyAllRecipients(recipientsInput)
     : { to: resolveReplyRecipients(recipientsInput), cc: [] };
+}
+
+/** Who a reply goes to first, by name when the message gives one; null when nobody else is on it. */
+export function replyTargetName(
+  message: ReplySourceMessage,
+  input: { fromEmail?: string | null; identities?: readonly { email: string }[] },
+): string | null {
+  const email = resolveMessageReplyRecipients(message, { mode: "reply", ...input }).to[0];
+  if (!email) return null;
+  const named = [message.replyTo, message.from, message.to, message.cc]
+    .flatMap((list) => list ?? [])
+    .find((address) => address.email?.toLowerCase() === email && address.name?.trim());
+  return named?.name?.trim() || email;
 }

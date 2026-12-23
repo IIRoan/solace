@@ -6,6 +6,7 @@ import {
   getSenderNotice,
   getSimpleLoginForward,
   isPlusSender,
+  replyTargetName,
   resolveMessageReplyFrom,
 } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
@@ -47,9 +48,11 @@ export function MessageReaderReplyBar({
     autoResizeTextarea,
     isBusy,
     canReply,
-    props: { onSendReply, identities = [] },
+    props: { onSendReply, accountEmail, identities = [] },
   } = controller;
-  const { senderEmail, senderName } = view;
+  // Reply-To can name someone other than the sender.
+  const replyTo =
+    replyTargetName(view.message, { fromEmail: accountEmail, identities }) || view.senderName || view.senderEmail;
   const sender =
     findMailSender(identities, resolveMessageReplyFrom(identities, view.message)?.identityId) ?? identities[0];
   const replyingAs =
@@ -91,7 +94,7 @@ export function MessageReaderReplyBar({
             <span className="min-w-0 truncate text-[13.5px] text-[var(--text-secondary)]">
               Reply to{" "}
               <span className="font-medium text-[var(--text-primary)]">
-                {senderName || senderEmail}
+                {replyTo}
               </span>
               {replyingAs ? (
                 <>
@@ -133,7 +136,7 @@ export function MessageReaderReplyBar({
             rows={3}
             style={{ minHeight: "4.5rem" }}
             className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-            aria-label={`Reply to ${senderName || senderEmail}${replyingAs ? ` as ${replyingAs}` : ""}`}
+            aria-label={`Reply to ${replyTo}${replyingAs ? ` as ${replyingAs}` : ""}`}
             aria-describedby={senderNotice ? "reply-sender-notice" : undefined}
             disabled={isBusy || isSendingReply}
           />
@@ -234,7 +237,7 @@ export function MessageReaderReplyBar({
           </div>
         </div>
       ) : (
-        <CollapsedReplyBar controller={controller} view={view} />
+        <CollapsedReplyBar controller={controller} view={view} replyTo={replyTo} />
       )}
     </div>
   );
@@ -243,13 +246,15 @@ export function MessageReaderReplyBar({
 function CollapsedReplyBar({
   controller,
   view,
+  replyTo,
 }: {
   controller: MessageReaderController;
   view: MessageReaderViewModel;
+  replyTo: string;
 }) {
   const { fileInputRef, dispatchMessageUi, isBusy, isMobile, canReply, props } = controller;
   const { onForward, onMove, onDelete } = props;
-  const { senderEmail, senderName, otherMailboxes, isInTrash } = view;
+  const { otherMailboxes, isInTrash } = view;
   const expandReply = () =>
     dispatchMessageUi({ type: "patch", patch: { isReplyExpanded: true } });
 
@@ -262,7 +267,7 @@ function CollapsedReplyBar({
           onClick={expandReply}
           className="h-full min-w-0 flex-1 cursor-text truncate rounded-[inherit] pl-5 text-left text-[15.5px] text-muted-foreground max-md:text-base"
         >
-          Reply to {senderName || senderEmail}…
+          Reply to {replyTo}…
         </button>
         <ReaderActionIcon
           disabled={!canReply}

@@ -1550,6 +1550,14 @@ describe("MessageReader — reply bar", () => {
     expect(notice?.textContent).toBe("You got this at a masked address, which can't send. The recipient will see bob@solace.test.");
   });
 
+  it("names who the reply goes to when Reply-To is not the sender", () => {
+    render({ message: { ...baseMessage, replyTo: [{ email: "support@example.org" }] } as any });
+    expect(container.querySelector("button[data-test='message-reply']")?.textContent).toBe("Reply to support@example.org…");
+    expandReplyBar();
+    expect(container.querySelector("textarea[aria-label='Reply to support@example.org']")).not.toBeNull();
+    expect(container.textContent).toContain("Reply to support@example.org");
+  });
+
   it("accepts text input in reply bar", () => {
     render();
     expandReplyBar();
