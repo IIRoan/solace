@@ -96,13 +96,15 @@ appId: ${APP_ID}
 - runFlow:
     file: ../common/select-settings-page.yaml
     env:
-      PAGE: mail-list
+      PAGE: mail
+- tapOn: "Message list.*"
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element: 15 seconds
     direction: DOWN
 - waitForAnimationToEnd
 - tapOn: 15 seconds
-- runFlow: ../common/back-to-settings.yaml
+- waitForAnimationToEnd
 - runFlow: ../common/close-sheet.yaml
 - runFlow:
     file: ../common/open-mail-row.yaml
