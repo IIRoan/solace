@@ -81,7 +81,8 @@ async function openMailbox(base: string, user: string) {
       ["Email/query", { accountId, filter: { inMailbox: mailbox(role) } }],
       ["Email/get", { accountId, "#ids": { resultOf: "0", name: "Email/query", path: "/ids" }, properties: ["subject", "from", "to", "header:Return-Path:asRaw"] }],
     );
-    return list as { subject: string; from: { email: string }[]; to: { email: string }[]; "header:Return-Path:asRaw": string }[];
+    // Exactly the properties asked for above.
+    return list as unknown as { subject: string; from: { email: string }[]; to: { email: string }[]; "header:Return-Path:asRaw": string }[];
   };
   const received = (subject: string) =>
     waitUntil(async () => {

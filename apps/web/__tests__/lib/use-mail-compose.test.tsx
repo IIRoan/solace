@@ -408,7 +408,8 @@ describe("useMailCompose", () => {
     });
 
     await act(async () => {
-      getMailComposeBridge()?.acknowledgeSavedDraft();
+      const bridge = getMailComposeBridge();
+      bridge?.acknowledgeSavedDraft(bridge.getDraft());
     });
 
     expect(getMailComposeBridge()?.isComposeDirty()).toBe(false);

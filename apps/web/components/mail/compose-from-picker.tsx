@@ -76,11 +76,11 @@ function PlusSenderField({ base, onUse }: { base: JmapIdentity; onUse: (senderId
             spellCheck={false}
             aria-invalid={error ? true : undefined}
             aria-describedby={`${id}-help`}
-            className="min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground max-md:text-base"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent text-foreground placeholder:text-muted-foreground max-md:text-base"
           />
           <span aria-hidden className="max-w-[40%] shrink-0 truncate text-muted-foreground">@{domain}</span>
         </div>
-        <Button type="button" size="sm" variant="secondary" onClick={use}>
+        <Button type="button" size="sm" variant="outline" onClick={use}>
           {PLUS_SENDER_LABELS.use}
         </Button>
       </div>

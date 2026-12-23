@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
 import {
   MailComposeProvider,
   useMailCompose,
@@ -244,6 +244,57 @@ describe("useComposeDraftAutosave", () => {
     });
     expect(saveDraft).toHaveBeenCalledTimes(2);
     expect(status()).toBe("saved");
+  });
+
+  it("keeps what was typed during a save as unsaved", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    let finishSave: (draftId: string) => void = () => {};
+    saveDraft.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+
+    await act(async () => {
+      root.render(
+        <MailComposeProvider
+          identities={[
+            { id: "identity-1", email: "alice@solace.onl", name: "Alice" },
+          ]}
+          mailServerLimits={fallbackMailServerLimits}
+          quoteDateOptions={{ timeFormat: "24h" }}
+        >
+          <ChromeProbe onReady={(value) => { chrome = value; }} />
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => {
+      chrome!.setIsComposeOpen(true);
+      compose!.setComposeTo("bob@example.com");
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await flush();
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      compose!.setComposeSubject("Typed while saving");
+    });
+    await act(async () => {
+      finishSave("draft-2");
+      await flush();
+    });
+    expect(getMailComposeBridge()?.isComposeDirty()).toBe(true);
+
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await flush();
+    });
+    expect(saveDraft).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ subject: "Typed while saving" }));
+    expect(getMailComposeBridge()?.isComposeDirty()).toBe(false);
   });
 
   it("settles before a send without sealing a throwaway draft", async () => {

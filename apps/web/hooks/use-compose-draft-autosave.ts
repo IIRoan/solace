@@ -157,7 +157,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
       bridge.setDraftId(savedDraftId);
       lastSavedDataRef.current = payloadKey;
-      bridge.acknowledgeSavedDraft();
+      bridge.acknowledgeSavedDraft(draft);
       bridge.setDraftSaveStatus("saved");
       window.setTimeout(() => {
         bridge.setDraftSaveStatus("idle");

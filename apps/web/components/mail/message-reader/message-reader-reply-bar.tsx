@@ -133,7 +133,7 @@ export function MessageReaderReplyBar({
             rows={3}
             style={{ minHeight: "4.5rem" }}
             className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-            aria-label={`Reply to ${senderName || senderEmail}`}
+            aria-label={`Reply to ${senderName || senderEmail}${replyingAs ? ` as ${replyingAs}` : ""}`}
             aria-describedby={senderNotice ? "reply-sender-notice" : undefined}
             disabled={isBusy || isSendingReply}
           />

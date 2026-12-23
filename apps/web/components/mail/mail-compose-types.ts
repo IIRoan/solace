@@ -63,7 +63,7 @@ export type MailComposeBridge = {
   isComposeDirty: () => boolean;
   /** True once the user typed beyond the seeded signature/quote; empty composes never become drafts. */
   hasUserContent: () => boolean;
-  acknowledgeSavedDraft: () => void;
+  acknowledgeSavedDraft: (saved: ComposeDraft) => void;
   getDraftIdRef: () => string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;

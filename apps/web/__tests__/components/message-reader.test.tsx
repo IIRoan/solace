@@ -1539,6 +1539,7 @@ describe("MessageReader — reply bar", () => {
     render({ identities, message: { ...baseMessage, to: [{ email: "bob+shop@solace.test" }] } });
     expandReplyBar();
     expect(container.textContent).toContain("Reply to Alice Smith as bob+shop@solace.test");
+    expect(container.querySelector("textarea[aria-label='Reply to Alice Smith as bob+shop@solace.test']")).not.toBeNull();
     render({
       identities,
       message: { ...baseMessage, id: "msg-2", to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }] },

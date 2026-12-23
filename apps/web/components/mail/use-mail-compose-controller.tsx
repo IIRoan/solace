@@ -159,8 +159,9 @@ export function useMailComposeController({
     draftRef.current = draft;
   }, [draft]);
 
-  const acknowledgeSavedDraft = () => {
-    baselineRef.current = buildComposeSnapshot(draftRef.current);
+  // Takes what was saved, because the text may have changed while the save was under way.
+  const acknowledgeSavedDraft = (saved: ComposeDraft) => {
+    baselineRef.current = buildComposeSnapshot(saved);
   };
 
   const isComposeDirty = () => {
