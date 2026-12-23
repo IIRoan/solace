@@ -1,5 +1,5 @@
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import { buildMailboxThreadRows } from "@workspace/calendar-core";
+import { buildMailboxThreadRows, isUnsentDraft } from "@workspace/calendar-core";
 import {
   buildMailPreviewSnippet,
   ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER,
@@ -48,7 +48,7 @@ export function getSecondaryThreadMessages(
 ): JmapEmailMessage[] {
   const secondary: JmapEmailMessage[] = [];
   for (const threadMessage of threadMessages) {
-    if (threadMessage.id !== latestMessageId) {
+    if (threadMessage.id !== latestMessageId && !isUnsentDraft(threadMessage)) {
       secondary.push(threadMessage);
     }
   }

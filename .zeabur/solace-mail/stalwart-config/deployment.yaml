@@ -37,9 +37,38 @@ spec:
           type: RuntimeDefault
       # A changed plan replaces the pod, and a plan that fails is never followed by a reload.
       initContainers:
+        - name: render
+          image: cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05
+          command: [node, /plan/render-plan.mts, /plan/plan.ndjson, /rendered/plan.ndjson]
+          env:
+            # Without this Secret the Discord alerts are left out and the rest of the plan still applies.
+            - name: STALWART_DISCORD_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: stalwart-discord
+                  key: WEBHOOK_URL
+                  optional: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: plan
+              mountPath: /plan
+              readOnly: true
+            - name: rendered
+              mountPath: /rendered
         - name: apply
           image: ghcr.io/stalwartlabs/cli:2.0.1@sha256:4380a49b2bcd46094b8e2aa022d9ed94dc36b9dee004d74e9fb94d0668d7360b
-          args: [apply, --file, /plan/plan.ndjson]
+          args: [apply, --file, /rendered/plan.ndjson]
           env:
             - name: HOME
               value: /tmp
@@ -63,8 +92,8 @@ spec:
               drop: [ALL]
             readOnlyRootFilesystem: true
           volumeMounts:
-            - name: plan
-              mountPath: /plan
+            - name: rendered
+              mountPath: /rendered
               readOnly: true
             - name: tmp
               mountPath: /tmp
@@ -116,5 +145,10 @@ spec:
         - name: plan
           configMap:
             name: stalwart-config
+        # The rendered plan holds the webhook address, so it stays off the node's disk.
+        - name: rendered
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         - name: tmp
           emptyDir: {}

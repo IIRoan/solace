@@ -8,5 +8,5 @@
 {"@type":"update","object":"Http","value":{"rateLimitAnonymous":null,"rateLimitAuthenticated":null}}
 {"@type":"upsert","object":"OAuthClient","matchOn":["clientId"],"value":{"solace-mail-bridge":{"clientId":"solace-mail-bridge","description":"Solace mail backend bridge","redirectUris":{"http://localhost:4001/api/mail/oauth/stalwart/callback":true},"scopes":{"mail":true,"settings":true}}}}
 {"@type":"upsert","object":"MtaInboundThrottle","matchOn":["description"],"value":{"throttle-rcpt":{"enable":false,"description":"Sender address to recipient throttle","key":{"senderDomain":true,"rcpt":true},"match":{"match":{},"else":"true"},"rate":{"count":25,"period":3600000}},"throttle-ip":{"enable":false,"description":"Sender IP throttle","key":{"remoteIp":true},"match":{"match":{},"else":"true"},"rate":{"count":5,"period":1000}}}}
-{"@type":"update","object":"Email","value":{"maxSubmissions":20000}}
+{"@type":"update","object":"Email","value":{"maxSubmissions":20000,"maxMaskedAddresses":100}}
 {"@type":"update","object":"Encryption","value":{"atRestEnable":true,"gatewayEnable":false,"harvestKeys":{"match":{},"else":"false"}}}

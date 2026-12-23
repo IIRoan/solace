@@ -9,7 +9,6 @@ import {
   isUnconfirmedMailSend,
   MailRecipientsRefusedError,
   refusedRecipientsNotice,
-  buildReplyContext,
   canSendCompose,
   extractComposeInlineImages,
   getEmbeddedImagesSizeError,
@@ -144,12 +143,8 @@ export function useComposeSend({
   const announceHeldSend = useHeldSendToast(runtime, onRestore);
   const preparingRef = useRef(false);
   const [preparing, setPreparing] = useState(false);
-  const { to, cc, bcc, subject, body, attachments } = form;
+  const { to, cc, bcc, subject, body, attachments, replyContext } = form;
   const htmlBody = settings.plainTextMode ? "" : form.htmlBody;
-  const replyContext =
-    sourceMessage && (mode === "reply" || mode === "reply-all")
-      ? buildReplyContext(sourceMessage)
-      : null;
 
   const reportSendFailure = (err: unknown) => setError(mailErrorMessage(err, "Failed to send message"));
   /** Compose is gone, so the message waits in a toast that reopens it as it was. */
@@ -227,6 +222,7 @@ export function useComposeSend({
           identityId,
           sendAt: sendAt ?? null,
           draftId,
+          replyContext,
           ...failure,
         },
       });

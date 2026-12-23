@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { beforeAll, describe, expect, it } from "@jest/globals";
 import { TEXT_LINK_LIMIT } from "@workspace/calendar-core/mail-links";
 
 import { prepareMailReader, type MailLinkRewrite } from "./prepare";
@@ -262,15 +262,29 @@ describe("prepareMailReader appearance", () => {
 });
 
 describe("prepareMailReader on hostile input", () => {
-  const SIZE = 64 * 1024;
-  // Linear work on 64 KB takes well under a second in jsdom; a quadratic scan takes minutes.
+  const elapsed = (work: () => unknown) => {
+    const started = performance.now();
+    work();
+    return performance.now() - started;
+  };
+  // Nearly all of the time is jsdom's, so the limit is a multiple of its bare parse on this machine and never of our own code.
+  let jsdomParse = 0;
+  beforeAll(() => {
+    const harmless = "<p>x</p>".repeat(64 * 1024);
+    jsdomParse = Math.min(elapsed(() => parse(harmless)), elapsed(() => parse(harmless)));
+  }, 60_000);
+
   it.each(["<a x", "<style>", "<img src=x", "<!--", "<table>", "a@b.co ", "On Mon, Ada wrote:<br>", '<span style="background:#fff;padding:1px">'])(
     "%j repeated stays linear",
     (unit) => {
-      const html = unit.repeat(Math.ceil(SIZE / unit.length));
-      const started = performance.now();
-      prepare(html, { appIsDark: true, blockRemoteImages: true, blockTrackingPixels: true });
-      expect(performance.now() - started).toBeLessThan(5000);
+      const html = unit.repeat(Math.ceil((64 * 1024) / unit.length));
+      const limit = jsdomParse * 5;
+      let fastest = Infinity;
+      // A busy machine can stall one run, but slow code is slow in all three.
+      for (let run = 0; run < 3 && fastest >= limit; run += 1) {
+        fastest = Math.min(fastest, elapsed(() => prepare(html, { appIsDark: true, blockRemoteImages: true, blockTrackingPixels: true })));
+      }
+      expect(fastest).toBeLessThan(limit);
     },
     60_000,
   );
