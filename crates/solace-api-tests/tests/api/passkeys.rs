@@ -1,13 +1,14 @@
 //! Passkeys (better-auth passkey plugin wire format), the passkey step-up, the native bridge endpoints and one-time tokens.
 
 use serde_json::{Value, json};
-use solace_api_tests::client::{Agent, ApiResponse, ResponseResult};
+use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_tests::seed::passkey_sign_in;
 use solace_api_tests::webauthn::SoftPasskey;
 use solace_api_types::auth::{SessionWithUser, StatusFlag};
 
 use crate::helpers::{
-    TestApp, TestUser, auth_error, count, ok, set_cookies_named, signed_cookie_token,
+    TestApp, TestUser, auth_error, count, expect_step_up_required, ok, set_cookies_named,
+    signed_cookie_token,
 };
 
 const STEP_UP_COOKIE: &str = "solace-passkey-step-up";
@@ -87,18 +88,6 @@ async fn signed_in_without_passkey(app: &TestApp, user: &TestUser) -> Agent {
         .await
         .expect_status(200));
     agent
-}
-
-fn expect_step_up_required(response: &ApiResponse) {
-    let body = response
-        .expect_error(403, "Forbidden", "Passkey verification required.")
-        .expect("403 envelope");
-    assert_eq!(
-        body["details"],
-        json!({"code": "PASSKEY_STEP_UP_REQUIRED"}),
-        "{body}"
-    );
-    assert!(body.get("requestId").is_none(), "{body}");
 }
 
 /// With this step-up cookie (or none), neither an app route nor the get-session renewal grants step-up.

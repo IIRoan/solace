@@ -1,9 +1,15 @@
 //! `/api/calendars`: calendars and delete actions.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::common::{CalendarId, Timestamp, UserId};
+use crate::common::{CalendarId, EncryptionState, Timestamp, UserId};
+
+crate::text_enums!(
+    /// `subscribed` and `public_holiday` calendars mirror a feed and are read-only.
+    CalendarKind { Owned = "owned", Subscribed = "subscribed", PublicHoliday = "public_holiday" }
+    DeleteCalendarAction { DeleteEvents = "delete_events", MoveEvents = "move_events" }
+);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -16,10 +22,10 @@ pub struct Calendar {
     /// A JSON array of blind-index tokens, stored as text.
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
-    pub kind: String,
+    pub kind: CalendarKind,
     pub is_public: bool,
     pub is_visible: bool,
     pub is_default: bool,
@@ -88,11 +94,12 @@ pub struct UpdateCalendarRequest {
 }
 
 /// Query of `DELETE /api/calendars/:id`; `action` is `delete_events` (default) or `move_events`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct DeleteCalendarQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action: Option<String>,
+    pub action: Option<DeleteCalendarAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_calendar_id: Option<CalendarId>,
 }
@@ -104,5 +111,5 @@ pub struct CalendarDeleteResult {
     pub message: String,
     pub deleted_calendar_id: CalendarId,
     pub events_affected: i64,
-    pub action: String,
+    pub action: DeleteCalendarAction,
 }

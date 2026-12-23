@@ -156,7 +156,7 @@ export type MailSecurityNoticeInput = {
   readState: MailReadState;
   messageContext?: MailMessageContext;
   senderKeyTrustState?: MailSenderKeyTrustState;
-  message?: UnsignedMailFields;
+  message?: UnsignedMailFields | null;
 };
 
 export type MailSignatureNoticeInput = Partial<
@@ -164,7 +164,7 @@ export type MailSignatureNoticeInput = Partial<
 >;
 
 /** Null for outside senders. Headers can be forged, so every reason says the sender is not confirmed. */
-function getUnsignedSolaceMailNotice(message: UnsignedMailFields | undefined) {
+function getUnsignedSolaceMailNotice(message: UnsignedMailFields | null | undefined) {
   if (!message?.from?.some((sender) => isSolaceMailAddress(sender.email))) return null;
   const verifiedDomain = verifiedSenderLogoDomain(message);
   const systemMail = verifiedDomain !== null &&

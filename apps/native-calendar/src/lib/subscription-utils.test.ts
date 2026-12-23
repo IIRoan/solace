@@ -31,7 +31,6 @@ function makeSubscription(
       isPublic: false,
       ...calendarOverrides,
     },
-    _count: { syncLogs: 0 },
     ...rest,
   } as CalendarSubscription;
 }

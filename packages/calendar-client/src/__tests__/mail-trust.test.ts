@@ -13,6 +13,7 @@ import {
 } from "../mail-trust";
 import { MailTrustStore } from "../../test-fixtures/mail-trust";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 const A = "A".repeat(40),
   B = "B".repeat(40),
@@ -441,9 +442,8 @@ it("requires a deliberate retry after reset rather than sending through it", asy
 });
 it("strictly validates the additive API response and never retries a conditional PUT blindly", async () => {
   const http = new HttpClient({ baseURL: "https://api.example.test" });
-  jest.spyOn(http, "get").mockResolvedValue({ wrong: true } as never);
-  const put = jest
-    .spyOn(http, "put")
+  spyOnRequests(http, "get").mockResolvedValue({ wrong: true } as never);
+  const put = spyOnRequests(http, "put")
     .mockResolvedValue({ encryptedTrust: "SYNTHETIC" } as never);
   const api = new MailTrustApiService(http, () => true);
   await expect(api.get()).rejects.toBeDefined();

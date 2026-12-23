@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
-use solace_api_types::events::{Event, InvitationContent, ParticipantInput};
+use solace_api_types::events::{Event, InvitationContent, ParticipantInput, ParticipantStatus};
 use solace_api_types::recurring::{
-    EditRecurringRequest, RecurrencePatterns, RecurrenceRule, RecurrenceRuleInput,
-    RecurrenceValidation, RecurringDeleted, RecurringUpdates, ValidateRecurrenceRequest,
+    EditRecurringRequest, RecurrenceFrequency, RecurrencePatterns, RecurrenceRule,
+    RecurrenceRuleInput, RecurrenceScope, RecurrenceValidation, RecurringDeleteAction,
+    RecurringDeleted, RecurringUpdates, ValidateRecurrenceRequest,
 };
 
 use crate::event_fixtures::{
@@ -20,13 +21,13 @@ use crate::helpers::{
 };
 
 const WEEKLY_FIVE: &str = r#"{"frequency":"weekly","interval":1,"count":5}"#;
+const NO_LONGER_REPEATS: &str = "This event no longer repeats. Open it again and retry.";
 const SERIES_START: &str = "2099-03-02T09:00:00.000Z";
 const SERIES_END: &str = "2099-03-02T10:30:00.000Z";
-const NOT_FOUND: &str = "Recurring event not found or access denied";
 
-fn rule(frequency: &str, interval: i32) -> RecurrenceRule {
+fn rule(frequency: RecurrenceFrequency, interval: i32) -> RecurrenceRule {
     RecurrenceRule {
-        frequency: frequency.into(),
+        frequency,
         interval,
         count: None,
         until: None,
@@ -76,7 +77,7 @@ fn edit_request(
         updates.encryption_key_version.get_or_insert(2);
     }
     EditRecurringRequest {
-        edit_scope: scope.into(),
+        edit_scope: RecurrenceScope::parse(scope).expect("a scope"),
         occurrence_date: occurrence.map(str::to_owned),
         new_event_id: child.then(|| hex(16).into()),
         updates,
@@ -107,7 +108,7 @@ async fn anonymous_callers_are_refused() {
     let app = TestApp::spawn().await;
     let mut anon = app.anonymous();
     let validate = to_json(&ValidateRecurrenceRequest {
-        rule: RecurrenceRuleInput::Rule(rule("daily", 1)),
+        rule: RecurrenceRuleInput::Rule(rule(RecurrenceFrequency::Daily, 1)),
     });
     expect_unauthorized(&ok(anon.post("/api/recurring/validate", validate).await));
     expect_unauthorized(&ok(anon.get("/api/recurring/patterns").await));
@@ -126,7 +127,7 @@ async fn anonymous_callers_are_refused() {
 async fn rule_objects_validate_with_a_description() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let mut weekly = rule("weekly", 1);
+    let mut weekly = rule(RecurrenceFrequency::Weekly, 1);
     weekly.by_week_day = Some(vec![1, 3]);
     let result = validate(&mut user, RecurrenceRuleInput::Rule(weekly.clone())).await;
     assert_eq!(
@@ -208,7 +209,7 @@ async fn rule_objects_with_semantic_errors_are_reported_invalid() {
     }
 
     // An object `until` stays a string, and describing it throws inside the service.
-    let mut until = rule("weekly", 1);
+    let mut until = rule(RecurrenceFrequency::Weekly, 1);
     until.until = Some("2099-12-01T00:00:00.000Z".into());
     assert_eq!(
         validate(&mut user, RecurrenceRuleInput::Rule(until)).await,
@@ -1215,16 +1216,16 @@ async fn edit_requests_are_validated() {
             "Internal Server Error",
             "An unexpected error occurred. If this keeps happening, contact support and include the request id.",
         ));
-    for (user, id) in [(&mut owner, &single.id.0), (&mut other, &series.id.0)] {
-        let body = ok(user
-            .put(
-                &format!("/api/recurring/event/{id}"),
-                json!({"editScope": "all", "updates": {"color": "red"}}),
-            )
-            .await
-            .expect_error(400, "Validation Error", NOT_FOUND));
-        assert!(body.get("details").is_none());
-    }
+    let recolor = json!({"editScope": "all", "updates": {"color": "red"}});
+    ok(owner
+        .put(
+            &format!("/api/recurring/event/{}", single.id),
+            recolor.clone(),
+        )
+        .await
+        .expect_error(409, "Conflict", NO_LONGER_REPEATS));
+    let body = ok(other.put(&path, recolor).await.expect_event_not_found());
+    assert!(body.get("details").is_none());
     assert_eq!(
         row_snapshot(&app.db, "calendar_event", &series.id.0).await,
         before
@@ -1452,7 +1453,7 @@ async fn scoped_edits_invite_new_attendees_with_transient_content() {
             .clone()
             .expect("participants")
             .into_iter()
-            .map(|p| (p.email, p.role))
+            .map(|p| (p.email, p.role.into()))
             .collect();
         people.sort();
         let mut expected = vec![
@@ -1509,7 +1510,7 @@ async fn detached_occurrences_inherit_attendees_without_new_invitations() {
         email: guest.clone(),
         display_name: None,
         role: None,
-        status: Some("accepted".into()),
+        status: Some(ParticipantStatus::Accepted),
     }]);
     request.invitation_content = Some(InvitationContent {
         title: "Weekly sync".into(),
@@ -1537,7 +1538,7 @@ async fn detached_occurrences_inherit_attendees_without_new_invitations() {
         .clone()
         .expect("participants")
         .into_iter()
-        .map(|p| (p.email, p.display_name, p.role, p.status))
+        .map(|p| (p.email, p.display_name, p.role.into(), p.status.into()))
         .collect();
     people.sort();
     let mut expected = vec![
@@ -1587,7 +1588,7 @@ async fn deleting_one_occurrence_records_a_deleted_exception() {
             success: true,
             message: "Single occurrence deleted successfully".into(),
             deleted_event_id: series.id.clone(),
-            action: "delete_occurrence".into(),
+            action: RecurringDeleteAction::DeleteOccurrence,
             trash_id: None,
         }
     );
@@ -1658,7 +1659,7 @@ async fn deleting_this_and_future_ends_the_series() {
             success: true,
             message: "Future occurrences deleted successfully".into(),
             deleted_event_id: series.id.clone(),
-            action: "delete_future".into(),
+            action: RecurringDeleteAction::DeleteFuture,
             trash_id: None,
         }
     );
@@ -1782,7 +1783,7 @@ async fn deleting_all_removes_the_series_and_its_children() {
             success: true,
             message: "Entire recurring series deleted successfully".into(),
             deleted_event_id: series.id.clone(),
-            action: "delete_all".into(),
+            action: RecurringDeleteAction::DeleteAll,
             trash_id: deleted.trash_id.clone(),
         }
     );
@@ -1873,13 +1874,18 @@ async fn delete_requests_are_validated() {
             "Internal Server Error",
             "An unexpected error occurred. If this keeps happening, contact support and include the request id.",
         ));
-    for (user, id) in [(&mut owner, &single.id.0), (&mut other, &series.id.0)] {
-        for scope in ["all", "this_only&occurrenceDate=2099-03-09T09:00:00.000Z"] {
-            ok(user
-                .delete(&format!("/api/recurring/event/{id}?deleteScope={scope}"))
-                .await
-                .expect_error(400, "Validation Error", NOT_FOUND));
-        }
+    for scope in ["all", "this_only&occurrenceDate=2099-03-09T09:00:00.000Z"] {
+        ok(owner
+            .delete(&format!(
+                "/api/recurring/event/{}?deleteScope={scope}",
+                single.id
+            ))
+            .await
+            .expect_error(409, "Conflict", NO_LONGER_REPEATS));
+        ok(other
+            .delete(&format!("{base}?deleteScope={scope}"))
+            .await
+            .expect_event_not_found());
     }
     assert_eq!(
         row_snapshot(&app.db, "calendar_event", &series.id.0).await,

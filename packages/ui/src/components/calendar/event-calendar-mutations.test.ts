@@ -165,29 +165,69 @@ describe("persistDraggedCalendarEvent", () => {
     );
   });
 
-  it("names the resize when saving it fails", async () => {
-    Object.defineProperty(globalThis.navigator, "onLine", {
-      configurable: true,
-      value: true,
-    });
-    const updateEvent = jest.fn(async () => {
-      throw { statusCode: 403 };
+  describe("when saving fails", () => {
+    async function failedResizeToast(error: unknown) {
+      Object.defineProperty(globalThis.navigator, "onLine", {
+        configurable: true,
+        value: true,
+      });
+      await persistDraggedCalendarEvent({
+        timezone: "UTC",
+        timeFormat: "24h",
+        updateEvent: jest.fn<UpdateEvent>().mockRejectedValue(error),
+        originalEvent: baseEvent,
+        updatedEvent: { ...baseEvent, end: new Date("2026-06-01T11:00:00.000Z") },
+        verb: "resized",
+      });
+      const [title, options] = jest.mocked(toast.error).mock.calls[0] ?? [];
+      return [title, options?.description];
+    }
+    const refused = (statusCode: number, code: string, details?: object) => ({
+      error: "Refused",
+      code,
+      message: "The API's own words",
+      statusCode,
+      ...(details ? { details } : {}),
     });
 
-    await persistDraggedCalendarEvent({
-      timezone: "UTC",
-      timeFormat: "24h",
-      updateEvent,
-      originalEvent: baseEvent,
-      updatedEvent: { ...baseEvent, end: new Date("2026-06-01T11:00:00.000Z") },
-      verb: "resized",
+    it.each([
+      [
+        "a missing permission",
+        refused(403, "FORBIDDEN"),
+        ["Permission denied", "You don't have permission to resize this event"],
+      ],
+      [
+        "an event deleted elsewhere",
+        refused(404, "EVENT_NOT_FOUND"),
+        ["Event not found", "This event is no longer available."],
+      ],
+      [
+        "every field the schema refused",
+        refused(400, "VALIDATION", {
+          issues: [
+            { path: "start", message: "Invalid start" },
+            { path: "end", message: "Invalid end" },
+          ],
+        }),
+        ["Validation error", "Invalid start, Invalid end"],
+      ],
+      [
+        "a rule the API explains",
+        refused(400, "VALIDATION", { field: "end" }),
+        ["Validation error", "The API's own words"],
+      ],
+      [
+        "an unreachable server",
+        { error: "Network Error", message: "Unable to connect", statusCode: 0 },
+        ["Network error", "Check your connection and try again"],
+      ],
+      [
+        "anything else",
+        refused(500, "INTERNAL"),
+        ["Failed to resize event", "The API's own words"],
+      ],
+    ])("names %s", async (_label, error, expected) => {
+      await expect(failedResizeToast(error)).resolves.toEqual(expected);
     });
-
-    expect(toast.error).toHaveBeenCalledWith(
-      "Permission denied",
-      expect.objectContaining({
-        description: "You don't have permission to resize this event",
-      }),
-    );
   });
 });

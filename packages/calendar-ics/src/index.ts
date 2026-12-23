@@ -123,9 +123,6 @@ export interface CalendarSubscriptionSummary {
   lastSyncStatus: CalendarSubscriptionStatus;
   lastErrorMessage?: string | null;
   calendar: CalendarSummaryForSubscription;
-  _count: {
-    syncLogs: number;
-  };
 }
 
 export interface CreateCalendarSubscriptionRequest {
@@ -139,15 +136,6 @@ export interface UpdateCalendarSubscriptionRequest {
   color?: string;
   isActive?: boolean;
   syncIntervalMinutes?: number;
-}
-
-export interface CalendarSubscriptionSyncResponse {
-  status: "success" | "error";
-  message?: string;
-  eventsAdded?: number;
-  eventsUpdated?: number;
-  eventsDeleted?: number;
-  errors?: string[];
 }
 
 export interface DeleteCalendarSubscriptionResponse {

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use sea_orm::{AccessMode, ConnectionTrait, IsolationLevel, TransactionTrait};
 use solace_api_types::events::{
     Event, EventList, EventParticipant, EventSearchCorpus, EventSearchCorpusQuery,
-    EventSearchQuery, EventSearchResults, RecurrenceException, SearchEvent, SearchLabel,
+    EventSearchQuery, EventSearchResults, ParticipantRole, ParticipantStatus, RecurrenceException,
+    SearchEvent, SearchLabel,
 };
 
 use super::queries::{self, LIST_BUDGET_BYTES, LIST_OVER_BUDGET};
@@ -14,6 +15,7 @@ use super::view::{self, Relations};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
 use crate::db::entities::calendar_event;
+use crate::entity_metadata::encryption_state;
 use crate::error::AppError;
 use crate::http::rate_limit::{self, Limit};
 use crate::http::zod::js_trim;
@@ -64,8 +66,11 @@ impl Budget {
 pub fn declined_by(user_id: &str, participants: &[EventParticipant]) -> bool {
     participants
         .iter()
-        .find(|p| p.user_id.as_ref().is_some_and(|id| id.0 == user_id) && p.role != "organizer")
-        .is_some_and(|p| p.status == "declined")
+        .find(|p| {
+            p.user_id.as_ref().is_some_and(|id| id.0 == user_id)
+                && p.role != ParticipantRole::Organizer
+        })
+        .is_some_and(|p| p.status == ParticipantStatus::Declined)
 }
 
 fn instant_or(text: &str, message: &str) -> Result<time::PrimitiveDateTime, AppError> {
@@ -311,7 +316,7 @@ pub async fn search(
             recurrence: row.recurrence,
             encrypted_content: row.encrypted_content,
             blind_index_tokens: row.blind_index_tokens,
-            encryption_state: row.encryption_state,
+            encryption_state: encryption_state(&row.encryption_state),
             encryption_key_version: row.encryption_key_version,
             calendar_id: row.calendar_id.into(),
             category_id: row.category_id.map(Into::into),

@@ -1,9 +1,12 @@
 //! `/api/e2ee`: client-owned wrapping keys, the password envelope and raw records for re-encryption.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::common::{CalendarId, CategoryId, EventId, SubscriptionId, Timestamp, UserId};
+use crate::calendars::CalendarKind;
+use crate::common::{
+    CalendarId, CategoryId, EncryptionState, EventId, SubscriptionId, Timestamp, UserId,
+};
 
 /// What the caller's account still stores in an older form, which the client re-seals in the background after unlock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -77,8 +80,9 @@ pub struct RetainedContentCursor {
     pub id: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct RetainedContentQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -216,10 +220,10 @@ pub struct EncryptionCalendar {
     pub encrypted_name: Option<String>,
     /// Parsed from the stored JSON; unreadable values become an empty list.
     pub blind_index_tokens: Vec<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
-    pub kind: String,
+    pub kind: CalendarKind,
     pub is_default: bool,
     pub is_visible: bool,
     pub created_at: Timestamp,
@@ -234,7 +238,7 @@ pub struct EncryptionCategory {
     #[schema(required = true)]
     pub encrypted_name: Option<String>,
     pub blind_index_tokens: Vec<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
     pub is_active: bool,
@@ -252,7 +256,7 @@ pub struct EncryptionEvent {
     #[schema(required = true)]
     pub encrypted_content: Option<String>,
     pub blind_index_tokens: Vec<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub start: Timestamp,
     pub end: Timestamp,

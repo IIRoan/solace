@@ -5,16 +5,22 @@ use utoipa::ToSchema;
 
 use crate::common::{CalendarId, Timestamp, UserId};
 
+crate::text_enums!(
+    Theme { Light = "light", Dark = "dark", System = "system" }
+    CalendarView { Month = "month", Week = "week", ThreeDays = "3day", Day = "day", Agenda = "agenda" }
+    TimeFormat { TwelveHour = "12h", TwentyFourHour = "24h" }
+);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
     pub id: String,
     pub user_id: UserId,
-    pub theme: String,
-    pub default_view: String,
+    pub theme: Theme,
+    pub default_view: CalendarView,
     pub week_start_day: i32,
     pub timezone: String,
-    pub time_format: String,
+    pub time_format: TimeFormat,
     pub working_hours_start: i32,
     pub working_hours_end: i32,
     /// A JSON array of weekday numbers, stored as text.
@@ -39,14 +45,12 @@ pub struct UserSettings {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateSettingsRequest {
-    /// `light`, `dark` or `system`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub theme: Option<String>,
-    /// `month`, `week`, `3day`, `day` or `agenda`.
+    pub theme: Option<Theme>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub default_view: Option<String>,
+    pub default_view: Option<CalendarView>,
     /// 0 is Sunday.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -54,10 +58,9 @@ pub struct UpdateSettingsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub timezone: Option<String>,
-    /// `12h` or `24h`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub time_format: Option<String>,
+    pub time_format: Option<TimeFormat>,
     /// Minutes after midnight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]

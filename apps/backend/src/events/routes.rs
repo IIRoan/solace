@@ -126,7 +126,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// Plaintext full-text search kept for shipped binaries; their `blindIndexTokens` are ignored, since the server keeps none.
-#[utoipa::path(get, path = "/api/events/search", operation_id = "searchEvents", tag = "Events", params(("q" = String, Query), ("limit" = Option<i64>, Query), ("blindIndexTokens" = Option<String>, Query), ("offset" = Option<i64>, Query), ("startDate" = Option<String>, Query), ("endDate" = Option<String>, Query)), responses((status = 200, body = EventSearchResults)))]
+#[utoipa::path(get, path = "/api/events/search", operation_id = "searchEvents", tag = "Events", params(EventSearchQuery), responses((status = 200, body = EventSearchResults)))]
 #[tracing::instrument(skip_all)]
 pub async fn search(
     State(state): State<AppState>,
@@ -137,7 +137,7 @@ pub async fn search(
 }
 
 /// Pages of the caller's events with their ciphertext, for device-local search indexing.
-#[utoipa::path(get, path = "/api/events/search-corpus", operation_id = "getEventSearchCorpus", tag = "Events", params(("limit" = Option<i64>, Query), ("offset" = Option<i64>, Query), ("updatedAfter" = Option<String>, Query), ("readableInvitations" = Option<bool>, Query), ("includeExceptions" = Option<bool>, Query)), responses((status = 200, body = EventSearchCorpus)))]
+#[utoipa::path(get, path = "/api/events/search-corpus", operation_id = "getEventSearchCorpus", tag = "Events", params(EventSearchCorpusQuery), responses((status = 200, body = EventSearchCorpus)))]
 #[tracing::instrument(skip_all)]
 pub async fn search_corpus(
     State(state): State<AppState>,
@@ -190,7 +190,7 @@ pub async fn purge_trashed(
 }
 
 /// The caller's events in a range, with recurring instances, categories and calendars.
-#[utoipa::path(get, path = "/api/events", operation_id = "listEvents", tag = "Events", params(("start" = String, Query), ("end" = String, Query)), responses((status = 200, body = EventList)))]
+#[utoipa::path(get, path = "/api/events", operation_id = "listEvents", tag = "Events", params(EventListQuery), responses((status = 200, body = EventList)))]
 #[tracing::instrument(skip_all)]
 pub async fn list(
     State(state): State<AppState>,
@@ -213,7 +213,7 @@ pub async fn create(
 }
 
 /// The local copy of a mailed invitation by its UID, or `null`.
-#[utoipa::path(get, path = "/api/events/invitations/by-external-id", operation_id = "getInvitationByExternalId", tag = "Events", params(("externalId" = String, Query), ("syncRemote" = Option<bool>, Query)), responses((status = 200, body = InvitationLookup)))]
+#[utoipa::path(get, path = "/api/events/invitations/by-external-id", operation_id = "getInvitationByExternalId", tag = "Events", params(InvitationByExternalIdQuery), responses((status = 200, body = InvitationLookup)))]
 #[tracing::instrument(skip_all)]
 pub async fn invitation_by_external_id(
     State(state): State<AppState>,

@@ -2,7 +2,6 @@
 import type { E2eeProvider } from "@workspace/calendar-client";
 import { getActiveE2eeSession } from "./e2ee-session";
 import type {
-  Calendar,
   CalendarEvent,
   EventCategory,
   EventWireRequest,
@@ -14,7 +13,12 @@ import type {
   CreateEventRequest,
   UpdateEventRequest,
 } from "@workspace/calendar-core";
-import { hydrateEncryptedName, openEncryptedEvent, openEncryptedEvents } from "@workspace/e2ee";
+import {
+  hydrateEncryptedName,
+  openEncryptedEvent,
+  openEncryptedEvents,
+  type EncryptedNameRecord,
+} from "@workspace/e2ee";
 import {
   createBlindIndexTokens,
   decryptJsonPayload,
@@ -66,7 +70,9 @@ export class WebE2eeProvider implements E2eeProvider {
     return attachCategoryEncryptionShadow(request);
   }
 
-  async hydrateEncryptedCalendar(calendar: Calendar): Promise<Calendar> {
+  async hydrateEncryptedCalendar<T extends EncryptedNameRecord>(
+    calendar: T,
+  ): Promise<T> {
     const session = calendar.encryptedName ? await getE2eeSession() : null;
     return hydrateEncryptedName(
       session ? contentDecrypter : null,

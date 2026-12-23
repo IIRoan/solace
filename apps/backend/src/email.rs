@@ -1,6 +1,6 @@
 //! App mail from the noreply identity: the `auth-email.ts` templates, delivery modes, and the user-safe warnings for failed sends.
 
-use solace_api_types::common::OperationWarning;
+use solace_api_types::common::{OperationWarning, OperationWarningCode};
 
 use crate::http::zod::js_trim;
 use crate::integrations::stalwart::mailer::{self, Attachment};
@@ -376,7 +376,7 @@ pub async fn send(
 /// The warning a mutation carries when its mail could not be delivered.
 pub fn delivery_warning(label: &str, target: &str) -> OperationWarning {
     OperationWarning {
-        code: "email_delivery_failed".into(),
+        code: OperationWarningCode::EmailDeliveryFailed,
         message: format!(
             "Could not deliver the {label} email to {target}. Try again later or contact support."
         ),
@@ -400,7 +400,7 @@ pub fn reminder_schedule_warning(context: ReminderContext) -> OperationWarning {
         }
     };
     OperationWarning {
-        code: "reminder_schedule_failed".into(),
+        code: OperationWarningCode::ReminderScheduleFailed,
         message: message.into(),
         target: None,
     }
@@ -599,7 +599,7 @@ mod tests {
     #[test]
     fn delivery_warnings_are_user_safe() {
         let warning = delivery_warning("invite", "friend@example.com");
-        assert_eq!(warning.code, "email_delivery_failed");
+        assert_eq!(warning.code, OperationWarningCode::EmailDeliveryFailed);
         assert_eq!(
             warning.message,
             "Could not deliver the invite email to friend@example.com. Try again later or contact support."

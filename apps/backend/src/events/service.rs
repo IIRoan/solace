@@ -6,8 +6,9 @@ use regex_lite::Regex;
 use sea_orm::{IntoActiveModel, Set, TransactionTrait};
 use solace_api_types::common::OperationWarning;
 use solace_api_types::events::{
-    BulkEventRequest, BulkEventResult, CreateEventRequest, Event, EventDeleted, InvitationLookup,
-    ParticipantInput, SealEncryptionRequest, UpdateEventRequest,
+    BulkEventAction, BulkEventRequest, BulkEventResult, CreateEventRequest, Event, EventDeleted,
+    InvitationLookup, ParticipantInput, ParticipantRole, ParticipantStatus, RsvpStatus,
+    SealEncryptionRequest, UpdateEventRequest,
 };
 
 use super::encryption::{
@@ -30,7 +31,6 @@ use crate::http::zod::{js_trim, non_blank};
 use crate::instant;
 use crate::integrations::ics::{build, export};
 use crate::invitations::request;
-use crate::invitations::rsvp_reply::RsvpStatus;
 use crate::notifications::calculator;
 use crate::notifications::job_payload::should_schedule_event_reminder;
 use crate::settings::queries as settings;
@@ -48,10 +48,6 @@ pub fn series_id(id: &str) -> &str {
         Some(at) if INSTANCE_ID.is_match(id) => &id[..at],
         _ => id,
     }
-}
-
-fn not_found() -> AppError {
-    AppError::validation("Event not found or access denied")
 }
 
 fn target_not_found() -> AppError {
@@ -316,7 +312,7 @@ pub async fn get(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, 
         let parent = id.split('_').next().unwrap_or_default();
         found = queries::find(&state.db, &user.id, parent).await?;
     }
-    let found = found.ok_or_else(not_found)?;
+    let found = found.ok_or(AppError::EventNotFound)?;
     view::one(&state.db, &found).await
 }
 
@@ -520,7 +516,7 @@ pub async fn update(
     let id = series_id(requested).to_owned();
     let existing = queries::find(&state.db, &user.id, &id)
         .await?
-        .ok_or_else(not_found)?;
+        .ok_or(AppError::EventNotFound)?;
     let existing_participants =
         queries::participants_with_users(&state.db, std::slice::from_ref(&existing.id)).await?;
     assert_editable(&user.id, &existing, &existing_participants)?;
@@ -639,8 +635,8 @@ pub async fn update(
     let updated = queries::update_if_unchanged(&state.db, row, &id, seen)
         .await?
         .ok_or_else(|| {
-            AppError::validation(
-                "Event was modified by another process. Please refresh and try again.",
+            AppError::Conflict(
+                "Event was modified by another process. Please refresh and try again.".into(),
             )
         })?;
     let mut warnings = Vec::new();
@@ -745,7 +741,7 @@ pub async fn delete(
     let id = series_id(requested).to_owned();
     let existing = queries::find(&state.db, &user.id, &id)
         .await?
-        .ok_or_else(not_found)?;
+        .ok_or(AppError::EventNotFound)?;
     refuse_synced(&existing, "delete")?;
     let participants =
         queries::participants_with_users(&state.db, std::slice::from_ref(&existing.id)).await?;
@@ -822,13 +818,13 @@ pub async fn bulk(
         .iter()
         .filter(|e| attendee(e) && !e.is_cancelled)
         .count();
-    if read_only > 0 && request.action != "delete" {
+    if read_only > 0 && request.action != BulkEventAction::Delete {
         return Err(AppError::validation(format!(
             "Imported invitation events are read-only for attendees ({read_only} selected)."
         )));
     }
-    match request.action.as_str() {
-        "move" => {
+    match request.action {
+        BulkEventAction::Move => {
             let Some(target_id) = request
                 .target_calendar_id
                 .as_ref()
@@ -857,11 +853,11 @@ pub async fn bulk(
                 success: true,
                 message: format!("Successfully moved {moved} events"),
                 events_processed: i64::try_from(moved).unwrap_or(i64::MAX),
-                action: "move".into(),
+                action: request.action,
                 created_events: None,
             })
         }
-        "delete" => {
+        BulkEventAction::Delete => {
             let invitation = |e: &calendar_event::Model| {
                 is_attendee_invitation(&user.id, e, relations.participants_of(&e.id))
             };
@@ -891,11 +887,11 @@ pub async fn bulk(
                 success: true,
                 message: format!("Successfully deleted {deleted} events"),
                 events_processed: i64::try_from(deleted).unwrap_or(i64::MAX),
-                action: "delete".into(),
+                action: request.action,
                 created_events: None,
             })
         }
-        "duplicate" => {
+        BulkEventAction::Duplicate => {
             let target = request
                 .target_calendar_id
                 .as_ref()
@@ -918,10 +914,6 @@ pub async fn bulk(
             }
             duplicate(state, user, &events, &relations, target).await
         }
-        _ => Err(AppError::field(
-            "Invalid action. Use 'move', 'delete', or 'duplicate'",
-            "action",
-        )),
     }
 }
 
@@ -982,8 +974,8 @@ async fn duplicate(
                     .display_name
                     .clone()
                     .or_else(|| owner.as_ref().map(|u| u.name.clone())),
-                role: Some("attendee".into()),
-                status: Some(row.status.clone()),
+                role: Some(ParticipantRole::Attendee),
+                status: ParticipantStatus::parse(&row.status),
             })
             .collect();
         let synced = participants::sync(&state.db, &copy.id, &attendees, Some(user)).await?;
@@ -1010,7 +1002,7 @@ async fn duplicate(
         success: true,
         message: format!("Successfully duplicated {} events", created.len()),
         events_processed: i64::try_from(created.len()).unwrap_or(i64::MAX),
-        action: "duplicate".into(),
+        action: BulkEventAction::Duplicate,
         created_events: Some(created),
     })
 }
@@ -1034,7 +1026,7 @@ pub async fn seal(
     )?;
     let existing = queries::find(&state.db, &user.id, id)
         .await?
-        .ok_or_else(not_found)?;
+        .ok_or(AppError::EventNotFound)?;
     if existing.is_synced {
         return Err(AppError::validation(
             "Cannot seal encryption for synced subscription events.",

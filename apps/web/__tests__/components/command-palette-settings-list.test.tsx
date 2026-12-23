@@ -103,7 +103,8 @@ describe("CommandPaletteSettingsList", () => {
   it("finds calendar display controls in General from either app", () => {
     const calendar = buildUnifiedSettingsSections({ calendarCount: 1, trashCount: 0, hasLists: false });
     const mail = buildMailPaletteSections({ beside: true });
-    for (const sections of [calendar, mail]) {
+    const menus: { items: PaletteListItem[] }[][] = [calendar, mail];
+    for (const sections of menus) {
       const items = sections.flatMap((section) => section.items);
       expect(searchSettingsPages(items, "week numbers")[0]?.id).toBe("general");
       expect(searchSettingsPages(items, "compact view")[0]?.id).toBe("general");

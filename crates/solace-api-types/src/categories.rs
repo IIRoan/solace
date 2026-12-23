@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::common::{CategoryId, Timestamp, UserId};
+use crate::common::{CategoryId, EncryptionState, Timestamp, UserId};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +16,7 @@ pub struct Category {
     /// A JSON array of blind-index tokens, stored as text.
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
     pub is_active: bool,

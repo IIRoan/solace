@@ -106,6 +106,15 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteClaimResult"
+                }
+              }
+            }
           }
         }
       }
@@ -129,6 +138,15 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteValidation"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -400,7 +418,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/DeleteCalendarAction"
             }
           },
           {
@@ -408,7 +426,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CalendarId"
             }
           }
         ],
@@ -1132,6 +1150,7 @@
           {
             "name": "readableInvitations",
             "in": "query",
+            "description": "Only invitation copies still stored readable, declined ones included, for the device to seal.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -1140,6 +1159,7 @@
           {
             "name": "includeExceptions",
             "in": "query",
+            "description": "Series rows carry `recurrenceExceptions`, for an export built on the device.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -2554,7 +2574,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/MailAccountId"
             }
           }
         ],
@@ -3090,7 +3110,7 @@
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/MailChangedEvent"
                 }
               }
             }
@@ -3212,12 +3232,13 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/RecurrenceScope"
             }
           },
           {
             "name": "occurrenceDate",
             "in": "query",
+            "description": "The occurrence instant; required for `this_only` and `this_and_future`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3819,6 +3840,14 @@
         },
         "additionalProperties": false
       },
+      "BulkEventAction": {
+        "type": "string",
+        "enum": [
+          "move",
+          "delete",
+          "duplicate"
+        ]
+      },
       "BulkEventRequest": {
         "type": "object",
         "required": [
@@ -3827,8 +3856,7 @@
         ],
         "properties": {
           "action": {
-            "type": "string",
-            "description": "`move`, `delete` or `duplicate`."
+            "$ref": "#/components/schemas/BulkEventAction"
           },
           "eventIds": {
             "type": "array",
@@ -3852,7 +3880,7 @@
         ],
         "properties": {
           "action": {
-            "type": "string"
+            "$ref": "#/components/schemas/BulkEventAction"
           },
           "createdEvents": {
             "type": "array",
@@ -3919,7 +3947,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CalendarId"
@@ -3937,7 +3965,7 @@
             "type": "boolean"
           },
           "kind": {
-            "type": "string"
+            "$ref": "#/components/schemas/CalendarKind"
           },
           "name": {
             "type": "string",
@@ -3984,7 +4012,7 @@
         ],
         "properties": {
           "action": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeleteCalendarAction"
           },
           "deletedCalendarId": {
             "$ref": "#/components/schemas/CalendarId"
@@ -4003,6 +4031,15 @@
       },
       "CalendarId": {
         "type": "string"
+      },
+      "CalendarKind": {
+        "type": "string",
+        "description": "`subscribed` and `public_holiday` calendars mirror a feed and are read-only.",
+        "enum": [
+          "owned",
+          "subscribed",
+          "public_holiday"
+        ]
       },
       "CalendarList": {
         "type": "object",
@@ -4095,8 +4132,7 @@
             ]
           },
           "lastSyncStatus": {
-            "type": "string",
-            "description": "`pending`, `success` or `error`."
+            "$ref": "#/components/schemas/SyncStatus"
           },
           "name": {
             "type": "string"
@@ -4120,6 +4156,16 @@
             "$ref": "#/components/schemas/UserId"
           }
         }
+      },
+      "CalendarView": {
+        "type": "string",
+        "enum": [
+          "month",
+          "week",
+          "3day",
+          "day",
+          "agenda"
+        ]
       },
       "Category": {
         "type": "object",
@@ -4161,7 +4207,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CategoryId"
@@ -4516,7 +4562,7 @@
             "type": "string"
           },
           "type": {
-            "type": "string",
+            "$ref": "#/components/schemas/NotificationType",
             "description": "The notification type."
           }
         }
@@ -4552,14 +4598,25 @@
           }
         }
       },
+      "DeleteCalendarAction": {
+        "type": "string",
+        "enum": [
+          "delete_events",
+          "move_events"
+        ]
+      },
       "DeleteCalendarQuery": {
         "type": "object",
         "description": "Query of `DELETE /api/calendars/:id`; `action` is `delete_events` (default) or `move_events`.",
         "properties": {
           "action": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeleteCalendarAction"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "targetCalendarId": {
@@ -4583,8 +4640,7 @@
         ],
         "properties": {
           "deleteScope": {
-            "type": "string",
-            "description": "`this_only`, `this_and_future` or `all`."
+            "$ref": "#/components/schemas/RecurrenceScope"
           },
           "occurrenceDate": {
             "type": [
@@ -4695,8 +4751,7 @@
         ],
         "properties": {
           "editScope": {
-            "type": "string",
-            "description": "`this_only`, `this_and_future` or `all`."
+            "$ref": "#/components/schemas/RecurrenceScope"
           },
           "newEventId": {
             "$ref": "#/components/schemas/EventId",
@@ -4899,7 +4954,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CalendarId"
@@ -4911,7 +4966,7 @@
             "type": "boolean"
           },
           "kind": {
-            "type": "string"
+            "$ref": "#/components/schemas/CalendarKind"
           },
           "name": {
             "type": "string"
@@ -4959,7 +5014,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CategoryId"
@@ -5115,7 +5170,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "end": {
             "$ref": "#/components/schemas/Timestamp"
@@ -5168,6 +5223,14 @@
             "$ref": "#/components/schemas/Timestamp"
           }
         }
+      },
+      "EncryptionState": {
+        "type": "string",
+        "description": "Whether a row's readable columns hold placeholders for ciphertext.",
+        "enum": [
+          "plaintext",
+          "encrypted"
+        ]
       },
       "EncryptionUpgrades": {
         "type": "object",
@@ -5242,17 +5305,73 @@
           }
         }
       },
+      "ErrorCode": {
+        "type": "string",
+        "description": "What went wrong, for clients to branch on; `message` is only for people.",
+        "enum": [
+          "VALIDATION",
+          "PARSE",
+          "UNAUTHORIZED",
+          "PASSKEY_STEP_UP_REQUIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "EVENT_NOT_FOUND",
+          "DUPLICATE_REMINDERS",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "UPSTREAM_SERVICE",
+          "SERVICE_UNAVAILABLE",
+          "INTERNAL"
+        ]
+      },
+      "ErrorDetails": {
+        "type": "object",
+        "description": "Where a `VALIDATION` error lies: every schema issue, or the one field a service check refused.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorIssue"
+            }
+          }
+        }
+      },
+      "ErrorIssue": {
+        "type": "object",
+        "description": "A rejected request value: its dotted path and what is wrong with it.",
+        "required": [
+          "path",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
-        "description": "The `lib/errors.ts` envelope; `requestId` is absent on the auth guard's 401/403.",
+        "description": "The envelope of every API error; `requestId` is absent on the auth guard's 401/403.",
         "required": [
           "error",
+          "code",
           "message",
           "statusCode",
           "timestamp"
         ],
         "properties": {
-          "details": {},
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "details": {
+            "$ref": "#/components/schemas/ErrorDetails"
+          },
           "error": {
             "type": "string"
           },
@@ -5260,10 +5379,7 @@
             "type": "string"
           },
           "requestId": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "statusCode": {
             "type": "integer",
@@ -5377,7 +5493,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "end": {
             "$ref": "#/components/schemas/Timestamp"
@@ -5574,7 +5690,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CalendarId"
@@ -5592,7 +5708,7 @@
             "type": "boolean"
           },
           "kind": {
-            "type": "string"
+            "$ref": "#/components/schemas/CalendarKind"
           },
           "name": {
             "type": "string"
@@ -5667,7 +5783,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CategoryId"
@@ -5804,7 +5920,7 @@
             "type": "string"
           },
           "notificationType": {
-            "type": "string"
+            "$ref": "#/components/schemas/NotificationType"
           },
           "updatedAt": {
             "$ref": "#/components/schemas/Timestamp"
@@ -5887,10 +6003,10 @@
             "description": "A Solace avatar path (`/api/profiles/avatars/:id`), never a remote URL."
           },
           "role": {
-            "type": "string"
+            "$ref": "#/components/schemas/ParticipantRole"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ParticipantStatus"
           },
           "updatedAt": {
             "$ref": "#/components/schemas/Timestamp"
@@ -6056,6 +6172,13 @@
         },
         "additionalProperties": false
       },
+      "HealthState": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "error"
+        ]
+      },
       "HealthStatus": {
         "type": "object",
         "required": [
@@ -6063,7 +6186,7 @@
         ],
         "properties": {
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/HealthState"
           }
         }
       },
@@ -6115,8 +6238,8 @@
             "type": "string"
           },
           "status": {
-            "type": "string",
-            "description": "`accepted` or `tentative`; without it the invitation is staged."
+            "$ref": "#/components/schemas/InvitationImportStatus",
+            "description": "Without it the invitation is staged."
           }
         },
         "additionalProperties": false
@@ -6202,6 +6325,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "InvitationImportStatus": {
+        "type": "string",
+        "enum": [
+          "accepted",
+          "tentative"
+        ]
       },
       "InvitationImportSummary": {
         "type": "object",
@@ -7378,20 +7508,18 @@
             "$ref": "#/components/schemas/Timestamp"
           },
           "sync": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/MailSyncResult"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/MailSyncResult"
           },
           "type": {
-            "type": "string",
-            "description": "Always `mail.changed`."
+            "$ref": "#/components/schemas/MailChangedEventKind"
           }
         }
+      },
+      "MailChangedEventKind": {
+        "type": "string",
+        "enum": [
+          "mail.changed"
+        ]
       },
       "MailConfig": {
         "type": "object",
@@ -7473,10 +7601,10 @@
             "type": "string"
           },
           "source": {
-            "type": "string"
+            "$ref": "#/components/schemas/MailKeySource"
           },
           "trust": {
-            "type": "string"
+            "$ref": "#/components/schemas/MailKeyTrust"
           }
         }
       },
@@ -7488,7 +7616,7 @@
         ],
         "properties": {
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/HealthState"
           },
           "upstreamStatus": {
             "type": "integer",
@@ -7549,6 +7677,18 @@
           }
         },
         "additionalProperties": false
+      },
+      "MailKeySource": {
+        "type": "string",
+        "enum": [
+          "internal"
+        ]
+      },
+      "MailKeyTrust": {
+        "type": "string",
+        "enum": [
+          "verified"
+        ]
       },
       "MailNotificationPreview": {
         "type": "object",
@@ -8189,11 +8329,17 @@
             "format": "int32"
           },
           "notificationType": {
-            "type": "string",
-            "description": "`email` or `browser`."
+            "$ref": "#/components/schemas/NotificationType"
           }
         },
         "additionalProperties": false
+      },
+      "NotificationType": {
+        "type": "string",
+        "enum": [
+          "browser",
+          "email"
+        ]
       },
       "NotificationUpdateData": {
         "type": "object",
@@ -8291,7 +8437,7 @@
         ],
         "properties": {
           "code": {
-            "type": "string"
+            "$ref": "#/components/schemas/OperationWarningCode"
           },
           "message": {
             "type": "string"
@@ -8300,6 +8446,13 @@
             "type": "string"
           }
         }
+      },
+      "OperationWarningCode": {
+        "type": "string",
+        "enum": [
+          "email_delivery_failed",
+          "reminder_schedule_failed"
+        ]
       },
       "ParticipantInput": {
         "type": "object",
@@ -8314,13 +8467,29 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
+            "$ref": "#/components/schemas/ParticipantRole"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ParticipantStatus"
           }
         },
         "additionalProperties": false
+      },
+      "ParticipantRole": {
+        "type": "string",
+        "enum": [
+          "organizer",
+          "attendee"
+        ]
+      },
+      "ParticipantStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "declined",
+          "tentative"
+        ]
       },
       "Passkey": {
         "type": "object",
@@ -8582,7 +8751,7 @@
             "$ref": "#/components/schemas/Timestamp"
           },
           "environment": {
-            "type": "string"
+            "$ref": "#/components/schemas/PushEnvironment"
           },
           "id": {
             "$ref": "#/components/schemas/PushDeviceId"
@@ -8594,7 +8763,7 @@
             "$ref": "#/components/schemas/Timestamp"
           },
           "platform": {
-            "type": "string"
+            "$ref": "#/components/schemas/PushPlatform"
           }
         }
       },
@@ -8645,6 +8814,20 @@
             "type": "boolean"
           }
         }
+      },
+      "PushEnvironment": {
+        "type": "string",
+        "enum": [
+          "sandbox",
+          "production"
+        ]
+      },
+      "PushPlatform": {
+        "type": "string",
+        "enum": [
+          "ios",
+          "android"
+        ]
       },
       "PushTestResult": {
         "type": "object",
@@ -8899,8 +9082,7 @@
             "$ref": "#/components/schemas/EventId"
           },
           "type": {
-            "type": "string",
-            "description": "`modified` or `deleted`."
+            "$ref": "#/components/schemas/RecurrenceExceptionKind"
           },
           "updatedAt": {
             "$ref": "#/components/schemas/Timestamp"
@@ -8909,6 +9091,22 @@
       },
       "RecurrenceExceptionId": {
         "type": "string"
+      },
+      "RecurrenceExceptionKind": {
+        "type": "string",
+        "enum": [
+          "modified",
+          "deleted"
+        ]
+      },
+      "RecurrenceFrequency": {
+        "type": "string",
+        "enum": [
+          "daily",
+          "weekly",
+          "monthly",
+          "yearly"
+        ]
       },
       "RecurrencePattern": {
         "type": "object",
@@ -8977,8 +9175,7 @@
             "format": "int32"
           },
           "frequency": {
-            "type": "string",
-            "description": "`daily`, `weekly`, `monthly` or `yearly`."
+            "$ref": "#/components/schemas/RecurrenceFrequency"
           },
           "interval": {
             "type": "integer",
@@ -9003,6 +9200,14 @@
           }
         ],
         "description": "A rule object, or the JSON text of one as events store it."
+      },
+      "RecurrenceScope": {
+        "type": "string",
+        "enum": [
+          "this_only",
+          "this_and_future",
+          "all"
+        ]
       },
       "RecurrenceValidation": {
         "type": "object",
@@ -9033,6 +9238,14 @@
           }
         }
       },
+      "RecurringDeleteAction": {
+        "type": "string",
+        "enum": [
+          "delete_occurrence",
+          "delete_future",
+          "delete_all"
+        ]
+      },
       "RecurringDeleted": {
         "type": "object",
         "required": [
@@ -9043,8 +9256,7 @@
         ],
         "properties": {
           "action": {
-            "type": "string",
-            "description": "`delete_occurrence`, `delete_future` or `delete_all`."
+            "$ref": "#/components/schemas/RecurringDeleteAction"
           },
           "deletedEventId": {
             "$ref": "#/components/schemas/EventId"
@@ -9165,12 +9377,11 @@
             "type": "string"
           },
           "environment": {
-            "type": "string",
-            "description": "`sandbox` or `production`; only the first registration's value is kept."
+            "$ref": "#/components/schemas/PushEnvironment",
+            "description": "Only the first registration's value is kept."
           },
           "platform": {
-            "type": "string",
-            "description": "`ios` or `android`."
+            "$ref": "#/components/schemas/PushPlatform"
           },
           "token": {
             "type": "string"
@@ -9525,8 +9736,7 @@
         ],
         "properties": {
           "status": {
-            "type": "string",
-            "description": "`accepted`, `declined` or `tentative`."
+            "$ref": "#/components/schemas/RsvpStatus"
           }
         },
         "additionalProperties": false
@@ -9541,6 +9751,14 @@
           }
         ],
         "description": "A decline answers `{ deleted: true }`; accept and tentative answer the updated event."
+      },
+      "RsvpStatus": {
+        "type": "string",
+        "enum": [
+          "accepted",
+          "declined",
+          "tentative"
+        ]
       },
       "SealEncryptionRequest": {
         "type": "object",
@@ -9715,7 +9933,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "end": {
             "$ref": "#/components/schemas/Timestamp"
@@ -9881,13 +10099,20 @@
             "format": "int32"
           },
           "notificationType": {
-            "type": "string"
+            "$ref": "#/components/schemas/NotificationType"
           },
           "reason": {
-            "type": "string",
-            "description": "`disabled`, `notification_time_in_past` or `event_in_past`."
+            "$ref": "#/components/schemas/SkippedNotificationReason"
           }
         }
+      },
+      "SkippedNotificationReason": {
+        "type": "string",
+        "enum": [
+          "disabled",
+          "notification_time_in_past",
+          "event_in_past"
+        ]
       },
       "SolaceProfile": {
         "type": "object",
@@ -10010,7 +10235,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "id": {
             "$ref": "#/components/schemas/CalendarId"
@@ -10028,7 +10253,7 @@
             "type": "boolean"
           },
           "kind": {
-            "type": "string"
+            "$ref": "#/components/schemas/CalendarKind"
           },
           "name": {
             "type": "string"
@@ -10095,7 +10320,7 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/SyncStatus"
           }
         }
       },
@@ -10138,6 +10363,14 @@
           }
         }
       },
+      "SyncStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "success",
+          "error"
+        ]
+      },
       "SyncSubscriptionRequest": {
         "type": "object",
         "description": "Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored.",
@@ -10147,6 +10380,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "Theme": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark",
+          "system"
+        ]
+      },
+      "TimeFormat": {
+        "type": "string",
+        "enum": [
+          "12h",
+          "24h"
+        ]
       },
       "Timestamp": {
         "type": "string",
@@ -10195,7 +10443,7 @@
             "format": "int32"
           },
           "encryptionState": {
-            "type": "string"
+            "$ref": "#/components/schemas/EncryptionState"
           },
           "end": {
             "$ref": "#/components/schemas/Timestamp"
@@ -10478,8 +10726,7 @@
             "format": "int32"
           },
           "defaultView": {
-            "type": "string",
-            "description": "`month`, `week`, `3day`, `day` or `agenda`."
+            "$ref": "#/components/schemas/CalendarView"
           },
           "emailNotifications": {
             "type": "boolean"
@@ -10508,12 +10755,10 @@
             "type": "boolean"
           },
           "theme": {
-            "type": "string",
-            "description": "`light`, `dark` or `system`."
+            "$ref": "#/components/schemas/Theme"
           },
           "timeFormat": {
-            "type": "string",
-            "description": "`12h` or `24h`."
+            "$ref": "#/components/schemas/TimeFormat"
           },
           "timezone": {
             "type": "string"
@@ -10638,7 +10883,7 @@
             "format": "int32"
           },
           "defaultView": {
-            "type": "string"
+            "$ref": "#/components/schemas/CalendarView"
           },
           "emailNotifications": {
             "type": "boolean"
@@ -10666,10 +10911,10 @@
             "type": "boolean"
           },
           "theme": {
-            "type": "string"
+            "$ref": "#/components/schemas/Theme"
           },
           "timeFormat": {
-            "type": "string"
+            "$ref": "#/components/schemas/TimeFormat"
           },
           "timezone": {
             "type": "string"

@@ -9,8 +9,8 @@ use regex_lite::Regex;
 use sea_orm::{DbErr, SqlErr, TransactionTrait};
 use solace_api_types::mail::{
     MailAccessToken, MailAccountId, MailAccountStatus, MailBootstrapRequest, MailConfig,
-    MailDirectoryKey, MailOAuthConfig, MailServerLimits, MailSignup, MailVaultBackup,
-    MailVaultBackupRequest, MailVaultKdfParams,
+    MailDirectoryKey, MailKeySource, MailKeyTrust, MailOAuthConfig, MailServerLimits, MailSignup,
+    MailVaultBackup, MailVaultBackupRequest, MailVaultKdfParams,
 };
 
 use super::bridge;
@@ -1129,8 +1129,8 @@ fn directory_record(entry: mail_directory_entry::Model) -> MailDirectoryKey {
         email: entry.email,
         public_key_armored: entry.public_key_armored,
         fingerprint: entry.public_key_fingerprint,
-        source: entry.source,
-        trust: entry.trust,
+        source: MailKeySource::Internal,
+        trust: MailKeyTrust::Verified,
     }
 }
 

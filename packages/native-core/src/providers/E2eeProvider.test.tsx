@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type {
   E2eeBootstrapResponse,
   E2eePasswordRecord,
-} from "@workspace/calendar-core";
+} from "@workspace/calendar-client";
 import * as SecureStore from "expo-secure-store";
 import {
   createE2eeModule,
@@ -149,6 +149,7 @@ function createBootstrapResponse(
       wrapping: "RSA-OAEP-4096",
       passwordWrapping: "PBKDF2-SHA-256",
     },
+    enabled: true,
     devices: [],
     passwordEnvelope: null,
     calendars: [],
@@ -160,7 +161,11 @@ function jsonResponse(data: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    statusText: "",
+    url: "https://api.solace.test",
+    headers: new Headers({ "content-type": "application/json" }),
     json: async () => data,
+    text: async () => JSON.stringify(data),
   };
 }
 
@@ -467,8 +472,7 @@ describe("E2eeProvider", () => {
       const attempt = expect(
         getE2ee().bootstrap("user-1", "https://api.solace.test"),
       ).rejects.toThrow("Request timed out");
-      await Promise.resolve();
-      jest.advanceTimersByTime(10_000);
+      await jest.advanceTimersByTimeAsync(10_000);
       await attempt;
     });
     expect(getE2ee().isReady).toBe(false);
@@ -599,8 +603,10 @@ describe("E2eeProvider", () => {
       await act(async () => {
         const attempt = expect(
           getE2ee().bootstrap("user-1", "https://api.solace.test"),
-        ).rejects.toThrow(
-          failure === "device 503" ? "503" : "Request timed out",
+        ).rejects.toMatchObject(
+          failure === "device 503"
+            ? { statusCode: 503 }
+            : { message: "Request timed out" },
         );
         if (failure === "lost envelope response")
           await jest.advanceTimersByTimeAsync(10_000);
@@ -874,7 +880,7 @@ describe("E2eeProvider", () => {
     await act(async () => {
       await expect(
         getE2ee().bootstrap("user-1", "https://api.solace.test"),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ statusCode: 500 });
     });
     await flushBootstrap();
 

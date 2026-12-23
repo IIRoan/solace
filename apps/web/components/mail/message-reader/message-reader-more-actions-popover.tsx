@@ -11,6 +11,7 @@ import {
   Icon,
 } from "@workspace/ui/solace";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
+import { EMPTY_ARRAY } from "./constants";
 import { ReaderActionIcon } from "./message-reader-action-button";
 import { LabelPickerPanel } from "@/components/mail/label-picker-panel";
 import type {
@@ -57,7 +58,7 @@ export function MessageReaderMoreActionsPopover({
     onCreateLabel,
     onUpdateLabel,
     onDeleteLabel,
-    labels,
+    labels = EMPTY_ARRAY,
   } = props;
   const { isInTrash, isInSpam, canReportSpam, canNotSpam, otherMailboxes, displayHtml } = view;
   const canLabel = Boolean((onSetLabel && labels.length > 0) || onCreateLabel);

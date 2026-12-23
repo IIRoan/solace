@@ -22,7 +22,7 @@ export function MailSecurityBadge(props: MailSecurityNoticeInput & { senderEmail
   const readingLimit = props.readState === "read_limit";
   if (!signer && !warning && !readingLimit) return null;
 
-  const caption = warning ? null : signer?.caption;
+  const captioned = warning ? null : signer;
   let Icon = Shield;
   if (warning) Icon = ShieldAlert;
   else if (readingLimit) Icon = Info;
@@ -44,7 +44,7 @@ export function MailSecurityBadge(props: MailSecurityNoticeInput & { senderEmail
           )}
         >
           <Icon aria-hidden className="size-4 shrink-0" />
-          {caption ?? meta.label}
+          {captioned?.caption ?? meta.label}
         </button>
       }
     >
@@ -52,8 +52,8 @@ export function MailSecurityBadge(props: MailSecurityNoticeInput & { senderEmail
         <p className="text-sm font-medium leading-tight text-[var(--text-primary)]">
           {meta.label}
         </p>
-        {caption && signer.description !== meta.description && (
-          <p className="text-xs leading-snug text-[var(--text-secondary)]">{signer.description}</p>
+        {captioned?.caption && captioned.description !== meta.description && (
+          <p className="text-xs leading-snug text-[var(--text-secondary)]">{captioned.description}</p>
         )}
         <p className="text-xs leading-snug text-[var(--text-secondary)]">
           {meta.description}

@@ -20,7 +20,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// JMAP Email, Mailbox and Thread changes for the caller's own mailbox, read with server-side credentials.
-#[utoipa::path(get, path = "/api/mail/sync", operation_id = "syncMail", tag = "Mail", params(("accountId" = String, Query)), responses((status = 200, body = MailSyncResult)))]
+#[utoipa::path(get, path = "/api/mail/sync", operation_id = "syncMail", tag = "Mail", params(MailSyncQuery), responses((status = 200, body = MailSyncResult)))]
 #[tracing::instrument(skip_all)]
 pub async fn sync(
     State(state): State<AppState>,

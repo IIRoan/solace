@@ -2,16 +2,16 @@
 
 use sea_orm::{EntityTrait, IntoActiveModel, QuerySelect, Set, TransactionTrait};
 use solace_api_types::calendars::{
-    Calendar, CalendarDeleteResult, CalendarList, CreateCalendarRequest, DeleteCalendarQuery,
-    SeedDefaultCalendarsRequest, UpdateCalendarRequest,
+    Calendar, CalendarDeleteResult, CalendarList, CreateCalendarRequest, DeleteCalendarAction,
+    DeleteCalendarQuery, SeedDefaultCalendarsRequest, UpdateCalendarRequest,
 };
 
 use super::queries;
 use crate::auth::guard::RouteUser;
 use crate::db::entities::{calendar, user};
 use crate::entity_metadata::{
-    NameInput, apply_name, assert_valid_entity_color, is_mail_invitation_staging_calendar,
-    resolve_name_persistence,
+    NameInput, apply_name, assert_valid_entity_color, calendar_kind, encryption_state,
+    is_mail_invitation_staging_calendar, resolve_name_persistence,
 };
 use crate::error::AppError;
 use crate::instant;
@@ -23,10 +23,10 @@ pub fn dto(model: calendar::Model) -> Calendar {
         name: model.name,
         encrypted_name: model.encrypted_name,
         blind_index_tokens: model.blind_index_tokens,
-        encryption_state: model.encryption_state,
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         color: model.color,
-        kind: model.kind,
+        kind: calendar_kind(&model.kind),
         is_public: model.is_public,
         is_visible: model.is_visible,
         is_default: model.is_default,
@@ -183,7 +183,7 @@ pub async fn delete(
     id: &str,
     query: DeleteCalendarQuery,
 ) -> Result<CalendarDeleteResult, AppError> {
-    let action = query.action.unwrap_or_else(|| "delete_events".into());
+    let action = query.action.unwrap_or(DeleteCalendarAction::DeleteEvents);
     let Some(existing) = queries::find(&state.db, &user.id, id).await? else {
         return Err(AppError::validation("Calendar not found or access denied"));
     };
@@ -200,7 +200,7 @@ pub async fn delete(
     }
     let events = queries::count_events(&state.db, id).await?;
     if events > 0 {
-        if action == "move_events" {
+        if action == DeleteCalendarAction::MoveEvents {
             let Some(target_id) = query.target_calendar_id.filter(|t| !t.0.is_empty()) else {
                 return Err(AppError::field(
                     "Target calendar ID is required when moving events",
@@ -242,7 +242,7 @@ pub async fn delete(
         queries::make_default(&state.db, next).await?;
     }
     queries::delete(&state.db, existing).await?;
-    let message = if action == "move_events" {
+    let message = if action == DeleteCalendarAction::MoveEvents {
         format!("Calendar deleted successfully. {events} events moved to target calendar.")
     } else if events > 0 {
         format!("Calendar deleted successfully. {events} events were also deleted.")

@@ -98,7 +98,7 @@ pub async fn update(
 }
 
 /// Deletes an owned calendar, deleting its events (default) or moving them to another calendar.
-#[utoipa::path(delete, path = "/api/calendars/{id}", operation_id = "deleteCalendar", tag = "Calendars", params(("id" = String, Path), ("action" = Option<String>, Query), ("targetCalendarId" = Option<String>, Query)), responses((status = 200, body = CalendarDeleteResult)))]
+#[utoipa::path(delete, path = "/api/calendars/{id}", operation_id = "deleteCalendar", tag = "Calendars", params(("id" = String, Path), DeleteCalendarQuery), responses((status = 200, body = CalendarDeleteResult)))]
 #[tracing::instrument(skip_all)]
 pub async fn delete(
     State(state): State<AppState>,

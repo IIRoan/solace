@@ -31,6 +31,7 @@ import type {
   MessageListRowPresentation,
 } from "@/components/mail/message-list/message-list-types";
 import type { MessageListThreadRow } from "@/components/mail/message-list/message-list-utils";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 
 const WEEK_START_DAY = 1;
 
@@ -125,7 +126,7 @@ function buildWeekEvents(now: Date, timezone: string): CalendarEvent[] {
 /** Senders carry no address, so the avatars never look anyone up. */
 function buildInboxRows(now: Date): MessageListThreadRow[] {
   return SAMPLE_MAIL.map((sample) => {
-    const message = {
+    const message: JmapEmailMessage = {
       id: `preview-${sample.from}`,
       subject: sample.subject,
       preview: sample.preview,

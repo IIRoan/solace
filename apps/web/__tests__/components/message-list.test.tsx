@@ -136,7 +136,7 @@ describe("MessageList", () => {
 
     Object.defineProperty(window, "matchMedia", {
       writable: true,
-      value: jest.fn().mockImplementation((query: string) => ({
+      value: jest.fn((query: string) => ({
         matches: false,
         media: query,
         onchange: null,
@@ -159,12 +159,8 @@ describe("MessageList", () => {
   };
 
   afterEach(() => {
-    if (root) {
-      act(() => {
-        root.unmount();
-      });
-      root = null;
-    }
+    act(() => root?.unmount());
+    root = null;
     container?.remove();
     container = null;
   });

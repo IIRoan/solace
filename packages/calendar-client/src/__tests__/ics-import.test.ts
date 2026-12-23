@@ -7,6 +7,7 @@ import {
 } from "@workspace/calendar-core";
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 const icsContent =
   "BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:Private calendar\nBEGIN:VEVENT\nUID:private@example.com\nDTSTART:20260601T090000Z\nDTEND:20260601T100000Z\nSUMMARY:Secret title\nDESCRIPTION:Secret notes\nLOCATION:Secret place\nORGANIZER;CN=Secret Boss:mailto:boss@secret.example\nATTENDEE:mailto:private@example.com\nEND:VEVENT\nEND:VCALENDAR";
@@ -51,7 +52,7 @@ describe("encrypted ICS import", () => {
     );
     globalThis.fetch = fetcher as typeof fetch;
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    const post = jest.spyOn(client, "post");
+    const post = spyOnRequests(client, "post");
     const service = new CalendarApiService(client, new EncryptingProvider());
     const result = await service.importICS({
       calendarId: "cal",
@@ -86,7 +87,7 @@ describe("encrypted ICS import", () => {
     const provider = new EncryptingProvider();
     const tokens = jest.spyOn(provider, "createBlindIndexTokens");
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    const post = jest.spyOn(client, "post").mockResolvedValue({ eventsCreated: 4 } as never);
+    const post = spyOnRequests(client, "post").mockResolvedValue({ eventsCreated: 4 } as never);
     const overrides = ["02", "03", "04"].map((day) =>
       `BEGIN:VEVENT\nUID:private@example.com\nRECURRENCE-ID:202606${day}T090000Z\nDTSTART:202606${day}T110000Z\nDTEND:202606${day}T120000Z\nSUMMARY:Moved\nEND:VEVENT`,
     );
@@ -128,7 +129,7 @@ describe("encrypted ICS import", () => {
         ),
     ) as typeof fetch;
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    const post = jest.spyOn(client, "post");
+    const post = spyOnRequests(client, "post");
     const service = new CalendarApiService(client, new LongNotesProvider());
     const twoEvents = icsContent.replace(
       "END:VCALENDAR",

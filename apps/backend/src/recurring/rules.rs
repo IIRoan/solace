@@ -192,7 +192,7 @@ mod tests {
             Some("Daily, until Invalid Date")
         );
         let object = RecurrenceRule {
-            frequency: "weekly".into(),
+            frequency: Frequency::Weekly,
             interval: 1,
             count: None,
             until: Some("2099-12-01T00:00:00.000Z".into()),

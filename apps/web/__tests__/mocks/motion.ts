@@ -1,6 +1,10 @@
+import type { ReactNode, Ref } from "react";
+
 const React = require("react");
 
-function motionValue(initial) {
+type WithChildren = { children?: ReactNode };
+
+function motionValue(initial: unknown) {
   return {
     get: () => initial,
     set: () => {},
@@ -13,22 +17,25 @@ const motion = new Proxy(
   {},
   {
     get: () =>
-      React.forwardRef(function MotionProxy(props, ref) {
+      React.forwardRef(function MotionProxy(
+        props: WithChildren,
+        ref: Ref<HTMLElement>,
+      ) {
         return React.createElement("span", { ...props, ref }, props.children);
       }),
   },
 );
 
 module.exports = {
-  AnimatePresence: ({ children }) => children,
-  LazyMotion: ({ children }) => children,
+  AnimatePresence: ({ children }: WithChildren) => children,
+  LazyMotion: ({ children }: WithChildren) => children,
   animate: () => ({ stop() {} }),
   domAnimation: {},
   m: motion,
   motion,
-  useMotionValue: (value) => motionValue(value),
+  useMotionValue: (value: unknown) => motionValue(value),
   useReducedMotion: () => true,
-  useSpring: (value) => value,
+  useSpring: (value: unknown) => value,
   useTransform: () => motionValue(0),
   useVelocity: () => motionValue(0),
 };

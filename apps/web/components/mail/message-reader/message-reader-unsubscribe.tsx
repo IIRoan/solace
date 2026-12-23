@@ -24,6 +24,7 @@ export function MessageReaderUnsubscribeLine({
 }) {
   const { isMobile, message, props } = controller;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  if (!message) return null;
   const onUnsubscribe = props.onUnsubscribe;
   const identities = props.identities ?? [];
   const replyFrom = resolveMessageReplyFrom(identities, message);

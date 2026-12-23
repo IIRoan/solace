@@ -86,7 +86,7 @@ describe("HttpClient retry behavior - Property Tests", () => {
             const client = createClient(retries);
 
             try {
-              await client.get("/test");
+              await client.get("/api/calendars");
             } catch {
               // Expected to throw after exhausting retries
             }
@@ -117,7 +117,7 @@ describe("HttpClient retry behavior - Property Tests", () => {
             const client = createClient(retries);
 
             try {
-              await client.get("/test");
+              await client.get("/api/calendars");
             } catch {
               // Expected to throw immediately
             }
@@ -145,7 +145,7 @@ describe("HttpClient retry behavior - Property Tests", () => {
           const client = createClient(retries);
 
           try {
-            await client.get("/test");
+            await client.get("/api/calendars");
           } catch {
             // Expected
           }
@@ -197,7 +197,7 @@ describe("HttpClient retry behavior - Property Tests", () => {
 
           let thrown: any = null;
           try {
-            await client.get("/test");
+            await client.get("/api/calendars");
           } catch (error: any) {
             thrown = error;
           }
@@ -252,7 +252,9 @@ describe("HttpClient retry behavior - Property Tests", () => {
         };
 
         await expect(
-          createClient(3).post("/api/events", { title: "x" }),
+          createClient(3).post("/api/events/trash/{id}/restore", {
+            path: { id: "1" },
+          }),
         ).rejects.toBeDefined();
         expect(attemptCount).toBe(1);
       },
@@ -268,7 +270,9 @@ describe("HttpClient retry behavior - Property Tests", () => {
         };
 
         await expect(
-          createClient(3).post("/api/events", { title: "x" }),
+          createClient(3).post("/api/events/trash/{id}/restore", {
+            path: { id: "1" },
+          }),
         ).resolves.toEqual({ ok: true });
         expect(attemptCount).toBe(2);
       },
@@ -286,8 +290,8 @@ describe("HttpClient retry behavior - Property Tests", () => {
         const client = createClient(3);
         await expect(
           method === "put"
-            ? client.put("/api/events/1", {})
-            : client.delete("/api/events/1"),
+            ? client.put("/api/events/{id}", { path: { id: "1" }, body: {} })
+            : client.delete("/api/events/{id}", { path: { id: "1" } }),
         ).resolves.toEqual({ ok: true });
         expect(attemptCount).toBe(2);
       },
@@ -304,11 +308,10 @@ describe("HttpClient retry behavior - Property Tests", () => {
       };
 
       await expect(
-        createClient(3).post(
-          "/api/recurring/validate",
-          { rule: "{}" },
-          { idempotent: true },
-        ),
+        createClient(3).post("/api/recurring/validate", {
+          body: { rule: "{}" },
+          idempotent: true,
+        }),
       ).resolves.toEqual({ ok: true });
       expect(attemptCount).toBe(3);
     });

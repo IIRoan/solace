@@ -23,7 +23,7 @@ let mockDetailsBeside = false;
 // jsdom does not implement matchMedia
 Object.defineProperty(window, "matchMedia", {
   writable: true,
-  value: jest.fn().mockImplementation((query: string) => ({
+  value: jest.fn((query: string) => ({
     matches: mockDetailsBeside && query === "(min-width: 1400px)",
     media: query,
     onchange: null,
@@ -35,7 +35,7 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 Object.defineProperty(navigator, "clipboard", {
   writable: true,
@@ -526,9 +526,10 @@ describe("MessageReader — linked calendar event", () => {
 
   it("says a reminder's event was deleted when it no longer exists", async () => {
     mockCalendarApiService.getEvent.mockRejectedValue({
-      error: "Validation Error",
+      error: "Not Found",
+      code: "EVENT_NOT_FOUND",
       message: "Event not found or access denied",
-      statusCode: 400,
+      statusCode: 404,
     });
     const reminderText = [
       "Event reminder",

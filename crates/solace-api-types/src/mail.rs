@@ -1,13 +1,19 @@
 //! `/api/mail/*` and the Stalwart webhook: mailbox provisioning, vault backups, the key directory, mail tokens and sync.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::common::Timestamp;
 
 crate::id_types!(
     /// A Stalwart account id, which is also the JMAP `accountId`.
     MailAccountId,
+);
+
+crate::text_enums!(
+    MailKeySource { Internal = "internal" }
+    MailKeyTrust { Verified = "verified" }
+    MailChangedEventKind { MailChanged = "mail.changed" }
 );
 
 /// `GET /api/mail/account`.
@@ -198,8 +204,8 @@ pub struct MailDirectoryKey {
     pub email: String,
     pub public_key_armored: String,
     pub fingerprint: String,
-    pub source: String,
-    pub trust: String,
+    pub source: MailKeySource,
+    pub trust: MailKeyTrust,
 }
 
 /// `GET /api/mail/oauth/access-token`: a Stalwart bearer; the wire keeps OAuth's snake_case.
@@ -212,8 +218,9 @@ pub struct MailAccessToken {
 }
 
 /// `GET /api/mail/sync` query.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct MailSyncQuery {
     pub account_id: MailAccountId,
 }
@@ -261,13 +268,13 @@ pub struct MailCalendarImportSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MailChangedEvent {
-    /// Always `mail.changed`.
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: MailChangedEventKind,
     pub account_id: MailAccountId,
     pub changed_types: Vec<String>,
     pub received_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub sync: Option<MailSyncResult>,
 }
 

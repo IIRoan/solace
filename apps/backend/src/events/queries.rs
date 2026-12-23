@@ -298,8 +298,8 @@ pub async fn upsert_participant<C: ConnectionTrait>(
     };
     row.user_id = Set(participant.user_id.clone());
     row.display_name = Set(Some(participant.display_name.clone()));
-    row.role = Set(participant.role.to_owned());
-    row.status = Set(participant.status.clone());
+    row.role = Set(participant.role.into());
+    row.status = Set(participant.status.into());
     row.save(db).await.map(|_| ())
 }
 

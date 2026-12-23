@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::Uri;
 use serde_json::Value;
 use solace_api_types::notifications::{
-    EventNotifications, NotificationDeleteResult, NotificationUpdateResult,
+    EventNotifications, NotificationDeleteResult, NotificationType, NotificationUpdateResult,
     SealEventRemindersRequest, SealedReminders, UpdateEventNotificationsRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
@@ -42,7 +42,7 @@ request_schema!(UpdateEventNotificationsRequest => {
             "notifications",
             zod::array(
                 zod::object([
-                    ("notificationType", zod::enumeration(&["browser", "email"])),
+                    ("notificationType", zod::enumeration(NotificationType::VALUES)),
                     ("minutesBefore", minutes_before()),
                     ("isEnabled", zod::boolean()),
                     ("encryptedLead", title.clone().nullish()),

@@ -1,14 +1,13 @@
 import { CALENDAR_NAME_MAX_LENGTH, validateCalendarName } from "@/lib/calendar-name";
 import React, { useMemo, useReducer } from "react";
 import { Alert } from "react-native";
-import type { Calendar, EventColor } from "@workspace/calendar-core";
+import type { Calendar, DeleteCalendarAction, EventColor } from "@workspace/calendar-core";
 import { getErrorMessage, partitionCalendarsByKind } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useCalendars,
   useDeleteCalendar,
   useUpdateCalendar,
-  type DeleteCalendarAction,
 } from "@/hooks/use-calendar-management";
 import { useCalendarIcsExport } from "@/hooks/use-calendar-ics-export";
 import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
