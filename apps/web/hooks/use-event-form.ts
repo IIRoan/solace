@@ -911,7 +911,11 @@ export function useEventForm({
     await saveEvent().catch((error: unknown) => {
       log.error("Failed to save event:", error);
 
-      if (isEventNotFoundError(error)) setSelectedEvent(null);
+      if (isEventNotFoundError(error)) {
+        setSelectedEvent(null);
+        // Saving again makes a new event, which mails everyone still listed.
+        setEventParticipants((guests) => guests.filter(({ invite }) => invite));
+      }
       toast.error(describeEventSaveError(error));
     }).finally(() => setEventSaving(false));
   };

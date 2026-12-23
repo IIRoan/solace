@@ -672,6 +672,44 @@ describe("useEventForm reminder hydration", () => {
     ]);
   });
 
+  it("does not invite the guests the server lists when a gone event is saved again as a new one", async () => {
+    const calendarData = {
+      createEvent: jest.fn(async (event: any) => ({ ...baseEvent, ...event, id: "event-2" })),
+      editRecurringEvent: jest.fn<UseCalendarDataReturn["editRecurringEvent"]>(),
+      updateEvent: jest.fn<UseCalendarDataReturn["updateEvent"]>().mockRejectedValue({
+        error: "Not Found",
+        code: "EVENT_NOT_FOUND",
+        message: "Event not found or access denied",
+        statusCode: 404,
+      }),
+    };
+    mockGetEventNotifications.mockResolvedValue({ data: { notifications: [] }, success: true } as any);
+    await act(async () => {
+      await latestFormRef.current!.loadEventData({
+        ...baseEvent,
+        participants: [{ email: "listed@example.com", role: "attendee", status: "pending" }],
+      } as any);
+    });
+    act(() => {
+      latestFormRef.current!.setEventParticipants([
+        ...latestFormRef.current!.eventParticipants,
+        { email: "added@example.com", role: "attendee", status: "pending", invite: true },
+      ]);
+    });
+
+    await act(async () => {
+      await latestFormRef.current!.handleEventSave(calendarData as any);
+    });
+    await act(async () => {
+      await latestFormRef.current!.handleEventSave(calendarData as any);
+    });
+
+    expect(calendarData.updateEvent).toHaveBeenCalledTimes(1);
+    expect(calendarData.createEvent.mock.calls[0]?.[0].participants.map(({ email }: any) => email)).toEqual([
+      "added@example.com",
+    ]);
+  });
+
   it("sends empty location, description, and participants when those values are cleared", async () => {
     const calendarData = {
       createEvent: jest.fn<UseCalendarDataReturn["createEvent"]>(),
