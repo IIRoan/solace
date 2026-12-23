@@ -185,7 +185,7 @@ export function UnifiedSettingsWorkspace({
     const next = { ...localSettings, [key]: value };
     setLocalSettings(next);
     dispatchBusy({ type: "setSaving", value: true });
-    const result = await persistSettingsUpdate({ updateSettings, next });
+    const result = await persistSettingsUpdate({ updateSettings, key, value });
     if (!result.ok) setLocalSettings(previous);
     dispatchBusy({ type: "setSaving", value: false });
   };
