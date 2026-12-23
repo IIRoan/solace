@@ -4,9 +4,12 @@ import { isDesignedMail } from "./design";
 
 type Options = Parameters<typeof isDesignedMail>[1];
 
+function parse(html: string): HTMLElement {
+  return new DOMParser().parseFromString(`<!DOCTYPE html><body>${html}`, "text/html").body;
+}
+
 function designed(html: string, options: Partial<Options> = {}): boolean {
-  const body = new DOMParser().parseFromString(`<!DOCTYPE html><body>${html}`, "text/html").body;
-  return isDesignedMail(body, { bodyBackground: null, css: "", lightOnly: false, ...options });
+  return isDesignedMail(parse(html), { bodyBackground: null, css: "", lightOnly: false, ...options });
 }
 
 describe("isDesignedMail", () => {
@@ -53,11 +56,13 @@ describe("isDesignedMail", () => {
   });
 
   it("stays linear on hostile input", () => {
-    const html = '<div style="background:#fff;width:9px">x</div><span style="background:red">y</span>'.repeat(20_000);
+    const wide = parse('<div style="background:#fff;width:9px">x</div><span style="background:red">y</span>'.repeat(20_000));
+    const deep = parse('<table width="1"><tr><td>'.repeat(120));
     const css = "@media @media background:".repeat(20_000);
+    // jsdom's parsing takes over ten times as long as the check itself, so it stays outside the clock.
     const started = performance.now();
-    designed(html, { css });
-    designed('<table width="1"><tr><td>'.repeat(120));
+    isDesignedMail(wide, { bodyBackground: null, css, lightOnly: false });
+    isDesignedMail(deep, { bodyBackground: null, css: "", lightOnly: false });
     expect(performance.now() - started).toBeLessThan(5000);
   }, 60_000);
 });
