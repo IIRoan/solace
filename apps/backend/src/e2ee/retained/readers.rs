@@ -22,10 +22,10 @@ const EVENTS: &str = "calendar_event WHERE user_id = $1 AND subscription_id IS N
 pub(super) const UNBOUND_TRASH_EVENT: &str =
     "e -> 'encryption_key_version' IS DISTINCT FROM '2'::jsonb";
 
-/// Trashed events with their own sealed content, and saved values that are no event at all, because nothing tells what those held.
+/// Trashed events with their own sealed content, and saved values too damaged to tell what they held.
 pub(super) fn sealed_trash_events() -> String {
     format!(
-        "event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) e WHERE t.user_id = $1 AND (jsonb_typeof(e) <> 'object' OR (e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted' AND coalesce(e ->> 'encrypted_content', '') <> ''))",
+        "event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) e WHERE t.user_id = $1 AND (jsonb_typeof(e) <> 'object' OR (e ->> 'subscription_id' IS NULL AND coalesce(e ->> 'encryption_state', 'encrypted') = 'encrypted' AND (NOT jsonb_exists(e, 'encrypted_content') OR e ->> 'encrypted_content' <> '')))",
         targets::trash_array("events")
     )
 }

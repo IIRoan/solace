@@ -451,7 +451,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .expect("unchanged malformed snapshot");
         assert_eq!(unchanged, malformed);
     }
-    for container in [json!(null), json!({}), json!("not an array")] {
+    for container in [json!(null), json!({}), json!("not an array"), json!([{}])] {
         let mut malformed = original.clone();
         malformed["events"] = container.clone();
         malformed["reminders"] = container;

@@ -466,4 +466,16 @@ describe("event content binding", () => {
     await expect(service.getUserSettings()).resolves.toMatchObject({ eventContentBound: true });
     expect(provider.bound).toBe(true);
   });
+
+  it("does not mark the account that took over while the previous one's settings were opened", async () => {
+    const { get, provider, service } = setup();
+    jest.spyOn(provider, "decryptJson").mockImplementation(async () => {
+      provider.current = false;
+      return { eventContentBound: true };
+    });
+    get.mockResolvedValue({ timezone: "UTC", encryptedPreferences: "sealed" } as never);
+
+    await service.getUserSettings();
+    expect(provider.bound).toBe(false);
+  });
 });

@@ -24,6 +24,8 @@ const PREFIX_BYTES = [4_096, 32_768, 262_144];
 /** Inline PGP text is looked for this far, and a message with more text is read again on its own. */
 const TEXT_BYTES = 262_144;
 const LONG_TEXT_BYTES = 8_388_608;
+/** More armoured messages than this in one mail are never written by hand, only to keep the check busy. */
+const MAX_ARMORED = 32;
 const MAX_ROUNDS = 5;
 
 type Input = {
@@ -98,18 +100,23 @@ const hasMoreText = (message: JmapEmailMessage) =>
 function ciphertext(message: JmapEmailMessage) {
   const attachments = message.attachments ?? [];
   // A relay can flatten PGP/MIME, which leaves its notice beside ciphertext without a telling name.
-  const announced = attachments.some(
-    ({ type }) => type?.toLowerCase() === "application/pgp-encrypted",
+  const layers = sealedLayers(message.bodyStructure);
+  const announced =
+    layers.length === 0 &&
+    attachments.some(
+      ({ type }) => type?.toLowerCase() === "application/pgp-encrypted",
+    );
+  // The reader opens only the first armoured message, but one quoted after it still needs its key.
+  const texts = textsOf(message).flatMap(({ value = "" }) =>
+    value
+      .replace(/^(?:[ \t]*>)+ ?/gm, "")
+      .split(PGP_MESSAGE_BEGIN)
+      .slice(1, MAX_ARMORED + 2)
+      .map((rest) => PGP_MESSAGE_BEGIN + rest),
   );
   return {
-    // The reader opens only the first armoured message, but one quoted after it still needs its key.
-    texts: textsOf(message).flatMap(({ value = "" }) =>
-      value
-        .split(PGP_MESSAGE_BEGIN)
-        .slice(1)
-        .map((rest) => PGP_MESSAGE_BEGIN + rest),
-    ),
-    layers: sealedLayers(message.bodyStructure),
+    texts: texts.slice(0, MAX_ARMORED),
+    layers,
     files:
       classifyMessageEncryption(message) === "plain"
         ? []
@@ -122,7 +129,7 @@ function ciphertext(message: JmapEmailMessage) {
               : [],
           ),
     announced,
-    unread: hasMoreText(message),
+    unread: hasMoreText(message) || texts.length > MAX_ARMORED,
   };
 }
 
@@ -223,7 +230,11 @@ async function pageUse(input: Input, ids: string[]) {
       ...layers.map((layer) => (layer && blobs.get(layer)) || "unknown"),
       ...files.map((file) => blobs.get(file)),
     ];
+    // Text that was never read, or a notice without the ciphertext it announces, clears nothing.
+    if (source.unread || (source.announced && !uses.some(Boolean)))
+      uses.push("unknown");
     if (texts.length > 0) {
+      input.signal.throwIfAborted();
       const answers = await input.readUse(
         texts.map((text) => new TextEncoder().encode(text)),
       );
@@ -232,9 +243,6 @@ async function pageUse(input: Input, ids: string[]) {
           answer === "current" || answer === "older" ? answer : "unknown",
         );
     }
-    // Text that was never read, or a notice without the ciphertext it announces, clears nothing.
-    if (source.unread || (source.announced && !uses.some(Boolean)))
-      uses.push("unknown");
     found.set(
       id,
       uses.includes("unknown")

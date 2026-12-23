@@ -495,6 +495,32 @@ it("keeps establishment markers opaque, purpose-bound and invalid when corrupted
   await expect(reopened.read()).rejects.toThrow("Local key-history revision");
 });
 
+it("does not call it a rollback when another tab saves a newer history while this one marks its own", async () => {
+  const s = await setup();
+  let stored: string | null = null;
+  const anchor = (beforeWrite: () => Promise<void> = async () => {}) =>
+    createMailTrustAnchor({
+      accountId: "user-a",
+      encryptJson: s.encrypt,
+      decryptJson: s.decrypt,
+      readCiphertext: async () => stored,
+      writeCiphertext: async (value, expected) => {
+        await beforeWrite();
+        if (stored !== expected) return false;
+        stored = value;
+        return true;
+      },
+    });
+  const other = anchor();
+  await other.mark(5);
+  const slower = anchor(() => other.mark(7));
+
+  await slower.mark(6);
+
+  expect(await anchor().read()).toBe(7);
+  await expect(slower.mark(6)).rejects.toMatchObject({ problem: { kind: "rollback" } });
+});
+
 it("never resets an explicit future wire version even if the caller supplies an old unavailable review", async () => {
   const s = await setup();
   s.row = "mt2.SYNTHETIC-new-format";

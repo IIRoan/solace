@@ -110,7 +110,7 @@ export async function upgradeStoredEncryption(
       (await step(() => api.ensureSealedUserSettings()))) ||
     false;
   if (report.readableInvitations > 0) {
-    await step(() => sealReadableInvitations(api));
+    await step(() => sealReadableInvitations(api, isCurrent));
   }
   // A re-seal also moves retired-key content to the independent current key, so each event needs only one.
   const resealed = [

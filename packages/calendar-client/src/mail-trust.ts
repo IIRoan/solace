@@ -839,10 +839,13 @@ export function createMailTrustAnchor(options: {
       }),
     mark: (revision: number): Promise<void> =>
       serialize(async () => {
-        for (;;) {
+        for (let lostWrite = false; ; lostWrite = true) {
           const stored = await readSaved();
-          if (highest !== null && highest > revision)
+          if (highest !== null && highest > revision) {
+            // Another tab saved a newer history after this one was accepted, which is no rollback.
+            if (lostWrite) return;
             throw new MailTrustBlockedError({ kind: "rollback" });
+          }
           // A mark under the retired account key is written again, once for as long as this device holds no newer key.
           if (stored?.revision === revision && (stored === written || !needsRetiredKey(stored.ciphertext))) return;
           const ciphertext = await options.encryptJson(

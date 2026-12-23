@@ -907,6 +907,18 @@ it("counts reminders by opening them and never writes or clears one no key opens
     );
   expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
 
+  // One no key opens is still one when it moves.
+  const [, , closed] = reminders;
+  if (!closed) throw new Error("Missing reminder");
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders, { kind: "reminderLead", id: "lead-2" }),
+    )
+    .mockResolvedValueOnce(
+      page(2, [{ ...closed, kind: "trashReminderLead", id: "trash:lead-2" }], null),
+    );
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
   state.get.mockResolvedValueOnce(page(1, [], null));
   expect(await count()).toEqual({ total: 7, older: 0, unknown: 0 });
   expect(state.put).not.toHaveBeenCalled();

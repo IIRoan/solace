@@ -1199,8 +1199,10 @@ export class CalendarApiService {
 
   async getUserSettings(): Promise<UserSettings> {
     try {
+      const isCurrent = await this.captureSessionGuard();
       return await this.openUserSettings(
         await this.client.get("/api/settings"),
+        isCurrent,
       );
     } catch (error) {
       throw this.transformError(error, "Failed to fetch user settings");
@@ -1227,11 +1229,13 @@ export class CalendarApiService {
     isCurrent: () => boolean = () => true,
   ): Promise<UserSettings> {
     try {
+      const sessionCurrent = await this.captureSessionGuard();
       if (!isCurrent()) throw new Error("Settings update was cancelled.");
       const { readable, preferences } = splitUserSettingsUpdate(settings);
       if (!preferences) {
         return await this.openUserSettings(
           await this.client.put("/api/settings", { body: readable, isCurrent }),
+          sessionCurrent,
         );
       }
       const current = await this.client.get("/api/settings", { isCurrent });
@@ -1249,6 +1253,7 @@ export class CalendarApiService {
           },
           isCurrent,
         }),
+        sessionCurrent,
       );
     } catch (error) {
       // Another device replaced the preferences first, so the change merges onto its version instead.
@@ -1261,15 +1266,17 @@ export class CalendarApiService {
 
   /** Seals preferences a server still holds in plaintext; true when it moved them. */
   async ensureSealedUserSettings(): Promise<boolean> {
+    const isCurrent = await this.captureSessionGuard();
     const run = this.settingsWrites.then(() =>
-      this.sealPlaintextUserSettings(),
+      this.sealPlaintextUserSettings(isCurrent),
     );
     this.settingsWrites = run.catch(() => undefined);
     return run;
   }
 
-  private async sealPlaintextUserSettings(): Promise<boolean> {
-    const isCurrent = await this.captureSessionGuard();
+  private async sealPlaintextUserSettings(
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
     if (!isCurrent()) return false;
     const settings = await this.client.get("/api/settings", { isCurrent });
     if (settings.encryptedPreferences) {
@@ -1296,10 +1303,10 @@ export class CalendarApiService {
       );
   }
 
-  private async openUserSettings({
-    encryptedPreferences,
-    ...settings
-  }: ApiResponse<"UserSettings">): Promise<UserSettings> {
+  private async openUserSettings(
+    { encryptedPreferences, ...settings }: ApiResponse<"UserSettings">,
+    isCurrent: () => boolean,
+  ): Promise<UserSettings> {
     const opened = encryptedPreferences
       ? await this.e2ee.decryptJson(
           encryptedPreferences,
@@ -1307,8 +1314,8 @@ export class CalendarApiService {
         )
       : null;
     const preferences = readUserSettingsPreferences(opened);
-    // Another device finished binding every event, so this one refuses unbound content too.
-    if (preferences.eventContentBound) {
+    // Another device finished binding every event, so this one refuses unbound content too; an account that took over meanwhile has its own settings.
+    if (preferences.eventContentBound && isCurrent()) {
       await this.e2ee.markEventContentBound();
     }
     return { ...settings, ...preferences };

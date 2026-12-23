@@ -82,10 +82,10 @@ describe("sealReadableInvitations", () => {
     const getEventSearchCorpus = pagedCorpus([[event("a"), event("b")]]);
     const sealImportedInvitationIfNeeded = jest.fn(async (e: CalendarEvent) => e);
 
-    await sealReadableInvitations({
-      getEventSearchCorpus,
-      sealImportedInvitationIfNeeded,
-    });
+    await sealReadableInvitations(
+      { getEventSearchCorpus, sealImportedInvitationIfNeeded },
+      () => true,
+    );
 
     expect(getEventSearchCorpus).toHaveBeenCalledWith(
       { readableInvitations: true, limit: 200, offset: 0 },
@@ -95,5 +95,23 @@ describe("sealReadableInvitations", () => {
       "a",
       "b",
     ]);
+  });
+
+  it("seals nothing more once another account took over", async () => {
+    let current = true;
+    const sealImportedInvitationIfNeeded = jest.fn(async (e: CalendarEvent) => {
+      current = false;
+      return e;
+    });
+
+    await sealReadableInvitations(
+      {
+        getEventSearchCorpus: pagedCorpus([["a", "b", "c", "d", "e"].map((id) => event(id))]),
+        sealImportedInvitationIfNeeded,
+      },
+      () => current,
+    );
+
+    expect(sealImportedInvitationIfNeeded).toHaveBeenCalledTimes(4);
   });
 });

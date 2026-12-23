@@ -103,7 +103,7 @@ export async function countAccountKeyUse(
   const isCurrent = () => sessionCurrent() && !signal.aborted;
   let cursor: Schema<"RetainedContentCursor"> | null = null;
   let report: Schema<"RetainedContentInventory">;
-  const reminders = { read: new Set<string>(), older: 0, unreadable: 0 };
+  const reminders = new Map<string, "current" | "older" | "unreadable">();
   do {
     report = await client.get(
       "/api/e2ee/retained-content",
@@ -119,21 +119,27 @@ export async function countAccountKeyUse(
       if (!kind || !record.eventId) continue;
       // One moved to or from the trash meanwhile keeps its id and must not stand in for one never read.
       const id = `${kind}:${record.id.split(":").at(-1)}`;
-      if (reminders.read.has(id)) continue;
+      if (reminders.has(id)) continue;
       // A stored reminder names no key, so only opening it on the device tells which one it needs.
       const resealed = await provider.resealNotificationValue(
         record.eventId,
         kind,
         record.encryptedContent,
       );
-      if (resealed === null) reminders.unreadable += 1;
-      else {
-        reminders.read.add(id);
-        if (resealed !== record.encryptedContent) reminders.older += 1;
-      }
+      reminders.set(
+        id,
+        resealed === null
+          ? "unreadable"
+          : resealed === record.encryptedContent
+            ? "current"
+            : "older",
+      );
     }
     cursor = report.nextCursor ?? null;
   } while (cursor);
+  const remindersThatAre = (use: "older" | "unreadable") =>
+    [...reminders.values()].filter((value) => value === use).length;
+  const unreadable = remindersThatAre("unreadable");
   const sum = (field: "total" | "generationOne" | "unclassified", ofReminders?: boolean) =>
     report.counts
       .filter(({ kind }) => !COUNTED_TWICE.has(kind))
@@ -144,11 +150,11 @@ export async function countAccountKeyUse(
     return { total: sum("total"), older: 0, unknown: 0 };
   return {
     total: sum("total"),
-    older: sum("generationOne") + reminders.older,
+    older: sum("generationOne") + remindersThatAre("older"),
     // Reminders are settled apart from the rest, so one added meanwhile never hides another unreadable item.
     unknown:
       sum("unclassified", false) +
-      Math.max(reminders.unreadable, sum("unclassified", true) - reminders.read.size),
+      Math.max(unreadable, sum("unclassified", true) - reminders.size + unreadable),
   };
 }
 

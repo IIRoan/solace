@@ -7,8 +7,8 @@ import { countMailKeyUse, type MailKeyUseCount } from "../mail-key-use";
 
 type Stored = {
   id: string;
-  /** `nested` keeps its encrypted layer beside a readable text, `later` its encrypted text after one, `quoted` after another encrypted one and `long` far down; `flat` lost the structure around its layer. */
-  kind: "plain" | "sealed" | "inline" | "nested" | "later" | "quoted" | "long" | "flat";
+  /** `nested` keeps its encrypted layer beside a readable text, `later` its encrypted text after one, `quoted` after another encrypted one and `long` far down; `flat` lost the structure around its layer and `flood` repeats itself to keep the check busy. */
+  kind: "plain" | "sealed" | "inline" | "nested" | "later" | "quoted" | "long" | "flat" | "flat-inline" | "flood";
   use: MailStartUse;
   /** What an encrypted file attached beside the text needs. */
   file?: MailStartUse;
@@ -50,7 +50,9 @@ function mailbox(initial: Stored[]) {
               const armored = { value: armor };
               const first = {
                 inline: armored,
-                quoted: { value: `-----BEGIN PGP MESSAGE-----current${armor}` },
+                quoted: { value: `-----BEGIN PGP MESSAGE-----current\n> ${armor}` },
+                flood: { value: armor.repeat(5_000) },
+                "flat-inline": { value: "-----BEGIN PGP MESSAGE-----current" },
                 long:
                   Number(args.maxBodyValueBytes) > 1_000_000
                     ? { value: `Invented${armor}`, isTruncated: use === "cut" }
@@ -62,7 +64,7 @@ function mailbox(initial: Stored[]) {
                   ...(file
                     ? [{ name: "plan.pgp", type: "application/octet-stream", blobId: `f-${id}` }]
                     : []),
-                  ...(kind === "nested" || kind === "flat" ? layer.subParts : []),
+                  ...(kind === "nested" || kind.startsWith("flat") ? layer.subParts : []),
                 ],
                 bodyStructure:
                   kind === "sealed"
@@ -127,7 +129,8 @@ function mailbox(initial: Stored[]) {
         (start) =>
           new TextDecoder()
             .decode(start)
-            .replace("-----BEGIN PGP MESSAGE-----", "") as MailStartUse,
+            .replace("-----BEGIN PGP MESSAGE-----", "")
+            .trim() as MailStartUse,
       ),
   };
 }
@@ -189,8 +192,18 @@ describe("counting which mail still needs an earlier key", () => {
       { id: "6", kind: "flat", use: "older" },
       { id: "7", kind: "flat", use: "current" },
       { id: "8", kind: "flat", use: "not_encrypted" },
+      { id: "9", kind: "flat-inline", use: "not_encrypted" },
+      { id: "10", kind: "flat-inline", use: "older" },
     ]);
-    expect(await count(box)).toEqual({ total: 8, older: 3, unknown: 2, complete: true });
+    expect(await count(box)).toEqual({ total: 10, older: 4, unknown: 3, complete: true });
+  });
+
+  it("does not let one message full of markers keep the device busy", async () => {
+    const box = mailbox([{ id: "1", kind: "flood", use: "current" }]);
+    const read = jest.spyOn(box, "readUse");
+    expect(await count(box)).toEqual({ total: 1, older: 0, unknown: 1, complete: true });
+    const starts = read.mock.calls.reduce((sum, [batch]) => sum + batch.length, 0);
+    expect(starts).toBeLessThanOrEqual(32);
   });
 
   it("leaves out mail deleted during the count", async () => {
