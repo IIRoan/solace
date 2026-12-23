@@ -14,6 +14,8 @@ import {
   SheetScroll,
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
+import { captureSessionDataScope, isSessionDataScopeCurrent } from "@workspace/native-core/lib/session-data-lifecycle";
 import { useCopyInSentToast } from "@/hooks/use-held-send-toast";
 import { useScheduledMailSends } from "@/hooks/use-scheduled-mail-sends";
 
@@ -26,15 +28,19 @@ export function MailScheduledContent() {
   const announceCopyInSent = useCopyInSentToast();
 
   const cancel = (send: ScheduledMailSend) => {
+    const session = captureSessionDataScope();
     scheduled.cancel(send).then(
       (result) => {
+        if (!isSessionDataScopeCurrent(session)) return;
         if (result === "canceledInSent") {
           announceCopyInSent(() => scheduled.moveToDrafts(send));
           return;
         }
         toast(result === "canceled" ? SCHEDULED_SEND_CANCELED_NOTICE : "Too late to cancel. The message was sent.", "info");
       },
-      (error: unknown) => toast(getErrorMessage(error, "Couldn't cancel the scheduled send."), "error"),
+      (error: unknown) => {
+        if (isSessionDataScopeCurrent(session)) toast(getErrorMessage(error, "Couldn't cancel the scheduled send."), "error");
+      },
     );
   };
 
@@ -44,10 +50,8 @@ export function MailScheduledContent() {
         <SheetSection>
           <SheetMessage text="Loading scheduled mail…" />
         </SheetSection>
-      ) : scheduled.loadError ? (
-        <SheetSection>
-          <SheetMessage text={getErrorMessage(scheduled.loadError, "Couldn't load scheduled mail.")} tone="destructive" />
-        </SheetSection>
+      ) : scheduled.loadFailed ? (
+        <LoadError title="Couldn't load scheduled mail" onRetry={scheduled.retry} />
       ) : scheduled.sends.length === 0 ? (
         <SheetSection>
           <SheetMessage text="No scheduled mail." />

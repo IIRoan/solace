@@ -47,7 +47,29 @@ export function partitionCalendarsByKind(
   };
 }
 
+/** How fetch words a request that got no answer: Expo and Node, Chrome, Safari, React Native, Firefox. */
+const NO_ANSWER =
+  /^(fetch failed|failed to fetch|load failed|network request failed|networkerror when)/i;
+
+/** The end of a fallback that already asks for another try. */
+const TRY_AGAIN = / (Please try|Try) again\.?$/;
+
+/** No answer came, because of the connection or a timeout; what the platform says about it is not for people. */
+export function isConnectionFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "AbortError" ||
+      error.name === "TimeoutError" ||
+      NO_ANSWER.test(error.message))
+  );
+}
+
 export function getErrorMessage(error: unknown, fallback: string): string {
+  if (isConnectionFailure(error)) {
+    return /connection/i.test(fallback)
+      ? fallback
+      : `${fallback.replace(TRY_AGAIN, "").replace(/\.$/, "")}. Check your connection and try again.`;
+  }
   if (error && typeof error === "object" && "message" in error) {
     const message = (error as { message?: unknown }).message;
     if (typeof message === "string" && message.trim()) {

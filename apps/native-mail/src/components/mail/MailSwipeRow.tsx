@@ -29,7 +29,6 @@ interface MailSwipeRowProps {
   /** Runs on a swipe right; a dismissing spec keeps the row offscreen until its promise settles. */
   right?: MailSwipeSpec;
   left?: MailSwipeSpec;
-  accessibilityActions: MailSwipeSpec[];
 }
 
 /** Swipe right or left past the threshold to run that side's configured action. */
@@ -38,7 +37,6 @@ export function MailSwipeRow({
   enabled,
   right,
   left,
-  accessibilityActions,
 }: MailSwipeRowProps) {
   const { theme } = useTheme();
   const styles = getStyles(theme);
@@ -184,22 +182,7 @@ export function MailSwipeRow({
         </Animated.View>
       ) : null}
       <GestureDetector gesture={pan}>
-        <Animated.View
-          style={rowStyle}
-          accessibilityActions={accessibilityActions.map(({ name, label }) => ({
-            name,
-            label,
-          }))}
-          onAccessibilityAction={(e) => {
-            const action = accessibilityActions.find(
-              (spec) => spec.name === e.nativeEvent.actionName,
-            );
-            // Each action toasts its own failures; the row only needs it started.
-            if (action) void Promise.resolve(action.run()).catch(() => undefined);
-          }}
-        >
-          {children}
-        </Animated.View>
+        <Animated.View style={rowStyle}>{children}</Animated.View>
       </GestureDetector>
     </View>
   );

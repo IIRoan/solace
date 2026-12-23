@@ -4,11 +4,11 @@ import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-fo
 import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 
 /** A picked send time only arms the composer's Schedule button; nothing is scheduled until the user presses it. */
-export function useComposeSchedule() {
+export function useComposeSchedule(initialSendAt: string | null = null) {
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
   const [sheet, setSheet] = useState({ open: false, key: 0 });
-  const [sendAt, setSendAt] = useState<string | null>(null);
+  const [sendAt, setSendAt] = useState(initialSendAt);
 
   return {
     sendAt,

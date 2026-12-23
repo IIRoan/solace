@@ -201,6 +201,52 @@ describe("sealOutgoingMessageBody", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { recipient: "friend@example.com", kind: "plaintext" },
+    { recipient: "bob@solace.onl", kind: "inline" },
+  ])("reports $kind mail ready before sealing it, and stops when the editor refuses", async ({ recipient, kind }) => {
+    const { encrypt, upload, sealer } = createSealer();
+    const input = {
+      recipients: [recipient],
+      senderEmail: "alice@solace.onl",
+      internalDomain: "solace.onl",
+      content: { text: "Hello" },
+      sealer,
+      getRecipientPublicKey,
+      hasSavedRecipientKey,
+    };
+    const refuse = () => {
+      throw new Error("closed");
+    };
+    await expect(sealOutgoingMessageBody({ ...input, onRecipientsReady: refuse })).rejects.toThrow("closed");
+    expect(encrypt).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+
+    const onRecipientsReady = jest.fn(() => expect(encrypt).not.toHaveBeenCalled());
+    await expect(sealOutgoingMessageBody({ ...input, onRecipientsReady })).resolves.toMatchObject({ kind });
+    expect(onRecipientsReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("never reports ready when a recipient's key is refused", async () => {
+    const { sealer } = createSealer();
+    const onRecipientsReady = jest.fn();
+    await expect(
+      sealOutgoingMessageBody({
+        recipients: ["bob@solace.onl"],
+        senderEmail: "alice@solace.onl",
+        internalDomain: "solace.onl",
+        content: { text: "Hello" },
+        sealer,
+        getRecipientPublicKey: async () => {
+          throw new Error("key changed");
+        },
+        hasSavedRecipientKey,
+        onRecipientsReady,
+      }),
+    ).rejects.toThrow("key changed");
+    expect(onRecipientsReady).not.toHaveBeenCalled();
+  });
+
   it("still sends mixed mail when only a Solace recipient has a saved key", async () => {
     const { sealer } = createSealer();
     const saved = jest.fn(async (recipients: string[]) =>

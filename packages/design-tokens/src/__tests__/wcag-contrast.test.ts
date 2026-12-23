@@ -1,4 +1,10 @@
-import { lightTheme, darkTheme, type CalendarColor } from "../index";
+import {
+  darkTheme,
+  lightTheme,
+  nativeMailDarkTheme,
+  nativeMailLightTheme,
+  type CalendarColor,
+} from "../index";
 
 // ─── WCAG Helpers ────────────────────────────────────────────────────────────
 
@@ -42,8 +48,19 @@ function oklchToLinearSrgb(oklchStr: string): {
   return { r: Math.min(1, rLin), g: Math.min(1, gLin), b: Math.min(1, bLin) };
 }
 
-function wcagRelativeLuminance(oklchStr: string): number {
-  const { r, g, b } = oklchToLinearSrgb(oklchStr);
+function hexToLinearSrgb(hex: string): { r: number; g: number; b: number } {
+  const value = parseInt(hex.slice(1), 16);
+  const linear = (channel: number) => {
+    const v = (channel & 255) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return { r: linear(value >> 16), g: linear(value >> 8), b: linear(value) };
+}
+
+function wcagRelativeLuminance(color: string): number {
+  const { r, g, b } = color.startsWith("#")
+    ? hexToLinearSrgb(color)
+    : oklchToLinearSrgb(color);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -151,6 +168,28 @@ describe("WCAG AA: semantic color pairs - dark theme", () => {
   it("accentForeground on accent ≥ 4.5:1", () => {
     expect(
       wcagContrastRatio(c.accentForeground, c.accent),
+    ).toBeGreaterThanOrEqual(WCAG_AA);
+  });
+});
+
+describe.each([
+  ["light", lightTheme],
+  ["dark", darkTheme],
+  ["native mail light", nativeMailLightTheme],
+  ["native mail dark", nativeMailDarkTheme],
+])("WCAG AA: error text - %s theme", (_name, { colors }) => {
+  it.each(["background", "card", "popover", "muted"] as const)(
+    "destructive on %s ≥ 4.5:1",
+    (surface) => {
+      expect(
+        wcagContrastRatio(colors.destructive, colors[surface]),
+      ).toBeGreaterThanOrEqual(WCAG_AA);
+    },
+  );
+
+  it("destructiveForeground on destructive ≥ 4.5:1", () => {
+    expect(
+      wcagContrastRatio(colors.destructiveForeground, colors.destructive),
     ).toBeGreaterThanOrEqual(WCAG_AA);
   });
 });

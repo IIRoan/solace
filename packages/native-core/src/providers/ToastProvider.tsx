@@ -9,7 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Platform, Pressable, StyleSheet, Text } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   useAnimatedStyle,
@@ -25,26 +25,21 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "./ThemeProvider";
 import { LAYER_Z } from "@workspace/native-core/lib/app-layout";
+import {
+  getSessionDataScope,
+  subscribeSessionDataScope,
+} from "@workspace/native-core/lib/session-data-lifecycle";
+import {
+  enqueueToast,
+  toastAnnouncement,
+  toastDuration,
+  toastsForScope,
+  type ToastMessage,
+  type ToastOptions,
+  type ToastVariant,
+} from "@workspace/native-core/lib/toast-queue";
 
-export type ToastVariant = "success" | "error" | "info";
-
-export interface ToastAction {
-  label: string;
-  onPress: () => void;
-}
-
-export interface ToastOptions {
-  duration?: number;
-  action?: ToastAction;
-}
-
-export interface ToastMessage {
-  id: number;
-  message: string;
-  variant: ToastVariant;
-  duration: number;
-  action?: ToastAction;
-}
+export type { ToastAction, ToastOptions, ToastVariant } from "@workspace/native-core/lib/toast-queue";
 
 export interface ToastContextValue {
   toast: (
@@ -60,7 +55,6 @@ const ToastBottomOffsetContext = createContext<
   ((key: string, offset: number) => void) | null
 >(null);
 
-const TOAST_DURATION = 3200;
 const EXIT_DURATION = 220;
 const LIFT_DURATION = 220;
 const SWIPE_DISMISS_THRESHOLD = 50;
@@ -114,6 +108,13 @@ function ToastItem({
     scale.value = withTiming(0.92, { duration: EXIT_DURATION });
   }, [item.id, onRemove, opacity, scale, translateY]);
 
+  const { onDismiss } = item;
+  const dismissByHand = useCallback(() => {
+    if (isDismissing.current) return;
+    onDismiss?.();
+    triggerDismiss();
+  }, [onDismiss, triggerDismiss]);
+
   const show = useEffectEvent(() => {
     translateY.value = withSpring(0, {
       damping: 24,
@@ -130,7 +131,10 @@ function ToastItem({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
 
-    return setTimeout(() => triggerDismiss(), item.duration);
+    // Android announces the live region itself.
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibilityWithOptions(toastAnnouncement(item), { queue: true });
+
+    return item.duration === null ? undefined : setTimeout(() => triggerDismiss(), item.duration);
   });
 
   useEffect(() => {
@@ -157,7 +161,7 @@ function ToastItem({
         e.translationY > SWIPE_DISMISS_THRESHOLD ||
         e.velocityY > SWIPE_VELOCITY_THRESHOLD
       ) {
-        scheduleOnRN(triggerDismiss);
+        scheduleOnRN(dismissByHand);
       } else {
         gestureTranslateY.value = withSpring(0, { damping: 20, stiffness: 300 });
         opacity.value = withTiming(1, { duration: 150 });
@@ -166,7 +170,7 @@ function ToastItem({
 
   // Tap-to-dismiss would race the action button, so actionable toasts dismiss by swipe or timeout.
   const tapGesture = Gesture.Tap().enabled(!item.action).onEnd(() => {
-    scheduleOnRN(triggerDismiss);
+    scheduleOnRN(dismissByHand);
   });
 
   const combinedGesture = Gesture.Race(panGesture, tapGesture);
@@ -192,7 +196,7 @@ function ToastItem({
           styles.card,
           animatedStyle,
           {
-            backgroundColor: theme.colors.card,
+            backgroundColor: theme.colors.popover,
             borderColor: theme.colors.border,
             borderRadius: theme.borderRadius.xl,
             ...Platform.select({
@@ -209,7 +213,7 @@ function ToastItem({
         ]}
         accessibilityRole="alert"
         accessibilityLiveRegion="polite"
-        accessibilityLabel={item.message}
+        accessibilityLabel={toastAnnouncement(item)}
       >
         <Feather
           name={config.icon}
@@ -229,7 +233,6 @@ function ToastItem({
                   .medium as import("react-native").TextStyle["fontWeight"],
             },
           ]}
-          numberOfLines={2}
         >
           {item.message}
         </Text>
@@ -238,7 +241,6 @@ function ToastItem({
             onPress={handleActionPress}
             accessibilityRole="button"
             accessibilityLabel={item.action.label}
-            hitSlop={8}
             style={({ pressed }) => [
               styles.action,
               { opacity: pressed ? 0.6 : 1 },
@@ -256,6 +258,19 @@ function ToastItem({
             >
               {item.action.label}
             </Text>
+          </Pressable>
+        ) : null}
+        {item.duration === null ? (
+          <Pressable
+            onPress={dismissByHand}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
+            style={({ pressed }) => [
+              styles.dismiss,
+              { opacity: pressed ? 0.6 : 1 },
+            ]}
+          >
+            <Feather name="x" size={16} color={theme.colors.mutedForeground} />
           </Pressable>
         ) : null}
       </Animated.View>
@@ -296,17 +311,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       variant: ToastVariant = "success",
       options?: ToastOptions,
     ) => {
-      const id = nextId++;
-      setToasts((prev) => [
-        ...prev.slice(-2),
-        {
-          id,
-          message,
-          variant,
-          duration: options?.duration ?? TOAST_DURATION,
-          action: options?.action,
-        },
-      ]);
+      const next: ToastMessage = {
+        id: nextId++,
+        message,
+        variant,
+        duration: toastDuration(variant, options),
+        action: options?.action,
+        onDismiss: options?.onDismiss,
+        scope: getSessionDataScope(),
+      };
+      setToasts((prev) => enqueueToast(prev, next));
     },
     [],
   );
@@ -314,6 +328,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const remove = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  useEffect(
+    () => subscribeSessionDataScope(() => setToasts((prev) => toastsForScope(prev, getSessionDataScope()))),
+    [],
+  );
 
   const value = useMemo<ToastContextValue>(() => ({ toast }), [toast]);
 
@@ -380,8 +399,21 @@ const styles = StyleSheet.create({
   },
   action: {
     flexShrink: 0,
-    minHeight: 28,
+    minHeight: 44,
+    minWidth: 44,
+    // The 44pt target reaches into the card's own padding, so the toast keeps its height.
+    marginVertical: -12,
+    alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
+  },
+  dismiss: {
+    flexShrink: 0,
+    width: 44,
+    height: 44,
+    marginVertical: -12,
+    marginRight: -12,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

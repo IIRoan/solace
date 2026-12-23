@@ -228,7 +228,7 @@ function Ingredients({ content, save }: { content: ListItemContent; save: Save }
       <ul className="flex flex-col gap-1">
         {content.ingredients.map((ingredient, index) => (
           <li key={ingredient.name} className={ROW_CLASS}>
-            <label className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-[14px]", ingredient.have && "text-muted-foreground line-through")}>
+            <label className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-[14px] max-md:min-h-11", ingredient.have && "text-muted-foreground line-through")}>
               <Checkbox
                 checked={ingredient.have}
                 onCheckedChange={() => save(toggleListIngredient(content, index))}
@@ -482,7 +482,7 @@ function TodosBlock({ content, save, inputId }: BlockProps) {
       <ul className="flex flex-col gap-1">
         {todos.map((todo, index) => (
           <li key={todo.text} className={ROW_CLASS}>
-            <label className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-1 text-[14px] [overflow-wrap:anywhere]", todo.done && "text-muted-foreground line-through")}>
+            <label className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-1 text-[14px] [overflow-wrap:anywhere] max-md:min-h-11", todo.done && "text-muted-foreground line-through")}>
               <Checkbox checked={todo.done} onCheckedChange={() => save(toggleListTodo(content, index))} />
               {todo.text}
             </label>

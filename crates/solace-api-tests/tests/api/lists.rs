@@ -1177,7 +1177,7 @@ async fn a_deleted_member_leaves_the_list_and_its_ideas_with_the_other() {
     let idea = create_shared(&mut partner, &share_id).await;
     create(&mut partner).await;
 
-    ok(partner.delete("/api/account").await.expect_status(200));
+    ok(partner.delete_account().await.expect_status(200));
 
     let remaining = board(&mut owner).await;
     assert_eq!(remaining.items, [idea]);

@@ -1,4 +1,16 @@
-import { productLinks, supportContactUrl } from "../product-info";
+import {
+  productLinks,
+  RECOVERY_KIT_FIRST_RUN_NOTICE,
+  RECOVERY_KIT_USED_NOTICE,
+  supportContactUrl,
+} from "../product-info";
+import { getSettingsNavItem } from "../settings-navigation";
+
+it("sends native people to the settings page by the name it has there", () => {
+  for (const notice of [RECOVERY_KIT_FIRST_RUN_NOTICE, RECOVERY_KIT_USED_NOTICE]) {
+    expect(notice).toContain(`in Settings, under ${getSettingsNavItem("security")?.label}.`);
+  }
+});
 
 describe("public product links", () => {
   it("derives privacy and support from the configured origin without copying URL credentials or queries", () => {

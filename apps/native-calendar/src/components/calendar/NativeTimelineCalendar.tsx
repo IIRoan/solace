@@ -13,8 +13,8 @@ import {
   CalendarHeader,
   type CalendarKitHandle,
   type DateOrDateTime,
+  type DraggableEventProps,
   type DraggingEventProps,
-  type EventItem,
   type PackedAllDayEvent,
   type PackedEvent,
   type RenderHourProps,
@@ -26,20 +26,17 @@ import type {
 } from "@workspace/calendar-core";
 import { resolveTimezone } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import {
   KIT_DRAG_STEP_MINUTES,
   KIT_HOUR_HEIGHT,
-  KIT_INITIAL_HOUR,
-  KIT_INITIAL_SCROLL_Y,
   KIT_NUMBER_OF_DAYS,
   kitBackgroundToCreateSlot,
   kitScrollByDay,
   parseKitVisibleDate,
   shouldSyncTimelineDate,
+  timelineScrollHour,
   fromKitPageDate,
   toKitDayShadeRegions,
-  toKitEvent,
   toKitFirstDay,
   toKitHourFormat,
   toKitHourWidth,
@@ -49,13 +46,15 @@ import {
   type KitEventMove,
   type TimelineKitView,
 } from "./calendar-kit-adapter";
-import { TIMELINE_EVENT_INSET, TIMELINE_EVENT_RADIUS, toKitTheme } from "./calendar-kit-theme";
+import { TIMELINE_EVENT_INSET, toKitTheme } from "./calendar-kit-theme";
 import { TimelineDraggingEvent } from "./TimelineDraggingEvent";
 import { TimelineEventBlock } from "./TimelineEventBlock";
+import { TimelineSelectedEvent } from "./TimelineSelectedEvent";
 import { timelineMinEventMinutes } from "./timeline-event-content";
+import { timelineEventTime } from "./timeline-event-time";
+import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
+import { useKitEvents } from "./use-kit-events";
 import { useTimelineDrag } from "./use-timeline-drag";
-
-const TIMELINE_MIN_EVENT_MINUTES = timelineMinEventMinutes();
 
 function renderTimelineHour(props: RenderHourProps) {
   return (
@@ -63,7 +62,7 @@ function renderTimelineHour(props: RenderHourProps) {
       style={props.style}
       numberOfLines={1}
       ellipsizeMode="clip"
-      allowFontScaling={false}
+      maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
     >
       {props.hourStr}
     </Text>
@@ -134,8 +133,9 @@ export const NativeTimelineCalendar = forwardRef<
   const { theme } = useTheme();
   const calendarRef = useRef<CalendarKitHandle>(null);
   const resolvedTimezone = resolveTimezone(timezone);
-  const allDayRowMinutes = (theme.spacing["8"] / KIT_HOUR_HEIGHT) * 60;
-  const kitTheme = useMemo(() => toKitTheme(theme, view), [theme, view]);
+  const textScale = useCalendarTextScale();
+  const allDayRowMinutes = ((theme.spacing["8"] * textScale) / KIT_HOUR_HEIGHT) * 60;
+  const kitTheme = useMemo(() => toKitTheme(theme, view, textScale), [textScale, theme, view]);
   const dayShadeRegions = useMemo(
     () =>
       toKitDayShadeRegions(workingDays, {
@@ -147,44 +147,21 @@ export const NativeTimelineCalendar = forwardRef<
   const initialDate = toKitInitialDate(toKitPageDate(view, selectedDate));
   const lastDateKeyRef = useRef(initialDate);
 
-  const kitEvents = useMemo<EventItem[]>(
-    () =>
-      events.map((event) => {
-        const colors = resolveEventBlockColor(event.color, theme);
-        const kitEvent = toKitEvent(event, resolvedTimezone, {
-          color: colors.bg,
-          titleColor: colors.fg,
-        });
-        return {
-          ...kitEvent,
-          containerStyle:
-            "date" in kitEvent.start
-              ? {
-                  borderRadius: TIMELINE_EVENT_RADIUS,
-                  marginTop: theme.spacing["1"],
-                  left: TIMELINE_EVENT_INSET,
-                  right: -TIMELINE_EVENT_INSET,
-                  paddingHorizontal: 0,
-                  paddingVertical: 0,
-                }
-              : undefined,
-        };
-      }),
-    [events, resolvedTimezone, theme],
-  );
+  const kitEvents = useKitEvents(events, resolvedTimezone);
 
-  const eventsById = useMemo(() => {
-    const map = new Map<string, DecoratedCalendarEvent>();
-    for (const event of events) {
-      map.set(event.id, event);
-    }
-    return map;
-  }, [events]);
+  const eventsById = useMemo(
+    () => new Map(events.map((event) => [event.id, event])),
+    [events],
+  );
 
   const {
     isDraggingRef,
+    selectedId,
+    clearSelection,
     handleDragEventStart,
     handleDragEventEnd,
+    handleResizeStart,
+    handleResizeEnd,
     handleDragCreateStart,
     handleDragCreateEnd,
   } = useTimelineDrag({
@@ -197,6 +174,23 @@ export const NativeTimelineCalendar = forwardRef<
     onTimeRangeCreate,
   });
 
+  const selectedEvent = useMemo(
+    () => kitEvents.find((event) => event.id === selectedId && "dateTime" in event.start),
+    [kitEvents, selectedId],
+  );
+
+  const scrollHour = useCallback(
+    (date: Date) =>
+      timelineScrollHour({
+        view,
+        selectedDate: date,
+        now: new Date(),
+        timezone: resolvedTimezone,
+        weekStartDay,
+      }),
+    [resolvedTimezone, view, weekStartDay],
+  );
+
   const emitDate = useCallback(
     (value: string, committed: boolean) => {
       if (!shouldSyncTimelineDate(isDraggingRef.current)) {
@@ -206,39 +200,33 @@ export const NativeTimelineCalendar = forwardRef<
       const kitDate = parseKitVisibleDate(value, resolvedTimezone);
       const key = toKitInitialDate(kitDate);
       if (committed) {
+        clearSelection();
         lastDateKeyRef.current = key;
       }
       onDateChange(fromKitPageDate(view, kitDate), committed);
     },
-    [isDraggingRef, onDateChange, resolvedTimezone, view],
+    [clearSelection, isDraggingRef, onDateChange, resolvedTimezone, view],
   );
 
-  const handleChange = useCallback(
-    (value: string) => {
-      emitDate(value, false);
-    },
-    [emitDate],
-  );
-
-  const handleDateChanged = useCallback(
-    (value: string) => {
-      emitDate(value, true);
-    },
-    [emitDate],
-  );
+  const handleChange = useCallback((value: string) => emitDate(value, false), [emitDate]);
+  const handleDateChanged = useCallback((value: string) => emitDate(value, true), [emitDate]);
 
   const handlePressEvent = useCallback(
     (event: { id: string }) => {
+      clearSelection();
       onEventPress(event.id);
     },
-    [onEventPress],
+    [clearSelection, onEventPress],
   );
 
   const handlePressBackground = useCallback(
     (slot: DateOrDateTime) => {
+      clearSelection();
+      // The first tap beside a selected event only lets go of it.
+      if (selectedEvent) return;
       onTimeSlotPress(kitBackgroundToCreateSlot(slot, resolvedTimezone));
     },
-    [onTimeSlotPress, resolvedTimezone],
+    [clearSelection, onTimeSlotPress, resolvedTimezone, selectedEvent],
   );
 
   const handlePressDayNumber = useCallback(
@@ -258,6 +246,18 @@ export const NativeTimelineCalendar = forwardRef<
       <TimelineDraggingEvent {...props} narrow={view === "week"} />
     ),
     [view],
+  );
+
+  const renderSelectedEvent = useCallback(
+    (props: DraggableEventProps) => (
+      <TimelineSelectedEvent
+        {...props}
+        narrow={view === "week"}
+        time={timelineEventTime(eventsById.get(selectedId ?? ""), resolvedTimezone, timeFormat, theme)}
+        onResizeStart={handleResizeStart}
+      />
+    ),
+    [eventsById, handleResizeStart, resolvedTimezone, selectedId, theme, timeFormat, view],
   );
 
   const renderEventBlock = useCallback(
@@ -299,7 +299,7 @@ export const NativeTimelineCalendar = forwardRef<
         });
         if (options?.hourScroll) {
           calendarRef.current?.goToHour(
-            KIT_INITIAL_HOUR,
+            scrollHour(date),
             options?.animated ?? true,
           );
         }
@@ -311,7 +311,7 @@ export const NativeTimelineCalendar = forwardRef<
         calendarRef.current?.goToPrevPage(animated);
       },
     }),
-    [view],
+    [scrollHour, view],
   );
 
   useLayoutEffect(() => {
@@ -344,7 +344,7 @@ export const NativeTimelineCalendar = forwardRef<
         initialDate={initialDate}
         theme={kitTheme}
         unavailableHours={dayShadeRegions}
-        hourWidth={toKitHourWidth(timeFormat)}
+        hourWidth={toKitHourWidth(timeFormat) * textScale}
         start={0}
         end={1440}
         timeInterval={60}
@@ -352,7 +352,7 @@ export const NativeTimelineCalendar = forwardRef<
         initialTimeIntervalHeight={KIT_HOUR_HEIGHT}
         minTimeIntervalHeight={KIT_HOUR_HEIGHT}
         maxTimeIntervalHeight={KIT_HOUR_HEIGHT}
-        minRegularEventMinutes={TIMELINE_MIN_EVENT_MINUTES}
+        minRegularEventMinutes={timelineMinEventMinutes(KIT_HOUR_HEIGHT / textScale)}
         useAllDayEvent
         rightEdgeSpacing={TIMELINE_EVENT_INSET * 2}
         overlapEventsSpacing={2}
@@ -374,11 +374,13 @@ export const NativeTimelineCalendar = forwardRef<
         onPressDayNumber={handlePressDayNumber}
         onDragEventStart={handleDragEventStart}
         onDragEventEnd={handleDragEventEnd}
+        selectedEvent={selectedEvent}
+        onDragSelectedEventEnd={handleResizeEnd}
         onDragCreateEventStart={handleDragCreateStart}
         onDragCreateEventEnd={handleDragCreateEnd}
       >
         <CalendarHeader
-          dayBarHeight={56}
+          dayBarHeight={56 * textScale}
           eventMinMinutes={allDayRowMinutes}
           eventMaxMinutes={allDayRowMinutes}
           eventInitialMinutes={allDayRowMinutes}
@@ -389,10 +391,11 @@ export const NativeTimelineCalendar = forwardRef<
           renderHour={renderTimelineHour}
           renderCustomHorizontalLine={renderTimelineHourLine}
           showNowIndicator
-          initialScrollY={KIT_INITIAL_SCROLL_Y}
+          initialScrollY={scrollHour(selectedDate) * KIT_HOUR_HEIGHT}
           bounces={false}
           renderEvent={renderEvent}
           renderDraggingEvent={renderDraggingEvent}
+          renderDraggableEvent={renderSelectedEvent}
         />
       </CalendarContainer>
     </View>

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Alert } from "react-native";
-import { getErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { useMailMutations } from "@/lib/mail/use-mail";
 import {
   deleteForeverPrompt,
   messageCountLabel,
 } from "@/lib/mail/mail-action-messages";
+import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { JmapMailbox, LabelDef } from "@/lib/mail/types";
 import type { useMailUndoToast } from "./use-mail-undo-toast";
@@ -75,7 +75,7 @@ export function useMailBulkActions({
       },
       onError: (error) =>
         toast(
-          getErrorMessage(error, "Failed to mark messages as read."),
+          mailErrorMessage(error, "Failed to mark messages as read."),
           "error",
         ),
     });
@@ -91,7 +91,7 @@ export function useMailBulkActions({
       },
       onError: (error) =>
         toast(
-          getErrorMessage(error, "Failed to mark messages as unread."),
+          mailErrorMessage(error, "Failed to mark messages as unread."),
           "error",
         ),
     });
@@ -114,7 +114,7 @@ export function useMailBulkActions({
             },
             onError: (error) =>
               toast(
-                getErrorMessage(error, "Failed to delete messages."),
+                mailErrorMessage(error, "Failed to delete messages."),
                 "error",
               ),
           }),
@@ -137,7 +137,7 @@ export function useMailBulkActions({
       },
       onError: (error) =>
         toast(
-          getErrorMessage(error, "Failed to move messages to trash."),
+          mailErrorMessage(error, "Failed to move messages to trash."),
           "error",
         ),
     });
@@ -153,7 +153,7 @@ export function useMailBulkActions({
           showMoveToast(successMessage, snapshot);
         },
         onError: (error) =>
-          toast(getErrorMessage(error, "Failed to move messages."), "error"),
+          toast(mailErrorMessage(error, "Failed to move messages."), "error"),
       },
     );
   };
@@ -169,7 +169,7 @@ export function useMailBulkActions({
     if (bulkIds.length === 0) return;
     const archiveMailboxId = await resolveArchiveMailboxId().catch(
       (error: unknown) => {
-        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        toast(mailErrorMessage(error, "Could not create the Archive folder."), "error");
         return null;
       },
     );
@@ -191,7 +191,7 @@ export function useMailBulkActions({
       toast(successMessage);
       clearSelection();
     } catch (error) {
-      toast(getErrorMessage(error, errorMessage), "error");
+      toast(mailErrorMessage(error, errorMessage), "error");
     }
     setBulkActionPending(false);
   };
@@ -229,7 +229,7 @@ export function useMailBulkActions({
       clearSelection();
     };
     await applyLabel().catch((error: unknown) => {
-      toast(getErrorMessage(error, "Failed to apply label."), "error");
+      toast(mailErrorMessage(error, "Failed to apply label."), "error");
     });
     setBulkActionPending(false);
   };

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "expo-router";
-import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import { isDraftMessage } from "@/lib/mail/mail-helpers";
 import { mailMessageRoute } from "@/lib/mail-routes";
 import type { useMailMutations } from "@/lib/mail/use-mail";
@@ -67,7 +68,7 @@ export function useMailRowHandlers({
     const mutate = read ? markUnreadMutate : markReadMutate;
     mutate(ids, {
       onError: (error) =>
-        toast(getErrorMessage(error, "Failed to update message."), "error"),
+        toast(mailErrorMessage(error, "Failed to update message."), "error"),
     });
   };
 
@@ -79,7 +80,7 @@ export function useMailRowHandlers({
           showMoveToast("Moved to trash", snapshot),
         onError: (error) =>
           toast(
-            getErrorMessage(error, "Failed to move message to trash."),
+            mailErrorMessage(error, "Failed to move message to trash."),
             "error",
           ),
         onSettled: () => resolve(),
@@ -91,7 +92,7 @@ export function useMailRowHandlers({
     if (ids.length === 0) return;
     const targetMailboxId = await resolveArchiveMailboxId().catch(
       (error: unknown) => {
-        toast(getErrorMessage(error, "Could not create the Archive folder."), "error");
+        toast(mailErrorMessage(error, "Could not create the Archive folder."), "error");
         return null;
       },
     );
@@ -103,7 +104,7 @@ export function useMailRowHandlers({
           onSuccess: (_data, _input, snapshot) =>
             showMoveToast("Archived", snapshot),
           onError: (error) =>
-            toast(getErrorMessage(error, "Failed to archive."), "error"),
+            toast(mailErrorMessage(error, "Failed to archive."), "error"),
           onSettled: () => resolve(),
         },
       );
@@ -115,7 +116,7 @@ export function useMailRowHandlers({
       { messageId, flagged: !flagged },
       {
         onError: (error) =>
-          toast(getErrorMessage(error, "Failed to update message."), "error"),
+          toast(mailErrorMessage(error, "Failed to update message."), "error"),
       },
     );
   };

@@ -1,7 +1,8 @@
-import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getErrorMessage,
+  isApiError,
+  isEventNotFoundError,
   storedEventId,
   type CalendarEvent,
   type RecentContactContext,
@@ -26,80 +27,103 @@ import {
 } from "@/lib/event-reminder-notifications";
 import {
   buildOptimisticEvent,
-  commitOptimisticEvent,
   findCachedEvent,
-  generateOptimisticId,
-  invalidateEventRanges,
   invalidateWrittenEvent,
+  optimisticEventEdit,
   optimisticallyInsertEvent,
+  optimisticallyPatchEvent,
   optimisticallyRemoveEvent,
-  rollbackFromSnapshot,
-  type CacheSnapshot,
 } from "@/lib/optimistic-events";
+import {
+  EVENT_WRITES,
+  beginEventWrite,
+  currentEvent,
+  editedEventOutcome,
+  settleEventWrite,
+  wasNeverStored,
+} from "@/lib/pending-event-writes";
 import { useRestoreTrashedEvent } from "./use-event-trash";
 
-export function useCreateEventMutation(input: {
-  userId: string | undefined;
+/** A write carries what it needs, because its sheet has closed and may show another event by the time it settles. */
+interface EventWrite extends EventFormSubmission {
+  onSaved?: (event: CalendarEvent) => void;
+  /** Hears why the event was not saved, so what was typed can be offered back, and why there is nothing to change when that is so. */
+  onFailed: (message: string, missing?: "never-stored" | "deleted") => void;
+}
+
+export interface CreateEventWrite extends EventWrite {
+  eventId: string;
+  /** Another device can make its own event under this id, as for a planned date of a list. */
+  sharedId?: boolean;
+}
+
+export interface UpdateEventWrite extends EventWrite {
+  event: CalendarEvent;
+  editScope?: RecurrenceEditScope;
+  /** The id a detached occurrence or split-off half takes, kept over retries. */
+  newEventId?: string;
+}
+
+interface EventSaveContext {
   userEmail: string | undefined;
   encryptReminderTitle: ReminderTitleEncryptor;
   recordUsage: (
     entries: RecentContactUsageInput[],
     context: RecentContactContext,
   ) => void;
-  onDismiss: () => void;
-  onServerErrors: (errors: string[]) => void;
-  onSaved?: (event: CalendarEvent) => void;
-  /** The id the new event takes, when its opener needs to know it ahead. */
-  newEventId?: string;
-}) {
-  const {
-    userId,
-    userEmail,
-    encryptReminderTitle,
-    recordUsage,
-    onDismiss,
-    onServerErrors,
-    onSaved,
-    newEventId,
-  } = input;
+}
+
+/** Ids under which the calendar can hold an event another device made. */
+const sharedIds = new Set<string>();
+
+/** Only this device knows the id of a new event, so a conflict means an earlier try was stored; a shared id can be another device's event. */
+async function createOrFinishEvent({ request, eventId, sharedId }: CreateEventWrite) {
+  if (sharedId) sharedIds.add(eventId);
+  return calendarApiService.createEvent(request, eventId).catch((error: unknown) => {
+    if (!isApiError(error) || error.statusCode !== 409) throw error;
+    if (sharedIds.has(eventId)) {
+      throw new Error("This date already has an event in your calendar. Open the date in Lists to change it.");
+    }
+    // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
+    const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));
+    return calendarApiService.updateEvent(eventId, { ...request, ...(participants ? { participants } : {}) });
+  });
+}
+
+export function useCreateEventMutation({
+  userId,
+  userEmail,
+  encryptReminderTitle,
+  recordUsage,
+}: EventSaveContext & { userId: string | undefined }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const snapshotRef = useRef<CacheSnapshot>([]);
 
   return useMutation({
-    mutationFn: ({ request }: EventFormSubmission) =>
-      calendarApiService.createEvent(request, newEventId),
-    onMutate: async ({ request }: EventFormSubmission) => {
-      const tempId = generateOptimisticId();
-      const optimisticEvent = buildOptimisticEvent(
-        request,
-        userId ?? "",
-        tempId,
-      );
-      snapshotRef.current = await optimisticallyInsertEvent(
-        queryClient,
-        optimisticEvent,
-      );
-      onServerErrors([]);
-      onDismiss();
-      return { tempId };
-    },
-    onSuccess: (savedEvent, { request, reminders }, context) => {
-      commitOptimisticEvent(queryClient, context.tempId, savedEvent);
-      // repo-rules-allow async-promise-handling: invalidateEventRanges returns invalidateQueries, which never rejects.
-      void invalidateEventRanges(queryClient, savedEvent);
-      // Reminders are a separate round trip that never throws, so they stay off the timeline's critical path.
-      // repo-rules-allow async-promise-handling: persistEventReminderNotifications catches internally, so this chain never rejects.
-      void persistEventReminderNotifications(
-        savedEvent.id,
-        request.title,
-        reminders,
+    scope: EVENT_WRITES,
+    // Reminders belong to the same write, so an edit made meanwhile saves its own after them.
+    mutationFn: async (write: CreateEventWrite) => {
+      const saved = await createOrFinishEvent(write);
+      await persistEventReminderNotifications(
+        saved.id,
+        write.request.title,
+        write.reminders,
         encryptReminderTitle,
-      ).then(() =>
-        queryClient.invalidateQueries({
-          queryKey: QUERY_KEYS.eventNotifications(savedEvent.id),
-        }),
       );
+      return saved;
+    },
+    onMutate: async ({ request, eventId }) => {
+      const optimistic = buildOptimisticEvent(request, userId ?? "", eventId);
+      const write = beginEventWrite(queryClient, optimistic);
+      await optimisticallyInsertEvent(queryClient, optimistic);
+      return { write };
+    },
+    onSuccess: (savedEvent, { request, onSaved }, { write }) => {
+      const outcome = { saved: savedEvent, touched: [savedEvent] };
+      if (!settleEventWrite(queryClient, write, outcome)) return;
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.eventNotifications(savedEvent.id),
+      });
       const entries = extractRecentContactEntries(
         request.participants,
         userEmail,
@@ -111,50 +135,34 @@ export function useCreateEventMutation(input: {
       toastOperationWarnings(toast, savedEvent);
       onSaved?.(savedEvent);
     },
-    onError: (err: unknown) => {
-      rollbackFromSnapshot(queryClient, snapshotRef.current);
-      toast(getErrorMessage(err, "Failed to create event"), "error");
+    onError: (err: unknown, { eventId, onFailed }, context) => {
+      if (!context) return;
+      // The server can have stored it before the answer was lost, so what is on screen is read again.
+      const outcome = { failed: true, foreign: sharedIds.has(eventId), touched: [context.write.event] };
+      if (!settleEventWrite(queryClient, context.write, outcome)) return;
+      onFailed(getErrorMessage(err, "Failed to create event"), "never-stored");
     },
   });
 }
 
-export function useUpdateEventMutation(input: {
-  event: CalendarEvent | undefined;
-  editScope: RecurrenceEditScope | undefined;
-  userEmail: string | undefined;
-  encryptReminderTitle: ReminderTitleEncryptor;
-  recordUsage: (
-    entries: RecentContactUsageInput[],
-    context: RecentContactContext,
-  ) => void;
-  onDismiss: () => void;
-  onServerErrors: (errors: string[]) => void;
-  onSaved?: (event: CalendarEvent) => void;
-}) {
-  const {
-    event,
-    editScope,
-    userEmail,
-    encryptReminderTitle,
-    recordUsage,
-    onDismiss,
-    onServerErrors,
-    onSaved,
-  } = input;
-  const eventId = event?.id;
+export function useUpdateEventMutation({
+  userEmail,
+  encryptReminderTitle,
+  recordUsage,
+}: EventSaveContext) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
   return useMutation({
-    mutationFn: async ({ request, reminders }: EventFormSubmission) => {
-      if (!event) {
-        throw new Error("An existing event is required to update it.");
-      }
+    scope: EVENT_WRITES,
+    mutationFn: async ({ event: shown, editScope, newEventId, request, reminders }: UpdateEventWrite) => {
+      const event = currentEvent(queryClient, shown, editScope);
       const saved = editScope
         ? await persistRecurringEventEdit(calendarApiService, {
             event,
             scope: editScope,
             updates: request,
+            newEventId,
           })
         : await calendarApiService.updateEvent(event.id, request);
       await persistEventReminderNotifications(
@@ -165,21 +173,26 @@ export function useUpdateEventMutation(input: {
       );
       return saved;
     },
-    onMutate: () => ({ previous: event }),
-    onSuccess: (savedEvent, { request }, { previous }) => {
-      // A scoped edit rewrites a series, which can change any range.
-      invalidateWrittenEvent(queryClient, [
-        editScope ? undefined : previous,
-        savedEvent,
-      ]);
-      if (eventId) {
-        queryClient.invalidateQueries({
-          queryKey: QUERY_KEYS.eventDetail(eventId),
-        });
-        queryClient.invalidateQueries({
-          queryKey: QUERY_KEYS.eventNotifications(storedEventId(eventId)),
-        });
-      }
+    onMutate: async ({ event, editScope, request }) => {
+      const write = beginEventWrite(queryClient, event, editScope);
+      // Opened again before this is saved, the form must not start from the reminders it replaces.
+      // repo-rules-allow async-promise-handling: the read waits for this very write and reports its failure on the query.
+      void queryClient.resetQueries({
+        queryKey: QUERY_KEYS.eventNotifications(storedEventId(write.event.id)),
+      });
+      await optimisticallyPatchEvent(
+        queryClient,
+        write.event.id,
+        optimisticEventEdit(write.event, request, !!editScope),
+      );
+      return { write };
+    },
+    onSuccess: (savedEvent, { editScope, request, onSaved }, { write }) => {
+      const outcome = editedEventOutcome(write, editScope, savedEvent, request);
+      if (!settleEventWrite(queryClient, write, outcome)) return;
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.eventNotifications(storedEventId(write.event.id)),
+      });
       // A recurring edit saves the reminders on the row it returns, such as the series every occurrence reads.
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.eventNotifications(savedEvent.id),
@@ -191,60 +204,52 @@ export function useUpdateEventMutation(input: {
       if (entries.length > 0) {
         recordUsage(entries, "calendar");
       }
-      onServerErrors([]);
       toast("Event updated");
       toastOperationWarnings(toast, savedEvent);
       onSaved?.(savedEvent);
-      onDismiss();
     },
-    onError: (err: unknown) => {
-      onServerErrors([getErrorMessage(err, "Failed to update event")]);
+    onError: (err: unknown, { editScope, onFailed }, context) => {
+      if (!context) return;
+      const { write } = context;
+      const isGone = !editScope && isEventNotFoundError(err);
+      const missing = wasNeverStored(write) ? "never-stored" : isGone ? "deleted" : undefined;
+      const outcome = { failed: true, touched: [editScope ? undefined : write.event] };
+      if (!settleEventWrite(queryClient, write, outcome)) return;
+      onFailed(getErrorMessage(err, "Failed to update event"), missing);
     },
   });
 }
 
-export function useDeleteEventMutation(input: {
-  event: CalendarEvent | undefined;
-  onDismiss: () => void;
+export interface DeleteEventWrite {
+  event: CalendarEvent;
+  scope?: RecurrenceDeleteScope;
   onDeleted?: () => void;
-}) {
-  const { event, onDismiss, onDeleted } = input;
-  const eventId = event?.id;
+}
+
+export function useDeleteEventMutation() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { mutate: restore } = useRestoreTrashedEvent();
-  const snapshotRef = useRef<CacheSnapshot>([]);
 
   return useMutation({
-    mutationFn: async ({ scope }: { scope?: RecurrenceDeleteScope }) => {
-      if (!event) {
-        throw new Error("An existing event is required to delete it.");
-      }
+    scope: EVENT_WRITES,
+    mutationFn: async ({ event: shown, scope }: DeleteEventWrite) => {
+      const event = currentEvent(queryClient, shown, scope);
       if (scope) {
         return persistRecurringEventDelete(calendarApiService, { event, scope });
       }
       return (await calendarApiService.deleteEvent(event.id)).trashId ?? null;
     },
-    onMutate: async () => {
-      if (eventId) {
-        snapshotRef.current = await optimisticallyRemoveEvent(
-          queryClient,
-          eventId,
-        );
-        onDismiss();
-      }
-      return { removed: event };
+    onMutate: async ({ event, scope }) => {
+      const write = beginEventWrite(queryClient, event, scope);
+      await optimisticallyRemoveEvent(queryClient, write.event.id);
+      return { write };
     },
-    onSuccess: (trashId, { scope }, { removed }) => {
+    onSuccess: (trashId, { event, scope, onDeleted }, { write }) => {
+      const outcome = { touched: [scope ? undefined : event] };
+      if (!settleEventWrite(queryClient, write, outcome)) return;
       onDeleted?.();
-      // A scoped delete rewrites a series, which can change any range.
-      invalidateWrittenEvent(queryClient, [scope ? undefined : removed]);
-      if (eventId) {
-        queryClient.invalidateQueries({
-          queryKey: QUERY_KEYS.eventDetail(eventId),
-        });
-      }
-      if (!trashId || !event) {
+      if (!trashId) {
         toast("Event deleted");
         return;
       }
@@ -253,8 +258,10 @@ export function useDeleteEventMutation(input: {
         action: { label: "Undo", onPress: () => restore(target) },
       });
     },
-    onError: (err: unknown) => {
-      rollbackFromSnapshot(queryClient, snapshotRef.current);
+    onError: (err: unknown, { event, scope }, context) => {
+      if (!context) return;
+      const outcome = { failed: true, touched: [scope ? undefined : event] };
+      if (!settleEventWrite(queryClient, context.write, outcome)) return;
       toast(getErrorMessage(err, "Failed to delete event"), "error");
     },
     onSettled: () => invalidateEventTrash(queryClient),

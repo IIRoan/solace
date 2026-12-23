@@ -4,6 +4,19 @@ import type { ComposeFields } from "./compose-form";
 
 export type ComposeMode = "reply" | "reply-all" | "forward" | "draft";
 
+/** A sent form held in memory, to reopen compose after an undone or failed send. */
+export interface ComposeRestore {
+  fields: ComposeFields;
+  attachments: PendingComposeAttachment[];
+  /** The copy in Drafts this message replaces. */
+  draftId: string | null;
+  identityId?: string | null;
+  sendAt?: string | null;
+  /** A failed send keeps its scope, so sending again confirms a message the server may already have. */
+  sendScope?: string;
+  error?: string;
+}
+
 /** What the compose drawer opens with; an empty request starts a blank message. */
 export interface ComposeRequest {
   mode?: ComposeMode;
@@ -11,6 +24,5 @@ export interface ComposeRequest {
   to?: string;
   toName?: string;
   mailto?: MailtoDraft;
-  /** Reopens an undone send from its in-memory form; `draftId` is the sealed copy moved back to Drafts. */
-  restore?: { fields: ComposeFields; attachments: PendingComposeAttachment[]; draftId: string };
+  restore?: ComposeRestore;
 }

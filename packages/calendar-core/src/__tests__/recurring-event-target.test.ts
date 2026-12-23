@@ -1,9 +1,11 @@
 import {
   isRecurringSeriesMember,
+  occurrenceOfSeries,
   resolveRecurringEventTarget,
   shiftRecurringSeriesTimes,
   toRecurringEventUpdates,
 } from "../recurring-event-target";
+import type { CalendarEvent } from "../types";
 
 const start = new Date("2026-06-03T09:00:00.000Z");
 
@@ -173,5 +175,28 @@ describe("shiftRecurringSeriesTimes", () => {
         },
       }),
     ).toEqual({ end: "2026-06-01T11:00:00.000Z" });
+  });
+});
+
+describe("occurrenceOfSeries", () => {
+  it("gives an occurrence its own date and the series' length, content and parent", () => {
+    const series = {
+      id: "series-1",
+      title: "Standup",
+      recurrence: '{"frequency":"weekly","interval":1}',
+      start,
+      end: new Date("2026-06-03T09:30:00.000Z"),
+    } as CalendarEvent;
+    const occurrence = occurrenceOfSeries(series, "series-1_2026-07-01T09:00:00.000Z");
+    expect(occurrence).toMatchObject({
+      title: "Standup",
+      start: new Date("2026-07-01T09:00:00.000Z"),
+      end: new Date("2026-07-01T09:30:00.000Z"),
+    });
+    expect(resolveRecurringEventTarget(occurrence)).toEqual({
+      parentEventId: "series-1",
+      occurrenceDate: "2026-07-01T09:00:00.000Z",
+      detachedEventId: null,
+    });
   });
 });

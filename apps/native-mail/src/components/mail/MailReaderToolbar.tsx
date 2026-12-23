@@ -16,6 +16,7 @@ import {
   useMailSkin,
 } from "@workspace/native-core/components/mail/mail-ui";
 import type { MailMessageActions } from "@/hooks/use-mail-message-actions";
+import { restoreToInboxLabel } from "@/lib/mail/mail-helpers";
 import { mailBarBottomPadding } from "./mail-bottom-action-bar-layout";
 
 const REPLY_HEIGHT = 48;
@@ -27,7 +28,7 @@ interface MailReaderToolbarProps {
   replyTo: string | null;
 }
 
-/** Raised bar like the list's: Reply as its accent button filling the room the icons leave, then Forward, Star, Move, Trash and More. */
+/** Raised bar like the list's: Reply as its accent button filling the room the icons leave, then Archive (Inbox for mail already filed away), Star, Move, Trash and More. */
 export function MailReaderToolbar({
   bottomInset,
   actions,
@@ -52,11 +53,22 @@ export function MailReaderToolbar({
           accessibilityState={{ disabled: busy }}
         >
           <Feather name="corner-up-left" size={18} color={theme.colors.primaryForeground} />
-          <Text style={styles.replyLabel}>Reply</Text>
+          <Text style={styles.replyLabel} numberOfLines={1}>Reply</Text>
         </Pressable>
-        <BarButton label="Forward" disabled={busy} onPress={actions.handleForward} styles={styles}>
-          <Feather name="corner-up-right" size={21} color={skin.textSecondary} />
-        </BarButton>
+        {actions.canArchive ? (
+          <BarButton label="Archive" disabled={busy} onPress={actions.handleArchive} styles={styles}>
+            <Feather name="archive" size={21} color={skin.textSecondary} />
+          </BarButton>
+        ) : (
+          <BarButton
+            label={restoreToInboxLabel(actions.currentMailboxRole)}
+            disabled={busy || !actions.inboxMailboxId}
+            onPress={actions.handleRestoreToInbox}
+            styles={styles}
+          >
+            <Feather name="inbox" size={21} color={skin.textSecondary} />
+          </BarButton>
+        )}
         <BarButton
           label={actions.isFlagged ? "Unstar" : "Star"}
           disabled={actions.isStarPending}
@@ -167,6 +179,7 @@ function createStyles(theme: ThemeTokens) {
 
   const text = {
     replyLabel: {
+      flexShrink: 1,
       fontSize: 16,
       lineHeight: 21,
       fontWeight: "600" as TextStyle["fontWeight"],

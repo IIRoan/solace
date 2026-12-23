@@ -178,6 +178,8 @@ jest.mock("@/lib/auth-client", () => ({
 import { LoginForm } from "@/app/(app)/login/login-form-entry";
 import { accountApiService, inviteApiService } from "@/lib/api-clients";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
+import { leaveDepartureNotice, takeDepartureNotice } from "@/lib/departure-notice";
+import { isNewAccount, setNewAccount } from "@/lib/new-account";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import {
   clearAuthPasswords,
@@ -236,6 +238,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 
 describe("LoginForm", () => {
   beforeEach(() => {
+    setNewAccount(null);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -273,7 +276,7 @@ describe("LoginForm", () => {
     mockGetSession.mockResolvedValue({ data: null, error: null });
     mockPendingPassword.current = null;
     mockUnlockWithSignInPassword.mockResolvedValue(null);
-    mockEmailSignUp.mockResolvedValue({});
+    mockEmailSignUp.mockResolvedValue({ data: { user: { id: "user-new" } }, error: null });
     mockPasskeySignIn.mockResolvedValue({
       data: authSessionDataFixture,
       error: null,
@@ -325,6 +328,15 @@ describe("LoginForm", () => {
     expect(source?.getAttribute("media")).toBe("(width >= 64rem)");
     expect(source?.getAttribute("srcset")).toContain("/wallpapers/ruins-2538.webp 2538w");
     expect(container.querySelector("picture img")?.getAttribute("src")).toMatch(/^data:/);
+  });
+
+  it("shows once why the page before it ended the session", async () => {
+    leaveDepartureNotice("Your session ended before Solace could confirm the deletion. Sign in to check.");
+    await renderForm();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Your session ended before Solace could confirm the deletion. Sign in to check.",
+    );
+    expect(takeDepartureNotice()).toBeNull();
   });
 
   it("shows the clarified sign-up subtitle when switching to sign-up mode", async () => {
@@ -538,6 +550,7 @@ describe("LoginForm", () => {
       expect.any(String),
     );
     expect(document.cookie).not.toContain("solace_enc_pw");
+    expect(isNewAccount("user-new")).toBe(true);
   });
 
   it("clears the sign-in secret and releases the form when signup rejects", async () => {
@@ -556,6 +569,7 @@ describe("LoginForm", () => {
     });
     expect(mockEmailSignUp).toHaveBeenCalled();
     expect(mockPendingPassword.current).toBeNull();
+    expect(isNewAccount("user-new")).toBe(false);
     expect(container.textContent).not.toContain("Creating account…");
   });
 

@@ -16,7 +16,7 @@ export interface AuthenticatedSessionInput {
 export function retrySessionStartup(
   initialize: () => Promise<void>,
   onFailure: (error: unknown) => void,
-): () => void {
+): { stop: () => void; retryNow: () => void } {
   let cancelled = false;
   let running = false;
   let completed = false;
@@ -25,6 +25,7 @@ export function retrySessionStartup(
 
   const start = () => {
     if (cancelled || running || completed) return;
+    clearTimeout(retryTimer);
     running = true;
     void initialize()
       .then(() => { completed = true; })
@@ -46,9 +47,12 @@ export function retrySessionStartup(
     if (state === "active") start();
   });
   start();
-  return () => {
-    cancelled = true;
-    clearTimeout(retryTimer);
-    subscription.remove();
+  return {
+    stop: () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+      subscription.remove();
+    },
+    retryNow: start,
   };
 }

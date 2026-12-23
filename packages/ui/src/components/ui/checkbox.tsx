@@ -13,6 +13,8 @@ function Checkbox({
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
+        // Phones give every button a 44px minimum, which belongs to the hit area here and not to the box.
+        "min-h-0 min-w-0 max-md:after:-inset-3.5",
         "peer relative border-input-border data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground data-[state=checked]:border-accent focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive size-4 shrink-0 rounded-[4px] border shadow-xs transition-[color,background-color,border-color,box-shadow] duration-200 ease-out outline-none focus-visible:ring-[3px] hover:border-ring/70 hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-50 after:absolute after:-inset-1.5",
         className,
       )}

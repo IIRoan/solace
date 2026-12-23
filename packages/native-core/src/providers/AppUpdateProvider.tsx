@@ -10,6 +10,7 @@ import {
 import { AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   formatCheckUnavailableReason,
   isDevelopmentModeCheckError,
@@ -21,6 +22,7 @@ import {
   type AppUpdatePhase,
   type AppUpdateRuntimeInfo,
 } from "@workspace/native-core/lib/app-update";
+import { confirmRestart } from "@workspace/native-core/lib/unsaved-work";
 
 export type AppUpdateCheckOrigin = "silent" | "user";
 
@@ -38,7 +40,8 @@ type AppUpdateValue = {
   runtime: AppUpdateRuntimeInfo;
   check: (origin?: AppUpdateCheckOrigin) => Promise<AppUpdateCheckOutcome>;
   install: () => Promise<void>;
-  restart: () => Promise<void>;
+  /** Asks first while a change or message is unsaved. */
+  restart: () => void;
   dismiss: () => void;
 };
 
@@ -78,6 +81,7 @@ function readRuntime(enabled: boolean): AppUpdateRuntimeInfo {
 }
 
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const updates = Updates.useUpdates();
   const [dismissed, setDismissed] = useState(false);
   const [checkStatus, setCheckStatus] = useState<AppUpdateCheckStatus>("idle");
@@ -156,14 +160,13 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
     }
   }, [enabled]);
 
-  const restart = useCallback(async () => {
+  const restart = useCallback(() => {
     if (!enabled) return;
-    try {
-      await Updates.reloadAsync();
-    } catch {
+    confirmRestart(queryClient, () => {
       // reloadAsync rejects in Expo Go / Metro; Settings already explains that.
-    }
-  }, [enabled]);
+      Updates.reloadAsync().catch(() => undefined);
+    });
+  }, [enabled, queryClient]);
 
   useEffect(() => {
     void check("silent");

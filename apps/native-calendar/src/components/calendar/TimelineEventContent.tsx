@@ -6,6 +6,8 @@ import {
   timelineEventTitleLines,
   wideTimelineEventLayout,
 } from "./timeline-event-content";
+import { KIT_HOUR_HEIGHT } from "./calendar-kit-adapter";
+import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
 
 interface TimelineEventContentProps {
   title: string;
@@ -26,8 +28,10 @@ export function TimelineEventContent({
   durationMinutes,
   narrow = false,
 }: TimelineEventContentProps) {
+  // Larger text fills the same block sooner, as if the hours were shorter.
+  const hourHeight = KIT_HOUR_HEIGHT / useCalendarTextScale();
   if (narrow) {
-    const density = resolveTimelineEventDensity({ durationMinutes });
+    const density = resolveTimelineEventDensity({ durationMinutes, hourHeight });
     const compact = density === "compact";
     return (
       <View style={[styles.root, compact ? styles.rootCompact : styles.rootNarrow]}>
@@ -39,11 +43,11 @@ export function TimelineEventContent({
             { color: titleColor },
             cancelled ? styles.titleCancelled : null,
           ]}
-          numberOfLines={timelineEventTitleLines(density, durationMinutes)}
+          numberOfLines={timelineEventTitleLines(density, durationMinutes, hourHeight)}
           ellipsizeMode="clip"
           // Android's default strategy balances lines by splitting words that would fit.
           textBreakStrategy="simple"
-          allowFontScaling={false}
+          maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
         >
           {title}
         </Text>
@@ -51,7 +55,7 @@ export function TimelineEventContent({
     );
   }
 
-  const { showTime, titleLines } = wideTimelineEventLayout(durationMinutes);
+  const { showTime, titleLines } = wideTimelineEventLayout(durationMinutes, hourHeight);
   return (
     <View style={[styles.root, styles.rootWide]}>
       <Text
@@ -61,7 +65,7 @@ export function TimelineEventContent({
           cancelled ? styles.titleCancelled : null,
         ]}
         numberOfLines={titleLines}
-        allowFontScaling={false}
+        maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
       >
         {title}
       </Text>
@@ -69,7 +73,7 @@ export function TimelineEventContent({
         <Text
           style={[styles.time, { color: time.color }]}
           numberOfLines={1}
-          allowFontScaling={false}
+          maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
         >
           {time.label}
         </Text>

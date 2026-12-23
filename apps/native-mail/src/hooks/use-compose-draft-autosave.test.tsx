@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { encryptForRecipients } from "@/lib/mail/mail-crypto";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { hasDraftContent, useComposeDraftAutosave, type DraftSaveResult } from "./use-compose-draft-autosave";
+import { hasDraftContent, useComposeDraftAutosave, type DraftSaveResult, type SettledDraft } from "./use-compose-draft-autosave";
 
 const ARMORED = "-----BEGIN PGP MESSAGE-----\nsealed\n-----END PGP MESSAGE-----";
 
@@ -101,13 +101,13 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
   }
 });
 
-it("settles before a send without sealing a throwaway draft", async () => {
+it("stores the text being sent at once instead of dropping the save that was waiting", async () => {
   jest.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   saveDraft.mockClear();
   jest.mocked(encryptForRecipients).mockClear();
   const root = createRoot(document.createElement("div"));
-  let settle: (() => Promise<string | null>) | null = null;
+  let settle: ((sentHtml: string, sendScope: string) => Promise<SettledDraft>) | null = null;
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
@@ -138,21 +138,152 @@ it("settles before a send without sealing a throwaway draft", async () => {
         </QueryClientProvider>,
       ),
     );
-    let draftId: string | null | undefined;
+    let settled: SettledDraft | undefined;
     await act(async () => {
-      draftId = await settle?.();
+      settled = await settle?.("", "compose:one");
     });
     await act(async () => {
       jest.advanceTimersByTime(5000);
     });
 
-    expect(draftId).toBe("draft-1");
-    expect(saveDraft).not.toHaveBeenCalled();
-    expect(encryptForRecipients).not.toHaveBeenCalled();
+    expect(settled).toEqual({ draftId: "draft-2", saved: true });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(saveDraft.mock.calls[0]?.[1]).toMatchObject({ previousDraftId: "draft-1", ciphertext: { blobId: "sealed-draft" } });
+    expect(JSON.stringify(saveDraft.mock.calls[0]?.[1])).not.toContain("Typed just now");
+    expect(encryptForRecipients).toHaveBeenCalledWith(
+      expect.objectContaining({ plaintext: expect.stringContaining("Typed just now") }),
+    );
   } finally {
     act(() => root.unmount());
     jest.useRealTimers();
   }
+});
+
+it("says the text is only in memory when the draft of a message being sent could not be stored", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  saveDraft.mockRejectedValueOnce(new Error("Offline"));
+  const root = createRoot(document.createElement("div"));
+  let settle: ((sentHtml: string, sendScope: string) => Promise<SettledDraft>) | null = null;
+  const fields = { to: "ann@example.com", cc: "", bcc: "", subject: "Plans", body: "Typed just now", htmlBody: "" };
+
+  function Probe() {
+    const autosave = useComposeDraftAutosave({
+      ...fields,
+      runtime,
+      enabled: false,
+      identityId: "identity-1",
+      draftId: "draft-1",
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => {
+      settle = autosave.settleDraftSave;
+    });
+    return null;
+  }
+
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Probe /></QueryClientProvider>));
+  await act(async () => {
+    expect(await settle?.("", "compose:one")).toEqual({ draftId: "draft-1", saved: false });
+  });
+  act(() => root.unmount());
+});
+
+it.each([
+  ["an autosave", "stored"],
+  ["an autosave", "refused"],
+  ["Save Draft on close", "stored"],
+] as const)("counts %s as unfinished work until it is %s", async (kind, outcome) => {
+  jest.useFakeTimers();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let answer: () => void = () => undefined;
+  saveDraft.mockClear();
+  saveDraft.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    answer = () => (outcome === "stored" ? resolve("draft-2") : reject(new Error("Offline")));
+  }));
+  const queryClient = new QueryClient();
+  const root = createRoot(document.createElement("div"));
+  let save: (() => Promise<DraftSaveResult>) | null = null;
+
+  function Probe() {
+    const autosave = useComposeDraftAutosave({
+      runtime,
+      enabled: kind === "an autosave",
+      to: "ann@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Plans",
+      body: "Typed just now",
+      htmlBody: "",
+      identityId: "identity-1",
+      draftId: null,
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => {
+      save = autosave.saveDraft;
+    });
+    return null;
+  }
+
+  try {
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>));
+    expect(queryClient.isMutating()).toBe(0);
+    if (kind === "an autosave") await act(async () => jest.advanceTimersByTimeAsync(2000));
+    else await act(async () => { save?.().catch(() => undefined); await jest.advanceTimersByTimeAsync(0); });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(queryClient.isMutating()).toBeGreaterThan(0);
+    // Closing compose must not stop it counting.
+    await act(async () => root.unmount());
+    expect(queryClient.isMutating()).toBeGreaterThan(0);
+    await act(async () => { answer(); await jest.advanceTimersByTimeAsync(0); });
+    expect(queryClient.isMutating()).toBe(0);
+    await act(async () => jest.advanceTimersByTimeAsync(1000));
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+  } finally {
+    queryClient.clear();
+    jest.useRealTimers();
+  }
+});
+
+it("saves one version after the other, each replacing the copy before it", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let stored: ((id: string) => void) | undefined;
+  saveDraft.mockClear();
+  saveDraft
+    .mockImplementationOnce(() => new Promise((resolve) => { stored = resolve; }))
+    .mockResolvedValueOnce("draft-3");
+  const root = createRoot(document.createElement("div"));
+  let save: ((html?: string) => Promise<DraftSaveResult>) | null = null;
+
+  function Probe() {
+    const autosave = useComposeDraftAutosave({
+      runtime,
+      enabled: false,
+      to: "ann@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Plans",
+      body: "Meet at the harbour",
+      htmlBody: "<p>First</p>",
+      identityId: "identity-1",
+      draftId: "draft-1",
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => {
+      save = autosave.saveDraft;
+    });
+    return null;
+  }
+
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Probe /></QueryClientProvider>));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => { save?.().catch(() => undefined); save?.("<p>Second</p>").catch(() => undefined); await settle(); });
+  expect(saveDraft).toHaveBeenCalledTimes(1);
+  await act(async () => { stored?.("draft-2"); await settle(); });
+  expect(saveDraft.mock.calls.map(([, input]) => input.previousDraftId)).toEqual(["draft-1", "draft-2"]);
+  act(() => root.unmount());
 });
 
 it("seals a rich draft's HTML with its text alternative", async () => {

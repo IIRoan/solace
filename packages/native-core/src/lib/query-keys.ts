@@ -20,6 +20,7 @@ export const QUERY_KEYS = {
   categoryUsage: () => CATEGORY_USAGE_QUERY_KEY,
   settings: () => SETTINGS_QUERY_KEY,
   subscriptions: () => SUBSCRIPTIONS_QUERY_KEY,
+  eventDetailsRoot: () => ["event"] as const,
   eventDetail: (id: string) => ["event", id] as const,
   eventNotifications: (eventId: string) => eventNotificationsQueryKey(eventId),
   mailConfig: mailKeys.config,

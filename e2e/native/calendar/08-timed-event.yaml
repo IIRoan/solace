@@ -37,7 +37,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible:
       id: calendar-saved-event
-      text: Maestro timed event
+      text: "Maestro timed event.*"
     timeout: 30000
 - runFlow: ../common/open-app.yaml
 - extendedWaitUntil:

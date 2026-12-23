@@ -9,6 +9,7 @@ import {
 } from "./mail-message-cache";
 import type { MailRuntime } from "./mail-runtime";
 import type { JmapEmailMessage, JmapEmailPlacement } from "./types";
+import { changesCachedMail } from "./unsaved-mail-work";
 
 /** Past this many Email/changes pages a full refetch is cheaper than replaying the delta. */
 const MAX_CHANGE_PAGES = 5;
@@ -199,7 +200,7 @@ async function runMailboxSync(
   const isCurrent = () =>
     isSessionDataScopeCurrent(scope) &&
     isMutationScopeCurrent() &&
-    queryClient.isMutating() === 0;
+    queryClient.isMutating({ predicate: changesCachedMail }) === 0;
   if (!isCurrent()) return;
   const since = emailState;
   const delta = since
@@ -253,10 +254,10 @@ export function syncMailboxChanges(
   runtime: MailRuntime,
 ): Promise<void> {
   if (inflight) return inflight;
-  if (queryClient.isMutating() > 0) return Promise.resolve();
+  if (queryClient.isMutating({ predicate: changesCachedMail }) > 0) return Promise.resolve();
   let mutationStarted = false;
   const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
-    if (event.type === "updated" && event.action.type === "pending")
+    if (event.type === "updated" && event.action.type === "pending" && changesCachedMail(event.mutation))
       mutationStarted = true;
   });
   const run = runMailboxSync(

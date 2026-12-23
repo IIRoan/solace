@@ -12,6 +12,8 @@ type ComposeIdentityInput = {
   sourceMessage: JmapEmailMessage | null;
   mode: ComposeMode | undefined;
   autoSelectReplyIdentity: boolean;
+  /** The sender a reopened message was written from. */
+  initialIdentityId?: string | null;
 };
 
 export function useComposeIdentity({
@@ -19,8 +21,9 @@ export function useComposeIdentity({
   sourceMessage,
   mode,
   autoSelectReplyIdentity,
+  initialIdentityId = null,
 }: ComposeIdentityInput) {
-  const [pickedIdentityId, setPickedIdentityId] = useState<string | null>(null);
+  const [pickedIdentityId, setPickedIdentityId] = useState<string | null>(initialIdentityId);
   const [pickerOpen, setPickerOpen] = useState(false);
   const identities = runtime?.pickerIdentities ?? NO_IDENTITIES;
   const replyFromIdentityId =

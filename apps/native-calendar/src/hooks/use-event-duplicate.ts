@@ -6,7 +6,7 @@ import {
 } from "@workspace/calendar-core";
 import { eventDuplicateInitialValues } from "@/components/event/event-sheet-initial-values";
 import type { EventSheetDuplicate } from "@/components/event/EventSheet";
-import { isOptimisticId } from "@/lib/optimistic-events";
+import { isUnsavedEvent } from "@/lib/optimistic-events";
 
 const NO_CALENDARS: Calendar[] = [];
 
@@ -33,7 +33,7 @@ export function useEventDuplicate({
   }, [calendars, event, onDuplicate, reminders, timezone]);
 
   return event &&
-    !isOptimisticId(event.id) &&
+    !isUnsavedEvent(event) &&
     !remindersLoading &&
     canDuplicateEvent(event, calendars)
     ? duplicate

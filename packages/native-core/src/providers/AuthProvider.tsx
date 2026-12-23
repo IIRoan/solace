@@ -10,15 +10,20 @@ import React, {
   useState,
 } from "react";
 import { AppState, Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import {
   AUTH_SESSION_LIFETIME_SECONDS,
   AUTH_SESSION_REFRESH_INTERVAL_SECONDS,
   getSignInErrorMessage,
 } from "@workspace/calendar-core";
+import { DEVICE_ONLY } from "@workspace/native-core/lib/secure-store-chunked";
 import { authClient, clearAuthSessionCache, readAuthSessionCache } from "@workspace/native-core/lib/auth-client";
 import { parseCachedAuthSession } from "@workspace/native-core/lib/cached-auth-session";
 import { getAuthCapabilities } from "@workspace/native-core/lib/auth-capabilities";
-import { API_BASE_URL } from "@workspace/native-core/lib/constants";
+import {
+  API_BASE_URL,
+  SECURE_STORE_KEYS,
+} from "@workspace/native-core/lib/constants";
 import { calendarApiService, getAuthHeaders } from "@workspace/native-core/lib/api";
 import {
   deleteStoredPasskey,
@@ -110,6 +115,8 @@ interface AuthState {
   session: Session | null;
   requiresPasskeyStepUp: boolean;
   lastAuthMethod: AuthMethod;
+  /** The account created on this device that was not yet offered a recovery kit; outlives the app being closed. */
+  newAccountId: string | null;
 }
 
 type AuthAction =
@@ -117,14 +124,40 @@ type AuthAction =
   | { type: "cleared" }
   | { type: "method"; method: AuthMethod }
   | { type: "hints-reset" }
-  | { type: "step-up"; required: boolean };
+  | { type: "step-up"; required: boolean }
+  | { type: "new-account"; userId: string | null };
 
 const SIGNED_OUT: AuthState = {
   user: null,
   session: null,
   requiresPasskeyStepUp: false,
   lastAuthMethod: "unknown",
+  newAccountId: null,
 };
+
+function initialAuthState(): AuthState {
+  try {
+    return {
+      ...SIGNED_OUT,
+      newAccountId: SecureStore.getItem(SECURE_STORE_KEYS.NEW_ACCOUNT_USER_ID),
+    };
+  } catch {
+    // The keychain can be locked when iOS launches the app in the background.
+    return SIGNED_OUT;
+  }
+}
+
+/** Without storage the offer lasts until the app closes, and the kit stays available in Settings. */
+function storeNewAccount(userId: string | null): void {
+  void (userId
+    ? SecureStore.setItemAsync(
+        SECURE_STORE_KEYS.NEW_ACCOUNT_USER_ID,
+        userId,
+        DEVICE_ONLY,
+      )
+    : SecureStore.deleteItemAsync(SECURE_STORE_KEYS.NEW_ACCOUNT_USER_ID)
+  ).catch(() => undefined);
+}
 
 /** Renewals return a new user object; keeping the old one stops effects keyed on it from restarting startup. */
 function isSameUser(current: User | null, next: User): current is User {
@@ -145,13 +178,15 @@ function authReducer(state: AuthState, action: AuthAction): AuthState {
         session: action.session,
       };
     case "cleared":
-      return SIGNED_OUT;
+      return { ...SIGNED_OUT, newAccountId: state.newAccountId };
     case "method":
       return { ...state, lastAuthMethod: action.method };
     case "hints-reset":
       return { ...state, lastAuthMethod: "unknown", requiresPasskeyStepUp: false };
     case "step-up":
       return { ...state, requiresPasskeyStepUp: action.required };
+    case "new-account":
+      return { ...state, newAccountId: action.userId };
   }
 }
 
@@ -202,6 +237,9 @@ export interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<SignInResult>;
   /** Create a new account. */
   signUp: (name: string, email: string, password: string) => Promise<void>;
+  /** True from sign-up on this device until its first-run prompt is closed or the person signs out. */
+  isNewAccount: boolean;
+  finishNewAccount: () => void;
   /** Sign out and clear the session; a notice is shown on the sign-in screen until the next sign-in. */
   signOut: (notice?: string) => Promise<void>;
   /** Why the last session ended, when the app ended it. */
@@ -238,9 +276,10 @@ export function AuthProvider({
     lifecycleRef.current = lifecycle;
   }, [lifecycle]);
   const [
-    { user, session, requiresPasskeyStepUp, lastAuthMethod },
+    { user, session, requiresPasskeyStepUp, lastAuthMethod, newAccountId },
     dispatch,
-  ] = useReducer(authReducer, SIGNED_OUT);
+  ] = useReducer(authReducer, undefined, initialAuthState);
+  const isNewAccount = user !== null && user.id === newAccountId;
   const [isLoading, setIsLoading] = useState(true);
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const pendingAuthPasswordRef = useRef<string | null>(null);
@@ -459,6 +498,11 @@ export function AuthProvider({
     dispatch({ type: "step-up", required: false });
   }, [fetchAuthStatus]);
 
+  const rememberNewAccount = useCallback((id: string | null) => {
+    storeNewAccount(id);
+    dispatch({ type: "new-account", userId: id });
+  }, []);
+
   const clearSession = useCallback((closeStorage = false) => {
     let storageClosed: Promise<void> | undefined;
     if (closeStorage) {
@@ -645,6 +689,8 @@ export function AuthProvider({
         );
       }
 
+      // Remembered before the session is set up, so signing in after a failed setup still offers the kit.
+      rememberNewAccount(result.data.user.id);
       try {
         await finalizeAuthenticatedSession(result.data, "Sign-up");
         dispatch({ type: "step-up", required: false });
@@ -655,9 +701,15 @@ export function AuthProvider({
     },
     [
       finalizeAuthenticatedSession,
+      rememberNewAccount,
       resetAuthMethodHints,
       setEmailPasswordAuthHints,
     ],
+  );
+
+  const finishNewAccount = useCallback(
+    () => rememberNewAccount(null),
+    [rememberNewAccount],
   );
 
   const signOut = useCallback(
@@ -704,12 +756,14 @@ export function AuthProvider({
           ...(await localCleanup),
         ];
         clearSession(false);
+        // A notice means the app ended the session, so the account is still offered its kit at the next sign-in.
+        if (!notice) rememberNewAccount(null);
         setSignInNotice(notice ?? null);
         const failure = results.find((result) => result.status === "rejected");
         if (failure?.status === "rejected") throw failure.reason;
       });
     },
-    [clearSession],
+    [clearSession, rememberNewAccount],
   );
 
   useEffect(() => {
@@ -952,6 +1006,8 @@ export function AuthProvider({
       lastAuthMethod,
       signIn,
       signUp,
+      isNewAccount,
+      finishNewAccount,
       signOut,
       signInNotice,
       signInWithPasskey,
@@ -971,6 +1027,8 @@ export function AuthProvider({
       lastAuthMethod,
       signIn,
       signUp,
+      isNewAccount,
+      finishNewAccount,
       signOut,
       signInNotice,
       signInWithPasskey,

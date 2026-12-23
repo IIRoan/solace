@@ -1,15 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Text, View } from "react-native";
-import type {
-  CalendarEvent,
-  CreateEventRequest,
-  RecurrenceEditScope,
+import { Alert, Keyboard } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  resolveRecurringEventTarget,
+  type CalendarEvent,
+  type CreateEventRequest,
+  type RecurrenceDeleteScope,
+  type RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useEventDuplicate } from "@/hooks/use-event-duplicate";
 import { useEventIcsExport } from "@/hooks/use-event-ics-export";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
-import { isOptimisticId } from "@/lib/optimistic-events";
+import { seriesRefusal } from "@/lib/pending-event-writes";
 import {
   useDeleteEventMutation,
   useRespondToInvitationMutation,
@@ -22,8 +26,10 @@ import {
   type BottomSheetHandle,
 } from "@workspace/native-core/components/BottomSheet";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import type { EventFormHandle } from "./EventForm";
 import { EventSheetForm } from "./EventSheetForm";
+import type { EventFormFields } from "./use-event-form-state";
 import { resolveEventSheetDetails } from "./event-detail-utils";
 import { resolveEventSheetViewActions } from "./event-sheet-view-actions";
 import { createEventSheetStyles } from "./event-sheet-styles";
@@ -31,8 +37,7 @@ import { EventDetailsView } from "./EventDetailsView";
 import { EventSheetHeader } from "./EventSheetHeader";
 import { RecurringScopeModal } from "./RecurringScopeModal";
 
-const VIEW_SNAP_POINTS = [0.72];
-const EDIT_SNAP_POINTS = [0.92];
+const SNAP_POINTS = { view: [0.72], edit: [0.92] };
 
 export type EventSheetMode =
   | {
@@ -50,15 +55,27 @@ export type EventSheetMode =
       onSaved?: (event: CalendarEvent) => void;
       /** The id the new event takes, like a list date's keyed one. */
       eventId?: string;
+      /** Another device can make its own event under `eventId`, as for a date that was planned before. */
+      sharedId?: boolean;
+      draft?: EventSheetDraft;
     }
   | { type: "view"; eventId: string }
   | {
       type: "edit";
       eventId: string;
       scope?: RecurrenceEditScope;
+      /** The id an earlier, failed save of this occurrence already proposed. */
+      newEventId?: string;
       onSaved?: (event: CalendarEvent) => void;
       onDeleted?: () => void;
+      draft?: EventSheetDraft;
     };
+
+/** An event whose save failed: what was typed and why it was refused. */
+export type EventSheetDraft = {
+  fields: EventFormFields;
+  error: string;
+};
 
 export type EventSheetDuplicate = {
   values: Partial<CreateEventRequest>;
@@ -72,12 +89,22 @@ export interface EventSheetProps {
   onDismiss: () => void;
   onCloseComplete?: () => void;
   onDuplicate: (duplicate: EventSheetDuplicate) => void;
+  onReopen: (mode: EventSheetMode) => void;
 }
 
 interface EventSheetEditState {
   mode: EventSheetMode | null;
   viewMode: "view" | "edit";
   editScope?: RecurrenceEditScope;
+  /** What a failed save left to continue from, until it is discarded. */
+  draft?: EventSheetDraft;
+  openedAt: number;
+  /** The form is on screen, so nothing that loads later may replace it and what was typed. */
+  formShown: boolean;
+  /** A repeat rule in the form on screen was chosen there: it started from a draft or an occurrence's own row, not from a series. */
+  ownRule: boolean;
+  /** Saved or deleted and closing, so a second tap does nothing; opening the next event clears it. */
+  submitted: boolean;
 }
 
 function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
@@ -85,16 +112,25 @@ function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
     mode,
     viewMode: mode?.type === "view" ? "view" : "edit",
     editScope: mode?.type === "edit" ? mode.scope : undefined,
+    draft: mode?.type === "view" ? undefined : mode?.draft,
+    openedAt: Date.now(),
+    formShown: false,
+    ownRule: false,
+    submitted: false,
   };
 }
 
-/** What the sheet's opener asked of the event: hearing once it is saved or deleted, and a new one's id; a viewed event reports nothing. */
-function modeListeners(mode: EventSheetMode | null) {
-  return {
-    onSaved: mode?.type === "view" ? undefined : mode?.onSaved,
-    onDeleted: mode?.type === "edit" ? mode.onDeleted : undefined,
-    newEventId: mode?.type === "create" ? mode.eventId : undefined,
-  };
+function draftErrors(draft: EventSheetDraft | undefined): string[] {
+  return draft ? [draft.error] : [];
+}
+
+/** A form on screen stays there, whatever loads or goes away after it; the state of the sheet before it says nothing about this one. */
+function hasEditForm(state: EventSheetEditState, mode: EventSheetMode | null, loaded: boolean): boolean {
+  return (
+    state.mode === mode &&
+    state.viewMode === "edit" &&
+    (loaded || !!state.draft || state.formShown)
+  );
 }
 
 function confirmDiscardEvent(
@@ -123,35 +159,47 @@ export function EventSheet({
   onDismiss,
   onCloseComplete,
   onDuplicate,
+  onReopen,
 }: EventSheetProps) {
+  const queryClient = useQueryClient();
   const { theme } = useTheme();
+  const { toast } = useToast();
   const styles = useMemo(() => createEventSheetStyles(theme), [theme]);
   const bottomSheetRef = useRef<BottomSheetHandle>(null);
   const formRef = useRef<EventFormHandle>(null);
 
-  const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [editState, setEditState] = useState(() => editStateForMode(null));
   // Reset during render, not in an effect, so the body mounts in its final mode before the open slide starts.
   if (editState.mode !== mode) {
     setEditState(editStateForMode(mode));
-    setServerErrors([]);
   }
-  const { viewMode, editScope } = editState;
+  const { viewMode, editScope, draft, openedAt, formShown, ownRule, submitted } = editState;
 
   const viewing = viewMode === "view";
   const {
     isCreate,
     eventId,
     event,
+    refetchEvent,
     calendars,
     settings,
     categories,
     reminders,
     remindersLoading,
     timezone,
-    isLoading,
+    isLoading: dataLoading,
   } = useEventSheetData(mode, visible, !viewing);
   const timeFormat = useUserTimeFormat();
+  const isLoading = dataLoading && !formShown;
+  const hasForm = hasEditForm(editState, mode, isCreate || !!event);
+  const editing = hasForm && !isLoading;
+  if (editing && !formShown) {
+    setEditState((current) => ({
+      ...current,
+      formShown: true,
+      ownRule: !!current.draft || !!resolveRecurringEventTarget(event)?.detachedEventId,
+    }));
+  }
 
   const confirmDiscard = useCallback(
     (discard: () => void, keepEditing?: () => void) => {
@@ -167,7 +215,6 @@ export function EventSheet({
   // Closes directly, not through the sheet's dismiss, which would ask to discard a just-saved form.
   const dismissSheet = useCallback(() => {
     Keyboard.dismiss();
-    setServerErrors([]);
     onDismiss();
   }, [onDismiss]);
 
@@ -178,21 +225,51 @@ export function EventSheet({
     [confirmDiscard, dismissSheet],
   );
 
-  const { handleSubmit, isSubmitting } = useEventSheetSubmit({
-    isCreate,
+  const finishSheet = useCallback(() => {
+    setEditState((current) => ({ ...current, submitted: true }));
+    dismissSheet();
+  }, [dismissSheet]);
+
+  // Another event can be half typed by the time a failed one is opened again.
+  const reopenDraft = useCallback(
+    (draftMode: EventSheetMode, keepWaiting: () => void) => {
+      if (formRef.current?.isDirty()) {
+        confirmDiscardEvent(false, () => onReopen(draftMode), keepWaiting);
+      } else {
+        onReopen(draftMode);
+      }
+    },
+    [onReopen],
+  );
+
+  const handleSubmit = useEventSheetSubmit({
+    mode,
     event,
+    openedAt,
     editScope,
-    onDismiss: dismissSheet,
-    onServerErrors: setServerErrors,
-    onSaved: modeListeners(mode).onSaved,
-    newEventId: modeListeners(mode).newEventId,
+    ownRule,
+    onDismiss: finishSheet,
+    onReopen: reopenDraft,
   });
 
-  const deleteMutation = useDeleteEventMutation({
-    event,
-    onDismiss: dismissSheet,
-    onDeleted: modeListeners(mode).onDeleted,
-  });
+  const { mutate: deleteEvent } = useDeleteEventMutation();
+  const handleDelete = useCallback(
+    ({ scope }: { scope?: RecurrenceDeleteScope }) => {
+      if (!event) return;
+      const refusal = seriesRefusal(queryClient, event, eventId ?? event.id, openedAt);
+      if (refusal) {
+        toast(refusal, "error");
+        return;
+      }
+      finishSheet();
+      deleteEvent({
+        event,
+        scope,
+        onDeleted: mode?.type === "edit" ? mode.onDeleted : undefined,
+      });
+    },
+    [queryClient, event, eventId, openedAt, mode, deleteEvent, finishSheet, toast],
+  );
 
   const rsvpMutation = useRespondToInvitationMutation({
     eventId,
@@ -202,23 +279,32 @@ export function EventSheet({
   const handleCancel = useCallback(() => {
     if (event) {
       confirmDiscard(() => {
-        setEditState((current) => ({ ...current, viewMode: "view" }));
-        setServerErrors([]);
+        setEditState((current) => ({
+          ...current,
+          viewMode: "view",
+          draft: undefined,
+          formShown: false,
+        }));
       });
     } else {
       confirmDiscard(dismissSheet);
     }
   }, [event, confirmDiscard, dismissSheet]);
 
-  const { mutate: deleteEvent } = deleteMutation;
   const startEdit = useCallback(
-    (scope?: RecurrenceEditScope) =>
+    (scope?: RecurrenceEditScope) => {
+      const refusal = event && seriesRefusal(queryClient, event, eventId ?? event.id, openedAt);
+      if (refusal) {
+        toast(refusal, "error");
+        return;
+      }
       setEditState((current) => ({
         ...current,
         viewMode: "edit",
         editScope: scope,
-      })),
-    [],
+      }));
+    },
+    [queryClient, event, eventId, openedAt, toast],
   );
   const {
     scopeAction,
@@ -230,11 +316,10 @@ export function EventSheet({
   } = useRecurringScopeActions({
     event,
     onStartEdit: startEdit,
-    onDelete: deleteEvent,
+    onDelete: handleDelete,
   });
 
-  const isPending =
-    isSubmitting || deleteMutation.isPending || rsvpMutation.isPending;
+  const isPending = submitted || rsvpMutation.isPending;
   const details = resolveEventSheetDetails(event, calendars, categories);
   const viewActions = resolveEventSheetViewActions(isLoading ? null : event);
   const duplicateEvent = useEventDuplicate({
@@ -259,11 +344,11 @@ export function EventSheet({
         presentKey={presentKey}
         onDismiss={handleSheetDismissRequest}
         onCloseComplete={onCloseComplete}
-        snapPoints={viewing ? VIEW_SNAP_POINTS : EDIT_SNAP_POINTS}
+        snapPoints={SNAP_POINTS[viewMode]}
       >
         <EventSheetHeader
           styles={styles}
-          editing={!isLoading && !viewing}
+          editing={editing}
           isCreate={isCreate}
           isPending={isPending}
           calendar={details.calendar}
@@ -285,31 +370,35 @@ export function EventSheet({
             recurrenceLabel={details.recurrenceLabel}
             categoryInfo={details.category}
             eventReminders={reminders}
-            serverErrors={serverErrors}
             viewActions={viewActions}
             isPending={isPending}
             exporting={exporting}
             onRespond={rsvpMutation.mutate}
             onDuplicate={duplicateEvent}
-            onExport={isOptimisticId(event.id) ? null : exportIcs}
+            onExport={exportIcs}
           />
-        ) : viewing ? (
-          <View style={styles.viewBody}>
-            <Text style={styles.rowText}>Couldn't load this event.</Text>
-          </View>
+        ) : !hasForm ? (
+          <LoadError
+            title="Couldn't load this event"
+            onRetry={() => {
+              // repo-rules-allow async-promise-handling: a refetch reports its failure on the query and never rejects.
+              void refetchEvent();
+            }}
+          />
         ) : (
           <EventSheetForm
+            key={presentKey}
             ref={formRef}
             mode={mode}
             event={event}
-            editScope={editScope}
+            draft={draft?.fields}
             reminders={reminders}
             settings={settings}
             timezone={timezone}
             timeFormat={timeFormat}
             calendars={calendars}
             categories={categories}
-            serverErrors={serverErrors}
+            serverErrors={draftErrors(draft)}
             isSubmitting={isPending}
             onSubmit={handleSubmit}
             onCancel={handleCancel}

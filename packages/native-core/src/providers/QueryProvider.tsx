@@ -1,5 +1,12 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AppState } from "react-native";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
+
+// Returning to the app counts as focus, so a query that opts into it is fresh on screen; iOS "inactive" is only a glance away.
+focusManager.setEventListener((setFocused) => {
+  const subscription = AppState.addEventListener("change", (state) => setFocused(state !== "background"));
+  return () => subscription.remove();
+});
 
 /** Shared QueryClient: 60 s staleTime avoids refetch churn, 10 min gcTime keeps data for offline, retry 1 because HttpClient already retries. */
 const queryClient = new QueryClient({
@@ -8,7 +15,7 @@ const queryClient = new QueryClient({
       staleTime: 60_000,
       gcTime: 10 * 60_000,
       retry: 1,
-      refetchOnWindowFocus: false, // Not meaningful on mobile.
+      refetchOnWindowFocus: false, // Mail syncs itself; Calendar's queries opt in.
     },
     mutations: {
       retry: 0,

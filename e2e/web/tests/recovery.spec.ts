@@ -1,8 +1,39 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, APP_URL, readFixture } from "../support/fixture";
 import { independentClient, openSettingsPage, signIn, signOut, waitForWorkspace } from "../support/session";
+
+const newPassword = "Solace-test-recovered-1";
+
+/** What this browser keeps of an account: its device keys, private databases and mail settings. */
+function localAccountState(page: Page) {
+  return page.evaluate(async () => {
+    const names = (await indexedDB.databases()).flatMap(({ name }) => name ?? []);
+    const devices = names.includes("solace-e2ee")
+      ? await new Promise<number>((resolve, reject) => {
+          const opening = indexedDB.open("solace-e2ee");
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const counting = opening.result
+              .transaction("device-bootstrap")
+              .objectStore("device-bootstrap")
+              .count();
+            counting.onerror = () => reject(counting.error);
+            counting.onsuccess = () => {
+              opening.result.close();
+              resolve(counting.result);
+            };
+          };
+        })
+      : 0;
+    return {
+      devices,
+      databases: names.filter((name) => name.startsWith("solace-") && name !== "solace-e2ee"),
+      mailSettings: Object.keys(localStorage).filter((key) => key.startsWith("mail:")),
+    };
+  });
+}
 
 async function saveKit(security: Locator, action: string, invitePassword: string) {
   await security.getByRole("button", { name: action, exact: true }).click();
@@ -15,6 +46,9 @@ async function saveKit(security: Locator, action: string, invitePassword: string
   const recoveryKey = (await shown.textContent())?.trim() ?? "";
   expect(recoveryKey.startsWith("SR2-")).toBe(true);
   expect(recoveryKey.slice(4).replaceAll("-", "")).toHaveLength(58);
+  // The key wraps between its groups, and selecting it still gives one string.
+  await shown.click();
+  expect(await security.page().evaluate(() => getSelection()?.toString())).toBe(recoveryKey);
   if (action === "New recovery kit") {
     await expectNoSeriousViolations(security.page(), "security-recovery-kit");
   }
@@ -61,7 +95,6 @@ test("a replacement 256-bit recovery kit unlocks the existing account on a fresh
     const dialog = recovering.getByRole("dialog", {
       name: "Reset your password",
     });
-    const newPassword = "Solace-test-recovered-1";
     await dialog.getByLabel("Account email", { exact: true }).fill(inviteEmail);
     const key = dialog.getByLabel("Recovery key", { exact: true });
     await key.fill(firstKey);
@@ -97,4 +130,54 @@ test("a replacement 256-bit recovery kit unlocks the existing account on a fresh
   } finally {
     await fresh.close();
   }
+});
+
+test("a session that ended before a deletion never looks like a deleted account", async ({ page }) => {
+  const { inviteEmail } = readFixture();
+  await independentClient(page.context(), "192.0.2.211");
+  await signIn(page, inviteEmail, newPassword);
+  const settings = await openSettingsPage(page, /^Privacy and security/);
+  await settings.getByRole("button", { name: "Delete account", exact: true }).click();
+  const prompt = page.getByRole("dialog", { name: "Delete your account?" });
+  await prompt.getByLabel("Current password", { exact: true }).fill(newPassword);
+  await page.context().clearCookies();
+  await prompt.getByRole("button", { name: "Delete account", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/login" && url.search === "", { timeout: 60_000 });
+  await expect(
+    page.getByText("Your session ended before Solace could confirm the deletion. Sign in to check."),
+  ).toBeVisible();
+  await signIn(page, inviteEmail, newPassword);
+});
+
+test("deleting an account asks for its password and removes the account", async ({ page }) => {
+  const { inviteEmail } = readFixture();
+  await independentClient(page.context(), "192.0.2.210");
+  await signIn(page, inviteEmail, newPassword);
+  expect((await localAccountState(page)).devices).toBe(1);
+  const settings = await openSettingsPage(page, /^Privacy and security/);
+  await settings.getByRole("button", { name: "Delete account", exact: true }).click();
+  const prompt = page.getByRole("dialog", { name: "Delete your account?" });
+  const password = prompt.getByLabel("Current password", { exact: true });
+  await expect(password).toBeFocused();
+  await expectNoSeriousViolations(page, "delete-account");
+  const confirm = prompt.getByRole("button", { name: "Delete account", exact: true });
+  await password.fill("not the password");
+  await confirm.click();
+  await expect(prompt.getByRole("alert")).toHaveText("Incorrect password");
+  await expect(password).toBeFocused();
+  await password.fill(newPassword);
+  await confirm.click();
+  await page.waitForURL((url) => url.pathname === "/", { timeout: 60_000 });
+  await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByRole("button", { name: "Close toast" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect
+    .poll(() => localAccountState(page))
+    .toEqual({ devices: 0, databases: [], mailSettings: [] });
+
+  await page.goto("/login?next=%2Fcalendar");
+  await page.getByLabel("Account email").fill(inviteEmail);
+  await page.getByLabel("Password", { exact: true }).fill(newPassword);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.locator("#login-error")).toContainText(/invalid email or password/i);
 });

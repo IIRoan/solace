@@ -2,7 +2,6 @@ import {
   buildEmbeddedSignatureHtml,
   buildNewComposeHtml,
   composeTextToHtml,
-  getErrorMessage,
   hasComposeFormatting,
   htmlToPlainText,
   insertPlainTextSignature,
@@ -25,6 +24,7 @@ import {
   prefixSubject,
 } from "./compose-quote";
 import { type MailDecryptResult, decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
+import { mailErrorMessage } from "./mail-error-message";
 import { formatReplyAllRecipientFields } from "./mail-helpers";
 import type { MailRuntime } from "./mail-runtime";
 import {
@@ -135,7 +135,7 @@ export function planComposeSeed({
     return {
       kind: "fields",
       fields: params.restore.fields,
-      draftId: params.restore.draftId,
+      draftId: params.restore.draftId ?? undefined,
       restoredAttachments: params.restore.attachments,
     };
   }
@@ -289,7 +289,7 @@ export async function decryptDraftFields(
     (fields) => ({ fields, error: null }),
     (err: unknown) => ({
       fields: { ...headers, htmlBody: "" },
-      error: getErrorMessage(err, "Could not decrypt this draft."),
+      error: mailErrorMessage(err, "Could not decrypt this draft."),
     }),
   );
 }

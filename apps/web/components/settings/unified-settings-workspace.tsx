@@ -196,13 +196,16 @@ export function UnifiedSettingsWorkspace({
     dispatchBusy({ type: "setSaving", value: false });
   };
 
-  const handleDeleteAccount = async () => {
+  const handleDeleteAccount = async (password: string) => {
     dispatchBusy({ type: "setDeletingAccount", value: true });
-    const result = await persistAccountDeletion({ queryClient });
-    if (result.ok) {
-      router.replace("/");
-    }
-    dispatchBusy({ type: "setDeletingAccount", value: false });
+    await persistAccountDeletion({
+      queryClient,
+      userId: session?.user?.id ?? null,
+      email: session?.user?.email ?? null,
+      password,
+    }).finally(() =>
+      dispatchBusy({ type: "setDeletingAccount", value: false }),
+    );
   };
 
   const handleChangePassword = async (input: {
@@ -304,7 +307,6 @@ export function UnifiedSettingsWorkspace({
           changingPassword={busy.changingPassword}
           handleChangePassword={handleChangePassword}
           deletingAccount={busy.deletingAccount}
-          accountEmail={session?.user?.email ?? null}
           handleDeleteAccount={handleDeleteAccount}
         />
       );

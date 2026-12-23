@@ -1,4 +1,4 @@
-import { buildDraftMethodCalls } from "@workspace/calendar-core";
+import { buildDraftMethodCalls, MailServerError } from "@workspace/calendar-core";
 import { MAX_MAIL_DISPLAY_CHARACTERS } from "@workspace/calendar-core/mail-mime-limits";
 import { MAIL_DRAFT_TEXT_LIMITS } from "@workspace/calendar-core/mail-mime-parser";
 import {
@@ -228,6 +228,12 @@ describe("decryptDraftFields", () => {
     id: "d1",
     to: [{ email: "ann@example.com" }],
   };
+
+  it("says in plain words that a draft would not open, never what the server answered", async () => {
+    jest.mocked(decryptPgpMimeMessage).mockRejectedValueOnce(new MailServerError("Blob download failed: internal detail"));
+    const result = await decryptDraftFields({} as MailRuntime, draft);
+    expect(result.error).toBe("Could not decrypt this draft.");
+  });
 
   it("refuses an HTML-only image draft before the plain-text editor can replace its stored content", async () => {
     const html = '<p>Screenshot</p><img src="data:image/png;base64,' + "A".repeat(1_400_000) + '">';

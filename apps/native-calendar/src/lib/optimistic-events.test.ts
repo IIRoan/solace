@@ -5,12 +5,13 @@ import {
   buildOptimisticEvent,
   commitOptimisticEvent,
   findCachedEvent,
-  invalidateEventRanges,
+  invalidateWrittenEvent,
   optimisticallyInsertEvent,
   optimisticallyPatchEvent,
   optimisticallyRemoveEvent,
   readCachedEventsForRange,
-  rollbackFromSnapshot,
+  dropCachedEvent,
+  optimisticEventEdit,
 } from "./optimistic-events";
 import type {
   CalendarEvent,
@@ -53,6 +54,11 @@ function makeMockQueryClient(initial: Record<string, EventsResponse>) {
     }),
     getQueryData: jest.fn((queryKey: string[]) => {
       return store[queryKey.join("|")];
+    }),
+    getQueryState: () => ({ dataUpdatedAt: 0 }),
+    getQueryCache: () => ({
+      findAll: () =>
+        Object.values(store).map((data) => ({ state: { data, dataUpdatedAt: 0, isInvalidated: false } })),
     }),
     _store: store,
   };
@@ -169,6 +175,17 @@ describe("findCachedEvent", () => {
 
     expect(findCachedEvent(client as never, "missing")).toBeUndefined();
   });
+
+  it("takes the copy read last", () => {
+    const client = new QueryClient();
+    const february = QUERY_KEYS.events("2024-02-01T00:00:00.000Z", "2024-04-01T00:00:00.000Z");
+    const march = QUERY_KEYS.events("2024-03-01T00:00:00.000Z", "2024-05-01T00:00:00.000Z");
+    client.setQueryData(february, makeEventResponse([{ ...EXISTING_EVENT, title: "Old" }]), { updatedAt: 1 });
+    client.setQueryData(march, makeEventResponse([{ ...EXISTING_EVENT, title: "New" }]), { updatedAt: 2 });
+    expect(findCachedEvent(client, EXISTING_EVENT.id)?.title).toBe("New");
+    client.setQueryData(february, makeEventResponse([{ ...EXISTING_EVENT, title: "Newest" }]), { updatedAt: 3 });
+    expect(findCachedEvent(client, EXISTING_EVENT.id)?.title).toBe("Newest");
+  });
 });
 
 describe("optimisticallyInsertEvent", () => {
@@ -197,19 +214,6 @@ describe("optimisticallyInsertEvent", () => {
 
     const stored = client._store[key.join("|")];
     expect(stored?.events.length).toBe(0);
-  });
-
-  it("returns a snapshot of affected cache entries", async () => {
-    const key = ["events", "2024-03-15T00:00:00", "2024-03-16T00:00:00"];
-    const client = makeMockQueryClient({
-      [key.join("|")]: makeEventResponse([EXISTING_EVENT]),
-    });
-
-    const event = buildOptimisticEvent(BASE_REQUEST, "user-1", "temp-3");
-    const snapshot = await optimisticallyInsertEvent(client as never, event);
-
-    expect(snapshot.length).toBe(1);
-    expect(snapshot[0].data?.events).toContainEqual(EXISTING_EVENT);
   });
 
   it("calls cancelQueries to prevent in-flight overwrite", async () => {
@@ -288,39 +292,29 @@ describe("commitOptimisticEvent", () => {
   });
 });
 
-describe("invalidateEventRanges", () => {
+describe("invalidateWrittenEvent", () => {
   const march = ["events", "2024-03-01T00:00:00.000Z", "2024-04-01T00:00:00.000Z"];
   const april = ["events", "2024-04-01T00:00:00.000Z", "2024-05-01T00:00:00.000Z"];
-  const february = ["events", "2024-02-01T00:00:00.000Z", "2024-03-01T00:00:00.000Z"];
-  const event = {
+  const event: CalendarEvent = {
+    ...EXISTING_EVENT,
     start: new Date("2024-03-15T21:00:00.000Z"),
     end: new Date("2024-03-16T02:00:00.000Z"),
-    recurrence: null,
   };
 
-  function seed() {
+  function invalidatedBy(versions: (CalendarEvent | undefined)[]) {
     const client = new QueryClient();
-    for (const key of [february, march, april]) {
-      client.setQueryData(key, makeEventResponse([]));
-    }
-    return client;
+    for (const key of [march, april]) client.setQueryData(key, makeEventResponse([]));
+    invalidateWrittenEvent(client, versions);
+    return [march, april].map((key) => client.getQueryState(key)?.isInvalidated ?? false);
   }
 
-  const invalidated = (client: QueryClient) =>
-    [february, march, april].map(
-      (key) => client.getQueryState(key)?.isInvalidated ?? false,
-    );
-
-  it("only invalidates ranges the event overlaps", async () => {
-    const client = seed();
-    await invalidateEventRanges(client, event);
-    expect(invalidated(client)).toEqual([false, true, false]);
+  it("only invalidates ranges the event overlaps", () => {
+    expect(invalidatedBy([event])).toEqual([true, false]);
   });
 
-  it("invalidates every later range for a recurring event", async () => {
-    const client = seed();
-    await invalidateEventRanges(client, { ...event, recurrence: "{}" });
-    expect(invalidated(client)).toEqual([false, true, true]);
+  it("invalidates every range when a series changed", () => {
+    expect(invalidatedBy([{ ...event, recurrence: "{}" }])).toEqual([true, true]);
+    expect(invalidatedBy([undefined, event])).toEqual([true, true]);
   });
 });
 
@@ -435,21 +429,6 @@ describe("optimisticallyRemoveEvent", () => {
     expect(stored?.events.length).toBe(1);
     expect(stored?.events[0].id).toBe("ev-other");
   });
-
-  it("returns a snapshot containing the original data", async () => {
-    const key = ["events", "2024-03-15T00:00:00", "2024-03-16T00:00:00"];
-    const client = makeMockQueryClient({
-      [key.join("|")]: makeEventResponse([EXISTING_EVENT]),
-    });
-
-    const snapshot = await optimisticallyRemoveEvent(
-      client as never,
-      "ev-existing",
-    );
-
-    expect(snapshot.length).toBe(1);
-    expect(snapshot[0].data?.events).toContainEqual(EXISTING_EVENT);
-  });
 });
 
 describe("optimisticallyPatchEvent", () => {
@@ -505,7 +484,7 @@ describe("optimisticallyPatchEvent", () => {
     const start = new Date("2026-08-17T12:00:00.000Z");
     const end = new Date("2026-08-17T13:00:00.000Z");
 
-    const snapshot = await optimisticallyPatchEvent(
+    await optimisticallyPatchEvent(
       client as never,
       "ev-existing",
       { start, end },
@@ -517,57 +496,69 @@ describe("optimisticallyPatchEvent", () => {
       ),
     ).toBeUndefined();
     expect(client._store[week2.join("|")]?.events).toEqual([
-      { ...friday, start, end },
+      { ...friday, start, end, unsaved: true },
     ]);
 
-    rollbackFromSnapshot(client as never, snapshot);
+    commitOptimisticEvent(client as never, friday.id, friday);
     expect(client._store[week1.join("|")]?.events).toEqual([friday]);
     expect(client._store[week2.join("|")]?.events).toEqual([]);
   });
 });
 
-describe("rollbackFromSnapshot", () => {
-  it("restores cache entries to their snapshot state", async () => {
-    const key = ["events", "2024-03-15T00:00:00", "2024-03-16T00:00:00"];
-    const client = makeMockQueryClient({
-      [key.join("|")]: makeEventResponse([EXISTING_EVENT]),
-    });
+describe("undoing one optimistic change", () => {
+  const march = ["events", "2024-03-01T00:00:00.000Z", "2024-04-01T00:00:00.000Z"];
+  const ids = (client: QueryClient) =>
+    client.getQueryData<EventsResponse>(march)?.events.map((event) => event.id).sort();
 
-    const snapshot = await optimisticallyRemoveEvent(
-      client as never,
-      "ev-existing",
-    );
-    expect(client._store[key.join("|")]?.events.length).toBe(0);
+  it("keeps another event that was added meanwhile", async () => {
+    const client = new QueryClient();
+    client.setQueryData(march, makeEventResponse([EXISTING_EVENT]));
 
-    rollbackFromSnapshot(client as never, snapshot);
-    expect(client._store[key.join("|")]?.events).toContainEqual(EXISTING_EVENT);
+    await optimisticallyInsertEvent(client, buildOptimisticEvent(TIMED_REQUEST, "u", "temp-failed"));
+    await optimisticallyInsertEvent(client, buildOptimisticEvent(TIMED_REQUEST, "u", "temp-saving"));
+    dropCachedEvent(client, "temp-failed");
+    expect(ids(client)).toEqual(["ev-existing", "temp-saving"]);
+
+    await optimisticallyRemoveEvent(client, "ev-existing");
+    expect(ids(client)).toEqual(["temp-saving"]);
+    commitOptimisticEvent(client, EXISTING_EVENT.id, EXISTING_EVENT);
+    expect(ids(client)).toEqual(["ev-existing", "temp-saving"]);
+  });
+});
+
+describe("optimisticEventEdit", () => {
+  const series = { ...EXISTING_EVENT, color: "blue" as const, recurrence: '{"frequency":"weekly"}' };
+
+  it("shows every edited field and keeps the colour a form does not send", () => {
+    const edit = optimisticEventEdit(series, { ...TIMED_REQUEST, title: "Moved", recurrence: undefined }, false);
+    expect(edit).toMatchObject({ title: "Moved", color: "blue", recurrence: null });
   });
 
-  it("is a no-op when given an empty snapshot", () => {
-    const client = makeMockQueryClient({});
-    expect(() => rollbackFromSnapshot(client as never, [])).not.toThrow();
-    expect(client.setQueryData).not.toHaveBeenCalled();
+  it("leaves the repeat rule alone when only some occurrences change", () => {
+    const edit = optimisticEventEdit(series, { ...TIMED_REQUEST, title: "Moved" }, true);
+    expect(edit).not.toHaveProperty("recurrence");
   });
+});
 
-  it("restores multiple cache entries", async () => {
-    const key1 = ["events", "2024-03-15T00:00:00", "2024-03-16T00:00:00"];
-    const key2 = ["events", "2024-03-01T00:00:00", "2024-04-01T00:00:00"];
-    const client = makeMockQueryClient({
-      [key1.join("|")]: makeEventResponse([EXISTING_EVENT]),
-      [key2.join("|")]: makeEventResponse([EXISTING_EVENT]),
-    });
+it("does not count showing a change as reading the range again", async () => {
+  const client = new QueryClient();
+  const march = QUERY_KEYS.events("2024-03-01T00:00:00Z", "2024-04-01T00:00:00Z");
+  client.setQueryData(march, makeEventResponse([EXISTING_EVENT]), { updatedAt: 1_000 });
+  const added = { ...EXISTING_EVENT, id: "ev-added" };
+  await optimisticallyInsertEvent(client, added);
+  await optimisticallyPatchEvent(client, added.id, { start: EXISTING_EVENT.start, end: EXISTING_EVENT.end });
+  commitOptimisticEvent(client, added.id, { ...added, title: "Saved" });
+  await optimisticallyRemoveEvent(client, EXISTING_EVENT.id);
+  expect(client.getQueryData<EventsResponse>(march)?.events.map(({ title }) => title)).toEqual(["Saved"]);
+  expect(client.getQueryState(march)?.dataUpdatedAt).toBe(1_000);
+});
 
-    const snapshot = await optimisticallyRemoveEvent(
-      client as never,
-      "ev-existing",
-    );
-    rollbackFromSnapshot(client as never, snapshot);
-
-    expect(client._store[key1.join("|")]?.events).toContainEqual(
-      EXISTING_EVENT,
-    );
-    expect(client._store[key2.join("|")]?.events).toContainEqual(
-      EXISTING_EVENT,
-    );
-  });
+it("shows a change with the newest title in every range", async () => {
+  const client = new QueryClient();
+  const february = QUERY_KEYS.events("2024-02-01T00:00:00Z", "2024-04-01T00:00:00Z");
+  const march = QUERY_KEYS.events("2024-03-01T00:00:00Z", "2024-05-01T00:00:00Z");
+  client.setQueryData(february, makeEventResponse([{ ...EXISTING_EVENT, title: "Old" }]), { updatedAt: 1 });
+  client.setQueryData(march, makeEventResponse([{ ...EXISTING_EVENT, title: "New" }]), { updatedAt: 2 });
+  await optimisticallyPatchEvent(client, EXISTING_EVENT.id, { start: EXISTING_EVENT.start, end: EXISTING_EVENT.end });
+  expect(client.getQueryData<EventsResponse>(february)?.events[0]?.title).toBe("New");
 });

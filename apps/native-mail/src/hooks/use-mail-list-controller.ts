@@ -16,6 +16,7 @@ import { useMailMutations } from "@/lib/mail/use-mail";
 import { useLabels } from "@/lib/mail/use-labels";
 import { mailDayHeadings } from "@/lib/mail/list-day-headings";
 import {
+  canMoveToMailboxRole,
   getMailboxDisplayName,
   getPrimaryMailboxId,
   isSpamMailboxRole,
@@ -41,7 +42,6 @@ import type { JmapIdentity, JmapMailbox } from "@/lib/mail/types";
 type ListSheetView = "bulkMore" | "bulkMove" | "bulkLabel" | "swipeMove" | null;
 
 const SENDER_AS_RECIPIENT_ROLES = new Set(["sent", "drafts"]);
-const MOVE_EXCLUDED_ROLES = new Set(["sent", "drafts"]);
 const NO_IDENTITIES: JmapIdentity[] = [];
 const NO_MAILBOXES: JmapMailbox[] = [];
 
@@ -212,7 +212,7 @@ export function useMailListController() {
   const bulkMoveTargets = mailboxes.filter(
     (mailbox) =>
       mailbox.id !== resolvedMailboxId &&
-      !MOVE_EXCLUDED_ROLES.has(mailbox.role?.toLowerCase() ?? ""),
+      canMoveToMailboxRole(mailbox.role),
   );
 
   const bulkSheetSnapPoints = bulkSheetSnapPointsFor(activeSheetView, bulkMoveTargets.length);
@@ -271,7 +271,9 @@ export function useMailListController() {
     fetchingNextPage: list.fetchingNextPage,
     listPending: list.listPending,
     searchPending: search.searchPending,
-    searchErrorMessage: search.searchErrorMessage,
+    searchActive: search.fieldSearchActive,
+    listFailed: list.listFailed,
+    retryList: list.retryList,
     rowHandlers,
     decryptedPreviews: list.decryptedPreviews,
     showRecipient: selectedMailbox?.role

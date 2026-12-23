@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { LAYOUT_ICON, layoutSideSlot } from "@workspace/native-core/lib/app-layout";
+import { LAYOUT_ICON, LAYOUT_METRICS, layoutSideSlot } from "@workspace/native-core/lib/app-layout";
 
 type HeaderIconName = keyof typeof Feather.glyphMap;
 
@@ -32,6 +32,7 @@ export function HeaderIconButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      hitSlop={(LAYOUT_METRICS.hitSize - LAYOUT_METRICS.sideSlot) / 2}
       style={({ pressed }) => [
         styles.button,
         pressed && !disabled && styles.pressed,

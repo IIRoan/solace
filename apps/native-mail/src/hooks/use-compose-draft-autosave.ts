@@ -10,6 +10,8 @@ import { createLogger } from "@workspace/logger";
 import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { createMailSealer } from "@/lib/mail/outgoing-message-crypto";
+import { addOutgoingDraft, startOutgoingMessage } from "@/lib/mail/outgoing-messages";
+import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 
 const log = createLogger("native-compose-draft-autosave");
@@ -21,6 +23,9 @@ export type DraftSaveResult =
   | { status: "saved"; draftId: string }
   | { status: "empty" }
   | { status: "failed" };
+
+/** What Drafts holds of a message being sent; `saved` is false when only this device's memory has its final text. */
+export type SettledDraft = { draftId: string | null; saved: boolean };
 
 type ComposeDraftAutosaveInput = {
   runtime: MailRuntime | undefined;
@@ -58,18 +63,21 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedDataRef = useRef<string>("");
   const lastSavedDraftIdRef = useRef<string | null>(null);
+  // Every copy this compose replaced; the Drafts list may show one until it is read again.
+  const replacedDraftIdsRef = useRef<string[]>([]);
   const savedDraftsMailboxIdRef = useRef<string | null>(null);
+  const outgoingScopeRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const draftHasContent = hasDraftContent(input);
 
-  const saveDraftOnce = async (): Promise<DraftSaveResult> => {
+  const saveDraftOnce = async (htmlBody: string): Promise<DraftSaveResult> => {
     if (!draftHasContent) return { status: "empty" };
     if (!input.runtime) return { status: "failed" };
 
     const toAddresses = splitRecipientList(input.to);
     const ccAddresses = splitRecipientList(input.cc);
     const bccAddresses = splitRecipientList(input.bcc);
-    const bodies = resolveOutgoingComposeBodies({ body: input.body, htmlBody: input.htmlBody });
+    const bodies = resolveOutgoingComposeBodies({ body: input.body, htmlBody });
     // A save queued behind an autosave runs with its render's draftId, which that autosave already replaced.
     const previousDraftId = lastSavedDraftIdRef.current ?? input.draftId;
 
@@ -123,7 +131,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         },
       );
 
+      if (previousDraftId) replacedDraftIdsRef.current.push(previousDraftId);
       lastSavedDraftIdRef.current = savedDraftId;
+      if (outgoingScopeRef.current) addOutgoingDraft(outgoingScopeRef.current, savedDraftId);
       input.setDraftId(savedDraftId);
       lastSavedDataRef.current = payloadKey;
       savedDraftsMailboxIdRef.current = draftsMailboxId;
@@ -139,9 +149,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     });
   };
 
-  const saveDraft = (): Promise<DraftSaveResult> => {
+  const saveDraft = (sentHtml?: string): Promise<DraftSaveResult> => {
     const previous = inflightSaveRef.current;
-    const promise = (async () => {
+    const promise = runUnsavedMailWork(queryClient, async () => {
       if (previous) {
         try {
           await previous;
@@ -149,8 +159,8 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           /* prior failure already surfaced */
         }
       }
-      return saveDraftOnce();
-    })();
+      return saveDraftOnce(sentHtml ?? input.htmlBody);
+    });
     inflightSaveRef.current = promise;
     promise.finally(() => {
       if (inflightSaveRef.current === promise) {
@@ -160,14 +170,17 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     return promise;
   };
 
-  /** Drops a pending autosave and waits for one in flight, so a send replaces the draft that is actually stored. */
-  const settleDraftSave = async (): Promise<string | null> => {
+  /** Stores the HTML being sent at once instead of after the debounce, so Drafts holds the message until the server accepts it. */
+  const settleDraftSave = async (sentHtml: string, sendScope: string): Promise<SettledDraft> => {
+    outgoingScopeRef.current = sendScope;
+    const currentDraftId = lastSavedDraftIdRef.current ?? input.draftId;
+    startOutgoingMessage(sendScope, [...replacedDraftIdsRef.current, ...(currentDraftId ? [currentDraftId] : [])]);
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = null;
     }
-    await inflightSaveRef.current;
-    return lastSavedDraftIdRef.current ?? input.draftId;
+    const result = await saveDraft(sentHtml);
+    return { draftId: lastSavedDraftIdRef.current ?? input.draftId, saved: result.status === "saved" };
   };
 
   const autosave = useEffectEvent(() => {
