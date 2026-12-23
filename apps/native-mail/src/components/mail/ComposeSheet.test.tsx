@@ -105,7 +105,7 @@ it("closes at the hand-off, leaves the send running and gives the next compose i
 
   // A failed send comes back in its own scope, so sending it again can only confirm it; closing it ends that.
   const fields = { to: "other@solace.test", cc: "", bcc: "", subject: "Plans", body: "Hi", htmlBody: "" };
-  await act(async () => root.render(sheet(true, 3, { restore: { fields, attachments: [], draftId: null, sendScope: sending } })));
+  await act(async () => root.render(sheet(true, 3, { restore: { fields, attachments: [], draftId: null, replyContext: null, sendScope: sending } })));
   expect(mockScope).toBe(sending);
   expect(mockLeaveScope).toBe(sending);
   await act(async () => root.unmount());

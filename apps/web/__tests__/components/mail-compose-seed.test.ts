@@ -30,6 +30,13 @@ it("reopens a draft with a megabyte inline image without shortening the stored H
   expect(seed.patch.composeBody).toBe("Screenshot");
 });
 
+it("reopens a reply draft in the conversation it answers and a new draft in none", () => {
+  const reply: JmapEmailMessage = { ...conversation, id: "draft", threadId: "thread", messageId: ["draft@solace.test"], inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] };
+  expect(buildDraftSeed(reply, identities, "primary").patch.composeReplyContext).toEqual({ threadId: "thread", inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] });
+  const fresh = buildDraftSeed({ ...reply, inReplyTo: undefined, references: undefined }, identities, "primary").patch.composeReplyContext;
+  expect(fresh).toEqual({ threadId: "thread", inReplyTo: undefined, references: undefined });
+});
+
 it("bounds replies and forwards and keeps a visible shortening marker in the quote", () => {
   const text = "x".repeat(MAX_MAIL_DISPLAY_CHARACTERS) + "UNQUOTED_TAIL";
   for (const seed of [buildReplySeed(conversation, text, identities, "primary", DATE_OPTIONS), buildForwardSeed(conversation, text, identities, "primary", DATE_OPTIONS)]) {

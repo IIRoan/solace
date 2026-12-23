@@ -1,17 +1,21 @@
 import {
   buildEmbeddedSignatureHtml,
   buildNewComposeHtml,
+  buildReplyContext,
   composeTextToHtml,
   hasComposeFormatting,
   htmlToPlainText,
   insertPlainTextSignature,
   placeComposeQuote,
   plainTextToComposeHtml,
+  readDraftReplyContext,
   resolveMessageReplyRecipients,
   type ComposeTextFields,
   type QuotedDateOptions,
+  type ReplyContext,
   type SignatureSource,
 } from "@workspace/calendar-core";
+import { isThreadReply } from "./compose-display";
 import type { ComposeRequest } from "./compose-request";
 import type { PendingComposeAttachment } from "./compose-attachments";
 import type { ComposeFields } from "./compose-form";
@@ -114,6 +118,14 @@ function draftHeaders(message: JmapEmailMessage): ComposeTextFields {
     subject: message.subject ?? "",
     body: "",
   };
+}
+
+/** The conversation a message answers; a new message or a forward starts its own. */
+export function composeReplyContext(params: ComposeRequest, sourceMessage: JmapEmailMessage | null): ReplyContext | null {
+  if (params.restore) return params.restore.replyContext;
+  if (!sourceMessage) return null;
+  if (params.mode === "draft") return readDraftReplyContext(sourceMessage);
+  return isThreadReply(params.mode) ? buildReplyContext(sourceMessage) : null;
 }
 
 /** What the compose drawer opens with, or null while the mailbox, source message or settings are still loading. */

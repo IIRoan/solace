@@ -89,7 +89,9 @@ async function removeOwned(command: string[]): Promise<void> {
   }
 }
 
-type Target = { base: string; database: string; network: string; server: string };
+/** Starts a container on the target's network that is removed together with it. */
+type RunContainer = (name: string, env: Record<string, string>, ...args: string[]) => void;
+type Target = { base: string; database: string; network: string; run: RunContainer; server: string };
 
 /** Runs `use` against a fresh mail server and database, then removes everything it created. */
 export async function withTarget<T>(image: string, use: (target: Target) => Promise<T>): Promise<T> {
@@ -97,7 +99,7 @@ export async function withTarget<T>(image: string, use: (target: Target) => Prom
   const database = `${network}-pg`;
   const server = `${network}-mail`;
   const cleanup: string[][] = [];
-  const run = (name: string, env: Record<string, string>, ...args: string[]) => {
+  const run: RunContainer = (name, env, ...args) => {
     cleanup.unshift(["rm", "-f", "-v", "--ignore", "-t", "0", name]);
     const variables = Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
     podman("run", "-d", "--pull=never", "--name", name, "--network", network, ...variables, ...args);
@@ -141,7 +143,7 @@ export async function withTarget<T>(image: string, use: (target: Target) => Prom
       throw new Error("Refusing a target without an exclusive loopback binding");
     }
     await waitUntil(() => podman("exec", server, "test", "-f", "/tmp/solace-test-ready"), 180_000);
-    const result = await use({ base: `http://127.0.0.1:${bindings[0].HostPort}`, database, network, server });
+    const result = await use({ base: `http://127.0.0.1:${bindings[0].HostPort}`, database, network, run, server });
     finished = true;
     return result;
   } finally {

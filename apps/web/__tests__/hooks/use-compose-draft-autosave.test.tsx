@@ -10,7 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
 import {
   MailComposeProvider,
   useMailCompose,
@@ -191,6 +191,34 @@ describe("useComposeDraftAutosave", () => {
       "-----BEGIN PGP MESSAGE-----\nsealed\n-----END PGP MESSAGE-----",
       "text/plain",
     );
+  });
+
+  it.each(["reply", "draft"])("keeps the conversation on every autosave of a %s", async (kind) => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    await act(async () => {
+      root.render(
+        <MailComposeProvider identities={[{ id: "identity-1", email: "alice@solace.onl", name: "Alice" }]} mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    const parent = { id: "parent", subject: "Plans", from: [{ email: "bob@example.com" }], messageId: ["parent@example.com"], references: ["root@example.com"] };
+    const saved = { id: "draft-1", subject: "Re: Plans", to: [{ email: "bob@example.com" }], messageId: ["draft@example.com"], inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"], keywords: { $draft: true } };
+    await act(async () => {
+      if (kind === "reply") getMailComposeBridge()?.seedReply(parent, "Hello");
+      else getMailComposeBridge()?.seedDraft(saved, { plaintext: "Hi" });
+    });
+    for (const month of ["May", "June"]) {
+      await act(async () => compose?.setComposeSubject(`Re: Plans ${month}`));
+      await act(async () => compose?.setComposeSubject(`Re: Plans for ${month}`));
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    }
+    const lineage = { inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"] };
+    expect(saveDraft.mock.calls.map(([, input]) => input)).toEqual([
+      expect.objectContaining({ ...lineage, previousDraftId: kind === "reply" ? undefined : "draft-1" }),
+      expect.objectContaining({ ...lineage, previousDraftId: "draft-2" }),
+    ]);
   });
 
   it("keeps a failed save visible until the next save starts", async () => {

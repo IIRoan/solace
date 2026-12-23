@@ -3,6 +3,7 @@ import {
   htmlToPlainText,
   replaceInlineImagePlaceholders,
   type ComposeTextFields,
+  type ReplyContext,
 } from "@workspace/calendar-core";
 import type { PendingComposeAttachment } from "./compose-attachments";
 import type { ComposeSeedPlan } from "./compose-seed";
@@ -16,6 +17,8 @@ export interface ComposeFormState extends ComposeFields {
   /** The seeded fields are the baseline: closing without edits never saves or prompts. */
   seed: ComposeTextFields | null;
   draftId: string | null;
+  /** The conversation this message answers, fixed when compose opens; each draft save and the send carry it. */
+  replyContext: ReplyContext | null;
   decrypting: boolean;
   attachments: PendingComposeAttachment[];
   /** The editor page's own copy of the body it was last given, so formatting-only edits count as edits. */
@@ -31,7 +34,7 @@ export type ComposeFormAction =
   | { type: "editBody"; update: (body: string) => string }
   | { type: "hydrateImages"; cidToDataUrl: ReadonlyMap<string, string>; failed: ReadonlySet<string> }
   | { type: "toggleCcBcc" }
-  | { type: "seed"; plan: ComposeSeedPlan }
+  | { type: "seed"; plan: ComposeSeedPlan; replyContext: ReplyContext | null }
   | { type: "decrypted"; fields: ComposeFields | null }
   | { type: "draftId"; draftId: string | null }
   | { type: "attach"; attachment: PendingComposeAttachment }
@@ -48,6 +51,7 @@ export const INITIAL_COMPOSE_FORM: ComposeFormState = {
   showCcBcc: false,
   seed: null,
   draftId: null,
+  replyContext: null,
   decrypting: false,
   attachments: [],
   editorBaseline: null,
@@ -105,7 +109,7 @@ export function composeFormReducer(
     case "toggleCcBcc":
       return { ...state, showCcBcc: !state.showCcBcc };
     case "seed": {
-      const next = { ...state, draftId: action.plan.draftId ?? state.draftId };
+      const next = { ...state, draftId: action.plan.draftId ?? state.draftId, replyContext: action.replyContext };
       if (action.plan.kind === "decrypt-draft" || action.plan.kind === "decrypt-source") {
         return { ...next, decrypting: true };
       }
