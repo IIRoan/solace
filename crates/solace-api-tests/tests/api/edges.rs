@@ -545,5 +545,13 @@ async fn an_unreachable_database_is_a_retryable_503_not_a_sign_out() {
         .execute(allow(true).as_str())
         .await
         .expect("accept connections");
+    // The pool drops each connection it lost with the request that finds it broken, so one 503 per pooled connection may follow.
+    for _ in 0..solace_server::db::DEFAULT_POOL_SIZE {
+        let response = ok(user.agent.get("/api/settings").await);
+        if response.status.as_u16() == 200 {
+            return;
+        }
+        assert_eq!(response.status.as_u16(), 503, "{}", response.text());
+    }
     ok(user.agent.get("/api/settings").await.expect_status(200));
 }
