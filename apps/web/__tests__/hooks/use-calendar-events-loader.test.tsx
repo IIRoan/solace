@@ -166,6 +166,11 @@ describe("useCalendarEventsLoader in the account time zone", () => {
     await settled();
     expect(loader.current).toMatchObject({ eventsFailed: true, eventsLoading: false, events: [] });
 
+    // The mini calendar asks for the shown month too; that must not take the error away.
+    act(() => loader.current?.prefetchRange({ start, end: start }));
+    expect(loader.current?.eventsFailed).toBe(true);
+    expect(mockGetEvents).toHaveBeenCalledTimes(1);
+
     serverEvents = [event("a", start, new Date("2026-06-10T10:00:00Z"))];
     if (answer) mockGetEvents.mockImplementation(answer);
     await act(async () => loader.current?.refetchEvents());

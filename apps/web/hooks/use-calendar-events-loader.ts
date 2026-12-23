@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { webQueryKeys } from "@/lib/query-keys";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
   type CalendarEvent,
@@ -117,6 +117,13 @@ function monthEventsQueryOptions(month: string | null, timezone: string, staleTi
   });
 }
 
+/** The month on screen loads itself; asking for it here as well would take its error away and start over. */
+function prefetchMonth(queryClient: QueryClient, month: string, timezone: string, staleTime: number) {
+  const options = monthEventsQueryOptions(month, timezone, staleTime);
+  if (queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })?.isActive()) return;
+  void queryClient.prefetchQuery(options);
+}
+
 export function useCalendarEventsLoader(
   options: UseCalendarEventsLoaderOptions = {},
 ) {
@@ -162,11 +169,7 @@ export function useCalendarEventsLoader(
         const midpoint = new Date(
           (range.start.getTime() + range.end.getTime()) / 2,
         );
-        const key = formatInstantCalendarMonthKey(midpoint, resolvedTimezone);
-
-        void queryClient.prefetchQuery(
-          monthEventsQueryOptions(key, resolvedTimezone, cacheTimeout),
-        );
+        prefetchMonth(queryClient, formatInstantCalendarMonthKey(midpoint, resolvedTimezone), resolvedTimezone, cacheTimeout);
       }
     };
 
@@ -203,10 +206,7 @@ export function useCalendarEventsLoader(
     const midpoint = new Date(
       (range.start.getTime() + range.end.getTime()) / 2,
     );
-    const key = instantMonthKey(midpoint);
-    void queryClient.prefetchQuery(
-      monthEventsQueryOptions(key, resolvedTimezone, cacheTimeout),
-    );
+    prefetchMonth(queryClient, instantMonthKey(midpoint), resolvedTimezone, cacheTimeout);
   };
 
   const subscribeToCachedEvents = (onChange: () => void) =>
