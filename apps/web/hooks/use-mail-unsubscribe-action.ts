@@ -1,5 +1,6 @@
 import { toast } from "@workspace/ui/lib/toast";
 import {
+  findMailSender,
   getErrorMessage,
   getMailUnsubscribe,
   getMailUnsubscribePage,
@@ -57,8 +58,7 @@ export function useMailUnsubscribeAction({
     if (!target) return;
     // Opened inside the click so no popup blocker stops it; neither page reports back, so nothing is marked done.
     if (target.type !== "mailto") {
-      const address =
-        activeMailbox.identities.find((identity) => identity.id === replyFrom?.identityId)?.email ?? "";
+      const address = findMailSender(activeMailbox.identities, replyFrom?.identityId)?.email ?? "";
       openPage(target.type === "one-click" ? mailUnsubscribeHandoffUrl(target.url, address) : target.url);
       return;
     }

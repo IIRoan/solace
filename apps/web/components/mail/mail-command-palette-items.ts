@@ -1,4 +1,5 @@
 import {
+  AtSign,
   Bell,
   Inbox,
   List,
@@ -12,7 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getBaseSettingsNavigationItems } from "@/components/command-palette/base-navigation";
-import { MAIL_SETTINGS_NAV_ITEMS } from "./mail-settings-navigation";
+import { MAIL_SETTINGS_NAV_ITEMS, MASKED_ADDRESS_KEYWORDS } from "./mail-settings-navigation";
 
 export interface MailPaletteItem {
   id: string;
@@ -79,6 +80,13 @@ export function buildMailPaletteSections(input: {
       description: "Reply automatically while you're away",
       badge: input.autoReplyBadge,
       keywords: ["vacation", "away", "out of office", "auto reply"],
+    },
+    {
+      id: "masked-addresses",
+      label: "Masked addresses",
+      icon: AtSign,
+      description: "Receive mail without giving out your own address",
+      keywords: MASKED_ADDRESS_KEYWORDS,
     },
     {
       id: "mailboxes",

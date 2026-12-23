@@ -1534,6 +1534,21 @@ describe("MessageReader — reply bar", () => {
     expect(textarea).not.toBeNull();
   });
 
+  it("says which of the user's addresses the recipient will see", () => {
+    const identities = [{ id: "bob", email: "bob@solace.test", name: "Bob" }];
+    render({ identities, message: { ...baseMessage, to: [{ email: "bob+shop@solace.test" }] } });
+    expandReplyBar();
+    expect(container.textContent).toContain("Reply to Alice Smith as bob+shop@solace.test");
+    render({
+      identities,
+      message: { ...baseMessage, id: "msg-2", to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }] },
+    });
+    expandReplyBar();
+    const textarea = container.querySelector("textarea[aria-label*='Reply to']");
+    const notice = document.getElementById(textarea?.getAttribute("aria-describedby") ?? "");
+    expect(notice?.textContent).toBe("You got this at a masked address, which can't send. Alice Smith will see bob@solace.test.");
+  });
+
   it("accepts text input in reply bar", () => {
     render();
     expandReplyBar();

@@ -44,6 +44,7 @@ describe("settings navigation catalog", () => {
         "mail-display",
         "mail-list",
         "auto-reply",
+        "masked-addresses",
       ]),
     );
     expect(getSettingsMailItems("web").map((item) => item.id)).toEqual([
@@ -56,6 +57,7 @@ describe("settings navigation catalog", () => {
       "mail-display",
       "mail-list",
       "auto-reply",
+      "masked-addresses",
     ]);
   });
 

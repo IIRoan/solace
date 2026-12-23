@@ -26,6 +26,7 @@ export type MailPaletteView =
   | "mail-list"
   | "contacts"
   | "auto-reply"
+  | "masked-addresses"
   | "scheduled"
   | "mail-settings"
   | "lists"

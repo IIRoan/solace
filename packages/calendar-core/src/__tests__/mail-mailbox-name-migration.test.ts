@@ -12,6 +12,7 @@ function fixture() {
       name === "bad"
         ? { kind: "unreadable" }
         : { kind: name.startsWith("old-") ? "historical" : "current", name },
+    withAad: () => cipher,
   };
   return {
     cipher,

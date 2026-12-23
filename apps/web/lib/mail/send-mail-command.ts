@@ -1,4 +1,5 @@
 import {
+  findMailSender,
   resolveMessageReplyFrom,
   sendJmapMailCommand,
   type MailCommand,
@@ -20,7 +21,7 @@ export async function sendMailCommand(
 ): Promise<void> {
   const { client, session, identities, mailboxes } = activeMailbox;
   const replyFrom = resolveMessageReplyFrom(identities, message);
-  const identity = identities.find((entry) => entry.id === replyFrom?.identityId);
+  const identity = findMailSender(identities, replyFrom?.identityId);
   const draftsMailboxId = getPrimaryMailboxId(mailboxes, "drafts");
   if (!identity || !draftsMailboxId) {
     throw new Error("Could not find the address this message was sent to.");

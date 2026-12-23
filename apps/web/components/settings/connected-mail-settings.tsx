@@ -4,18 +4,20 @@ import { useSettingsMailbox } from "@/hooks/use-settings-mailbox";
 import { usePaletteBesideSheet } from "@/components/command-palette/palette-beside-context";
 import { PaletteButton, PaletteEmptyState, PaletteView } from "@/components/command-palette/palette-ui";
 import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
+import { MaskedAddressesPanel } from "@/components/mail/masked-addresses-panel";
 import { VacationReplySettingsPanel } from "@/components/mail/vacation-reply-settings-panel";
 import { MailWritingSettings } from "./mail-writing-settings";
 
-type MailView = "mail-writing" | "mail-signatures" | "mail-auto-reply";
+type MailView = "mail-writing" | "mail-signatures" | "mail-auto-reply" | "mail-masked-addresses";
 
 const titles = {
   "mail-writing": "Writing",
   "mail-signatures": "Signatures",
   "mail-auto-reply": "Auto-reply",
+  "mail-masked-addresses": "Masked addresses",
 };
 
-/** Outside Mail, open an existing mailbox only when a page needs its identities or vacation response. */
+/** Outside Mail, open an existing mailbox only when a page needs its identities, auto-reply or masked addresses. */
 export function ConnectedMailSettings({
   view,
   goBack,
@@ -27,10 +29,15 @@ export function ConnectedMailSettings({
   goForward: (view: "mail-signatures" | "mail-templates") => void;
   timezone?: string;
 }) {
-  const autoReply = view === "mail-auto-reply";
+  const ServerPanel =
+    view === "mail-auto-reply"
+      ? VacationReplySettingsPanel
+      : view === "mail-masked-addresses"
+        ? MaskedAddressesPanel
+        : null;
   const beside = usePaletteBesideSheet();
   const { data, isLoading, isError, refetch, userId } = useSettingsMailbox(
-    autoReply,
+    ServerPanel !== null,
     Boolean(beside && !beside.nested),
   );
 
@@ -47,9 +54,9 @@ export function ConnectedMailSettings({
   if (view === "mail-signatures" && userId && !isError && data !== undefined) {
     return <MailSignaturesPanel key={userId} goBack={goBack} identities={data?.identities ?? []} />;
   }
-  if (autoReply && data?.connection) {
+  if (ServerPanel && data?.connection) {
     return (
-      <VacationReplySettingsPanel
+      <ServerPanel
         key={userId}
         goBack={goBack}
         connection={data.connection}

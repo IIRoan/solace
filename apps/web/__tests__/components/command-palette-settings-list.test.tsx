@@ -195,6 +195,7 @@ describe("buildMailPaletteSections", () => {
       "mail-writing",
       "mail-reading",
       "auto-reply",
+      "masked-addresses",
       "mailboxes",
       "labels",
       "contacts",

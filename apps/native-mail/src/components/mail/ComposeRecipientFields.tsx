@@ -9,7 +9,9 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import {
+  getSenderNotice,
   getSimpleLoginComposeNotice,
+  listMailSenders,
   validateComposeRecipients,
   type SimpleLoginComposeNotice,
 } from "@workspace/calendar-core";
@@ -62,12 +64,24 @@ export function ComposeRecipientFields({
   const { theme } = useTheme();
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
-  const canChooseIdentity = Boolean(composeContext) && identities.length > 1;
+  const canChooseIdentity = Boolean(composeContext) && identities.length > 0;
+  const answered = mode === "reply" || mode === "reply-all" ? sourceMessage : null;
+  const senderNotice = getSenderNotice({
+    identities,
+    fromEmail: composeContext?.fromEmail,
+    message: answered,
+    draftFrom: mode === "draft" ? sourceMessage?.from?.[0]?.email : null,
+  });
+  // From stays with Cc and Bcc unless this message has a sender beyond the usual ones to choose or explain.
+  const showFrom =
+    showCcBcc ||
+    senderNotice !== null ||
+    listMailSenders(identities, composeContext?.identityId, answered).length > identities.length;
   const parsedRecipients = validateComposeRecipients({ to, cc, bcc });
   const simpleLoginNotice =
-    sourceMessage && (mode === "reply" || mode === "reply-all")
+    answered
       ? getSimpleLoginComposeNotice({
-          message: sourceMessage,
+          message: answered,
           identities,
           fromEmail: composeContext?.fromEmail,
           recipients: [
@@ -139,28 +153,33 @@ export function ComposeRecipientFields({
             excludeEmails={collectCommittedEmails(to, cc)}
             onSubmitEmpty={onSubmitEmpty}
           />
-          {composeContext ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.fieldRow,
-                pressed && canChooseIdentity && styles.pressed,
-              ]}
-              onPress={canChooseIdentity ? onChooseIdentity : undefined}
-              accessibilityRole="button"
-              accessibilityLabel="Choose sending identity"
-            >
-              <Text style={styles.fieldLabel}>From</Text>
-              <Text style={styles.fieldValue} numberOfLines={1}>
-                {composeContext.fromName
-                  ? `${composeContext.fromName}`
-                  : composeContext.fromEmail}
-              </Text>
-              {canChooseIdentity ? (
-                <Feather name="chevron-down" size={16} color={skin.textTertiary} />
-              ) : null}
-            </Pressable>
-          ) : null}
         </>
+      ) : null}
+      {showFrom && composeContext ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.fieldRow,
+            pressed && canChooseIdentity && styles.pressed,
+          ]}
+          onPress={canChooseIdentity ? onChooseIdentity : undefined}
+          accessibilityRole="button"
+          accessibilityLabel={`From ${composeContext.fromEmail}. Choose another address.`}
+          testID="compose-from"
+        >
+          <Text style={styles.fieldLabel}>From</Text>
+          <Text style={styles.fieldValue} numberOfLines={1} ellipsizeMode="middle">
+            {composeContext.fromEmail}
+          </Text>
+          {canChooseIdentity ? (
+            <Feather name="chevron-down" size={16} color={skin.textTertiary} />
+          ) : null}
+        </Pressable>
+      ) : null}
+      {senderNotice ? (
+        <View style={styles.fieldRow} accessible accessibilityLabel={senderNotice}>
+          <Feather name="info" size={14} color={skin.textTertiary} />
+          <Text style={styles.senderNotice}>{senderNotice}</Text>
+        </View>
       ) : null}
 
       {simpleLoginNotice.via ? (
@@ -287,6 +306,13 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     viaAlias: {
       fontSize: skin.body.fontSize,
       color: theme.colors.foreground,
+    },
+    senderNotice: {
+      ...skin.meta,
+      flex: 1,
+      minWidth: 0,
+      paddingVertical: theme.spacing["2"],
+      color: skin.textSecondary,
     },
     requiredFromText: {
       ...skin.meta,

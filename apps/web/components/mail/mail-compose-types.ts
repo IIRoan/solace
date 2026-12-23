@@ -8,6 +8,8 @@ export type MailReplyContext = {
   references?: string[];
   /** Message being replied to; drives the SimpleLogin reply hints. */
   sourceMessage?: JmapEmailMessage;
+  /** The From a reopened draft was saved with, which this account may no longer send from. */
+  draftFrom?: string | null;
 };
 
 export type ComposeDraft = {

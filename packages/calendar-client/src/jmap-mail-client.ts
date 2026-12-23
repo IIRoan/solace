@@ -13,6 +13,10 @@ import {
   buildEmailDestroyMethodCall,
   buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
+  buildMaskedAddressCreateCalls,
+  buildMaskedAddressDestroyCall,
+  buildMaskedAddressGetCall,
+  buildMaskedAddressUpdateCall,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
@@ -28,13 +32,18 @@ import {
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  MASKED_ADDRESS_DETAILS_AAD,
+  MASKED_ADDRESS_USING,
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
+  parseCreatedMaskedAddressId,
   parseVacationResponseGet,
+  readMaskedAddresses,
   resolveMailboxSearchPageSize,
   resolveMailServerPolicy,
   saveJmapDraft,
+  sealMaskedAddressDetails,
   sendJmapMessage,
   sortMailMessagesBySearchRelevance,
   STALWART_EMAIL_POLICY_PROPERTIES,
@@ -56,6 +65,10 @@ import {
   type MailboxNameCipher,
   type MailServerPolicy,
   type MailServerPolicyConfig,
+  type MaskedAddress,
+  type MaskedAddressDetails,
+  type MaskedAddressDraft,
+  type MaskedAddressExpiry,
   type ScheduledMailSend,
   type ScopedOutgoingJmapMessage,
   type SentJmapMessage,
@@ -683,6 +696,68 @@ export abstract class JmapMailClient {
       this.getMethodResult<{ list?: JmapIdentity[] }>(envelope, "Identity/get")
         .list ?? []
     );
+  }
+
+  private async maskedAddressCipher(): Promise<MailboxNameCipher | null> {
+    return (await this.getMailboxNameCipher())?.withAad(MASKED_ADDRESS_DETAILS_AAD) ?? null;
+  }
+
+  private async sealMaskedAddress(draft: MaskedAddressDraft, previous: MaskedAddressDetails | null) {
+    const cipher = await this.maskedAddressCipher();
+    if (!cipher) throw new Error("Unlock your encrypted data to label addresses.");
+    return sealMaskedAddressDetails(draft, previous, cipher);
+  }
+
+  private async setMaskedAddresses(session: JmapSession, calls: JmapMethodCallLike[]): Promise<unknown> {
+    const envelope = await this.call(session, MASKED_ADDRESS_USING, calls);
+    assertSuccessfulJmapResponses(envelope, "Masked address");
+    return this.getMethodResult<unknown>(envelope, "x:MaskedEmail/set");
+  }
+
+  async getMaskedAddresses(session: JmapSession): Promise<MaskedAddress[]> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const cipher = await this.maskedAddressCipher();
+    const envelope = await this.call(session, MASKED_ADDRESS_USING, [buildMaskedAddressGetCall(accountId)]);
+    return readMaskedAddresses(this.getMethodResult<unknown>(envelope, "x:MaskedEmail/get"), cipher);
+  }
+
+  /** Resolves to the new address's id; the address itself comes back with the list. */
+  async createMaskedAddress(
+    session: JmapSession,
+    input: MaskedAddressDraft & { expiry: MaskedAddressExpiry },
+  ): Promise<string> {
+    const sealedDetails =
+      input.label.trim() || input.note.trim() ? await this.sealMaskedAddress(input, null) : null;
+    const calls = buildMaskedAddressCreateCalls(this.requirePrimaryAccountId(session), {
+      sealedDetails,
+      expiry: input.expiry,
+      now: Date.now(),
+    });
+    return parseCreatedMaskedAddressId(await this.setMaskedAddresses(session, calls));
+  }
+
+  async setMaskedAddressEnabled(session: JmapSession, id: string, enabled: boolean): Promise<void> {
+    await this.setMaskedAddresses(session, [
+      buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), id, { enabled }),
+    ]);
+  }
+
+  async updateMaskedAddressDetails(
+    session: JmapSession,
+    address: MaskedAddress,
+    draft: MaskedAddressDraft,
+  ): Promise<void> {
+    if (!address.details) throw new Error("This label can't be opened on this device, so it can't be changed here.");
+    const sealedDetails = await this.sealMaskedAddress(draft, address.details);
+    await this.setMaskedAddresses(session, [
+      buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), address.id, { sealedDetails }),
+    ]);
+  }
+
+  async deleteMaskedAddress(session: JmapSession, id: string): Promise<void> {
+    await this.setMaskedAddresses(session, [
+      buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id),
+    ]);
   }
 
   async getVacationResponse(

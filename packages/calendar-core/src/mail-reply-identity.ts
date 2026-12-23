@@ -1,8 +1,15 @@
 import {
   resolveReplyAllRecipients,
   resolveReplyRecipients,
+  solaceMailboxAddress,
   type ReplyAllRecipients,
 } from "./mail-addresses";
+import {
+  addressedMailSenders,
+  findMailSenderByAddress,
+  isMaskedMailAddress,
+  isPlusSender,
+} from "./mail-sender";
 import {
   getDeliveredToAddresses,
   getSimpleLoginForward,
@@ -47,18 +54,9 @@ function normalizeBaseEmailAddress(email: string): string {
   return `${plusIndex >= 0 ? localPart.slice(0, plusIndex) : localPart}@${domain}`;
 }
 
-function domainOf(email: string): string {
-  const at = email.indexOf("@");
-  return at > 0 ? email.slice(at + 1).toLowerCase() : "";
-}
+export type ReplyFromResolution = { identityId: string };
 
-export type ReplyFromResolution = {
-  identityId: string;
-  overrideEmail?: string;
-  overrideName?: string;
-};
-
-/** Pick the identity (+ optional header-From override) for replying to a message. */
+/** The identity a message reached: the mailbox it was delivered to, then its To, Cc and Bcc. */
 export function resolveReplyFrom(
   identities: readonly ReplyIdentity[],
   recipients?: ReplyRecipients,
@@ -84,78 +82,18 @@ export function resolveReplyFrom(
     }
   }
 
-  const received: { email: string; name: string | undefined }[] = [
-    ...(recipients.to || []),
-    ...(recipients.cc || []),
-    ...(recipients.bcc || []),
-  ].flatMap((recipient) => {
-    const email = recipient.email?.trim();
-    if (!email) return [];
-    return [{ email, name: recipient.name?.trim() || undefined }];
-  });
+  const received = [
+    ...(recipients.to ?? []),
+    ...(recipients.cc ?? []),
+    ...(recipients.bcc ?? []),
+  ].flatMap((recipient) => recipient.email?.trim() || []);
+  const matching = (normalize: (email: string) => string) => {
+    const addresses = new Set(received.map(normalize));
+    return identities.find((identity) => addresses.has(normalize(identity.email)));
+  };
 
-  if (received.length === 0) {
-    return null;
-  }
-
-  const identityEmails = new Set(
-    identities.map((identity) => normalizeEmailAddress(identity.email)),
-  );
-  const identityBaseEmails = new Set(
-    identities.map((identity) => normalizeBaseEmailAddress(identity.email)),
-  );
-
-  const exactIdentity = identities.find((identity) =>
-    received.some(
-      (recipient) =>
-        normalizeEmailAddress(recipient.email) ===
-        normalizeEmailAddress(identity.email),
-    ),
-  );
-  if (exactIdentity) {
-    return { identityId: exactIdentity.id };
-  }
-
-  const baseIdentity = identities.find((identity) =>
-    received.some(
-      (recipient) =>
-        normalizeBaseEmailAddress(recipient.email) ===
-        normalizeBaseEmailAddress(identity.email),
-    ),
-  );
-  if (baseIdentity) {
-    return { identityId: baseIdentity.id };
-  }
-
-  const ownedDomains = new Set(
-    identities.map((identity) => domainOf(identity.email)).filter(Boolean),
-  );
-
-  const catchAll = received.find((recipient) => {
-    const email = normalizeEmailAddress(recipient.email);
-    if (
-      identityEmails.has(email) ||
-      identityBaseEmails.has(normalizeBaseEmailAddress(email))
-    ) {
-      return false;
-    }
-    return ownedDomains.has(domainOf(email));
-  });
-
-  if (catchAll) {
-    const anchor =
-      identities.find(
-        (identity) => domainOf(identity.email) === domainOf(catchAll.email),
-      ) ?? identities[0];
-    if (!anchor) return null;
-    return {
-      identityId: anchor.id,
-      overrideEmail: catchAll.email,
-      overrideName: catchAll.name,
-    };
-  }
-
-  return null;
+  const identity = matching(normalizeEmailAddress) ?? matching(normalizeBaseEmailAddress);
+  return identity ? { identityId: identity.id } : null;
 }
 
 type ReplySourceMessage = MailSimpleLoginFields & {
@@ -165,8 +103,23 @@ type ReplySourceMessage = MailSimpleLoginFields & {
   bcc?: ReplyRecipient[] | null;
 };
 
-/** Reply identity for a message: topmost Delivered-To identity, then To/Cc/Bcc matches. */
+/** Who a reply goes out as. Only the one plus address the sender wrote to, or the sender of the user's own message, replaces the receiving identity; a SimpleLogin forward never does. */
 export function resolveMessageReplyFrom(
+  identities: readonly ReplyIdentity[],
+  message: ReplySourceMessage,
+): ReplyFromResolution | null {
+  const receiving = resolveMessageForwardFrom(identities, message);
+  if (getSimpleLoginForward(message)) return receiving;
+  const own = message.from?.length === 1 ? findMailSenderByAddress(identities, message.from[0]?.email) : null;
+  if (own) return { identityId: own.id };
+  const [addressed, ...others] = addressedMailSenders(identities, message);
+  return addressed && others.length === 0 && isPlusSender(addressed.id)
+    ? { identityId: addressed.id }
+    : receiving;
+}
+
+/** Who a forward goes out as: the identity the message reached, because its new recipients never saw the plus address. */
+export function resolveMessageForwardFrom(
   identities: readonly ReplyIdentity[],
   message: ReplySourceMessage,
 ): ReplyFromResolution | null {
@@ -176,6 +129,42 @@ export function resolveMessageReplyFrom(
     cc: message.cc ?? undefined,
     bcc: message.bcc ?? undefined,
   });
+}
+
+/** The masked address a message came in on, unless it also names an address of this account that can answer. */
+export function receivedMaskedAddress(
+  identities: readonly { email: string }[],
+  message: ReplySourceMessage,
+): string | null {
+  const own = new Set(identities.map((identity) => solaceMailboxAddress(identity.email)));
+  const sentByUser = message.from?.some(({ email }) => own.has(solaceMailboxAddress(email ?? "")));
+  if (sentByUser || getSimpleLoginForward(message)) return null;
+  const recipients = [...(message.to ?? []), ...(message.cc ?? [])].flatMap(
+    (recipient) => recipient.email?.trim().toLowerCase() || [],
+  );
+  if (recipients.some((email) => own.has(solaceMailboxAddress(email)))) return null;
+  return recipients.find(isMaskedMailAddress) ?? null;
+}
+
+/** Said before sending whenever the address the user expects to write from can't send; null when it can. */
+export function getSenderNotice(input: {
+  identities: readonly ReplyIdentity[];
+  fromEmail: string | null | undefined;
+  /** The message being answered. */
+  message?: ReplySourceMessage | null;
+  /** The From of a reopened draft. */
+  draftFrom?: string | null;
+}): string | null {
+  const { identities, fromEmail, message, draftFrom } = input;
+  if (!fromEmail || identities.length === 0) return null;
+  const maskedAddress = message ? receivedMaskedAddress(identities, message) : null;
+  if (maskedAddress) {
+    const sender = message?.from?.[0];
+    return `You got this at a masked address, which can't send. ${sender?.name?.trim() || sender?.email || "The sender"} will see ${fromEmail}.`;
+  }
+  return draftFrom?.trim() && !findMailSenderByAddress(identities, draftFrom)
+    ? `You can't send from ${draftFrom.trim()}. This goes out from ${fromEmail}.`
+    : null;
 }
 
 export type SimpleLoginComposeNotice = {
@@ -218,7 +207,7 @@ export function getSimpleLoginComposeNotice(input: {
   };
 }
 
-/** Reply or reply-all recipients, never including the user's identities or the SimpleLogin alias. */
+/** Reply or reply-all recipients, never including the user's own addresses or the alias or masked address it arrived on. */
 export function resolveMessageReplyRecipients(
   message: ReplySourceMessage,
   input: {
@@ -227,7 +216,8 @@ export function resolveMessageReplyRecipients(
     identities?: readonly { email: string }[];
   },
 ): ReplyAllRecipients {
-  const alias = getSimpleLoginForward(message)?.alias;
+  const receivedAt =
+    getSimpleLoginForward(message)?.alias ?? receivedMaskedAddress(input.identities ?? [], message);
   const recipientsInput = {
     from: message.from,
     replyTo: message.replyTo,
@@ -235,7 +225,7 @@ export function resolveMessageReplyRecipients(
     cc: message.cc,
     currentUserEmail: input.fromEmail,
     identityEmails: (input.identities ?? []).map((identity) => identity.email),
-    excludeEmails: alias ? [alias] : [],
+    excludeEmails: receivedAt ? [receivedAt] : [],
   };
   return input.mode === "reply-all"
     ? resolveReplyAllRecipients(recipientsInput)

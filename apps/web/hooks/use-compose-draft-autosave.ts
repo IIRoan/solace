@@ -13,6 +13,7 @@ import {
   useMailComposeChrome,
 } from "@/components/mail/mail-compose-context";
 import {
+  findMailSender,
   getPrimaryMailboxId,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
@@ -131,9 +132,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
       return null;
     }
 
-    const identity =
-      identities.find((entry) => entry.id === draft.identityId) ??
-      identities[0];
+    const identity = findMailSender(identities, draft.identityId) ?? identities[0];
     const fromEmail = identity?.email ?? fallbackFromEmail;
     const fromName = identity?.name ?? null;
 

@@ -23,13 +23,14 @@ const DRAWER_ONLY_MAIL_PAGES: ReadonlySet<SettingsMailId> = new Set([
   "templates",
   "signatures",
   "auto-reply",
+  "masked-addresses",
 ]);
 
 export function MailSettingsContent() {
   const navigate = useSettingsNavigator();
   const inSheet = useInSettingsSheet();
   const { contacts } = useRecentContacts();
-  // Mailboxes, templates, signatures and auto-reply only exist as drawer pages, so the standalone settings stack cannot open them.
+  // These pages only exist as drawer pages, so the standalone settings stack cannot open them.
   const items = getSettingsMailItems("native").filter(
     (item) => inSheet || !DRAWER_ONLY_MAIL_PAGES.has(item.id),
   );

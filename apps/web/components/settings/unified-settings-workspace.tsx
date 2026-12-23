@@ -378,7 +378,8 @@ export function UnifiedSettingsWorkspace({
     if (
       view === "mail-writing" ||
       view === "mail-signatures" ||
-      view === "mail-auto-reply"
+      view === "mail-auto-reply" ||
+      view === "mail-masked-addresses"
     ) {
       return (
         <ConnectedMailSettings

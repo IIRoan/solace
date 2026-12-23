@@ -114,3 +114,41 @@ it("gives a new message editable recipients and a subject row", () => {
   expect(container.textContent).toContain("Cc");
   expect(container.textContent).toContain("Bcc");
 });
+
+it("shows From, and why, when the address a message came to can't answer", () => {
+  const onChooseIdentity = jest.fn();
+  const show = (sourceTo: string, identityId = "i", fromEmail = "sam@solace.test") =>
+    act(() =>
+      root.render(
+        <ComposeFields
+          to="shop@example.com"
+          cc=""
+          bcc=""
+          showCcBcc={false}
+          dispatch={dispatch}
+          mode="reply"
+          sourceMessage={{ id: "m", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: sourceTo }] }}
+          identities={[{ id: "i", email: "sam@solace.test", name: "Sam" }]}
+          composeContext={{ identityId, fromEmail, fromName: "Sam", draftsMailboxId: "d", sentMailboxId: null }}
+          onChooseIdentity={onChooseIdentity}
+          onSelectIdentity={jest.fn()}
+          subject="Re: Order"
+          threadReply
+          lockedTo
+          mailboxLoading={false}
+          attachments={[]}
+          error={null}
+        />,
+      ),
+    );
+  const from = () => container.querySelector<HTMLButtonElement>('button[aria-label^="From "]');
+
+  show("sam@solace.test");
+  expect(from()).toBeNull();
+  show("sam+shop@solace.test", "i+shop", "sam+shop@solace.test");
+  expect(from()?.textContent).toContain("sam+shop@solace.test");
+  show("33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test");
+  expect(container.textContent).toContain("You got this at a masked address, which can't send. Shop will see sam@solace.test.");
+  act(() => from()?.click());
+  expect(onChooseIdentity).toHaveBeenCalledTimes(1);
+});

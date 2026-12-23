@@ -28,6 +28,7 @@ import {
   MAIL_UNSUBSCRIBED_KEYWORD,
   assertMailSendCurrent,
   capIdentitiesForPicker,
+  findMailSender,
   completeMailSendAttempt,
   getCurrentMailComposeDraftId,
   resolveMailboxMessagesPageSize,
@@ -783,9 +784,7 @@ export function resolveComposeContext(
   sentMailboxId: string | null;
 } | null {
   if (!runtime) return null;
-  const identity =
-    runtime.identities.find((entry) => entry.id === identityId) ??
-    runtime.identities[0];
+  const identity = findMailSender(runtime.identities, identityId) ?? runtime.identities[0];
   if (!identity?.email) return null;
 
   const draftsMailboxId =

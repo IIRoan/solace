@@ -47,6 +47,7 @@ export function mailboxNameMigrationContract(
         open: async () => "Private projects",
         seal: async () => "enc1.new-ciphertext",
         inspect: async () => ({ kind: "historical", name: "Private projects" }),
+        withAad: () => cipher,
       };
       const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
         if (String(init?.body).includes("Mailbox/set")) {

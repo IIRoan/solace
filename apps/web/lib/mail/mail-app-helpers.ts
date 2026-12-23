@@ -6,6 +6,7 @@ import {
   mergeMailMessagePreservingKeywords,
   type MailKeywordGuard,
   normalizeEmailAddress,
+  solaceMailboxAddress,
   sealOutgoingMessageBody,
   MAIL_KEY_CONTINUITY_ENABLED,
   type JmapAttachmentInput,
@@ -433,7 +434,7 @@ export function resolveConversationReplyRecipients(input: {
   messages: JmapEmailMessage[];
   currentUserEmail: string;
 }): string[] {
-  const currentUser = normalizeEmailAddress(input.currentUserEmail);
+  const currentUser = solaceMailboxAddress(input.currentUserEmail);
   const seen = new Set<string>();
   const recipients: string[] = [];
 
@@ -443,7 +444,7 @@ export function resolveConversationReplyRecipients(input: {
       const email = entry.email?.trim();
       if (!email) continue;
       const normalized = normalizeEmailAddress(email);
-      if (normalized === currentUser || seen.has(normalized)) continue;
+      if (solaceMailboxAddress(normalized) === currentUser || seen.has(normalized)) continue;
       seen.add(normalized);
       recipients.push(normalized);
     }

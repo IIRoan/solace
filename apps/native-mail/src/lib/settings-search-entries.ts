@@ -75,6 +75,12 @@ export const MAIL_SETTINGS_SEARCH_ENTRIES: AccountSheetSearchEntry[] = [
     keywords: "vacation away out of office",
   },
   {
+    pageId: "masked-addresses",
+    label: "Masked addresses",
+    location: "Masked addresses",
+    keywords: "alias hide my email disposable spam",
+  },
+  {
     pageId: "mail-display",
     label: "Remote images",
     location: `${DISPLAY} · Remote images`,

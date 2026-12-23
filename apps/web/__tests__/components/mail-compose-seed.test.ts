@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import { buildDraftSeed, buildForwardSeed, buildMailtoSeed, buildOpenNewComposeSeed, buildReplySeed } from "@/components/mail/mail-compose-seed";
 import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { MAX_MAIL_DISPLAY_CHARACTERS } from "@workspace/calendar-core/mail-mime-limits";
@@ -194,5 +194,30 @@ describe("the signature a compose opens with", () => {
   it("reopens a draft as saved, without adding a signature", () => {
     const seed = buildDraftSeed(conversation, signed, "primary", { plaintext: "Draft text", html: "<p>Draft text</p>" });
     expect(seed.patch).toMatchObject({ composeBody: "Draft text", composeHtmlBody: "<p>Draft text</p>" });
+  });
+});
+
+describe("the sender a compose opens with", () => {
+  const plusMail: JmapEmailMessage = { ...conversation, to: [{ email: "me+shop@solace.test" }], cc: [] };
+  beforeEach(() => localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity: true })));
+  afterEach(() => localStorage.removeItem("mail:composeSettings"));
+
+  it("answers from the plus address the message was sent to, and forwards from the mailbox", () => {
+    const reply = buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS);
+    expect(reply).toMatchObject({ identityId: "primary+shop", patch: { composeTo: "reply@solace.test", composeCc: "" } });
+    expect(buildForwardSeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("primary");
+  });
+
+  it("keeps the chosen sender while automatic selection is off", () => {
+    localStorage.removeItem("mail:composeSettings");
+    expect(buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("alias");
+  });
+
+  it("reopens a draft with the plus address it was saved from and remembers a sender that is gone", () => {
+    const overrides = { plaintext: "Text", html: "" };
+    const plus = buildDraftSeed({ ...conversation, from: [{ email: "Me+Shop@solace.test" }] }, identities, "alias", overrides);
+    expect(plus.identityId).toBe("primary+shop");
+    const gone = buildDraftSeed({ ...conversation, from: [{ email: "old@solace.test" }] }, identities, "alias", overrides);
+    expect(gone).toMatchObject({ identityId: "alias", patch: { composeReplyContext: { draftFrom: "old@solace.test" } } });
   });
 });

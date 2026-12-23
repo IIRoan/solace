@@ -170,11 +170,7 @@ function ComposeSession({
     signatureOptions,
     signature: signatureChoice.signature,
     identities,
-    fromEmail:
-      (identity.autoReplyIdentityId ? selectedIdentity?.email : null) ??
-      composeContext?.fromEmail ??
-      runtime?.session.username ??
-      null,
+    fromEmail: selectedIdentity?.email ?? runtime?.session.username ?? null,
     runtime,
     plainTextMode: !richBody,
     onClose,
@@ -370,6 +366,7 @@ function ComposeSession({
       <ComposeIdentitySheet
         visible={identity.pickerOpen}
         identities={identities}
+        message={isThreadReply(params.mode) ? sourceMessage : null}
         selectedIdentityId={selectedIdentityId}
         onSelect={signaturePicker.selectIdentity}
         onDismiss={() => identity.setPickerOpen(false)}

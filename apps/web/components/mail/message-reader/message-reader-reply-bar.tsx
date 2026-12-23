@@ -1,7 +1,13 @@
 "use client";
 
 import { Paperclip, Reply, X } from "lucide-react";
-import { getSimpleLoginForward } from "@workspace/calendar-core";
+import {
+  findMailSender,
+  getSenderNotice,
+  getSimpleLoginForward,
+  isPlusSender,
+  resolveMessageReplyFrom,
+} from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import {
   DropdownPanel,
@@ -41,10 +47,14 @@ export function MessageReaderReplyBar({
     autoResizeTextarea,
     isBusy,
     canReply,
-    props: { onSendReply },
+    props: { onSendReply, identities = [] },
   } = controller;
   const { senderEmail, senderName } = view;
-  const simpleLoginAlias = getSimpleLoginForward(view.message)?.alias;
+  const sender =
+    findMailSender(identities, resolveMessageReplyFrom(identities, view.message)?.identityId) ?? identities[0];
+  const replyingAs =
+    getSimpleLoginForward(view.message)?.alias ?? (sender && isPlusSender(sender.id) ? sender.email : null);
+  const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, message: view.message });
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>
@@ -83,16 +93,21 @@ export function MessageReaderReplyBar({
               <span className="font-medium text-[var(--text-primary)]">
                 {senderName || senderEmail}
               </span>
-              {simpleLoginAlias ? (
+              {replyingAs ? (
                 <>
                   {" "}as{" "}
                   <span className="font-medium text-[var(--text-primary)]">
-                    {simpleLoginAlias}
+                    {replyingAs}
                   </span>
                 </>
               ) : null}
             </span>
           </div>
+          {senderNotice ? (
+            <p id="reply-sender-notice" className="pb-1 text-[13px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+              {senderNotice}
+            </p>
+          ) : null}
           <textarea
             ref={textareaRef}
             value={replyText}
@@ -119,6 +134,7 @@ export function MessageReaderReplyBar({
             style={{ minHeight: "4.5rem" }}
             className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
             aria-label={`Reply to ${senderName || senderEmail}`}
+            aria-describedby={senderNotice ? "reply-sender-notice" : undefined}
             disabled={isBusy || isSendingReply}
           />
           {attachedFiles.length > 0 && (

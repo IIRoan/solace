@@ -5,6 +5,7 @@ import { CRYPTO_POLICY } from "./crypto-policy";
 import {
   isValidEmailAddress,
   normalizeEmailAddress,
+  solaceMailboxAddress,
   parseRecipientString,
 } from "./mail-addresses";
 import {
@@ -187,7 +188,7 @@ export function mailSignerReviewError(error: unknown): string {
 }
 
 export function normalizeMailTrustAddress(value: string): string {
-  const email = normalizeEmailAddress(parseRecipientString(value).email);
+  const email = solaceMailboxAddress(parseRecipientString(value).email);
   if (!isValidEmailAddress(email))
     throw new MailTrustBlockedError({ kind: "unavailable" });
   return email;

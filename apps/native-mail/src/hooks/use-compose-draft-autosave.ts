@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  findMailSender,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
@@ -102,8 +103,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     if (!draftsMailboxId) return { status: "failed" };
 
     const identity =
-      input.runtime.identities.find((entry) => entry.id === input.identityId) ??
-      input.runtime.identities[0];
+      findMailSender(input.runtime.identities, input.identityId) ?? input.runtime.identities[0];
     const fromEmail =
       identity?.email ?? input.runtime.identities[0]?.email ?? "";
     const fromName = identity?.name ?? null;

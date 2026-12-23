@@ -30,7 +30,11 @@ import {
   MailTemplatePage,
   MailTemplatesSettingsContent,
 } from "./settings/sections/MailTemplatesSettingsContent";
-import { isMailSignaturePage, isMailTemplatePage } from "@/lib/mail/mail-settings-pages";
+import {
+  MaskedAddressPage,
+  MaskedAddressesSettingsContent,
+} from "./settings/sections/MaskedAddressesSettingsContent";
+import { isMailSignaturePage, isMailTemplatePage, isMaskedAddressPage } from "@/lib/mail/mail-settings-pages";
 import { VacationReplySettingsContent } from "./settings/sections/VacationReplySettingsContent";
 
 const MAIL_ACCOUNT_SHEET_CONFIG: AccountSheetConfig = {
@@ -57,16 +61,17 @@ const MAIL_ACCOUNT_SHEET_CONFIG: AccountSheetConfig = {
     templates: MailTemplatesSettingsContent,
     signatures: MailSignaturesSettingsContent,
     "auto-reply": VacationReplySettingsContent,
+    "masked-addresses": MaskedAddressesSettingsContent,
   },
   icons: { ...SETTINGS_HUB_ICONS, ...SETTINGS_MAIL_ICONS },
   customPages: {
-    isPage: (pageId) => isMailTemplatePage(pageId) || isMailSignaturePage(pageId),
-    render: (pageId) =>
-      isMailSignaturePage(pageId) ? (
-        <MailSignaturePage pageId={pageId} />
-      ) : (
-        <MailTemplatePage pageId={pageId} />
-      ),
+    isPage: (pageId) =>
+      isMailTemplatePage(pageId) || isMailSignaturePage(pageId) || isMaskedAddressPage(pageId),
+    render: (pageId) => {
+      if (isMailSignaturePage(pageId)) return <MailSignaturePage pageId={pageId} />;
+      if (isMaskedAddressPage(pageId)) return <MaskedAddressPage pageId={pageId} />;
+      return <MailTemplatePage pageId={pageId} />;
+    },
   },
 };
 

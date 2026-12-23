@@ -33,6 +33,7 @@ import {
   hasMailMimeSignature,
   parsedAddressesToEmails,
   capIdentitiesForPicker,
+  findMailSender,
   resolveMailServerPolicy,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
@@ -1690,9 +1691,7 @@ export function useMailApp() {
     );
     const sentMailboxId = getPrimaryMailboxId(activeMailbox.mailboxes, "sent");
     const identity =
-      activeMailbox.identities.find(
-        (entry) => entry.id === composeIdentityId,
-      ) ?? activeMailbox.identities[0];
+      findMailSender(activeMailbox.identities, composeIdentityId) ?? activeMailbox.identities[0];
     const identityId = identity?.id;
     if (!draftsMailboxId || !identityId) {
       toast.error(
@@ -2284,9 +2283,7 @@ export function useMailApp() {
       selectedMessage,
     );
     const identity =
-      activeMailbox.identities.find(
-        (entry) => entry.id === replyFrom?.identityId,
-      ) ?? activeMailbox.identities[0];
+      findMailSender(activeMailbox.identities, replyFrom?.identityId) ?? activeMailbox.identities[0];
     const draftsMailboxId = getPrimaryMailboxId(
       activeMailbox.mailboxes,
       "drafts",

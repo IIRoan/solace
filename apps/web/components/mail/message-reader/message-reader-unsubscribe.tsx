@@ -4,6 +4,7 @@ import { useState } from "react";
 import { BellOff } from "lucide-react";
 import {
   describeMailUnsubscribe,
+  findMailSender,
   getMailUnsubscribe,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
@@ -33,8 +34,7 @@ export function MessageReaderUnsubscribeLine({
     allowMailto: replyFrom !== null,
   })?.targets[0];
   if (!onUnsubscribe || !first) return null;
-  const address =
-    identities.find((identity) => identity.id === replyFrom?.identityId)?.email ?? "your address";
+  const address = findMailSender(identities, replyFrom?.identityId)?.email ?? "your address";
   const lineClass = cn(
     "-my-0.5 flex min-w-0 max-w-full items-center gap-1 self-start py-0.5 text-muted-foreground",
     isMobile ? "text-[11px]" : "text-xs",

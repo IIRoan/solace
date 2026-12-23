@@ -31,13 +31,17 @@ jest.mock("@/components/mail/mail-signatures-panel", () => ({
 jest.mock("@/components/mail/vacation-reply-settings-panel", () => ({
   VacationReplySettingsPanel: ({ userId }: { userId: string }) => userId,
 }));
+jest.mock("@/components/mail/masked-addresses-panel", () => ({
+  MaskedAddressesPanel: ({ userId, connection }: { userId: string | null; connection: object | null }) =>
+    `${userId} ${connection ? "connected" : "not connected"}`,
+}));
 
 it("uses the unlocked mailbox for signature defaults and drops them on lock or account switch", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const client = new QueryClient();
   const container = document.createElement("div");
   const root = createRoot(container);
-  async function show(view: "mail-signatures" | "mail-auto-reply") {
+  async function show(view: "mail-signatures" | "mail-auto-reply" | "mail-masked-addresses") {
     await act(async () => root.render(
       <QueryClientProvider client={client}>
         <ConnectedMailSettings view={view} goBack={jest.fn()} goForward={jest.fn()} />
@@ -57,6 +61,8 @@ it("uses the unlocked mailbox for signature defaults and drops them on lock or a
     await show("mail-auto-reply");
     expect(mockOpen).toHaveBeenCalledWith("b");
     expect(container.textContent).toBe("b");
+    await show("mail-masked-addresses");
+    expect(container.textContent).toBe("b connected");
     expect(mockIdentities).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
