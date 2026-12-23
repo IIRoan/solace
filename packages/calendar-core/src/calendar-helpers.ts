@@ -52,7 +52,7 @@ const NO_ANSWER =
   /^(fetch failed|failed to fetch|load failed|network request failed|networkerror when)/i;
 
 /** The end of a fallback that already asks for another try. */
-const TRY_AGAIN = /\.?(\s+(please )?try again)?\.?$/i;
+const TRY_AGAIN = / (Please try|Try) again\.?$/;
 
 /** No answer came, because of the connection or a timeout; what the platform says about it is not for people. */
 export function isConnectionFailure(error: unknown): boolean {
@@ -68,7 +68,7 @@ export function getErrorMessage(error: unknown, fallback: string): string {
   if (isConnectionFailure(error)) {
     return /connection/i.test(fallback)
       ? fallback
-      : `${fallback.replace(TRY_AGAIN, "")}. Check your connection and try again.`;
+      : `${fallback.replace(TRY_AGAIN, "").replace(/\.$/, "")}. Check your connection and try again.`;
   }
   if (error && typeof error === "object" && "message" in error) {
     const message = (error as { message?: unknown }).message;
