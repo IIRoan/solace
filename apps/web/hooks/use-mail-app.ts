@@ -186,6 +186,7 @@ import {
   type MailAttachmentPreviewState,
   type MailAttachmentHoverPreview,
 } from "@/lib/mail/mail-app-helpers";
+import { resealSavedMailKeys } from "@/lib/mail/mail-trust";
 
 export type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
 
@@ -1533,6 +1534,7 @@ export function useMailApp() {
       });
       setSelectedMessageId(null);
       setLoginPassword(effectivePassphrase);
+      resealSavedMailKeys(queryClient).catch(() => log.warn("Saved mail keys wait for the next start"));
     };
     await openMailbox().catch((error: unknown) => {
       if (!isCurrent()) return;

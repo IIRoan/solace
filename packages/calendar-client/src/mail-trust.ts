@@ -26,6 +26,7 @@ import {
 import * as z from "@workspace/calendar-core/zod";
 import type { Schema } from "@workspace/api-contracts";
 import type { QueryClient } from "@tanstack/react-query";
+import { parseEncryptedJsonPayload } from "@workspace/e2ee";
 import type { HttpClient } from "./http-client";
 
 const mailTrustResponseSchema = z
@@ -132,6 +133,14 @@ type PendingTrust = {
   pins: (MailTrustReference | MailTrustPin)[];
   externalSigners?: (MailTrustReference | TrustRecord)[];
 };
+
+/** One conditional write moves about this much ciphertext, so a large history stays inside the API's body limit. */
+const RESEAL_BYTES = 1_000_000;
+
+/** Only the first account key wrote this version; everything newer opens with the current one alone. */
+function needsRetiredKey(ciphertext: string): boolean {
+  return parseEncryptedJsonPayload(ciphertext)?.version === 1;
+}
 
 function emptyTrustIndex(revision: number): MailTrustIndex {
   return { version: 3, revision, pins: [], externalSigners: [] };
@@ -437,7 +446,11 @@ export class MailTrustClient {
     });
   }
   // Split older histories in the same conditional write as the user's change, reusing immutable records by id.
-  private async save(state: PendingTrust, expectedEncryptedTrust: string | null): Promise<void> {
+  private async save(
+    state: PendingTrust,
+    expectedEncryptedTrust: string | null,
+    revision = state.revision + 1,
+  ): Promise<void> {
     const records: PutMailTrustRequest["records"] = [];
     const reference = async (kind: "pin" | "signer", key: TrustRecord | MailTrustReference) => {
       if ("recordId" in key) {
@@ -456,14 +469,15 @@ export class MailTrustClient {
     // Bound the number of OpenPGP keys in memory during the one-time conversion on mobile.
     const [pins, externalSigners] = await Promise.all([
       runTasksWithConcurrencyLimit(state.pins.map((pin) => async () => {
-        if (state.version !== 3 && !("recordId" in pin)) await this.inspectSavedPin(pin);
+        // A re-seal changes no key, so one that no longer reads moves along as it is.
+        if (revision !== state.revision && state.version !== 3 && !("recordId" in pin)) await this.inspectSavedPin(pin);
         return reference("pin", pin);
       }), 2),
       runTasksWithConcurrencyLimit((state.externalSigners ?? []).map((signer) =>
         () => reference("signer", signer)
       ), 2),
     ]);
-    const next = mailTrustIndexSchema.parse({ version: 3, revision: state.revision + 1, pins, externalSigners });
+    const next = mailTrustIndexSchema.parse({ version: 3, revision, pins, externalSigners });
     const encryptedTrust = `mt1.${await this.checked(() => this.options.encryptJson(next, this.aad))}`;
     if (encryptedTrust.length <= 4 || encryptedTrust.length > MAIL_TRUST_MAX_CIPHERTEXT_LENGTH)
       throw new MailTrustBlockedError({ kind: "capacity" });
@@ -471,6 +485,49 @@ export class MailTrustClient {
     if (response.encryptedTrust !== encryptedTrust)
       throw new MailTrustBlockedError({ kind: "unavailable" });
     await this.rememberRevision(next.revision);
+  }
+  /** Moves saved keys off the retired account key at the same revision, so a restored older history never passes for a newer one. */
+  resealHistory(): Promise<void> {
+    return this.enqueue(async () => {
+      // A session that only holds the retired key would write the same version again without end.
+      if (needsRetiredKey(await this.checked(() => this.options.encryptJson(null, this.aad)))) return;
+      for (;;) {
+        const { state, encryptedTrust } = await this.open(true);
+        // A device that cannot read its revision mark cannot tell a rollback, so it leaves the history as it is.
+        if (encryptedTrust === null || !this.localAnchorAvailable) return;
+        const history: PendingTrust = state;
+        let bytes = 0;
+        const move = async <T extends MailTrustReference | TrustRecord>(ref: T, open: () => Promise<T>): Promise<T> => {
+          if (!("recordId" in ref) || bytes >= RESEAL_BYTES) return ref;
+          const ciphertext = await this.checked(() => this.options.readRecord(ref.recordId));
+          if (!needsRetiredKey(ciphertext)) return ref;
+          const opened = await open().catch((error: unknown) => {
+            this.assertCurrent();
+            if (error instanceof MissingTrustRecord) throw error;
+            return null;
+          });
+          // A record that does not open keeps its key and takes no room from the others.
+          if (opened === null || bytes >= RESEAL_BYTES) return ref;
+          bytes += ciphertext.length;
+          return opened;
+        };
+        // A message waiting to be sent stands behind this pass, so records are read several at a time.
+        const [pins, externalSigners] = await Promise.all([
+          runTasksWithConcurrencyLimit(history.pins.map((pin) =>
+            () => move(pin, () => this.readRecord(pin, "pin"))
+          ), 4),
+          runTasksWithConcurrencyLimit((history.externalSigners ?? []).map((signer) =>
+            () => move(signer, () => this.readRecord(signer, "signer"))
+          ), 4),
+        ]);
+        if (bytes === 0 && !needsRetiredKey(openTrustCiphertext(encryptedTrust))) return;
+        await this.save({ ...history, pins, externalSigners }, encryptedTrust, history.revision);
+      }
+    });
+  }
+  /** Opening the history renews this device's revision mark, also when another device already moved the history itself. */
+  async renewRevisionMark(): Promise<void> {
+    await this.open();
   }
   async verifySender(
     email: string,
@@ -710,6 +767,18 @@ export class MailTrustClient {
   }
 }
 
+/** Runs behind an open mailbox; the client is bound to the session it began in, and a conflict or outage waits for the next start. */
+export async function resealMailTrustHistory(
+  http: HttpClient,
+  client: Pick<MailTrustClient, "renewRevisionMark" | "resealHistory">,
+): Promise<void> {
+  const { accountKeyVersion, counts } = await http.get("/api/e2ee/retained-content");
+  if (accountKeyVersion !== 2) return;
+  const saved = counts.filter(({ kind }) => kind === "mailTrustDirectory" || kind === "mailTrustRecords");
+  if (saved.some(({ generationOne }) => generationOne > 0)) await client.resealHistory();
+  else if (saved.some(({ total }) => total > 0)) await client.renewRevisionMark();
+}
+
 /** The saved key and the keys it replaced, so mail signed before a rotation still verifies. */
 function savedHistory(pin: MailTrustPin, key: MailTrustObservedKey): string {
   return [
@@ -732,7 +801,8 @@ const mailTrustAnchorSchema = z
 export function createMailTrustAnchor(options: {
   accountId: string;
   readCiphertext: () => Promise<string | null>;
-  writeCiphertext: (ciphertext: string) => Promise<void>;
+  /** Writes only over `expected`; false when another tab wrote first. */
+  writeCiphertext: (ciphertext: string, expected: string | null) => Promise<boolean>;
   encryptJson: MailTrustClientOptions["encryptJson"];
   decryptJson: MailTrustClientOptions["decryptJson"];
 }) {
@@ -769,17 +839,24 @@ export function createMailTrustAnchor(options: {
       }),
     mark: (revision: number): Promise<void> =>
       serialize(async () => {
-        const stored = await readSaved();
-        if (highest !== null && highest > revision)
-          throw new MailTrustBlockedError({ kind: "rollback" });
-        if (stored?.revision === revision) return;
-        const ciphertext = await options.encryptJson(
-          { version: 1, revision },
-          aad,
-        );
-        await options.writeCiphertext(ciphertext);
-        written = { ciphertext, revision };
-        highest = revision;
+        for (let lostWrite = false; ; lostWrite = true) {
+          const stored = await readSaved();
+          if (highest !== null && highest > revision) {
+            // Another tab saved a newer history after this one was accepted, which is no rollback.
+            if (lostWrite) return;
+            throw new MailTrustBlockedError({ kind: "rollback" });
+          }
+          // A mark under the retired account key is written again, once for as long as this device holds no newer key.
+          if (stored?.revision === revision && (stored === written || !needsRetiredKey(stored.ciphertext))) return;
+          const ciphertext = await options.encryptJson(
+            { version: 1, revision },
+            aad,
+          );
+          if (!(await options.writeCiphertext(ciphertext, stored?.ciphertext ?? null))) continue;
+          written = { ciphertext, revision };
+          highest = revision;
+          return;
+        }
       }),
   };
 }

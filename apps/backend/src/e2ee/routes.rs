@@ -59,7 +59,7 @@ request_schema!(RetainedContentEnvelope => zod::object([
     ("version", zod::number().int().min(2).max(2)),
     ("algorithm", zod::enumeration(&["AES-GCM"])),
     ("iv", zod::string().min(1).max(65_536)),
-    ("ciphertext", zod::string().min(1).max(65_536)),
+    ("ciphertext", zod::string().min(1).max(524_288)),
 ]).strict());
 
 const RETAINED_KINDS: &[&str] = &[
@@ -74,6 +74,8 @@ const RETAINED_KINDS: &[&str] = &[
     "reminderLead",
     "trashReminderTitle",
     "trashReminderLead",
+    "listItem",
+    "listShareKey",
 ];
 
 request_schema!(RetainedContentQuery => zod::object([
@@ -84,7 +86,8 @@ request_schema!(RetainedContentQuery => zod::object([
 request_schema!(ResealRetainedContentRequest => zod::object([
     ("kind", zod::enumeration(RETAINED_KINDS)),
     ("id", zod::string().min(1).max(128)),
-    ("expectedEncryptedContent", zod::string().min(1).max(65_536)),
+    // Each kind's own smaller limit is checked in the service.
+    ("expectedEncryptedContent", zod::string().min(1).max(524_288)),
     ("encryptionKeyVersion", zod::number().int().min(1).max(1000)),
     ("encryptedContent", zod::union(vec![RetainedContentEnvelope::schema().clone(), zod::string().min(1).max(65_536)])),
 ]).strict());

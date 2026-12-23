@@ -6,6 +6,7 @@ import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { buildMailRuntime } from "./mail/mail-runtime";
 import { clearAttachmentCache } from "./mail/attachment-cache";
 import { ensureVaultLoaded, holdVaultUnlock } from "./mail/mail-crypto";
+import { resealSavedMailKeys } from "./mail/mail-trust";
 import { bootstrapMailboxForAccount } from "./mail/account-bootstrap";
 import { hydrateMailOfflineSnapshot } from "./mail/mail-offline-snapshot";
 import { setMailSyncState } from "./mail/mail-sync";
@@ -55,6 +56,9 @@ jest.mock("./mail/attachment-cache", () => ({
 }));
 jest.mock("./mail/mail-offline-snapshot", () => ({
   hydrateMailOfflineSnapshot: jest.fn(),
+}));
+jest.mock("./mail/mail-trust", () => ({
+  resealSavedMailKeys: jest.fn(async () => undefined),
 }));
 jest.mock("./mail/mail-crypto", () => ({
   holdVaultUnlock: jest.fn(),
@@ -113,6 +117,7 @@ describe("restoreMailSession", () => {
     expect(queryClient.getQueryData(QUERY_KEYS.mailRuntime())).toEqual({
       mailboxes: [{ id: "folder-1", name: "Projects" }],
     });
+    expect(resealSavedMailKeys).toHaveBeenCalledTimes(1);
   });
 
   it("retains the restored runtime when its background refresh is offline", async () => {
@@ -135,7 +140,9 @@ describe("restoreMailSession", () => {
     jest.mocked(getMailAccountStatus).mockResolvedValue({ ...status, provisioned: true });
     const runtime = { client: { getEmailState: async () => "synthetic-state" }, session: {} } as unknown as Awaited<ReturnType<typeof buildMailRuntime>>;
     jest.mocked(buildMailRuntime).mockResolvedValueOnce(runtime);
+    jest.mocked(resealSavedMailKeys).mockRejectedValueOnce(new Error("Offline"));
     await prepareMailSession({ ...input, email: status.email });
+    expect(resealSavedMailKeys).toHaveBeenCalledTimes(1);
     expect(buildMailRuntime).toHaveBeenCalledWith({ signupEnabled: true });
     expect(getMailAccountStatus).toHaveBeenCalledTimes(1);
     expect(bootstrapMailboxForAccount).not.toHaveBeenCalled();

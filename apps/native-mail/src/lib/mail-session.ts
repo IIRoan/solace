@@ -12,6 +12,7 @@ import {
   holdVaultUnlock,
   releaseVaultUnlock,
 } from "./mail/mail-crypto";
+import { createLogger } from "@workspace/logger";
 import { mailApiService } from "@workspace/native-core/lib/api";
 import {
   clearCachedPrivateKey,
@@ -19,6 +20,7 @@ import {
   clearMailVaultPassword,
 } from "./mail/mail-password-cache";
 import { buildMailRuntime, type MailRuntime } from "./mail/mail-runtime";
+import { resealSavedMailKeys } from "./mail/mail-trust";
 import { clearSenderKeyCache } from "./mail/mail-sender-key";
 import { clearMailSettings } from "./mail/mail-settings-store";
 import { clearMailListSettings } from "./mail/mail-list-settings-store";
@@ -33,6 +35,7 @@ import {
   setMailSyncState,
 } from "./mail/mail-sync";
 
+const log = createLogger("mail-session");
 const RUNTIME_STALE_MS = 5 * 60_000;
 
 let restoredUserId: string | null = null;
@@ -100,6 +103,12 @@ async function finishRestoredMailSession(
         )
       : Promise.resolve(),
   ]);
+  resealSavedKeysLater();
+}
+
+/** The mailbox never waits for this; what cannot move now is tried again at the next start. */
+function resealSavedKeysLater(): void {
+  resealSavedMailKeys().catch(() => log.warn("Saved mail keys wait for the next start"));
 }
 
 /** Mail startup: provision the mailbox on first sign-in, then connect and unlock the vault. */
@@ -181,6 +190,7 @@ export async function prepareMailSession(
 
   setPhase("Unlocking encrypted mail…");
   await ensureVaultLoaded();
+  resealSavedKeysLater();
 }
 
 /** Wipes every vault secret and decrypted copy on sign-out. */

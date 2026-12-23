@@ -42,11 +42,15 @@ import {
   decryptEncryptedMessage,
 } from "./mail-sender-key";
 import {
+  resealSavedMailKeys,
   resolveTrustedMailRecipient,
   mailTrustReviewBridge,
 } from "./mail-trust";
 import type { UserKeyVault } from "./native-vault-crypto";
 import type { MailRuntime } from "./mail-runtime";
+import { accountWithHistory } from "../../../../../packages/e2ee/src/__tests__/account-key-fixture";
+import { createE2eeModule, parseEncryptedJsonPayload } from "@workspace/e2ee";
+import { createNativeCryptoProvider } from "@workspace/native-core/lib/native-crypto-provider";
 import { loadStalwart110MailFixtures } from "../../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
 jest.mock("react-native", () => ({
@@ -69,9 +73,17 @@ const mockDirectory =
 const mockRead = jest.fn(mockTrust.read);
 const mockFetchRecord = jest.fn(mockTrust.fetchRecord);
 const mockWrite = jest.fn(mockTrust.write);
+const mockInventory = {
+  accountKeyVersion: 2,
+  counts: [
+    { kind: "mailTrustDirectory", total: 1, generationOne: 1, unclassified: 0 },
+  ],
+};
+const mockCount = jest.fn(async () => mockInventory);
 jest.mock("@workspace/native-core/lib/api", () => ({
   httpClient: {
-    get: () => mockRead(),
+    get: (path: string) =>
+      path === "/api/e2ee/retained-content" ? mockCount() : mockRead(),
     post: (...args: Parameters<typeof mockFetchRecord>) => mockFetchRecord(...args),
     put: (...args: Parameters<typeof mockWrite>) => mockWrite(...args),
   },
@@ -714,4 +726,25 @@ it("native reader checks the raw signed MIME, saves only on approval and recheck
   mockCiphertext = later.replace("<p>Hi", "<p>Other");
   expect((await decryptEncryptedMessage(runtime, message)).signatureVerificationState).toBe("failed");
   expect(mockDirectory).not.toHaveBeenCalled();
+});
+
+it("moves the saved keys to the current account key once, and asks nothing for an account that never replaced its key", async () => {
+  await resolveTrustedMailRecipient(runtime, fixtures.keyFor("sender").email, current());
+  const version = () => parseEncryptedJsonPayload(mockTrust.row?.slice(4) ?? "")?.version;
+  await resealSavedMailKeys();
+  expect(mockCount).not.toHaveBeenCalled();
+  expect(version()).toBe(1);
+
+  const session = getActiveE2eeSession();
+  if (!session) throw new Error("Synthetic session missing");
+  setActiveE2eeSession({
+    ...session,
+    accountKey: await accountWithHistory(createE2eeModule(createNativeCryptoProvider()), session.accountKey),
+  });
+  await resealSavedMailKeys();
+  expect(version()).toBe(2);
+  mockDirectory.mockClear();
+  await expect(
+    resolveTrustedMailRecipient(runtime, fixtures.keyFor("sender").email, current()),
+  ).resolves.toContain("BEGIN PGP PUBLIC KEY BLOCK");
 });
