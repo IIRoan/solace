@@ -140,6 +140,7 @@ describe("encryptEventContentRequest", () => {
 
     expect(wire).not.toHaveProperty("title");
     expect(wire.invitationContent).toEqual({
+      invitees: ["guest@example.com"],
       title: "Planning",
       location: "Room 7",
     });

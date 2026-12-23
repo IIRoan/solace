@@ -288,7 +288,7 @@ let showPage: (page: typeof WEEKS) => void;
 function CalendarWithSheet() {
   const [page, setPage] = React.useState(WEEKS);
   const seed = useMemo(() => readCachedEventsForRange(client, page.start, page.end), [page]);
-  const query = useCalendarScreenEvents({ ...page, enabled: true, seed });
+  const query = useCalendarScreenEvents({ page, ...page, enabled: true, seed });
   const moves = useMoveCalendarEvent("UTC");
   const [sheet, setSheet] = React.useState<{ visible: boolean; mode: EventSheetMode | null; key: number }>({
     visible: false,

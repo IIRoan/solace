@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CalendarEvent } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { activateSessionData, suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
-import { beginEventWrite, settleEventWrite } from "@/lib/pending-event-writes";
+import { beginEventWrite, editedEventOutcome, settleEventWrite } from "@/lib/pending-event-writes";
 import { useEventSheetEvent } from "./use-event-sheet-queries";
 
 const mockGetEvent = jest.fn<Promise<CalendarEvent>, [string]>();
@@ -145,6 +145,31 @@ describe("useEventSheetEvent", () => {
       });
       expect(seen.at(-1)).toMatchObject({ id: "child-1", start: occurrence.start });
       expect(seen.filter((event) => event?.start !== occurrence.start)).toEqual([]);
+    } finally {
+      suspendSessionData();
+    }
+  });
+
+  it.each([
+    ["the split-off half", "this_and_future", { id: "half-1", start: occurrence.start, end: occurrence.end }],
+    ["the moved series", "all", { id: "series-1", start: series.start, end: series.end }],
+  ] as const)("never goes blank while details stay open on %s", async (_name, scope, saved) => {
+    activateSessionData("user-1");
+    queryClient.setQueryData(QUERY_KEYS.events("2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"), { events: [occurrence] });
+    mockGetEvent.mockReturnValue(new Promise(() => undefined));
+    const times = { start: "2026-11-03T11:00:00.000Z", end: "2026-11-03T11:30:00.000Z" };
+    try {
+      const write = beginEventWrite(queryClient, occurrence, scope);
+      await act(async () => {
+        root.render(<Harness queryClient={queryClient} onEvent={(event) => { seen.push(event); }} />);
+      });
+      const answer = { ...series, ...saved, title: "Renamed standup" };
+      await act(async () => {
+        settleEventWrite(queryClient, write, editedEventOutcome(write, scope, answer, times));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(seen.at(-1)).toMatchObject({ title: "Renamed standup" });
+      expect(seen).not.toContain(undefined);
     } finally {
       suspendSessionData();
     }

@@ -93,7 +93,20 @@ pub struct EditRecurringRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub new_event_id: Option<EventId>,
+    /// The occurrence an `all` edit was made on when it has a row of its own; it moves in the same step as the series.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub moved_occurrence: Option<MovedOccurrence>,
     pub updates: RecurringUpdates,
+}
+
+/// The new times of an occurrence that was changed on its own before; `updates` holds the series' own times.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MovedOccurrence {
+    pub event_id: EventId,
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]

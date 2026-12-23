@@ -156,10 +156,12 @@ export async function encryptEventContentRequest<
     ),
   );
 
-  const invitationContent: EventInvitationContent | undefined = guests?.some(
-    (guest) => guest.invite,
-  )
+  const invitees = (guests ?? [])
+    .filter((guest) => guest.invite)
+    .map((guest) => guest.email);
+  const invitationContent: EventInvitationContent | undefined = invitees.length
     ? {
+        invitees,
         title,
         ...(description ? { description } : {}),
         ...(location ? { location } : {}),

@@ -59,6 +59,12 @@ pub fn bulk_event_action_schema() -> Schema {
 /// `eventInvitationContentSchema`: the transient plaintext for invitation mail.
 pub fn event_invitation_content_schema() -> Schema {
     zod::object([
+        (
+            "invitees",
+            zod::array(zod::string().min(3).max(320).regex(&PARTICIPANT_EMAIL))
+                .min(1)
+                .max(MAX_EVENT_PARTICIPANTS),
+        ),
         ("title", zod::string().min(1).max(255)),
         ("description", zod::string().max(1000).optional()),
         ("location", zod::string().max(255).optional()),

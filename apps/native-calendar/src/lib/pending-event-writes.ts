@@ -216,6 +216,8 @@ interface EventWriteOutcome {
   saved?: CalendarEvent;
   /** The tapped occurrence of a changed series, under the id the refetch will give it. */
   became?: CalendarEvent;
+  /** The row the server answered with, which holds the details of `became` until they are read. */
+  answer?: CalendarEvent;
   /** Versions whose ranges are read again; undefined stands for a series, which can change any range. */
   touched: readonly (CalendarEvent | undefined)[];
 }
@@ -233,16 +235,21 @@ export function editedEventOutcome(
   // A split-off half starts at the edited occurrence, which the server lists under the half's own id.
   const start = new Date(times.start);
   const moved = { ...event, id: `${saved.id}_${start.toISOString()}`, start, end: new Date(times.end) };
-  return { became: scope === "all" ? moved : saved, touched: [undefined, saved] };
+  return { became: scope === "all" ? moved : saved, answer: saved, touched: [undefined, saved] };
 }
 
 /** A series row keeps its id when the series changes; only its first occurrence can move to a row of its own. */
 function followOccurrence(
+  queryClient: QueryClient,
   { event, pending: writes }: PendingEventWrite,
-  { saved, became }: EventWriteOutcome,
+  { saved, became, answer }: EventWriteOutcome,
 ): void {
   const now = storedEventId(event.id) === event.id ? saved : (became ?? saved);
   if (!now || now.id === event.id) return;
+  // Details open on the old id go on under the new one, which no range lists yet.
+  if (answer && !writes.stored.has(now.id)) {
+    queryClient.setQueryData(QUERY_KEYS.eventDetail(now.id), answer);
+  }
   writes.became.set(event.id, now);
   // Following only ever leads forward, so an occurrence moved back to where it was cannot lead in circles.
   writes.became.delete(now.id);
@@ -277,7 +284,7 @@ export function settleEventWrite(
       stored.finish();
     }
   }
-  followOccurrence(write, outcome);
+  followOccurrence(queryClient, write, outcome);
   if (writes.series.has(write.key)) {
     writes.changed.set(write.key, { at: Date.now(), eventId: event.id });
   }

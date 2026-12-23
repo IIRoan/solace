@@ -29,6 +29,11 @@ request_schema!(EditRecurringRequest => zod::object([
     ("editScope", recurrence_scope_schema()),
     ("occurrenceDate", zod::string().optional()),
     ("newEventId", client_entity_id_schema().optional()),
+    ("movedOccurrence", zod::object([
+        ("eventId", zod::string()),
+        ("start", zod::string()),
+        ("end", zod::string()),
+    ]).strict().optional()),
     ("updates", zod::object([
         ("start", zod::string().optional()),
         ("end", zod::string().optional()),

@@ -213,7 +213,7 @@ describe("e2ee payload helpers", () => {
     }, "event-1");
 
     expect(result).not.toHaveProperty("title");
-    expect(result.invitationContent).toEqual({ title: "Planning" });
+    expect(result.invitationContent).toEqual({ invitees: ["guest@example.com"], title: "Planning" });
     expect(result.participants).toEqual([{ email: "guest@example.com", role: "attendee" }]);
   });
 });

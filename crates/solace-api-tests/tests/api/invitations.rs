@@ -29,8 +29,9 @@ fn participant(email: &str) -> ParticipantInput {
     }
 }
 
-fn invitation(title: &str) -> InvitationContent {
+fn invitation(title: &str, invitees: &[&str]) -> InvitationContent {
     InvitationContent {
+        invitees: invitees.iter().map(|email| email.to_string()).collect(),
         title: title.into(),
         description: None,
         location: None,
@@ -269,7 +270,7 @@ async fn invite(owner: &mut TestUser, attendee: &str) -> Event {
     let calendar = calendar_id(owner, "Work").await;
     let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
     request.participants = Some(vec![participant(attendee)]);
-    request.invitation_content = Some(invitation("Planning"));
+    request.invitation_content = Some(invitation("Planning", &[attendee]));
     create_event(owner, &request).await
 }
 
@@ -299,6 +300,7 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         participant(&outsider),
     ]);
     request.invitation_content = Some(InvitationContent {
+        invitees: vec![attendee.email.to_uppercase(), outsider.clone()],
         title: "Planning".into(),
         description: Some("Agenda\nItems".into()),
         location: Some("Room 1".into()),
@@ -494,7 +496,7 @@ async fn participant_lists_are_merged_and_normalized() {
             status: Some(ParticipantStatus::Pending),
         },
     ]);
-    request.invitation_content = Some(invitation("Planning"));
+    request.invitation_content = Some(invitation("Planning", &[&first, &second, &chair]));
     let event = create_event(&mut owner, &request).await;
     let participants = event.participants.clone().expect("participants");
     let get = |email: &str| {
@@ -553,7 +555,7 @@ async fn updating_participants_invites_only_new_people_and_removes_the_rest() {
     let calendar = calendar_id(&mut owner, "Work").await;
     let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
     request.participants = Some(vec![participant(&kept), participant(&removed)]);
-    request.invitation_content = Some(invitation("Planning"));
+    request.invitation_content = Some(invitation("Planning", &[&kept, &removed]));
     let event = create_event(&mut owner, &request).await;
     assert_eq!(sent_mail(&app, &kept, 1).await.len(), 1);
 
@@ -561,7 +563,7 @@ async fn updating_participants_invites_only_new_people_and_removes_the_rest() {
         encrypted_content: Some(fake_envelope()),
         encryption_key_version: Some(2),
         participants: Some(vec![participant(&kept), participant(&added)]),
-        invitation_content: Some(invitation("Planning v2")),
+        invitation_content: Some(invitation("Planning v2", &[&kept, &added])),
         ..UpdateEventRequest::default()
     };
     let updated: Event = ok(owner

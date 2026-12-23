@@ -5,7 +5,7 @@ use sea_orm::Set;
 use crate::db::entities::calendar_event;
 use crate::error::AppError;
 use crate::http::zod::{js_trim, non_blank};
-use crate::integrations::ics::trimmed_text;
+use crate::integrations::ics::{normalize_email, trimmed_text};
 
 /// Ciphertext replaces the content, so no plaintext copy stays beside it.
 pub fn clear_plaintext(row: &mut calendar_event::ActiveModel) {
@@ -46,6 +46,7 @@ pub fn require_bound_content(
 /// What an invitation mail shows: the transient `invitationContent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvitationContentSource {
+    pub invitees: Vec<String>,
     pub title: String,
     pub description: Option<String>,
     pub location: Option<String>,
@@ -56,6 +57,11 @@ pub fn resolve_invitation_content(
     invitation: Option<&solace_api_types::events::InvitationContent>,
 ) -> Option<InvitationContentSource> {
     invitation.map(|invitation| InvitationContentSource {
+        invitees: invitation
+            .invitees
+            .iter()
+            .map(|email| normalize_email(email))
+            .collect(),
         title: js_trim(&invitation.title).to_owned(),
         description: trimmed_text(invitation.description.as_deref()),
         location: trimmed_text(invitation.location.as_deref()),
@@ -79,6 +85,7 @@ mod tests {
     #[test]
     fn invitations_use_only_the_transient_copy() {
         let copy = solace_api_types::events::InvitationContent {
+            invitees: vec![" Ann@Example.com".into()],
             title: " Launch ".into(),
             description: Some("  ".into()),
             location: None,
@@ -86,6 +93,7 @@ mod tests {
         assert_eq!(
             resolve_invitation_content(Some(&copy)),
             Some(InvitationContentSource {
+                invitees: vec!["ann@example.com".into()],
                 title: "Launch".into(),
                 description: None,
                 location: None,

@@ -4776,6 +4776,10 @@
           "editScope": {
             "$ref": "#/components/schemas/RecurrenceScope"
           },
+          "movedOccurrence": {
+            "$ref": "#/components/schemas/MovedOccurrence",
+            "description": "The occurrence an `all` edit was made on when it has a row of its own; it moves in the same step as the series."
+          },
           "newEventId": {
             "$ref": "#/components/schemas/EventId",
             "description": "The row id a `this_only` or `this_and_future` child takes, which its new content is bound to."
@@ -6290,11 +6294,19 @@
       "InvitationContent": {
         "type": "object",
         "required": [
+          "invitees",
           "title"
         ],
         "properties": {
           "description": {
             "type": "string"
+          },
+          "invitees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses to mail; any other new participant is stored without an invitation."
           },
           "location": {
             "type": "string"
@@ -8250,6 +8262,27 @@
             ]
           }
         }
+      },
+      "MovedOccurrence": {
+        "type": "object",
+        "description": "The new times of an occurrence that was changed on its own before; `updates` holds the series' own times.",
+        "required": [
+          "eventId",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "string"
+          },
+          "eventId": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "NotificationDeleteData": {
         "type": "object",

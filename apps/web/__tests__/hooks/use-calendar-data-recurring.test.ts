@@ -120,6 +120,65 @@ describe("persistRecurringEventEdit", () => {
     });
   });
 
+  it("takes an occurrence with a row of its own along when all events move", async () => {
+    api.getEvent.mockResolvedValue({
+      id: "series-1",
+      recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
+      start: "2026-06-01T09:00:00.000Z",
+      end: "2026-06-01T09:30:00.000Z",
+    } as never);
+    const detached = {
+      ...occurrence,
+      id: "exception-1",
+      isRecurringInstance: false,
+      start: new Date("2026-06-08T14:00:00.000Z"),
+      end: new Date("2026-06-08T14:30:00.000Z"),
+    };
+
+    await persistRecurringEventEdit({
+      event: detached,
+      scope: "all",
+      updates: { ...moveUpdates, start: "2026-06-09T15:00:00.000Z", end: "2026-06-09T15:30:00.000Z" },
+    });
+
+    expect(api.editRecurringEvent).toHaveBeenCalledWith("series-1", {
+      editScope: "all",
+      updates: {
+        allDay: false,
+        timezone: "Europe/Amsterdam",
+        start: "2026-06-02T10:00:00.000Z",
+        end: "2026-06-02T10:30:00.000Z",
+        recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[2]}',
+      },
+      movedOccurrence: {
+        eventId: "exception-1",
+        start: "2026-06-09T15:00:00.000Z",
+        end: "2026-06-09T15:30:00.000Z",
+      },
+    });
+  });
+
+  it.each([
+    ["the form sends the stored rule along", '{"interval":1,"frequency":"weekly","byWeekDay":[1]}', '{"frequency":"weekly","interval":1,"byWeekDay":[2]}'],
+    ["another rule was chosen", '{"frequency":"daily","interval":1}', '{"frequency":"daily","interval":1}'],
+  ])("moves the weekday of the series only while it is still its own: %s", async (_name, sent, saved) => {
+    const series = {
+      ...occurrence,
+      id: "series-1",
+      parentEventId: null,
+      isRecurringInstance: false,
+      recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
+    };
+    await persistRecurringEventEdit({
+      event: series,
+      scope: "all",
+      updates: { ...moveUpdates, start: "2026-06-09T09:00:00.000Z", end: "2026-06-09T09:30:00.000Z", recurrence: sent },
+    });
+    const [, request] = api.editRecurringEvent.mock.calls[0]!;
+    expect(request.updates.recurrence).toBe(saved);
+    expect(request.movedOccurrence).toBeUndefined();
+  });
+
   it("updates an already detached occurrence in place for this event only", async () => {
     const detached = {
       ...occurrence,

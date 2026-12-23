@@ -20,19 +20,54 @@ pub async fn event<C: ConnectionTrait>(
         .await
 }
 
-/// Locks the owner's series row for the transaction, so a trash of it waits for a new child or finds it; false when it is gone.
+/// Locks the owner's series row for the transaction, so a trash of it waits for a new child or finds it; none when it is gone.
 pub async fn lock_series<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     id: &str,
-) -> Result<bool, sea_orm::DbErr> {
+) -> Result<Option<calendar_event::Model>, sea_orm::DbErr> {
     calendar_event::Entity::find()
         .filter(calendar_event::Column::Id.eq(id))
         .filter(calendar_event::Column::UserId.eq(user_id))
         .lock_exclusive()
         .one(db)
         .await
-        .map(|row| row.is_some())
+}
+
+/// The owner's occurrence of `parent_event_id` that was changed on its own, not the half a split made.
+pub async fn detached_occurrence<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    parent_event_id: &str,
+    id: &str,
+) -> Result<Option<calendar_event::Model>, sea_orm::DbErr> {
+    calendar_event::Entity::find()
+        .filter(calendar_event::Column::Id.eq(id))
+        .filter(calendar_event::Column::UserId.eq(user_id))
+        .filter(calendar_event::Column::ParentEventId.eq(parent_event_id))
+        .filter(calendar_event::Column::Recurrence.is_null())
+        .lock_exclusive()
+        .one(db)
+        .await
+}
+
+/// Replaces a series' exceptions in one go, because their dates are unique and can trade places.
+pub async fn replace_exceptions<C: ConnectionTrait>(
+    db: &C,
+    parent_event_id: &str,
+    rows: Vec<recurrence_exception::ActiveModel>,
+) -> Result<(), sea_orm::DbErr> {
+    recurrence_exception::Entity::delete_many()
+        .filter(recurrence_exception::Column::ParentEventId.eq(parent_event_id))
+        .exec(db)
+        .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    recurrence_exception::Entity::insert_many(rows)
+        .exec(db)
+        .await
+        .map(|_| ())
 }
 
 pub async fn exception<C: ConnectionTrait>(

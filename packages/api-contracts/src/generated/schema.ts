@@ -1920,6 +1920,8 @@ export interface components {
         };
         EditRecurringRequest: {
             editScope: components["schemas"]["RecurrenceScope"];
+            /** @description The occurrence an `all` edit was made on when it has a row of its own; it moves in the same step as the series. */
+            movedOccurrence?: components["schemas"]["MovedOccurrence"];
             /** @description The row id a `this_only` or `this_and_future` child takes, which its new content is bound to. */
             newEventId?: components["schemas"]["EventId"];
             /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
@@ -2308,6 +2310,8 @@ export interface components {
         };
         InvitationContent: {
             description?: string;
+            /** @description The addresses to mail; any other new participant is stored without an invitation. */
+            invitees: string[];
             location?: string;
             title: string;
         };
@@ -2853,6 +2857,12 @@ export interface components {
         /** @description `GET /api/me`: the session user, or null without a session. */
         MeResponse: {
             user: components["schemas"]["AuthUser"] | null;
+        };
+        /** @description The new times of an occurrence that was changed on its own before; `updates` holds the series' own times. */
+        MovedOccurrence: {
+            end: string;
+            eventId: components["schemas"]["EventId"];
+            start: string;
         };
         NotificationDeleteData: {
             /** Format: int64 */

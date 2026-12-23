@@ -1,6 +1,6 @@
 //! `RecurrenceEngine` from `calendar-ics/src/recurrence.ts`: the stored JSON rule and its instances, walked period by period in the rule's wall clock.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -377,6 +377,14 @@ impl<'a> Periods<'a> {
         days
     }
 
+    /// The day of every occurrence from the first on, without the rule's end.
+    fn occurrences(&self) -> impl Iterator<Item = i64> {
+        let later = (0..7 * MAX_FOLLOWED as i64)
+            .flat_map(|period| self.days(period))
+            .filter(|day| *day > self.first_day);
+        std::iter::once(self.first_day).chain(later)
+    }
+
     /// The first period that can hold `day`: every day of an earlier one comes before it.
     fn reaching(&self, day: i64) -> i64 {
         let interval = self.rule.interval;
@@ -504,6 +512,61 @@ pub fn generate_instances(
         }
     }
     Ok(instances)
+}
+
+/// Occurrences one move follows, about 137 years of a daily event.
+const MAX_FOLLOWED: usize = 50_000;
+
+/// The instant each excepted occurrence of `old` has in `new`, counted from the first; `None` in the list for a day that names none, and no list when the rule itself became another one.
+pub fn follow_occurrences(
+    (old, old_start): (&Rule, i64),
+    (new, new_start): (&Rule, i64),
+    exceptions: &[i64],
+) -> Result<Option<Vec<Option<i64>>>, RecurrenceError> {
+    let shape = |rule: &Rule| {
+        (
+            rule.frequency,
+            rule.interval,
+            rule.by_week_day.len(),
+            rule.by_month_day.len(),
+            rule.by_month.len(),
+        )
+    };
+    if shape(old) != shape(new) {
+        return Ok(None);
+    }
+    let zone = |rule: &Rule| rule.timezone.as_deref().map(time_zone).transpose();
+    let (old_zone, new_zone) = (zone(old)?, zone(new)?);
+    let days = exceptions
+        .iter()
+        .map(|exception| {
+            Ok(
+                (to_rule_context(*exception as f64, old_zone.as_ref())? / MS_PER_DAY).floor()
+                    as i64,
+            )
+        })
+        .collect::<Result<Vec<i64>, RecurrenceError>>()?;
+    let last = days.iter().copied().max().unwrap_or(i64::MIN);
+    let before = Periods::new(old, to_rule_context(old_start as f64, old_zone.as_ref())?);
+    let after = Periods::new(new, to_rule_context(new_start as f64, new_zone.as_ref())?);
+    let followed: HashMap<i64, i64> = before
+        .occurrences()
+        .zip(after.occurrences())
+        .take(MAX_FOLLOWED)
+        .take_while(|(day, _)| *day <= last)
+        .collect();
+    days.iter()
+        .map(|day| {
+            followed
+                .get(day)
+                .map(|day| {
+                    let context = (day * DAY_MS + after.time) as f64;
+                    Ok(from_rule_context(context, new_zone.as_ref())? as i64)
+                })
+                .transpose()
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 #[cfg(test)]
@@ -663,6 +726,94 @@ mod tests {
                 "byMonthDay can only be used with monthly or yearly frequency",
                 "byMonth can only be used with yearly frequency"
             ]
+        );
+    }
+
+    #[test]
+    fn exceptions_follow_their_occurrence_when_a_series_moves() {
+        let follow = |old: (&str, &str), new: (&str, &str), dates: &[&str]| {
+            let (old_rule, new_rule) = (parse_rule(old.0).unwrap(), parse_rule(new.0).unwrap());
+            follow_occurrences(
+                (&old_rule, ms(old.1)),
+                (&new_rule, ms(new.1)),
+                &dates.iter().map(|date| ms(date)).collect::<Vec<_>>(),
+            )
+            .unwrap()
+            .map(|dates| {
+                dates
+                    .into_iter()
+                    .map(|date| date.map(iso))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let some = |dates: &[&str]| {
+            Some(
+                dates
+                    .iter()
+                    .map(|date| Some((*date).to_owned()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let weekly = r#"{"frequency":"weekly","interval":1}"#;
+        assert_eq!(
+            follow(
+                (weekly, "2099-03-02T09:00:00Z"),
+                (weekly, "2099-03-03T11:00:00Z"),
+                &["2099-03-02T09:00:00Z", "2099-03-16T09:00:00Z"]
+            ),
+            some(&["2099-03-03T11:00:00.000Z", "2099-03-17T11:00:00.000Z"])
+        );
+        // Only the first occurrence leaves a rule that still names its weekday.
+        let mondays = r#"{"frequency":"weekly","interval":1,"byWeekDay":[1]}"#;
+        assert_eq!(
+            follow(
+                (mondays, "2099-03-02T09:00:00Z"),
+                (mondays, "2099-03-03T09:00:00Z"),
+                &["2099-03-02T09:00:00Z", "2099-03-16T09:00:00Z"]
+            ),
+            some(&["2099-03-03T09:00:00.000Z", "2099-03-16T09:00:00.000Z"])
+        );
+        // The last day of a short month stands for the 31st, so a move by one day is not one day everywhere.
+        let monthly = r#"{"frequency":"monthly","interval":1}"#;
+        assert_eq!(
+            follow(
+                (monthly, "2099-01-30T09:00:00Z"),
+                (monthly, "2099-01-31T09:00:00Z"),
+                &["2099-02-28T09:00:00Z", "2099-03-30T09:00:00Z"]
+            ),
+            some(&["2099-02-28T09:00:00.000Z", "2099-03-31T09:00:00.000Z"])
+        );
+        // The wall clock is kept across the change to summer time on 29 March.
+        let zoned = r#"{"frequency":"weekly","interval":1,"timezone":"Europe/Amsterdam"}"#;
+        assert_eq!(
+            follow(
+                (zoned, "2099-03-23T08:00:00Z"),
+                (zoned, "2099-03-24T08:00:00Z"),
+                &["2099-03-30T07:00:00Z", "2099-03-31T07:00:00Z"]
+            ),
+            Some(vec![Some("2099-03-31T07:00:00.000Z".into()), None]),
+            "a day without an occurrence has nothing to follow"
+        );
+        let daily = r#"{"frequency":"daily","interval":1}"#;
+        assert_eq!(
+            follow(
+                (weekly, "2099-03-02T09:00:00Z"),
+                (daily, "2099-03-02T09:00:00Z"),
+                &["2099-03-16T09:00:00Z"]
+            ),
+            None,
+            "a new rule has other occurrences"
+        );
+    }
+
+    #[test]
+    fn following_a_rule_without_occurrences_ends() {
+        let never = parse_rule(r#"{"frequency":"daily","interval":7,"byWeekDay":[2]}"#).unwrap();
+        let start = ms("2099-03-02T09:00:00Z");
+        let far = ms("2999-03-02T09:00:00Z");
+        assert_eq!(
+            follow_occurrences((&never, start), (&never, start + DAY_MS), &[far]).unwrap(),
+            Some(vec![None])
         );
     }
 

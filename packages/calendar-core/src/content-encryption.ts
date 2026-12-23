@@ -87,9 +87,10 @@ export function findPlaintextEventContentFields(
   return EVENT_CONTENT_FIELDS.filter((field) => hasContent(body[field]));
 }
 
-/** Transient plaintext for invitation mail to non-Solace participants; the server never persists it. */
+/** Transient plaintext for invitation mail, and the only guests it goes to; the server never persists it. */
 export const eventInvitationContentSchema = z
   .object({
+    invitees: z.array(z.string().min(3).max(320)).min(1).max(200),
     title: z.string().min(1).max(255),
     description: z.string().max(1000).optional(),
     location: z.string().max(255).optional(),

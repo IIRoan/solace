@@ -15,18 +15,32 @@ use crate::telemetry::log_ref;
 
 const LABEL: &str = "event invitation";
 
-/// Mails every new invitee of `synced` the REQUEST for `invitation`; call it only after the participant rows are committed.
+/// The event as its new guests read it, and the addresses the client named to mail it to.
+pub struct Invitation {
+    pub event: build::Event,
+    pub invitees: Vec<String>,
+}
+
+/// Mails the named new invitees of `synced` the REQUEST for `invitation`; call it only after the participant rows are committed.
 pub async fn send_pending(
     state: &AppState,
     event_id: &str,
     synced: &Synced,
     calendar_name: &str,
-    invitation: &build::Event,
+    Invitation {
+        event: invitation,
+        invitees,
+    }: &Invitation,
 ) -> Vec<OperationWarning> {
     let Some(owner) = synced.owner.as_ref() else {
         return Vec::new();
     };
-    if synced.new_invitees.is_empty() {
+    let new_invitees: Vec<_> = synced
+        .new_invitees
+        .iter()
+        .filter(|invitee| invitees.contains(&invitee.email))
+        .collect();
+    if new_invitees.is_empty() {
         return Vec::new();
     }
     let ics = build::build_calendar(
@@ -71,7 +85,7 @@ pub async fn send_pending(
         timezone: Some(&timezone),
     };
     let mut warnings = Vec::new();
-    for invitee in &synced.new_invitees {
+    for invitee in new_invitees {
         let delivered = match &open_url {
             Some(url) => {
                 let mut message =

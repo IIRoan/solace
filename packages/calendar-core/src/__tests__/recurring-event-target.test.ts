@@ -2,6 +2,7 @@ import {
   isRecurringSeriesMember,
   occurrenceOfSeries,
   resolveRecurringEventTarget,
+  shiftRecurrenceRule,
   shiftRecurringSeriesTimes,
   toRecurringEventUpdates,
 } from "../recurring-event-target";
@@ -198,5 +199,42 @@ describe("occurrenceOfSeries", () => {
       occurrenceDate: "2026-07-01T09:00:00.000Z",
       detachedEventId: null,
     });
+  });
+});
+
+describe("shiftRecurrenceRule", () => {
+  const rule = (fields: object) => JSON.stringify({ frequency: "weekly", interval: 1, ...fields });
+  const monday = "2026-06-01T09:00:00.000Z";
+  const tuesday = "2026-06-02T09:00:00.000Z";
+
+  it.each([
+    ["the weekday", { byWeekDay: [1] }, tuesday, { byWeekDay: [2] }],
+    ["every weekday", { byWeekDay: [1, 3, 6] }, tuesday, { byWeekDay: [2, 4, 0] }],
+    ["the weekday backwards", { byWeekDay: [1] }, "2026-05-30T09:00:00.000Z", { byWeekDay: [6] }],
+    ["the day of the month", { frequency: "monthly", byMonthDay: [1] }, "2026-06-05T09:00:00.000Z", { frequency: "monthly", byMonthDay: [5] }],
+    ["the date of the year", { frequency: "yearly", byMonthDay: [1], byMonth: [6] }, "2026-05-31T09:00:00.000Z", { frequency: "yearly", byMonthDay: [31], byMonth: [5] }],
+  ])("moves %s with the first day", (_name, before, to, after) => {
+    expect(JSON.parse(shiftRecurrenceRule(rule(before), monday, to))).toEqual(JSON.parse(rule(after)));
+  });
+
+  it.each([
+    ["the same day", { byWeekDay: [1] }, "2026-06-01T15:00:00.000Z"],
+    ["a rule that names no day", {}, tuesday],
+    ["several days of every second week", { interval: 2, byWeekDay: [1, 5] }, tuesday],
+    ["several days of the month", { frequency: "monthly", byMonthDay: [1, 15] }, tuesday],
+  ])("keeps the rule for %s", (_name, fields, to) => {
+    expect(JSON.parse(shiftRecurrenceRule(rule(fields), monday, to))).toEqual(JSON.parse(rule(fields)));
+  });
+
+  it("counts days in the zone the rule is read in", () => {
+    // 23:30 to 00:30 in Amsterdam crosses midnight there but not in UTC.
+    const [before, after] = ["2026-06-01T21:30:00.000Z", "2026-06-01T22:30:00.000Z"];
+    expect(shiftRecurrenceRule(rule({ byWeekDay: [1] }), before, after)).toBe(rule({ byWeekDay: [1] }));
+    const zoned = { timezone: "Europe/Amsterdam" };
+    expect(JSON.parse(shiftRecurrenceRule(rule({ byWeekDay: [1], ...zoned }), before, after)).byWeekDay).toEqual([2]);
+  });
+
+  it("leaves a rule it cannot read alone", () => {
+    expect(shiftRecurrenceRule("FREQ=WEEKLY", monday, tuesday)).toBe("FREQ=WEEKLY");
   });
 });

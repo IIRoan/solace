@@ -1,3 +1,4 @@
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import type {
   CalendarEvent,
   RecurringEventUpdates,
@@ -164,6 +165,36 @@ export function shiftRecurringSeriesTimes(input: {
     }
   }
   return result;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The rule for a series whose first day moved: the weekdays, or the one date, it names move as far, read in the rule's own zone like the server does. */
+export function shiftRecurrenceRule(
+  recurrence: string,
+  from: Date | string,
+  to: Date | string,
+): string {
+  const rule = RecurrenceEngine.parseRecurrenceRule(recurrence);
+  if (!rule) return recurrence;
+  const zone = rule.timezone ?? "UTC";
+  const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, zone)];
+  const days = Math.floor(after / DAY_MS) - Math.floor(before / DAY_MS);
+  const { byWeekDay = [], byMonthDay = [], byMonth = [], interval } = rule;
+  // Every second week on several days can fall into another pair of weeks, so such a rule stays as it was written.
+  if (days === 0 || (interval > 1 && byWeekDay.length > 1)) return recurrence;
+  const [first, next] = [new Date(before), new Date(after)];
+  const follow = (named: number[], was: number, now: number) =>
+    named.length === 1 && named[0] === was ? [now] : named;
+  const moved = {
+    byWeekDay: byWeekDay.map((day) => (((day + days) % 7) + 7) % 7),
+    byMonthDay: follow(byMonthDay, first.getUTCDate(), next.getUTCDate()),
+    byMonth: follow(byMonth, first.getUTCMonth() + 1, next.getUTCMonth() + 1),
+  };
+  const named = Object.entries(moved).filter(([, list]) => list.length > 0);
+  return named.length > 0
+    ? JSON.stringify({ ...rule, ...Object.fromEntries(named) })
+    : recurrence;
 }
 
 function wallClockStamp(value: Date | string, timezone: string): number {

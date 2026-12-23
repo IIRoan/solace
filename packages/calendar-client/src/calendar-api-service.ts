@@ -241,11 +241,12 @@ function invitingGuests<T extends UpdateEventRequest>(
   };
 }
 
-const GUESTS_NOT_EMAILED: OperationWarning = {
-  code: "guests_not_emailed",
-  message:
-    "Guests weren’t emailed about this change. To invite them, remove them, save, then add them again.",
-};
+function guestsNotEmailed(someWere: boolean): OperationWarning {
+  return {
+    code: "guests_not_emailed",
+    message: `${someWere ? "Some guests" : "Guests"} weren’t emailed about this change. To invite them, remove them, save, then add them again.`,
+  };
+}
 
 /** An occurrence that became an event of its own reaches only invited guests; the rest are named by the server alone. */
 function warnOfGuestsLeftOut(
@@ -253,12 +254,15 @@ function warnOfGuestsLeftOut(
   edited: UpdateEventRequest["participants"],
 ): WithOperationWarnings<CalendarEvent> {
   // A change of only the times names no guests, but the new event still takes over those of the series.
-  const participants = edited ?? event.participants;
-  const isLeavingGuestsOut =
-    participants?.some((guest) => guest.role !== "organizer") &&
-    !edited?.some((guest) => guest.invite);
-  return isLeavingGuestsOut
-    ? { ...event, warnings: [...(event.warnings ?? []), GUESTS_NOT_EMAILED] }
+  const guests = (edited ?? event.participants ?? []).filter(
+    (guest) => guest.role !== "organizer",
+  );
+  const emailed = guests.filter((guest) => "invite" in guest && guest.invite);
+  return emailed.length < guests.length
+    ? {
+        ...event,
+        warnings: [...(event.warnings ?? []), guestsNotEmailed(emailed.length > 0)],
+      }
     : event;
 }
 

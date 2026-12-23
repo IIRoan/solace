@@ -275,7 +275,7 @@ describe("event content binding", () => {
 
       await service.createEvent({ title: "Lunch", start: "2099-03-02T09:00:00.000Z", end: "2099-03-02T10:00:00.000Z", calendarId: "cal-1", participants: [guest] });
 
-      expect(post.mock.calls[0]?.[1]).toMatchObject({ invitationContent: { title: "Lunch" }, participants: [guest] });
+      expect(post.mock.calls[0]?.[1]).toMatchObject({ invitationContent: { invitees: [guest.email], title: "Lunch" }, participants: [guest] });
     });
 
     it("releases the stored text when an edit only adds a guest", async () => {
@@ -284,7 +284,7 @@ describe("event content binding", () => {
       await service.updateEvent("e1", { participants: [guest, { email: "new@example.com", invite: true }] });
 
       const body = put.mock.calls[0]?.[1] as Record<string, unknown>;
-      expect(body.invitationContent).toEqual({ title: "Therapy", description: "Notes", location: "Clinic" });
+      expect(body.invitationContent).toEqual({ invitees: ["new@example.com"], title: "Therapy", description: "Notes", location: "Clinic" });
       expect(body.participants).toEqual([guest, { email: "new@example.com" }]);
       await expect(opened("e1", body)).resolves.toMatchObject({ invited: [guest.email, "new@example.com"] });
     });
@@ -307,6 +307,22 @@ describe("event content binding", () => {
       expect(body.updates.participants).toEqual([person]);
       await expect(opened(body.newEventId, body.updates)).resolves.toMatchObject({ attendees, ...(released ? { invited: [guest.email] } : {}) });
       expect(edited.warnings?.map(({ code }) => code)).toEqual(released ? undefined : ["guests_not_emailed"]);
+    });
+
+    it("names only the invited guests of a split-off occurrence and says that the others got no email", async () => {
+      const { put, service } = setup({ series: await seal("series") });
+      put.mockResolvedValue(stored({ id: "child" }) as never);
+
+      const edited = await service.editRecurringEvent("series", {
+        editScope: "this_only",
+        occurrenceDate: "2099-03-09T09:00:00.000Z",
+        updates: { ...content, participants: [guest, planted] },
+      });
+
+      const body = put.mock.calls[0]?.[1] as { updates: Record<string, unknown> };
+      expect(body.updates.invitationContent).toMatchObject({ invitees: [guest.email] });
+      expect(body.updates.participants).toEqual([guest, planted]);
+      expect(edited.warnings).toEqual([{ code: "guests_not_emailed", message: expect.stringMatching(/^Some guests weren’t emailed/) }]);
     });
 
     it.each([

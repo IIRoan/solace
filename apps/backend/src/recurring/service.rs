@@ -1,13 +1,15 @@
 //! `RecurringService` and `lib/recurring-series.ts`: one occurrence detaches, a split ends the old half a day early, and `all` edits the series row.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set, TransactionTrait,
+};
 use solace_api_types::events::{Event, ParticipantInput, RecurrenceExceptionKind};
 use solace_api_types::recurring::{
-    DeleteRecurringQuery, EditRecurringRequest, RecurrenceFrequency, RecurrencePattern,
-    RecurrencePatterns, RecurrenceRule, RecurrenceRuleInput, RecurrenceScope, RecurrenceValidation,
-    RecurringDeleteAction, RecurringDeleted, RecurringUpdates,
+    DeleteRecurringQuery, EditRecurringRequest, MovedOccurrence, RecurrenceFrequency,
+    RecurrencePattern, RecurrencePatterns, RecurrenceRule, RecurrenceRuleInput, RecurrenceScope,
+    RecurrenceValidation, RecurringDeleteAction, RecurringDeleted, RecurringUpdates,
 };
 use time::PrimitiveDateTime;
 
@@ -20,10 +22,10 @@ use crate::error::AppError;
 use crate::events::encryption::{
     clear_plaintext, require_bound_content, resolve_invitation_content, set_ciphertext,
 };
-use crate::events::recurrence::validate_rule;
+use crate::events::recurrence::{follow_occurrences, parse_rule, validate_rule};
 use crate::events::service::{
     assert_editable, assert_recurrence, assert_writable, invitation_event, is_attendee_invitation,
-    own_calendar, own_category, refuse_plaintext, refuse_synced,
+    own_calendar, own_category, parse_instant, refuse_plaintext, refuse_synced,
 };
 use crate::events::view::{Relations, event_dto};
 use crate::events::{participants, queries as events, trash};
@@ -330,8 +332,10 @@ pub async fn edit(
         RecurrenceScope::ThisOnly => {
             let date = occurrence_date(occurrence, "this_only", "edit")?;
             let row = child_row(&existing.row, updates, id, child_id, None, date)?;
-            let transaction = lock_parent(state, &user.id, id).await?;
+            let (transaction, _) = lock_parent(state, &user.id, id).await?;
             let detached = events::insert(&transaction, row).await?;
+            let guests =
+                store_guests(&transaction, user, &detached, updates, Some(&existing)).await?;
             queries::insert_exception(
                 &transaction,
                 id,
@@ -341,7 +345,7 @@ pub async fn edit(
             )
             .await?;
             transaction.commit().await?;
-            respond(state, user, detached, updates, Some(&existing), targets).await
+            respond(state, detached, guests, targets).await
         }
         RecurrenceScope::ThisAndFuture => {
             let date = occurrence_date(occurrence, "this_and_future", "edit")?;
@@ -350,16 +354,25 @@ pub async fn edit(
                 .clone()
                 .or_else(|| existing.row.recurrence.clone());
             let row = child_row(&existing.row, updates, id, child_id, recurrence, date)?;
-            let transaction = lock_parent(state, &user.id, id).await?;
+            let (transaction, _) = lock_parent(state, &user.id, id).await?;
             split(&transaction, &existing.row, date).await?;
             let future = events::insert(&transaction, row).await?;
+            let guests =
+                store_guests(&transaction, user, &future, updates, Some(&existing)).await?;
             transaction.commit().await?;
-            respond(state, user, future, updates, Some(&existing), targets).await
+            respond(state, future, guests, targets).await
         }
         RecurrenceScope::All => {
-            let row = series_update(&existing.row, updates)?;
-            let updated = events::update(&state.db, row).await?;
-            respond(state, user, updated, updates, None, targets).await
+            let (transaction, current) = lock_parent(state, &user.id, id).await?;
+            let row = series_update(&current, updates)?;
+            let updated = events::update(&transaction, row).await?;
+            follow_series(&transaction, &current, &updated).await?;
+            if let Some(moved) = &request.moved_occurrence {
+                move_along(&transaction, &updated, moved, updates).await?;
+            }
+            let guests = store_guests(&transaction, user, &updated, updates, None).await?;
+            transaction.commit().await?;
+            respond(state, updated, guests, targets).await
         }
     }
 }
@@ -369,12 +382,88 @@ async fn lock_parent(
     state: &AppState,
     user_id: &str,
     id: &str,
-) -> Result<DatabaseTransaction, AppError> {
+) -> Result<(DatabaseTransaction, calendar_event::Model), AppError> {
     let transaction = state.db.begin().await?;
-    if !queries::lock_series(&transaction, user_id, id).await? {
-        return Err(AppError::EventNotFound);
+    let row = queries::lock_series(&transaction, user_id, id)
+        .await?
+        .ok_or(AppError::EventNotFound)?;
+    Ok((transaction, row))
+}
+
+/// Exceptions name a day, so after the series moved each one is kept on the occurrence it was made for.
+async fn follow_series<C: ConnectionTrait>(
+    db: &C,
+    before: &calendar_event::Model,
+    after: &calendar_event::Model,
+) -> Result<(), AppError> {
+    if before.start == after.start && before.recurrence == after.recurrence {
+        return Ok(());
     }
-    Ok(transaction)
+    let rule = |row: &calendar_event::Model| row.recurrence.as_deref().and_then(parse_rule);
+    let (Some(old), Some(new)) = (rule(before), rule(after)) else {
+        return Ok(());
+    };
+    let rows = events::exceptions(db, vec![before.id.clone()]).await?;
+    let dates: Vec<i64> = rows
+        .iter()
+        .map(|row| instant::unix_millis(row.exception_date))
+        .collect();
+    if dates.is_empty() {
+        return Ok(());
+    }
+    let moved = follow_occurrences(
+        (&old, instant::unix_millis(before.start)),
+        (&new, instant::unix_millis(after.start)),
+        &dates,
+    )
+    .map_err(|_| AppError::internal("recurrence rule cannot be expanded"))?;
+    let Some(moved) = moved else {
+        return Ok(());
+    };
+    // Followed dates come first: one that names no occurrence gives way when it lands on the same day.
+    let mut rows: Vec<_> = rows.into_iter().zip(moved).collect();
+    rows.sort_by_key(|(_, date)| date.is_none());
+    let mut taken = HashSet::new();
+    let mut kept = Vec::new();
+    for (row, date) in rows {
+        let date = date.map_or(Ok(row.exception_date), |ms| column(Some(ms)))?;
+        if taken.insert(date) {
+            let mut row = row.into_active_model().reset_all();
+            row.exception_date = Set(date);
+            kept.push(row);
+        }
+    }
+    queries::replace_exceptions(db, &before.id, kept)
+        .await
+        .map_err(Into::into)
+}
+
+/// Gives the occurrence the edit was made on its new times; the other ones changed on their own keep theirs.
+async fn move_along<C: ConnectionTrait>(
+    db: &C,
+    series: &calendar_event::Model,
+    moved: &MovedOccurrence,
+    updates: &RecurringUpdates,
+) -> Result<(), AppError> {
+    let row = queries::detached_occurrence(db, &series.user_id, &series.id, &moved.event_id.0)
+        .await?
+        .ok_or(AppError::EventNotFound)?;
+    let start = parse_instant(&moved.start, "start")?;
+    let end = parse_instant(&moved.end, "end")?;
+    if start >= end {
+        return Err(AppError::field("End time must be after start time", "end"));
+    }
+    let mut row = row.into_active_model();
+    row.start = Set(start);
+    row.end = Set(end);
+    if let Some(all_day) = updates.all_day {
+        row.all_day = Set(all_day);
+    }
+    if let Some(timezone) = &updates.timezone {
+        row.timezone = Set(timezone.clone());
+    }
+    events::update(db, row).await?;
+    Ok(())
 }
 
 /// Ends the stored rule the day before the split, when it is readable.
@@ -391,17 +480,20 @@ async fn split<C: ConnectionTrait>(
     Ok(())
 }
 
-/// The row with its calendar and category; with participants (and their invitations) when the edit sends some or a child inherits the series'.
-async fn respond(
-    state: &AppState,
+/// The guests an edit stored, and the invitation to mail them once it is committed.
+struct Guests {
+    synced: participants::Synced,
+    invitation: Option<request::Invitation>,
+}
+
+/// Stores the guests the edit sends, or those a child inherits from its series, in the edit's own transaction, so an event never loses them.
+async fn store_guests<C: ConnectionTrait>(
+    db: &C,
     user: &RouteUser,
-    row: calendar_event::Model,
+    row: &calendar_event::Model,
     updates: &RecurringUpdates,
     source: Option<&Series>,
-    targets: Targets,
-) -> Result<Event, AppError> {
-    let relations = Relations::held(&state.db, &row, targets.calendar, targets.category).await?;
-    let mut event = event_dto(&row, &relations)?;
+) -> Result<Option<Guests>, AppError> {
     let inputs: Vec<ParticipantInput> = match (&updates.participants, source) {
         (Some(inputs), _) => inputs.clone(),
         (None, Some(source)) => source
@@ -417,19 +509,32 @@ async fn respond(
                 }
             })
             .collect(),
-        (None, None) => return Ok(event),
+        (None, None) => return Ok(None),
     };
-    let content = resolve_invitation_content(updates.invitation_content.as_ref());
-    let invitation = content
-        .map(|content| invitation_event(&row, &content))
+    let invitation = resolve_invitation_content(updates.invitation_content.as_ref())
+        .filter(|_| updates.participants.is_some())
+        .map(|content| invitation_event(row, content))
         .transpose()?;
-    let synced = participants::sync(&state.db, &row.id, &inputs, Some(user)).await?;
-    if let (Some(_), Some(invitation)) = (&updates.participants, &invitation) {
+    let synced = participants::sync(db, &row.id, &inputs, Some(user)).await?;
+    Ok(Some(Guests { synced, invitation }))
+}
+
+/// The committed row with its calendar, category and guests, after mailing the ones the client named.
+async fn respond(
+    state: &AppState,
+    row: calendar_event::Model,
+    guests: Option<Guests>,
+    targets: Targets,
+) -> Result<Event, AppError> {
+    let relations = Relations::held(&state.db, &row, targets.calendar, targets.category).await?;
+    let mut event = event_dto(&row, &relations)?;
+    let Some(Guests { synced, invitation }) = guests else {
+        return Ok(event);
+    };
+    if let Some(invitation) = &invitation {
         let warnings =
             request::send_pending(state, &row.id, &synced, &event.calendar.name, invitation).await;
-        if !warnings.is_empty() {
-            event.warnings = Some(warnings);
-        }
+        event.warnings = (!warnings.is_empty()).then_some(warnings);
     }
     event.participants = Some(synced.participants);
     Ok(event)

@@ -461,6 +461,8 @@ export interface EditRecurringEventRequest {
   updates: RecurringEventUpdates;
   /** The id a detached occurrence or split-off half takes; send the same one again when the answer to an earlier try was lost. */
   newEventId?: string;
+  /** With `all`: the occurrence the edit was made on when it has a row of its own, and its new times. */
+  movedOccurrence?: Schema<"MovedOccurrence">;
 }
 
 export type DeleteCalendarAction = Schema<"DeleteCalendarAction">;
