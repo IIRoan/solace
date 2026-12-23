@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   buildDraftMethodCalls,
   buildSendMessageMethodCalls,
+  saveJmapDraft,
   sendJmapMessage,
   UNKNOWN_SUBMISSION,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
@@ -24,6 +25,7 @@ import {
   JmapHttpStatusError,
   cancelHeldJmapSubmission,
   listScheduledJmapSends,
+  type JmapDraft,
   type JmapRequest,
   type OutgoingJmapMessage,
   withDraftsSeen,
@@ -296,6 +298,8 @@ describe("buildDraftMethodCalls", () => {
       bcc: ["eve@example.com"],
       subject: "Plans",
       ciphertext: { blobId: "sealed-draft", size: 512 },
+      inReplyTo: ["parent@example.com"],
+      references: ["root@example.com", "parent@example.com"],
       previousDraftId: "draft-old",
     });
 
@@ -311,14 +315,116 @@ describe("buildDraftMethodCalls", () => {
               to: [{ email: "bob@example.com" }],
               bcc: [{ email: "eve@example.com" }],
               subject: "Plans",
+              inReplyTo: ["parent@example.com"],
+              references: ["root@example.com", "parent@example.com"],
               ...pgpMimeBody("sealed-draft", 512),
             },
           },
-          destroy: ["draft-old"],
         },
         "c1",
       ],
     ]);
+  });
+
+  it("leaves the reply headers off a draft that answers nothing", () => {
+    const [[, { create }]] = buildDraftMethodCalls({
+      draftsMailboxId: "drafts",
+      fromEmail: "alice@solace.test",
+      to: [],
+      subject: "Plans",
+      ciphertext: { blobId: "sealed-draft", size: 512 },
+      inReplyTo: undefined,
+      references: [],
+    });
+    expect(JSON.stringify(create)).not.toMatch(/inReplyTo|references/);
+  });
+});
+
+describe("saveJmapDraft", () => {
+  const draft = (previousDraftId?: string): JmapDraft => ({
+    draftsMailboxId: "drafts",
+    fromEmail: "alice@solace.test",
+    to: ["bob@example.com"],
+    subject: "Plans",
+    ciphertext: { blobId: "sealed-draft", size: 512 },
+    previousDraftId,
+  });
+
+  /** A mail server that, like Stalwart, answers a refused create and still runs the deletions beside it. */
+  function mailServer(ids: string[]) {
+    const stored = new Set(ids);
+    const state = { full: false, dropDestroy: false, created: 0 };
+    const request = jest.fn<JmapRequest>(async (_using, calls) => ({
+      methodResponses: calls.map(([method, args, id]): JmapMethodCallLike => {
+        const result: Record<string, unknown> = {};
+        if (args.create) {
+          if (state.full) {
+            result.notCreated = { draft1: { type: "overQuota", description: "You have exceeded your account quota." } };
+          } else {
+            state.created += 1;
+            const created = `new-${state.created}`;
+            stored.add(created);
+            result.created = { draft1: { id: created } };
+          }
+        }
+        if (Array.isArray(args.destroy)) {
+          if (state.dropDestroy) throw new TypeError("Network request failed");
+          const destroy = args.destroy.map(String);
+          result.destroyed = destroy.filter((entry) => stored.delete(entry));
+          result.notDestroyed = Object.fromEntries(
+            destroy.filter((entry) => !(result.destroyed as string[]).includes(entry)).map((entry) => [entry, { type: "notFound" }]),
+          );
+        }
+        return [method, result, id];
+      }),
+    }));
+    const onCleanupError = jest.fn();
+    const context = { accountId: "acc", policy: null, request, staleDrafts: new Map<string, string[]>(), onCleanupError };
+    return { stored, state, request, onCleanupError, save: (previousDraftId?: string) => saveJmapDraft(draft(previousDraftId), context) };
+  }
+
+  it("replaces the older copy once the new one is stored", async () => {
+    const { save, stored, request, onCleanupError } = mailServer(["old", "other"]);
+    await expect(save("old")).resolves.toBe("new-1");
+    expect([...stored]).toEqual(["other", "new-1"]);
+    expect(request.mock.calls[1]?.[1]).toEqual([["Email/set", { accountId: "acc", destroy: ["old"] }, "c1"]]);
+    expect(onCleanupError).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last saved draft when a full mailbox refuses the new one", async () => {
+    const { save, stored, state } = mailServer(["old"]);
+    state.full = true;
+    await expect(save("old")).rejects.toThrow("quota");
+    expect([...stored]).toEqual(["old"]);
+  });
+
+  it("counts as saved when the older copy could not be removed, and removes it with the next save", async () => {
+    const { save, stored, state, onCleanupError } = mailServer(["old"]);
+    state.dropDestroy = true;
+    await expect(save("old")).resolves.toBe("new-1");
+    await expect(save("new-1")).resolves.toBe("new-2");
+    expect([...stored]).toEqual(["old", "new-1", "new-2"]);
+    expect(onCleanupError).toHaveBeenCalledTimes(2);
+    state.dropDestroy = false;
+    await expect(save("new-2")).resolves.toBe("new-3");
+    expect([...stored]).toEqual(["new-3"]);
+  });
+
+  it("never removes a copy another message left behind", async () => {
+    const { save, stored, state } = mailServer(["mine", "theirs"]);
+    state.dropDestroy = true;
+    await save("mine");
+    state.dropDestroy = false;
+    await save("theirs");
+    expect([...stored]).toEqual(["mine", "new-1", "new-2"]);
+  });
+
+  it("does not ask again for an older copy that is already gone", async () => {
+    const { save, request, onCleanupError } = mailServer([]);
+    await save("gone");
+    await save("new-1");
+    expect(request.mock.calls[3]?.[1]).toEqual([["Email/set", { accountId: "acc", destroy: ["new-1"] }, "c1"]]);
+    expect(onCleanupError).not.toHaveBeenCalled();
   });
 });
 

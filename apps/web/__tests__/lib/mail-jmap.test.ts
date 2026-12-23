@@ -1438,7 +1438,8 @@ describe("StalwartJmapClient", () => {
 
     const draft = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))
       .methodCalls[0][1];
-    expect(draft.destroy).toEqual(["draft-1"]);
+    expect(draft).not.toHaveProperty("destroy");
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).methodCalls[0][1]).toEqual({ accountId: "account", destroy: ["draft-1"] });
     expect(draft.create.draft1).toEqual(
       expect.objectContaining({
         subject: "Plans",
