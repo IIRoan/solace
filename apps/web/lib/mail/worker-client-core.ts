@@ -1,4 +1,4 @@
-import type { MailTrustInspectedKey } from "@workspace/calendar-core";
+import { MailServerError, type MailTrustInspectedKey } from "@workspace/calendar-core";
 import type { GenerateKeyPairResult, MailDecryptResult } from "./types";
 
 type WorkerMessage = {
@@ -100,14 +100,14 @@ export class MailCryptoWorkerClient {
     };
 
     worker.onerror = (event) => {
-      const error = new Error(event.message || "Mail crypto worker failed.");
+      const error = new MailServerError(event.message || "Mail crypto worker failed.");
       event.preventDefault?.();
       this.rejectAllPending(error);
       this.resetWorker(worker);
     };
 
     worker.onmessageerror = () => {
-      const error = new Error(
+      const error = new MailServerError(
         "Mail crypto worker returned an unreadable response.",
       );
       this.rejectAllPending(error);
@@ -127,7 +127,7 @@ export class MailCryptoWorkerClient {
 
     return new Promise<T>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
-        const error = new Error(
+        const error = new MailServerError(
           `Mail crypto worker request timed out after ${this.requestTimeoutMs}ms.`,
         );
         this.rejectAllPending(error);
@@ -148,7 +148,7 @@ export class MailCryptoWorkerClient {
         reject(
           error instanceof Error
             ? error
-            : new Error("Failed to post message to the mail crypto worker."),
+            : new MailServerError("Failed to post message to the mail crypto worker."),
         );
         this.resetWorker(worker);
       }

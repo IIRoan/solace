@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
-import { setEncryptionAccountVersion } from "@workspace/calendar-core";
+import { MailServerError, setEncryptionAccountVersion } from "@workspace/calendar-core";
 import { createMailOAuthTokenManager } from "@/lib/mail/oauth-client";
 
 describe("mail token invalidation", () => {
@@ -47,6 +47,15 @@ describe("mail token invalidation", () => {
     await expect(newRequest).resolves.toBe("new-token");
     await expect(concurrentRequest).resolves.toBe("new-token");
     await expect(manager.getAccessToken()).resolves.toBe("new-token");
+  });
+
+  it.each([503, 200])("marks a refusal with status %s as the server's text", async (status) => {
+    globalThis.fetch = Object.assign(
+      jest.fn(async () => Response.json({ error_description: "upstream refused" }, { status })),
+      { preconnect: originalFetch.preconnect },
+    );
+    const manager = createMailOAuthTokenManager({ mailTokenEndpoint: "https://fixture.test/mail-token" });
+    await expect(manager.getAccessToken()).rejects.toBeInstanceOf(MailServerError);
   });
 
   it("asks for a token as an app that reads the current account key", async () => {

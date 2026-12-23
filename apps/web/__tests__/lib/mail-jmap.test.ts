@@ -1,7 +1,7 @@
 import { clearActiveE2eeSession } from "@/lib/e2ee-session";
 import { jmapDownloadContract } from "../../../../packages/calendar-client/src/__tests__/jmap-download-contract";
 import { mailboxNameMigrationContract } from "../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
-import { clearMailSendAttempts, discardMailSendAttempt } from "@workspace/calendar-core";
+import { clearMailSendAttempts, discardMailSendAttempt, MailServerError } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
 
@@ -1465,6 +1465,26 @@ describe("StalwartJmapClient", () => {
     await expect(client.discoverSession()).rejects.toThrow(
       "Mail server is unreachable — Connection refused.",
     );
+    await expect(client.discoverSession()).rejects.toBeInstanceOf(MailServerError);
+  });
+
+  it("marks what a refused upload answered as the server's text", async () => {
+    const client = new StalwartJmapClient({
+      baseUrl: "https://mail.example.com",
+      accessToken: "mail-access-token",
+      fetcher: async () => Response.json({ detail: "blob store offline" }, { status: 500 }),
+    });
+    const session: JmapSession = {
+      apiUrl: "https://mail.example.com/jmap/",
+      uploadUrl: "https://mail.example.com/upload/{accountId}",
+      accounts: { acc1: { name: "alice@solace.onl" } },
+      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1" },
+    };
+
+    await expect(client.uploadBlob(session, new Blob(["x"]), "text/plain")).rejects.toEqual(
+      new MailServerError("Blob upload failed with status 500: blob store offline"),
+    );
+    await expect(client.uploadBlob(session, new Blob(["x"]), "text/plain")).rejects.toBeInstanceOf(MailServerError);
   });
 
   describe("ensureEncryptOnAppendDisabled", () => {

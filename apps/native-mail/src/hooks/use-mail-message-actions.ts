@@ -6,6 +6,7 @@ import * as WebBrowser from "expo-web-browser";
 import {
   canArchiveFromMailboxRole,
   getMailUnsubscribePage,
+  mailErrorMessage,
   resolveAttachmentPreviewKind,
   resolveMailAutoAdvanceTarget,
   resolveMarkAsReadDelayMs,
@@ -17,7 +18,6 @@ import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useMailCompose } from "@/providers/MailComposeProvider";
 import { useMailSelection } from "@/providers/MailSelectionProvider";
 import { leaveReader, mailMessageRoute } from "@/lib/mail-routes";
-import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import { restoreToReaderOrder } from "@/lib/mail/reader-order";
 import {
   releaseMarkAsReadSuppression,

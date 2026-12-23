@@ -11,6 +11,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
+  mailErrorMessage,
   resolveReaderRemoteContent,
   splitTextLinks,
   type SimpleLoginActionMode,
@@ -151,7 +152,7 @@ export function MailMessageBody({
           <DecryptError
             theme={theme}
             styles={styles}
-            error={getMailReadLimitNotice(decryptError) ?? getErrorMessage(decryptError, "Decryption failed")}
+            error={getMailReadLimitNotice(decryptError) ?? mailErrorMessage(decryptError, "Decryption failed")}
             onRetry={() => content.refetchDecrypt()}
           />
         ) : showsReminder && eventReminderView ? (

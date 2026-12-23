@@ -32,6 +32,7 @@ export function useMailVacationResponse(
     supported,
     response: query.data ?? null,
     loadError: query.error,
+    reload: query.refetch,
     dataUpdatedAt: query.dataUpdatedAt,
     save: mutation.mutateAsync,
     saving: mutation.isPending,

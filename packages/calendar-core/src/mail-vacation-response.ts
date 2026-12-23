@@ -1,4 +1,5 @@
 import { addDays } from "date-fns";
+import { MailServerError } from "./mail-jmap-validation";
 import type { JmapMethodCallLike } from "./mail-server-policy";
 import { toJmapUtcDate } from "./mail-search-filter";
 import {
@@ -163,5 +164,5 @@ export function assertVacationResponseSet(result: unknown): void {
   const parsed = vacationResponseSetSchema.safeParse(result);
   if (parsed.success && parsed.data.updated && SINGLETON in parsed.data.updated) return;
   const description = parsed.success ? parsed.data.notUpdated?.[SINGLETON]?.description : null;
-  throw new Error(description || "Couldn't save the auto-reply.");
+  throw new MailServerError(description || "Couldn't save the auto-reply.");
 }

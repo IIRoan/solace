@@ -39,6 +39,7 @@ export * from "./mail-conversations";
 export * from "./mail-message-bodies";
 export * from "./mail-preview";
 export * from "./mail-jmap-validation";
+export * from "./mail-error-message";
 export * from "./mail-jmap-session";
 export type * from "./mail-jmap-types";
 export * from "./mail-server-limits";

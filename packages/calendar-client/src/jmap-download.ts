@@ -1,4 +1,4 @@
-import { JmapHttpStatusError } from "@workspace/calendar-core";
+import { JmapHttpStatusError, MailServerError } from "@workspace/calendar-core";
 
 const RANGE_SIZE = 4 * 1024 * 1024;
 const MAX_RETRIES = 4;
@@ -45,7 +45,7 @@ function partialRange(response: Response, offset: number, end: number) {
   return { tag, total, last };
 }
 
-class InvalidBody extends Error {}
+class InvalidBody extends MailServerError {}
 
 async function readBytes(
   response: Response,
@@ -104,7 +104,7 @@ async function transfer(fetchRange: FetchRange, signal: AbortSignal) {
     if (!response || response.status >= 500) {
       await response?.body?.cancel();
       if (failures >= MAX_RETRIES)
-        throw new Error("Blob download interrupted.");
+        throw new MailServerError("Blob download interrupted.");
       await retryDelay(failures++, signal);
       continue;
     }
@@ -155,7 +155,7 @@ async function transfer(fetchRange: FetchRange, signal: AbortSignal) {
     checkActive(signal);
     if (!complete || offset !== range.last + 1) {
       if (offset > range.last || failures >= MAX_RETRIES)
-        throw new Error("Blob download interrupted.");
+        throw new MailServerError("Blob download interrupted.");
       await retryDelay(failures++, signal);
       continue;
     }

@@ -1,5 +1,5 @@
 import * as z from "./zod";
-import { nonEmptyTrimmedString, throwFirstZodIssue } from "./mail-zod-utils";
+import { nonEmptyTrimmedString } from "./mail-zod-utils";
 
 export const jmapBlobUploadResponseSchema = z.object({
   blobId: nonEmptyTrimmedString,
@@ -45,7 +45,7 @@ export function parseJmapBlobUploadResponse(
 
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    throwFirstZodIssue(parsed.error, `${label} response was invalid.`);
+    throw new MailServerError(parsed.error.issues[0]?.message ?? `${label} response was invalid.`);
   }
 
   return {
@@ -56,7 +56,7 @@ export function parseJmapBlobUploadResponse(
   };
 }
 
-/** What the mail server or its transport answered: text for diagnosis, never shown to people as it is. */
+/** What the mail server, its transport or the mail crypto worker answered: text for diagnosis, never shown to people as it is. */
 export class MailServerError extends Error {
   /** `type` is the JMAP error type, which clients may word for people. */
   constructor(message: string, readonly type?: string) {

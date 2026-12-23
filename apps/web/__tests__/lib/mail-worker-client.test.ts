@@ -9,6 +9,7 @@ import {
   jest,
 } from "@jest/globals";
 
+import { MailServerError } from "@workspace/calendar-core";
 import { MailCryptoWorkerClient } from "@/lib/mail/worker-client-core";
 
 type WorkerHandler<T = unknown> = ((event: T) => void) | null;
@@ -93,6 +94,7 @@ describe("MailCryptoWorkerClient", () => {
     firstWorker.emitError("Mail crypto worker failed.");
 
     await expect(firstRequest).rejects.toThrow("Mail crypto worker failed.");
+    await expect(firstRequest).rejects.toBeInstanceOf(MailServerError);
     expect(firstWorker.terminate).toHaveBeenCalledTimes(1);
 
     const secondRequest = client.generateKeyPair({

@@ -5,6 +5,7 @@ import {
   hasComposeFormatting,
   htmlToPlainText,
   insertPlainTextSignature,
+  mailErrorMessage,
   placeComposeQuote,
   plainTextToComposeHtml,
   resolveMessageReplyRecipients,
@@ -24,7 +25,6 @@ import {
   prefixSubject,
 } from "./compose-quote";
 import { type MailDecryptResult, decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
-import { mailErrorMessage } from "./mail-error-message";
 import { formatReplyAllRecipientFields } from "./mail-helpers";
 import type { MailRuntime } from "./mail-runtime";
 import {

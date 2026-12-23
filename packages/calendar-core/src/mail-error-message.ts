@@ -1,5 +1,7 @@
-import { getErrorMessage, isConnectionFailure, MailServerError } from "@workspace/calendar-core";
-import * as z from "@workspace/calendar-core/zod";
+import { isApiError } from "./api-error";
+import { getErrorMessage, isConnectionFailure } from "./calendar-helpers";
+import { MailServerError } from "./mail-jmap-validation";
+import * as z from "./zod";
 
 /** The refusals a person can act on, by JMAP error type; what the server wrote beside them is never shown. */
 const REFUSALS = new Map([
@@ -14,10 +16,26 @@ const REFUSALS = new Map([
   ["requestTooLarge", "This message is too large for the mail server."],
 ]);
 
+/** How OpenPGP.js words a failed operation, also behind the name of the step that failed; its errors have no class of their own. */
+const OPENPGP_FAILURE = /(?:^|: )(?:Error \w+ing|Misformed armored text)\b/;
+
+function isTechnical(error: unknown): boolean {
+  return (
+    error instanceof MailServerError ||
+    error instanceof TypeError ||
+    error instanceof SyntaxError ||
+    error instanceof RangeError ||
+    error instanceof z.ZodError ||
+    (typeof DOMException !== "undefined" && error instanceof DOMException) ||
+    (error instanceof Error && OPENPGP_FAILURE.test(error.message)) ||
+    // The API passes on what the mail server told it under this code.
+    (isApiError(error) && error.code === "UPSTREAM_SERVICE")
+  );
+}
+
 /** A reason written for people when there is one; what a server, the network or a parser said gives way to `fallback`. */
 export function mailErrorMessage(error: unknown, fallback: string): string {
   const refusal = error instanceof MailServerError && error.type ? REFUSALS.get(error.type) : undefined;
   if (refusal) return refusal;
-  const technical = error instanceof MailServerError || error instanceof TypeError || error instanceof z.ZodError;
-  return technical && !isConnectionFailure(error) ? fallback : getErrorMessage(error, fallback);
+  return isTechnical(error) && !isConnectionFailure(error) ? fallback : getErrorMessage(error, fallback);
 }

@@ -1,15 +1,15 @@
-import { toast as sonnerToast, type ExternalToast } from "sonner";
+import { toast as sonnerToast } from "sonner";
+import { toastLingerMs } from "@workspace/calendar-core/toast-linger";
 
 type ShowToast = typeof sonnerToast.message;
 
-/** Long enough to read an error or reach an action; sonner pauses the timer while the pointer is on the toasts. */
-const LINGER = { duration: 8000, closeButton: true } satisfies ExternalToast;
-
+/** Errors and toasts with an action linger; sonner pauses the timer while the pointer is on the toasts. */
 const withDuration =
   (show: ShowToast, error: boolean): ShowToast =>
   (...args) => {
     const [message, data] = args;
-    return error || data?.action ? show(message, { ...LINGER, ...data }) : show(...args);
+    if (!error && !data?.action) return show(...args);
+    return show(message, { duration: toastLingerMs(message, data?.description), closeButton: true, ...data });
   };
 
 export const toast: typeof sonnerToast = Object.assign(withDuration(sonnerToast, false), {

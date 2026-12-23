@@ -1,17 +1,25 @@
-import { MailServerError } from "@workspace/calendar-core";
-import * as z from "@workspace/calendar-core/zod";
-import { MailApiError } from "./mail-api";
-import { mailErrorMessage } from "./mail-error-message";
+import { mailErrorMessage } from "../mail-error-message";
+import { JmapHttpStatusError } from "../mail-jmap-email-set";
+import { MailServerError, parseJmapBlobUploadResponse } from "../mail-jmap-validation";
+import { assertVacationResponseSet } from "../mail-vacation-response";
+import * as z from "../zod";
 
-jest.mock("@workspace/native-core/lib/constants", () => ({ API_BASE_URL: "https://api.example.com" }));
-jest.mock("@workspace/native-core/lib/api", () => ({}));
-jest.mock("@workspace/native-core/lib/session-cookie", () => ({}));
+function thrownBy(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("Nothing was thrown");
+}
 
 const FALLBACK = "Failed to move the message.";
 
 describe("mailErrorMessage", () => {
   it("shows a reason written for people", () => {
     expect(mailErrorMessage(new Error("Review this person's new key first."), FALLBACK)).toBe("Review this person's new key first.");
+    const refused = { error: "Conflict", code: "CONFLICT", message: "That mailbox name is taken.", statusCode: 409 };
+    expect(mailErrorMessage(refused, FALLBACK)).toBe("That mailbox name is taken.");
   });
 
   it.each([
@@ -25,9 +33,22 @@ describe("mailErrorMessage", () => {
 
   it.each([
     ["a JMAP refusal", new MailServerError("Email/set: forbidden (peer@solace.test)", "forbidden")],
-    ["a transport status", new MailApiError("<html>Bad gateway</html>", 502)],
+    ["a transport status", new JmapHttpStatusError(502, "<html>Bad gateway</html>")],
     ["a bug", new TypeError("undefined is not a function")],
     ["a response that did not parse", new z.ZodError([])],
+    ["an HTML page read as JSON", thrownBy(() => JSON.parse("<html>Bad gateway</html>"))],
+    ["an upload answer without its fields", thrownBy(() => parseJmapBlobUploadResponse({ blobId: "b1", size: "12" }, 12))],
+    [
+      "a refused auto-reply",
+      thrownBy(() => assertVacationResponseSet({ notUpdated: { singleton: { description: "Field could not be set." } } })),
+    ],
+    ["the browser", new DOMException("The operation failed for an operation-specific reason", "OperationError")],
+    ["OpenPGP", new Error("Error decrypting message: Session key decryption failed.")],
+    ["OpenPGP behind a step's name", new Error("Failed to parse PGP private key from vault: Misformed armored text")],
+    [
+      "the mail server through the API",
+      { error: "Upstream Service Error", code: "UPSTREAM_SERVICE", message: "Stalwart request failed.", statusCode: 503 },
+    ],
     ["nothing readable", undefined],
   ])("never shows what came from %s", (_source, error) => {
     expect(mailErrorMessage(error, FALLBACK)).toBe(FALLBACK);

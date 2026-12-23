@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailErrorMessage } from "@workspace/calendar-core";
 import type { ReachabilityProbes } from "@workspace/calendar-client/use-connection-status";
 import { API_REACHABILITY_PROBES } from "@workspace/native-core/components/ConnectionStatusCard";
 import { useCommandPalette } from "@workspace/native-core/providers/CommandPaletteProvider";
@@ -186,7 +186,7 @@ export function useMailListController() {
               onSuccess: (count) => toast(emptyMailboxResultMessage(count)),
               onError: (error) =>
                 toast(
-                  getErrorMessage(error, `Failed to empty ${name}.`),
+                  mailErrorMessage(error, `Failed to empty ${name}.`),
                   "error",
                 ),
               onSettled: () => setEmptyingMailboxId(null),
@@ -203,7 +203,7 @@ export function useMailListController() {
     const name = getMailboxDisplayName(selectedMailbox);
     markMailboxAsRead.mutate(selectedMailbox.id, {
       onError: (error) =>
-        toast(getErrorMessage(error, `Could not mark ${name} as read.`), "error"),
+        toast(mailErrorMessage(error, `Could not mark ${name} as read.`), "error"),
     });
   };
 

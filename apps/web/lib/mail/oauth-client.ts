@@ -1,6 +1,6 @@
 import type { MailOAuthConfig } from "./types";
 import { createMailAccessTokenManager } from "@workspace/calendar-client";
-import { encryptionProtocolHeaders } from "@workspace/calendar-core";
+import { encryptionProtocolHeaders, MailServerError } from "@workspace/calendar-core";
 
 type StoredMailOAuthTokens = {
   accessToken: string;
@@ -27,7 +27,7 @@ function parseMailOAuthResponse(payload: unknown): StoredMailOAuthTokens {
   const accessToken =
     typeof record.access_token === "string" ? record.access_token : undefined;
   if (!accessToken) {
-    throw new Error(
+    throw new MailServerError(
       readErrorDetail(payload) ??
         "The mail server did not return an access token.",
     );
@@ -58,7 +58,7 @@ async function fetchMailTokenFromServer(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok || payload === null) {
-    throw new Error(
+    throw new MailServerError(
       readErrorDetail(payload) ??
         "Could not obtain a mail token from the server.",
     );

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Alert, Pressable, StyleSheet, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { getErrorMessage, MAIL_LABEL_CUSTOM_DEFAULT_COLOR } from "@workspace/calendar-core";
+import { mailErrorMessage, MAIL_LABEL_CUSTOM_DEFAULT_COLOR } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
 import { useMailSkin, MAIL_ICON, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
@@ -49,7 +49,7 @@ export function LabelsSettingsContent() {
       setName("");
       toast(`Created "${trimmed}"`);
     } catch (error) {
-      toast(getErrorMessage(error, "Failed to create label"), "error");
+      toast(mailErrorMessage(error, "Failed to create label"), "error");
     }
     setBusy(false);
   };
@@ -65,7 +65,7 @@ export function LabelsSettingsContent() {
           deleteLabel(labelId)
             .then(() => toast(`Deleted “${labelName}”`))
             .catch((error) => {
-              toast(getErrorMessage(error, "Failed to delete label"), "error");
+              toast(mailErrorMessage(error, "Failed to delete label"), "error");
             })
             .finally(() => setBusy(false));
         },

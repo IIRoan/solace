@@ -28,6 +28,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./after-paint": "./src/after-paint.ts",
+    "./toast-linger": "./src/toast-linger.ts",
     "./auth-session": "./src/auth-session.ts",
     "./byte-encoding": "./src/byte-encoding.ts",
     "./encryption-protocol": "./src/encryption-protocol.ts",
