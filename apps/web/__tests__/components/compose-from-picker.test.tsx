@@ -28,14 +28,14 @@ afterEach(() => {
   container.remove();
 });
 
-function open(message: JmapEmailMessage | null = null) {
+function open(message: JmapEmailMessage | null = null, selected = alex) {
   act(() =>
     root.render(
       <ComposeFromPicker
         id="from"
         identities={[alex]}
         message={message}
-        selected={alex}
+        selected={selected}
         fallbackEmail="alex@solace.test"
         disabled={false}
         signatureNameFor={() => null}
@@ -64,6 +64,14 @@ it("offers the plus address a message was sent to, and nobody else's", () => {
   expect(offered.map((option) => option.textContent)).toEqual(["Alexalex@solace.test", "Alexalex+shop@solace.test"]);
   act(() => offered[1]?.click());
   expect(onChange).toHaveBeenCalledWith("a+shop");
+});
+
+it("keeps a chosen plus address in sight on a phone, where only one of name and address fits", () => {
+  const phoneText = () => Array.from(container.querySelectorAll("#from span")).filter((part) => !part.className.split(" ").includes("hidden")).map((part) => part.textContent);
+  open(null, { ...alex, id: "a+shop", email: "alex+shop@solace.test" });
+  expect(phoneText()).toEqual(["alex+shop@solace.test"]);
+  open();
+  expect(phoneText()).toEqual(["Alex"]);
 });
 
 it("sends from a typed plus address and explains one that can't be used", () => {

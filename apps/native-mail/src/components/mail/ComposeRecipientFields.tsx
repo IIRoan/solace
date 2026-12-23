@@ -9,7 +9,6 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import {
-  answersMaskedAddress,
   getSenderNotice,
   getSimpleLoginComposeNotice,
   listMailSenders,
@@ -37,6 +36,7 @@ type ComposeRecipientFieldsProps = Pick<ComposeFormState, "to" | "cc" | "bcc" | 
   dispatch: Dispatch<ComposeFormAction>;
   mode: ComposeMode | undefined;
   sourceMessage: JmapEmailMessage | null;
+  answersMasked: boolean;
   identities: JmapIdentity[];
   composeContext: ReturnType<typeof resolveComposeContext>;
   onChooseIdentity: () => void;
@@ -55,6 +55,7 @@ export function ComposeRecipientFields({
   dispatch,
   mode,
   sourceMessage,
+  answersMasked,
   identities,
   composeContext,
   onChooseIdentity,
@@ -72,7 +73,7 @@ export function ComposeRecipientFields({
     fromEmail: composeContext?.fromEmail,
     message: answered,
     draftFrom: mode === "draft" ? sourceMessage?.from?.[0]?.email : null,
-    draftAnswersMasked: mode === "draft" && answersMaskedAddress(identities, sourceMessage),
+    draftAnswersMasked: answersMasked,
   });
   // From stays with Cc and Bcc unless this message was saved with one, or has a sender beyond the usual ones to choose or explain.
   const showFrom =

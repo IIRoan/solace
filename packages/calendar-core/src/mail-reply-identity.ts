@@ -6,6 +6,7 @@ import {
 } from "./mail-addresses";
 import {
   addressedMailSenders,
+  findMailSender,
   findMailSenderByAddress,
   isMaskedMailAddress,
   isPlusSender,
@@ -17,6 +18,7 @@ import {
   getSimpleLoginReplyNotice,
   type MailSimpleLoginFields,
 } from "./mail-simplelogin";
+import type { MailUnsubscribeTarget } from "./mail-unsubscribe";
 
 type ReplyIdentity = {
   id: string;
@@ -132,7 +134,7 @@ export function resolveMessageForwardFrom(
   });
 }
 
-/** The masked address a message came in on, unless it also names an address of this account that can answer. */
+/** The masked address a message came in on; without the server's note, only when it names no address of this account that can answer. */
 export function receivedMaskedAddress(
   identities: readonly { email: string }[],
   message: ReplySourceMessage,
@@ -140,14 +142,27 @@ export function receivedMaskedAddress(
   const own = new Set(identities.map((identity) => solaceMailboxAddress(identity.email)));
   const sentByUser = message.from?.some(({ email }) => own.has(solaceMailboxAddress(email ?? "")));
   if (sentByUser || getSimpleLoginForward(message)) return null;
+  // To and Cc can name someone else's masked address, or leave out the one a Bcc or a list used.
+  const original = getOriginalRecipient(message);
+  if (original !== undefined) return isMaskedMailAddress(original) ? original : null;
   const recipients = [...(message.to ?? []), ...(message.cc ?? [])].flatMap(
     (recipient) => recipient.email?.trim().toLowerCase() || [],
   );
   if (recipients.some((email) => own.has(solaceMailboxAddress(email)))) return null;
-  // To and Cc can name someone else's masked address, or leave out the one a Bcc or a list used.
-  const original = getOriginalRecipient(message);
-  if (original !== undefined) return isMaskedMailAddress(original) ? original : null;
   return recipients.find(isMaskedMailAddress) ?? null;
+}
+
+/** The address to name before unsubscribing: mail goes out from a real one, while a one-click request is about the one that is on the list. */
+export function unsubscribeAddress(
+  identities: readonly ReplyIdentity[],
+  message: ReplySourceMessage,
+  target: MailUnsubscribeTarget,
+): string | null {
+  return (
+    (target.type === "one-click" ? receivedMaskedAddress(identities, message) : null) ??
+    findMailSender(identities, resolveMessageReplyFrom(identities, message)?.identityId)?.email ??
+    null
+  );
 }
 
 /** Marks a saved reply to mail from a masked address, so reopening it warns again; it tells the server nothing beyond the delivery it made. */
@@ -159,7 +174,8 @@ export function answersMaskedAddress(
   message: (ReplySourceMessage & { keywords?: Record<string, boolean> }) | null | undefined,
 ): boolean {
   if (!message) return false;
-  return message.keywords?.[MASKED_REPLY_KEYWORD] === true || receivedMaskedAddress(identities, message) !== null;
+  if (message.keywords?.$draft) return message.keywords[MASKED_REPLY_KEYWORD] === true;
+  return receivedMaskedAddress(identities, message) !== null;
 }
 
 /** Said before sending whenever the address the user expects to write from can't send; null when it can. */
@@ -175,10 +191,9 @@ export function getSenderNotice(input: {
 }): string | null {
   const { identities, fromEmail, message, draftFrom, draftAnswersMasked } = input;
   if (!fromEmail || identities.length === 0) return null;
-  const maskedAddress = message ? receivedMaskedAddress(identities, message) : null;
-  if (maskedAddress) {
-    const sender = message?.from?.[0];
-    return `You got this at a masked address, which can't send. ${sender?.name?.trim() || sender?.email || "The sender"} will see ${fromEmail}.`;
+  // Reply-To or an edited To can send the answer to someone other than the sender, so no name is given here.
+  if (message && receivedMaskedAddress(identities, message)) {
+    return `You got this at a masked address, which can't send. The recipient will see ${fromEmail}.`;
   }
   if (draftAnswersMasked) {
     return `This answers mail you got at a masked address, which can't send. The recipient will see ${fromEmail}.`;

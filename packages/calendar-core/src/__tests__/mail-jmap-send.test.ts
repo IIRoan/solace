@@ -1270,6 +1270,15 @@ describe("held sends", () => {
     });
   });
 
+  it("marks the copy of a held answer to a masked address, so canceling it warns again", () => {
+    const answer = { answersMasked: true, hold: { forSeconds: 5 } };
+    const { sent1, draft1 } = createdEmails(buildSendMessageMethodCalls({ ...external, ...answer }));
+    expect(sent1.keywords).toEqual({ $seen: true, "$solace-masked-reply": true });
+    expect(draft1.keywords).toEqual({ $seen: true, $draft: true });
+    expect(createdEmails(buildSendMessageMethodCalls({ ...internal, ...answer })).draft1.keywords).toMatchObject({ "$solace-masked-reply": true });
+    expect(createdEmails(buildSendMessageMethodCalls({ ...external, answersMasked: true })).sent1.keywords).toEqual({ $seen: true });
+  });
+
   it("throws on malformed holds", () => {
     expect(() => buildSendMessageMethodCalls({ ...external, hold: { forSeconds: 0 } })).toThrow("Invalid send time.");
     expect(() => buildSendMessageMethodCalls({ ...external, hold: { forSeconds: 1.5 } })).toThrow("Invalid send time.");
@@ -1317,7 +1326,7 @@ describe("held sends", () => {
     await expect(result).resolves.toBe("canceled");
     expect(request.mock.calls[0][1]).toEqual([["EmailSubmission/set", { accountId: "acc", update: { sub: { undoStatus: "canceled" } } }, "c1"]]);
     expect(request.mock.calls[1][1]).toEqual([["Email/set", {
-      accountId: "acc", update: { copy: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      accountId: "acc", update: { copy: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"]]);
   });
 

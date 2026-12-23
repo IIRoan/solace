@@ -62,4 +62,7 @@ it("keeps a picked address over the one the message asks for", () => {
   act(() => latest.pick("a+orders"));
   expect(latest.selectedIdentity?.email).toBe("alex+orders@solace.test");
   expect(latest.changed).toBe(true);
+  // An autosave may have stored the other sender by now, so switching back is a change to save too.
+  act(() => latest.pick("w+shop"));
+  expect(latest.changed).toBe(true);
 });

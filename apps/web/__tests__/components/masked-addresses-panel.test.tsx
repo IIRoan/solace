@@ -125,12 +125,14 @@ it("says a new address exists when the list can't be read again, and shows it on
   expect(container.textContent).toContain("new.def@solace.test");
 });
 
-it("reads the list again when the next address expires", async () => {
+it("shows an address as expired when its time comes, even while the server can't be reached", async () => {
   stored = [{ ...shop, expiresAt: new Date(Date.now() + 1_100).toISOString() }];
   await act(async () => queryClient.refetchQueries());
   await flush();
   expect(button("Shop").textContent).toContain("On until");
+  client.getMaskedAddresses.mockRejectedValue(new Error("Offline"));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 1_300)));
+  client.getMaskedAddresses.mockImplementation(async () => stored);
   expect(button("Shop").textContent).toContain("Expired");
 });
 
@@ -172,6 +174,16 @@ it("saves a label over what was stored, and refuses one that is too long beside 
   await press("Save");
   expect(client.updateMaskedAddressDetails).toHaveBeenCalledWith({}, shop, expect.objectContaining({ label: "Bookshop", note: "Orders" }));
   expect(container.textContent).toContain("Your addresses");
+});
+
+it("tells an edit from what another device stored since, even once the list was read again", async () => {
+  await press("Shop");
+  stored = stored.map((entry) => (entry.id === "m1" ? { ...entry, details: { label: "Shop", note: "Returns" } } : entry));
+  await act(async () => receives()?.click());
+  await flush();
+  type("Label", "Bookshop");
+  await press("Save");
+  expect(client.updateMaskedAddressDetails).toHaveBeenCalledWith({}, expect.objectContaining({ id: "m1", details: shop.details }), expect.objectContaining({ label: "Bookshop", note: "Orders" }));
 });
 
 it("removes a deleted address from the list", async () => {

@@ -18,6 +18,7 @@ import {
   resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
+  unsubscribeAddress,
 } from "../mail-reply-identity";
 import { resolveComposeSignature } from "../mail-signatures";
 
@@ -154,13 +155,22 @@ describe("isMaskedMailAddress", () => {
 describe("getSenderNotice", () => {
   it("names the real address before answering mail that came to a masked address", () => {
     expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message: received({ to: [{ email: MASKED }] }) })).toBe(
-      "You got this at a masked address, which can't send. Shop will see alex@solace.test.",
+      "You got this at a masked address, which can't send. The recipient will see alex@solace.test.",
     );
   });
 
   it("warns when a list or a Bcc used the masked address, which To never names", () => {
     const message = received({ to: [{ email: "customers@shop.example" }], ...sentTo(MASKED) });
-    expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toContain("Shop will see alex@solace.test");
+    expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toContain("will see alex@solace.test");
+  });
+
+  it("warns when the server noted a masked address, whatever other addresses of the user the mail names", () => {
+    const message = received({ to: [{ email: MASKED }, { email: "ben@example.com" }], cc: [{ email: "alex+orders@solace.test" }], ...sentTo(MASKED) });
+    expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toContain("masked address");
+    expect(resolveMessageReplyRecipients(message, { mode: "reply-all", fromEmail: "alex@solace.test", identities })).toEqual({
+      to: ["hello@shop.example"],
+      cc: ["ben@example.com"],
+    });
   });
 
   it("warns again for a saved reply to such mail, whatever address it was saved with", () => {
@@ -192,6 +202,15 @@ describe("getSenderNotice", () => {
     ];
     for (const message of quiet) expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toBeNull();
   });
+});
+
+it("names the masked address that is on a list, but the real one an unsubscribe email goes out from", () => {
+  const message = received({ to: [{ email: MASKED }] });
+  const url = "https://shop.example/u";
+  expect(unsubscribeAddress(identities, message, { type: "one-click", url })).toBe(MASKED);
+  expect(unsubscribeAddress(identities, message, { type: "mailto", to: "leave@shop.example", subject: "", body: "" })).toBe("alex@solace.test");
+  expect(unsubscribeAddress(identities, received({ to: [{ email: "alex+a@solace.test" }] }), { type: "one-click", url })).toBe("alex+a@solace.test");
+  expect(unsubscribeAddress([], message, { type: "mailto", to: "leave@shop.example", subject: "", body: "" })).toBeNull();
 });
 
 it("names the address an organiser sees when mail to a masked address is declined", () => {

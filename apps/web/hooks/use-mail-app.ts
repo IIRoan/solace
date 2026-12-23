@@ -1926,6 +1926,7 @@ export function useMailApp() {
         references: composeReplyContext?.references,
         previousDraftId,
         hold,
+        answersMasked: composeReplyContext?.answersMasked,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
@@ -1966,7 +1967,7 @@ export function useMailApp() {
       if (composeReplyContext) {
         appendConversationMessage(
           createOptimisticReplyMessage({
-            fromEmail: mailbox.email,
+            fromEmail,
             to: recipients,
             subject: composeSubject.trim(),
             textBody: outgoingText,

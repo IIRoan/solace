@@ -41,7 +41,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useMailAccount,
-  useMailMessage,
+  useComposeSourceMessage,
   useMailRuntime,
 } from "@/lib/mail/use-mail";
 import {
@@ -136,8 +136,7 @@ function ComposeSession({
   const provisioned = accountQuery.data?.provisioned ?? false;
   const runtimeQuery = useMailRuntime(provisioned);
   const runtime = runtimeQuery.data;
-  const sourceMessage =
-    useMailMessage(runtime, params.messageId ?? "").data ?? null;
+  const sourceMessage = useComposeSourceMessage(runtime, params.messageId ?? "");
 
   const [error, setError] = useState<string | null>(params.restore?.error ?? null);
   const [draftSaveStatus, setDraftSaveStatus] =
@@ -186,6 +185,9 @@ function ComposeSession({
     onLoaded: (images) => bodyEditorRef.current?.updateImages(images.loaded, images.failed),
   });
 
+  const answersMasked =
+    params.restore?.answersMasked ??
+    (params.mode !== "forward" && answersMaskedAddress(identities, sourceMessage));
   const hasUserContent =
     // A saved draft moved to another address is an edit even when its text is the same.
     (params.mode === "draft" && identity.changed) ||
@@ -202,7 +204,7 @@ function ComposeSession({
     body,
     htmlBody,
     identityId: selectedIdentityId,
-    answersMasked: params.mode !== "forward" && answersMaskedAddress(identities, sourceMessage),
+    answersMasked,
     draftId: form.draftId,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,
@@ -215,6 +217,7 @@ function ComposeSession({
     runtime,
     mode: params.mode,
     sourceMessage,
+    answersMasked,
     form,
     identityId: selectedIdentityId,
     composeContext,
@@ -297,6 +300,7 @@ function ComposeSession({
               dispatch={dispatch}
               mode={params.mode}
               sourceMessage={sourceMessage}
+              answersMasked={answersMasked}
               identities={identities}
               composeContext={composeContext}
               onChooseIdentity={() => identity.setPickerOpen(true)}

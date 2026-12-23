@@ -65,7 +65,7 @@ const shop: MaskedAddress = {
   expiresAt: null,
   details: { label: "Shop", note: "Orders" },
 };
-const readAt = Date.parse("2026-12-10T10:00:00Z");
+const now = Date.parse("2026-12-10T10:00:00Z");
 let root: Root;
 let container: HTMLDivElement;
 
@@ -74,7 +74,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockState = {
     addresses: [shop],
-    readAt,
+    now,
     loading: false,
     loadFailed: false,
     retry: jest.fn(),
@@ -146,6 +146,15 @@ it("turns an address off, saves its label and deletes it only once confirmed", a
   await act(async () => mockConfirm?.());
   expect(mockState.remove).toHaveBeenCalledWith("m1");
   expect(mockBack).toHaveBeenCalledTimes(2);
+});
+
+it("tells an edit from what another device stored since, even once the list was read again", async () => {
+  render(<MaskedAddressPage pageId={`${MASKED_ADDRESS_PREFIX}m1`} />);
+  mockState = { ...mockState, addresses: [{ ...shop, details: { label: "Shop", note: "Returns" } }] };
+  render(<MaskedAddressPage pageId={`${MASKED_ADDRESS_PREFIX}m1`} />);
+  act(() => mockTyping.get("Label")?.("Bookshop"));
+  await press("Save");
+  expect(mockState.updateDetails).toHaveBeenCalledWith({ address: shop, draft: { label: "Bookshop", note: "Orders" } });
 });
 
 it("cannot turn an expired address on, or edit a label this device can't open", () => {

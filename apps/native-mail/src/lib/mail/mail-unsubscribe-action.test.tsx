@@ -134,6 +134,15 @@ describe("useMailUnsubscribeAction", () => {
     expect(cachedKeyword()).toBe(true);
   });
 
+  it("never swaps a failed POST for mail that would show the real address behind a masked one", async () => {
+    fetchMock.mockResolvedValue({ ok: false });
+    await act(async () => {
+      await expect(run({ ...message, to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }] })).rejects.toThrow();
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(cachedKeyword()).toBeUndefined();
+  });
+
   it("surfaces a failed mailto send instead of opening the sender's page, and marks nothing", async () => {
     fetchMock.mockRejectedValue(new Error("offline"));
     sendMessage.mockRejectedValueOnce(new Error("refused"));

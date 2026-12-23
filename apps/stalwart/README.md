@@ -33,7 +33,7 @@ Run `bun apps/stalwart/tests/probe-local-dmarc.mts` against the built test image
 
 ## Masked addresses
 
-Every account makes and manages its own masked addresses (`x:MaskedEmail`), without administrator or provisioner rights. Stalwart allows five per account unless `maxMaskedAddresses` on the `Email` settings object says otherwise. It refuses mail to an address that is off, expired or deleted, and deleting the account deletes its addresses. Do not give a mail domain a catch-all address: mail to an expired masked address would reach it. `bun apps/stalwart/tests/probe-mail-addresses.mts --assert` checks this, and sending from plus addresses, against the built test image.
+Every account makes and manages its own masked addresses (`x:MaskedEmail`), without administrator or provisioner rights. Stalwart allows five per account unless `maxMaskedAddresses` on the `Email` settings object says otherwise. It refuses mail to an address that is off, expired or deleted, and deleting the account deletes its addresses. An auto-reply to mail at a masked address comes from that address. Do not give a mail domain a catch-all address: mail to an expired masked address would reach it. `bun apps/stalwart/tests/probe-mail-addresses.mts --assert` checks this, and sending from plus addresses, against the built test image.
 
 ## Configuration and rollout
 

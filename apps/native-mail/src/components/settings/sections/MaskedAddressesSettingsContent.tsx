@@ -79,7 +79,7 @@ export function MaskedAddressesSettingsContent() {
                   key={address.id}
                   icon="at-sign"
                   label={maskedAddressTitle(address)}
-                  detail={`${maskedAddressStatusLabel(address, state.readAt, timezone)}\n${address.email}`}
+                  detail={`${maskedAddressStatusLabel(address, state.now, timezone)}\n${address.email}`}
                   chevron
                   onPress={() => navigate(`${MASKED_ADDRESS_PREFIX}${address.id}`)}
                 />
@@ -206,9 +206,11 @@ function MaskedAddressDetails({ address, state }: { address: MaskedAddress; stat
   const { toast } = useToast();
   const timezone = useUserTimezone();
   const back = useSettingsBack();
-  const [draft, setDraft] = useState<MaskedAddressDraft>(address.details ?? EMPTY_DRAFT);
+  // Edits are told apart from what was here on opening, whatever a later refresh brings.
+  const [opened] = useState(address);
+  const [draft, setDraft] = useState<MaskedAddressDraft>(opened.details ?? EMPTY_DRAFT);
   const [submitted, setSubmitted] = useState(false);
-  const expired = maskedAddressStatus(address, state.readAt) === "expired";
+  const expired = maskedAddressStatus(address, state.now) === "expired";
   const saveFailed = (error: unknown) =>
     toast(maskedAddressErrorMessage(error, MASKED_ADDRESS_LABELS.saveFailed), "error");
 
@@ -221,7 +223,7 @@ function MaskedAddressDetails({ address, state }: { address: MaskedAddress; stat
   const save = () => {
     setSubmitted(true);
     if (Object.keys(validateMaskedAddressDraft(draft)).length > 0) return;
-    state.updateDetails({ address, draft }).then(back, saveFailed);
+    state.updateDetails({ address: opened, draft }).then(back, saveFailed);
   };
   const remove = () =>
     state.remove(address.id).then(back, () => toast(MASKED_ADDRESS_LABELS.deleteFailed, "error"));
@@ -237,7 +239,7 @@ function MaskedAddressDetails({ address, state }: { address: MaskedAddress; stat
         <SheetGroup>
           <SheetItem
             label={address.email}
-            detail={maskedAddressStatusLabel(address, state.readAt, timezone)}
+            detail={maskedAddressStatusLabel(address, state.now, timezone)}
             accessory="copy"
             onPress={copy}
             accessibilityLabel={`Copy ${address.email}`}
@@ -253,7 +255,7 @@ function MaskedAddressDetails({ address, state }: { address: MaskedAddress; stat
           />
         </SheetGroup>
       </SheetSection>
-      {address.details ? (
+      {opened.details ? (
         <>
           <MaskedAddressFields draft={draft} submitted={submitted} onChange={setDraft} />
           <SheetButton label="Save" onPress={save} pending={state.saving} />

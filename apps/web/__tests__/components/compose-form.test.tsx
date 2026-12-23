@@ -363,7 +363,7 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     const notice = () => document.getElementById(from()?.getAttribute("aria-describedby") ?? "")?.textContent;
     const masked = { id: "m", subject: "Order", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.onl" }] };
     act(() => getMailComposeBridge()?.seedReply(masked, "Hello"));
-    expect(notice()).toBe("You got this at a masked address, which can't send. Shop will see alex@solace.onl.");
+    expect(notice()).toBe("You got this at a masked address, which can't send. The recipient will see alex@solace.onl.");
     act(() => getMailComposeBridge()?.openNewCompose());
     expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openDraftEditor({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));

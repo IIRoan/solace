@@ -198,6 +198,7 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   previousDraftId?: string;
   /** RFC 4865 hold: an undo window or a scheduled release. */
   hold?: MailSendHold;
+  answersMasked?: boolean;
 };
 
 export type JmapDraft = OutgoingEmailHeaders & {
@@ -261,10 +262,12 @@ export function buildSendMessageMethodCalls(
   }
   if (input.submissionToken && !/^[a-f0-9]{32}$/.test(input.submissionToken)) throw new Error("Invalid submission reference.");
   const holdParams = holdParameters(input);
-  const scheduledKeyword =
-    input.hold && "until" in input.hold && input.submissionToken
+  const heldKeywords = {
+    ...(input.hold && "until" in input.hold && input.submissionToken
       ? { [scheduledSendKeyword(input.submissionToken)]: true }
-      : {};
+      : {}),
+    ...(input.hold && input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}),
+  };
   const mailFromParams = {
     ...(input.submissionToken ? { ENVID: input.submissionToken } : {}),
     ...holdParams,
@@ -289,7 +292,7 @@ export function buildSendMessageMethodCalls(
     ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
     ...(input.references?.length ? { references: input.references } : {}),
   };
-  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : scheduledKeyword;
+  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : heldKeywords;
   const create: Record<string, unknown> = {
     draft1: {
       mailboxIds: { [input.draftsMailboxId]: true },
@@ -319,7 +322,7 @@ export function buildSendMessageMethodCalls(
     if (input.sentMailboxId) {
       create[SENT_COPY_CREATION_ID] = {
         mailboxIds: { [input.sentMailboxId]: true },
-        keywords: { $seen: true, ...scheduledKeyword },
+        keywords: { $seen: true, ...heldKeywords },
         ...threading,
         ...headers,
         ...buildPgpMimeContentFields(input.sentCopyCiphertext),
@@ -1112,7 +1115,8 @@ export async function moveCanceledJmapCopyToDrafts(input: {
   const moved = await input.request(MAIL_CAPABILITIES, [
     ["Email/set", {
       accountId: input.mailAccountId,
-      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, keywords: { $draft: true, $seen: true } } },
+      // Its other keywords stay, because one says that the draft answers a masked address.
+      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"],
   ]);
   assertSuccessfulJmapResponses(moved, "Move to Drafts");

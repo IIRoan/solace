@@ -1547,7 +1547,7 @@ describe("MessageReader — reply bar", () => {
     expandReplyBar();
     const textarea = container.querySelector("textarea[aria-label*='Reply to']");
     const notice = document.getElementById(textarea?.getAttribute("aria-describedby") ?? "");
-    expect(notice?.textContent).toBe("You got this at a masked address, which can't send. Alice Smith will see bob@solace.test.");
+    expect(notice?.textContent).toBe("You got this at a masked address, which can't send. The recipient will see bob@solace.test.");
   });
 
   it("accepts text input in reply bar", () => {

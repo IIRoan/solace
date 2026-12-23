@@ -10,6 +10,7 @@ import {
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 import {
+  isPlusSender,
   listMailSenders,
   parsePlusSenderInput,
   plusSenderBase,
@@ -22,11 +23,12 @@ import { COMPOSE_MENU_CLASS, ComposeMenuHeading, ComposeMenuNote } from "./compo
 const PILL_CLASS =
   "inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-full pl-1 pr-2 text-sm";
 
-function IdentityLabel({ name, email }: { name?: string | null; email: string }) {
+function IdentityLabel({ name, email, plus }: { name?: string | null; email: string; plus: boolean }) {
   return (
     <>
-      <span className="truncate text-foreground">{name || email}</span>
-      {name ? <span className="hidden truncate text-muted-foreground sm:inline">{email}</span> : null}
+      {/* A phone has room for one of them, and only the address tells a plus address from the usual one. */}
+      <span className={cn("truncate text-foreground", name && plus && "hidden sm:inline")}>{name || email}</span>
+      {name ? <span className={cn("truncate text-muted-foreground", plus ? "text-foreground sm:text-muted-foreground" : "hidden sm:inline")}>{email}</span> : null}
     </>
   );
 }
@@ -125,7 +127,7 @@ export function ComposeFromPicker({
     return (
       <span id={id} className={cn(PILL_CLASS, "text-muted-foreground")}>
         <SenderAvatar name={selected?.name || email} email={email} className="size-6 shrink-0" />
-        <IdentityLabel name={selected?.name} email={email} />
+        <IdentityLabel name={selected?.name} email={email} plus={isPlusSender(selected?.id ?? "")} />
       </span>
     );
   }
@@ -152,7 +154,7 @@ export function ComposeFromPicker({
           )}
         >
           <SenderAvatar name={selected?.name || email} email={email} className="size-6 shrink-0" />
-          <IdentityLabel name={selected?.name} email={email} />
+          <IdentityLabel name={selected?.name} email={email} plus={isPlusSender(selected?.id ?? "")} />
           <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </PopoverTrigger>

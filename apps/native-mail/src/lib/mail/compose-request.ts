@@ -12,6 +12,8 @@ export interface ComposeRestore {
   draftId: string | null;
   identityId?: string | null;
   sendAt?: string | null;
+  /** The message answers mail from a masked address, which its copy in memory can't show by itself. */
+  answersMasked?: boolean;
   /** A failed send keeps its scope, so sending again confirms a message the server may already have. */
   sendScope?: string;
   error?: string;

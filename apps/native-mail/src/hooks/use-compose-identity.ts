@@ -44,6 +44,7 @@ export function useComposeIdentity({
   initialIdentityId = null,
 }: ComposeIdentityInput) {
   const [pickedIdentityId, setPickedIdentityId] = useState<string | null>(initialIdentityId);
+  const [changed, setChanged] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const identities = runtime?.pickerIdentities ?? NO_IDENTITIES;
   const suggestedIdentityId =
@@ -57,6 +58,7 @@ export function useComposeIdentity({
   );
 
   const pick = (id: string) => {
+    if (id !== selectedIdentityId) setChanged(true);
     setPickedIdentityId(id);
     setPickerOpen(false);
   };
@@ -65,8 +67,8 @@ export function useComposeIdentity({
     identities,
     selectedIdentityId,
     selectedIdentity,
-    /** The user moved this message to another address than the one it opened with. */
-    changed: selectedIdentityId !== suggestedIdentityId,
+    /** The user switched the sender, even if back again: an autosave in between stored the other one. */
+    changed,
     composeContext,
     pickerOpen,
     setPickerOpen,

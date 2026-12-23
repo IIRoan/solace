@@ -18,10 +18,12 @@ import {
 } from "../../../packages/calendar-core/src/mail-masked-addresses.ts";
 import { isMaskedMailAddress } from "../../../packages/calendar-core/src/mail-sender.ts";
 import { getOriginalRecipient, type MailSimpleLoginFields } from "../../../packages/calendar-core/src/mail-simplelogin.ts";
+import { MASKED_REPLY_KEYWORD } from "../../../packages/calendar-core/src/mail-reply-identity.ts";
 import type { JmapMethodCallLike } from "../../../packages/calendar-core/src/mail-server-policy.ts";
 import { CORE, getSession, jmapClient, MAIL, PASSWORD, waitUntil, withTarget } from "./probe-subject-search.mts";
 
 const SUBMISSION = "urn:ietf:params:jmap:submission";
+const VACATION = "urn:ietf:params:jmap:vacationresponse";
 const LIMIT = 100;
 const EXPIRES_IN_MS = 12_000;
 const SCHEDULED_IN_MS = 4_000;
@@ -60,7 +62,7 @@ async function openMailbox(base: string, user: string) {
       method: "POST",
       headers: { Authorization: `Basic ${btoa(`${user}:${PASSWORD}`)}`, "Content-Type": "application/json" },
       body: JSON.stringify({ using, methodCalls }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
@@ -134,7 +136,7 @@ async function probePlusAddresses(alex: Mailbox, mira: Mailbox) {
   await alex.send("plus", MIRA, plus);
   const delivered = await mira.received("plus");
 
-  const held = await alex.send("plus held", MIRA, { ...plus, hold: { forSeconds: 600 }, submissionToken: "a".repeat(32) });
+  const held = await alex.send("plus held", MIRA, { ...plus, answersMasked: true, hold: { forSeconds: 600 }, submissionToken: "a".repeat(32) });
   const canceled = await cancelHeldJmapSubmission({
     mailAccountId: alex.accountId,
     submissionAccountId: alex.accountId,
@@ -161,6 +163,7 @@ async function probePlusAddresses(alex: Mailbox, mira: Mailbox) {
   return {
     fromAndReturnPathMatch: delivered.from[0]?.email === plus.fromEmail && delivered["header:Return-Path:asRaw"].trim() === `<${plus.fromEmail}>`,
     heldCanBeUndone: canceled === "canceled" && undone?.from[0]?.email === plus.fromEmail,
+    undoneKeepsTheMaskedWarning: undone?.keywords[MASKED_REPLY_KEYWORD] === true && undone.keywords.$draft === true,
     scheduledKeepsSender:
       !early &&
       scheduled.from[0]?.email === plus.fromEmail &&
@@ -208,8 +211,12 @@ async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, deleteAlex: ()
   await sleep(Math.max(0, expiresBy - Date.now()));
   const expiredRefused = await mira.refused("expiring off", expiringAddress);
   await enable(true);
+  await alex.request([CORE, VACATION], [
+    ["VacationResponse/set", { accountId: alex.accountId, update: { singleton: { isEnabled: true, subject: "Away", textBody: "Probe." } } }, "0"],
+  ]);
   await mira.send("masked on again", address);
   await alex.received("masked on again");
+  const autoReply = await mira.received("Away");
 
   const room = LIMIT - (await alex.maskedList()).length;
   const fill = await alex.masked<SetResult>([
@@ -235,6 +242,7 @@ async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, deleteAlex: ()
     expiredNotDelivered: expiredRefused && !subjects.includes("expiring off"),
     deletedNotDelivered: deletedRefused && !subjects.includes("masked deleted"),
     privateToTheAccount: others.list === undefined && !taken.destroyed?.length,
+    autoReplyHidesTheMailbox: autoReply.from[0]?.email === address && autoReply["header:Return-Path:asRaw"].trim() !== `<${ALEX}>`,
     cannotSend: asSender.includes("won't send from"),
     limitEnforced: Object.keys(fill.created ?? {}).length === room && over.notCreated?.new?.type === "overQuota",
     deletable: removed.destroyed?.includes(plain) ?? false,

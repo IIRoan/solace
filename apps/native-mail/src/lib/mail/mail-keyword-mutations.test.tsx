@@ -18,7 +18,7 @@ import type {
   MailboxMessagesPage,
 } from "./mail-message-cache";
 import type { JmapEmailMessage } from "./types";
-import { useMailMessage, useMailMutations } from "./use-mail";
+import { useComposeSourceMessage, useMailMessage, useMailMutations } from "./use-mail";
 
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
@@ -92,6 +92,10 @@ function LoadingReader() {
   );
 }
 
+function ComposeSource() {
+  return <p>{useComposeSourceMessage(runtime, "a")?.subject ?? "None"}</p>;
+}
+
 function PaginatedInbox() {
   const pages = useInfiniteQuery({
     queryKey: QUERY_KEYS.mailMessages("inbox"),
@@ -152,6 +156,17 @@ describe("mail keyword mutations against stale reads", () => {
     await act(async () => root.unmount());
     await closeSessionData();
     queryClient.clear();
+  });
+
+  it("keeps the draft compose was opened on when the server replaced it", async () => {
+    mockGetMessagesByIds.mockResolvedValueOnce([{ id: "a", subject: "Draft from a plus address" }]);
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><ComposeSource /></QueryClientProvider>));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(container.textContent).toBe("Draft from a plus address");
+    // The next sync finds that the autosave replaced this copy.
+    await act(async () => queryClient.refetchQueries({ queryKey: QUERY_KEYS.mailMessage("a") }));
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessage("a"))).toBeNull();
+    expect(container.textContent).toBe("Draft from a plus address");
   });
 
   it("stars the selection in one mutation and updates both list and detail caches", async () => {

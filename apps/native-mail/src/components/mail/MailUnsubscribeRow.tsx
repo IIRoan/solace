@@ -8,11 +8,11 @@ import {
 } from "react-native";
 import {
   describeMailUnsubscribe,
-  findMailSender,
   getMailUnsubscribe,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
   resolveMessageReplyFrom,
+  unsubscribeAddress,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
@@ -47,7 +47,7 @@ export function MailUnsubscribeRow({
     : done
       ? MAIL_UNSUBSCRIBE_LABELS.done
       : MAIL_UNSUBSCRIBE_LABELS.action;
-  const address = findMailSender(identities, replyFrom?.identityId)?.email ?? "your address";
+  const address = unsubscribeAddress(identities, message, first) ?? "your address";
 
   const confirm = () => {
     Alert.alert(MAIL_UNSUBSCRIBE_LABELS.title, describeMailUnsubscribe(first, address), [

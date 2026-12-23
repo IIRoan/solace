@@ -93,7 +93,7 @@ export function MaskedAddressesPanel({
           key={open.id}
           address={open}
           state={state}
-          status={maskedAddressStatusLabel(open, state.readAt, zone)}
+          status={maskedAddressStatusLabel(open, state.now, zone)}
           onClose={() => setOpenId(null)}
         />
       </PaletteView>
@@ -151,8 +151,8 @@ function MaskedAddressList({
               key={address.id}
               label={maskedAddressTitle(address)}
               description={address.email}
-              value={maskedAddressStatusLabel(address, state.readAt, timezone)}
-              muted={maskedAddressStatus(address, state.readAt) !== "on"}
+              value={maskedAddressStatusLabel(address, state.now, timezone)}
+              muted={maskedAddressStatus(address, state.now) !== "on"}
               onClick={() => onOpen(address.id)}
             />
           ))}
@@ -275,16 +275,18 @@ function MaskedAddressDetails({
   onClose: () => void;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState<MaskedAddressDraft>(address.details ?? EMPTY_DRAFT);
+  // Edits are told apart from what was here on opening, whatever a later refresh brings.
+  const [opened] = useState(address);
+  const [draft, setDraft] = useState<MaskedAddressDraft>(opened.details ?? EMPTY_DRAFT);
   const [submitted, setSubmitted] = useState(false);
-  const expired = maskedAddressStatus(address, state.readAt) === "expired";
+  const expired = maskedAddressStatus(address, state.now) === "expired";
   const saveFailed = (error: unknown) =>
     toast.error(maskedAddressErrorMessage(error, MASKED_ADDRESS_LABELS.saveFailed));
 
   const save = () => {
     setSubmitted(true);
     if (state.saving || Object.keys(validateMaskedAddressDraft(draft)).length > 0) return;
-    state.updateDetails({ address, draft }).then(onClose, saveFailed);
+    state.updateDetails({ address: opened, draft }).then(onClose, saveFailed);
   };
   const confirmDelete = () =>
     confirmActionToast({
@@ -332,7 +334,7 @@ function MaskedAddressDetails({
         />
       </PaletteSection>
       <div className="mt-3">
-        {address.details ? (
+        {opened.details ? (
           <MaskedAddressFields id={id} draft={draft} submitted={submitted} onChange={setDraft} />
         ) : (
           <p className="py-2 text-[13px] leading-[1.35] text-muted-foreground">
@@ -344,7 +346,7 @@ function MaskedAddressDetails({
         <PaletteButton variant="destructive" className="mr-auto" loading={state.removing} onClick={confirmDelete}>
           Delete
         </PaletteButton>
-        {address.details ? (
+        {opened.details ? (
           <PaletteButton type="submit" variant="primary" loading={state.saving}>
             Save
           </PaletteButton>

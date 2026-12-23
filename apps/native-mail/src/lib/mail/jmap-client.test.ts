@@ -268,7 +268,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
     expect(cancel.methodCalls[0]).toEqual(["EmailSubmission/set", { accountId: "acc1", update: { sub1: { undoStatus: "canceled" } } }, "c1"]);
     expect(parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0][1]).toEqual({
       accountId: "acc1",
-      update: { copy1: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      update: { copy1: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     });
     expect(parseJmapRequest(fetcher.mock.calls[2][1]).methodCalls[0][1]).toEqual({ accountId: "acc1", filter: { undoStatus: "pending" }, limit: 100 });
   });

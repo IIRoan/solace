@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   nextMaskedAddressExpiry,
@@ -22,6 +23,19 @@ type Connection = {
   session: JmapSession;
 };
 
+/** The time to measure expiry against, moved on when the next address expires, with or without a connection. */
+function useExpiryClock(addresses: MaskedAddress[], readAt: number): number {
+  const [passedAt, setPassedAt] = useState(0);
+  const now = Math.max(readAt, passedAt);
+  useEffect(() => {
+    const wait = nextMaskedAddressExpiry(addresses, Date.now());
+    if (wait === false) return;
+    const timer = setTimeout(() => setPassedAt(Date.now()), wait);
+    return () => clearTimeout(timer);
+  }, [addresses, now]);
+  return now;
+}
+
 /** The account's masked addresses with their labels opened; the list stays in memory only. */
 export function useMaskedAddresses(connection: Connection | null, queryKey: QueryKey) {
   const queryClient = useQueryClient();
@@ -42,9 +56,9 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
       return client.getMaskedAddresses(session);
     },
     enabled: connection !== null,
-    // Read again when the next address expires, so an open list never shows it as working.
-    refetchInterval: ({ state }) => nextMaskedAddressExpiry(state.data ?? NO_ADDRESSES, Date.now()),
   });
+  const addresses = query.data ?? NO_ADDRESSES;
+  const now = useExpiryClock(addresses, query.dataUpdatedAt);
   const create = useMutation({
     mutationFn: async (input: MaskedAddressDraft & { expiry: MaskedAddressExpiry }) => {
       const { client, session } = connected();
@@ -85,9 +99,9 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
   });
 
   return {
-    addresses: query.data ?? NO_ADDRESSES,
-    /** When the list was read, which is what "expired" is measured against. */
-    readAt: query.dataUpdatedAt,
+    addresses,
+    /** What "expired" is measured against. */
+    now,
     loading: query.isPending,
     loadFailed: query.isLoadingError,
     /** The last read failed, so an address made since may be missing from the list. */

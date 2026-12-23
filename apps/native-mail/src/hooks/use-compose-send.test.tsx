@@ -144,6 +144,7 @@ function Composer({
     runtime,
     mode,
     sourceMessage: original,
+    answersMasked: mode === "draft",
     form: {
       ...INITIAL_COMPOSE_FORM,
       to: recipient,
@@ -317,12 +318,21 @@ describe("native reply send headers", () => {
         attachments: [attachment],
         identityId: "self",
         sendAt: null,
+        answersMasked: false,
         draftId: "draft-latest",
         sendScope: "compose:test-session",
         error: "Over quota",
       },
     });
     expect(isMailSendScopeOpen("compose:test-session")).toBe(true);
+  });
+
+  it("remembers that a reopened draft answers a masked address when its send fails", async () => {
+    mockSendMessage.mockRejectedValueOnce(new Error("Offline"));
+    const submitted = await send("draft");
+    expect(submitted).toMatchObject({ answersMasked: true });
+    (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: undefined, restore: { answersMasked: true } });
   });
 
   it("keeps the time a failed message was scheduled for", async () => {
@@ -647,6 +657,7 @@ describe("native reply send headers", () => {
         attachments: [attachment],
         identityId: "self",
         sendAt: null,
+        answersMasked: false,
         draftId: "reply",
       },
     });

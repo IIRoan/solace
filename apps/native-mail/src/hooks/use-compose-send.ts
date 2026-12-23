@@ -64,6 +64,7 @@ type ComposeSendInput = {
   runtime: MailRuntime | undefined;
   mode: ComposeMode | undefined;
   sourceMessage: JmapEmailMessage | null;
+  answersMasked: boolean;
   form: ComposeFormState;
   identityId: string | null;
   composeContext: ReturnType<typeof resolveComposeContext>;
@@ -125,6 +126,7 @@ export function useComposeSend({
   runtime,
   mode,
   sourceMessage,
+  answersMasked,
   form,
   identityId,
   composeContext,
@@ -223,6 +225,7 @@ export function useComposeSend({
           attachments,
           identityId,
           sendAt: sendAt ?? null,
+          answersMasked,
           draftId,
           ...failure,
         },
@@ -333,6 +336,7 @@ export function useComposeSend({
         sentCopyCiphertext,
         inReplyTo: replyContext?.inReplyTo,
         references: replyContext?.references,
+        answersMasked,
         hold,
       };
       await sendComposedMessage(queryClient, runtime, submission)

@@ -127,6 +127,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     runtime,
     mode: undefined,
     sourceMessage: null,
+    answersMasked: false,
     form,
     identityId: "self",
     composeContext: resolveComposeContext(runtime),

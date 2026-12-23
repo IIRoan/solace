@@ -65,6 +65,13 @@ describe("masked address labels", () => {
     expect(address?.details).toEqual({ label: "Shop", note: "Order 12" });
   });
 
+  it("open again at their longest, in any script", async () => {
+    const cipher = createMailboxNameCipher(aesGcm, await newKey()).withAad(MASKED_ADDRESS_DETAILS_AAD);
+    const details = { label: "漢".repeat(MASKED_ADDRESS_LIMITS.label), note: "漢".repeat(MASKED_ADDRESS_LIMITS.note) };
+    const [address] = await readMaskedAddresses({ list: [record({ description: await sealMaskedAddressDetails(details, null, cipher) })] }, cipher);
+    expect(address?.details).toEqual(details);
+  });
+
   it("keep keys a newer client added", async () => {
     const cipher = createMailboxNameCipher(aesGcm, await newKey()).withAad(MASKED_ADDRESS_DETAILS_AAD);
     const newer = await cipher.seal(JSON.stringify({ label: "Shop", note: "", site: "shop.example" }));
