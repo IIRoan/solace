@@ -160,7 +160,8 @@ export async function saveOutgoingMessage(message: OutgoingContent): Promise<voi
       return { ...attachment, file };
     };
     const attachments = await Promise.all(message.attachments.map(storeAttachment));
-    const edited = Boolean(attempt && previous && (previous.edited || !isSameContent(previous, message)));
+    // Without its previous copy nobody can tell whether the version that may be out is this one.
+    const edited = attempt !== null && (!previous || previous.edited || !isSameContent(previous, message));
     await writeMessage(userId, { ...message, attachments, attempt, edited });
     await keepOnlyFiles(name, attachments);
   });

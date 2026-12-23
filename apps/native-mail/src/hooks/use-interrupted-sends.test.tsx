@@ -316,6 +316,18 @@ describe("a message that was being sent when the app ended", () => {
     await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toHaveLength(1); });
   });
 
+  it("counts as changed when its previous copy could not be read", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      const read = jest.spyOn(legacyFileSystem, "readAsStringAsync").mockRejectedValueOnce(new Error("Device is locked"));
+      await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
+      read.mockRestore();
+    });
+    await launch({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("An earlier version was sent, without your last changes.");
+  });
+
   it("goes away for good once it is discarded", async () => {
     await inAnEarlierLaunch(submit);
     await launch({ online: false, accepted: false });
