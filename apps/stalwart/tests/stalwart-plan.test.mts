@@ -57,10 +57,12 @@ describe("AlertPlanTests", () => {
   });
 
   // A replica that delivers mail its peer queued can take its own count below zero, which reads as 2^64.
-  it("a queue count below zero is not a backlog", () => {
+  it("a queue count below zero is not a backlog, a dozen waiting messages are", () => {
     const queue = alerts.filter(([, { condition }]) => condition.else.includes("queue.count"));
     assert.equal(queue.length, 3);
     for (const [id, { condition }] of queue) assert.ok(condition.else.endsWith(QUEUE_LIMIT), id);
+    const limits = queue.map(([, { condition }]) => condition.else.match(/metric\('queue\.count'\) > (\d+)/)?.[1]);
+    assert.deepEqual(limits, ["10", "10", "20"], "email, A and B must notice a stall at this mail volume");
   });
 
   it("no two alerts match the same stored alert", () => {

@@ -74,14 +74,14 @@ await withTarget(values.image, async ({ base, network, server }) => {
   assert.deepEqual({ created, destroyed, failed }, { created: 0, destroyed: 0, failed: 0 }, "applying the plan again must change nothing");
   assert.equal(apply({ STALWART_TOKEN }, emailOnly).destroyed, discordAlerts, "removing the webhook must restore the email alerts alone");
 
-  // The address a mail was delivered to decides the masked address warning, so only Stalwart may note it.
+  // The address a mail was delivered to decides the masked address warning, so mail from outside may not bring its own note.
   const recipient = "operator+note@solace.test";
   const forged = ["From: sender@remote.invalid", "To: undisclosed-recipients:;", "Subject: note", "X-Original-To: forged@solace.test", "", "Probe.", ""].join("\r\n");
   const smtp = [`smtp://${server}:25/mail.remote.invalid`, "--mail-from", "sender@remote.invalid", "--mail-rcpt", recipient, "--upload-file", "-"];
   const sent = spawnSync("podman", ["exec", "-i", server, "curl", "-sS", ...smtp], { input: forged, encoding: "utf8", timeout: 60_000 });
   assert.equal(sent.status, 0, `delivery failed: ${sent.stderr}`);
   const accountId = (await getSession(base, "operator@solace.test")).primaryAccounts[MAIL];
-  const jmap = jmapClient(base, [CORE, MAIL], "operator@solace.test");
+  const jmap = jmapClient(base, [CORE, MAIL, "urn:stalwart:jmap"], "operator@solace.test");
   const property = "header:X-Original-To:asRaw:all";
   const [delivered] = await waitUntil(async () => {
     const [, { list }] = await jmap(
@@ -91,7 +91,12 @@ await withTarget(values.image, async ({ base, network, server }) => {
     assert.equal(list.length, 1);
     return list;
   });
-  assert.deepEqual((delivered[property] as string[]).map((value) => value.trim().replace(/^<|>$/g, "")), [recipient], "a sender chose the noted address");
+  assert.deepEqual((delivered[property] as string[]).map((value) => value.trim().replace(/^<|>$/g, "")), [recipient], "an outside sender chose the noted address");
+
+  const addresses = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`masked${index}`, {}]));
+  const [masked] = await jmap(["x:MaskedEmail/set", { accountId, create: addresses }]);
+  assert.equal(Object.keys(masked.created ?? {}).length, 100);
+  assert.deepEqual(Object.values(masked.notCreated ?? {}).map(({ type }) => type), ["overQuota"]);
 
   for (const method of FORBIDDEN) {
     const response = await fetch(`${base}/jmap/`, {
@@ -104,4 +109,4 @@ await withTarget(values.image, async ({ base, network, server }) => {
     assert.deepEqual([name, result.type], ["error", "forbidden"], method);
   }
 });
-console.log("The plan applies with its own key, applying it again changes nothing, and a sender cannot forge the noted address.");
+console.log("The plan applies with its own key, applying it again changes nothing, and outside mail cannot forge the noted address.");

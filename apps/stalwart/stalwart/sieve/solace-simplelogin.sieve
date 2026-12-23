@@ -4,7 +4,7 @@ require ["variables", "editheader", "relational", "comparator-i;ascii-numeric", 
 deleteheader "X-Solace-SimpleLogin";
 deleteheader "X-Solace-Original-From";
 
-# Stalwart notes the address mail was delivered to in this header, so a sender may not.
+# Stalwart notes the address mail was delivered to in this header, so mail from outside may not bring its own.
 deleteheader "X-Original-To";
 
 # DKIM-aligned simplelogin.co forward whose replies can only go to reverse aliases.
