@@ -13,6 +13,7 @@ jest.mock("lucide-react", () => ({
   ShieldAlert: () => <span data-icon="shield-alert" />,
   Lock: () => <span data-icon="lock" />,
   Info: () => <span data-icon="info" />,
+  KeyRound: () => <span data-icon="key-round" />,
 }));
 
 const mockReview = jest
@@ -167,6 +168,39 @@ it.each([
   expect(container.querySelector(`[data-icon="${icon}"]`)).not.toBeNull();
   expect(container.textContent).toContain(label);
   expect(container.textContent).toContain(detail);
+  act(() => root.unmount());
+});
+
+it.each([
+  ["a Solace sender", { kind: "unpinned" }, "alice@solace.test", null, "shield-alert", "Encrypted, not signed"],
+  ["a Solace sender with a saved key", { kind: "pinned" }, "alice@solace.test", null, "shield-alert", "Encrypted, not signed"],
+  ["an automatic reply", { kind: "pinned" }, "alice@solace.test", "auto-replied", "key-round", "Automatic message, not signed"],
+] as const)("names unsigned mail from %s on the button and explains it", (_name, senderKeyTrustState, email, autoSubmitted, icon, label) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <MailSecurityBadge
+        messageState="pgp_mime"
+        accountEncryptedAtRest
+        readState="decrypted"
+        signatureVerificationState="not_signed"
+        senderKeyTrustState={senderKeyTrustState}
+        message={{ from: [{ email }], to: [{ email: "bob@solace.test" }], "header:Auto-Submitted:asText": autoSubmitted }}
+      />,
+    ),
+  );
+  expect(container.querySelector(`button [data-icon="${icon}"]`)).not.toBeNull();
+  expect(container.querySelector("button")?.textContent).toBe(label);
+  expect(container.textContent).toContain("the sender is not confirmed");
+  act(() => root.unmount());
+});
+
+it("adds nothing to unsigned outside mail, which is encrypted after receipt", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<MailSecurityBadge messageState="pgp_mime" accountEncryptedAtRest readState="decrypted" signatureVerificationState="not_signed" senderKeyTrustState={{ kind: "not_applicable" }} message={{ from: [{ email: "sam@example.com" }] }} />));
+  expect(container.innerHTML).toBe("");
   act(() => root.unmount());
 });
 

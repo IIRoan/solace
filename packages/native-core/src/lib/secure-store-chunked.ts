@@ -1,8 +1,19 @@
 import { COOKIE_STORE_KEY, BA_CHUNK_MARKER } from "./auth-storage-keys";
+import { SECURE_STORE_KEYS } from "./constants";
 import * as SecureStore from "expo-secure-store";
 import { getFallbackSessionToken } from "./session-token-fallback";
 
 const LEGACY_CHUNK_SIZE = 1800;
+
+/** Readable only while this phone is unlocked, and never part of a backup or a transfer to another phone. */
+export const DEVICE_ONLY: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+/** Only for keys no password envelope is known to hold: they may be the only copy, so a phone backup keeps them. */
+export const KEPT_IN_BACKUPS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED,
+};
 
 function legacyChunkKey(baseKey: string, index: number) {
   return `${baseKey}_${index}`;
@@ -132,6 +143,49 @@ async function deleteBaChunks(baseKey: string, marker: BaChunkMarker) {
   );
 }
 
+/** One keychain update writes the same value with the new class, so an interruption leaves the item whole; false when it is missing. */
+export function setSecureItemClass(
+  key: string,
+  options: SecureStore.SecureStoreOptions,
+): boolean {
+  const value = SecureStore.getItem(key);
+  if (value === null) return false;
+  SecureStore.setItem(key, value, options);
+  return true;
+}
+
+/** Moves every item of a value on its own; writing the value again would empty its first item before the chunks. */
+export function setChunkedSecureValueClass(
+  baseKey: string,
+  options: SecureStore.SecureStoreOptions,
+): void {
+  const raw = SecureStore.getItem(baseKey);
+  const legacyCount = parseLegacyChunkCount(raw) ?? 0;
+  for (let i = 0; i < legacyCount; i += 1) {
+    if (!setSecureItemClass(legacyChunkKey(baseKey, i), options)) break;
+  }
+  const marker = parseBaChunkMarker(raw);
+  for (const { count, slot } of marker ? baChunkGroups(marker) : []) {
+    for (let i = 0; i < count; i += 1) {
+      if (!setSecureItemClass(baChunkKey(baseKey, slot, i), options)) break;
+    }
+  }
+  setSecureItemClass(baseKey, options);
+}
+
+/** Moves this device's encryption keys between the two classes; false when it could not finish and must run again. */
+export function setDeviceKeyClass(heldByEnvelope: boolean): boolean {
+  const options = heldByEnvelope ? DEVICE_ONLY : KEPT_IN_BACKUPS;
+  try {
+    setSecureItemClass(SECURE_STORE_KEYS.E2EE_DEVICE_ID, options);
+    setChunkedSecureValueClass(SECURE_STORE_KEYS.E2EE_PRIVATE_KEY, options);
+    setChunkedSecureValueClass(SECURE_STORE_KEYS.E2EE_DEVICE_KEYS, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Read Better Auth/legacy chunked values; bare digit meta must never surface raw or Better Auth sets properties on 1 and crashes. */
 export function getChunkedSecureValueSync(baseKey: string) {
   try {
@@ -168,18 +222,19 @@ export function setChunkedSecureValueSync(baseKey: string, value: string) {
   const previousBaMarker = parseBaChunkMarker(previousRaw);
 
   if (value.length <= LEGACY_CHUNK_SIZE) {
-    SecureStore.setItem(baseKey, value);
+    SecureStore.setItem(baseKey, value, DEVICE_ONLY);
   } else {
-    SecureStore.setItem(baseKey, "");
+    SecureStore.setItem(baseKey, "", DEVICE_ONLY);
     const count = Math.ceil(value.length / LEGACY_CHUNK_SIZE);
     for (let i = 0; i < count; i += 1) {
       const start = i * LEGACY_CHUNK_SIZE;
       SecureStore.setItem(
         `${baseKey}.${i}`,
         value.slice(start, start + LEGACY_CHUNK_SIZE),
+        DEVICE_ONLY,
       );
     }
-    SecureStore.setItem(baseKey, `${BA_CHUNK_MARKER}${count}`);
+    SecureStore.setItem(baseKey, `${BA_CHUNK_MARKER}${count}`, DEVICE_ONLY);
   }
 
   if (previousLegacyCount) {
@@ -224,24 +279,33 @@ async function joinChunks(baseKey: string, raw: string | null) {
   return raw;
 }
 
-export async function writeChunkedSecureValue(baseKey: string, value: string) {
+export async function writeChunkedSecureValue(
+  baseKey: string,
+  value: string,
+  options: SecureStore.SecureStoreOptions = DEVICE_ONLY,
+) {
   const previousRaw = await SecureStore.getItemAsync(baseKey);
   const previousLegacyCount = parseLegacyChunkCount(previousRaw);
   const previousBaMarker = parseBaChunkMarker(previousRaw);
 
   if (value.length <= LEGACY_CHUNK_SIZE) {
-    await SecureStore.setItemAsync(baseKey, value);
+    await SecureStore.setItemAsync(baseKey, value, options);
   } else {
-    await SecureStore.setItemAsync(baseKey, "");
+    await SecureStore.setItemAsync(baseKey, "", options);
     const count = Math.ceil(value.length / LEGACY_CHUNK_SIZE);
     for (let i = 0; i < count; i += 1) {
       const start = i * LEGACY_CHUNK_SIZE;
       await SecureStore.setItemAsync(
         `${baseKey}.${i}`,
         value.slice(start, start + LEGACY_CHUNK_SIZE),
+        options,
       );
     }
-    await SecureStore.setItemAsync(baseKey, `${BA_CHUNK_MARKER}${count}`);
+    await SecureStore.setItemAsync(
+      baseKey,
+      `${BA_CHUNK_MARKER}${count}`,
+      options,
+    );
   }
 
   if (previousLegacyCount) {
@@ -387,7 +451,7 @@ export const authSecureStore = {
       const next = key === COOKIE_STORE_KEY
         ? restoreSessionTokenIntoJar(value, joinChunksSync(key, previousRaw))
         : value;
-      SecureStore.setItem(key, next);
+      SecureStore.setItem(key, next, DEVICE_ONLY);
       if (previousLegacyCount) {
         for (let index = 0; index < previousLegacyCount; index += 1) {
           // Best-effort cleanup; a failed delete only leaves a stale chunk nobody reads.
@@ -406,7 +470,7 @@ export const authSecureStore = {
     const next = key === COOKIE_STORE_KEY
       ? restoreSessionTokenIntoJar(value, await joinChunks(key, previousRaw))
       : value;
-    await SecureStore.setItemAsync(key, next);
+    await SecureStore.setItemAsync(key, next, DEVICE_ONLY);
     if (previousLegacyCount) {
       await deleteLegacyChunks(key, previousLegacyCount);
     }

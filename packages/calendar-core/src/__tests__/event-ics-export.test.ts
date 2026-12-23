@@ -56,6 +56,25 @@ describe("buildEventIcsExport", () => {
     expect(ics).toContain("UID:evt-1@solace-calendar.local");
   });
 
+  it("lists people an imported file named, each once", () => {
+    const ics = unfold(
+      buildEventIcsExport(
+        makeEvent({
+          participants: [
+            { id: "p1", eventId: "evt-1", email: "ana@example.com", role: "attendee", status: "accepted" },
+          ],
+          attendees: [
+            { email: "ana@example.com", role: "attendee" },
+            { email: "host@example.org", displayName: "Host", role: "organizer", status: "accepted" },
+          ],
+        }),
+      ).icsContent,
+    );
+
+    expect(ics.match(/ana@example\.com/g)).toHaveLength(1);
+    expect(ics).toMatch(/ORGANIZER[^\r\n]*host@example\.org/);
+  });
+
   it("keeps the series rule for a recurring master", () => {
     const ics = unfold(
       buildEventIcsExport(

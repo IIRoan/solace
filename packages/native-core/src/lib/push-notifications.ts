@@ -7,6 +7,7 @@ import {
 } from "@workspace/calendar-core";
 import { calendarApiService } from "./api";
 import { SECURE_STORE_KEYS } from "./constants";
+import { DEVICE_ONLY } from "./secure-store-chunked";
 
 import {
   captureSessionDataScope,
@@ -174,7 +175,11 @@ async function readPushToken(): Promise<string | null> {
 }
 
 async function storePushToken(token: string): Promise<void> {
-  await SecureStore.setItemAsync(SECURE_STORE_KEYS.PUSH_TOKEN, token);
+  await SecureStore.setItemAsync(
+    SECURE_STORE_KEYS.PUSH_TOKEN,
+    token,
+    DEVICE_ONLY,
+  );
 }
 
 async function removePushToken(): Promise<void> {

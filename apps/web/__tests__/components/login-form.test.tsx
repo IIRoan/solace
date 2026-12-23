@@ -156,6 +156,7 @@ jest.mock("@/lib/auth-local-state", () => ({
   clearOrphanedClientAuthArtifacts: jest.fn(),
   endLockedSession: jest.fn(),
   reconcileAuthSession: jest.fn(),
+  settleLocalWipe: jest.fn(),
 }));
 
 jest.mock("@/lib/auth-client", () => ({
@@ -188,6 +189,7 @@ import {
   clearOrphanedClientAuthArtifacts,
   endLockedSession,
   reconcileAuthSession,
+  settleLocalWipe,
 } from "@/lib/auth-local-state";
 
 const mockUseSession = jest.mocked(useSession);
@@ -213,6 +215,7 @@ const mockClearOrphanedClientAuthArtifacts = jest.mocked(
   clearOrphanedClientAuthArtifacts,
 );
 const mockReconcileAuthSession = jest.mocked(reconcileAuthSession);
+const mockSettleLocalWipe = jest.mocked(settleLocalWipe);
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -281,6 +284,7 @@ describe("LoginForm", () => {
       requiresPasskeyStepUp: false,
     });
     mockReconcileAuthSession.mockResolvedValue({ status: "authenticated" });
+    mockSettleLocalWipe.mockResolvedValue(undefined);
     (
       globalThis as typeof globalThis & {
         PublicKeyCredential?: typeof PublicKeyCredential;
@@ -968,7 +972,9 @@ describe("LoginForm", () => {
     expect(mockGetAuthStatus).toHaveBeenCalledTimes(1);
     mockUseSession.mockReturnValue({ data: authSessionDataFixture, isPending: false, isRefetching: false, error: null, refetch: mockRefetchSession });
     await renderForm();
-    expect(mockReconcileAuthSession).not.toHaveBeenCalled();
+    expect(mockReconcileAuthSession).not.toHaveBeenCalledWith(
+      expect.objectContaining({ hasClientSession: true }),
+    );
     expect(mockGetAuthStatus).toHaveBeenCalledTimes(1);
     await act(async () => finishStatus());
     await renderForm();
@@ -1030,6 +1036,46 @@ describe("LoginForm", () => {
     });
 
     expect(mockClearOrphanedClientAuthArtifacts).toHaveBeenCalled();
+  });
+
+  it("holds the password and signs in only after a running wipe has ended, and starts no session check meanwhile", async () => {
+    let finishWipe = () => {};
+    mockSettleLocalWipe.mockReturnValue(
+      new Promise((resolve) => {
+        finishWipe = () => resolve();
+      }),
+    );
+    await renderForm();
+    expect(mockReconcileAuthSession).toHaveBeenCalledTimes(1);
+    expect(mockReconcileAuthSession).toHaveBeenCalledWith({
+      hasClientSession: false,
+      reason: "login-page-reconcile",
+    });
+
+    const emailInput = container.querySelector<HTMLInputElement>("#email");
+    const passwordInput = container.querySelector<HTMLInputElement>("#password");
+    const form = container.querySelector("form");
+    if (!emailInput || !passwordInput || !form) throw new Error("Missing login form");
+    act(() => {
+      setInputValue(emailInput, "fixture@solace.test");
+      setInputValue(passwordInput, "FixturePassword1!");
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    // A focus refetch flips the client session to pending and back while the sign-in runs.
+    mockUseSession.mockReturnValue({ data: null, isPending: true, isRefetching: true, error: null, refetch: mockRefetchSession });
+    await renderForm();
+    mockUseSession.mockReturnValue({ data: null, isPending: false, isRefetching: false, error: null, refetch: mockRefetchSession });
+    await renderForm();
+
+    expect(mockReconcileAuthSession).toHaveBeenCalledTimes(1);
+    expect(mockStorePendingAuthPassword).not.toHaveBeenCalled();
+    expect(mockEmailSignIn).not.toHaveBeenCalled();
+
+    await act(async () => finishWipe());
+    expect(mockStorePendingAuthPassword).toHaveBeenCalled();
+    expect(mockEmailSignIn).toHaveBeenCalledTimes(1);
   });
 
   it("waits briefly for auth status to settle after password sign-in", async () => {

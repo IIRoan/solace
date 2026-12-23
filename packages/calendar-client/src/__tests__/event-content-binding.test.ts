@@ -191,6 +191,68 @@ describe("event content binding", () => {
     ).resolves.toMatchObject({ title: "Physio" });
   });
 
+  describe("guests", () => {
+    const guest = { email: "guest@example.com", role: "attendee" as const };
+    const planted = { email: "planted@example.net", role: "attendee" as const };
+    const content = { title: "Therapy", description: "Notes", location: "Clinic", color: "rose", categoryId: "cat-1" };
+    const attendees = [{ email: "boss@example.org" }];
+    const seal = async (id: string) => {
+      const wire = await encryptEventContentRequest(e2ee, keys, { ...content, attendees, participants: [{ ...guest, invite: true }] }, id);
+      return stored({ id, encryptedContent: wire.encryptedContent, encryptionKeyVersion: wire.encryptionKeyVersion });
+    };
+    const opened = (id: string, body: unknown) => openEncryptedEvent(e2ee, keys, stored({ ...(body as CalendarEvent), id }), true);
+
+    it("saves an event the server added a guest to without a readable copy, keeping who was invited", async () => {
+      const { put, service } = setup({ e1: await seal("e1") });
+
+      await service.updateEvent("e1", { ...content, title: "Physio", participants: [guest, planted] });
+
+      const body = put.mock.calls[0]?.[1];
+      expect(body).not.toHaveProperty("invitationContent");
+      expect(JSON.stringify(body)).not.toMatch(/Physio|Notes|Clinic|boss/);
+      await expect(opened("e1", body)).resolves.toMatchObject({ title: "Physio", invited: [guest.email], attendees });
+    });
+
+    it("invites every guest of a new event, including one the editor opened with", async () => {
+      const { post, service } = setup();
+
+      await service.createEvent({ title: "Lunch", start: "2099-03-02T09:00:00.000Z", end: "2099-03-02T10:00:00.000Z", calendarId: "cal-1", participants: [guest] });
+
+      expect(post.mock.calls[0]?.[1]).toMatchObject({ invitationContent: { title: "Lunch" }, participants: [guest] });
+    });
+
+    it("releases the stored text when an edit only adds a guest", async () => {
+      const { put, service } = setup({ e1: await seal("e1") });
+
+      await service.updateEvent("e1", { participants: [guest, { email: "new@example.com", invite: true }] });
+
+      const body = put.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(body.invitationContent).toEqual({ title: "Therapy", description: "Notes", location: "Clinic" });
+      expect(body.participants).toEqual([guest, { email: "new@example.com" }]);
+      await expect(opened("e1", body)).resolves.toMatchObject({ invited: [guest.email, "new@example.com"] });
+    });
+
+    it.each([
+      ["guests invited to the series", guest, true],
+      ["a guest only the server names", planted, false],
+    ])("splits off an occurrence with a readable copy only for %s", async (_label, person, released) => {
+      const { put, service } = setup({ series: await seal("series") });
+      put.mockResolvedValue(stored({ id: "child" }) as never);
+
+      const edited = await service.editRecurringEvent("series", {
+        editScope: "this_only",
+        occurrenceDate: "2099-03-09T09:00:00.000Z",
+        updates: { ...content, participants: [person] },
+      });
+
+      const body = put.mock.calls[0]?.[1] as { newEventId: string; updates: Record<string, unknown> };
+      expect(Boolean(body.updates.invitationContent)).toBe(released);
+      expect(body.updates.participants).toEqual([person]);
+      await expect(opened(body.newEventId, body.updates)).resolves.toMatchObject({ attendees, ...(released ? { invited: [guest.email] } : {}) });
+      expect(edited.warnings?.map(({ code }) => code)).toEqual(released ? undefined : ["guests_not_emailed"]);
+    });
+  });
+
   it("never seals the placeholder of an event that did not open over its content", async () => {
     const { put, service } = setup({ e1: stored({ id: "e1", ...(await sealed("elsewhere")) }) });
 

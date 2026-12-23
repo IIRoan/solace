@@ -181,6 +181,19 @@ describe("EventDetailsView", () => {
     expect(container.textContent).not.toContain("in 40 minutes");
   });
 
+  it("lists the people an imported file named", () => {
+    renderDetails(
+      makeEvent({
+        attendees: [
+          { email: "host@example.org", displayName: "Host", role: "organizer", status: "accepted" },
+          { email: "guest@example.org", role: "attendee", status: "pending" },
+        ],
+      }),
+    );
+    expect(container.textContent).toContain("Guests · 2");
+    expect(container.textContent).toContain("guest@example.org");
+  });
+
   it("answers an invitation and marks the current answer", () => {
     const onRespond = jest.fn();
     renderDetails(INVITATION, { onRespond });

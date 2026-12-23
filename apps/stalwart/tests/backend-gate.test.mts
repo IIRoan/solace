@@ -158,6 +158,81 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
     assert.equal(await request("/jmap/session", { key: "" }), 404);
   });
 
+  it("public gateway accepts only bearer tokens for mail and discovery", async () => {
+    const login = Buffer.from("ada@solace.test:derived-password").toString("base64");
+    const refused = [
+      `Basic ${login}`,
+      `basic ${login}`,
+      `BASIC   ${login}`,
+      `  Basic ${login}`,
+      `Basic\t${login}`,
+      `Digest username="ada@solace.test"`,
+      login,
+      "Bearer",
+      "Bearertoken",
+      "",
+      ["Bearer mailbox-test-token", `Basic ${login}`],
+      [`Basic ${login}`, "Bearer mailbox-test-token"],
+      ["Bearer mailbox-test-token", "Bearer other-token"],
+      `Bearer ${login}`,
+      `BEARER   ${login}`,
+      `Bearer \t${login}`,
+      `Bearer ${Buffer.from("operator:password").toString("base64")}`,
+    ];
+    const seen = upstream.requests.length;
+    for (const Authorization of refused) {
+      for (const path of ["/jmap", "/jmap/", "/jmap/session?x=1", "/jmap/ws", "/.well-known/jmap", "/api/discover/ada@solace.test"]) {
+        const { status, headers } = await httpRequest({ port: publicPort, path, headers: { Authorization } });
+        assert.equal(status, 401, `${path} ${Authorization}`);
+        assert.equal(headers["www-authenticate"], undefined);
+      }
+    }
+    assert.equal(upstream.requests.length, seen);
+    const binaryToken = `Bearer ${Buffer.from([0x61, 0xff, 0x3a, 0x9c, 0x41, 0x3a, 0x80, 0x62]).toString("base64")}`;
+    for (const Authorization of ["Bearer mailbox-test-token", "bearer mailbox-test-token", "BEARER   mailbox-test-token", binaryToken, undefined]) {
+      const headers = Authorization ? { Authorization } : {};
+      assert.equal(await request("/jmap/session", { key: "", headers, port: publicPort }), 200, Authorization);
+      assert.equal(upstream.requests.at(-1)?.headers.authorization, Authorization);
+    }
+  });
+
+  it("metrics and the private gate keep password sign-in", async () => {
+    const headers = { Authorization: `Basic ${Buffer.from("metrics:test-password").toString("base64")}` };
+    assert.equal(await request("/metrics/prometheus", { key: "", headers, port: publicPort }), 200);
+    assert.equal(upstream.requests.at(-1)?.headers.authorization, headers.Authorization);
+    assert.equal(await request("/metrics/prometheus/", { key: "", headers, port: publicPort }), 404);
+    assert.equal(await request("/jmap/session", { headers }), 200);
+    assert.equal(upstream.requests.at(-1)?.headers.authorization, headers.Authorization);
+  });
+
+  it("the private gate refuses a password sent as a token", async () => {
+    const login = Buffer.from("ada@solace.test:derived-password").toString("base64");
+    const seen = upstream.requests.length;
+    for (const Authorization of [`Bearer ${login}`, `bearer   ${login}`, `Bearer\t${login}`, `Bearer\tx ${login}`, `Bearer\tBasic ${login}`]) {
+      assert.equal(await request("/jmap/session", { headers: { Authorization } }), 401, Authorization);
+    }
+    assert.equal(upstream.requests.length, seen);
+    assert.equal(await request("/jmap/session", { headers: { Authorization: "Bearer mailbox-test-token" } }), 200);
+  });
+
+  it("a token full of colons costs no more than any other", async () => {
+    const fastest = async (filler: string, port: number) => {
+      const headers = { Authorization: `Bearer ${Buffer.from(`${filler.repeat(9_000)}\x01`).toString("base64")}` };
+      const times: number[] = [];
+      for (let i = 0; i < 15; i += 1) {
+        const started = performance.now();
+        assert.equal(await request("/jmap/session", { headers, port }), 200);
+        times.push(performance.now() - started);
+      }
+      return Math.min(...times);
+    };
+    for (const port of [publicPort, gatePort]) {
+      const plain = await fastest("a", port);
+      const hostile = await fastest(":", port);
+      assert.ok(hostile < plain * 4, `${hostile} ms against ${plain} ms`);
+    }
+  });
+
   it("public gateway preserves IPv6 client addresses", async () => {
     assert.equal(await request("/jmap/session", { headers: { [PUBLIC_IP_HEADER]: "2001:db8::9" }, port: publicPort }), 200);
     assert.equal(upstream.requests.at(-1)?.source, "2001:db8::9");

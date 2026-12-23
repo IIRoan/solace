@@ -39,7 +39,7 @@ const events = [
     location: "Café Utrecht",
     participants: [participant("ana@example.com", "Ana Silva")],
   }),
-  event({ id: "offsite", title: "Offsite", calendarId: "cal-home", allDay: true }),
+  event({ id: "offsite", title: "Offsite", calendarId: "cal-home", allDay: true, attendees: [{ email: "bo@example.org", displayName: "Bo Imported" }] }),
   event({ id: "standup", title: "Standup", recurrence: weeklyRule() }),
   event({ id: "override", title: "Standup moved", parentEventId: "standup" }),
   event({ id: "notes", title: "Planning", description: "Draft agenda" }),
@@ -64,6 +64,7 @@ describe("filterEventsBySearchOperators", () => {
   it.each<[string, string[]]>([
     ["guest:ana", ["lunch"]],
     ["guest:silva", ["lunch"]],
+    ["guest:imported", ["offsite"]],
     ["-guest:ana", ["offsite", "standup", "override", "notes"]],
     ["location:utrecht", ["lunch"]],
     ["calendar:home", ["offsite"]],

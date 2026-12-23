@@ -16,6 +16,7 @@ const mockFiles: Record<string, string> = {};
 const mockKeys: Record<string, string> = {};
 jest.mock("expo-file-system/legacy", () => ({
   documentDirectory: "file:///documents/",
+  cacheDirectory: "file:///cache/",
   getInfoAsync: jest.fn(async (path: string) => ({
     exists: path in mockFiles,
   })),
@@ -54,6 +55,15 @@ describe("native title index storage lifecycle", () => {
     activateSessionData("u1");
     await setNativeTitleIndexEnabled(true);
     jest.clearAllMocks();
+  });
+
+  it("keeps the index out of phone backups and removes the copy older versions left there", async () => {
+    mockFiles["file:///documents/solace-private-title-index.json"] = "old";
+    expect(await loadNativeTitleIndex("u1")).toEqual([]);
+    await saveNativeTitleIndex({ accountId: "u1", documents });
+    expect(Object.keys(mockFiles)).toEqual([
+      "file:///cache/solace-private-title-index.json",
+    ]);
   });
 
   it("does not create a key for an absent read", async () => {

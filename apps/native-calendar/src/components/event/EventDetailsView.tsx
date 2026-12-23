@@ -4,6 +4,7 @@ import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
+  eventGuests,
   findEventCallLink,
   formatEventCountdown,
   formatParticipantStatus,
@@ -14,6 +15,7 @@ import {
   isCancelledCalendarEvent,
   splitEventDescription,
   type CalendarEvent,
+  type EventGuest,
   type EventTextRun,
   type InvitationResponseStatus,
   type TimeFormat,
@@ -179,8 +181,6 @@ function EventWhen({
   );
 }
 
-type EventGuest = NonNullable<CalendarEvent["participants"]>[number];
-
 function GuestRow({
   guest,
   styles,
@@ -332,16 +332,15 @@ function GuestList({
   event: CalendarEvent;
   styles: EventSheetStyles;
 }) {
-  if (!event.participants || !hasOptionalEventParticipants(event.participants)) {
-    return null;
-  }
+  const guests = eventGuests(event);
+  if (!hasOptionalEventParticipants(guests)) return null;
   return (
     <View style={styles.guests}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
-        {`Guests · ${event.participants.length}`}
+        {`Guests · ${guests.length}`}
       </Text>
-      {event.participants.map((guest) => (
-        <GuestRow key={guest.id} guest={guest} styles={styles} />
+      {guests.map((guest) => (
+        <GuestRow key={guest.email} guest={guest} styles={styles} />
       ))}
     </View>
   );

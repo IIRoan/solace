@@ -3,13 +3,14 @@
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::Timestamp;
-use solace_api_types::events::ParticipantInput;
+use solace_api_types::events::EventDeleted;
 use solace_api_types::subscriptions::{
     EncryptedIcsEvent, EncryptedIcsImportRequest, ImportIcsResponse,
 };
 
 use crate::event_fixtures::{
-    StoredContent, calendar_id, insert_calendar, list_events, stored_content, to_json,
+    StoredContent, assert_no_mail, calendar_id, insert_calendar, list_events, stored_content,
+    to_json,
 };
 use crate::helpers::{TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, ok};
 
@@ -28,7 +29,6 @@ fn entry(external_id: &str) -> EncryptedIcsEvent {
         encrypted_content: fake_envelope(),
         blind_index_tokens: Some(vec!["keyed-token".into()]),
         encryption_key_version: Some(2),
-        participants: None,
     }
 }
 
@@ -85,12 +85,6 @@ async fn imports_store_only_ciphertext() {
     let calendar = calendar_id(&mut owner, "Work").await;
     let mut first = entry("opaque-one");
     first.encryption_key_version = Some(3);
-    first.participants = Some(vec![ParticipantInput {
-        email: "Guest@Example.com".into(),
-        display_name: None,
-        role: None,
-        status: None,
-    }]);
     let ciphertext = first.encrypted_content.clone();
     let mut untokened = entry("opaque-two");
     untokened.blind_index_tokens = None;
@@ -123,27 +117,83 @@ async fn imports_store_only_ciphertext() {
         (timezone.as_str(), all_day, synced),
         ("Europe/Amsterdam", false, false)
     );
-    let people: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT email, role, status FROM event_participant WHERE event_id = $1")
-            .bind(&id)
-            .fetch_all(&app.db)
-            .await
-            .expect("participants");
-    assert_eq!(
-        people,
-        [(
-            "guest@example.com".to_owned(),
-            "attendee".to_owned(),
-            "pending".to_owned()
-        )],
-        "imports add no organizer and invite nobody"
-    );
     let second = event_id(&app, &calendar, "opaque-two").await;
     assert_eq!(
         stored_content(&app.db, &second).await.blind_index_tokens,
         None,
         "tokens are never stored, sent or not"
     );
+}
+
+#[tokio::test]
+async fn attendees_named_in_a_file_are_refused_in_the_clear() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut named = body(&calendar, vec![entry("named")]);
+    named["encryptedEvents"][0]["participants"] = json!([{"email": "guest@example.com"}]);
+    expect_unknown_field(
+        &owner.post("/api/subscriptions/import-ics", named).await,
+        "participants",
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_event_imported_with_readable_attendees_declines_nothing() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let organizer = format!("organizer-{}@example.com", crate::helpers::hex(6));
+    let keyed = |tail: char| format!("{}{tail}", "Ab3_-z".repeat(7));
+    let mut ids = Vec::new();
+    for external_id in [keyed('a'), keyed('b')] {
+        import(&mut owner, body(&calendar, vec![entry(&external_id)])).await;
+        let id = event_id(&app, &calendar, &external_id).await;
+        // The rows an import stored before attendees were sealed.
+        for (user_id, email, role) in [
+            (None, organizer.as_str(), "organizer"),
+            (Some(owner.id.as_str()), owner.email.as_str(), "attendee"),
+        ] {
+            sqlx::query(
+                "INSERT INTO event_participant (id, event_id, user_id, email, status, role, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, 'accepted', $5, now(), now())",
+            )
+            .bind(crate::helpers::hex(16))
+            .bind(&id)
+            .bind(user_id)
+            .bind(email)
+            .bind(role)
+            .execute(&app.db)
+            .await
+            .expect("participant row");
+        }
+        ids.push(id);
+    }
+
+    let deleted: EventDeleted = ok(owner
+        .delete(&format!("/api/events/{}", ids[0]))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(deleted.message, "Event deleted successfully");
+    assert!(deleted.trash_id.is_some(), "it can be restored");
+    ok(owner
+        .post(
+            "/api/events/bulk",
+            json!({"action": "delete", "eventIds": [ids[1]]}),
+        )
+        .await
+        .expect_status(200));
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM event_trash WHERE user_id = $1",
+            &owner.id
+        )
+        .await,
+        2
+    );
+    assert_no_mail(&app, &organizer).await;
 }
 
 #[tokio::test]

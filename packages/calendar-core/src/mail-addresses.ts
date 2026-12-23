@@ -274,6 +274,12 @@ export class UntrustedMailDomainError extends Error {
 const API_HOST_PATTERN =
   /^https?:\/\/(\[[^\]]+\]|[^/?#:@\s]+)(?::\d+)?(?:[/?#]|$)/i;
 
+/** For what the reader says about a sender; encryption decisions use the domain `pinSolaceMailDomain` returns. */
+export function isSolaceMailAddress(value: string | null | undefined): boolean {
+  const domain = getEmailDomain(value ?? "");
+  return domain === product.mailDomain || domain === product.testMailDomain;
+}
+
 /** The mail domain encryption decisions use: a solace.onl API may name only solace.onl, other APIs also the test domain. */
 export function pinSolaceMailDomain(
   configured: string,

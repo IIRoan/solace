@@ -45,8 +45,11 @@ import { SECURE_STORE_KEYS } from "./constants";
 import { getE2eeApiUrl } from "./e2ee-api-url";
 import { getAuthHeaders } from "./api";
 import {
+  DEVICE_ONLY,
+  KEPT_IN_BACKUPS,
   deleteChunkedSecureValue,
   readChunkedSecureValue,
+  setDeviceKeyClass,
   writeChunkedSecureValue,
 } from "./secure-store-chunked";
 
@@ -211,10 +214,33 @@ export async function readStoredDevice(
   return { existingDevice, localDeviceKeys, privateKeyJwk, envelopeSalt };
 }
 
+/** The keys leave phone backups only while a stored salt says an envelope holds them, and return to them before it goes. */
 async function writeDeviceEnvelopeSalt(salt: string | null): Promise<void> {
-  await (salt
-    ? SecureStore.setItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT, salt)
-    : SecureStore.deleteItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT));
+  // "0" makes the next start sort the classes again, which covers an app that dies between these writes.
+  const sorted = await SecureStore.getItemAsync(
+    SECURE_STORE_KEYS.KEYCHAIN_SORTED,
+  );
+  if (sorted)
+    await SecureStore.setItemAsync(
+      SECURE_STORE_KEYS.KEYCHAIN_SORTED,
+      "0",
+      DEVICE_ONLY,
+    );
+  if (salt)
+    await SecureStore.setItemAsync(
+      SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT,
+      salt,
+      DEVICE_ONLY,
+    );
+  const moved = setDeviceKeyClass(Boolean(salt));
+  if (!salt)
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT);
+  if (sorted && moved)
+    await SecureStore.setItemAsync(
+      SECURE_STORE_KEYS.KEYCHAIN_SORTED,
+      "1",
+      DEVICE_ONLY,
+    );
 }
 
 export async function rememberDeviceEnvelopeSalt(
@@ -297,11 +323,16 @@ export async function registerDeviceForSession({
       wrappedSearchKey,
     });
     assertCurrent(isCurrent);
-    await SecureStore.setItemAsync(SECURE_STORE_KEYS.E2EE_DEVICE_ID, deviceId);
+    await SecureStore.setItemAsync(
+      SECURE_STORE_KEYS.E2EE_DEVICE_ID,
+      deviceId,
+      KEPT_IN_BACKUPS,
+    );
     assertCurrent(isCurrent);
     await writeChunkedSecureValue(
       SECURE_STORE_KEYS.E2EE_PRIVATE_KEY,
       exportedPrivateKeyJson,
+      KEPT_IN_BACKUPS,
     );
     if (envelopeSalt) {
       assertCurrent(isCurrent);
@@ -365,6 +396,7 @@ async function rememberOwnDeviceKeys(
   await writeChunkedSecureValue(
     SECURE_STORE_KEYS.E2EE_DEVICE_KEYS,
     JSON.stringify(keys),
+    KEPT_IN_BACKUPS,
   );
 }
 
@@ -570,6 +602,7 @@ export function createNativeE2eeProvider({
       await SecureStore.setItemAsync(
         SECURE_STORE_KEYS.E2EE_EVENT_CONTENT_BOUND,
         session.userId,
+        DEVICE_ONLY,
       );
     },
 
@@ -677,6 +710,7 @@ export function createNativeE2eeProvider({
         await SecureStore.setItemAsync(
           SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS,
           JSON.stringify(value),
+          DEVICE_ONLY,
         );
         assertCurrent(current);
         return true;

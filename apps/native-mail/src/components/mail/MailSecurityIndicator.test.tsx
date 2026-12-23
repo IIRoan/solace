@@ -97,6 +97,34 @@ describe("native mail encryption notice", () => {
     expect(mockIconName).toBeNull();
   });
 
+  it("warns that unsigned mail from a Solace sender does not confirm the sender, and stays quiet about outside mail", () => {
+    const show = (email: string, autoSubmitted?: string) => {
+      mockPressable = null;
+      act(() =>
+        root.render(
+          <MailSecurityIndicator
+            encryption="pgp_mime"
+            encryptedAtRest
+            readState="decrypted"
+            signatureVerificationState="not_signed"
+            senderKeyTrustState={{ kind: "pinned" }}
+            message={{ from: [{ email }], to: [{ email: "bob@solace.test" }], "header:Auto-Submitted:asText": autoSubmitted }}
+          />,
+        ),
+      );
+    };
+    show("sam@example.com");
+    expect(mockPressable).toBeNull();
+    show("alice@solace.test", "auto-replied");
+    expect(mockPressable).toBeNull();
+    show("alice@solace.test");
+    expect(mockIconName).toBe("alert-triangle");
+    expect(mockPressable).toMatchObject({ accessibilityLabel: "Encrypted, not signed" });
+    jest.mocked(Alert.alert).mockClear();
+    (mockPressable as PressableProps | null)?.onPress();
+    expect(Alert.alert).toHaveBeenCalledWith("Encrypted, not signed", expect.stringContaining("the sender is not confirmed"));
+  });
+
   it("keeps decryption failures visible", () => {
     act(() =>
       root.render(

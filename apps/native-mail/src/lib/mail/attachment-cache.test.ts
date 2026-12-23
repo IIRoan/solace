@@ -92,13 +92,14 @@ describe("attachment cache", () => {
     });
   });
 
-  it("also wipes decrypted files earlier builds left in the cache root, keeping the mailbox snapshot and other caches", async () => {
+  it("also wipes decrypted files earlier builds left in the cache root, keeping the mailbox snapshot, the search index and other caches", async () => {
     jest.mocked(FileSystem.deleteAsync).mockClear();
     jest
       .mocked(FileSystem.readDirectoryAsync)
       .mockResolvedValueOnce([
         "invoice-cp3khzyld1zg.pdf",
         "solace-mail-offline-snapshot.json",
+        "solace-private-title-index.json",
         "mail-attachments",
         "ImagePicker",
       ]);

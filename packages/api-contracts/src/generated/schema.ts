@@ -1941,7 +1941,6 @@ export interface components {
             /** @description A client-proposed row id that the event content is bound to. */
             id: components["schemas"]["EventId"];
             occurrenceDate?: components["schemas"]["Timestamp"];
-            participants?: components["schemas"]["ParticipantInput"][];
             /** @description A recurrence rule object as JSON text. */
             recurrence?: string;
             /** @description Set on an override, together with `occurrenceDate`. */

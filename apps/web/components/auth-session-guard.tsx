@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { createLogger } from "@workspace/logger";
 import { useSession } from "@/lib/auth-client";
 import { reconcileAuthSession } from "@/lib/auth-local-state";
@@ -19,6 +20,8 @@ const log = createLogger("auth-session-guard");
 export function AuthSessionGuard({ children }: { children: ReactNode }) {
   const { data: session, isPending, refetch: refetchSession } = useSession();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
+  const cachedUserIdRef = useRef<string | null>(null);
   const recoveryRef = useRef<{
     userId: string;
     sessionId: string | null;
@@ -27,6 +30,15 @@ export function AuthSessionGuard({ children }: { children: ReactNode }) {
 
   const userId = session?.user?.id ?? null;
   const sessionId = session?.session?.id ?? null;
+
+  // Before useAuthStatus, whose fetch for a new account clearing the cache would otherwise cancel.
+  useEffect(() => {
+    if (isPending) return;
+    if (cachedUserIdRef.current && cachedUserIdRef.current !== userId)
+      queryClient.clear();
+    cachedUserIdRef.current = userId;
+  }, [isPending, queryClient, userId]);
+
   const isLoginPath =
     pathname === LOGIN_PATH || Boolean(pathname?.startsWith(`${LOGIN_PATH}/`));
   const shouldHoldForPasskeyCheck =

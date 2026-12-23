@@ -78,6 +78,7 @@ export function MailReaderPage({
   return (
     <View style={styles.page}>
       <MailThreadHeader
+        message={message}
         subject={subject}
         messageCount={content.threadMessages.length}
         onOpenConversation={onOpenConversation}

@@ -101,8 +101,8 @@ function recurrence(
   return json;
 }
 
-/** The organizer comes first, so an all-hands meeting keeps it among the participants the API takes. */
-function participants(component: IcsComponent): EventParticipantInput[] {
+/** The organizer comes first, so an all-hands meeting keeps it under the cap and one also listed as an attendee stays the organizer. */
+function attendees(component: IcsComponent): EventParticipantInput[] {
   const all = ["organizer", "attendee"].flatMap((role) =>
     component.getAllProperties(role).map((property) => {
       const value = property.getFirstValue();
@@ -130,7 +130,10 @@ function participants(component: IcsComponent): EventParticipantInput[] {
       }) as EventParticipantInput;
     }),
   );
-  return all.slice(0, MAX_EVENT_PARTICIPANTS);
+  const emails = new Set<string>();
+  return all
+    .filter(({ email }) => !emails.has(email) && emails.add(email))
+    .slice(0, MAX_EVENT_PARTICIPANTS);
 }
 
 function parseEvent(
@@ -175,7 +178,7 @@ function parseEvent(
     allDay: event.startDate.isDate,
     timezone,
     recurrence: recurrence(component, timezone, readIn),
-    participants: participants(component),
+    attendees: attendees(component),
     excludedDates: [
       ...new Set(
         component

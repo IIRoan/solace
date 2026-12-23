@@ -203,16 +203,17 @@ describe("e2ee payload helpers", () => {
     expect(result).not.toHaveProperty("name");
   });
 
-  it("adds a transient invitation copy only when attendees are invited", async () => {
+  it("adds a transient invitation copy only for a guest the user just added", async () => {
     const result = await attachEventEncryptionShadow({
       title: "Planning",
       start: "2026-05-01T10:00:00.000Z",
       end: "2026-05-01T11:00:00.000Z",
       calendarId: "cal-1",
-      participants: [{ email: "guest@example.com", role: "attendee" }],
+      participants: [{ email: "guest@example.com", role: "attendee", invite: true }],
     }, "event-1");
 
     expect(result).not.toHaveProperty("title");
     expect(result.invitationContent).toEqual({ title: "Planning" });
+    expect(result.participants).toEqual([{ email: "guest@example.com", role: "attendee" }]);
   });
 });

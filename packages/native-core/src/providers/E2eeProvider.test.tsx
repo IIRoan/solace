@@ -45,6 +45,10 @@ jest.mock("expo-crypto", () => {
 });
 
 jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED: "whenUnlocked",
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "whenUnlockedThisDeviceOnly",
+  getItem: () => null,
+  setItem: () => undefined,
   getItemAsync: jest.fn(),
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
@@ -701,6 +705,7 @@ describe("E2eeProvider", () => {
     expect(mockSetItemAsync).toHaveBeenLastCalledWith(
       "E2EE_ENVELOPE_SALT",
       "salt",
+      { keychainAccessible: "whenUnlockedThisDeviceOnly" },
     );
     expect(getE2ee().isReady).toBe(true);
     expect(getE2ee().isEnabled).toBe(true);
@@ -1196,6 +1201,7 @@ describe("E2eeProvider", () => {
     expect(mockSetItemAsync).not.toHaveBeenCalledWith(
       "E2EE_ENVELOPE_SALT",
       expect.anything(),
+      expect.anything(),
     );
   });
 
@@ -1336,6 +1342,7 @@ describe("E2eeProvider", () => {
         expect(mockSetItemAsync).toHaveBeenLastCalledWith(
           "E2EE_ENVELOPE_SALT",
           "new-salt",
+          { keychainAccessible: "whenUnlockedThisDeviceOnly" },
         );
       },
     );
@@ -1346,7 +1353,7 @@ describe("E2eeProvider", () => {
       mockApi(createPasswordRecord(), [storedDeviceRecord], true);
       const writes = await bootstrapAndReadPasswordWrites();
       expect(writes).toEqual([expect.objectContaining({ expectedKdfSalt: "salt", expectedWrappedAccountKey: createPasswordRecord().wrappedAccountKey })]);
-      expect(mockSetItemAsync).not.toHaveBeenCalledWith("E2EE_ENVELOPE_SALT", "new-salt");
+      expect(mockSetItemAsync).not.toHaveBeenCalledWith("E2EE_ENVELOPE_SALT", "new-salt", expect.anything());
     });
 
     it("does not rewrap when the device key is not the envelope's", async () => {
@@ -1575,6 +1582,7 @@ describe("E2eeProvider", () => {
     expect(mockDeleteE2eeDevice).not.toHaveBeenCalled();
     expect(mockSetItemAsync).not.toHaveBeenCalledWith(
       "E2EE_DEVICE_ID",
+      expect.anything(),
       expect.anything(),
     );
   });
@@ -1969,6 +1977,7 @@ describe("E2eeProvider", () => {
     expect(mockSetItemAsync).toHaveBeenCalledWith(
       "E2EE_EVENT_CONTENT_BOUND",
       "user-1",
+      { keychainAccessible: "whenUnlockedThisDeviceOnly" },
     );
     await expect(provider.hydrateEncryptedEvent(legacy)).resolves.toMatchObject(
       {

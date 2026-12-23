@@ -2360,6 +2360,18 @@ it("distinguishes an attached signing key from a trusted signature beside the se
   render({ readState: "decrypted", signatureVerificationState: "not_signed", senderKeyTrustState: { kind: "pinned" } });
   expect(container.querySelector('[title="Saved key · Unsigned message"]')?.textContent).toBe("Unsigned");
   expect(container.textContent).not.toContain("PGP verified");
+  jest.mocked(classifyMessageEncryption).mockReturnValue("pgp_mime");
+  render({
+    message: {
+      ...baseMessage,
+      from: [{ name: "Alice Smith", email: "alice@solace.test" }],
+      to: [{ name: "Bob", email: "bob@solace.test" }],
+    } as MessageReaderProps["message"],
+    readState: "decrypted",
+    signatureVerificationState: "not_signed",
+    senderKeyTrustState: { kind: "pinned" },
+  });
+  expect(container.querySelector('[title="Not signed"]')?.textContent).toBe("Encrypted, not signed");
   render({ readState: "decrypted", signatureVerificationState: "failed" });
   expect(container.querySelector('[title="PGP signature check failed"]')).not.toBeNull();
   expect(container.querySelector('[title="PGP-signed message"]')).toBeNull();

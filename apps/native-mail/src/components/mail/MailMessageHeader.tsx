@@ -124,6 +124,7 @@ export function MailMessageHeader({
             readState={readState ?? "pending"}
             signatureVerificationState={signatureVerificationState}
             senderKeyTrustState={senderKeyTrustState}
+            message={message}
           />
           <MailTrackerRow trackers={trackers} />
           <MailUnsubscribeRow

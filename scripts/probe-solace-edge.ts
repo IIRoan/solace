@@ -54,6 +54,6 @@ const targets = [values.primary, values.secondary];
 for (const target of new Set(targets)) checkHttps(target, values["https-port"]);
 if (!values["skip-smtp"]) MX_HOSTS.forEach((host, index) => checkSmtp(host, targets[index], values["smtp-port"]));
 if (values["mx-https"]) {
-  checkHttps(values.primary, values["https-port"], [`${MX_HOSTS[0]}/jmap/session`, `${MX_HOSTS[0]}/.well-known/mta-sts.txt`]);
+  checkHttps(values.primary, values["https-port"], [`${MX_HOSTS[0]}/.well-known/mta-sts.txt`]);
 }
 if (values["public-dns"] && !targets.includes("")) checkHttps("", "443");
