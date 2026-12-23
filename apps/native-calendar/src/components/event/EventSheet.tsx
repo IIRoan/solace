@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import type {
-  CalendarEvent,
-  CreateEventRequest,
-  RecurrenceDeleteScope,
-  RecurrenceEditScope,
+import {
+  resolveRecurringEventTarget,
+  type CalendarEvent,
+  type CreateEventRequest,
+  type RecurrenceDeleteScope,
+  type RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
@@ -54,6 +55,8 @@ export type EventSheetMode =
       onSaved?: (event: CalendarEvent) => void;
       /** The id the new event takes, like a list date's keyed one. */
       eventId?: string;
+      /** Another device can make its own event under `eventId`, as for a date that was planned before. */
+      sharedId?: boolean;
       draft?: EventSheetDraft;
     }
   | { type: "view"; eventId: string }
@@ -98,6 +101,8 @@ interface EventSheetEditState {
   openedAt: number;
   /** The form is on screen, so nothing that loads later may replace it and what was typed. */
   formShown: boolean;
+  /** The form on screen started from an occurrence that had its own row, not from its series. */
+  ownRow: boolean;
   /** Saved or deleted and closing, so a second tap does nothing; opening the next event clears it. */
   submitted: boolean;
 }
@@ -110,6 +115,7 @@ function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
     draft: mode?.type === "view" ? undefined : mode?.draft,
     openedAt: Date.now(),
     formShown: false,
+    ownRow: false,
     submitted: false,
   };
 }
@@ -167,7 +173,7 @@ export function EventSheet({
   if (editState.mode !== mode) {
     setEditState(editStateForMode(mode));
   }
-  const { viewMode, editScope, draft, openedAt, formShown, submitted } = editState;
+  const { viewMode, editScope, draft, openedAt, formShown, ownRow, submitted } = editState;
 
   const viewing = viewMode === "view";
   const {
@@ -188,7 +194,11 @@ export function EventSheet({
   const hasForm = hasEditForm(editState, mode, isCreate || !!event);
   const editing = hasForm && !isLoading;
   if (editing && !formShown) {
-    setEditState((current) => ({ ...current, formShown: true }));
+    setEditState((current) => ({
+      ...current,
+      formShown: true,
+      ownRow: !!resolveRecurringEventTarget(event)?.detachedEventId,
+    }));
   }
 
   const confirmDiscard = useCallback(
@@ -237,6 +247,7 @@ export function EventSheet({
     event,
     openedAt,
     editScope,
+    ownRow,
     onDismiss: finishSheet,
     onReopen: reopenDraft,
   });

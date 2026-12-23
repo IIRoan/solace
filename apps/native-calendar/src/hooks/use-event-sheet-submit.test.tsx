@@ -53,12 +53,13 @@ let root: Root;
 let client: QueryClient;
 let submit: ReturnType<typeof useEventSheetSubmit>;
 
-function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope }) {
+function Probe({ mode, loaded, scope, ownRow = false }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope; ownRow?: boolean }) {
   const value = useEventSheetSubmit({
     mode,
     event: loaded,
     openedAt: 0,
     editScope: scope ?? (mode.type === "edit" ? mode.scope : undefined),
+    ownRow,
     onDismiss,
     onReopen,
   });
@@ -68,10 +69,10 @@ function Probe({ mode, loaded, scope }: { mode: EventSheetMode; loaded?: Calenda
   return null;
 }
 
-function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope) {
+function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope, ownRow?: boolean) {
   root = createRoot(document.createElement("div"));
   client = new QueryClient();
-  act(() => root.render(<QueryClientProvider client={client}><Probe mode={mode} loaded={loaded} scope={scope} /></QueryClientProvider>));
+  act(() => root.render(<QueryClientProvider client={client}><Probe mode={mode} loaded={loaded} scope={scope} ownRow={ownRow} /></QueryClientProvider>));
 }
 
 beforeEach(() => {
@@ -151,6 +152,76 @@ it("offers an edit of a deleted event back as a new one, without the guests who 
   const reopened = onReopen.mock.calls[0]?.[0];
   expect(reopened).toMatchObject({ type: "create", eventId: expect.stringMatching(/^[0-9a-f]{32}$/), draft: { fields: { title: "Dentist", participants: [added] } } });
   expect(reopened?.type === "create" && reopened.draft?.error).toBe("This event is no longer available. Save to add it as a new event, and invite its guests again.");
+});
+
+it("offers a deleted event of a list's date back under the id the date looks for", async () => {
+  mockApi.updateEvent.mockRejectedValue({ statusCode: 404, code: "EVENT_NOT_FOUND", error: "Not Found", message: "Event not found or access denied" });
+  const onSaved = jest.fn();
+  open({ type: "edit", eventId: event.id, onSaved });
+  await act(async () => submit({ ...submission, fields: { ...submission.fields, participants: [] } }));
+  mockToast.mock.calls[0]?.[2]?.action?.onPress();
+  expect(onReopen.mock.calls[0]?.[0]).toMatchObject({ type: "create", eventId: event.id, sharedId: true, onSaved, draft: { error: "This event is no longer available. Save to add it as a new event." } });
+});
+
+describe("one occurrence of a series", () => {
+  const rule = { frequency: "weekly", interval: 1 } as NonNullable<EventFormFields["recurrenceRule"]>;
+  const occurrence = { ...event, id: "series-1_2099-03-02T08:00:00.000Z", parentEventId: "series-1", isRecurringInstance: true } as CalendarEvent;
+  const detached = { ...event, id: "child-1", parentEventId: "series-1", recurrence: null } as CalendarEvent;
+  const repeating = { ...submission, fields: { ...submission.fields, recurrenceRule: rule }, request: { ...submission.request, recurrence: JSON.stringify(rule) } };
+  const mode: EventSheetMode = { type: "edit", eventId: occurrence.id, scope: "this_only" };
+
+  it("does not start to repeat when it is changed again before the first change gave it its own row", async () => {
+    let answer: (saved: CalendarEvent) => void = () => undefined;
+    mockApi.editRecurringEvent.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    mockApi.updateEvent.mockResolvedValue(detached);
+    open(mode, occurrence);
+    await act(async () => submit(repeating));
+    await act(async () => submit(repeating));
+    await act(async () => answer(detached));
+    expect(mockApi.updateEvent).toHaveBeenCalledWith("child-1", expect.objectContaining({ title: "Dentist" }));
+    expect(mockApi.updateEvent.mock.calls[0]?.[1]).not.toHaveProperty("recurrence");
+  });
+
+  it("does not start to repeat when it got its own row behind the open form", async () => {
+    mockApi.updateEvent.mockResolvedValue(detached);
+    open(mode, detached);
+    await act(async () => submit(repeating));
+    expect(mockApi.updateEvent.mock.calls[0]?.[0]).toBe("child-1");
+    expect(mockApi.updateEvent.mock.calls[0]?.[1]).not.toHaveProperty("recurrence");
+  });
+
+  it("is offered back without the rule of its series, for by then it can have its own row", async () => {
+    mockApi.editRecurringEvent.mockRejectedValue(new Error("offline"));
+    open(mode, occurrence);
+    await act(async () => submit(repeating));
+    mockToast.mock.calls[0]?.[2]?.action?.onPress();
+    expect(onReopen.mock.calls[0]?.[0]).toMatchObject({ eventId: occurrence.id, scope: "this_only", draft: { fields: { title: "Dentist", recurrenceRule: null } } });
+  });
+
+  it("is offered back with the rule when its series was never stored", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    mockApi.createEvent.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    mockApi.editRecurringEvent.mockRejectedValue(new Error("offline"));
+    open({ type: "create" });
+    await act(async () => submit(repeating));
+    const id = mockApi.createEvent.mock.calls[0]?.[1] ?? "";
+    const series = { ...event, id, recurrence: JSON.stringify(rule) } as CalendarEvent;
+    act(() => root.render(<QueryClientProvider client={client}><Probe mode={{ type: "edit", eventId: id, scope: "this_only" }} loaded={series} /></QueryClientProvider>));
+    await act(async () => submit(repeating));
+    await act(async () => {
+      fail(new Error("offline"));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    mockToast.mock.calls[1]?.[2]?.action?.onPress();
+    expect(onReopen.mock.calls[0]?.[0]).toMatchObject({ type: "create", eventId: id, draft: { fields: { recurrenceRule: rule } } });
+  });
+
+  it("may be given its own repeat in a form opened on its own row, also when the sheet was opened before it had one", async () => {
+    mockApi.updateEvent.mockResolvedValue(detached);
+    open(mode, detached, undefined, true);
+    await act(async () => submit(repeating));
+    expect(mockApi.updateEvent).toHaveBeenCalledWith("child-1", expect.objectContaining({ recurrence: JSON.stringify(rule) }));
+  });
 });
 
 it("offers a failed edit back with its scope and listeners", async () => {

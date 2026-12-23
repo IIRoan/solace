@@ -3,7 +3,6 @@ import {
   getErrorMessage,
   isApiError,
   isEventNotFoundError,
-  resolveRecurringEventTarget,
   storedEventId,
   type CalendarEvent,
   type RecentContactContext,
@@ -54,6 +53,8 @@ interface EventWrite extends EventFormSubmission {
 
 export interface CreateEventWrite extends EventWrite {
   eventId: string;
+  /** Another device can make its own event under this id, as for a planned date of a list. */
+  sharedId?: boolean;
 }
 
 export interface UpdateEventWrite extends EventWrite {
@@ -72,29 +73,21 @@ interface EventSaveContext {
   ) => void;
 }
 
-/** Ids under which a create of this device was stored, or may have been because its answer was lost. */
-const possiblyStored = new Set<string>();
+/** Ids under which the calendar can hold an event another device made. */
+const sharedIds = new Set<string>();
 
-function isRefused(error: unknown): boolean {
-  return isApiError(error) && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
-}
-
-/** A conflict on a repeated create means its earlier try was stored; on a first one another device made the event, as for a date of a list. */
-async function createOrFinishEvent({ request, eventId }: CreateEventWrite) {
-  try {
-    const created = await calendarApiService.createEvent(request, eventId);
-    possiblyStored.add(eventId);
-    return created;
-  } catch (error) {
-    if (!isRefused(error)) possiblyStored.add(eventId);
+/** Only this device knows the id of a new event, so a conflict means an earlier try was stored; a shared id can be another device's event. */
+async function createOrFinishEvent({ request, eventId, sharedId }: CreateEventWrite) {
+  if (sharedId) sharedIds.add(eventId);
+  return calendarApiService.createEvent(request, eventId).catch((error: unknown) => {
     if (!isApiError(error) || error.statusCode !== 409) throw error;
-    if (!possiblyStored.has(eventId)) {
+    if (sharedIds.has(eventId)) {
       throw new Error("This event is already in your calendar. Open it there to change it.");
     }
     // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
     const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));
     return calendarApiService.updateEvent(eventId, { ...request, ...(participants ? { participants } : {}) });
-  }
+  });
 }
 
 export function useCreateEventMutation({
@@ -142,10 +135,10 @@ export function useCreateEventMutation({
       toastOperationWarnings(toast, savedEvent);
       onSaved?.(savedEvent);
     },
-    onError: (err: unknown, { onFailed }, context) => {
+    onError: (err: unknown, { eventId, onFailed }, context) => {
       if (!context) return;
       // The server can have stored it before the answer was lost, so what is on screen is read again.
-      const outcome = { failed: true, touched: [context.write.event] };
+      const outcome = { failed: true, foreign: sharedIds.has(eventId), touched: [context.write.event] };
       if (!settleEventWrite(queryClient, context.write, outcome)) return;
       onFailed(getErrorMessage(err, "Failed to create event"), "never-stored");
     },
@@ -164,18 +157,14 @@ export function useUpdateEventMutation({
     scope: EVENT_WRITES,
     mutationFn: async ({ event: shown, editScope, newEventId, request, reminders }: UpdateEventWrite) => {
       const event = currentEvent(queryClient, shown, editScope);
-      const { recurrence: _rule, ...content } = request;
-      // An occurrence opened as part of its series carries that series' rule, and may have a row of its own by now.
-      const isOccurrence = editScope === "this_only" && !resolveRecurringEventTarget(shown)?.detachedEventId;
-      const updates = isOccurrence ? content : request;
       const saved = editScope
         ? await persistRecurringEventEdit(calendarApiService, {
             event,
             scope: editScope,
-            updates,
+            updates: request,
             newEventId,
           })
-        : await calendarApiService.updateEvent(event.id, updates);
+        : await calendarApiService.updateEvent(event.id, request);
       await persistEventReminderNotifications(
         saved.id,
         request.title,

@@ -134,7 +134,7 @@ export function useNativeListEventSheet() {
       return;
     }
     const range = planned ? { start: planned.start, end: planned.end } : listPlanRange(listPlanDraft(undefined, timezone), timezone);
-    openEventSheet({ type: "create", eventId, values: listEventSeed(content), ...range, onSaved });
+    openEventSheet({ type: "create", eventId, sharedId: !!planned?.id, values: listEventSeed(content), ...range, onSaved });
   };
   return (id: string, content: ListItemContent) => {
     open(id, content).catch((error: unknown) => toast(getErrorMessage(error, "The date's event could not be opened."), "error"));

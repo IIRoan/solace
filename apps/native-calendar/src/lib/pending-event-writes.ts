@@ -36,6 +36,8 @@ interface StoredEvent {
   writes: number;
   /** One write was answered while others wait, so `event` is newer than what they were made from. */
   answered: boolean;
+  /** Its create failed, and an event found under its id can be another device's. */
+  foreign?: boolean;
   done: Promise<void>;
   finish: () => void;
 }
@@ -145,6 +147,7 @@ export function currentEvent(
 ): CalendarEvent {
   const shown = shownEvent(queryClient, event, scope);
   const stored = pending?.stored.get(shown.id);
+  if (stored?.foreign) throw new Error("This event wasn't saved, so it can't be changed yet.");
   return (stored?.answered && stored.event) || shown;
 }
 
@@ -208,6 +211,8 @@ export function beginEventWrite(
 
 interface EventWriteOutcome {
   failed?: boolean;
+  /** A failed create of a shared id: changes waiting behind it could reach another device's event. */
+  foreign?: boolean;
   /** Takes the event's place on screen; left out when only a refetch can tell, as for a changed series. */
   saved?: CalendarEvent;
   /** The tapped occurrence of a changed series, under the id the refetch will give it. */
@@ -253,11 +258,12 @@ export function settleEventWrite(
   const { event, pending: writes } = write;
   if (writes !== pending || !isSessionDataScopeCurrent(writes.session)) return false;
 
-  const { failed, saved, touched } = outcome;
+  const { failed, foreign, saved, touched } = outcome;
   const stored = writes.stored.get(event.id);
   if (stored) {
     stored.writes -= 1;
     stored.answered = true;
+    if (foreign || saved) stored.foreign = foreign;
     if (stored.writes > 0) {
       if (saved) stored.event = saved;
       if (stored.detail && saved?.id === event.id) stored.detail = saved;
