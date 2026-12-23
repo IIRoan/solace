@@ -52,13 +52,7 @@ async function flush() {
   });
 }
 
-beforeEach(async () => {
-  jest.clearAllMocks();
-  stored = [shop, old];
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
+async function open() {
   const connection = { client, session: {} } as unknown as MailConnection; // Only the calls masked addresses make.
   await act(async () =>
     root.render(
@@ -68,6 +62,16 @@ beforeEach(async () => {
     ),
   );
   await flush();
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  stored = [shop, old];
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await open();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -133,6 +137,15 @@ it("shows an address as expired when its time comes, even while the server can't
   client.getMaskedAddresses.mockRejectedValue(new Error("Offline"));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 1_300)));
   client.getMaskedAddresses.mockImplementation(async () => stored);
+  expect(button("Shop").textContent).toContain("Expired");
+});
+
+it("shows an address that expired since the list was last read as expired when the list opens offline", async () => {
+  await act(async () => root.render(null));
+  const expired = [{ ...shop, expiresAt: new Date(Date.now() - 30_000).toISOString() }];
+  for (const { queryKey } of queryClient.getQueryCache().getAll()) queryClient.setQueryData(queryKey, expired, { updatedAt: Date.now() - 60_000 });
+  client.getMaskedAddresses.mockRejectedValueOnce(new Error("Offline"));
+  await open();
   expect(button("Shop").textContent).toContain("Expired");
 });
 

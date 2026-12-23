@@ -25,7 +25,7 @@ type Connection = {
 
 /** The time to measure expiry against, moved on when the next address expires, with or without a connection. */
 function useExpiryClock(addresses: MaskedAddress[], readAt: number): number {
-  const [passedAt, setPassedAt] = useState(0);
+  const [passedAt, setPassedAt] = useState(() => Date.now());
   const now = Math.max(readAt, passedAt);
   useEffect(() => {
     const wait = nextMaskedAddressExpiry(addresses, Date.now());
