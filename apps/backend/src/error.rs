@@ -36,6 +36,9 @@ pub enum AppError {
     /// An event that is gone or belongs to someone else, which clients answer by dropping their copy.
     #[error("Event not found or access denied")]
     EventNotFound,
+    /// The caller's account is already deleted, on which clients clear its keys.
+    #[error("User account not found")]
+    AccountNotFound,
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
@@ -50,6 +53,12 @@ pub enum AppError {
     /// Anything unexpected; the client only sees the generic 500.
     #[error("{0}")]
     Internal(String),
+    /// A failure inside work the server finishes by itself: the client hears that, the log the cause.
+    #[error("{source}")]
+    Unfinished {
+        message: &'static str,
+        source: Box<AppError>,
+    },
 }
 
 impl AppError {
@@ -84,12 +93,14 @@ impl AppError {
             Self::Parse => ErrorCode::Parse,
             Self::NotFound(_) => ErrorCode::NotFound,
             Self::EventNotFound => ErrorCode::EventNotFound,
+            Self::AccountNotFound => ErrorCode::AccountNotFound,
             Self::Forbidden(_) => ErrorCode::Forbidden,
             Self::Conflict(_) => ErrorCode::Conflict,
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::Upstream { .. } => ErrorCode::UpstreamService,
             Self::Unavailable => ErrorCode::ServiceUnavailable,
             Self::Internal(_) => ErrorCode::Internal,
+            Self::Unfinished { source, .. } => source.code(),
         }
     }
 
@@ -101,13 +112,25 @@ impl AppError {
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "Unauthorized"),
             Self::StepUpRequired => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::Parse => (StatusCode::BAD_REQUEST, "Parse Error"),
-            Self::NotFound(_) | Self::EventNotFound => (StatusCode::NOT_FOUND, "Not Found"),
+            Self::NotFound(_) | Self::EventNotFound | Self::AccountNotFound => {
+                (StatusCode::NOT_FOUND, "Not Found")
+            }
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "Conflict"),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests"),
             Self::Upstream { status, .. } => (*status, "Upstream Service Error"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"),
+            Self::Unfinished { source, .. } => source.status_and_label(),
+        }
+    }
+
+    fn retry_after(&self) -> Option<u64> {
+        match self {
+            Self::RateLimited { retry_after, .. } => Some(*retry_after),
+            Self::Unavailable => Some(UNAVAILABLE_RETRY_AFTER),
+            Self::Unfinished { source, .. } => source.retry_after(),
+            _ => None,
         }
     }
 
@@ -115,6 +138,7 @@ impl AppError {
     pub fn client_message(&self) -> String {
         match self {
             Self::Internal(_) => GENERIC_SERVER_ERROR.into(),
+            Self::Unfinished { message, .. } => (*message).into(),
             other => other.to_string(),
         }
     }
@@ -193,12 +217,7 @@ impl IntoResponse for AppError {
         if let Ok(value) = HeaderValue::from_str(&request_id) {
             response.headers_mut().insert("x-request-id", value);
         }
-        let retry_after = match &self {
-            Self::RateLimited { retry_after, .. } => Some(*retry_after),
-            Self::Unavailable => Some(UNAVAILABLE_RETRY_AFTER),
-            _ => None,
-        };
-        if let Some(retry_after) = retry_after {
+        if let Some(retry_after) = self.retry_after() {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
@@ -360,6 +379,13 @@ mod tests {
                 "Not Found",
                 "Event not found or access denied",
                 "EVENT_NOT_FOUND",
+            ),
+            (
+                AppError::AccountNotFound,
+                404,
+                "Not Found",
+                "User account not found",
+                "ACCOUNT_NOT_FOUND",
             ),
             (
                 AppError::DuplicateReminders,

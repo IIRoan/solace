@@ -56,6 +56,15 @@ export function parseJmapBlobUploadResponse(
   };
 }
 
+/** What the mail server or its transport answered: text for diagnosis, never shown to people as it is. */
+export class MailServerError extends Error {
+  /** `type` is the JMAP error type, which clients may word for people. */
+  constructor(message: string, readonly type?: string) {
+    super(message);
+    this.name = "MailServerError";
+  }
+}
+
 type JmapMethodError = {
   type?: string;
   description?: string;
@@ -83,8 +92,9 @@ export function findJmapResponseError(
 ): Error | null {
   for (const [methodName, result] of envelope.methodResponses ?? []) {
     if (methodName === "error" || methodName.endsWith("/error")) {
-      return new Error(
+      return new MailServerError(
         formatJmapMethodError(methodName === "error" ? context : methodName, result as JmapMethodError),
+        (result as JmapMethodError).type,
       );
     }
     const patchError =
@@ -93,13 +103,13 @@ export function findJmapResponseError(
       firstPatchError(result.notDestroyed) ??
       firstPatchError(result.notUpdated);
     if (patchError) {
-      return new Error(formatJmapMethodError(methodName, patchError));
+      return new MailServerError(formatJmapMethodError(methodName, patchError), patchError.type);
     }
   }
 
   return envelope.methodResponses?.length
     ? null
-    : new Error(`${context}: JMAP response did not include method results.`);
+    : new MailServerError(`${context}: JMAP response did not include method results.`);
 }
 
 export function assertSuccessfulJmapResponses(

@@ -5,14 +5,25 @@ import {
   type UpdateSettingsRequest,
   type UserSettings,
 } from "@workspace/calendar-core";
+import {
+  ACCOUNT_DELETED_NOTICE,
+  DELETION_UNCONFIRMED_NOTICE,
+} from "@workspace/calendar-core/product-info";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { calendarApiService } from "@/lib/calendar-api-service";
+import { leaveDepartureNotice } from "@/lib/departure-notice";
 import { changePasswordWithEnvelope } from "@workspace/calendar-client";
-import { authClient, signOut } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
+import { signOutAndClearLocalState } from "@/lib/auth-local-state";
+import { beginAuthNavigation } from "@/lib/auth-navigation";
+import { LOGIN_PATH } from "@/lib/app-routes";
 import { e2eeApiService } from "@/lib/e2ee-api-service";
-import { createPasswordEnvelope } from "@/lib/e2ee-crypto";
+import { createPasswordEnvelope, deriveAuthKey } from "@/lib/e2ee-crypto";
 import { getEncryptionSession } from "@/lib/e2ee-payloads";
-import { rememberStoredDeviceEnvelopeSalt } from "@/lib/e2ee-storage";
+import {
+  deleteStoredE2eeDevice,
+  rememberStoredDeviceEnvelopeSalt,
+} from "@/lib/e2ee-storage";
 
 const log = createLogger("command-palette");
 
@@ -67,21 +78,44 @@ export async function persistSettingsReset(input: {
   }
 }
 
+/** Clears what this browser keeps of a deleted account and answers with what to tell the person. */
+async function clearDeletedAccount(userId: string): Promise<string> {
+  try {
+    await signOutAndClearLocalState();
+    // Sign-out keeps a key no envelope is known to hold, which only a confirmed deletion makes useless.
+    await deleteStoredE2eeDevice(userId);
+    return ACCOUNT_DELETED_NOTICE;
+  } catch (error) {
+    log.warn("Failed to clear the deleted account", sanitizeContext({ error }));
+    return `${ACCOUNT_DELETED_NOTICE} Some data may still be in this browser. Clear this site's data in your browser to remove it.`;
+  }
+}
+
+/** Signs out once the account is gone or the session ended, and throws while both exist, so the prompt can say why. */
 export async function persistAccountDeletion(input: {
   queryClient: QueryClient;
-}): Promise<{ ok: true } | { ok: false }> {
+  userId: string | null;
+  email: string | null;
+  password: string;
+}): Promise<void> {
+  if (!input.userId || !input.email) {
+    throw new Error("Your session is unavailable. Reload the page and try again.");
+  }
+  const { confirmed } = await calendarApiService.deleteAccount(input.userId, {
+    currentPassword: await deriveAuthKey(input.password, input.email),
+  });
+  // Reserved first, or the page's own session guard opens the login page before this browser is cleared.
+  const finishNavigation = beginAuthNavigation(confirmed ? "/" : LOGIN_PATH);
   try {
-    await calendarApiService.deleteAccount();
     input.queryClient.clear();
-    try {
-      await signOut();
-    } catch {
-      // The session may already be invalid after the account is removed.
+    if (confirmed) {
+      leaveDepartureNotice(await clearDeletedAccount(input.userId));
+    } else {
+      leaveDepartureNotice(DELETION_UNCONFIRMED_NOTICE);
+      await signOutAndClearLocalState();
     }
-    return { ok: true };
-  } catch (err) {
-    log.error("Failed to delete account", sanitizeContext({ error: err }));
-    return { ok: false };
+  } finally {
+    finishNavigation?.();
   }
 }
 

@@ -1,14 +1,20 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { JmapEmailMessage } from "@/lib/mail/types";
+import type { MailRemovalInput } from "@/lib/mail/use-mail";
+import type { MailMoveSnapshot } from "@/lib/mail/mail-move-cache";
+import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { useMailMessageActions } from "./use-mail-message-actions";
 
 const mockMarkRead = jest.fn();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockPush = jest.fn();
+const mockToast = jest.fn();
+const mockShowMoveToast = jest.fn();
 const mockSetReaderOrder = jest.fn();
 const mockTrash = jest.fn();
 const mockMove = jest.fn();
@@ -20,7 +26,7 @@ const runtime: Partial<MailRuntime> = { mailboxes: [] };
 
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ back: mockBack, replace: mockReplace }),
+  useRouter: () => ({ back: mockBack, canGoBack: () => true, push: mockPush, replace: mockReplace }),
 }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
 jest.mock("@/providers/MailSelectionProvider", () => ({
@@ -32,7 +38,7 @@ jest.mock("@/providers/MailSelectionProvider", () => ({
 jest.mock("@workspace/native-core/lib/constants", () => ({ CALENDAR_SCHEME: "solace" }));
 jest.mock("@workspace/native-core/lib/query-keys", () => ({ QUERY_KEYS: {} }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 jest.mock("@/providers/MailComposeProvider", () => ({
   useMailCompose: () => ({ openCompose: jest.fn() }),
@@ -47,7 +53,7 @@ jest.mock("./use-archive-mailbox", () => ({
   useArchiveMailbox: () => mockResolveArchive,
 }));
 jest.mock("./use-mail-undo-toast", () => ({
-  useMailUndoToast: () => jest.fn(),
+  useMailUndoToast: () => mockShowMoveToast,
 }));
 jest.mock("@/lib/mail/attachment-cache", () => ({}));
 jest.mock("@/lib/mail/use-mail", () => ({
@@ -125,10 +131,6 @@ describe("reader auto-advance", () => {
       globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
     jest.clearAllMocks();
-    mockTrash.mockImplementation(
-      (_id: string, options: { onSuccess: (...args: unknown[]) => void }) =>
-        options.onSuccess(undefined, "a", undefined),
-    );
     container = document.createElement("div");
     root = createRoot(container);
   });
@@ -147,8 +149,29 @@ describe("reader auto-advance", () => {
     mockReaderOrder = ["z", "a", "b"];
     await trashOpenMessage();
     expect(mockReplace).toHaveBeenCalledWith("/mail/message/b");
-    expect(mockSetReaderOrder).toHaveBeenCalledWith(["z", "b"]);
+    const removed = mockSetReaderOrder.mock.calls[0]?.[0] as (order: string[]) => string[];
+    expect(removed(mockReaderOrder)).toEqual(["z", "b"]);
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it("leaves before the server answers, and offers Undo or a way back once it has", async () => {
+    await trashOpenMessage();
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockToast).not.toHaveBeenCalled();
+    const removal = mockTrash.mock.calls[0]?.[0] as MailRemovalInput;
+    expect(removal.messageId).toBe("a");
+    await act(async () => root.unmount());
+
+    const snapshot = { messageIds: ["a"] } as MailMoveSnapshot;
+    removal.onRemoved?.(snapshot);
+    expect(mockShowMoveToast).toHaveBeenCalledWith("Message moved to trash", snapshot);
+
+    removal.onRemoveFailed?.(new Error("Offline"));
+    const [message, variant, options] = mockToast.mock.calls[0] as [string, string, { action: { label: string; onPress: () => void } }];
+    expect([message, variant, options.action.label]).toEqual(["Offline", "error", "Open"]);
+    options.action.onPress();
+    expect(mockPush).toHaveBeenCalledWith("/mail/message/a");
+    root = createRoot(container);
   });
 
   it("returns to the list without a known order", async () => {
@@ -182,6 +205,8 @@ function ArchiveButton() {
 describe("reader archive", () => {
   it("moves the open message into the Archive folder the account resolves, even a new one", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    mockBack.mockClear();
+    activateSessionData("owner");
     mockResolveArchive.mockResolvedValue("arc-new");
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -190,10 +215,11 @@ describe("reader archive", () => {
     await act(async () => container.querySelector("button")?.click());
 
     expect(mockMove).toHaveBeenCalledWith(
-      { messageId: "a", targetMailboxId: "arc-new" },
-      expect.anything(),
+      expect.objectContaining({ messageId: "a", targetMailboxId: "arc-new" }),
     );
+    expect(mockBack).toHaveBeenCalledTimes(1);
     await act(async () => root.unmount());
+    await closeSessionData();
   });
 });
 
@@ -208,6 +234,27 @@ function BusyState({ onRender }: { onRender: (state: { busy: boolean; starPendin
 }
 
 describe("reader busy state", () => {
+  it("frees the actions for the next mail while the last one still moves", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    let state: { busy: boolean; trash: () => void } | undefined;
+    function Open({ id }: { id: string }) {
+      const { isActionBusy, handleMoveToTrash } = useMailMessageActions({
+        messageId: id,
+        message: { id, keywords: { $seen: true } },
+        runtime: runtime as MailRuntime,
+      });
+      useEffect(() => { state = { busy: isActionBusy, trash: handleMoveToTrash }; });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Open id="a" />));
+    await act(async () => state?.trash());
+    expect(state?.busy).toBe(true);
+    await act(async () => root.render(<Open id="b" />));
+    expect(state?.busy).toBe(false);
+    await act(async () => root.unmount());
+  });
+
   it("keeps Reply and the other actions available while a star saves", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     mockToggleFlagged.isPending = true;

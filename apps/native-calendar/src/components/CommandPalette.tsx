@@ -53,6 +53,7 @@ import {
   BottomSheetScrollView,
   BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import {
   buildCommandActions,
   filterCommandActions,
@@ -126,8 +127,8 @@ export function CommandPalette() {
   const trimmedQuery = debouncedQuery.trim();
   const searchEnabled = isOpen && trimmedQuery.length >= SEARCH_MIN_LENGTH;
 
-  const { data: eventCorpus, isFetching: eventSearchFetching } =
-    usePaletteEventCorpus(searchEnabled);
+  const eventSearch = usePaletteEventCorpus(searchEnabled);
+  const eventCorpus = eventSearch.data;
 
   const runCommonAction = useCommonCommandActions();
   const { runAfterClose, onCloseComplete } = useDeferredSheetAction(close);
@@ -169,7 +170,6 @@ export function CommandPalette() {
       trimmedQuery,
     ],
   );
-  const calendarResults = searchResults;
 
   const handleCloseComplete = useCallback(() => {
     setQuery("");
@@ -263,7 +263,7 @@ export function CommandPalette() {
 
   const showSearchResults = trimmedQuery.length >= SEARCH_MIN_LENGTH;
   const noActionMatches = !showSearchResults && filteredActions.length === 0;
-  const searchFetching = eventSearchFetching || titleIndex.isIndexing;
+  const searchFetching = eventSearch.isFetching || titleIndex.isIndexing;
   const iconColor = theme.colors.mutedForeground;
   const iconBg = theme.colors.mutedForeground + "18";
 
@@ -321,37 +321,15 @@ export function CommandPalette() {
           </View>
 
           {showSearchResults ? (
-            <>
-              <SectionHeading
-                label="Events"
-                fetching={searchFetching && calendarResults.length === 0}
-                theme={theme}
-                styles={styles}
-              />
-              <View style={styles.sectionCard}>
-                {calendarResults.length === 0 ? (
-                  <>
-                    <Text style={styles.emptyText}>No matching events.</Text>
-                    <Text style={styles.hintText}>
-                      {CALENDAR_SEARCH_OPERATOR_HINT}
-                    </Text>
-                  </>
-                ) : (
-                  calendarResults.map((result, index) => (
-                    <SearchResultRow
-                      key={result.id}
-                      result={result}
-                      theme={theme}
-                      styles={styles}
-                      iconColor={iconColor}
-                      iconBg={iconBg}
-                      showDivider={index > 0}
-                      onPress={handleSearchResultPress}
-                    />
-                  ))
-                )}
-              </View>
-            </>
+            <EventResults
+              results={searchResults}
+              searching={searchFetching}
+              failed={eventSearch.isLoadingError}
+              onRetry={eventSearch.refetch}
+              onPress={handleSearchResultPress}
+              theme={theme}
+              styles={styles}
+            />
           ) : noActionMatches ? (
             <View style={styles.sectionCard}>
               <Text style={styles.emptyText}>No matching commands.</Text>
@@ -389,6 +367,68 @@ export function CommandPalette() {
 }
 
 type Styles = ReturnType<typeof createStyles>;
+
+function EventResults({
+  results,
+  searching,
+  failed,
+  onRetry,
+  onPress,
+  theme,
+  styles,
+}: {
+  results: NativePaletteSearchResult[];
+  searching: boolean;
+  failed: boolean;
+  onRetry: () => Promise<unknown>;
+  onPress: (result: NativePaletteSearchResult) => void;
+  theme: ThemeTokens;
+  styles: Styles;
+}) {
+  const empty = results.length === 0;
+  const iconColor = theme.colors.mutedForeground;
+  return (
+    <>
+      <SectionHeading
+        label="Events"
+        fetching={searching && empty}
+        theme={theme}
+        styles={styles}
+      />
+      <View style={styles.sectionCard}>
+        {empty && searching ? (
+          <Text style={styles.emptyText}>Searching…</Text>
+        ) : empty && failed ? (
+          <LoadError
+            title="Couldn't search your events"
+            onRetry={() => {
+              // repo-rules-allow async-promise-handling: a refetch reports its failure on the query and never rejects.
+              void onRetry();
+            }}
+          />
+        ) : empty ? (
+          <>
+            <Text style={styles.emptyText}>No matching events.</Text>
+            <Text style={styles.hintText}>{CALENDAR_SEARCH_OPERATOR_HINT}</Text>
+          </>
+        ) : (
+          results.map((result, index) => (
+            <SearchResultRow
+              key={result.id}
+              result={result}
+              theme={theme}
+              styles={styles}
+              iconColor={iconColor}
+              iconBg={iconColor + "18"}
+              showDivider={index > 0}
+              onPress={onPress}
+            />
+          ))
+        )}
+      </View>
+    </>
+  );
+}
 
 function SectionHeading({
   label,

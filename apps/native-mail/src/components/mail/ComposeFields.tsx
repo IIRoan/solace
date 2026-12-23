@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { useAnnounce } from "@workspace/native-core/hooks/use-announce";
 import { LAYOUT_METRICS } from "@workspace/native-core/lib/app-layout";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
@@ -43,6 +44,7 @@ export function ComposeFields({
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
   const subjectInputRef = useRef<TextInputInstance>(null);
+  useAnnounce(error);
 
   return (
     <View style={styles.fields}>
@@ -94,7 +96,11 @@ export function ComposeFields({
         <ComposeAttachmentList attachments={attachments} onRemove={(id) => dispatch({ type: "detach", id })} />
       ) : null}
 
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }

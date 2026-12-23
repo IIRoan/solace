@@ -15,6 +15,7 @@ import {
   type JmapMethodCallLike as JmapMethodCall,
   assertMailSendCurrent,
   JmapHttpStatusError,
+  MailServerError,
   type JmapAttachmentInput,
   resolveMailboxMessagesPageSize,
   buildEmailRestoreMailboxesMethodCall,
@@ -193,7 +194,7 @@ export class StalwartJmapClient extends JmapMailClient {
     });
     assertMailSendCurrent({ isCurrent });
     if (!response.ok) {
-      throw new Error(`Blob upload failed with status ${response.status}.`);
+      throw new MailServerError(`Blob upload failed with status ${response.status}.`);
     }
     const json: unknown = await response.json();
     assertMailSendCurrent({ isCurrent });
@@ -316,7 +317,7 @@ export class StalwartJmapClient extends JmapMailClient {
 
     const envelopePayload: unknown = await response.json();
     if (!isJmapEnvelope(envelopePayload)) {
-      throw new Error("JMAP response envelope was not an object.");
+      throw new MailServerError("JMAP response envelope was not an object.");
     }
 
     return envelopePayload;

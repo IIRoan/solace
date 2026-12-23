@@ -37,7 +37,7 @@ const answers = [
   {
     question: "How do I delete my account?",
     answer:
-      "In either app, open the account drawer, choose Account, then Delete account. On the web, open the command palette and choose Account. Confirm the deletion. This removes the account, its calendars, mailbox and profile picture. Messages already delivered to others and addresses kept by other event organizers remain with them.",
+      "In either app, open the account drawer, choose Account, then Delete account. On the web, open the command palette and choose Account. Confirm with your password. This removes the account, its calendars, mailbox and profile picture. Messages already delivered to others and addresses kept by other event organizers remain with them.",
   },
 ];
 

@@ -24,7 +24,7 @@ import { type AppName, directory, extract, glob, host, REPO } from "./common.ts"
 import { forwardingRetry } from "./connectivity.ts";
 import { hideErrorDialogs, startIos as bootIos } from "./device.ts";
 import {
-  agendaAnchorDate,
+  agendaAnchorDay,
   awaitBuilds,
   agendaAnchorLabel,
   apiProblems,
@@ -1120,7 +1120,7 @@ it("mailbox row opens distinguish parent labels and use the main region in eithe
   const tap = parsed[1][0].tapOn;
   expect(tap.retryTapIfNoChange).toBe(false);
   const label = new RegExp(tap.text.replace("${MAIL_SUBJECT_PATTERN}", ".*Maestro round trip.*"));
-  for (const text of ["Maestro Journey: Maestro round trip", "Unread, Maestro Journey: Maestro round trip", "Maestro Correspondent: Re: Maestro round trip, labels Fixture", "journey@solace.test: Maestro round trip", "correspondent@solace.test: Re: Maestro round trip", "Maestro Journey, Maestro Correspondent: Maestro round trip"])
+  for (const text of ["Maestro Journey: Maestro round trip", "Unread, Maestro Journey: Maestro round trip, 14:30", "Starred, Maestro Journey: Maestro round trip, has attachments, 14:30", "Maestro Correspondent: Re: Maestro round trip, 2 messages, 14:30, labels Fixture", "journey@solace.test: Maestro round trip", "correspondent@solace.test: Re: Maestro round trip", "Maestro Journey, Maestro Correspondent: Maestro round trip"])
     expect(label.test(text)).toBe(true);
   for (const text of ["Maestro round trip", "Re: Maestro round trip", "Show 2 messages", "Maestro Journey", "Select conversation", "Maestro Journey: Maestro retained draft", "unrelated@solace.test: Maestro round trip", "journey@solaceXtest: Maestro round trip", "Maestro Stranger: Maestro round trip"])
     expect(label.test(text)).toBe(false);
@@ -1142,7 +1142,7 @@ it("mailbox row opens distinguish parent labels and use the main region in eithe
       expect(inside([left + 0.5 * (right - left), top + 0.85 * (bottom - top)], fixture.earlier)).toBe(true);
     }
   }
-  expect(tap).toEqual({ text: "^(Unread, )?(Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test)(, (Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test))?( [+][0-9]+)?: ${MAIL_SUBJECT_PATTERN}$", point: "95%,15%", retryTapIfNoChange: false });
+  expect(tap).toEqual({ text: "^(Unread, )?(Starred, )?(Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test)(, (Maestro (Journey|Correspondent)|(journey|correspondent)@solace[.]test))?( [+][0-9]+)?: ${MAIL_SUBJECT_PATTERN}$", point: "95%,15%", retryTapIfNoChange: false });
 });
 
 it("mailbox-open helpers do not replace drafts, search results or conversation-drawer actions", () => {
@@ -1281,12 +1281,12 @@ it("a successful conversation cannot skip its reader timing evidence", async () 
 it("agenda anchor stays bound to fixture time across day and year rollovers", () => {
   const fixture = join(temp(), "fixture.json");
   write(fixture, "{}");
-  for (const [iso, label, key] of [
-    ["2026-11-05T23:59:00Z", "October 29, 2026", "2026-10-29"],
-    ["2027-01-03T00:01:00Z", "December 27, 2026", "2026-12-27"],
+  for (const [iso, label, day] of [
+    ["2026-11-05T23:59:00Z", "October 29, 2026", "Thursday 29 October"],
+    ["2027-01-03T00:01:00Z", "December 27, 2026", "Sunday 27 December"],
   ]) {
     utimesSync(fixture, new Date(iso), new Date(iso));
-    expect([agendaAnchorLabel(fixture), agendaAnchorDate(fixture)]).toEqual([label, key]);
+    expect([agendaAnchorLabel(fixture), agendaAnchorDay(fixture)]).toEqual([label, day]);
   }
 });
 

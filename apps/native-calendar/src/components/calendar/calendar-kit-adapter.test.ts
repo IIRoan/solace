@@ -13,9 +13,9 @@ import {
   kitScrollByDay,
   parseKitVisibleDate,
   preserveDroppedEventDuration,
-  resolveKitRecurrenceEdit,
   shouldCommitDragVisibleDate,
   shouldSyncTimelineDate,
+  timelineScrollHour,
   toKitDayShadeRegions,
   toKitEvent,
   toKitFirstDay,
@@ -256,6 +256,7 @@ describe("kitDropToEventMove", () => {
       eventId: "evt-1",
       start: start.toISOString(),
       end: end.toISOString(),
+      resized: false,
     });
   });
 
@@ -327,6 +328,7 @@ describe("kitDropToEventMove", () => {
       eventId: "evt-1",
       start: nextWeekStart.toISOString(),
       end: expectedEnd.toISOString(),
+      resized: false,
     });
   });
 
@@ -358,59 +360,63 @@ describe("kitDropToEventMove", () => {
     ).toBe(end.getTime() - start.getTime());
   });
 
-  it("scopes a non-original occurrence move to this_only", () => {
-    const start = wallClockToUtc(new Date(2026, 7, 18), 11, 0, TIMEZONE);
-    const end = wallClockToUtc(new Date(2026, 7, 18), 12, 0, TIMEZONE);
-    const occurrenceDate = "2026-08-19T09:00:00.000Z";
-    const event = makeEvent({
-      id: `parent-1_${occurrenceDate}`,
-      parentEventId: "parent-1",
-      isRecurringInstance: true,
-      start: new Date(occurrenceDate),
-      end: new Date("2026-08-19T10:00:00.000Z"),
-    });
-
-    expect(
+  it("moves one edge and keeps the other when a handle was dragged", () => {
+    const at = (hour: number) => wallClockToUtc(new Date(2026, 7, 18), hour, 0, TIMEZONE).toISOString();
+    const event = makeEvent();
+    const drop = (edge: "top" | "bottom", start: string, end: string) =>
       kitDropToEventMove(
         {
-          id: event.id,
+          id: "evt-1",
           editable: true,
-          start: { dateTime: start.toISOString(), timeZone: TIMEZONE },
-          end: { dateTime: end.toISOString(), timeZone: TIMEZONE },
+          start: { dateTime: start, timeZone: TIMEZONE },
+          end: { dateTime: end, timeZone: TIMEZONE },
         },
         event,
-      ),
-    ).toEqual({
-      eventId: event.id,
-      start: start.toISOString(),
-      end: end.toISOString(),
-      recurrenceEdit: {
-        parentEventId: "parent-1",
-        occurrenceDate,
-      },
+        edge,
+      );
+
+    expect(drop("bottom", at(9), at(12))).toEqual({ eventId: "evt-1", start: at(9), end: at(12), resized: true });
+    expect(drop("top", at(7), at(10))).toEqual({ eventId: "evt-1", start: at(7), end: at(10), resized: true });
+    expect(drop("top", at(9), at(10))).toBeNull();
+    // Across a clock change the kit shifts the end it was never asked to move.
+    expect(drop("top", at(7), at(11))).toEqual({ eventId: "evt-1", start: at(7), end: at(10), resized: true });
+    expect(drop("top", at(10), at(11))).toBeNull();
+  });
+
+  it("knows an event let go in place even though the kit writes the zone's offset", () => {
+    const drop = (start: string, end: string) =>
+      kitDropToEventMove(
+        { id: "evt-1", start: { dateTime: start, timeZone: TIMEZONE }, end: { dateTime: end, timeZone: TIMEZONE } },
+        makeEvent(),
+      );
+    expect(drop("2026-08-18T09:00:00.000+02:00", "2026-08-18T10:00:00.000+02:00")).toBeNull();
+    expect(drop("2026-08-18T11:00:00.000+02:00", "2026-08-18T12:00:00.000+02:00")).toMatchObject({
+      start: "2026-08-18T09:00:00.000Z",
+      end: "2026-08-18T10:00:00.000Z",
     });
   });
 });
 
-describe("resolveKitRecurrenceEdit", () => {
-  it("parses parentId_ISODate instance ids", () => {
-    const occurrenceDate = "2026-05-19T09:00:00.000Z";
+describe("timelineScrollHour", () => {
+  const now = wallClockToUtc(new Date(2026, 7, 18), 15, 30, TIMEZONE);
+  const scroll = (view: "day" | "3day" | "week", selectedDate: Date, at = now) =>
+    timelineScrollHour({ view, selectedDate, now: at, timezone: TIMEZONE, weekStartDay: 1 });
 
-    expect(
-      resolveKitRecurrenceEdit(
-        makeEvent({
-          id: `evt-series_${occurrenceDate}`,
-          isRecurringInstance: true,
-        }),
-      ),
-    ).toEqual({
-      parentEventId: "evt-series",
-      occurrenceDate,
-    });
+  it("opens just before now while today is on the grid", () => {
+    expect(scroll("day", new Date(2026, 7, 18))).toBe(13.5);
+    expect(scroll("3day", new Date(2026, 7, 19))).toBe(13.5);
+    expect(scroll("week", new Date(2026, 7, 23))).toBe(13.5);
   });
 
-  it("does not treat a non-recurring event as an occurrence edit", () => {
-    expect(resolveKitRecurrenceEdit(makeEvent())).toBeNull();
+  it("opens at the working morning on any other day", () => {
+    expect(scroll("day", new Date(2026, 7, 19))).toBe(8);
+    expect(scroll("3day", new Date(2026, 7, 20))).toBe(8);
+    expect(scroll("week", new Date(2026, 7, 24))).toBe(8);
+  });
+
+  it("never scrolls above midnight", () => {
+    const night = wallClockToUtc(new Date(2026, 7, 18), 0, 40, TIMEZONE);
+    expect(scroll("day", new Date(2026, 7, 18), night)).toBe(0);
   });
 });
 

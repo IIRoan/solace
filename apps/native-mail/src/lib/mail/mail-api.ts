@@ -3,7 +3,7 @@ import { API_BASE_URL } from "@workspace/native-core/lib/constants";
 import { getAuthHeaders, mailApiService } from "@workspace/native-core/lib/api";
 import { persistRenewedSessionCookie } from "@workspace/native-core/lib/session-cookie";
 import { createLogger } from "@workspace/logger";
-import { trackUnreachable } from "@workspace/calendar-core";
+import { MailServerError, trackUnreachable } from "@workspace/calendar-core";
 import {
   createMailAccessTokenManager,
   type MailAccessToken,
@@ -18,7 +18,7 @@ function normalizeBaseUrl(value: string): string {
 const backendBaseUrl = normalizeBaseUrl(API_BASE_URL);
 const log = createLogger("native:mail-api");
 
-export class MailApiError extends Error {
+export class MailApiError extends MailServerError {
   constructor(
     message: string,
     public readonly statusCode: number,

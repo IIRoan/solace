@@ -29,7 +29,7 @@ export function createAuthScreenStyles(theme: ThemeTokens) {
       marginBottom: theme.spacing["8"],
     },
     serverErrorContainer: {
-      backgroundColor: theme.colors.destructive + "18",
+      backgroundColor: theme.colors.destructive + "10",
       borderWidth: 1,
       borderColor: theme.colors.destructive + "40",
       borderRadius: theme.borderRadius.lg,
@@ -38,6 +38,15 @@ export function createAuthScreenStyles(theme: ThemeTokens) {
     },
     fieldContainer: {
       marginBottom: theme.spacing["4"],
+    },
+    inputWithSuffix: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      borderWidth: 1,
+      borderColor: theme.colors.input,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.background,
+      overflow: "hidden" as const,
     },
     inputError: {
       borderColor: theme.colors.destructive,
@@ -97,6 +106,14 @@ export function createAuthScreenStyles(theme: ThemeTokens) {
       borderWidth: 1,
       borderColor: theme.colors.input,
       borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: theme.spacing["3"],
+      paddingVertical: theme.spacing["3"],
+      fontSize: theme.typography.fontSize.base.size,
+      color: theme.colors.foreground,
+      backgroundColor: theme.colors.background,
+    },
+    inputInner: {
+      flex: 1,
       paddingHorizontal: theme.spacing["3"],
       paddingVertical: theme.spacing["3"],
       fontSize: theme.typography.fontSize.base.size,

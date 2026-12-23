@@ -5,7 +5,7 @@ import { recoverAccount, recoveryPost } from "@workspace/calendar-client";
 import { getErrorMessage } from "@workspace/calendar-core";
 import {
   FORGOT_PASSWORD_NOTICE,
-  RECOVERY_KIT_USED_NOTICE,
+  RECOVERY_KIT_USED_NOTICE_WEB,
 } from "@workspace/calendar-core/product-info";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
@@ -115,7 +115,7 @@ function RecoverAccountForm({
       removePasskeys: form.removePasskeys,
     }).then(
       () => {
-        toast(RECOVERY_KIT_USED_NOTICE);
+        toast(RECOVERY_KIT_USED_NOTICE_WEB);
         onRecovered(email, form.newPassword);
       },
       (error: unknown) => {

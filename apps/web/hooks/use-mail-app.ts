@@ -20,6 +20,8 @@ import {
   createMailSendScopeLifetime,
   discardMailSendAttempt,
   isMailSendScopeOpen,
+  isUnconfirmedMailSend,
+  UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
   completeMailSendAttempt,
   normalizeEmailAddress,
   getConversationForMessage,
@@ -2451,8 +2453,9 @@ export function useMailApp() {
         replyLength: replyText.length,
         recipient: sender,
       });
-      toast.error(getErrorMessage(error, "Could not send reply."));
-      throw error;
+      const shown = isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
+      toast.error(getErrorMessage(shown, "Could not send reply."));
+      throw shown;
     }).finally(() => {
       quickReplySendInFlightRef.current = false;
       setIsBusy(false);

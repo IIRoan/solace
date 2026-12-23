@@ -52,7 +52,10 @@ import { accountWithHistory } from "../../../../../packages/e2ee/src/__tests__/a
 import { createE2eeModule, parseEncryptedJsonPayload } from "@workspace/e2ee";
 import { loadStalwart110MailFixtures } from "../../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
-jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+jest.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
+}));
 jest.mock("@workspace/calendar-core", () => ({
   ...jest.requireActual<typeof import("@workspace/calendar-core")>(
     "@workspace/calendar-core",

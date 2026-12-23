@@ -1,9 +1,7 @@
 "use client";
 
-import {
-  confirmActionToast,
-  confirmDeleteAccountToast,
-} from "@/components/settings/settings-confirm-toast";
+import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
+import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 import {
   PaletteButton,
   PaletteSection,
@@ -13,15 +11,13 @@ import {
 export function AccountDangerZone({
   isBusy,
   deletingAccount,
-  accountEmail,
   handleReset,
   handleDeleteAccount,
 }: {
   isBusy: boolean;
   deletingAccount: boolean;
-  accountEmail: string | null;
   handleReset: () => void;
-  handleDeleteAccount: () => void;
+  handleDeleteAccount: (password: string) => Promise<void>;
 }) {
   return (
     <PaletteSection label="Danger Zone">
@@ -52,19 +48,15 @@ export function AccountDangerZone({
         label="Delete Account"
         description="Permanently remove your account and all data."
       >
-        <PaletteButton
-          variant="destructive"
-          loading={deletingAccount}
-          disabled={isBusy}
-          onClick={() =>
-            confirmDeleteAccountToast({
-              accountEmail,
-              onConfirm: handleDeleteAccount,
-            })
-          }
-        >
-          Delete Account
-        </PaletteButton>
+        <DeleteAccountDialog onConfirm={handleDeleteAccount}>
+          <PaletteButton
+            variant="destructive"
+            loading={deletingAccount}
+            disabled={isBusy}
+          >
+            Delete Account
+          </PaletteButton>
+        </DeleteAccountDialog>
       </PaletteSettingRow>
     </PaletteSection>
   );

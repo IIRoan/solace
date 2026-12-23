@@ -34,17 +34,15 @@ export async function runMailSettingUpdate<K extends keyof UserSettings>(input: 
 
 export async function runMailAccountDeletion(input: {
   queryClient: QueryClient;
+  userId: string | null;
+  email: string | null;
+  password: string;
   setBusy: (value: boolean) => void;
   onDeleted: () => void;
 }): Promise<void> {
   input.setBusy(true);
-  const result = await persistAccountDeletion({
-    queryClient: input.queryClient,
-  });
-  if (result.ok) {
-    input.onDeleted();
-  }
-  input.setBusy(false);
+  await persistAccountDeletion(input).finally(() => input.setBusy(false));
+  input.onDeleted();
 }
 
 export async function runMailPasswordChange(input: {

@@ -7,7 +7,12 @@ import {
   solaceProfileImageQueryKey,
   summarizeLinkedAuthAccounts,
 } from "@workspace/calendar-core";
-import { SettingsPage } from "@workspace/native-core/components/settings/SettingsPage";
+import {
+  SettingsPage,
+  useInSettingsSheet,
+  useSettingsNavigator,
+} from "@workspace/native-core/components/settings/SettingsPage";
+import { DeleteAccountContent } from "./DeleteAccountContent";
 import { SettingsPasswordForm } from "@workspace/native-core/components/settings/SettingsAccountForms";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
@@ -17,6 +22,7 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { authClient } from "@workspace/native-core/lib/auth-client";
+import { confirmSignOut } from "@workspace/native-core/lib/unsaved-work";
 import {
   getSettingsAccountActions,
   type SettingsAccountActionKey,
@@ -182,9 +188,12 @@ export function AccountSettingsContent() {
   );
 
   const [pendingAction, setPendingAction] = useState<
-    "sign-out" | "delete-account" | "change-profile-picture" | null
+    "sign-out" | "change-profile-picture" | null
   >(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const navigate = useSettingsNavigator();
+  const inSheet = useInSettingsSheet();
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const settleAction = useCallback(
     (key: NonNullable<typeof pendingAction>) =>
       setPendingAction((current) => (current === key ? null : current)),
@@ -207,55 +216,16 @@ export function AccountSettingsContent() {
   }, [resetSettingsMutation]);
 
   const handleSignOut = useCallback(() => {
-    Alert.alert("Sign out?", "End this session on this device.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Sign Out",
-        style: "destructive",
-        onPress: () => {
-          setPendingAction("sign-out");
-          signOut()
-            .catch((error) => {
-              toast(getErrorMessage(error, "Failed to sign out"), "error");
-            })
-            .finally(() => {
-              settleAction("sign-out");
-            });
-        },
-      },
-    ]);
-  }, [settleAction, signOut, toast]);
-
-  const handleDeleteAccount = useCallback(() => {
-    Alert.alert(
-      "Delete account?",
-      "This permanently deletes your account, mailbox and all its mail, calendars, events, categories, subscriptions, passkeys, and settings. This action cannot be undone.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete Account",
-          style: "destructive",
-          onPress: () => {
-            setPendingAction("delete-account");
-            calendarApiService
-              .deleteAccount()
-              .then(async () => {
-                queryClient.clear();
-                await signOut();
-              })
-              .catch((error) => {
-                toast(
-                  getErrorMessage(error, "Failed to delete account"),
-                  "error",
-                );
-              })
-              .finally(() => {
-                settleAction("delete-account");
-              });
-          },
-        },
-      ],
-    );
+    confirmSignOut(queryClient, () => {
+      setPendingAction("sign-out");
+      signOut()
+        .catch((error) => {
+          toast(getErrorMessage(error, "Failed to sign out"), "error");
+        })
+        .finally(() => {
+          settleAction("sign-out");
+        });
+    });
   }, [queryClient, settleAction, signOut, toast]);
 
   const saveProfilePicture = useCallback(
@@ -315,16 +285,19 @@ export function AccountSettingsContent() {
         return;
       }
       if (key === "delete-account") {
-        handleDeleteAccount();
+        // The drawer slides the page in; a standalone settings screen has no route for it.
+        if (inSheet) navigate("/settings/delete-account");
+        else setIsDeletingAccount(true);
         return;
       }
       handleSignOut();
     },
     [
       handleChangeProfilePicture,
-      handleDeleteAccount,
       handleResetSettings,
       handleSignOut,
+      inSheet,
+      navigate,
     ],
   );
 
@@ -356,6 +329,10 @@ export function AccountSettingsContent() {
   const sessionActions = renderActions(SESSION_ACTION_KEYS);
   const displayName = user?.name?.trim() || null;
   const displayEmail = user?.email?.trim() || null;
+
+  if (isDeletingAccount) {
+    return <DeleteAccountContent onClose={() => setIsDeletingAccount(false)} />;
+  }
 
   return (
     <SettingsPage title="Account">

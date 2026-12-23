@@ -12,6 +12,10 @@ export interface ApiError {
   details?: Schema<"ErrorDetails">;
 }
 
+/** What a person reads when an answer did not come from the API, or not in a form it sends. */
+export const UNEXPECTED_ANSWER_MESSAGE =
+  "Solace did not answer as expected. Try again in a moment.";
+
 const text = z.string().min(1).optional().catch(undefined);
 
 const errorBodySchema = z.object({
@@ -26,6 +30,7 @@ const errorBodySchema = z.object({
       FORBIDDEN: "FORBIDDEN",
       NOT_FOUND: "NOT_FOUND",
       EVENT_NOT_FOUND: "EVENT_NOT_FOUND",
+      ACCOUNT_NOT_FOUND: "ACCOUNT_NOT_FOUND",
       DUPLICATE_REMINDERS: "DUPLICATE_REMINDERS",
       CONFLICT: "CONFLICT",
       RATE_LIMITED: "RATE_LIMITED",
@@ -63,7 +68,8 @@ export function parseApiError(
   const json = readJson(body);
   const { error, message, code, details } =
     errorBodySchema.safeParse(json).data ?? {};
-  const fallback = (json === undefined && body) || statusText;
+  const fallback =
+    json === undefined ? UNEXPECTED_ANSWER_MESSAGE : statusText;
   return {
     error: error ?? "HTTP Error",
     message: message ?? (fallback || `HTTP ${statusCode}`),
@@ -92,6 +98,11 @@ function hasCode(value: unknown, code: ApiErrorCode): value is ApiError {
 /** The event is gone or was never this account's. */
 export function isEventNotFoundError(value: unknown): value is ApiError {
   return hasCode(value, "EVENT_NOT_FOUND");
+}
+
+/** The signed-in account no longer exists; a gateway's own 404 never carries this code. */
+export function isAccountNotFoundError(value: unknown): value is ApiError {
+  return hasCode(value, "ACCOUNT_NOT_FOUND");
 }
 
 /** The session still owes a passkey check. */

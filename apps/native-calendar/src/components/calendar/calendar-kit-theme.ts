@@ -10,6 +10,7 @@ export const TIMELINE_EVENT_INSET = 2;
 export function toKitTheme(
   theme: ThemeTokens,
   view: TimelineKitView,
+  textScale = 1,
 ): DeepPartial<ThemeConfigs> {
   const { semibold, bold, medium } = theme.typography.fontWeight as Record<
     string,
@@ -17,16 +18,17 @@ export function toKitTheme(
   >;
   // Only three columns are wide enough for "Thu 3" on one line.
   const inline = view === "3day";
-  const numberSize = inline ? 34 : 30;
+  const numberSize = (inline ? 34 : 30) * textScale;
+  // The kit draws the day names with font scaling off, so their size carries the scale.
   const dayName: TextStyle = {
     color: theme.colors.mutedForeground,
-    fontSize: inline ? 15 : 12,
+    fontSize: (inline ? 15 : 12) * textScale,
     fontWeight: "400",
     marginBottom: inline ? 0 : 2,
   };
   const dayNumber: TextStyle = {
     color: theme.colors.foreground + "CC",
-    fontSize: inline ? 18 : 15,
+    fontSize: (inline ? 18 : 15) * textScale,
     fontWeight: semibold,
     fontVariant: ["tabular-nums"],
   };

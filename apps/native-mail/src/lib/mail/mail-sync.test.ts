@@ -14,6 +14,7 @@ import {
   setMailSyncState,
   syncMailboxChanges,
 } from "./mail-sync";
+import { runUnsavedMailWork } from "./unsaved-mail-work";
 
 function list(ids: string[]): MailboxMessagesInfiniteData {
   return {
@@ -166,6 +167,28 @@ describe("syncMailboxChanges", () => {
     await pending;
 
     expect(getEmailChanges).not.toHaveBeenCalled();
+  });
+
+  it.each(["already running", "starting halfway"])("syncs beside a send or draft save %s", async (when) => {
+    setMailSyncState("s1");
+    let finish: () => void = () => undefined;
+    const upload = () => runUnsavedMailWork(queryClient, () => new Promise<void>((resolve) => (finish = resolve)));
+    let work = when === "already running" ? upload() : undefined;
+    const getEmailChanges = jest.fn(async () => changes({ updated: ["a"] }));
+    const getEmailPlacements = jest.fn(async () => {
+      work ??= upload();
+      return { list: [], notFound: ["a"] };
+    });
+
+    await syncMailboxChanges(queryClient, createRuntime({ getEmailChanges, getEmailPlacements }));
+    const running = queryClient.isMutating();
+    finish();
+    await work;
+
+    expect(running).toBe(1);
+    expect(getMailSyncState()).toBe("s2");
+    const inbox = queryClient.getQueryData<MailboxMessagesInfiniteData>(QUERY_KEYS.mailMessages("inbox"));
+    expect(inbox?.pages[0]?.messages.map((m) => m.id)).toEqual(["b"]);
   });
 
   it("removes mail moved out of a list on another device and patches read state right away", async () => {

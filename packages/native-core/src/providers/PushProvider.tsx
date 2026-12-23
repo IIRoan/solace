@@ -28,12 +28,13 @@ import {
 
 registerForegroundPushNotificationHandler();
 
-type PushPermissionStatus = "unknown" | "granted" | "denied";
+/** "undetermined" means iOS has not asked yet on this device. */
+type PushPermissionStatus = "unknown" | "undetermined" | "granted" | "denied";
 
 interface PushContextValue {
   permissionStatus: PushPermissionStatus;
   permissionDenied: boolean;
-  requestPermission: () => Promise<boolean>;
+  /** Registers this device again, asking for permission first when iOS has not asked yet. */
   refreshRegistration: () => Promise<boolean>;
 }
 
@@ -92,30 +93,32 @@ export function PushProvider({
   const [permissionStatus, setPermissionStatus] =
     useState<PushPermissionStatus>("unknown");
 
-  const refreshPermission = useCallback(async (): Promise<boolean> => {
+  const refreshPermission = useCallback(async (ask: boolean): Promise<boolean> => {
     if (Platform.OS !== "ios") {
       setPermissionStatus("denied");
       return false;
     }
 
-    const existing = await Notifications.getPermissionsAsync();
-    let status = existing.status;
-    if (status !== "granted") {
-      const requested = await Notifications.requestPermissionsAsync();
-      status = requested.status;
+    let { status } = await Notifications.getPermissionsAsync();
+    if (status !== "granted" && ask) {
+      ({ status } = await Notifications.requestPermissionsAsync());
     }
-
-    const granted = status === "granted";
-    setPermissionStatus(granted ? "granted" : "denied");
-    return granted;
+    setPermissionStatus(status);
+    return status === "granted";
   }, []);
 
   const syncRegistration = useCallback(
-    (suppliedToken?: string): Promise<boolean> => {
+    ({
+      ask,
+      suppliedToken,
+    }: {
+      ask: boolean;
+      suppliedToken?: string;
+    }): Promise<boolean> => {
       const isCurrent = currentAttempt();
       const run = async () => {
         if (!isCurrent()) return false;
-        const granted = await refreshPermission();
+        const granted = await refreshPermission(ask);
         if (!granted || !isCurrent()) return false;
         return syncDeviceToken(isCurrent, suppliedToken);
       };
@@ -144,10 +147,13 @@ export function PushProvider({
       (deviceToken) => {
         if (typeof deviceToken.data !== "string" || !deviceToken.data.trim())
           return;
-        syncRegistration(deviceToken.data.trim()).catch(() => undefined);
+        syncRegistration({
+          ask: false,
+          suppliedToken: deviceToken.data.trim(),
+        }).catch(() => undefined);
       },
     );
-    syncRegistration().catch(() => undefined);
+    syncRegistration({ ask: false }).catch(() => undefined);
     return () => {
       tokenAttempt.current += 1;
       tokenSubscription.remove();
@@ -158,10 +164,9 @@ export function PushProvider({
     () => ({
       permissionStatus,
       permissionDenied: permissionStatus === "denied",
-      requestPermission: refreshPermission,
-      refreshRegistration: () => syncRegistration(),
+      refreshRegistration: () => syncRegistration({ ask: true }),
     }),
-    [permissionStatus, refreshPermission, syncRegistration],
+    [permissionStatus, syncRegistration],
   );
 
   return <PushContext.Provider value={value}>{children}</PushContext.Provider>;

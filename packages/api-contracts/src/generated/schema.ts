@@ -14,7 +14,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Deletes the caller's account with its Stalwart mailbox and stored avatar; any body or query is ignored. */
+        /** Deletes the caller's account with its Stalwart mailbox and stored avatar after checking the current password. */
         delete: operations["deleteAccount"];
         options?: never;
         head?: never;
@@ -1874,6 +1874,10 @@ export interface components {
         DeclineInvitationRequest: {
             icsContent: string;
         };
+        DeleteAccountRequest: {
+            /** @description The auth key the client derived from the current password. */
+            currentPassword: string;
+        };
         DeleteAccountResponse: {
             deletedUserId: components["schemas"]["UserId"];
             message: string;
@@ -2070,7 +2074,7 @@ export interface components {
          * @description What went wrong, for clients to branch on; `message` is only for people.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "PARSE" | "UNAUTHORIZED" | "PASSKEY_STEP_UP_REQUIRED" | "FORBIDDEN" | "NOT_FOUND" | "EVENT_NOT_FOUND" | "DUPLICATE_REMINDERS" | "CONFLICT" | "RATE_LIMITED" | "UPSTREAM_SERVICE" | "SERVICE_UNAVAILABLE" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "PARSE" | "UNAUTHORIZED" | "PASSKEY_STEP_UP_REQUIRED" | "FORBIDDEN" | "NOT_FOUND" | "EVENT_NOT_FOUND" | "ACCOUNT_NOT_FOUND" | "DUPLICATE_REMINDERS" | "CONFLICT" | "RATE_LIMITED" | "UPSTREAM_SERVICE" | "SERVICE_UNAVAILABLE" | "INTERNAL";
         /** @description Where a `VALIDATION` error lies: every schema issue, or the one field a service check refused. */
         ErrorDetails: {
             field?: string;
@@ -3675,7 +3679,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountRequest"];
+            };
+        };
         responses: {
             200: {
                 headers: {

@@ -10,7 +10,7 @@ use solace_api_types::auth::RecoveryEnvelope;
 use solace_api_types::e2ee::{RecoveryKitRequest, RecoveryKitStatus};
 
 use super::service::{self, PasswordKeys};
-use crate::auth::guard::RouteUser;
+use crate::auth::guard::{RouteUser, ensure_password_unchanged, prove_password};
 use crate::auth::password;
 use crate::auth::store;
 use crate::db::entities::{passkey, user, user_recovery_kit};
@@ -104,40 +104,18 @@ pub async fn store(
             "recoveryAuthKey",
         ));
     }
-    if !password::is_auth_key(&request.current_password) {
-        return Err(AppError::field(
-            "Only a derived auth key is accepted",
-            "currentPassword",
-        ));
-    }
     let wrapped = service::wrapped_keys(
         &request.wrapped_account_key,
         &request.wrapped_search_key,
         request.key_version,
     )?;
-    let stored = store::credential_account(&state.db, &user.id)
-        .await?
-        .and_then(|account| account.password);
-    let matched = match stored.as_deref() {
-        Some(stored) => password::verify(stored, &request.current_password)
-            .await
-            .map_err(AppError::internal)?,
-        None => false,
-    };
-    if !matched {
-        return Err(AppError::field("Incorrect password", "currentPassword"));
-    }
+    let proven = prove_password(&state.db, &user.id, &request.current_password).await?;
     let verifier = password::hash_secret(&request.recovery_auth_key)
         .await
         .map_err(AppError::internal)?;
     let transaction = state.db.begin().await?;
     service::lock_account(&transaction, &user.id).await?;
-    let current = store::credential_account(&transaction, &user.id)
-        .await?
-        .and_then(|account| account.password);
-    if current != stored {
-        return Err(AppError::field("Incorrect password", "currentPassword"));
-    }
+    ensure_password_unchanged(&transaction, &user.id, &proven).await?;
     let generation = service::account_key_version(&transaction, &user.id).await?;
     if wrapped.2 != 2 || wrapped.2 != generation {
         return Err(AppError::Conflict(

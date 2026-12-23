@@ -2,12 +2,18 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { SheetItem } from "./SheetSections";
+import { SheetItem, SheetMessage } from "./SheetSections";
+
+const mockAnnounce = jest.fn();
 
 jest.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: (text: string) => mockAnnounce(text) },
+  Platform: { OS: "ios" },
   StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  Text: ({ children, accessibilityRole }: { children?: ReactNode; accessibilityRole?: string }) => (
+    <span role={accessibilityRole}>{children}</span>
+  ),
   Pressable: ({
     children,
     onPress,
@@ -39,6 +45,18 @@ jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
   MAIL_ICON: { sheet: 20, sheetAccessory: 16 },
   useMailSkin: () => ({}),
 }));
+
+test("an error under a form is announced, a hint is not", () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<SheetMessage text="Optional" />));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  act(() => root.render(<SheetMessage text="Wrong password" tone="destructive" />));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Wrong password");
+  expect(mockAnnounce.mock.calls).toEqual([["Wrong password"]]);
+  act(() => root.unmount());
+});
 
 test("a leading action remains outside the row's accessible button and acts independently", () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

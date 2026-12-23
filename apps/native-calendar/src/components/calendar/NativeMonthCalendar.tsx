@@ -44,12 +44,16 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import { rubberBandPagerPosition } from "@/components/sidebar-mini-calendar-pager";
 import { getMiniCalendarSwipeTarget } from "@/components/sidebar-mini-calendar-utils";
+import { describeAgendaEvent } from "./agenda-view-utils";
 import {
+  MONTH_CHIP_HEIGHT,
   buildMonthPages,
+  describeMonthDay,
   formatMonthChipTime,
   getMonthChipCapacity,
   getMonthDayChipLayout,
 } from "./month-view-utils";
+import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
 import { useCurrentDateTime } from "./useCurrentDateTime";
 
 /** One month rendered on each side of the visible page. */
@@ -108,6 +112,7 @@ interface MonthPageProps {
   onEventPress: (eventId: string) => void;
   theme: ThemeTokens;
   styles: ReturnType<typeof createStyles>;
+  textScale: number;
 }
 
 const MonthPage = memo(function MonthPage({
@@ -125,9 +130,11 @@ const MonthPage = memo(function MonthPage({
   onEventPress,
   theme,
   styles,
+  textScale,
 }: MonthPageProps) {
   const chipCapacity = getMonthChipCapacity(
     Math.floor((height - WEEKDAY_HEADER_HEIGHT) / page.weeks.length),
+    textScale,
   );
 
   return (
@@ -169,7 +176,7 @@ const MonthPage = memo(function MonthPage({
                   pressed && styles.pressed,
                 ]}
                 accessibilityRole="button"
-                accessibilityLabel={`${formatCalendarDayKey(day)}${isToday ? ", today" : ""}`}
+                accessibilityLabel={describeMonthDay(day, isToday, dayEvents.length)}
                 accessibilityState={{ selected: isSelected }}
               >
                 <View
@@ -186,18 +193,18 @@ const MonthPage = memo(function MonthPage({
                       isToday && styles.todayDayNumberText,
                       isSelected && styles.selectedDayNumberText,
                     ]}
+                    maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
                   >
                     {day.getDate()}
                   </Text>
                 </View>
                 {visible.map((event) => {
                   const colors = resolveEventBlockColor(event.color, theme);
-                  const time = formatMonthChipTime(
-                    event,
-                    day,
-                    timeFormat,
-                    timezone,
-                  );
+                  // Larger text leaves a chip room for the title alone.
+                  const time =
+                    textScale > 1
+                      ? ""
+                      : formatMonthChipTime(event, day, timeFormat, timezone);
                   return (
                     <Pressable
                       key={event.id}
@@ -205,11 +212,14 @@ const MonthPage = memo(function MonthPage({
                       style={[styles.chip, { backgroundColor: colors.bg }]}
                       accessibilityRole="button"
                       accessibilityLabel={event.title}
+                      accessibilityValue={{
+                        text: describeAgendaEvent(event, day, timeFormat, timezone),
+                      }}
                     >
                       <Text
                         style={[styles.chipText, { color: colors.fg }]}
                         numberOfLines={1}
-                        allowFontScaling={false}
+                        maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
                       >
                         {time ? `${time}  ${event.title}` : event.title}
                       </Text>
@@ -217,7 +227,11 @@ const MonthPage = memo(function MonthPage({
                   );
                 })}
                 {hiddenCount > 0 && (
-                  <Text style={styles.moreText} numberOfLines={1}>
+                  <Text
+                    style={styles.moreText}
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
+                  >
                     +{hiddenCount} more
                   </Text>
                 )}
@@ -245,7 +259,8 @@ export function NativeMonthCalendar({
   ref,
 }: NativeMonthCalendarProps) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const textScale = useCalendarTextScale();
+  const styles = useMemo(() => createStyles(theme, textScale), [textScale, theme]);
   const resolvedTimezone = resolveTimezone(timezone);
   const now = useCurrentDateTime();
 
@@ -312,6 +327,12 @@ export function NativeMonthCalendar({
     ),
     [committedIndex, events, resolvedTimezone, weekStartDay],
   );
+
+  // While a new month loads, the events of the one before it are still here.
+  const shownMonth = pages[MONTH_WINDOW_RADIUS];
+  const shownMonthHasEvents = !!shownMonth?.weeks
+    .flat()
+    .some((day) => shownMonth.eventsByDay.has(formatCalendarDayKey(day)));
 
   const dayLabels = useMemo(
     () => getWeekdayLabels(weekStartDay, "EEE"),
@@ -408,7 +429,9 @@ export function NativeMonthCalendar({
       <View style={styles.weekdaysRow}>
         {dayLabels.map((label) => (
           <View key={label} style={styles.weekdayCell}>
-            <Text style={styles.weekdayText}>{label}</Text>
+            <Text style={styles.weekdayText} maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}>
+              {label}
+            </Text>
           </View>
         ))}
       </View>
@@ -443,10 +466,11 @@ export function NativeMonthCalendar({
                 onEventPress={onEventPress}
                 theme={theme}
                 styles={styles}
+                textScale={textScale}
               />
             ))}
           </Animated.View>
-          {isLoading && events.length === 0 && (
+          {isLoading && !shownMonthHasEvents && (
             <View style={styles.loadingOverlay} pointerEvents="none">
               <ActivityIndicator color={theme.colors.mutedForeground} />
             </View>
@@ -457,7 +481,7 @@ export function NativeMonthCalendar({
   );
 }
 
-function createStyles(theme: ThemeTokens) {
+function createStyles(theme: ThemeTokens, textScale: number) {
   const mutedThirty = theme.colors.mutedForeground + "4D";
 
   const view = {
@@ -467,7 +491,7 @@ function createStyles(theme: ThemeTokens) {
     },
     weekdaysRow: {
       flexDirection: "row" as const,
-      height: WEEKDAY_HEADER_HEIGHT,
+      height: WEEKDAY_HEADER_HEIGHT * textScale,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
@@ -497,8 +521,8 @@ function createStyles(theme: ThemeTokens) {
       gap: 2,
     },
     dayNumberContainer: {
-      width: 24,
-      height: 24,
+      width: 24 * textScale,
+      height: 24 * textScale,
       borderRadius: 8,
       alignItems: "center" as const,
       justifyContent: "center" as const,
@@ -514,7 +538,7 @@ function createStyles(theme: ThemeTokens) {
     chip: {
       borderRadius: 5,
       paddingHorizontal: 4,
-      height: 16,
+      height: MONTH_CHIP_HEIGHT * textScale,
       justifyContent: "center" as const,
     },
     pressed: {

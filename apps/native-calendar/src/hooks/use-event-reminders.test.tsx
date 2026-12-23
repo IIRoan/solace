@@ -5,6 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { storedEventId as mockStoredEventId, type CalendarEvent } from "@workspace/calendar-core";
 import { useEventReminders } from "./use-event-reminders";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import type { EventFormFields } from "@/components/event/use-event-form-state";
+import { activateSessionData, suspendSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { useUpdateEventMutation } from "./use-event-sheet-mutations";
 
 const SERIES_ID = "series-1";
@@ -32,6 +35,7 @@ const occurrenceA = {
 
 // Stands in for the server: reminders live on the stored row, which an occurrence id resolves to.
 const mockServerReminders: Record<string, number[]> = {};
+let mockSaving: Promise<void> | undefined;
 
 jest.mock("@workspace/native-core/lib/api", () => ({
   calendarApiService: {
@@ -55,7 +59,10 @@ jest.mock("@workspace/native-core/lib/api", () => ({
       return { success: true };
     },
     getEvent: async () => mockSeries,
-    editRecurringEvent: async () => mockSeries,
+    editRecurringEvent: async () => {
+      await mockSaving;
+      return mockSeries;
+    },
   },
 }));
 
@@ -69,6 +76,16 @@ jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
 
 type UpdateMutation = ReturnType<typeof useUpdateEventMutation>;
 
+function Writer({ onMutation }: { onMutation: (mutation: UpdateMutation) => void }) {
+  const mutation = useUpdateEventMutation({
+    userEmail: "owner@solace.test",
+    encryptReminderTitle: async () => undefined,
+    recordUsage: () => undefined,
+  });
+  useEffect(() => onMutation(mutation));
+  return null;
+}
+
 function Probe({
   onReminders,
   onMutation,
@@ -77,18 +94,8 @@ function Probe({
   onMutation: (mutation: UpdateMutation) => void;
 }) {
   const { reminders } = useEventReminders(OCCURRENCE_B, null);
-  const mutation = useUpdateEventMutation({
-    event: occurrenceA,
-    editScope: "all",
-    userEmail: "owner@solace.test",
-    encryptReminderTitle: async () => undefined,
-    recordUsage: () => undefined,
-    onDismiss: () => undefined,
-    onServerErrors: () => undefined,
-  });
   useEffect(() => onReminders(reminders));
-  useEffect(() => onMutation(mutation));
-  return null;
+  return <Writer onMutation={onMutation} />;
 }
 
 const settle = () =>
@@ -100,7 +107,9 @@ let root: Root;
 let queryClient: QueryClient;
 
 beforeEach(() => {
+  activateSessionData("user-1");
   mockServerReminders[SERIES_ID] = [10];
+  mockSaving = undefined;
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -110,6 +119,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   queryClient.clear();
+  suspendSessionData();
 });
 
 describe("useEventReminders", () => {
@@ -135,6 +145,10 @@ describe("useEventReminders", () => {
 
     await act(async () => {
       await mutation?.mutateAsync({
+        event: occurrenceA,
+        editScope: "all",
+        fields: {} as EventFormFields,
+        onFailed: () => undefined,
         request: {
           title: "Standup",
           start: occurrenceA.start.toISOString(),
@@ -148,5 +162,56 @@ describe("useEventReminders", () => {
 
     expect(mockServerReminders[SERIES_ID]).toEqual([10, 60]);
     expect(reminders).toEqual([10, 60]);
+  });
+
+  it("waits for a change on its way instead of starting from the reminders it replaces", async () => {
+    queryClient.setQueryData(QUERY_KEYS.eventNotifications(SERIES_ID), {
+      data: { notifications: [{ notificationType: "email", minutesBefore: 10, isEnabled: true }] },
+    });
+    const states: string[] = [];
+    function Reader() {
+      const { reminders, isLoading } = useEventReminders(OCCURRENCE_B, null);
+      useEffect(() => {
+        states.push(isLoading ? "loading" : reminders.join());
+      });
+      return null;
+    }
+    let mutation: UpdateMutation | undefined;
+    let release: () => void = () => undefined;
+    mockSaving = new Promise((resolve) => {
+      release = resolve;
+    });
+    const render = (reader: boolean) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Writer onMutation={(next) => { mutation = next; }} />
+            {reader ? <Reader /> : null}
+          </QueryClientProvider>,
+        ),
+      );
+    await render(false);
+    await act(async () =>
+      mutation?.mutate({
+        event: occurrenceA,
+        editScope: "all",
+        fields: {} as EventFormFields,
+        onFailed: () => undefined,
+        request: {
+          title: "Standup",
+          start: occurrenceA.start.toISOString(),
+          end: occurrenceA.end.toISOString(),
+          calendarId: "cal-1",
+        },
+        reminders: [30],
+      }),
+    );
+    await render(true);
+    await settle();
+    expect(new Set(states)).toEqual(new Set(["loading"]));
+    await act(async () => release());
+    await settle();
+    expect(states.at(-1)).toBe("30");
+    expect(states).not.toContain("10");
   });
 });

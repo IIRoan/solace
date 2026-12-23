@@ -21,6 +21,9 @@ impl Limit {
     }
 }
 
+/// For routes that ask an open session for its password again: every guess takes one of the hashing slots sign-ins share.
+pub const CREDENTIAL_PROOF_LIMIT: Limit = Limit::per_minute(5);
+
 /// Counts one request; over the limit it is `RateLimitError` with the seconds until the window resets.
 pub async fn enforce(
     state: &AppState,

@@ -1,0 +1,8 @@
+appId: ${APP_ID}
+---
+# Compose closes before the server has the message, and restarting or signing out now would lose it; a toast missed here only costs the wait.
+- extendedWaitUntil:
+    visible: ".*(essage sent|Sending…).*"
+    timeout: 30000
+    optional: true
+- assertNotVisible: ".*Couldn't (send your message|confirm your message was sent).*"

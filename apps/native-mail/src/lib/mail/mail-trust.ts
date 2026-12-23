@@ -62,7 +62,7 @@ async function clientFor(): Promise<MailTrustClient> {
     vault.vault.userId !== session.userId
   )
     throw new Error("Mail encryption session changed.");
-  if (active?.session === session && active.vault === vault)
+  if (active?.session === session && isMailVaultCurrent(active.vault))
     return active.client;
   const isCurrent = () =>
     getActiveE2eeSession() === session &&

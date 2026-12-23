@@ -77,7 +77,7 @@ export type MailCommandPaletteViewContentProps = {
   changingPassword: boolean;
   updatingProfile: boolean;
   hasPasswordAccount: boolean;
-  handleDeleteAccount: () => void;
+  handleDeleteAccount: (password: string) => Promise<void>;
   handleChangePassword: (values: PasswordValues) => Promise<void>;
   handleUpdateProfile: (values: { image: string | null }) => Promise<void>;
   mailboxes: JmapMailbox[];
@@ -191,7 +191,6 @@ export function MailCommandPaletteViewContent(
         changingPassword={props.changingPassword}
         handleChangePassword={props.handleChangePassword}
         deletingAccount={props.deletingAccount}
-        accountEmail={props.sessionEmail ?? null}
         handleDeleteAccount={props.handleDeleteAccount}
         privateSearchIndexOverride={props.privateSearchIndex}
         olderKeys={

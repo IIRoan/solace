@@ -67,6 +67,7 @@ export function SheetProvider({ children }: { children: ReactNode }) {
         onDismiss={closeEventSheet}
         onCloseComplete={handleSheetCloseComplete}
         onDuplicate={openDuplicate}
+        onReopen={openEventSheet}
       />
     </SheetContext.Provider>
   );

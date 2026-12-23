@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { Alert, BackHandler } from "react-native";
+import { hasUnansweredMailSend } from "@workspace/calendar-core";
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { ComposeFormState } from "@/lib/mail/compose-form";
@@ -9,6 +10,7 @@ import { useMailMutations } from "@/lib/mail/use-mail";
 import { hasDraftContent, type DraftSaveResult } from "./use-compose-draft-autosave";
 
 type ComposeLeaveInput = {
+  sendScope: string;
   runtime: MailRuntime | undefined;
   mode: ComposeMode | undefined;
   form: ComposeFormState;
@@ -22,6 +24,7 @@ type ComposeLeaveInput = {
 };
 
 export function useComposeLeave({
+  sendScope,
   runtime,
   mode,
   form,
@@ -52,7 +55,7 @@ export function useComposeLeave({
 
   const handleDiscard = () => {
     if (draftId && runtime) {
-      moveToTrash.mutate(draftId);
+      moveToTrash.mutate({ messageId: draftId });
     }
     leaveCompose();
   };
@@ -60,7 +63,7 @@ export function useComposeLeave({
   const leaveClean = () => {
     // Drop a draft autosaved earlier in this session once its content was removed again.
     if (draftId && mode !== "draft" && runtime) {
-      moveToTrash.mutate(draftId);
+      moveToTrash.mutate({ messageId: draftId });
     }
     leaveCompose();
   };
@@ -89,17 +92,23 @@ export function useComposeLeave({
   };
 
   const handleCancel = () => {
-    if (!isDirty) {
+    // Opened from Drafts later it would go out as a new message, so this is the last chance to say so.
+    const mayHaveBeenSent = hasUnansweredMailSend(sendScope);
+    if (!isDirty && !mayHaveBeenSent) {
       leaveClean();
       return;
     }
 
+    const warnings = [
+      mayHaveBeenSent ? "Check Sent before you send it again." : "",
+      attachments.length > 0 ? "Attachments aren't saved with drafts." : "",
+    ].filter(Boolean);
     const saveOption = hasDraftContent(form)
       ? [{ text: "Save Draft", onPress: () => void saveAndLeave() }]
       : [];
     Alert.alert(
-      "Draft",
-      attachments.length > 0 ? "Attachments aren't saved with drafts." : undefined,
+      mayHaveBeenSent ? "This message may have been sent" : "Draft",
+      warnings.join(" ") || undefined,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -112,15 +121,15 @@ export function useComposeLeave({
     );
   };
 
-  // Swipe-down and backdrop taps keep text as a draft; drafts don't store attachments, so those still prompt.
+  // Swipe-down and backdrop taps keep text as a draft; what a draft can't keep or say still prompts.
   const handleSheetDismiss = () => {
-    if (!isDirty) {
-      leaveClean();
-      return;
-    }
-    if (attachments.length > 0) {
+    if (attachments.length > 0 || hasUnansweredMailSend(sendScope)) {
       sheetRef.current?.snapTo(0);
       handleCancel();
+      return;
+    }
+    if (!isDirty) {
+      leaveClean();
       return;
     }
     void saveAndLeave();

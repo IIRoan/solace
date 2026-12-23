@@ -4,6 +4,7 @@ import {
   getMonthGridWeeks,
   groupEventsByCalendarDay,
   formatClockTime,
+  formatPickerDate,
   getEventCalendarDayRange,
   isSamePickerDay,
   resolveTimezone,
@@ -36,13 +37,29 @@ export const MONTH_DAY_NUMBER_HEIGHT = 26;
 export const MONTH_CHIP_HEIGHT = 16;
 export const MONTH_CHIP_GAP = 2;
 
-/** Chip rows that fit under the day number for a measured cell height. */
-export function getMonthChipCapacity(cellHeight: number): number {
-  const available = cellHeight - MONTH_DAY_NUMBER_HEIGHT - MONTH_CHIP_GAP;
-  if (available < MONTH_CHIP_HEIGHT) return 0;
+/** Chip rows that fit under the day number for a measured cell height; larger text makes both taller. */
+export function getMonthChipCapacity(cellHeight: number, textScale = 1): number {
+  const chipHeight = MONTH_CHIP_HEIGHT * textScale;
+  const available = cellHeight - MONTH_DAY_NUMBER_HEIGHT * textScale - MONTH_CHIP_GAP;
+  if (available < chipHeight) return 0;
   return Math.floor(
-    (available + MONTH_CHIP_GAP) / (MONTH_CHIP_HEIGHT + MONTH_CHIP_GAP),
+    (available + MONTH_CHIP_GAP) / (chipHeight + MONTH_CHIP_GAP),
   );
+}
+
+/** A day cell as a screen reader says it, e.g. "Tuesday 22 December, today, 3 events". */
+export function describeMonthDay(
+  day: Date,
+  isToday: boolean,
+  eventCount: number,
+): string {
+  return [
+    formatPickerDate(day, "EEEE d MMMM"),
+    isToday ? "today" : null,
+    eventCount === 0 ? "no events" : eventCount === 1 ? "1 event" : `${eventCount} events`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Chips to render plus the "+N more" overflow; the last capacity slot holds the overflow label. */

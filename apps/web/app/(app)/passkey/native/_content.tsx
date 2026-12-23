@@ -11,6 +11,7 @@ import { Key } from "lucide-react";
 import { createLogger } from "@workspace/logger";
 import { LogoMark, ThemeToggle } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
+import { AuthNotice } from "@/components/auth-notice";
 import {
   runNativePasskeyBridgeAction,
   type NativePasskeyBridgeActionInput,
@@ -194,9 +195,7 @@ function SignInPasskeyAttempt({
   if (result.status === "cancelled") {
     return (
       <>
-        <div className="mb-5 rounded-lg border border-secondary/20 bg-secondary/10 p-3">
-          <p className="text-sm text-foreground">{result.message}</p>
-        </div>
+        <AuthNotice>{result.message}</AuthNotice>
         <Button
           type="button"
           onClick={onRetry}
@@ -414,11 +413,7 @@ export function NativePasskeyBridgeContent() {
           </div>
 
           <div role="status">
-            {notice ? (
-              <div className="mb-5 rounded-lg border border-secondary/20 bg-secondary/10 p-3">
-                <p className="text-sm text-foreground">{notice}</p>
-              </div>
-            ) : null}
+            {notice ? <AuthNotice>{notice}</AuthNotice> : null}
           </div>
 
           {error ? (

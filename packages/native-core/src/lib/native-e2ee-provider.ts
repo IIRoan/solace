@@ -282,31 +282,26 @@ export async function registerDeviceForSession({
   );
 
   await withDeviceStorage(async () => {
+    // Once begun the writes all finish, since sign-out deletes the key it finds only when the salt is stored beside it.
+    assertCurrent(isCurrent);
     // The old device's salt must never vouch for the new key, even if the app dies between writes.
-    assertCurrent(isCurrent);
     await writeDeviceEnvelopeSalt(null);
-    assertCurrent(isCurrent);
     await rememberOwnDeviceKeys({
       deviceId,
       wrappedAccountKey,
       wrappedSearchKey,
     });
-    assertCurrent(isCurrent);
     await SecureStore.setItemAsync(
       SECURE_STORE_KEYS.E2EE_DEVICE_ID,
       deviceId,
       KEPT_IN_BACKUPS,
     );
-    assertCurrent(isCurrent);
     await writeChunkedSecureValue(
       SECURE_STORE_KEYS.E2EE_PRIVATE_KEY,
       exportedPrivateKeyJson,
       KEPT_IN_BACKUPS,
     );
-    if (envelopeSalt) {
-      assertCurrent(isCurrent);
-      await writeDeviceEnvelopeSalt(envelopeSalt);
-    }
+    if (envelopeSalt) await writeDeviceEnvelopeSalt(envelopeSalt);
     assertCurrent(isCurrent);
   });
 
@@ -328,7 +323,20 @@ export async function recoverableStoredDeviceId(): Promise<string | null> {
 }
 
 /** Forgets this device's key pair only when the password envelope is known to hold its account key; otherwise it may be the only copy. */
-export async function clearRecoverableStoredDevice(): Promise<void> {
+export function clearRecoverableStoredDevice(): Promise<void> {
+  return clearStoredDevice({ onlyRecoverable: true });
+}
+
+/** Forgets this device's key pair after a confirmed deletion, because a key left behind keeps the next account out of the app. */
+export function forgetStoredDevice(): Promise<void> {
+  return clearStoredDevice({ onlyRecoverable: false });
+}
+
+async function clearStoredDevice({
+  onlyRecoverable,
+}: {
+  onlyRecoverable: boolean;
+}): Promise<void> {
   deviceStorageGeneration++;
   await withDeviceStorage(async () => {
     await SecureStore.deleteItemAsync(
@@ -338,6 +346,7 @@ export async function clearRecoverableStoredDevice(): Promise<void> {
       SECURE_STORE_KEYS.E2EE_RETAINED_CONTENT_PROGRESS,
     );
     if (
+      onlyRecoverable &&
       !(await SecureStore.getItemAsync(SECURE_STORE_KEYS.E2EE_ENVELOPE_SALT))
     ) {
       return;

@@ -1,7 +1,8 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
+  RefreshControl,
   SectionList,
   StyleSheet,
   Text,
@@ -13,6 +14,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   buildAgendaSections,
+  formatPickerDate,
   isCancelledCalendarEvent,
   isSamePickerDay,
   resolveTimezone,
@@ -24,13 +26,18 @@ import {
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { resolveCalendarSwatchColor } from "@/lib/calendar-color-utils";
-import { isOptimisticId } from "@/lib/optimistic-events";
+import { isUnsavedEvent } from "@/lib/optimistic-events";
 import {
+  describeAgendaEvent,
   formatAgendaEventSubtitle,
   formatAgendaEventTime,
   formatAgendaSectionHeader,
 } from "./agenda-view-utils";
+import { useCalendarTextScale } from "./use-calendar-text-scale";
 import { useCurrentDateTime } from "./useCurrentDateTime";
+
+/** Titles grow without limit; the day and time columns beside them stop here so the title keeps its room. */
+const AGENDA_COLUMN_MAX_SCALE = 1.6;
 
 interface NativeAgendaViewProps {
   selectedDate: Date;
@@ -38,6 +45,7 @@ interface NativeAgendaViewProps {
   timezone: string;
   timeFormat: TimeFormat;
   isLoading?: boolean;
+  onRefresh: () => Promise<unknown>;
   onEventPress: (eventId: string) => void;
 }
 
@@ -58,22 +66,27 @@ const AgendaSectionHeader = memo(function AgendaSectionHeader({
   const header = formatAgendaSectionHeader(date);
 
   return (
-    <View style={styles.sectionHeader}>
+    <View
+      style={styles.sectionHeader}
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={`${isToday ? "Today, " : ""}${formatPickerDate(date, "EEEE d MMMM")}`}
+    >
       <Text
         style={isToday ? styles.weekdayToday : styles.weekday}
-        allowFontScaling={false}
+        maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}
       >
         {header.weekday}
       </Text>
       <View style={isToday ? styles.todayPill : undefined}>
         <Text
           style={isToday ? styles.dayNumberToday : styles.dayNumber}
-          allowFontScaling={false}
+          maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}
         >
           {header.day}
         </Text>
       </View>
-      <Text style={styles.monthLabel} allowFontScaling={false}>
+      <Text style={styles.monthLabel} maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}>
         {isToday ? "Today" : header.month}
       </Text>
     </View>
@@ -107,22 +120,29 @@ const AgendaEventRow = memo(function AgendaEventRow({
 
   return (
     <Pressable
-      testID={isOptimisticId(event.id) ? "calendar-pending-event" : "calendar-saved-event"}
+      testID={isUnsavedEvent(event) ? "calendar-pending-event" : "calendar-saved-event"}
       onPress={handlePress}
       style={({ pressed }) => (pressed ? styles.eventRowPressed : styles.eventRow)}
       accessibilityRole="button"
       accessibilityLabel={event.title}
+      accessibilityValue={{
+        text: describeAgendaEvent(event, sectionDay, timeFormat, timezone),
+      }}
     >
       <View style={styles.timeColumn}>
         <Text
           style={time.start === "All day" ? styles.allDayLabel : styles.timeStart}
           numberOfLines={1}
-          allowFontScaling={false}
+          maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}
         >
           {time.start}
         </Text>
         {time.end !== "" && (
-          <Text style={styles.timeEnd} numberOfLines={1} allowFontScaling={false}>
+          <Text
+            style={styles.timeEnd}
+            numberOfLines={1}
+            maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}
+          >
             {time.end}
           </Text>
         )}
@@ -156,10 +176,18 @@ export function NativeAgendaView({
   timezone,
   timeFormat,
   isLoading = false,
+  onRefresh,
   onEventPress,
 }: NativeAgendaViewProps) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const columnScale = useCalendarTextScale(AGENDA_COLUMN_MAX_SCALE);
+  const styles = useMemo(() => createStyles(theme, columnScale), [columnScale, theme]);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    const finish = () => setRefreshing(false);
+    onRefresh().then(finish, finish);
+  }, [onRefresh]);
   const resolvedTimezone = resolveTimezone(timezone);
   const now = useCurrentDateTime();
 
@@ -199,7 +227,7 @@ export function NativeAgendaView({
     [onEventPress, resolvedTimezone, styles, theme, timeFormat],
   );
 
-  if (isLoading && events.length === 0) {
+  if (isLoading && sections.length === 0) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator color={theme.colors.mutedForeground} />
@@ -216,6 +244,13 @@ export function NativeAgendaView({
       contentContainerStyle={styles.listContent}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={refresh}
+          tintColor={theme.colors.mutedForeground}
+        />
+      }
       ListEmptyComponent={
         <View style={styles.centered}>
           <Feather
@@ -237,7 +272,7 @@ function agendaKeyExtractor(event: DecoratedCalendarEvent): string {
   return event.id;
 }
 
-function createStyles(theme: ThemeTokens) {
+function createStyles(theme: ThemeTokens, columnScale: number) {
   const eventRow: ViewStyle = {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -295,8 +330,8 @@ function createStyles(theme: ThemeTokens) {
       paddingHorizontal: theme.spacing["2"],
     },
     todayPill: {
-      minWidth: 34,
-      height: 34,
+      minWidth: 34 * columnScale,
+      height: 34 * columnScale,
       alignItems: "center" as const,
       justifyContent: "center" as const,
       borderRadius: 11,
@@ -305,7 +340,7 @@ function createStyles(theme: ThemeTokens) {
     eventRow,
     eventRowPressed: { ...eventRow, backgroundColor: theme.colors.muted },
     timeColumn: {
-      width: 68,
+      width: 68 * columnScale,
       alignItems: "flex-end" as const,
       paddingTop: 2,
     },

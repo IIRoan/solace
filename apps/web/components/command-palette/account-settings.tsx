@@ -18,7 +18,7 @@ interface AccountSettingsProps {
   saving: boolean;
   handleReset: () => void;
   deletingAccount: boolean;
-  handleDeleteAccount: () => void;
+  handleDeleteAccount: (password: string) => Promise<void>;
   accountName?: string | null;
   accountEmail?: string | null;
   accountImage?: string | null;
@@ -84,7 +84,6 @@ export function AccountSettings({
       <AccountDangerZone
         isBusy={isBusy}
         deletingAccount={deletingAccount}
-        accountEmail={displayEmail}
         handleReset={handleReset}
         handleDeleteAccount={handleDeleteAccount}
       />

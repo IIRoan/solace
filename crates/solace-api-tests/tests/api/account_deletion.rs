@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use solace_api_tests::client::Agent;
+use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_tests::seed::{fake_envelope, fake_token, passkey_sign_in};
 use solace_api_tests::webauthn::SoftPasskey;
 use solace_api_types::Timestamp;
@@ -16,12 +16,16 @@ use solace_api_types::subscriptions::{EncryptedIcsEvent, EncryptedIcsImportReque
 use sqlx::PgPool;
 
 use crate::helpers::{
-    TestApp, TestUser, count, expect_invalid, expect_unauthorized, expect_unknown_field, hex,
-    json_body, ok,
+    TestApp, TestUser, auth_key, count, expect_field_error, expect_invalid, expect_unauthorized,
+    expect_unknown_field, hex, json_body, ok,
 };
 use crate::mail_support::{bootstrap, bootstrap_request};
-use crate::passkeys::sha256_base64url;
+use crate::passkeys::{register, sha256_base64url};
 use crate::profiles::{stored_objects_exist, upload_fixture};
+use crate::recovery_kit::wait_for_database_waiters;
+
+/// A recorded deletion finishes by itself, so its answer never offers to keep the account.
+const DELETION_STARTED: &str = "Your account is being deleted. One step could not finish yet, so Solace keeps trying until it is done. You do not need to do anything else.";
 
 /// `(table, id)` of a database row.
 type RowKey = (String, Option<String>);
@@ -450,6 +454,179 @@ async fn anonymous_callers_cannot_delete_an_account() {
     expect_unauthorized(&ok(app.anonymous().delete("/api/account").await));
 }
 
+async fn assert_untouched(app: &TestApp, user: &mut TestUser) {
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM account_deletion WHERE user_id = $1",
+            &user.id
+        )
+        .await,
+        0,
+        "nothing is recorded for the deletion worker"
+    );
+    ok(user.get("/api/settings").await.expect_status(200));
+}
+
+#[tokio::test]
+async fn a_session_alone_cannot_delete_its_account() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    ok(user.delete("/api/account").await.expect_status(400));
+    expect_field_error(
+        &user
+            .delete_with(
+                "/api/account",
+                json!({"currentPassword": "a typed password"}),
+            )
+            .await,
+        "Only a derived auth key is accepted",
+        "currentPassword",
+    );
+    let wrong = json!({"currentPassword": auth_key(&fake_token(), &user.email)});
+    expect_field_error(
+        &user.delete_with("/api/account", wrong).await,
+        "Incorrect password",
+        "currentPassword",
+    );
+    assert_untouched(&app, &mut user).await;
+    ok(user.delete_account().await.expect_status(200));
+}
+
+#[tokio::test]
+async fn a_password_changed_after_its_proof_deletes_nothing() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let proof = json!({"currentPassword": user.password});
+    let mut agent = user.agent.clone();
+    let mut change = app.db.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM \"user\" WHERE id = $1 FOR UPDATE")
+        .bind(&user.id)
+        .execute(&mut *change)
+        .await
+        .expect("owner lock");
+    let deleting = tokio::spawn(async move {
+        agent
+            .delete_with("/api/account", proof)
+            .await
+            .expect("deletion request")
+    });
+    wait_for_database_waiters(&app, 1).await;
+    sqlx::query("UPDATE account SET password = 'ak1:changed:changed' WHERE user_id = $1")
+        .bind(&user.id)
+        .execute(&mut *change)
+        .await
+        .expect("password change");
+    change.commit().await.expect("release owner");
+    expect_field_error(
+        &deleting.await.expect("deletion answered"),
+        "Incorrect password",
+        "currentPassword",
+    );
+    assert_untouched(&app, &mut user).await;
+}
+
+#[tokio::test]
+async fn an_account_without_a_password_cannot_be_deleted_by_its_session() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    exec(
+        &app.db,
+        "DELETE FROM account WHERE user_id = $1",
+        &[&user.id],
+    )
+    .await;
+    expect_field_error(
+        &user.delete_account().await,
+        "Incorrect password",
+        "currentPassword",
+    );
+    assert_untouched(&app, &mut user).await;
+}
+
+#[tokio::test]
+async fn a_second_deletion_that_waited_for_the_first_finds_the_account_gone() {
+    let app = TestApp::spawn().await;
+    let user = app.user().await;
+    let proof = json!({"currentPassword": user.password});
+    let mut owner = app.db.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM \"user\" WHERE id = $1 FOR UPDATE")
+        .bind(&user.id)
+        .execute(&mut *owner)
+        .await
+        .expect("owner lock");
+    let requests = [user.agent.clone(), user.agent.clone()].map(|mut agent| {
+        let proof = proof.clone();
+        tokio::spawn(async move { ok(agent.delete_with("/api/account", proof).await) })
+    });
+    // Each request opens its own connection for the provisioning lock, which only one of them gets.
+    let proven = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE $1";
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        while count(&app.db, proven, "SELECT pg_try_advisory_lock(%").await < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both requests proved the password");
+    owner.rollback().await.expect("release owner");
+    let mut answers = Vec::new();
+    for request in requests {
+        answers.push(request.await.expect("deletion answered"));
+    }
+    answers.sort_by_key(|answer| answer.status);
+    let [deleted, gone] = <[_; 2]>::try_from(answers).expect("two answers");
+    ok(deleted.expect_status(200));
+    // Both clients read this code as an account that is already deleted.
+    let gone = ok(gone.expect_error(404, "Not Found", "User account not found"));
+    assert_eq!(gone["code"], "ACCOUNT_NOT_FOUND", "{gone}");
+}
+
+#[tokio::test]
+async fn deletion_proofs_are_limited_per_account() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    for _ in 0..5 {
+        ok(user
+            .delete_with(
+                "/api/account",
+                json!({"currentPassword": "a typed password"}),
+            )
+            .await
+            .expect_status(400));
+    }
+    ok(user.delete_account().await.expect_status(429));
+    assert_untouched(&app, &mut user).await;
+    ok(app.user().await.delete_account().await.expect_status(200));
+}
+
+#[tokio::test]
+async fn an_account_with_a_passkey_also_needs_its_step_up() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let (mut passkey, _) = register(&app, &mut user, "Laptop").await;
+    let proof = json!({"currentPassword": user.password});
+    let mut password_only = app.anonymous();
+    ok(password_only
+        .post(
+            "/api/auth/sign-in/email",
+            json!({"email": user.email, "password": user.password}),
+        )
+        .await
+        .expect_status(200));
+    ok(password_only
+        .delete_with("/api/account", proof.clone())
+        .await
+        .expect_status(403));
+    assert_untouched(&app, &mut user).await;
+
+    let mut stepped_up = app.anonymous();
+    ok(passkey_sign_in(&mut stepped_up, &mut passkey, &app.origin).await);
+    ok(stepped_up
+        .delete_with("/api/account", proof)
+        .await
+        .expect_status(200));
+}
+
 #[tokio::test]
 async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
     let app = TestApp::spawn().await;
@@ -602,7 +779,7 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
     );
 
     let deleted: DeleteAccountResponse = ok(victim
-        .delete("/api/account")
+        .delete_account()
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
@@ -707,7 +884,7 @@ async fn deletion_finishes_after_the_remote_mailbox_was_already_removed() {
             .contains(&json!(account_id))
     );
     let deleted: DeleteAccountResponse = ok(user
-        .delete("/api/account")
+        .delete_account()
         .await
         .expect_status(200)
         .and_then(|response| response.dto()));
@@ -748,10 +925,10 @@ async fn a_failed_mailbox_deletion_keeps_the_account() {
     )
     .await;
 
-    let failed = ok(user.delete("/api/account").await.expect_error(
+    let failed = ok(user.delete_account().await.expect_error(
         503,
         "Upstream Service Error",
-        "Could not delete the linked Stalwart mailbox. Try again in a moment.",
+        DELETION_STARTED,
     ));
     assert!(failed.get("details").is_none(), "{failed}");
     exec(
@@ -772,7 +949,7 @@ async fn a_failed_mailbox_deletion_keeps_the_account() {
     assert!(stalwart_account_exists(&app, &stalwart_account).await);
     ok(user.get("/api/settings").await.expect_status(409));
 
-    let deleted: DeleteAccountResponse = ok(user.delete("/api/account").await.dto());
+    let deleted: DeleteAccountResponse = ok(user.delete_account().await.dto());
     assert!(deleted.success, "a retry succeeds");
     assert!(!stalwart_account_exists(&app, &stalwart_account).await);
     let cleanup = admin_jmap(
@@ -801,7 +978,7 @@ async fn a_stale_mailbox_id_still_removes_the_mailbox_found_by_name() {
     )
     .await;
     let deleted: DeleteAccountResponse = ok(user
-        .delete("/api/account")
+        .delete_account()
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
@@ -819,19 +996,23 @@ async fn a_stale_mailbox_id_still_removes_the_mailbox_found_by_name() {
 }
 
 #[tokio::test]
-async fn forged_user_ids_are_ignored_and_the_caller_is_deleted() {
+async fn forged_user_ids_never_delete_another_account() {
     let app = TestApp::spawn().await;
     let mut victim = app.user().await;
     let mut attacker = app.user().await;
-    let response = ok(attacker
-        .agent
-        .send(
-            reqwest::Method::DELETE,
-            &format!("/api/account?userId={}", victim.id),
-            Some(json!({"userId": victim.id})),
-            &[],
+    let forged = attacker
+        .delete_with(
+            "/api/account",
+            json!({"currentPassword": attacker.password, "userId": victim.id}),
         )
-        .await);
+        .await;
+    expect_unknown_field(&forged, "userId");
+    let response = attacker
+        .delete_with(
+            &format!("/api/account?userId={}", victim.id),
+            json!({"currentPassword": attacker.password}),
+        )
+        .await;
     let deleted: DeleteAccountResponse = ok(response.expect_status(200).and_then(|r| r.dto()));
     assert_eq!(deleted.deleted_user_id.0, attacker.id);
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM \"user\" WHERE id = ANY($1)")
@@ -1000,7 +1181,11 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
         .execute(&app.db)
         .await
         .unwrap();
-    ok(mailbox.user.delete("/api/account").await.expect_status(503));
+    ok(mailbox.user.delete_account().await.expect_error(
+        503,
+        "Upstream Service Error",
+        DELETION_STARTED,
+    ));
     assert_eq!(
         count(
             &app.db,
@@ -1020,6 +1205,12 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
         1
     );
     ok(mailbox.user.get("/api/settings").await.expect_status(409));
+    let wrong = json!({"currentPassword": auth_key(&fake_token(), &mailbox.user.email)});
+    expect_field_error(
+        &mailbox.user.delete_with("/api/account", wrong).await,
+        "Incorrect password",
+        "currentPassword",
+    );
     sqlx::query("UPDATE \"user\" SET avatar_id = NULL WHERE id = $1")
         .bind(&mailbox.user.id)
         .execute(&app.db)
@@ -1027,7 +1218,7 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
         .unwrap();
     let retried = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        mailbox.user.delete("/api/account"),
+        mailbox.user.delete_account(),
     )
     .await
     .expect("cleanup uses its transaction without borrowing another connection");
@@ -1053,6 +1244,77 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
 }
 
 #[tokio::test]
+async fn a_recorded_deletion_never_reads_as_one_that_can_still_be_stopped() {
+    let app = TestApp::spawn_with_config(|_| {}).await;
+    let mut user = app.user().await;
+    for (code, status, label) in [
+        ("P0001", 500, "Internal Server Error"),
+        ("57P01", 503, "Service Unavailable"),
+    ] {
+        sqlx::raw_sql(&format!(
+            "CREATE OR REPLACE FUNCTION refuse_deletion() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '{code}'; END $$; \
+             CREATE OR REPLACE TRIGGER refuse_deletion BEFORE DELETE ON \"user\" \
+             FOR EACH ROW EXECUTE FUNCTION refuse_deletion()"
+        ))
+        .execute(&app.db)
+        .await
+        .expect("failing database");
+        ok(user
+            .delete_account()
+            .await
+            .expect_error(status, label, DELETION_STARTED));
+    }
+    // A retry that cannot even start still belongs to a deletion already recorded.
+    let mut busy = app.db.acquire().await.expect("connection");
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 110013))")
+        .bind(&user.id)
+        .execute(&mut *busy)
+        .await
+        .expect("provisioning lock");
+    ok(user
+        .delete_account()
+        .await
+        .expect_error(503, "Upstream Service Error", DELETION_STARTED));
+    sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 110013))")
+        .bind(&user.id)
+        .execute(&mut *busy)
+        .await
+        .expect("release");
+    exec(&app.db, "DROP TRIGGER refuse_deletion ON \"user\"", &[]).await;
+    app.retry_deletions().await;
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM \"user\" WHERE id = $1",
+            &user.id
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_worker_finishes_a_recorded_deletion_without_the_password() {
+    let app = TestApp::spawn().await;
+    let user = app.user().await;
+    let bystander = app.user().await;
+    exec(
+        &app.db,
+        "INSERT INTO account_deletion (user_id) VALUES ($1)",
+        &[&user.id],
+    )
+    .await;
+    app.retry_deletions().await;
+    let left: Vec<String> = sqlx::query_scalar("SELECT id FROM \"user\" WHERE id = ANY($1)")
+        .bind(vec![user.id, bystander.id.clone()])
+        .fetch_all(&app.db)
+        .await
+        .expect("users");
+    assert_eq!(left, [bystander.id]);
+}
+
+#[tokio::test]
 async fn deleted_accounts_cannot_reacquire_notification_logs() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
@@ -1062,7 +1324,7 @@ async fn deleted_accounts_cannot_reacquire_notification_logs() {
     sqlx::query("INSERT INTO notification_push_delivery (job_id,token_hash) VALUES ($1,'synthetic-token-hash')")
         .bind(&job_id).execute(&app.db).await.unwrap();
     sqlx::query("INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at) VALUES ($1, 'event', $2, 'push', 5, NOW())").bind(hex(16)).bind(&user.id).execute(&app.db).await.unwrap();
-    ok(user.delete("/api/account").await.expect_status(200));
+    ok(user.delete_account().await.expect_status(200));
     let late = sqlx::query("INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at) VALUES ($1, 'event', $2, 'push', 5, NOW())").bind(hex(16)).bind(&user.id).execute(&app.db).await;
     assert!(late.is_err());
     assert_eq!(
@@ -1111,7 +1373,7 @@ async fn provisioning_and_deletion_logs_do_not_keep_account_mappings() {
     tracing::subscriber::set_global_default(subscriber).unwrap();
     let app = TestApp::spawn().await;
     let mut mailbox = crate::mail_support::mailbox(&app).await;
-    ok(mailbox.user.delete("/api/account").await.expect_status(200));
+    ok(mailbox.user.delete_account().await.expect_status(200));
     let bytes = captured.0.lock().unwrap().clone();
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains("Deleted linked mailbox"));

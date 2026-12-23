@@ -11,7 +11,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={theme as ToasterProps["theme"]}
-      className="toaster group"
+      className="toaster group font-sans!"
       position="bottom-right"
       gap={8}
       style={{ "--width": "22rem" } as CSSProperties}
@@ -36,8 +36,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
             "ml-auto inline-flex h-8 shrink-0 items-center justify-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent/90",
           cancelButton:
             "inline-flex h-8 shrink-0 items-center justify-center rounded-md bg-muted px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover",
+          // Sonner's own dark rules sit outside the cascade layers, so only important utilities win over them.
           closeButton:
-            "absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground",
+            "absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md bg-transparent! text-muted-foreground! transition-colors hover:text-foreground!",
           success: "[&_[data-icon]]:text-success",
           error: "[&_[data-icon]]:text-destructive",
           warning: "[&_[data-icon]]:text-warning",
