@@ -35,7 +35,7 @@ export function MailAuthResultsBadge({
   return (
     <Pressable
       onPress={() => Alert.alert(label, summary.join("\n"))}
-      hitSlop={8}
+      hitSlop={16}
       accessibilityRole="button"
       accessibilityLabel={label}
     >

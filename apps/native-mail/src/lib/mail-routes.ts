@@ -12,6 +12,12 @@ export function mailMessageRoute(messageId: string): string {
   return `${MAIL_HOME_ROUTE}/message/${encodeURIComponent(messageId)}`;
 }
 
+/** Leaves the reader for the screen under it, or for the mailbox when a push opened it with nothing beneath. */
+export function leaveReader(router: { canGoBack: () => boolean; back: () => void; replace: (href: never) => void }): void {
+  if (router.canGoBack()) router.back();
+  else router.replace(MAIL_HOME_ROUTE as never);
+}
+
 /** Events live in the calendar app; its scheme follows the same dev/production split as this app. */
 export function calendarEventDeepLink(
   eventId: string,

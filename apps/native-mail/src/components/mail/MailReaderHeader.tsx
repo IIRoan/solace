@@ -29,7 +29,7 @@ export function MailReaderHeader({ onClose, onPrevious, onNext }: MailReaderHead
     <View>
       <View style={styles.grabber} />
       <View style={styles.row}>
-        <HeaderButton label="Go back" icon="chevron-down" size={26} onPress={onClose} styles={styles} />
+        <HeaderButton testID="mail-reader-close" label="Close" icon="x" onPress={onClose} styles={styles} />
         <View style={styles.trailing}>
           <HeaderButton label="Previous message" icon="chevron-up" onPress={onPrevious} styles={styles} />
           <HeaderButton label="Next message" icon="chevron-down" onPress={onNext} styles={styles} />
@@ -40,15 +40,15 @@ export function MailReaderHeader({ onClose, onPrevious, onNext }: MailReaderHead
 }
 
 function HeaderButton({
+  testID,
   label,
   icon,
-  size = 24,
   onPress,
   styles,
 }: {
+  testID?: string;
   label: string;
   icon: ComponentProps<typeof Feather>["name"];
-  size?: number;
   onPress?: () => void;
   styles: ReturnType<typeof createStyles>;
 }) {
@@ -56,6 +56,7 @@ function HeaderButton({
   const disabled = !onPress;
   return (
     <Pressable
+      testID={testID}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
@@ -67,7 +68,7 @@ function HeaderButton({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
     >
-      <Feather name={icon} size={size} color={skin.textSecondary} />
+      <Feather name={icon} size={24} color={skin.textSecondary} />
     </Pressable>
   );
 }

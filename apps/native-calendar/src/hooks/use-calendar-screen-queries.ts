@@ -1,24 +1,20 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { getErrorMessage, type EventsResponse } from "@workspace/calendar-core";
-import { calendarApiService } from "@workspace/native-core/lib/api";
-import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import type { KitEventMove } from "@/components/calendar/calendar-kit-adapter";
+import {
+  getReachability,
+  subscribeReachability,
+  type EventsResponse,
+} from "@workspace/calendar-core";
+import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
   eventsRangeQueryOptions,
   userSettingsQueryOptions,
 } from "@/lib/calendar-query-options";
-import {
-  findCachedEvent,
-  invalidateWrittenEvent,
-  optimisticallyPatchEvent,
-  rollbackFromSnapshot,
-} from "@/lib/optimistic-events";
+import { eventWritesSettled, hasPendingEventWrites } from "@/lib/pending-event-writes";
 
 export function useCalendarScreenSettings() {
   return useQuery(userSettingsQueryOptions);
@@ -42,6 +38,8 @@ export function useCalendarScreenEvents(input: {
 }) {
   return useQuery({
     ...eventsRangeQueryOptions(input.start, input.end),
+    // Returning to the app shows what changed elsewhere; an unsaved change reads the range again itself once it settles.
+    refetchOnWindowFocus: () => !hasPendingEventWrites(),
     enabled: input.enabled,
     initialData: input.seed?.data,
     initialDataUpdatedAt: input.seed?.updatedAt,
@@ -49,45 +47,34 @@ export function useCalendarScreenEvents(input: {
   });
 }
 
-export function useMoveCalendarEvent(timezone: string) {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
+/** Pull to refresh; read before an unsaved change is stored, the event would jump back. */
+export async function refetchAfterWrites(
+  queries: readonly { refetch: () => Promise<unknown> }[],
+): Promise<void> {
+  await eventWritesSettled();
+  await Promise.all(queries.map((query) => query.refetch()));
+}
 
-  return useMutation({
-    mutationFn: ({ eventId, start, end, recurrenceEdit }: KitEventMove) => {
-      if (recurrenceEdit) {
-        return calendarApiService.editRecurringEvent(
-          recurrenceEdit.parentEventId,
-          {
-            editScope: "this_only",
-            occurrenceDate: recurrenceEdit.occurrenceDate,
-            updates: { start, end },
-          },
-        );
-      }
-
-      return calendarApiService.updateEvent(eventId, {
-        start,
-        end,
-        timezone,
-      });
-    },
-    onMutate: async ({ eventId, start, end }) => {
-      const moved = findCachedEvent(queryClient, eventId);
-      const snapshot = await optimisticallyPatchEvent(queryClient, eventId, {
-        start: new Date(start),
-        end: new Date(end),
-      });
-      return { snapshot, moved };
-    },
-    onError: (err: unknown, _vars, context) => {
-      if (context?.snapshot) {
-        rollbackFromSnapshot(queryClient, context.snapshot);
-      }
-      toast(getErrorMessage(err, "Failed to move event"), "error");
-    },
-    onSuccess: (saved, { recurrenceEdit }, { moved }) => {
-      invalidateWrittenEvent(queryClient, [recurrenceEdit ? undefined : moved, saved]);
-    },
-  });
+/** Reads what is on screen again as soon as the API answers after an outage, whatever its age. */
+export function useRefreshAfterOutage(): void {
+  const client = useQueryClient();
+  useEffect(() => {
+    const isDown = () => getReachability().unreachable.includes("api");
+    const refresh = async () => {
+      await eventWritesSettled();
+      const keys = [QUERY_KEYS.eventsRoot(), QUERY_KEYS.calendars(), QUERY_KEYS.settings()];
+      await Promise.all(
+        keys.map((queryKey) =>
+          client.refetchQueries({ queryKey, type: "active" }, { cancelRefetch: false }),
+        ),
+      );
+    };
+    let wasDown = isDown();
+    return subscribeReachability(() => {
+      const recovered = wasDown && !isDown();
+      wasDown = isDown();
+      // repo-rules-allow async-promise-handling: refetchQueries settles without throwing unless asked to.
+      if (recovered) void refresh();
+    });
+  }, [client]);
 }

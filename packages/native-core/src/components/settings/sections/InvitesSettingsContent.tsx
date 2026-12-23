@@ -239,6 +239,7 @@ function InviteRow({
           <>
             <Pressable
               onPress={onCopy}
+              hitSlop={4}
               style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
               accessibilityRole="button"
               accessibilityLabel={`Copy invite for ${invite.email}`}
@@ -247,6 +248,7 @@ function InviteRow({
             </Pressable>
             <Pressable
               onPress={onRevoke}
+              hitSlop={4}
               disabled={revoking}
               style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
               accessibilityRole="button"

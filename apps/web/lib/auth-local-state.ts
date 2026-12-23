@@ -16,6 +16,7 @@ import {
   deleteRecoverableE2eeDevices,
   listRecoverableE2eeDevices,
 } from "@/lib/e2ee-storage";
+import { setNewAccount } from "@/lib/new-account";
 import { clearLocalMailSettings } from "@/lib/mail/mail-settings-storage";
 import { clearMailLinkHandoff } from "@/lib/mail/mail-link-handoff";
 import { clearMailTrustAnchors } from "@/lib/mail/mail-trust-anchor-storage";
@@ -68,6 +69,7 @@ export function clearSolaceClientAuthArtifacts(deviceIds?: string[]): Promise<vo
   suspendPrivateSearch();
   clearMailSendAttempts();
   clearAuthPasswords();
+  setNewAccount(null);
   resetE2eeBootstrap();
   clearLocalMailSettings();
   clearMailLinkHandoff();

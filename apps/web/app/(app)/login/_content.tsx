@@ -10,6 +10,8 @@ import {
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
+import { takeDepartureNotice } from "@/lib/departure-notice";
+import { setNewAccount } from "@/lib/new-account";
 import { Key, Eye, EyeOff, ArrowRight, Check, X, Ticket } from "lucide-react";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import {
@@ -48,6 +50,7 @@ import {
 } from "./login-form-state";
 import type { LoginSearchParams } from "./login-form-params";
 import { useSignupValidation } from "@/hooks/use-signup-validation";
+import { AuthNotice } from "@/components/auth-notice";
 import { RecoverAccountDialog } from "./recover-account-dialog";
 
 const log = createLogger("login");
@@ -293,6 +296,11 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
   }
 
   useEffect(() => () => clearPendingAuthPassword(), []);
+
+  useEffect(() => {
+    const left = takeDepartureNotice();
+    if (left) dispatchChrome({ type: "set-notice", notice: left });
+  }, []);
 
   function switchMode(mode: AuthMode) {
     clearPendingAuthPassword();
@@ -711,6 +719,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
         return;
       }
 
+      setNewAccount(signUpResult?.data?.user.id ?? null);
       dispatchFields({
         type: "set-email",
         email: availability.normalizedEmail,
@@ -832,11 +841,7 @@ export function LoginFormBody({ loginSearchParams }: LoginFormBodyProps) {
 
             <div>
               <div role="status">
-                {notice ? (
-                  <div className="mb-5 rounded-lg border border-secondary/20 bg-secondary/10 p-3">
-                    <p className="text-sm text-foreground">{notice}</p>
-                  </div>
-                ) : null}
+                {notice ? <AuthNotice>{notice}</AuthNotice> : null}
               </div>
 
               <div id="login-error" role="alert">

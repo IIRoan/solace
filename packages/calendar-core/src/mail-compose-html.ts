@@ -205,7 +205,7 @@ function imageFilename(alt: string | null, contentType: string, index: number): 
 /** Every embedded `data:` image becomes a `cid:` reference plus its decoded part; placeholders and remote images stay. */
 export function extractComposeInlineImages(
   html: string,
-  createCid: () => string,
+  createCid: (index: number) => string,
 ): { html: string; images: ComposeInlineImagePart[] } {
   const images: ComposeInlineImagePart[] = [];
   if (!/<img\b/i.test(html)) return { html, images };
@@ -215,7 +215,7 @@ export function extractComposeInlineImages(
     const src = attributeOf(attributes, "src") ?? "";
     const match = src === INLINE_IMAGE_PLACEHOLDER ? null : DATA_IMAGE_URL.exec(src);
     if (!match) return tag;
-    const cid = attributeOf(attributes, "data-cid") || createCid();
+    const cid = attributeOf(attributes, "data-cid") || createCid(byCid.size);
     if (!byCid.has(cid)) {
       const contentType = (match[1] ?? "image/png").toLowerCase();
       const part = {

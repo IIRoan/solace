@@ -1,0 +1,55 @@
+appId: ${APP_ID}
+---
+- runFlow: ../common/open-app.yaml
+- runFlow: ../common/open-calendar-view-sheet.yaml
+- tapOn: Day
+- waitForAnimationToEnd
+# The grid opens around the current time, so today is on screen without scrolling.
+- tapOn: Go to today
+- waitForAnimationToEnd
+# A tapped slot opens a new event at that time, so the saved event is known to sit where the tap was.
+- tapOn:
+    point: 60%,45%
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: Event title
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: Event title
+- runFlow:
+    file: ../common/type.yaml
+    env:
+      TEXT: Maestro slot event
+- pressKey: Enter
+- waitForAnimationToEnd
+- copyTextFrom: "Start time:.*"
+- evalScript: ${output.slotStart = maestro.copiedText}
+- tapOn: Save
+- extendedWaitUntil:
+    notVisible: Event title
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "Maestro slot event.*"
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: ${SCREENSHOT_DIR}/timeline-slot-event
+# Another day has no such event, and Today brings its place on the grid back.
+- swipe:
+    start: 90%,40%
+    end: 15%,40%
+    duration: 300
+- extendedWaitUntil:
+    notVisible: "Maestro slot event.*"
+    timeout: 30000
+- tapOn: Go to today
+- extendedWaitUntil:
+    visible: "Maestro slot event.*"
+    timeout: 30000
+- waitForAnimationToEnd
+- runFlow:
+    file: ../common/open-event.yaml
+    env:
+      EVENT_TITLE: "Maestro slot event"
+- tapOn: Edit
+- copyTextFrom: "Start time:.*"
+- assertTrue: ${maestro.copiedText === output.slotStart}

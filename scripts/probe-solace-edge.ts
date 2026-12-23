@@ -45,7 +45,6 @@ const { values } = parseArgs({
     "smtp-port": { type: "string", default: "25" },
     "skip-smtp": { type: "boolean" },
     "public-dns": { type: "boolean" },
-    "mx-https": { type: "boolean" },
     primary: { type: "string", default: "" },
     secondary: { type: "string", default: "" },
   },
@@ -53,7 +52,4 @@ const { values } = parseArgs({
 const targets = [values.primary, values.secondary];
 for (const target of new Set(targets)) checkHttps(target, values["https-port"]);
 if (!values["skip-smtp"]) MX_HOSTS.forEach((host, index) => checkSmtp(host, targets[index], values["smtp-port"]));
-if (values["mx-https"]) {
-  checkHttps(values.primary, values["https-port"], [`${MX_HOSTS[0]}/.well-known/mta-sts.txt`]);
-}
 if (values["public-dns"] && !targets.includes("")) checkHttps("", "443");

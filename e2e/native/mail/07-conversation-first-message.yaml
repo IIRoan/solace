@@ -35,6 +35,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: Compose message
     timeout: 120000
+- runFlow: ../common/wait-for-send.yaml
 - runFlow: ../common/sign-out.yaml
 - runFlow: ../common/sign-in.yaml
 - runFlow: ../common/conversation-inbox.yaml

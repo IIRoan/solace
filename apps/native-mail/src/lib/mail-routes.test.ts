@@ -3,6 +3,7 @@ import {
   MAIL_HOME_ROUTE,
   MAIL_PUSH_TAP_HANDLER,
   calendarEventDeepLink,
+  leaveReader,
   mailMessageRoute,
 } from "./mail-routes";
 
@@ -22,6 +23,18 @@ describe("mail routes", () => {
       "solace-dev://event/evt%201",
     );
   });
+});
+
+describe("leaving the reader", () => {
+  it.each([[true, 1, []], [false, 0, [[MAIL_HOME_ROUTE]]]] as const)(
+    "goes back when there is a screen behind it (%s), else to the mail list",
+    (hasScreenBehind, backs, replaced) => {
+      const router = { canGoBack: () => hasScreenBehind, back: jest.fn(), replace: jest.fn() };
+      leaveReader(router);
+      expect(router.back).toHaveBeenCalledTimes(backs);
+      expect(router.replace.mock.calls).toEqual(replaced);
+    },
+  );
 });
 
 describe("mail push tap handler", () => {

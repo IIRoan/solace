@@ -86,6 +86,9 @@ it("shows a new key once behind the current password, and keeps it only until sa
   expect(mockCreate).toHaveBeenCalledWith("current-secret-pw");
   expect(container.textContent).toContain(MOCK_RECOVERY_KEY);
   expect(container.textContent).toContain(RECOVERY_KIT_NOTICE);
+  const key = container.querySelector("[aria-label='Recovery key']");
+  expect(key?.innerHTML.split("<wbr>")).toEqual(MOCK_RECOVERY_KEY.split(/(?<=-)/));
+  expect(key?.className).not.toContain("break-all");
   expect(button("Done")?.disabled).toBe(true);
 
   await click(container.querySelector("[role='checkbox']") ?? undefined);

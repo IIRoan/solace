@@ -5,6 +5,7 @@ import {
   MONTH_CHIP_GAP,
   MONTH_CHIP_HEIGHT,
   MONTH_DAY_NUMBER_HEIGHT,
+  describeMonthDay,
   formatMonthChipTime,
   getMonthChipCapacity,
   getMonthDayChipLayout,
@@ -83,10 +84,22 @@ describe("getMonthChipCapacity", () => {
     expect(getMonthChipCapacity(threeRowHeight - 1)).toBe(2);
   });
 
+  it("shows fewer, taller chips with larger text", () => {
+    const height = MONTH_DAY_NUMBER_HEIGHT + MONTH_CHIP_GAP + MONTH_CHIP_HEIGHT * 3 + MONTH_CHIP_GAP * 2;
+    expect(getMonthChipCapacity(height, 1.4)).toBe(1);
+  });
+
   it("returns zero for short cells", () => {
     expect(getMonthChipCapacity(0)).toBe(0);
     expect(getMonthChipCapacity(MONTH_DAY_NUMBER_HEIGHT)).toBe(0);
   });
+});
+
+it("says a day cell as a date with its events", () => {
+  const day = new Date(2026, 11, 22);
+  expect(describeMonthDay(day, true, 3)).toBe("Tuesday 22 December, today, 3 events");
+  expect(describeMonthDay(day, false, 1)).toBe("Tuesday 22 December, 1 event");
+  expect(describeMonthDay(day, false, 0)).toBe("Tuesday 22 December, no events");
 });
 
 describe("getMonthDayChipLayout", () => {

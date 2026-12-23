@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { Link } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { AUTH_SIGN_UP_ROUTE } from "@workspace/native-core/lib/auth-routing";
@@ -23,7 +24,9 @@ import { resolvePasskeyAutoPromptAction } from "@workspace/native-core/lib/passk
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { ThemeToggle } from "@workspace/native-core/components/ThemeToggle";
 import { AppInformationLinks } from "@workspace/native-core/components/AppInformationLinks";
+import { PasswordInput } from "@workspace/native-core/components/auth/PasswordInput";
 import { RecoverAccountSheet } from "@workspace/native-core/components/auth/RecoverAccountSheet";
+import { announce, useAnnounce } from "@workspace/native-core/hooks/use-announce";
 import type { ThemeTokens } from "@workspace/design-tokens";
 
 const log = createLogger("auth:sign-in");
@@ -71,6 +74,7 @@ export function SignInScreen() {
 
     setErrors({ email: eErr, password: pErr, server: null });
     if (eErr || pErr) {
+      announce([eErr, pErr].filter(Boolean).join(". "));
       log.warn("Sign-in validation failed", {
         emailError: eErr,
         passwordError: pErr,
@@ -92,10 +96,7 @@ export function SignInScreen() {
         });
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : "Sign-in failed. Please check your credentials.";
+      const message = getErrorMessage(err, "Sign-in failed. Please try again.");
       log.error("Sign-in failed", {
         errorName: err instanceof Error ? err.name : typeof err,
       });
@@ -113,10 +114,7 @@ export function SignInScreen() {
     try {
       await completePasskeyStepUp();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Passkey verification failed. Please try again.";
+      const message = getErrorMessage(err, "Passkey verification failed. Please try again.");
       log.error("Passkey verification failed", {
         errorName: err instanceof Error ? err.name : typeof err,
       });
@@ -146,6 +144,7 @@ export function SignInScreen() {
 
   const isLoading = pending !== null;
   const serverError = errors.server ?? signInNotice;
+  useAnnounce(serverError);
 
   const title = requiresPasskeyStepUp ? "Verify your passkey" : "Welcome back";
   const subtitle = requiresPasskeyStepUp
@@ -175,7 +174,13 @@ export function SignInScreen() {
 
             {serverError ? (
               <View style={styles.serverErrorContainer}>
-                <Text style={styles.serverErrorText}>{serverError}</Text>
+                <Text
+                  style={styles.serverErrorText}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {serverError}
+                </Text>
               </View>
             ) : null}
 
@@ -204,7 +209,13 @@ export function SignInScreen() {
                 accessibilityHint="Enter your email address"
               />
               {errors.email ? (
-                <Text style={styles.fieldError}>{errors.email}</Text>
+                <Text
+                  style={styles.fieldError}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {errors.email}
+                </Text>
               ) : null}
             </View>
 
@@ -220,20 +231,16 @@ export function SignInScreen() {
                   <Text style={styles.inlineLink}>Forgot password?</Text>
                 </Pressable>
               </View>
-              <TextInput
+              <PasswordInput
                 ref={passwordRef}
-                style={[styles.input, errors.password && styles.inputError]}
+                invalid={errors.password !== null}
                 placeholder="Enter your password"
-                placeholderTextColor={theme.colors.mutedForeground}
                 value={password}
                 onChangeText={(text) => {
                   setPassword(text);
                   if (errors.password) setErrors({ ...errors, password: null });
                 }}
-                secureTextEntry
-                autoCapitalize="none"
                 autoComplete="password"
-                autoCorrect={false}
                 textContentType="password"
                 returnKeyType="done"
                 onSubmitEditing={handleSignIn}
@@ -243,7 +250,13 @@ export function SignInScreen() {
                 accessibilityHint="Enter your password"
               />
               {errors.password ? (
-                <Text style={styles.fieldError}>{errors.password}</Text>
+                <Text
+                  style={styles.fieldError}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                >
+                  {errors.password}
+                </Text>
               ) : null}
             </View>
 
@@ -305,7 +318,7 @@ export function SignInScreen() {
             <View style={styles.footer}>
               <Text style={styles.footerText}>Don&apos;t have an account? </Text>
               <Link href={AUTH_SIGN_UP_ROUTE} asChild>
-                <Pressable accessibilityRole="link">
+                <Pressable accessibilityRole="link" hitSlop={12}>
                   <Text style={styles.footerLink}>Sign up</Text>
                 </Pressable>
               </Link>

@@ -21,6 +21,15 @@ test("invite sign-up initializes encryption and a new sign-in unlocks it", async
   await page.waitForURL((url) => url.pathname === "/calendar", { timeout: 60_000 });
   await waitForWorkspace(page);
 
+  const kitPrompt = page.getByRole("dialog", { name: "Save a recovery kit" });
+  await expect(kitPrompt).toBeVisible();
+  await expectNoSeriousViolations(page, "sign-up-recovery-kit");
+  await kitPrompt.getByRole("button", { name: "Not now" }).click();
+  await expect(kitPrompt).toBeHidden();
+  await page.reload();
+  await waitForWorkspace(page);
+  await expect(kitPrompt).toBeHidden();
+
   await signOut(page);
   await expectNoSeriousViolations(page, "login-sign-in");
   await signIn(page, inviteEmail, invitePassword);

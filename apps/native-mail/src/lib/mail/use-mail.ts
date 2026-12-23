@@ -4,12 +4,17 @@ import {
   useInfiniteQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import { cancelMailMessageReads } from "@workspace/calendar-client/mail-query-coordination";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import {
+  captureSessionDataScope,
+  isSessionDataScopeCurrent,
+} from "@workspace/native-core/lib/session-data-lifecycle";
 import { mailApiService } from "@workspace/native-core/lib/api";
 import { bootstrapMailboxForAccount } from "./account-bootstrap";
 import {
@@ -21,7 +26,10 @@ import {
   getMailUnsubscribe,
   getSimpleLoginForward,
   MAIL_UNSUBSCRIBED_KEYWORD,
+  assertMailSendCurrent,
+  capIdentitiesForPicker,
   completeMailSendAttempt,
+  getCurrentMailComposeDraftId,
   resolveMailboxMessagesPageSize,
   resolveMessageReplyFrom,
   shouldEncryptOutgoingMail,
@@ -32,6 +40,7 @@ import {
   type MailListFilters,
   type MailSearchFieldValues,
   type MailUnsubscribeTarget,
+  type SentJmapMessage,
   type SimpleLoginActionMode,
 } from "@workspace/calendar-core";
 import { getPrimaryMailAccountId } from "./jmap-client";
@@ -51,6 +60,8 @@ import {
 import {
   beginOptimisticMove,
   invalidateMoveLists,
+  isMoveSessionCurrent,
+  MAIL_MOVE_MUTATION_KEY,
   reinsertUndoneMessages,
   rollbackOptimisticMove,
   type MailMoveSnapshot,
@@ -339,8 +350,13 @@ export function useUndoMailMove(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
-    onSuccess: (_data, snapshot) => callbacks.onSuccess?.(snapshot),
-    onError: (error) => callbacks.onError?.(error),
+    mutationKey: MAIL_MOVE_MUTATION_KEY,
+    onSuccess: (_data, snapshot) => {
+      if (isMoveSessionCurrent(snapshot)) callbacks.onSuccess?.(snapshot);
+    },
+    onError: (error, snapshot) => {
+      if (isMoveSessionCurrent(snapshot)) callbacks.onError?.(error);
+    },
     mutationFn: async (snapshot: MailMoveSnapshot) => {
       if (!runtime) throw new Error("Your mailbox is not connected.");
       await runtime.client.restoreMessageMailboxes(
@@ -380,6 +396,13 @@ function patchSingleMessageInCache(
   if (data) {
     queryClient.setQueryData(key, { ...data, ...patch(data) });
   }
+}
+
+/** One message leaving its mailbox; the outcome travels with it because the reader that started it is usually gone by then. */
+export interface MailRemovalInput {
+  messageId: string;
+  onRemoved?: (snapshot: MailMoveSnapshot | undefined) => void;
+  onRemoveFailed?: (error: Error) => void;
 }
 
 export function useMailMutations(
@@ -461,8 +484,23 @@ export function useMailMutations(
     },
   });
 
+  const settleRemoval = {
+    mutationKey: MAIL_MOVE_MUTATION_KEY,
+    onSuccess: (_data: unknown, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
+      if (isMoveSessionCurrent(snapshot)) input.onRemoved?.(snapshot);
+    },
+    onError: (error: Error, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
+      if (!isMoveSessionCurrent(snapshot)) return;
+      rollbackOptimisticMove(queryClient, snapshot);
+      input.onRemoveFailed?.(error);
+    },
+    onSettled: (_data: unknown, _error: unknown, _input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) =>
+      invalidateMoveLists(queryClient, snapshot),
+  };
+
   const moveToTrash = useMutation({
-    mutationFn: (messageId: string) => {
+    ...settleRemoval,
+    mutationFn: ({ messageId }: MailRemovalInput) => {
       const rt = requireRuntime();
       return rt.client.moveToTrash(
         rt.session,
@@ -470,33 +508,27 @@ export function useMailMutations(
         resolveTrashMailboxId(runtime),
       );
     },
-    onMutate: (messageId) =>
+    onMutate: ({ messageId }) =>
       beginOptimisticMove(
         queryClient,
         [messageId],
         resolveTrashMailboxId(runtime),
       ),
-    onError: (_error, _messageId, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (_data, _error, _messageId, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
   });
 
   const deleteMessage = useMutation({
-    mutationFn: (messageId: string) => {
+    ...settleRemoval,
+    mutationFn: ({ messageId }: MailRemovalInput) => {
       const rt = requireRuntime();
       return rt.client.deleteMessage(rt.session, messageId);
     },
-    onMutate: (messageId) =>
+    onMutate: ({ messageId }) =>
       beginOptimisticMove(queryClient, [messageId], null),
-    onError: (_error, _messageId, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (_data, _error, _messageId, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
   });
 
   const moveToMailbox = useMutation({
-    mutationFn: (input: { messageId: string; targetMailboxId: string }) => {
+    ...settleRemoval,
+    mutationFn: (input: MailRemovalInput & { targetMailboxId: string }) => {
       const rt = requireRuntime();
       return rt.client.moveToMailbox(
         rt.session,
@@ -510,10 +542,6 @@ export function useMailMutations(
         [input.messageId],
         input.targetMailboxId,
       ),
-    onError: (_error, _input, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (_data, _error, _input, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
   });
 
   const setMessageLabel = useMutation({
@@ -602,6 +630,7 @@ export function useMailMutations(
   };
 
   const bulkMoveToTrash = useMutation({
+    mutationKey: MAIL_MOVE_MUTATION_KEY,
     mutationFn: (messageIds: string[]) => {
       const rt = requireRuntime();
       return rt.client.bulkMoveToTrash(
@@ -620,6 +649,7 @@ export function useMailMutations(
   });
 
   const bulkMoveToMailbox = useMutation({
+    mutationKey: MAIL_MOVE_MUTATION_KEY,
     mutationFn: (input: { messageIds: string[]; targetMailboxId: string }) => {
       const rt = requireRuntime();
       return rt.client.bulkMoveToMailbox(
@@ -637,6 +667,7 @@ export function useMailMutations(
   });
 
   const bulkDestroyMessages = useMutation({
+    mutationKey: MAIL_MOVE_MUTATION_KEY,
     mutationFn: (messageIds: string[]) => {
       const rt = requireRuntime();
       return rt.client.bulkDestroyMessages(rt.session, messageIds);
@@ -666,6 +697,7 @@ export function useMailMutations(
       return rt.client.markMailboxAsRead(rt.session, targetMailboxId);
     },
     onMutate: async (targetMailboxId) => {
+      const session = captureSessionDataScope();
       const resume = await cancelKeywordReads();
       const key = QUERY_KEYS.mailMessages(targetMailboxId);
       const previous = queryClient.getQueryData<MailboxMessagesCacheData>(key);
@@ -680,10 +712,10 @@ export function useMailMutations(
           }))
         : null;
       if (patched) queryClient.setQueryData(key, patched);
-      return { resume, previous };
+      return { resume, previous, session };
     },
     onError: (_error, targetMailboxId, context) => {
-      if (context?.previous) {
+      if (context?.previous && isSessionDataScopeCurrent(context.session)) {
         queryClient.setQueryData(
           QUERY_KEYS.mailMessages(targetMailboxId),
           context.previous,
@@ -721,8 +753,6 @@ export interface ComposeMessageInput {
   sendScope: string;
   contentFingerprint?: string;
   isCurrent?: () => boolean;
-  isUiCurrent?: () => boolean;
-  getCurrentDraftId?: () => string | null;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -928,89 +958,99 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
   });
 }
 
-export function useSendMessage(runtime: MailRuntime | undefined) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (input: ComposeMessageInput) => {
-      if (!runtime) {
-        throw new Error("Your mailbox is not ready to send messages yet.");
-      }
-      const refreshedRuntime = await refreshMailRuntimePolicy(runtime);
-      queryClient.setQueryData(QUERY_KEYS.mailRuntime(), refreshedRuntime);
-
-      const context = resolveComposeContext(refreshedRuntime, input.identityId);
-      if (!context) {
-        throw new Error("Your mailbox is not ready to send messages yet.");
-      }
-
-      const allRecipients = [
-        ...input.to,
-        ...(input.cc ?? []),
-        ...(input.bcc ?? []),
-      ];
-      if (
-        !shouldEncryptOutgoingMail(
-          allRecipients,
-          refreshedRuntime.config.defaultDomain,
-        )
-      ) {
-        await refreshedRuntime.client.ensureEncryptOnAppendDisabled(
-          refreshedRuntime.session,
-        );
-      }
-
-      return refreshedRuntime.client.sendMessage(refreshedRuntime.session, {
-        sendScope: input.sendScope,
-        contentFingerprint: input.contentFingerprint,
-        isCurrent: input.isCurrent,
-        isUiCurrent: input.isUiCurrent,
-        getCurrentDraftId: input.getCurrentDraftId,
-        draftsMailboxId: context.draftsMailboxId,
-        sentMailboxId: context.sentMailboxId,
-        fromEmail: context.fromEmail,
-        fromName: context.fromName,
-        to: input.to,
-        cc: input.cc,
-        bcc: input.bcc,
-        subject: input.subject,
-        textBody: input.textBody,
-        htmlBody: input.htmlBody,
-        identityId: context.identityId,
-        previousDraftId: input.previousDraftId ?? undefined,
-        attachments: input.attachments,
-        pgpMimeCiphertext: input.pgpMimeCiphertext,
-        pgpMimeMessage: input.pgpMimeMessage,
-        signedMimeMessage: input.signedMimeMessage,
-        sentCopyCiphertext: input.sentCopyCiphertext,
-        inReplyTo: input.inReplyTo,
-        references: input.references,
-        hold: input.hold,
-      });
+/** Submits a message and, once the server accepted it, takes its copy out of Drafts. */
+export async function sendComposedMessage(
+  queryClient: QueryClient,
+  runtime: MailRuntime,
+  input: ComposeMessageInput,
+): Promise<SentJmapMessage> {
+  const session = captureSessionDataScope();
+  const refreshedRuntime = await refreshMailRuntimePolicy(runtime);
+  // Compose is closed by now, so the account may have signed out while the policy loaded.
+  assertMailSendCurrent(input);
+  const { encryptedAtRest, mailServerPolicy } = refreshedRuntime;
+  // Only what was refreshed: folders and identities may have changed since compose handed this runtime over.
+  queryClient.setQueryData<MailRuntime>(QUERY_KEYS.mailRuntime(), (current) =>
+    current && {
+      ...current,
+      encryptedAtRest,
+      mailServerPolicy,
+      pickerIdentities: capIdentitiesForPicker(current.identities, mailServerPolicy),
     },
-    onSuccess: (_data, variables) => {
-      if (runtime) completeMailSendAttempt(getPrimaryMailAccountId(runtime.session), variables.sendScope);
-      if (variables.isUiCurrent && !variables.isUiCurrent()) return;
-      const draftId = variables.previousDraftId?.trim();
-      if (draftId) {
-        const lists = queryClient.getQueriesData<MailboxMessagesCacheData>({
-          queryKey: QUERY_KEYS.mailMessagesAll(),
-        });
-        for (const [key, data] of lists) {
-          if (!data) continue;
-          const updated = removeMessagesFromMailboxCache(
-            data,
-            new Set([draftId]),
-          );
-          if (updated) {
-            queryClient.setQueryData(key, updated);
-          }
-        }
-        queryClient.removeQueries({
-          queryKey: QUERY_KEYS.mailMessage(draftId),
-        });
-      }
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailMessagesAll() });
-    },
+  );
+
+  const context = resolveComposeContext(refreshedRuntime, input.identityId);
+  if (!context) {
+    throw new Error("Your mailbox is not ready to send messages yet.");
+  }
+
+  const allRecipients = [
+    ...input.to,
+    ...(input.cc ?? []),
+    ...(input.bcc ?? []),
+  ];
+  if (
+    !shouldEncryptOutgoingMail(
+      allRecipients,
+      refreshedRuntime.config.defaultDomain,
+    )
+  ) {
+    await refreshedRuntime.client.ensureEncryptOnAppendDisabled(
+      refreshedRuntime.session,
+    );
+  }
+
+  const receipt = await refreshedRuntime.client.sendMessage(refreshedRuntime.session, {
+    sendScope: input.sendScope,
+    contentFingerprint: input.contentFingerprint,
+    isCurrent: input.isCurrent,
+    // The replaced draft stays when another compose has opened it since.
+    isUiCurrent: () => false,
+    getCurrentDraftId: getCurrentMailComposeDraftId,
+    draftsMailboxId: context.draftsMailboxId,
+    sentMailboxId: context.sentMailboxId,
+    fromEmail: context.fromEmail,
+    fromName: context.fromName,
+    to: input.to,
+    cc: input.cc,
+    bcc: input.bcc,
+    subject: input.subject,
+    textBody: input.textBody,
+    htmlBody: input.htmlBody,
+    identityId: context.identityId,
+    previousDraftId: input.previousDraftId ?? undefined,
+    attachments: input.attachments,
+    pgpMimeCiphertext: input.pgpMimeCiphertext,
+    pgpMimeMessage: input.pgpMimeMessage,
+    signedMimeMessage: input.signedMimeMessage,
+    sentCopyCiphertext: input.sentCopyCiphertext,
+    inReplyTo: input.inReplyTo,
+    references: input.references,
+    hold: input.hold,
   });
+
+  completeMailSendAttempt(getPrimaryMailAccountId(runtime.session), input.sendScope);
+  // Accepted after a sign-out: the lists in memory are the next account's.
+  if (!isSessionDataScopeCurrent(session)) return receipt;
+  const draftId = input.previousDraftId?.trim();
+  if (draftId && draftId !== getCurrentMailComposeDraftId()) {
+    const lists = queryClient.getQueriesData<MailboxMessagesCacheData>({
+      queryKey: QUERY_KEYS.mailMessagesAll(),
+    });
+    for (const [key, data] of lists) {
+      if (!data) continue;
+      const updated = removeMessagesFromMailboxCache(
+        data,
+        new Set([draftId]),
+      );
+      if (updated) {
+        queryClient.setQueryData(key, updated);
+      }
+    }
+    queryClient.removeQueries({
+      queryKey: QUERY_KEYS.mailMessage(draftId),
+    });
+  }
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailMessagesAll() });
+  return receipt;
 }

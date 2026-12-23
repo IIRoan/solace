@@ -112,6 +112,8 @@ export interface BottomSheetHandle {
 
 type BottomSheetContextValue = {
   dismiss: () => void;
+  locked: boolean;
+  setLocked: (locked: boolean) => void;
 };
 
 const BottomSheetContext = createContext<BottomSheetContextValue | null>(null);
@@ -122,6 +124,29 @@ function useBottomSheetContext() {
     throw new Error("BottomSheet components must be used within a BottomSheet");
   }
   return context;
+}
+
+/** Keeps the sheet and its page open while `locked`, for content that closing would lose for good. */
+export function useSheetLock(locked: boolean) {
+  const setLocked = use(BottomSheetContext)?.setLocked;
+  useEffect(() => {
+    if (!locked || !setLocked) return;
+    setLocked(true);
+    // Registered last, so it answers before the sheet's and the page stack's own back handlers.
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => true,
+    );
+    return () => {
+      subscription.remove();
+      setLocked(false);
+    };
+  }, [locked, setLocked]);
+}
+
+/** True while the sheet's content refuses to be closed or left. */
+export function useIsSheetLocked(): boolean {
+  return use(BottomSheetContext)?.locked ?? false;
 }
 
 /** False for scroll views that are mounted but not the visible page (e.g. under an in-sheet push). */
@@ -155,13 +180,18 @@ export function BottomSheetClose({
   accessibilityLabel?: string;
 }) {
   const { theme } = useTheme();
-  const { dismiss } = useBottomSheetContext();
+  const { dismiss, locked } = useBottomSheetContext();
   const styles = useMemo(() => createCloseStyles(theme), [theme]);
 
   return (
     <Pressable
       onPress={onPress ?? dismiss}
-      style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+      disabled={locked}
+      style={({ pressed }) => [
+        styles.button,
+        pressed && styles.pressed,
+        locked && styles.locked,
+      ]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       hitSlop={8}
@@ -391,6 +421,7 @@ export function BottomSheet({
     settled: true,
   });
   const [closing, setClosing] = useState(false);
+  const [locked, setLocked] = useState(false);
   if (
     presentation.visible !== visible ||
     (visible && presentation.presentKey !== presentKey)
@@ -408,12 +439,14 @@ export function BottomSheet({
   const interactive = presentation.visible && !closing;
   const keyboardVisibleRef = useRef(false);
   const visibleRef = useRef(visible);
+  const lockedRef = useRef(locked);
   const sessionRef = useRef(session);
   const onCloseCompleteRef = useRef(onCloseComplete);
   // Keeps requestClose stable so the back handler isn't re-registered above in-sheet page handlers.
   const onDismissRef = useRef(onDismiss);
   useLayoutEffect(() => {
     visibleRef.current = visible;
+    lockedRef.current = locked;
     sessionRef.current = session;
     onCloseCompleteRef.current = onCloseComplete;
     onDismissRef.current = onDismiss;
@@ -448,6 +481,7 @@ export function BottomSheet({
 
   const requestClose = useCallback(() => {
     Keyboard.dismiss();
+    if (lockedRef.current) return;
     onDismissRef.current();
   }, []);
 
@@ -482,8 +516,12 @@ export function BottomSheet({
   ]);
 
   const contextValue = useMemo(
-    (): BottomSheetContextValue => ({ dismiss: requestClose }),
-    [requestClose],
+    (): BottomSheetContextValue => ({
+      dismiss: requestClose,
+      locked,
+      setLocked,
+    }),
+    [locked, requestClose],
   );
 
   // Grow to the tallest snap when the snap list itself changes (e.g. bulk mail more → move).
@@ -551,12 +589,13 @@ export function BottomSheet({
       onClose: () => {
         if (!isCurrent()) return;
         setPresentation(settleSession(session));
-        if (visibleRef.current) {
-          requestClose();
-        }
+        if (!visibleRef.current) return;
+        // A swipe that was already under way when the content locked comes back.
+        if (lockedRef.current) snapTo(lastIndex);
+        else requestClose();
       },
     };
-  }, [session, requestClose]);
+  }, [session, requestClose, snapTo, lastIndex]);
 
   const handleOverlayPress = useCallback(() => {
     if (keyboardVisibleRef.current) {
@@ -624,7 +663,7 @@ export function BottomSheet({
           enableDynamicSizing={false}
           enableContentPanningGesture={enableContentPanningGesture}
           enableHandlePanningGesture
-          enablePanDownToClose
+          enablePanDownToClose={!locked}
           animateOnMount
           animationConfigs={reduceMotion ? SHEET_REDUCED : SHEET_SPRING}
           enableOverDrag={!reduceMotion}
@@ -771,6 +810,7 @@ function createCloseStyles(theme: ThemeTokens) {
   return StyleSheet.create({
     button: layoutSideSlot(theme),
     pressed: { opacity: 0.6 } as ViewStyle,
+    locked: { opacity: 0.4 } as ViewStyle,
   });
 }
 

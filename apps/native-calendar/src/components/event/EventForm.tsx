@@ -41,8 +41,10 @@ import {
 import { createEventFormStyles } from "./event-form-styles";
 import { eventFormRequest } from "./event-form-options";
 import {
+  initialFields,
   useEventFormFields,
   useEventFormUi,
+  type EventFormFields,
   type OpenSheet,
 } from "./use-event-form-state";
 import { useEventFormParticipants } from "./use-event-form-participants";
@@ -63,11 +65,15 @@ const NO_CATEGORIES: EventCategory[] = [];
 export interface EventFormSubmission {
   request: CreateEventRequest;
   reminders: number[];
+  /** The form as it was submitted, so a failed save can bring it back. */
+  fields: EventFormFields;
 }
 
 interface EventFormProps {
   initialValues?: Partial<CreateEventRequest>;
   initialReminders?: number[];
+  /** Unsaved fields to continue from; they count as changes to the initial values. */
+  draft?: EventFormFields;
   timezone?: string;
   timeFormat: TimeFormat;
   calendars: Calendar[];
@@ -133,6 +139,7 @@ export function EventForm({
   ref,
   initialValues,
   initialReminders,
+  draft,
   timezone,
   timeFormat,
   calendars,
@@ -152,14 +159,16 @@ export function EventForm({
   const styles = useMemo(() => createEventFormStyles(theme), [theme]);
   const { scrollRef, handleInputFocus } = useScrollFieldIntoView();
 
-  const [fields, updateFields] = useEventFormFields({
-    initialValues,
-    initialReminders,
-    timezone: resolvedTimezone,
-    defaultReminderMinutes,
-    defaultDurationMinutes,
-  });
-  const [initialFields] = useState(fields);
+  const [savedFields] = useState(() =>
+    initialFields({
+      initialValues,
+      initialReminders,
+      timezone: resolvedTimezone,
+      defaultReminderMinutes,
+      defaultDurationMinutes,
+    }),
+  );
+  const [fields, updateFields] = useEventFormFields(draft ?? savedFields);
   const [ui, updateUi] = useEventFormUi();
   const { allDay, start, end, categoryId, recurrenceRule, reminders } = fields;
 
@@ -235,16 +244,16 @@ export function EventForm({
     const { fieldErrors, generalErrors } = validateForm(request);
     updateUi({ fieldErrors, generalErrors });
     if (Object.keys(fieldErrors).length > 0 || generalErrors.length > 0) return;
-    onSubmit({ request, reminders: fields.reminders });
+    onSubmit({ request, reminders: fields.reminders, fields });
   }, [fields, calendarId, initialValues, resolvedTimezone, onSubmit, updateUi]);
 
   useImperativeHandle(
     ref,
     () => ({
       submit: handleSubmit,
-      isDirty: () => JSON.stringify(fields) !== JSON.stringify(initialFields),
+      isDirty: () => JSON.stringify(fields) !== JSON.stringify(savedFields),
     }),
-    [fields, handleSubmit, initialFields],
+    [fields, handleSubmit, savedFields],
   );
 
   const selectedCategory = categories.find(

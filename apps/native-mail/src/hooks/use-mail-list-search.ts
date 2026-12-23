@@ -4,7 +4,6 @@ import {
   privateSearchCoverageText,
   buildMailboxFieldSearchFilter,
   countActiveMailListFilters,
-  getErrorMessage,
   hasMailSearchFieldValues,
   type MailListFilters,
   type MailSearchFieldValues,
@@ -91,9 +90,5 @@ export function useMailListSearch({
         : null,
     fieldSearchQuery,
     searchPending: fieldSearchActive && fieldSearchQuery.isPending,
-    searchErrorMessage:
-      fieldSearchActive && fieldSearchQuery.isError
-        ? getErrorMessage(fieldSearchQuery.error, "Search failed. Try again.")
-        : null,
   };
 }

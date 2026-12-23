@@ -15,17 +15,19 @@ export function useEventSheetData(
   editing: boolean,
 ) {
   const isCreate = mode?.type === "create";
-  const eventId = mode && mode.type !== "create" ? mode.eventId : undefined;
-  const { data: event, isLoading: eventLoading } = useEventSheetEvent(
+  const {
     eventId,
-    visible,
-  );
+    event,
+    isLoading: eventLoading,
+    refetch: refetchEvent,
+  } = useEventSheetEvent(mode, visible);
   const { data: calendars, isLoading: calendarsLoading } =
     useEventSheetCalendars(visible);
   const { data: settings } = useEventSheetSettings(visible);
   const { data: categories } = useCategories(visible);
+  // An occurrence edited alone has a row, and reminders, of its own.
   const { reminders, isLoading: remindersLoading } = useEventReminders(
-    eventId,
+    event?.id ?? eventId,
     event?.reminder,
     visible && !isCreate,
   );
@@ -34,6 +36,7 @@ export function useEventSheetData(
     isCreate,
     eventId,
     event,
+    refetchEvent,
     calendars,
     settings,
     categories,

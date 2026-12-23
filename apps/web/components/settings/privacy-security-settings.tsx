@@ -16,7 +16,7 @@ import {
   PaletteSettingRow,
   PaletteView,
 } from "@/components/command-palette/palette-ui";
-import { confirmDeleteAccountToast } from "./settings-confirm-toast";
+import { DeleteAccountDialog } from "./delete-account-dialog";
 
 export function PrivacySecuritySettings({
   open = true,
@@ -26,7 +26,6 @@ export function PrivacySecuritySettings({
   changingPassword = false,
   handleChangePassword,
   deletingAccount = false,
-  accountEmail = null,
   handleDeleteAccount,
   privateSearchIndexOverride,
 }: {
@@ -40,8 +39,7 @@ export function PrivacySecuritySettings({
     newPassword: string;
   }) => Promise<void>;
   deletingAccount?: boolean;
-  accountEmail?: string | null;
-  handleDeleteAccount?: () => void;
+  handleDeleteAccount?: (password: string) => Promise<void>;
   privateSearchIndexOverride?: {
     enabled: boolean;
     enable: () => void;
@@ -116,19 +114,15 @@ export function PrivacySecuritySettings({
             label="Delete account"
             description="Permanently remove your account, calendars, mail, and settings."
           >
-            <PaletteButton
-              variant="destructive"
-              loading={deletingAccount}
-              disabled={deletingAccount || changingPassword}
-              onClick={() =>
-                confirmDeleteAccountToast({
-                  accountEmail,
-                  onConfirm: handleDeleteAccount,
-                })
-              }
-            >
-              Delete account
-            </PaletteButton>
+            <DeleteAccountDialog onConfirm={handleDeleteAccount}>
+              <PaletteButton
+                variant="destructive"
+                loading={deletingAccount}
+                disabled={deletingAccount || changingPassword}
+              >
+                Delete account
+              </PaletteButton>
+            </DeleteAccountDialog>
           </PaletteSettingRow>
         </PaletteSection>
       ) : null}

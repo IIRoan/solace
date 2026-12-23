@@ -24,6 +24,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { BottomSheetScrollView, BottomSheetTextInput } from "@workspace/native-core/components/BottomSheet";
 import { MAIL_ICON, useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
 import { Switch } from "@workspace/native-core/components/ui/Switch";
+import { useAnnounce } from "@workspace/native-core/hooks/use-announce";
 
 type FeatherName = keyof typeof Feather.glyphMap;
 
@@ -476,12 +477,13 @@ export function SheetMessage({
   tone?: "muted" | "destructive";
 }) {
   const { styles } = useSheetListStyles();
+  const isError = tone === "destructive";
+  useAnnounce(isError ? text : null);
   return (
     <Text
-      style={[
-        styles.message,
-        tone === "destructive" && styles.messageDestructive,
-      ]}
+      accessibilityRole={isError ? "alert" : undefined}
+      accessibilityLiveRegion={isError ? "polite" : undefined}
+      style={[styles.message, isError && styles.messageDestructive]}
     >
       {text}
     </Text>

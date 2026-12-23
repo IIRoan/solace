@@ -40,6 +40,7 @@ crate::text_enums!(
         Forbidden = "FORBIDDEN",
         NotFound = "NOT_FOUND",
         EventNotFound = "EVENT_NOT_FOUND",
+        AccountNotFound = "ACCOUNT_NOT_FOUND",
         DuplicateReminders = "DUPLICATE_REMINDERS",
         Conflict = "CONFLICT",
         RateLimited = "RATE_LIMITED",

@@ -250,6 +250,7 @@ export function SecuritySettingsContent({
                   trailing={
                     <Pressable
                       onPress={() => handleDeletePasskey(passkey)}
+                      hitSlop={6}
                       style={({ pressed }) => [
                         styles.deleteButton,
                         pressed && styles.deleteButtonPressed,

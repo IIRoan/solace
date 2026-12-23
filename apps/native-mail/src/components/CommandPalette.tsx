@@ -21,6 +21,7 @@ import {
   SheetPageStack,
   useSheetPageStack,
 } from "@workspace/native-core/components/sheet/SheetPageStack";
+import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import {
   SheetCenteredState,
@@ -32,7 +33,7 @@ import {
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { MailFilterPage, MailSearchFilterSection } from "./command-palette/MailSearchFilters";
 import { useMailSelection } from "@/providers/MailSelectionProvider";
-import { useMailAccount, useMailRuntime } from "@/lib/mail/use-mail";
+import { useMailConnection } from "@/hooks/use-mail-connection";
 import { useLabels } from "@/lib/mail/use-labels";
 import { formatMessageDate } from "@/lib/mail/mail-helpers";
 import { mailMessageRoute } from "@/lib/mail-routes";
@@ -67,9 +68,8 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
-  const accountQuery = useMailAccount();
-  const mailProvisioned = accountQuery.data?.provisioned ?? false;
-  const runtime = useMailRuntime(isOpen && mailProvisioned).data;
+  const connection = useMailConnection(isOpen);
+  const { runtime, provisioned: mailProvisioned } = connection;
   const { selectedMailboxId } = useMailSelection();
   const { labels } = useLabels({ runtime, enabled: isOpen && mailProvisioned });
   // Folder and label names resolve here on the device; only ids reach the search.
@@ -99,21 +99,21 @@ export function CommandPalette() {
 
   // With the on-device index on, results come only from it, even while it builds, so the words never reach the mail server.
   const searchesLocally = titleIndex.enabled;
-  const { data: mailSearchData, isFetching: mailSearchFetching } =
-    usePaletteMailSearch(runtime, selectedMailboxId, searchText, {
-      enabled: searchEnabled && (operatorSearch || !searchesLocally),
-      limit: SEARCH_LIMIT,
-      parsed,
-      searchesLocally,
-      timezone,
-    });
+  const asksMailbox = searchEnabled && (operatorSearch || !searchesLocally);
+  const mailSearch = usePaletteMailSearch(runtime, selectedMailboxId, searchText, {
+    enabled: asksMailbox,
+    limit: SEARCH_LIMIT,
+    parsed,
+    searchesLocally,
+    timezone,
+  });
 
   const results = searchEnabled
     ? mergePaletteSearchResults({
         // Index hits ignore typed conditions, so an operator search shows only the filtered messages.
         titleDocuments: operatorSearch ? [] : titleIndex.documents,
         query: searchText,
-        messages: mailSearchData?.messages ?? [],
+        messages: mailSearch.data?.messages ?? [],
         limit: SEARCH_LIMIT,
       })
     : [];
@@ -147,7 +147,8 @@ export function CommandPalette() {
   const searching =
     (query.trim().length >= SEARCH_MIN_LENGTH || hasMailSearchConditions(typed)) &&
     (query.trim() !== trimmedQuery ||
-      mailSearchFetching ||
+      mailSearch.isFetching ||
+      (asksMailbox && connection.connecting) ||
       titleIndex.isIndexing);
 
   return (
@@ -211,6 +212,11 @@ export function CommandPalette() {
                 <SheetCenteredState message={SEARCH_HINT} />
               ) : searching ? (
                 <SheetCenteredState loading message="Searching…" />
+              ) : asksMailbox && (connection.failed || mailSearch.isLoadingError) ? (
+                <LoadError
+                  title="Couldn't search your mail"
+                  onRetry={connection.failed ? connection.retry : () => mailSearch.refetch()}
+                />
               ) : (
                 <SheetSection
                   footer={

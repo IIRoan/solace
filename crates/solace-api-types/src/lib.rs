@@ -40,6 +40,7 @@ pub use common::{ErrorCode, ErrorDetails, ErrorIssue, ErrorResponse, SuccessMess
     account::InviteClaimResult,
     account::InviteClaimed,
     account::InviteClaimRefused,
+    account::DeleteAccountRequest,
     account::DeleteAccountResponse,
     account::EmailAvailabilityQuery,
     account::InviteTokenQuery,

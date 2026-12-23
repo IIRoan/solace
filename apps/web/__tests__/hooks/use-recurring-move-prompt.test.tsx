@@ -29,7 +29,10 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
+jest.mock("@workspace/ui/lib/toast", () => ({ toast: { warning: jest.fn() } }));
+
 import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
+import { toast } from "@workspace/ui/lib/toast";
 import type { CalendarEvent } from "@workspace/calendar-core";
 
 (
@@ -118,6 +121,20 @@ describe("useRecurringMovePrompt", () => {
       scope: "this_and_future",
       updates: update,
     });
+  });
+
+  it("says when a drag left the guests of a moved occurrence without an email", async () => {
+    const message = "Guests weren't emailed.";
+    editRecurringEvent.mockResolvedValueOnce({ ...cachedOccurrence, warnings: [{ code: "guests_not_emailed", message }] });
+    let moved: Promise<boolean> | undefined;
+    act(() => {
+      moved = prompt.moveRecurringEvent({ id: cachedOccurrence.id, title: "Standup" } as never, update);
+    });
+    await act(async () => {
+      prompt.scopePrompt.onSelect("this_only");
+    });
+    await expect(moved).resolves.toBe(true);
+    expect(toast.warning).toHaveBeenCalledWith(message);
   });
 
   it("resolves false without saving when the prompt is dismissed", async () => {

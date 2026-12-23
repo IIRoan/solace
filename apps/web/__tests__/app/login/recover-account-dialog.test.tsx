@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { RECOVERY_KEY_TYPO_MESSAGE } from "@workspace/calendar-client";
 import {
   FORGOT_PASSWORD_NOTICE,
-  RECOVERY_KIT_USED_NOTICE,
+  RECOVERY_KIT_USED_NOTICE_WEB,
 } from "@workspace/calendar-core/product-info";
 import { authClient } from "@/lib/auth-client";
 import { e2eeModule } from "@/lib/e2ee-crypto";
@@ -156,7 +156,7 @@ it("resets with the kit, then signs in with the new password", async () => {
     "/recovery/complete",
   ]);
   expect(fetchMock.mock.calls[1]?.[1].body).toMatchObject({ removePasskeys: false });
-  expect(toast).toHaveBeenCalledWith(RECOVERY_KIT_USED_NOTICE);
+  expect(toast).toHaveBeenCalledWith(RECOVERY_KIT_USED_NOTICE_WEB);
   expect(onRecovered).toHaveBeenCalledWith("a@solace.test", "new-secret-pw");
 });
 

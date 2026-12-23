@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Wallpaper } from "@/components/wallpaper";
 import Link from "next/link";
+import { afterPaint } from "@workspace/calendar-core/after-paint";
+import { toast } from "@workspace/ui/lib/toast";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
+import { takeDepartureNotice } from "@/lib/departure-notice";
 import { LandingNavbar } from "@/components/landing/landing-navbar";
 import { LandingSignInButton } from "@/components/landing/landing-sign-in-button";
 import { WarpCta } from "@/components/landing/warp-cta";
@@ -44,6 +47,16 @@ const PILLARS = [
 export function HomePageClient() {
   const router = useSmoothRouter();
   const [isLeaving, setIsLeaving] = useState(false);
+
+  useEffect(
+    () =>
+      // The toaster mounts after this page, so a toast sent right away would reach nobody.
+      afterPaint(() => {
+        const notice = takeDepartureNotice();
+        if (notice) toast(notice, { duration: 8000, closeButton: true });
+      }),
+    [],
+  );
 
   const handleSignIn = () => {
     setIsLeaving(true);

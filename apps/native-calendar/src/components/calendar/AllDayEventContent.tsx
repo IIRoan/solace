@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { StyleSheet, Text, View, type TextStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { GRID_TEXT_MAX_SCALE } from "./use-calendar-text-scale";
 
 interface AllDayEventContentProps {
   title: string;
@@ -31,7 +32,7 @@ export function AllDayEventContent({
         ]}
         numberOfLines={1}
         ellipsizeMode="tail"
-        allowFontScaling={false}
+        maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
       >
         {title}
       </Text>
@@ -40,7 +41,7 @@ export function AllDayEventContent({
           style={[styles.spanLabel, { color: spanColor }]}
           numberOfLines={1}
           ellipsizeMode="tail"
-          allowFontScaling={false}
+          maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
         >
           {spanLabel}
         </Text>

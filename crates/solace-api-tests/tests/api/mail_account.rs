@@ -1340,7 +1340,7 @@ async fn deleting_the_account_removes_the_mailbox_from_stalwart() {
     let account_id = owner.account_id().to_owned();
     assert!(stalwart_account(&app, &account_id).await.is_some());
 
-    ok(owner.user.delete("/api/account").await.expect_status(200));
+    ok(owner.user.delete_account().await.expect_status(200));
 
     assert_eq!(count(&app.db, ENTRY_COUNT, &owner.user.id).await, 0);
     assert_eq!(
@@ -1367,10 +1367,7 @@ async fn deleting_the_account_removes_the_mailbox_from_stalwart() {
     );
 
     let mut without_mailbox = app.user().await;
-    ok(without_mailbox
-        .delete("/api/account")
-        .await
-        .expect_status(200));
+    ok(without_mailbox.delete_account().await.expect_status(200));
     assert_eq!(
         count(
             &app.db,
@@ -1497,7 +1494,7 @@ async fn staged_accounts_without_a_directory_are_deleted_with_their_owner() {
         &solace_server::integrations::stalwart::admin::managed_marker(&user.id),
     )
     .await;
-    ok(user.delete("/api/account").await.expect_status(200));
+    ok(user.delete_account().await.expect_status(200));
     assert!(stalwart_account(&app, &account_id).await.is_none());
 }
 
@@ -1524,7 +1521,7 @@ async fn unknown_remote_accounts_are_not_adopted_or_mutated() {
             .status()
             .is_success()
     );
-    ok(user.delete("/api/account").await.expect_status(200));
+    ok(user.delete_account().await.expect_status(200));
     assert!(
         stalwart_account(&app, &account_id).await.is_some(),
         "unattributed remote account is preserved"
@@ -1716,7 +1713,7 @@ async fn deleting_an_owner_also_removes_activated_mailboxes_missing_from_the_dir
         .execute(&app.db)
         .await
         .expect("simulate lost row");
-    ok(owner.user.delete("/api/account").await.expect_status(200));
+    ok(owner.user.delete_account().await.expect_status(200));
     assert!(stalwart_account(&app, &account).await.is_none());
 }
 

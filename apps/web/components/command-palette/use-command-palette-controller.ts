@@ -165,14 +165,17 @@ export function useCommandPaletteController({
     dispatchBusy({ type: "setSaving", value: false });
   };
 
-  const handleDeleteAccount = async () => {
+  const handleDeleteAccount = async (password: string) => {
     dispatchBusy({ type: "setDeletingAccount", value: true });
-    const result = await persistAccountDeletion({ queryClient });
-    if (result.ok) {
-      onOpenChange(false);
-      window.location.href = "/";
-    }
-    dispatchBusy({ type: "setDeletingAccount", value: false });
+    await persistAccountDeletion({
+      queryClient,
+      userId: sessionUserId,
+      email: sessionEmail,
+      password,
+    }).finally(() =>
+      dispatchBusy({ type: "setDeletingAccount", value: false }),
+    );
+    onOpenChange(false);
   };
 
   const handleChangePassword = async ({

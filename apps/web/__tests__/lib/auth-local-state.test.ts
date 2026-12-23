@@ -77,6 +77,7 @@ jest.mock("@workspace/logger", () => ({
   }),
 }));
 
+import { isNewAccount, setNewAccount } from "@/lib/new-account";
 import {
   clearOrphanedClientAuthArtifacts,
   clearSolaceClientAuthArtifacts,
@@ -107,7 +108,10 @@ describe("auth-local-state", () => {
   });
 
   it("clears all Solace client auth artifacts", async () => {
+    setNewAccount("user-new");
     await clearSolaceClientAuthArtifacts();
+
+    expect(isNewAccount("user-new")).toBe(false);
 
     expect(mockClearAuthPasswords).toHaveBeenCalledTimes(1);
     expect(mockResetE2eeBootstrap).toHaveBeenCalledTimes(1);
@@ -328,6 +332,15 @@ describe("auth-local-state", () => {
     await signOutAndClearLocalState();
 
     expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs out and clears local state even when the device keys cannot be read", async () => {
+    mockListRecoverableE2eeDevices.mockRejectedValueOnce(new Error("IndexedDB unavailable"));
+
+    await signOutAndClearLocalState();
+
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockClearAuthPasswords).toHaveBeenCalledTimes(1);
   });
 
   it("still signs out when a device row cannot be deleted", async () => {

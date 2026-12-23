@@ -75,3 +75,4 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: Compose message
     timeout: 120000
+- runFlow: ../common/wait-for-send.yaml

@@ -3,17 +3,19 @@ appId: ${APP_ID}
 # An iOS system banner can cover the header and swallow the tap, so swipe it away and tap again.
 - repeat:
     while:
-      visible: Go back
+      visible:
+        id: mail-reader-close
     times: 4
     commands:
       - tapOn:
-          text: Go back
+          id: mail-reader-close
           retryTapIfNoChange: false
       - waitForAnimationToEnd:
           timeout: 5000
       - runFlow:
           when:
-            visible: Go back
+            visible:
+              id: mail-reader-close
           commands:
             - swipe:
                 start: 50%,9%

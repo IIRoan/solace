@@ -3,7 +3,9 @@ import { getErrorMessage, type CalendarEvent } from "@workspace/calendar-core";
 import { EventIcsExportError } from "@workspace/calendar-core/event-ics-export";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { shareEventIcs } from "@/lib/event-ics-share";
+import { isUnsavedEvent } from "@/lib/optimistic-events";
 
+/** Shares the event as a file; an event that is not saved yet has nothing to share. */
 export function useEventIcsExport(
   event: CalendarEvent | undefined,
   calendarName: string | undefined,
@@ -27,5 +29,5 @@ export function useEventIcsExport(
       .finally(() => setExporting(false));
   };
 
-  return { exporting, exportIcs };
+  return { exporting, exportIcs: event && isUnsavedEvent(event) ? null : exportIcs };
 }
