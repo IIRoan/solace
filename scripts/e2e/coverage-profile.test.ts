@@ -14,7 +14,7 @@ describe("Native E2E coverage profile", () => {
       "packages/ui/src/button.tsx",
     ];
     for (const event of ["pull_request", "push"]) {
-      expect(chooseProfile(event, "auto", paths)).toBe("smoke");
+      expect(chooseProfile("android", event, "auto", paths)).toBe("smoke");
     }
   });
 
@@ -49,18 +49,27 @@ describe("Native E2E coverage profile", () => {
       "packages/native-core/plugins/notification-extension/index.ts",
     ];
     for (const path of sensitivePaths) {
-      expect(chooseProfile("pull_request", "auto", [path])).toBe("full");
+      expect(chooseProfile("android", "pull_request", "auto", [path])).toBe("full");
     }
   });
 
   it("nightly and default manual runs are full", () => {
-    expect(chooseProfile("schedule", "auto", ["packages/ui/src/button.tsx"])).toBe("full");
-    expect(chooseProfile("workflow_dispatch", "full", [])).toBe("full");
-    expect(chooseProfile("workflow_dispatch", "auto", null)).toBe("full");
+    expect(chooseProfile("android", "schedule", "auto", ["packages/ui/src/button.tsx"])).toBe("full");
+    expect(chooseProfile("android", "workflow_dispatch", "full", [])).toBe("full");
+    expect(chooseProfile("android", "workflow_dispatch", "auto", null)).toBe("full");
+  });
+
+  it("iOS pull requests stay on smoke, and other iOS runs can still be full", () => {
+    const sensitive = ["packages/e2ee/src/account-keyring.ts"];
+    expect(chooseProfile("ios", "pull_request", "auto", sensitive)).toBe("smoke");
+    expect(chooseProfile("ios", "pull_request", "auto", null)).toBe("smoke");
+    expect(chooseProfile("ios", "push", "auto", sensitive)).toBe("full");
+    expect(chooseProfile("ios", "workflow_dispatch", "full", null)).toBe("full");
+    expect(() => chooseProfile("ios", "pull_request", "full", sensitive)).toThrow("Only a manual dispatch");
   });
 
   it("a manual smoke run can validate harness changes", () => {
-    expect(chooseProfile("workflow_dispatch", "smoke", ["scripts/e2e/run.ts"])).toBe("smoke");
+    expect(chooseProfile("android", "workflow_dispatch", "smoke", ["scripts/e2e/run.ts"])).toBe("smoke");
   });
 
   it("missing diffs and unknown events fail closed to full", () => {
@@ -71,10 +80,10 @@ describe("Native E2E coverage profile", () => {
       ["unknown", []],
     ];
     for (const [event, paths] of cases) {
-      expect(chooseProfile(event, "auto", paths)).toBe("full");
+      expect(chooseProfile("android", event, "auto", paths)).toBe("full");
     }
-    expect(() => chooseProfile("workflow_dispatch", "invalid", [])).toThrow("Unknown native E2E profile");
-    expect(() => chooseProfile("pull_request", "smoke", ["packages/e2ee/src/keys.ts"])).toThrow(
+    expect(() => chooseProfile("android", "workflow_dispatch", "invalid", [])).toThrow("Unknown native E2E profile");
+    expect(() => chooseProfile("android", "pull_request", "smoke", ["packages/e2ee/src/keys.ts"])).toThrow(
       "Only a manual dispatch can override native E2E coverage",
     );
   });
@@ -107,13 +116,13 @@ describe("Native E2E coverage profile", () => {
       git("-c", "commit.gpgsign=false", "commit", "-qm", "move");
       const prPaths = changedPaths("pull_request", {}, repo);
       expect(prPaths).toContain("packages/e2ee/key.ts");
-      expect(chooseProfile("pull_request", "auto", prPaths)).toBe("full");
+      expect(chooseProfile("android", "pull_request", "auto", prPaths)).toBe("full");
 
       writeFileSync(moved, "updated synthetic fixture");
       git("add", ".");
       git("-c", "commit.gpgsign=false", "commit", "-qm", "routine");
       const pushPaths = changedPaths("push", { before }, repo);
-      expect(chooseProfile("push", "auto", pushPaths)).toBe("full");
+      expect(chooseProfile("android", "push", "auto", pushPaths)).toBe("full");
 
       expect(changedPaths("push", { before: "0".repeat(40) }, repo)).toBeNull();
       expect(changedPaths("push", { before: "f".repeat(40) }, repo)).toBeNull();
