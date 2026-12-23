@@ -170,6 +170,7 @@ import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
   createAttachmentBlobLoader,
   buildTextAttachmentPreview,
+  describeSubmittedMessage,
   resolveOutgoingMessageBody,
   resolveSignatureVerificationState,
   getPrimaryMailboxId,
@@ -312,6 +313,8 @@ export function useMailApp() {
   const [bodySettledFor, setBodySettledFor] = useState<string | null>(null);
   const [bodyFailedFor, setBodyFailedFor] = useState<string | null>(null);
   const [bodyLoadAttempt, setBodyLoadAttempt] = useState(0);
+  const [sourceFailedFor, setSourceFailedFor] = useState<string | null>(null);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
   const failedBodyRef = useRef<string | null>(null);
   const [signInFailed, setSignInFailed] = useState(false);
   const [selectedMessagePlaintext, setSelectedMessagePlaintext] = useState<
@@ -551,6 +554,10 @@ export function useMailApp() {
   const selectedMessageBodyLoaded = selectedMessage
     ? messageHasLoadedBody(selectedMessage)
     : false;
+  // The decrypted parts stay those of the mail opened before until this one's are in, and must never pass for its own.
+  const isReadOfAnother = selectedMessageRead !== null && selectedMessageRead.messageId !== selectedMessage?.id;
+  const isReadPending = !isReadOfAnother && selectedMessageRead?.state === "pending";
+  const openedPlaintext = isReadOfAnother || isReadPending ? null : selectedMessagePlaintext;
 
   useEffect(() => {
     const mailbox = activeMailboxRef.current;
@@ -972,6 +979,7 @@ export function useMailApp() {
       queueMicrotask(() => {
         if (isCancelled()) return;
         setSelectedMessageIsDecrypting(true);
+        setSourceFailedFor(null);
         setSelectedMessageRead({
           messageId: selectedMessage.id,
           state: "pending",
@@ -981,6 +989,12 @@ export function useMailApp() {
           encState === "pgp_mime" ? [] : null,
         );
       });
+      let sourceFailed = false;
+      const readSource = (blobId: string) =>
+        mailbox.client.getBlobAsText(mailbox.session, blobId).catch((error: unknown) => {
+          sourceFailed = true;
+          throw error;
+        });
       void (async () => {
         const verificationContext = captureMailVerificationContext();
         if (verificationContext.fingerprint.toUpperCase() !== mailbox.unlockedVault.publicKeyFingerprint.toUpperCase()) {
@@ -988,12 +1002,11 @@ export function useMailApp() {
         }
         let source: string;
         if (rawBlob) {
-          source = await mailbox.client.getBlobAsText(mailbox.session, rawBlob);
+          source = await readSource(rawBlob);
         } else if (encState === "inline_pgp") {
           source = await resolveInlinePgpArmoredCiphertext({
             message: selectedMessage,
-            fetchBlob: (blobId) =>
-              mailbox.client.getBlobAsText(mailbox.session, blobId),
+            fetchBlob: readSource,
           });
         } else {
           const blobId = extractPgpMimeCiphertextBlobId(
@@ -1004,10 +1017,7 @@ export function useMailApp() {
               "Message not decrypted: its encrypted part is missing. Ask the sender to send it again.",
             );
           }
-          source = await mailbox.client.getBlobAsText(
-            mailbox.session,
-            blobId,
-          );
+          source = await readSource(blobId);
         }
         if (isCancelled()) return;
         const senderEmail = mailSignerAddress(selectedMessage.from);
@@ -1114,8 +1124,9 @@ export function useMailApp() {
         );
         setSelectedMessageSignatureVerificationState("not_signed");
         setSelectedMessageSenderKeyTrustState(undefined);
+        if (sourceFailed) setSourceFailedFor(selectedMessage.id);
         setSelectedMessageDecryptError(
-          getMailReadLimitNotice(error) ?? "Message not decrypted on this device. Reload and try again, or open it on a device that holds your key.",
+          sourceFailed ? null : getMailReadLimitNotice(error) ?? "Message not decrypted on this device. Reload and try again, or open it on a device that holds your key.",
         );
         setSelectedMessageIsDecrypting(false);
       });
@@ -1128,7 +1139,7 @@ export function useMailApp() {
     return () => {
       cancelled = true;
     };
-  }, [selectedMessage?.id, selectedMessageBodyLoaded, config, signerRevision]);
+  }, [selectedMessage?.id, selectedMessageBodyLoaded, config, signerRevision, sourceAttempt]);
 
   const {
     previews: conversationDecryptedPreviews,
@@ -1800,7 +1811,7 @@ export function useMailApp() {
         >["attachments"];
       } =
         !plainTextMode && outgoingHtml && !willEncrypt
-          ? rewriteComposeInlineImages(outgoingHtml)
+          ? rewriteComposeInlineImages(outgoingHtml, (index) => `${index}.${composeSessionId}@solace`)
           : { html: outgoingHtml, attachments: [] };
       const htmlForSend = plainTextMode
         ? undefined
@@ -1830,16 +1841,19 @@ export function useMailApp() {
         { text: outgoingText, html: htmlForSend, attachments: fileMimeAttachments },
         plainTextMode ? undefined : outgoingHtml,
       );
-      const outgoing = await resolveOutgoingMessageBody({
+      const content = {
         activeMailbox: mailbox,
-        recipients: allRecipients,
         plaintext: outgoingText,
         html: htmlForSend,
-        internalDomain,
         mimeAttachments:
           plainTextMode && fileMimeAttachments.length > 0
             ? fileMimeAttachments
             : mimeAttachments,
+      };
+      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
+        ...content,
+        recipients: allRecipients,
+        internalDomain,
         sentCopyContent: selfCopy.html === htmlForSend ? undefined : selfCopy,
         sign: composeSettings.signOutgoingMail,
       });
@@ -1861,7 +1875,7 @@ export function useMailApp() {
       }
 
       let uploadedAttachments: JmapAttachmentInput[] | undefined;
-      if (outgoing.kind === "plaintext" && !unanswered) {
+      if (outgoing.kind === "plaintext") {
         uploadedAttachments = await uploadPlaintextMailAttachments(
           outgoing,
           async () => {
@@ -2145,13 +2159,13 @@ export function useMailApp() {
 
   // Seeds quote the body once, so a reply started before it loads would lose the original.
   const selectedMessageBodyPending =
-    isMessageBodyLoading && !selectedMessageBodyLoaded;
+    isReadPending || (isMessageBodyLoading && !selectedMessageBodyLoaded);
 
   const seedMessageReply = (mode: "reply" | "reply-all") => {
     if (!selectedMessage || selectedMessageBodyPending) return;
     getMailComposeBridge()?.seedReply(
       selectedMessage,
-      selectedMessagePlaintext,
+      openedPlaintext,
       mode,
     );
   };
@@ -2163,7 +2177,7 @@ export function useMailApp() {
     if (!selectedMessage || selectedMessageBodyPending) return;
     getMailComposeBridge()?.seedForward(
       selectedMessage,
-      selectedMessagePlaintext,
+      openedPlaintext,
     );
   };
 
@@ -2304,7 +2318,7 @@ export function useMailApp() {
     const sender = selectedMessage.from?.[0]?.email ?? "";
     const subject = selectedMessage.subject ?? "";
     const { text } = extractMessageBodies(selectedMessage);
-    const body = selectedMessagePlaintext ?? text ?? "";
+    const body = openedPlaintext ?? text ?? "";
     const date = formatQuotedMailDate(
       selectedMessage.receivedAt,
       quoteDateOptions,
@@ -2368,12 +2382,12 @@ export function useMailApp() {
               content,
             }))
           : undefined;
-      const outgoing = await resolveOutgoingMessageBody({
-        activeMailbox: mailbox,
+      const content = { activeMailbox: mailbox, plaintext: `${replyText}${quotedBody}`, mimeAttachments };
+      const willEncrypt = shouldEncryptOutgoingMail(recipients, internalDomain);
+      const outgoing = hasUnansweredMailSend(sendScope) ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
+        ...content,
         recipients,
-        plaintext: `${replyText}${quotedBody}`,
         internalDomain,
-        mimeAttachments,
         sign: readMailComposeSettings().signOutgoingMail,
       });
       const {
@@ -2388,7 +2402,7 @@ export function useMailApp() {
       } = outgoing;
       const isCurrent = () => isMailSendScopeOpen(sendScope) && isVaultCurrent();
 
-      if (!shouldEncryptOutgoingMail(recipients, internalDomain)) {
+      if (!willEncrypt) {
         await mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session);
       }
 
@@ -3582,6 +3596,16 @@ export function useMailApp() {
     selectedMessageReadState = selectedMessageRead.state;
   }
 
+  let retryMessageBody: (() => void) | undefined;
+  if (selectedMessage && !selectedMessageBodyLoaded && bodyFailedFor === selectedMessage.id) {
+    retryMessageBody = () => {
+      failedBodyRef.current = null;
+      setBodyLoadAttempt((attempt) => attempt + 1);
+    };
+  } else if (selectedMessage && selectedMessageBodyLoaded && sourceFailedFor === selectedMessage.id) {
+    retryMessageBody = () => setSourceAttempt((attempt) => attempt + 1);
+  }
+
   return {
     session,
     isSessionPending,
@@ -3610,18 +3634,12 @@ export function useMailApp() {
     conversationAttachments,
     isSelectedConversationReady,
     isMessageBodyLoading,
-    retryMessageBody:
-      bodyFailedFor !== null && bodyFailedFor === selectedMessage?.id && !selectedMessageBodyLoaded
-        ? () => {
-            failedBodyRef.current = null;
-            setBodyLoadAttempt((attempt) => attempt + 1);
-          }
-        : undefined,
+    retryMessageBody,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
-    selectedMessagePlaintext,
-    selectedMessageDecryptedHtml,
-    selectedMessageDecryptedAttachments,
+    selectedMessagePlaintext: openedPlaintext,
+    selectedMessageDecryptedHtml: isReadOfAnother || isReadPending ? null : selectedMessageDecryptedHtml,
+    selectedMessageDecryptedAttachments: isReadOfAnother ? null : selectedMessageDecryptedAttachments,
     attachmentPreview,
     selectedMessageSignatureVerificationState,
     selectedMessageSenderKeyTrustState,

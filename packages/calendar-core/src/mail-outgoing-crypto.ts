@@ -257,6 +257,21 @@ export async function sendJmapMailCommand<Session>(
   });
 }
 
+/** What looks an earlier submission up: only its fingerprint, so nothing is sealed or uploaded a second time. */
+export async function describeSubmittedMail(content: OutgoingMailContent, encrypted: boolean, isCurrent: () => boolean) {
+  return {
+    kind: "submitted" as const,
+    textBody: "",
+    encrypted,
+    isCurrent,
+    contentFingerprint: await fingerprintMailContent(content, isCurrent),
+    pgpMimeCiphertext: undefined,
+    pgpMimeMessage: undefined,
+    signedMimeMessage: undefined,
+    sentCopyCiphertext: null,
+  };
+}
+
 export async function sealOutgoingMessageBody(input: {
   recipients: string[];
   senderEmail: string;
@@ -272,7 +287,7 @@ export async function sealOutgoingMessageBody(input: {
   /** Sign mail to outside recipients as PGP/MIME; encrypted mail is always signed inside its ciphertext. */
   sign?: boolean;
   /** Runs once every recipient's key is settled, so nothing is left to ask the sender; throwing stops the send. */
-  onRecipientsReady?: () => void;
+  onRecipientsReady?: () => void | Promise<unknown>;
 }): Promise<OutgoingMessageBody> {
   const isCurrent = input.sealer.isCurrent;
   assertCurrent(isCurrent);
@@ -293,7 +308,7 @@ export async function sealOutgoingMessageBody(input: {
         "Someone on this message has a saved encryption key, so it can't be sent unencrypted.",
       );
     assertCurrent(isCurrent);
-    input.onRecipientsReady?.();
+    await input.onRecipientsReady?.();
     const signedMimeMessage = input.sign ? await signOutgoingMailContent(content, input.sealer) : null;
     const sentCopyCiphertext = await sealMailForSelf(input.sentCopyContent ?? content, input.sealer);
     assertCurrent(isCurrent);
@@ -328,7 +343,7 @@ export async function sealOutgoingMessageBody(input: {
   const plaintext = hasAttachments || content.html?.trim() ? buildOutgoingMimeMessage(content) : content.text;
   if (hasAttachments || content.html?.trim()) assertMailMimeLimits(plaintext);
   else if (!fitsMailUtf8ByteLimit(plaintext, MAX_MAIL_MIME_BYTES)) throw new Error("Mail content exceeds the size limit.");
-  input.onRecipientsReady?.();
+  await input.onRecipientsReady?.();
   const { armoredMessage } = await input.sealer.encrypt({
     plaintext,
     recipientPublicKeysArmored: [...recipientPublicKeysArmored],

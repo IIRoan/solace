@@ -1,5 +1,5 @@
 import {
-  fingerprintMailContent,
+  describeSubmittedMail,
   sealOutgoingMessageBody,
   MAIL_KEY_CONTINUITY_ENABLED,
   type MailSealer,
@@ -54,23 +54,10 @@ export async function createMailSealer(runtime: MailRuntime): Promise<MailSealer
 
 type OutgoingContent = { plaintext: string; html?: string; mimeAttachments?: OutgoingMimeAttachment[] };
 
-/** What looks an earlier submission up: only its fingerprint, so nothing is sealed or uploaded a second time. */
+/** Looks an earlier submission up without sealing or uploading anything again. */
 export async function describeSubmittedMessage(runtime: MailRuntime, content: OutgoingContent, encrypted: boolean) {
   const { isCurrent } = await createMailSealer(runtime);
-  return {
-    kind: "submitted" as const,
-    textBody: "",
-    encrypted,
-    isCurrent,
-    contentFingerprint: await fingerprintMailContent(
-      { text: content.plaintext, html: content.html, attachments: content.mimeAttachments },
-      isCurrent,
-    ),
-    pgpMimeCiphertext: undefined,
-    pgpMimeMessage: undefined,
-    signedMimeMessage: undefined,
-    sentCopyCiphertext: null,
-  };
+  return describeSubmittedMail({ text: content.plaintext, html: content.html, attachments: content.mimeAttachments }, encrypted, isCurrent);
 }
 
 export async function resolveOutgoingMessageBody(input: OutgoingContent & {
@@ -79,7 +66,7 @@ export async function resolveOutgoingMessageBody(input: OutgoingContent & {
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
   sign?: boolean;
-  onRecipientsReady?: () => void;
+  onRecipientsReady?: () => void | Promise<unknown>;
 }): Promise<OutgoingMessageBody> {
   const sealer = await createMailSealer(input.runtime);
   return sealOutgoingMessageBody({

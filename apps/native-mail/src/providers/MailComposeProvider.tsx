@@ -54,7 +54,7 @@ export function MailComposeProvider({ children }: { children: ReactNode }) {
     if (!signedInRef.current) return;
     const outgoing = asked.mode === "draft" && asked.messageId ? findOutgoingDraft(asked.messageId) : undefined;
     if (outgoing && !outgoing.request) {
-      toast("This message is still being sent.", "info");
+      toast(outgoing.sent ? "This message was already sent. Its draft is being removed." : "This message is still being sent.", "info");
       return;
     }
     const next = outgoing?.request ?? asked;

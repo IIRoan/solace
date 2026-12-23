@@ -17,6 +17,10 @@ jest.mock("@/lib/mail/mail-crypto", () => ({
   })),
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
+const mockNoteOutgoingEdit = jest.fn(async (_sendScope: string, _edit: unknown) => undefined);
+jest.mock("@/lib/mail/outgoing-message-store", () => ({
+  noteOutgoingEdit: (sendScope: string, edit: unknown) => mockNoteOutgoingEdit(sendScope, edit),
+}));
 
 const saveDraft = jest.fn(
   async (_session: unknown, _input: Record<string, unknown>) => "draft-2",
@@ -43,6 +47,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       runtime,
       enabled: false,
       to: "ann@example.com",
@@ -111,6 +116,7 @@ it("stores the text being sent at once instead of dropping the save that was wai
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       runtime,
       enabled: true,
       to: "ann@example.com",
@@ -159,6 +165,54 @@ it("stores the text being sent at once instead of dropping the save that was wai
   }
 });
 
+it("stores a message that was brought back only once it was changed, because its draft already holds it", async () => {
+  jest.useFakeTimers();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  saveDraft.mockClear();
+  uploadBlob.mockClear();
+  const root = createRoot(document.createElement("div"));
+  const client = new QueryClient();
+  let settle: ((sentHtml: string, sendScope: string) => Promise<SettledDraft>) | null = null;
+  const fields = { to: "ann@example.com", cc: "", bcc: "", subject: "Plans", body: "As it was sent", htmlBody: "" };
+
+  function Probe({ body }: { body: string }) {
+    const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
+      ...fields,
+      body,
+      runtime,
+      enabled: true,
+      identityId: "identity-1",
+      draftId: "draft-1",
+      storedDraft: { fields, identityId: "identity-1" },
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => {
+      settle = autosave.settleDraftSave;
+    });
+    return null;
+  }
+  const show = (body: string) => act(async () => root.render(<QueryClientProvider client={client}><Probe body={body} /></QueryClientProvider>));
+
+  try {
+    await show(fields.body);
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    await act(async () => {
+      expect(await settle?.("", "compose:one")).toEqual({ draftId: "draft-1", saved: true });
+    });
+    expect(uploadBlob).not.toHaveBeenCalled();
+    expect(saveDraft).not.toHaveBeenCalled();
+    await show("Changed");
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(saveDraft.mock.calls[0]?.[1]).toMatchObject({ previousDraftId: "draft-1" });
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+  }
+});
+
 it("says the text is only in memory when the draft of a message being sent could not be stored", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   saveDraft.mockRejectedValueOnce(new Error("Offline"));
@@ -168,6 +222,7 @@ it("says the text is only in memory when the draft of a message being sent could
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       ...fields,
       runtime,
       enabled: false,
@@ -207,6 +262,7 @@ it.each([
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       runtime,
       enabled: kind === "an autosave",
       to: "ann@example.com",
@@ -258,6 +314,7 @@ it("saves one version after the other, each replacing the copy before it", async
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       runtime,
       enabled: false,
       to: "ann@example.com",
@@ -294,6 +351,7 @@ it("seals a rich draft's HTML with its text alternative", async () => {
 
   function Probe() {
     const autosave = useComposeDraftAutosave({
+      sendScope: "compose:draft",
       runtime,
       enabled: false,
       to: "ann@example.com",

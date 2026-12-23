@@ -222,7 +222,10 @@ describe("sealOutgoingMessageBody", () => {
     expect(encrypt).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
 
-    const onRecipientsReady = jest.fn(() => expect(encrypt).not.toHaveBeenCalled());
+    const onRecipientsReady = jest.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(encrypt).not.toHaveBeenCalled();
+    });
     await expect(sealOutgoingMessageBody({ ...input, onRecipientsReady })).resolves.toMatchObject({ kind });
     expect(onRecipientsReady).toHaveBeenCalledTimes(1);
   });

@@ -22,8 +22,8 @@ type ComposeInlineAttachment = {
   content: Uint8Array;
 };
 
-/** Points compose images at `cid:` parts: known ones keep their blob, any other embedded image (a reopened draft's) is decoded from its data URL. */
-export function rewriteComposeInlineImages(html: string): {
+/** Points compose images at `cid:` parts: known ones keep their blob, any other embedded image (a reopened draft's) is decoded from its data URL. `createCid` names the same image alike when a send is tried again, so the server's copy is recognized as this message. */
+export function rewriteComposeInlineImages(html: string, createCid: (index: number) => string): {
   html: string;
   attachments: ComposeInlineAttachment[];
 } {
@@ -52,7 +52,7 @@ export function rewriteComposeInlineImages(html: string): {
     p.setAttribute("style", `margin:0;${existing}`);
   });
 
-  const embedded = extractComposeInlineImages(doc.body.innerHTML, () => `${crypto.randomUUID()}@solace`);
+  const embedded = extractComposeInlineImages(doc.body.innerHTML, createCid);
   return {
     html: embedded.html,
     attachments: [

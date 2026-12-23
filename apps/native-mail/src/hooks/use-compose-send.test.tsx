@@ -24,7 +24,7 @@ import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { flattenMailboxMessagesCache, type MailboxMessagesInfiniteData, type MailboxMessagesPage } from "@/lib/mail/mail-message-cache";
 import { resetMailSync, setMailSyncState, syncMailboxChanges } from "@/lib/mail/mail-sync";
 import { INITIAL_COMPOSE_FORM } from "@/lib/mail/compose-form";
-import type { ComposeMode } from "@/lib/mail/compose-request";
+import type { ComposeMode, ReplyHeaders } from "@/lib/mail/compose-request";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { resolveComposeContext } from "@/lib/mail/use-mail";
 import { useComposeSend } from "./use-compose-send";
@@ -138,6 +138,7 @@ const attachment: PendingComposeAttachment = {
   bytes: new Uint8Array([1, 2, 3]),
 };
 
+const REPLY_HEADERS = { inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] };
 const STORED_SCOPE = `compose:${"b".repeat(32)}`;
 const storedFiles = () => [...deviceFiles.keys()].filter((name) => name.includes("mail-outgoing/"));
 
@@ -153,7 +154,11 @@ function Composer({
   flushBody,
   finalizeQuotedImages,
   sendAt,
+  sourceMessage = original,
+  replyHeaders,
 }: {
+  sourceMessage?: JmapEmailMessage | null;
+  replyHeaders?: ReplyHeaders;
   sendScope?: string;
   runtime: MailRuntime;
   mode: ComposeMode | undefined;
@@ -170,7 +175,9 @@ function Composer({
     sendScope,
     runtime,
     mode,
-    sourceMessage: original,
+    sourceMessageId: original.id,
+    sourceMessage,
+    replyHeaders,
     form: {
       ...INITIAL_COMPOSE_FORM,
       to: recipient,
@@ -253,6 +260,8 @@ describe("native reply send headers", () => {
       flushBody?: () => Promise<string | null>;
       finalizeQuotedImages?: (html: string) => Promise<string>;
       sendAt?: string;
+      sourceMessage?: JmapEmailMessage | null;
+      replyHeaders?: ReplyHeaders;
     } = {},
   ) {
     const base = await buildMailRuntime();
@@ -279,6 +288,8 @@ describe("native reply send headers", () => {
             flushBody={options.flushBody}
             finalizeQuotedImages={options.finalizeQuotedImages}
             sendAt={options.sendAt}
+            sourceMessage={options.sourceMessage}
+            replyHeaders={options.replyHeaders}
           />
         </QueryClientProvider>,
       ),
@@ -288,9 +299,11 @@ describe("native reply send headers", () => {
       if (options.doubleClick) container.querySelector("button")?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(mockSendMessage).toHaveBeenCalledTimes(
-      options.expectSend === false ? 0 : (options.sends ?? 1),
-    );
+    const sends = options.expectSend === false ? 0 : (options.sends ?? 1);
+    // The message is sealed onto the device first, off this thread.
+    const deadline = Date.now() + 5_000;
+    while (mockSendMessage.mock.calls.length < sends && Date.now() < deadline) await act(settle);
+    expect(mockSendMessage).toHaveBeenCalledTimes(sends);
     return mockSendMessage.mock.calls[0]?.[1];
   }
 
@@ -311,7 +324,7 @@ describe("native reply send headers", () => {
     let ready: (() => void) | undefined;
     jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
       await new Promise<void>((resolve) => { ready = resolve; });
-      input.onRecipientsReady?.();
+      await input.onRecipientsReady?.();
       throw new Error("unreachable");
     });
     await send("reply", { expectSend: false });
@@ -320,6 +333,39 @@ describe("native reply send headers", () => {
     expect(mockOnHandOff).not.toHaveBeenCalled();
     expect(mockSendMessage).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("sends and stores nothing when another account signed in while the recipient's key was looked up", async () => {
+    let ready: (() => void) | undefined;
+    jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
+      await new Promise<void>((resolve) => { ready = resolve; });
+      await input.onRecipientsReady?.();
+      throw new Error("unreachable");
+    });
+    await send("reply", { sendScope: STORED_SCOPE, expectSend: false });
+    await closeSessionData();
+    activateSessionData("next");
+    await act(async () => { ready?.(); await settle(); });
+    expect(mockOnHandOff).not.toHaveBeenCalled();
+    expect(mockSettleDraftSave).not.toHaveBeenCalled();
+    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(storedFiles()).toEqual([]);
+  });
+
+  it("closes compose only once the message is on the device", async () => {
+    const onDevice: number[] = [];
+    mockOnHandOff.mockImplementationOnce(() => { onDevice.push(storedFiles().length); });
+    await send("reply", { sendScope: STORED_SCOPE, attachments: [attachment] });
+    expect(onDevice).toEqual([2]);
+  });
+
+  it("keeps a reply in its conversation when the original is no longer there to read", async () => {
+    const replyHeaders = { inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] };
+    mockSendMessage.mockRejectedValueOnce(new Error("Over quota"));
+    const submitted = await send("reply", { sourceMessage: null, replyHeaders });
+    expect(submitted).toMatchObject(replyHeaders);
+    (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: "reply", messageId: "original", restore: { replyHeaders } });
   });
 
   it("keeps compose open with the reason when a recipient's key is refused", async () => {
@@ -345,8 +391,10 @@ describe("native reply send headers", () => {
         fields: { to: "peer@solace.test", cc: "", bcc: "", subject: "Re: Plans", body: "My reply", htmlBody: "" },
         attachments: [attachment],
         identityId: "self",
+        replyHeaders: REPLY_HEADERS,
         sendAt: null,
         draftId: "draft-latest",
+        draftSaved: true,
         sendScope: "compose:test-session",
         error: "Over quota",
       },
@@ -398,7 +446,7 @@ describe("native reply send headers", () => {
     let stored: ((draft: SettledDraft) => void) | undefined;
     mockSettleDraftSave.mockImplementationOnce(() => new Promise((resolve) => { stored = resolve; }));
     jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
-      input.onRecipientsReady?.();
+      await input.onRecipientsReady?.();
       throw new Error("Sealing failed");
     });
     await send("reply", { expectSend: false });
@@ -715,6 +763,7 @@ describe("native reply send headers", () => {
         fields: { to: "peer@solace.test", cc: "", bcc: "", subject: "Re: Plans", body: "My reply", htmlBody: "" },
         attachments: [attachment],
         identityId: "self",
+        replyHeaders: REPLY_HEADERS,
         sendAt: null,
         draftId: "reply",
       },

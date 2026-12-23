@@ -10,6 +10,7 @@ import { createLogger } from "@workspace/logger";
 import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { createMailSealer } from "@/lib/mail/outgoing-message-crypto";
+import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { addOutgoingDraft, startOutgoingMessage } from "@/lib/mail/outgoing-messages";
 import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
@@ -27,18 +28,18 @@ export type DraftSaveResult =
 /** What Drafts holds of a message being sent; `saved` is false when only this device's memory has its final text. */
 export type SettledDraft = { draftId: string | null; saved: boolean };
 
-type ComposeDraftAutosaveInput = {
+type DraftFields = { to: string; cc: string; bcc: string; subject: string; body: string; htmlBody: string };
+
+type ComposeDraftAutosaveInput = Omit<DraftFields, "htmlBody"> & {
+  sendScope: string;
   runtime: MailRuntime | undefined;
   enabled: boolean;
-  to: string;
-  cc: string;
-  bcc: string;
-  subject: string;
-  body: string;
-  /** The rich body; empty while composing plain text. */
+  /** Empty while composing plain text. */
   htmlBody: string;
   identityId: string | null;
   draftId: string | null;
+  /** What `draftId` already holds of a message that was brought back; null when that is not known. */
+  storedDraft?: { fields: DraftFields; identityId: string | null } | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
 };
@@ -58,10 +59,19 @@ export function hasDraftContent(
   );
 }
 
+function draftPayload(fields: DraftFields, identityId: string | null) {
+  const to = splitRecipientList(fields.to);
+  const cc = splitRecipientList(fields.cc);
+  const bcc = splitRecipientList(fields.bcc);
+  const bodies = resolveOutgoingComposeBodies({ body: fields.body, htmlBody: fields.htmlBody });
+  const key = JSON.stringify({ to, cc, bcc, subject: fields.subject, body: bodies.textBody, html: bodies.htmlBody ?? null, identityId });
+  return { to, cc, bcc, bodies, key };
+}
+
 export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const inflightSaveRef = useRef<Promise<DraftSaveResult> | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedDataRef = useRef<string>("");
+  const lastSavedDataRef = useRef<string | null>(null);
   const lastSavedDraftIdRef = useRef<string | null>(null);
   // Every copy this compose replaced; the Drafts list may show one until it is read again.
   const replacedDraftIdsRef = useRef<string[]>([]);
@@ -74,22 +84,13 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     if (!draftHasContent) return { status: "empty" };
     if (!input.runtime) return { status: "failed" };
 
-    const toAddresses = splitRecipientList(input.to);
-    const ccAddresses = splitRecipientList(input.cc);
-    const bccAddresses = splitRecipientList(input.bcc);
-    const bodies = resolveOutgoingComposeBodies({ body: input.body, htmlBody });
+    const { to, cc, bcc, bodies, key: payloadKey } = draftPayload({ ...input, htmlBody }, input.identityId);
+    const { storedDraft } = input;
+    if (lastSavedDataRef.current === null && storedDraft) {
+      lastSavedDataRef.current = draftPayload(storedDraft.fields, storedDraft.identityId).key;
+    }
     // A save queued behind an autosave runs with its render's draftId, which that autosave already replaced.
     const previousDraftId = lastSavedDraftIdRef.current ?? input.draftId;
-
-    const payloadKey = JSON.stringify({
-      to: toAddresses,
-      cc: ccAddresses,
-      bcc: bccAddresses,
-      subject: input.subject,
-      body: bodies.textBody,
-      html: bodies.htmlBody ?? null,
-      identityId: input.identityId,
-    });
 
     if (previousDraftId && payloadKey === lastSavedDataRef.current) {
       return { status: "saved", draftId: previousDraftId };
@@ -122,9 +123,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           draftsMailboxId,
           fromEmail,
           fromName,
-          to: toAddresses,
-          cc: ccAddresses.length ? ccAddresses : undefined,
-          bcc: bccAddresses.length ? bccAddresses : undefined,
+          to,
+          cc: cc.length ? cc : undefined,
+          bcc: bcc.length ? bcc : undefined,
           subject: input.subject.trim() || "(No subject)",
           ciphertext,
           previousDraftId: previousDraftId ?? undefined,
@@ -133,7 +134,13 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
       if (previousDraftId) replacedDraftIdsRef.current.push(previousDraftId);
       lastSavedDraftIdRef.current = savedDraftId;
-      if (outgoingScopeRef.current) addOutgoingDraft(outgoingScopeRef.current, savedDraftId);
+      if (outgoingScopeRef.current) {
+        addOutgoingDraft(outgoingScopeRef.current, savedDraftId);
+      } else {
+        const { to: toField, cc: ccField, bcc: bccField, subject, body, identityId } = input;
+        const fields = { to: toField, cc: ccField, bcc: bccField, subject, body, htmlBody };
+        noteOutgoingEdit(input.sendScope, { fields, identityId, draftId: savedDraftId }).catch(() => undefined);
+      }
       input.setDraftId(savedDraftId);
       lastSavedDataRef.current = payloadKey;
       savedDraftsMailboxIdRef.current = draftsMailboxId;

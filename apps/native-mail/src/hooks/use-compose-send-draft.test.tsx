@@ -126,6 +126,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
   const { openCompose } = useMailCompose();
   const form = { ...INITIAL_COMPOSE_FORM, to: "peer@solace.test", subject: "Plans", body: "Typed just now", htmlBody, attachments };
   const { saveDraft: saveNow, settleDraftSave } = useComposeDraftAutosave({
+    sendScope: "compose:one",
     ...form,
     runtime,
     enabled: open,
@@ -138,6 +139,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     sendScope: "compose:one",
     runtime,
     mode: undefined,
+    sourceMessageId: undefined,
     sourceMessage: null,
     form,
     identityId: "self",
@@ -276,7 +278,7 @@ describe("a message sent before its draft was autosaved", () => {
     expect(mockSeal.mock.calls.at(-1)?.[0].plaintext).not.toContain("Older");
   });
 
-  it.each(["draft-older", "draft-final"])("stays closed when its copy %s is opened from Drafts while it is being sent", async (draftId) => {
+  it.each(["draft-older", "draft-final"])("stays closed when its copy %s is opened from Drafts until the message was sent and that draft is gone", async (draftId) => {
     let accept: (() => void) | undefined;
     sendMessage.mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve(RECEIPT); }));
     await sendAndClose();
@@ -285,6 +287,10 @@ describe("a message sent before its draft was autosaved", () => {
     expect(mockSheet).toMatchObject({ visible: false, request: null });
     await settle(accept);
     expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ previousDraftId: "draft-final" });
+    await openDraft(draftId);
+    expect(mockToast.mock.calls.at(-1)).toEqual(["This message was already sent. Its draft is being removed.", "info"]);
+    expect(mockSheet.visible).toBe(false);
+    await act(async () => (sendMessage.mock.calls[0]?.[1].onFinished as () => void)());
     await openDraft(draftId);
     expect(mockSheet).toMatchObject({ visible: true, request: { mode: "draft", messageId: draftId } });
   });

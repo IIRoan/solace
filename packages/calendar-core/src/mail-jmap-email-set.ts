@@ -723,7 +723,7 @@ export const UNKNOWN_SUBMISSION =
 export const UNKNOWN_SUBMISSION_WITHOUT_DRAFT =
   "Solace couldn't confirm whether this was sent. Try again to check; it won't go out twice.";
 export const EARLIER_VERSION =
-  "An earlier version of this message was already sent. Your current edits and draft are kept.";
+  "An earlier version of this message was already sent. Your changes are kept; if you send them too, recipients get both.";
 
 /** The server may have queued the message; sending again in the same scope only looks for that submission. */
 export function isUnconfirmedMailSend(error: unknown): boolean {
@@ -969,12 +969,22 @@ function assertAttemptAccount({ attempt, mailAccountId }: SendContext): void {
     throw new Error("This compose attempt belongs to another mailbox.");
 }
 
+/** The submission this attempt stood for is out, so the edited text is a message of its own if it is sent too. */
+function startAttemptOver(attempt: MailSendAttempt): void {
+  const { cancelled, retired, authorizedCommands, inFlight } = attempt;
+  Object.assign(attempt, createMailSendAttempt(attempt.messageId), { cancelled, retired, authorizedCommands, inFlight });
+}
+
 /** Settles a submission an earlier launch made without its content; it never sends anything. */
-export async function confirmJmapSend(message: AcceptedSend, context: SendContext): Promise<SentJmapMessage | null> {
+export async function confirmJmapSend(
+  message: AcceptedSend & { /** Changed since, so its draft holds text that was never sent. */ edited?: boolean },
+  context: SendContext,
+): Promise<SentJmapMessage | null> {
   assertAttemptAccount(context);
   if (!context.attempt.mayHaveSubmitted) return null;
   const receipt = await findSubmission(message, context);
-  if (receipt) await finishAcceptedSend(message, context);
+  if (receipt && message.edited) startAttemptOver(context.attempt);
+  else if (receipt) await finishAcceptedSend(message, context);
   return receipt;
 }
 
@@ -988,7 +998,10 @@ async function performSend(
   if (attempt.mayHaveSubmitted) {
     const receipt = await findSubmission(message, context);
     if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
-    if (attempt.fingerprint !== fingerprint) throw new Error(EARLIER_VERSION);
+    if (attempt.fingerprint !== fingerprint) {
+      startAttemptOver(attempt);
+      throw new Error(EARLIER_VERSION);
+    }
     await finishAcceptedSend(message, context);
     return receipt;
   }

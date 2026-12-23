@@ -193,7 +193,10 @@ function ComposeSession({
     hasComposeUserContent({ to, cc, bcc, subject, body }, form.seed ?? EMPTY_COMPOSE_FIELDS) ||
     hasComposeHtmlEdits(form);
 
+  const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
+  const { closeSendSession } = sendSession;
   const { saveDraft, settleDraftSave } = useComposeDraftAutosave({
+    sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
     to,
@@ -204,17 +207,18 @@ function ComposeSession({
     htmlBody,
     identityId: selectedIdentityId,
     draftId: form.draftId,
+    storedDraft: params.restore?.draftSaved ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null } : null,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,
   });
 
-  const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
-  const { closeSendSession } = sendSession;
   const { send, sending, canSend } = useComposeSend({
     sendScope: sendSession.scope,
     runtime,
     mode: params.mode,
+    sourceMessageId: params.messageId,
     sourceMessage,
+    replyHeaders: params.restore?.replyHeaders,
     form,
     identityId: selectedIdentityId,
     composeContext,

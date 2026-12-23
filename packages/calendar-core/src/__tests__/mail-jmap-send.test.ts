@@ -791,6 +791,16 @@ describe("compose submission receipts", () => {
       expect(
         request.mock.calls.some(([, calls]) => calls[0]?.[0] === "Email/set"),
       ).toBe(false);
+
+      // Told that the first one is out, sending the edited one is a message of its own.
+      const { attempt } = context;
+      const [firstId, firstToken] = [uploadMessage.mock.calls[0]?.[0], attempt.submissionToken];
+      expect(firstId).not.toContain(attempt.messageId);
+      const next = setup();
+      Object.assign(next.context.attempt, attempt);
+      await expect(sendJmapMessage({ ...message, ...edit, hold: undefined }, next.context)).resolves.toMatchObject({ emailId: expect.any(String) });
+      expect(next.imports()).toBe(1);
+      expect(next.context.attempt.submissionToken).toBe(firstToken);
     },
   );
 
@@ -853,6 +863,18 @@ describe("compose submission receipts", () => {
     expect(onFinished).toHaveBeenCalledTimes(accepted ? 1 : 0);
     expect(hasUnansweredMailSend(scope)).toBe(!accepted);
     await expect(confirmJmapSend({}, { ...restored, mailAccountId: "other" })).rejects.toThrow("another mailbox");
+  });
+
+  it("keeps the draft of a message that was edited after it went out, and lets the edited one be sent", async () => {
+    const { context, request } = setup({ loseResponse: true });
+    await expect(sendJmapMessage(message, context)).rejects.toThrow("couldn't confirm whether");
+    const { submissionToken } = context.attempt;
+    const onFinished = jest.fn();
+    await expect(confirmJmapSend({ previousDraftId: "source-draft", edited: true, onFinished }, context)).resolves.toMatchObject({ submissionId: "submission" });
+    expect(request.mock.calls.some(([, calls]) => calls[0]?.[0] === "Email/set")).toBe(false);
+    expect(onFinished).not.toHaveBeenCalled();
+    expect(context.attempt).toMatchObject({ mayHaveSubmitted: false, acknowledged: null });
+    expect(context.attempt.submissionToken).not.toBe(submissionToken);
   });
 
   it("coalesces simultaneous sends from one session", async () => {

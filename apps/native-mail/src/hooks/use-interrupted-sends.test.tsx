@@ -18,8 +18,10 @@ import { activateSessionData, closeSessionData } from "@workspace/native-core/li
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { deviceFiles } from "@/lib/mail/device-files.fixture";
+import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
+import { legacyFileSystem } from "@/lib/mail/device-files.fixture";
 import { useInterruptedSends } from "./use-interrupted-sends";
 
 type Fixture = typeof import("@/lib/mail/device-files.fixture");
@@ -48,6 +50,7 @@ const message = {
   messageId: "original",
   fields: { to: "peer@solace.test", cc: "", bcc: "", subject: "Quarterly plans", body: "Typed just now", htmlBody: "" },
   identityId: "self",
+  replyHeaders: { inReplyTo: ["original@solace.test"], references: ["original@solace.test"] },
   sendAt: null,
   draft: { draftId: "draft-final", saved: true },
   attachments: [file],
@@ -126,7 +129,7 @@ describe("a message that was being sent when the app ended", () => {
     jest.useRealTimers();
   });
 
-  function Mailbox({ runtime }: { runtime: MailRuntime }) {
+  function Mailbox({ runtime }: { runtime: MailRuntime | undefined }) {
     ({ openCompose } = useMailCompose());
     useInterruptedSends(runtime);
     return null;
@@ -142,11 +145,12 @@ describe("a message that was being sent when the app ended", () => {
   async function launch(server: Server, accountId = "owner") {
     activateSessionData(accountId);
     const opened = mailbox(server);
-    await act(async () => root.render(
-      <QueryClientProvider client={queryClient}><MailComposeProvider><Mailbox runtime={opened.runtime} /></MailComposeProvider></QueryClientProvider>,
-    ));
+    await show(opened.runtime);
     return opened;
   }
+  const show = (runtime: MailRuntime | undefined) => act(async () => root.render(
+    <QueryClientProvider client={queryClient}><MailComposeProvider><Mailbox runtime={runtime} /></MailComposeProvider></QueryClientProvider>,
+  ));
   const toastOptions = () => mockToast.mock.calls[0]?.[2] as { duration: null; action: { onPress: () => void }; onDismiss: () => void };
 
   it("keeps nothing readable on the device", async () => {
@@ -180,10 +184,36 @@ describe("a message that was being sent when the app ended", () => {
     await act(async () => openCompose({ mode: "draft", messageId: "draft-final" }));
     expect(mockSheet).toMatchObject({
       visible: true,
-      request: { mode: "reply", messageId: "original", restore: { fields: message.fields, attachments: [file], draftId: "draft-final", sendScope: SCOPE, error: UNKNOWN_SUBMISSION } },
+      request: { mode: "reply", messageId: "original", restore: { fields: message.fields, attachments: [file], replyHeaders: message.replyHeaders, draftId: "draft-final", draftSaved: true, sendScope: SCOPE, error: UNKNOWN_SUBMISSION } },
     });
     expect(hasUnansweredMailSend(SCOPE)).toBe(true);
     expect(destroyed).toEqual([]);
+    expect(stored()).toHaveLength(2);
+  });
+
+  it("holds its draft back before the mailbox is there to ask", async () => {
+    await inAnEarlierLaunch(submit);
+    activateSessionData("owner");
+    await show(undefined);
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(async () => openCompose({ mode: "draft", messageId: "draft-final" }));
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toEqual([["This message is still being sent.", "info"]]);
+    mockToast.mockClear();
+    const { runtime } = mailbox({ online: true, accepted: true });
+    await show(runtime);
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+  });
+
+  it("is found when the app ended while its latest copy was being moved into place", async () => {
+    await inAnEarlierLaunch(submit);
+    const [name = ""] = stored().filter((entry) => entry.endsWith(".json"));
+    deviceFiles.set(`${name}.tmp`, deviceFiles.get(name) ?? "");
+    deviceFiles.delete(name);
+    await launch({ online: false, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("Couldn't confirm your message was sent.");
     expect(stored()).toHaveLength(2);
   });
 
@@ -209,7 +239,7 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore?.error).toContain("Some attachments are no longer on this device");
   });
 
-  it("keeps the edits and the draft of a message whose earlier version was sent", async () => {
+  it("keeps the edits and the draft of a message whose earlier version was sent, also in the launch after", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
       await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
@@ -217,9 +247,16 @@ describe("a message that was being sent when the app ended", () => {
     const { destroyed } = await launch({ online: true, accepted: true });
     await until(() => mockToast.mock.calls.length > 0);
     expect(mockToast.mock.calls[0]?.[0]).toBe("An earlier version was sent, without your last changes.");
+    expect(hasUnansweredMailSend(SCOPE)).toBe(false);
+    expect(destroyed).toEqual([]);
+    // The offer does not wait for what it writes down.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await inAnEarlierLaunch(async ({ store }) => {
+      const [left] = await store.loadOutgoingMessages();
+      expect(left).toMatchObject({ attempt: null, edited: true });
+    });
     await act(async () => toastOptions().action.onPress());
     expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Changed later" }, error: EARLIER_VERSION });
-    expect(destroyed).toEqual([]);
   });
 
   it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
@@ -233,6 +270,50 @@ describe("a message that was being sent when the app ended", () => {
     expect(destroyed).toEqual([["draft-final"]]);
     expect(request).toHaveBeenCalledTimes(1);
     expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft of an accepted message closed while it cannot be removed yet", async () => {
+    await inAnEarlierLaunch(submit);
+    await launch({ online: true, accepted: true, refusesCleanup: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+    mockToast.mockClear();
+    await act(async () => openCompose({ mode: "draft", messageId: "draft-final" }));
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toEqual([["This message was already sent. Its draft is being removed.", "info"]]);
+  });
+
+  it("keeps the draft of an accepted message closed in the next launch too, also offline", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.noteOutgoingAccepted(SCOPE, { emailId: "sent", threadId: null, submissionId: "queued" });
+    });
+    await launch({ online: false, accepted: false });
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(async () => openCompose({ mode: "draft", messageId: "draft-final" }));
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toEqual([["This message was already sent. Its draft is being removed.", "info"]]);
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("brings back what was typed after it was opened again", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", draftId: "draft-later" });
+    });
+    await launch({ online: false, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    await act(async () => openCompose({ mode: "draft", messageId: "draft-later" }));
+    expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Typed after that" }, attachments: [file], draftId: "draft-later" });
+  });
+
+  it("waits for the next launch when its file could not be read just now", async () => {
+    await inAnEarlierLaunch(submit);
+    const read = jest.spyOn(legacyFileSystem, "readAsStringAsync").mockRejectedValue(new Error("Device is locked"));
+    await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toEqual([]); });
+    read.mockRestore();
+    expect(stored()).toHaveLength(2);
+    await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toHaveLength(1); });
   });
 
   it("goes away for good once it is discarded", async () => {
