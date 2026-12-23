@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ComposeMode } from "@/lib/mail/compose-request";
 import type { JmapEmailMessage } from "@/lib/mail/types";
@@ -18,7 +18,10 @@ let root: Root;
 let latest: ReturnType<typeof useComposeIdentity>;
 
 function Probe(props: { message: JmapEmailMessage | null; mode?: ComposeMode; auto?: boolean }) {
-  latest = useComposeIdentity({ runtime, sourceMessage: props.message, mode: props.mode, autoSelectReplyIdentity: props.auto ?? true });
+  const identity = useComposeIdentity({ runtime, sourceMessage: props.message, mode: props.mode, autoSelectReplyIdentity: props.auto ?? true });
+  useLayoutEffect(() => {
+    latest = identity;
+  });
   return null;
 }
 const render = (props: React.ComponentProps<typeof Probe>) => act(() => root.render(<Probe {...props} />));
