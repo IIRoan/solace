@@ -26,6 +26,10 @@ import { suspendPrivateSearch } from "@/lib/search/private-index-lifecycle";
 import { clearLocalSearchIndexDatabase } from "@/lib/search/local-index-store";
 
 const log = createLogger("auth-local-state");
+const LOCAL_WIPE_LIMIT_MS = 3_000;
+
+let sessionCheckEpoch = 0;
+let localWipe: Promise<void> = Promise.resolve();
 
 export type AuthRecoveryReason = "session-mismatch" | "login-page-reconcile";
 
@@ -37,11 +41,30 @@ function deleteDatabase(name: string): Promise<void> {
     const request = indexedDB.deleteDatabase(name);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
+    // Still pending, not failed: it succeeds once the other tab closes its connection.
+    request.onblocked = () => log.warn("Another tab delays a local key store deletion");
   });
 }
 
-/** Remove client artifacts that must never survive sign-out or an unauthenticated visit. */
-export function clearSolaceClientAuthArtifacts(): void {
+/** Never rejects and never waits longer than the limit, so another tab holding a store open cannot trap a sign-out. */
+async function settleWithinLimit(deletions: Promise<void>[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled(deletions).then((results) => {
+      for (const result of results) {
+        if (result.status === "rejected")
+          log.warn("A local key store could not be deleted", { error: result.reason });
+      }
+    }),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, LOCAL_WIPE_LIMIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+/** Removes client artifacts that must never survive sign-out or an ended session; `deviceIds` limits which device keys go. */
+export function clearSolaceClientAuthArtifacts(deviceIds?: string[]): Promise<void> {
   cancelMailTrustReview();
   suspendPrivateSearch();
   clearMailSendAttempts();
@@ -51,17 +74,22 @@ export function clearSolaceClientAuthArtifacts(): void {
   clearLocalMailSettings();
   clearMailLinkHandoff();
   // The device key, the mail vault key and the search index would otherwise stay on disk after sign-out.
-  void Promise.all([
-    deleteRecoverableE2eeDevices(),
+  localWipe = settleWithinLimit([
+    deleteRecoverableE2eeDevices(deviceIds),
     deleteDatabase(MAIL_VAULT_DATABASE_NAME),
     clearLocalSearchIndexDatabase(),
     clearMailTrustAnchors(),
-  ]).catch((error: unknown) => {
-    log.warn("Local key stores could not be deleted", { error });
-  });
+  ]);
+  return localWipe;
 }
 
-/** Drop encryption artifacts left when the session is gone but a prior device's key material remains. */
+/** A sign-in awaits this before it holds a password: an unanswered session check may no longer wipe, and a running wipe ends first. */
+export function settleLocalWipe(): Promise<void> {
+  sessionCheckEpoch += 1;
+  return localWipe;
+}
+
+/** Drops what a previous account left before a sign-in; the keys stay, since only the server can say its session ended. */
 export function clearOrphanedClientAuthArtifacts(): void {
   cancelMailTrustReview();
   void clearMailTrustAnchors().catch(() => log.warn("Local key history cleanup will retry"));
@@ -97,7 +125,7 @@ export async function signOutAndClearLocalState(): Promise<void> {
     });
   }
 
-  clearSolaceClientAuthArtifacts();
+  await clearSolaceClientAuthArtifacts();
 }
 
 /** Signed in means unlocked: a session that cannot open the account key ends, and the login page says why. */
@@ -115,17 +143,16 @@ export type AuthSessionReconciliation =
   | { status: "recovered" }
   | { status: "unavailable" };
 
-/** Server-side session check; failures never sign out because a network error is not proof the session is invalid. */
+/** Only the server's answer that no session exists wipes: the client also reports none after a network failure. */
 export async function reconcileAuthSession(input: {
   hasClientSession: boolean;
   reason?: AuthRecoveryReason;
 }): Promise<AuthSessionReconciliation> {
-  if (!input.hasClientSession) {
-    clearOrphanedClientAuthArtifacts();
-    return { status: "unauthenticated" };
-  }
-
+  const epoch = sessionCheckEpoch;
+  const reason = input.reason ?? "session-mismatch";
   try {
+    // Listed before the check, so the device another tab signs in with meanwhile stays.
+    const devices = await listRecoverableE2eeDevices().catch(() => []);
     const result = await authClient.getSession({
       query: { disableCookieCache: true },
     });
@@ -134,21 +161,23 @@ export async function reconcileAuthSession(input: {
       return { status: "authenticated" };
     }
 
-    if (result?.error) {
-      log.warn("Session validation failed during reconciliation", {
-        reason: input.reason ?? "session-mismatch",
-      });
+    if (result?.error || result?.data !== null) {
+      log.warn("Session validation failed during reconciliation", { reason });
       return { status: "unavailable" };
     }
 
-    log.info("Discarding stale client auth artifacts", {
-      reason: input.reason ?? "session-mismatch",
-    });
-    clearSolaceClientAuthArtifacts();
-    return { status: "recovered" };
+    if (epoch !== sessionCheckEpoch) {
+      return { status: "unavailable" };
+    }
+
+    log.info("Discarding stale client auth artifacts", { reason });
+    await clearSolaceClientAuthArtifacts(
+      devices.map((record) => record.deviceId),
+    );
+    return { status: input.hasClientSession ? "recovered" : "unauthenticated" };
   } catch {
     log.warn("Session validation was unavailable during reconciliation", {
-      reason: input.reason ?? "session-mismatch",
+      reason,
     });
     return { status: "unavailable" };
   }

@@ -136,6 +136,10 @@ export interface CalendarEvent {
   stalwartUid?: string | null;
   stalwartSyncedAt?: string | null;
   participants?: EventParticipant[];
+  /** Client-only, opened from the sealed content: addresses invited from this account, which the server cannot add to. */
+  invited?: string[];
+  /** Client-only, opened from the sealed content: people an imported calendar file names, whom the server never sees. */
+  attendees?: EventParticipantInput[];
   recurrenceExceptions?: Array<{
     exceptionDate: string;
     modifiedEventId: string | null;
@@ -154,6 +158,22 @@ export interface EventParticipant {
   status: EventParticipantStatus;
   createdAt?: Date;
   updatedAt?: Date;
+}
+
+export type EventGuest = Omit<EventParticipantInput, "displayName" | "invite"> &
+  Pick<EventParticipant, "displayName" | "image">;
+
+/** Everyone on an event: the guests the server knows, then the people only an imported file named. */
+export function eventGuests(event: {
+  participants?: readonly EventGuest[];
+  attendees?: readonly EventGuest[];
+}): EventGuest[] {
+  const known = event.participants ?? [];
+  const emails = new Set(known.map((guest) => guest.email));
+  return [
+    ...known,
+    ...(event.attendees ?? []).filter((guest) => !emails.has(guest.email)),
+  ];
 }
 
 export function getCurrentUserInvitationStatus(
@@ -324,6 +344,8 @@ export interface CreateEventRequest extends EventContentEncryptionShadowRequest 
   reminder?: number;
   recurrence?: string;
   participants?: EventParticipantInput[];
+  invited?: string[];
+  attendees?: EventParticipantInput[];
 }
 
 export interface CreateCalendarRequest extends NameEncryptionShadowRequest {

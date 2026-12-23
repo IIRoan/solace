@@ -7,7 +7,7 @@ import {
   type SearchQueryOperator,
 } from "./search-query";
 import { resolveTimezone, wallClockFromCalendarDayKey } from "./timezone";
-import type { Calendar, CalendarEvent } from "./types";
+import { eventGuests, type Calendar, type CalendarEvent } from "./types";
 
 export const CALENDAR_SEARCH_OPERATOR_HINT =
   "Filter with guest:, location:, calendar:, after:2026-12-01, before:, is:recurring, is:allday, -word";
@@ -57,7 +57,7 @@ function operatorPredicate(
         containsText(event.description, needle);
     case "guest":
       return (event) =>
-        (event.participants ?? []).some(
+        eventGuests(event).some(
           (participant) =>
             containsText(participant.email, needle) ||
             containsText(participant.displayName, needle),

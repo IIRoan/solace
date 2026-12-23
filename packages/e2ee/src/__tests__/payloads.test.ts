@@ -10,6 +10,7 @@ import {
   encryptEventContentRequest,
   encryptNameRequest,
   hydrateEncryptedName,
+  openEncryptedEvent,
   parseEncryptedJsonPayload,
   shouldEncryptEventContent,
   withoutPlaintextEventContent,
@@ -124,13 +125,16 @@ describe("encryptEventContentRequest", () => {
     ).toMatchObject({ color: "teal", categoryId: undefined });
   });
 
-  it("attaches a transient invitation copy only when attendees are invited", async () => {
+  const openContent = (wire: { encryptedContent?: string }) =>
+    decryptEventContent(e2ee, keys, { id: "event-1", encryptedContent: wire.encryptedContent, encryptionKeyVersion: 2 }, true);
+
+  it("attaches a transient invitation copy only for a guest the user just added", async () => {
     const wire = await encryptEventContentRequest(e2ee, keys, {
       title: "Planning",
       location: "Room 7",
       participants: [
         { email: "owner@example.com", role: "organizer" },
-        { email: "guest@example.com", role: "attendee" },
+        { email: "guest@example.com", role: "attendee", invite: true },
       ],
     }, "event-1");
 
@@ -139,6 +143,67 @@ describe("encryptEventContentRequest", () => {
       title: "Planning",
       location: "Room 7",
     });
+    expect(wire.participants).toEqual([
+      { email: "owner@example.com", role: "organizer" },
+      { email: "guest@example.com", role: "attendee" },
+    ]);
+    await expect(openContent(wire)).resolves.toMatchObject({ invited: ["guest@example.com"] });
+  });
+
+  it("releases no readable copy for a guest only the server names, and never records them as invited", async () => {
+    const wire = await encryptEventContentRequest(e2ee, keys, {
+      title: "Therapy",
+      participants: [
+        { email: "guest@example.com", role: "attendee" },
+        { email: "planted@example.net", role: "attendee" },
+      ],
+      invited: ["guest@example.com", "removed@example.com"],
+    }, "event-1");
+
+    expect(wire).not.toHaveProperty("invitationContent");
+    expect(wire).not.toHaveProperty("invited");
+    expect(JSON.stringify(wire)).not.toContain("Therapy");
+    const opened = await openContent(wire);
+    expect(opened?.invited).toEqual(["guest@example.com"]);
+  });
+
+  it("seals people an imported file names and keeps the invited list of an update without participants", async () => {
+    const attendees = [{ email: "boss@example.org", displayName: "Boss", role: "organizer" as const }];
+    const wire = await encryptEventContentRequest(e2ee, keys, {
+      title: "Review",
+      invited: ["guest@example.com"],
+      attendees,
+    }, "event-1");
+
+    expect(JSON.stringify(wire)).not.toMatch(/boss|guest/i);
+    await expect(openContent(wire)).resolves.toMatchObject({ invited: ["guest@example.com"], attendees });
+  });
+
+  it("reads the invited and imported people only from ciphertext, never from a server field", async () => {
+    const planted = {
+      id: "event-1",
+      title: "Lunch",
+      start: new Date("2026-06-01T09:00:00.000Z"),
+      end: new Date("2026-06-01T10:00:00.000Z"),
+      calendarId: "calendar-1",
+      userId: "user-1",
+      createdAt: new Date("2026-05-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-05-01T00:00:00.000Z"),
+      invited: ["planted@example.net"],
+      attendees: [{ email: "planted@example.net" }],
+    };
+    const sealed = await encryptEventContentRequest(e2ee, keys, { title: "Lunch" }, "event-1");
+    const rows = [
+      planted,
+      { ...planted, encryptionState: "encrypted" as const, encryptedContent: "not ciphertext" },
+      { ...planted, encryptionState: "encrypted" as const, encryptedContent: sealed.encryptedContent, encryptionKeyVersion: 2 },
+    ];
+
+    for (const row of rows) {
+      const opened = await openEncryptedEvent(e2ee, keys, row, true);
+      expect(opened.title).toBe("Lunch");
+      expect([opened.invited, opened.attendees]).toEqual([undefined, undefined]);
+    }
   });
 
   it("passes time-only patches through without ciphertext", async () => {

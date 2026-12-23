@@ -58,6 +58,29 @@ function hasOwn(value: object, key: string): boolean {
 export const ENCRYPTION_NOT_READY_MESSAGE =
   "Encryption is not ready on this device. Sign in again to unlock your encrypted data, then retry.";
 
+/** What an event request may carry readable: neither its content nor the client-only marks on its guests. */
+function eventWireFields<T extends CreateEventRequest | UpdateEventRequest>(
+  request: T,
+): EventWireRequest<T> {
+  const {
+    title: _title,
+    description: _description,
+    location: _location,
+    color: _color,
+    categoryId: _categoryId,
+    invited: _invited,
+    attendees: _attendees,
+    ...wire
+  } = request;
+  if (!request.participants) return wire;
+  return {
+    ...wire,
+    participants: request.participants.map(
+      ({ invite: _invite, ...participant }) => participant,
+    ),
+  };
+}
+
 /** Without a session only content-free writes (visibility, time moves) may leave the device. */
 export function withoutPlaintextEventContent<
   T extends CreateEventRequest | UpdateEventRequest,
@@ -65,15 +88,7 @@ export function withoutPlaintextEventContent<
   if (findPlaintextEventContentFields(request).length > 0) {
     throw new Error(ENCRYPTION_NOT_READY_MESSAGE);
   }
-  const {
-    title: _title,
-    description: _description,
-    location: _location,
-    color: _color,
-    categoryId: _categoryId,
-    ...wire
-  } = request;
-  return wire;
+  return eventWireFields(request);
 }
 
 /** Without a session only requests that do not rename may leave the device. */
@@ -96,7 +111,7 @@ export function shouldEncryptEventContent(request: object): boolean {
   return Boolean(trimToNull((request as { title?: string | null }).title));
 }
 
-/** Seals under the stored row id `eventId`; a transient `invitationContent` copy is attached because invitees cannot decrypt the ciphertext. */
+/** Seals under the stored row id `eventId`; a transient readable `invitationContent` copy goes along only for guests the user just added, never for one only the server names. */
 export async function encryptEventContentRequest<
   T extends CreateEventRequest | UpdateEventRequest,
 >(
@@ -115,27 +130,35 @@ export async function encryptEventContentRequest<
   const location = trimToNull(request.location);
   const color = trimToNull(request.color);
   const categoryId = trimToNull(request.categoryId);
+  const guests = request.participants?.filter(
+    (participant) => participant.role !== "organizer",
+  );
+  const invited = guests
+    ? guests
+        .filter((guest) => guest.invite || request.invited?.includes(guest.email))
+        .map((guest) => guest.email)
+    : (request.invited ?? []);
+  const attendees = request.attendees ?? [];
 
   const encryptedContent = JSON.stringify(
     await e2ee.encryptJsonPayload(
       keys.accountKey,
-      { title, description, location, color, categoryId },
+      {
+        title,
+        description,
+        location,
+        color,
+        categoryId,
+        ...(invited.length > 0 ? { invited } : {}),
+        ...(attendees.length > 0 ? { attendees } : {}),
+      },
       eventContentAad(keyVersion, storedEventId(eventId)),
     ),
   );
-  const {
-    title: _title,
-    description: _description,
-    location: _location,
-    color: _color,
-    categoryId: _categoryId,
-    ...wire
-  } = request;
 
-  const invitesAttendees = (request.participants ?? []).some(
-    (participant) => participant.role !== "organizer",
-  );
-  const invitationContent: EventInvitationContent | undefined = invitesAttendees
+  const invitationContent: EventInvitationContent | undefined = guests?.some(
+    (guest) => guest.invite,
+  )
     ? {
         title,
         ...(description ? { description } : {}),
@@ -144,7 +167,7 @@ export async function encryptEventContentRequest<
     : undefined;
 
   return {
-    ...wire,
+    ...eventWireFields(request),
     encryptedContent,
     encryptionKeyVersion: keyVersion,
     attributesEncrypted: true,
@@ -187,7 +210,7 @@ async function openEventWith(
   open: EventContentOpener | null,
 ): Promise<CalendarEvent> {
   if (event.encryptionState !== "encrypted" || !event.encryptedContent) {
-    return event;
+    return hydrateEncryptedEventWithoutSession(event);
   }
   const content = open ? await open(event) : null;
   return content

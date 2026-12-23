@@ -22,6 +22,7 @@ import {
   type MailMailboxRestore,
   parseJmapBlobUploadResponse,
   AUTH_RESULTS_JMAP_PROPERTY,
+  AUTO_SUBMITTED_JMAP_PROPERTY,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   SIMPLELOGIN_JMAP_PROPERTIES,
   SENDER_LOGO_JMAP_PROPERTIES,
@@ -107,6 +108,7 @@ const EMAIL_DETAIL_GET_PROPERTIES = [
   ...SIMPLELOGIN_JMAP_PROPERTIES,
   LIST_UNSUBSCRIBE_POST_JMAP_PROPERTY,
   AUTH_RESULTS_JMAP_PROPERTY,
+  AUTO_SUBMITTED_JMAP_PROPERTY,
 ] as const;
 
 /** Mailbox rows and thread grouping: metadata only, so the server never reads message blobs for them. */
@@ -211,7 +213,8 @@ export class StalwartJmapClient extends JmapMailClient {
 
   protected readonly emailViews = {
     row: { properties: EMAIL_ROW_GET_PROPERTIES },
-    search: { properties: [...EMAIL_GET_PROPERTIES, ...SENDER_LOGO_JMAP_PROPERTIES], bodies: "all" },
+    // A found message opens from this copy, so it carries what the reader's signature notice reads.
+    search: { properties: [...EMAIL_GET_PROPERTIES, ...SENDER_LOGO_JMAP_PROPERTIES, AUTO_SUBMITTED_JMAP_PROPERTY], bodies: "all" },
     index: { properties: EMAIL_LIST_GET_PROPERTIES },
     detail: { properties: EMAIL_DETAIL_GET_PROPERTIES, bodies: "all" },
   } as const;

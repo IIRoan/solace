@@ -76,7 +76,9 @@ async function createOrFinishEvent({ request, eventId }: CreateEventWrite) {
     return await calendarApiService.createEvent(request, eventId);
   } catch (error) {
     if (!isApiError(error) || error.statusCode !== 409) throw error;
-    return calendarApiService.updateEvent(eventId, request);
+    // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
+    const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));
+    return calendarApiService.updateEvent(eventId, { ...request, ...(participants ? { participants } : {}) });
   }
 }
 

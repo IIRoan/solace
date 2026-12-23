@@ -100,6 +100,14 @@ jest.mock("@workspace/native-core/lib/session-cookie", () => ({
 jest.mock("@workspace/native-core/lib/push-notifications", () => ({
   unregisterNativePushDevice: jest.fn(async () => {}),
 }));
+const mockReinstalled = { current: false };
+const mockFinishReinstall = jest.fn(async () => {
+  mockReinstalled.current = false;
+});
+jest.mock("@workspace/native-core/lib/keychain-install", () => ({
+  isReinstalled: () => mockReinstalled.current,
+  finishReinstall: () => mockFinishReinstall(),
+}));
 jest.mock("@workspace/native-core/lib/notification-extension-store", () => ({
   clearNotificationExtensionSecrets: jest.fn(async () => undefined),
 }));
@@ -264,6 +272,8 @@ describe("AuthProvider", () => {
     jest.mocked(clearNotificationExtensionSecrets).mockReset().mockResolvedValue(undefined);
     mockOnSignedOut.mockClear();
     mockClearRecoverableStoredDevice.mockClear();
+    mockReinstalled.current = false;
+    mockFinishReinstall.mockClear();
 
     mockGetAuthCapabilities.mockReturnValue({
       supportsPasskeys: true,
@@ -295,6 +305,39 @@ describe("AuthProvider", () => {
     });
     container.remove();
     jest.useRealTimers();
+  });
+
+  it("starts a reinstalled app signed out and wiped, without using the session iOS kept", async () => {
+    mockReinstalled.current = true;
+    mockGetSession.mockResolvedValue(createAuthResult());
+
+    await renderProvider(false);
+    await flushPromises();
+
+    expect(getAuth().isLoading).toBe(false);
+    expect(getAuth().isAuthenticated).toBe(false);
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(mockClearAuthSessionCache).toHaveBeenCalledTimes(1);
+    expect(mockClearRecoverableStoredDevice).toHaveBeenCalledTimes(1);
+    expect(mockOnSignedOut).toHaveBeenCalledTimes(1);
+    expect(mockFinishReinstall.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockOnSignedOut.mock.invocationCallOrder[0] ?? Infinity,
+    );
+  });
+
+  it("wipes again at the next start when a reinstalled app could not be wiped", async () => {
+    mockReinstalled.current = true;
+    mockClearRecoverableStoredDevice.mockRejectedValueOnce(
+      new Error("Keychain unavailable"),
+    );
+
+    await renderProvider(false);
+    await flushPromises();
+
+    expect(getAuth().isLoading).toBe(false);
+    expect(getAuth().isAuthenticated).toBe(false);
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(mockFinishReinstall).not.toHaveBeenCalled();
   });
 
   it("stores the email sign-in password as the pending encryption password", async () => {

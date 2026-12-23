@@ -75,6 +75,7 @@ import type {
   EventsResponse,
   CreateEventRequest,
   UpdateEventRequest,
+  OperationWarning,
   WithOperationWarnings,
   CreateCalendarRequest,
   UpdateCalendarRequest,
@@ -195,12 +196,12 @@ function isConflict(error: unknown): boolean {
   );
 }
 
-/** New ciphertext replaces every content field, so an update that sets only some of them needs the stored rest. */
+/** New ciphertext replaces every content field, so an update that sets only some of them, or invites someone, needs the stored rest. */
 function needsStoredContent(request: UpdateEventRequest): boolean {
-  const set = EVENT_CONTENT_FIELDS.filter(
-    (field) => request[field] !== undefined,
-  ).length;
-  return set > 0 && set < EVENT_CONTENT_FIELDS.length;
+  const writesContent =
+    EVENT_CONTENT_FIELDS.some((field) => request[field] !== undefined) ||
+    request.participants?.some((participant) => participant.invite);
+  return Boolean(writesContent) && !hasAllContent(request);
 }
 
 /** A stored event that did not open here would seal its placeholder over the real content. */
@@ -222,7 +223,41 @@ function withStoredContent(
     location: request.location ?? stored.location ?? undefined,
     color: request.color ?? stored.color ?? undefined,
     categoryId: request.categoryId ?? stored.categoryId ?? undefined,
+    invited: request.invited ?? stored.invited ?? [],
+    attendees: request.attendees ?? stored.attendees ?? [],
   };
+}
+
+function invitingGuests<T extends UpdateEventRequest>(
+  request: T,
+  invites: (email: string) => boolean,
+): T {
+  if (!request.participants) return request;
+  return {
+    ...request,
+    participants: request.participants.map((participant) =>
+      invites(participant.email) ? { ...participant, invite: true } : participant,
+    ),
+  };
+}
+
+const GUESTS_NOT_EMAILED: OperationWarning = {
+  code: "guests_not_emailed",
+  message:
+    "Guests weren’t emailed about this change. To invite them, remove them, save, then add them again.",
+};
+
+/** An occurrence that became an event of its own reaches only invited guests; the rest are named by the server alone. */
+function warnOfGuestsLeftOut(
+  event: WithOperationWarnings<CalendarEvent>,
+  participants: UpdateEventRequest["participants"],
+): WithOperationWarnings<CalendarEvent> {
+  const isLeavingGuestsOut =
+    participants?.some((guest) => guest.role !== "organizer") &&
+    !participants.some((guest) => guest.invite);
+  return isLeavingGuestsOut
+    ? { ...event, warnings: [...(event.warnings ?? []), GUESTS_NOT_EMAILED] }
+    : event;
 }
 
 function openedFeedUrl(opened: unknown): string | null {
@@ -419,7 +454,9 @@ export class CalendarApiService {
     event: CalendarEvent,
   ): Promise<CalendarEvent> {
     if (!hasSealedContent(event)) {
-      return this.normalizeEventForUi(event);
+      return this.normalizeEventForUi(
+        hydrateEncryptedEventWithoutSession(event),
+      );
     }
 
     try {
@@ -765,6 +802,8 @@ export class CalendarApiService {
         location: opened.location ?? "",
         color: opened.color ?? "",
         categoryId: opened.categoryId ?? "",
+        invited: opened.invited,
+        attendees: opened.attendees,
       } as UpdateEventRequest,
       id,
     );
@@ -868,7 +907,11 @@ export class CalendarApiService {
   ): Promise<WithOperationWarnings<CalendarEvent>> {
     try {
       const { encryptedContent, ...payload } =
-        await this.e2ee.attachEventEncryptionShadow(event, id);
+        await this.e2ee.attachEventEncryptionShadow(
+          // A new event has no stored guests, so everyone on it was put there on this device.
+          invitingGuests(event, () => true),
+          id,
+        );
       if (!encryptedContent) throw new Error("Event title is required");
       const response = await this.client.post<Schema<"Event">>("/api/events", {
         ...payload,
@@ -1133,6 +1176,8 @@ export class CalendarApiService {
         location: event.location ?? "",
         color: event.color ?? "",
         categoryId: "",
+        invited: event.invited ?? [],
+        attendees: event.attendees ?? [],
       });
     }
   }
@@ -2012,7 +2057,7 @@ export class CalendarApiService {
   async editRecurringEvent(
     id: string,
     request: EditRecurringEventRequest,
-  ): Promise<CalendarEvent> {
+  ): Promise<WithOperationWarnings<CalendarEvent>> {
     // A detached occurrence gets its own id and ciphertext bound to it, since series content opens only under the series id.
     const newEventId =
       request.editScope === "all"
@@ -2022,10 +2067,15 @@ export class CalendarApiService {
       const fillContent = newEventId
         ? !hasAllContent(request.updates)
         : needsStoredContent(request.updates);
+      const filled = fillContent
+        ? withStoredContent(request.updates, await this.getEvent(id))
+        : request.updates;
+      // A detached occurrence is a new event to its guests, so those invited to the series are invited to it as well.
+      const inviting = newEventId
+        ? invitingGuests(filled, (email) => Boolean(filled.invited?.includes(email)))
+        : filled;
       const updates = await this.e2ee.attachEventEncryptionShadow(
-        fillContent
-          ? withStoredContent(request.updates, await this.getEvent(id))
-          : request.updates,
+        inviting,
         newEventId ?? storedEventId(id),
       );
       const response = await this.client.put<Schema<"Event">>(
@@ -2036,18 +2086,23 @@ export class CalendarApiService {
           updates,
         } satisfies Schema<"EditRecurringRequest">,
       );
-      return await this.hydrateEncryptedEvent(response as CalendarEvent);
+      const edited = await this.hydrateEncryptedEvent(response as CalendarEvent);
+      return newEventId ? warnOfGuestsLeftOut(edited, inviting.participants) : edited;
     } catch (error) {
       const failure = this.transformError(error, "Failed to edit recurring event");
       // The id is this device's own, so a row under it means an earlier try was stored and only its answer was lost.
-      if (
-        newEventId &&
-        failure.statusCode === 409 &&
-        (await this.getEvent(newEventId).catch(() => null))
-      ) {
-        return this.updateEvent(newEventId, request.updates);
-      }
-      throw failure;
+      const stored =
+        newEventId && failure.statusCode === 409
+          ? await this.getEvent(newEventId).catch(() => null)
+          : null;
+      if (!newEventId || !stored) throw failure;
+      // That try can have ended before its guests were stored; the server mails only those it did not have yet.
+      const invited = request.updates.invited ?? stored.invited;
+      const inviting = invitingGuests(request.updates, (email) => Boolean(invited?.includes(email)));
+      return warnOfGuestsLeftOut(
+        await this.updateEvent(newEventId, inviting),
+        inviting.participants,
+      );
     }
   }
 
@@ -2125,7 +2180,6 @@ export class CalendarApiService {
               allDay: Boolean(content.allDay),
               timezone: content.timezone,
               recurrence: content.recurrence,
-              participants: content.participants,
               encryptedContent: payload.encryptedContent,
               encryptionKeyVersion: payload.encryptionKeyVersion,
             }) as EncryptedIcsImportEvent;

@@ -200,8 +200,9 @@ describe("useCreateEventMutation", () => {
     const conflict = Object.assign(new Error("Resource already exists"), { name: "ApiError", statusCode: 409 });
     mockApi.createEvent.mockRejectedValue(conflict);
     mockApi.updateEvent.mockResolvedValue({ ...event, id: "new-1", title: "New" });
-    await act(async () => probe.create.mutateAsync(draft));
-    expect(mockApi.updateEvent).toHaveBeenCalledWith("new-1", draft.request);
+    const guest = { email: "guest@example.com", role: "attendee" as const };
+    await act(async () => probe.create.mutateAsync({ ...draft, request: { ...draft.request, participants: [guest] } }));
+    expect(mockApi.updateEvent).toHaveBeenCalledWith("new-1", { ...draft.request, participants: [{ ...guest, invite: true }] });
     expect(onFailed).not.toHaveBeenCalled();
     expect(shown("new-1")?.title).toBe("New");
   });

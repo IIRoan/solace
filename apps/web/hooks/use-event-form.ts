@@ -733,6 +733,7 @@ export function useEventForm({
         displayName: participant.displayName?.trim() || undefined,
         role: participant.role,
         status: participant.status,
+        ...(participant.invite ? { invite: true as const } : {}),
       })),
     } satisfies Omit<CalendarEvent, "participants"> & {
       participants: EventParticipantInput[];

@@ -33,6 +33,9 @@ const runtimeEnvironment = getNativeRuntimeEnvironment();
 export const API_BASE_URL = runtimeEnvironment.apiUrl;
 export const APP_BASE_URL = runtimeEnvironment.appUrl;
 
+/** The encrypted search index, in the cache root. */
+export const TITLE_INDEX_FILE = "solace-private-title-index.json";
+
 /** Secure-store keys used throughout the app. */
 export const SECURE_STORE_KEYS = {
   E2EE_DEVICE_ID: "E2EE_DEVICE_ID",
@@ -47,7 +50,7 @@ export const SECURE_STORE_KEYS = {
   /** User id of an account created on this device that was not yet offered a recovery kit; cleared on sign-out. */
   NEW_ACCOUNT_USER_ID: "NEW_ACCOUNT_USER_ID",
   PUSH_TOKEN: "PUSH_TOKEN",
-  /** Login password persisted for mail vault decryption. Cleared on sign-out. */
+  /** Login password older versions stored; only ever deleted. */
   MAIL_VAULT_PASSWORD: "MAIL_VAULT_PASSWORD",
   /** Backend-precomputed argon2id vault key (32 bytes, base64url), avoiding a JS-thread KDF; cleared on sign-out. */
   MAIL_VAULT_DERIVED_KEY: "MAIL_VAULT_DERIVED_KEY",
@@ -67,4 +70,6 @@ export const SECURE_STORE_KEYS = {
   MAIL_OFFLINE_CACHE_KEY: "MAIL_OFFLINE_CACHE_KEY",
   MAIL_TRUST_ESTABLISHMENT: "MAIL_TRUST_ESTABLISHMENT",
   SEARCH_INDEX_ENABLED: "SEARCH_INDEX_ENABLED",
+  /** Set once every item has its keychain class and the install file exists; outlives an uninstall, which the file does not. */
+  KEYCHAIN_SORTED: "KEYCHAIN_SORTED",
 } as const;

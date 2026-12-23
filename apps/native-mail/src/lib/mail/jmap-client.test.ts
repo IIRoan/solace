@@ -732,6 +732,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
         "header:Authentication-Results:asText:all",
         "header:X-Solace-SimpleLogin:asText",
       ]));
+      if (get.properties.includes("bodyValues")) expect(get.properties).toContain("header:Auto-Submitted:asText");
     }
   });
 
@@ -872,6 +873,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     expect(rowGet.properties).not.toContain("bodyValues");
     expect(rowGet).not.toHaveProperty("fetchAllBodyValues");
     expect(detailGet.properties).toContain("bodyValues");
+    expect(detailGet.properties).toContain("header:Auto-Submitted:asText");
     expect(detailGet).toMatchObject({ fetchAllBodyValues: true });
   });
 

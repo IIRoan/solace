@@ -9,7 +9,7 @@ import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
 
 const icsContent =
-  "BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:Private calendar\nBEGIN:VEVENT\nUID:private@example.com\nDTSTART:20260601T090000Z\nDTEND:20260601T100000Z\nSUMMARY:Secret title\nDESCRIPTION:Secret notes\nLOCATION:Secret place\nEND:VEVENT\nEND:VCALENDAR";
+  "BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:Private calendar\nBEGIN:VEVENT\nUID:private@example.com\nDTSTART:20260601T090000Z\nDTEND:20260601T100000Z\nSUMMARY:Secret title\nDESCRIPTION:Secret notes\nLOCATION:Secret place\nORGANIZER;CN=Secret Boss:mailto:boss@secret.example\nATTENDEE:mailto:private@example.com\nEND:VEVENT\nEND:VCALENDAR";
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -25,7 +25,7 @@ class EncryptingProvider extends NoopE2eeProvider {
   async attachEventEncryptionShadow<
     T extends CreateEventRequest | UpdateEventRequest,
   >(request: T, eventId: string) {
-    const { title, description, location, ...rest } = request;
+    const { title, description, location, attendees: _attendees, ...rest } = request;
     return {
       ...rest,
       encryptedContent: `ciphertext:${eventId}`,
@@ -69,6 +69,7 @@ describe("encrypted ICS import", () => {
     expect(entry?.encryptedContent).toBe(`ciphertext:${entry?.id}`);
     for (const secret of [
       "Secret",
+      "secret",
       "private",
       "icsContent",
       "invitationContent",

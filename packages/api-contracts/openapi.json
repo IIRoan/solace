@@ -4841,12 +4841,6 @@
           "occurrenceDate": {
             "$ref": "#/components/schemas/Timestamp"
           },
-          "participants": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ParticipantInput"
-            }
-          },
           "recurrence": {
             "type": "string",
             "description": "A recurrence rule object as JSON text."

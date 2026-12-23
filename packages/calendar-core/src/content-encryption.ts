@@ -69,18 +69,22 @@ export const EVENT_CONTENT_FIELDS = [
   "location",
   "color",
   "categoryId",
+  "invited",
+  "attendees",
 ] as const;
 export type EventContentField = (typeof EVENT_CONTENT_FIELDS)[number];
 
-function hasText(value: unknown): boolean {
-  return typeof value === "string" && value.trim().length > 0;
+function hasContent(value: unknown): boolean {
+  return typeof value === "string"
+    ? value.trim().length > 0
+    : Array.isArray(value) && value.length > 0;
 }
 
 /** Event content fields that carry non-empty plaintext in a request body. */
 export function findPlaintextEventContentFields(
   body: Partial<Record<EventContentField, unknown>>,
 ): EventContentField[] {
-  return EVENT_CONTENT_FIELDS.filter((field) => hasText(body[field]));
+  return EVENT_CONTENT_FIELDS.filter((field) => hasContent(body[field]));
 }
 
 /** Transient plaintext for invitation mail to non-Solace participants; the server never persists it. */

@@ -77,7 +77,7 @@ describe("RestrictedHttpsListenerPlanTests", () => {
     assert.equal(listeners.find(({ name }) => name === "http")?.useTls, false);
   });
 
-  it("the HTTPS listener admits only public paths", () => {
+  it("the HTTPS listener admits only public paths and no mailbox sign-in", () => {
     assert.equal(rule.else, "200");
     const conditions = Object.values(rule.match);
     assert.equal(conditions.length, 1);
@@ -85,8 +85,6 @@ describe("RestrictedHttpsListenerPlanTests", () => {
     assert.equal(then, "404");
     assert.ok(expression.startsWith("listener == 'https' && (!("), expression);
     for (const path of [
-      "'/jmap'",
-      "'/jmap/'",
       "'/.well-known/'",
       "'/api/discover'",
       "'/mail/config-v1.1.xml'",
@@ -98,7 +96,7 @@ describe("RestrictedHttpsListenerPlanTests", () => {
     for (const unsafe of ["'/../'", "'/./'", "'//'", "'%2e'", "'%2E'", "'%2f'", "'%2F'"]) {
       assert.ok(expression.includes(`contains(url, ${unsafe})`), unsafe);
     }
-    for (const path of ["/admin", "/login", "/api/principal", "/auth", "/account", "/oauth", "/device"]) {
+    for (const path of ["/jmap", "/admin", "/login", "/api/principal", "/auth", "/account", "/oauth", "/device"]) {
       assert.ok(!expression.includes(`'${path}`), path);
     }
   });

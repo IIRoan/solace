@@ -121,6 +121,20 @@ it("never writes back a stale record when sign-out cleanup overlaps an envelope 
   });
 });
 
+it("deletes only the listed devices, and never one that may hold the only keys", async () => {
+  disk = new Map([
+    ["user-1", { userId: "user-1", deviceId: "old", envelopeSalt: "salt" }],
+    ["user-2", { userId: "user-2", deviceId: "new", envelopeSalt: "salt" }],
+    ["user-3", { userId: "user-3", deviceId: "only-copy" }],
+  ]);
+
+  await deleteRecoverableE2eeDevices(["old", "only-copy"]);
+  expect([...disk.keys()]).toEqual(["user-2", "user-3"]);
+
+  await deleteRecoverableE2eeDevices();
+  expect([...disk.keys()]).toEqual(["user-3"]);
+});
+
 it("keeps a binding marker committed by another tab while replacing the device", async () => {
   const record: StoredE2eeDeviceRecord = {
     userId: "user-1",

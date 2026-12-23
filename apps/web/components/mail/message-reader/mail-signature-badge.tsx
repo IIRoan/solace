@@ -23,6 +23,7 @@ export function MailSignatureBadge({ controller, view }: {
       senderEmail={view.senderEmail}
       readState={props.readState ?? "pending"}
       messageContext={resolveMailMessageContext(view.message, props.mailboxes)}
+      message={view.message}
     />
   );
 }

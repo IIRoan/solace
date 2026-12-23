@@ -1,5 +1,6 @@
 import { COOKIE_STORE_KEY, BA_CHUNK_MARKER } from "./auth-storage-keys";
 import * as SecureStore from "expo-secure-store";
+import { DEVICE_ONLY } from "./secure-store-chunked";
 
 function isLegacyChunkMeta(raw: string): boolean {
   return /^\d+$/.test(raw);
@@ -45,7 +46,7 @@ function healCookieJar(baseKey: string): void {
       return;
     }
 
-    SecureStore.setItem(baseKey, joined);
+    SecureStore.setItem(baseKey, joined, DEVICE_ONLY);
     deleteSecureKey(`${baseKey}_0`);
     deleteSecureKey(`${baseKey}.0`);
     return;
