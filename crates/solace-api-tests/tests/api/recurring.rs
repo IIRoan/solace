@@ -2419,7 +2419,7 @@ async fn reminders_follow_a_moved_series_and_the_occurrence_dragged_with_it() {
                 &format!("/api/notifications/event/{id}"),
                 json!({
                     "notifications": [{
-                        "notificationType": "push",
+                        "notificationType": "email",
                         "minutesBefore": 10,
                         "isEnabled": true,
                         "encryptedLead": lead,
@@ -2471,7 +2471,7 @@ async fn a_series_moved_into_the_past_and_back_keeps_its_reminder() {
             &format!("/api/notifications/event/{}", series.id),
             json!({
                 "notifications": [{
-                    "notificationType": "push",
+                    "notificationType": "email",
                     "minutesBefore": 10,
                     "isEnabled": true,
                     "encryptedLead": lead,
