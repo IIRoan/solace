@@ -11,10 +11,12 @@ import {
   kitDropToVisibleDate,
   shouldCommitDragVisibleDate,
   toKitPageDate,
+  type KitDroppedEvent,
   type KitEventMove,
   type KitResizeEdge,
   type TimelineKitView,
 } from "./calendar-kit-adapter";
+import { timelineActionDrop } from "./timeline-event-accessibility";
 
 /** Moves and resizes events and sweeps new ranges; a long press let go in place selects the event so its edges can be dragged. */
 export function useTimelineDrag({
@@ -54,7 +56,7 @@ export function useTimelineDrag({
   );
 
   const finishDrag = useCallback(
-    async (dropped: OnEventResponse | SelectedEventType, edge?: KitResizeEdge) => {
+    async (dropped: OnEventResponse | SelectedEventType | KitDroppedEvent, edge?: KitResizeEdge) => {
       const dragged = dragOriginalRef.current;
       isDraggingRef.current = false;
       dragOriginalRef.current = null;
@@ -98,6 +100,18 @@ export function useTimelineDrag({
     [finishDrag],
   );
 
+  /** A screen reader's way to drag: the same drop, so the same questions, limits and Undo. */
+  const handleEventAction = useCallback(
+    (eventId: string, actionName: string) => {
+      const event = eventsById.get(eventId);
+      const drop = event && timelineActionDrop(event, actionName, timezone);
+      if (!drop) return;
+      clearSelection();
+      return finishDrag(drop.dropped, drop.edge);
+    },
+    [clearSelection, eventsById, finishDrag, timezone],
+  );
+
   const handleDragCreateStart = useCallback(() => {
     isDraggingRef.current = true;
     setSelectedId(null);
@@ -120,6 +134,7 @@ export function useTimelineDrag({
     handleDragEventEnd,
     handleResizeStart,
     handleResizeEnd,
+    handleEventAction,
     handleDragCreateStart,
     handleDragCreateEnd,
   };

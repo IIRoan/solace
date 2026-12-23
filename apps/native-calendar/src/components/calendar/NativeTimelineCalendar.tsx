@@ -162,6 +162,7 @@ export const NativeTimelineCalendar = forwardRef<
     handleDragEventEnd,
     handleResizeStart,
     handleResizeEnd,
+    handleEventAction,
     handleDragCreateStart,
     handleDragCreateEnd,
   } = useTimelineDrag({
@@ -269,10 +270,11 @@ export const NativeTimelineCalendar = forwardRef<
         narrow={view === "week"}
         timezone={resolvedTimezone}
         timeFormat={timeFormat}
-        onEventPress={onEventPress}
+        onEventPress={handlePressEvent}
+        onEventAction={handleEventAction}
       />
     ),
-    [eventsById, onEventPress, resolvedTimezone, timeFormat, view],
+    [eventsById, handleEventAction, handlePressEvent, resolvedTimezone, timeFormat, view],
   );
 
   const renderEvent = useCallback(
