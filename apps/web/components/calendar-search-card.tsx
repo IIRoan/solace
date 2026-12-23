@@ -144,6 +144,12 @@ function SearchMessage({ searching, loading, query }: { searching: boolean; load
   );
 }
 
+function describeResults({ searching, loading, retry, rowCount }: ReturnType<typeof useCalendarSearch>): string {
+  if (!searching || retry) return "";
+  if (rowCount === 0) return loading ? "Searching…" : "No results";
+  return rowCount === 1 ? "1 result" : `${rowCount} results`;
+}
+
 /** What the search card holds, under the toolbar on wide windows and in a drawer on phones. */
 export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
   const search = useCalendarSearch({ onClose });
@@ -164,15 +170,6 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
   const optionId = (index: number) => `${idPrefix}-option-${index}`;
   const firstPastKey = search.days.find((day) => day.past)?.key;
   const { retry } = search;
-  const status = !search.searching || retry
-    ? ""
-    : search.rowCount === 0
-      ? search.loading
-        ? "Searching…"
-        : "No results"
-      : search.rowCount === 1
-        ? "1 result"
-        : `${search.rowCount} results`;
 
   useEffect(() => {
     listRef.current
@@ -221,7 +218,7 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
         )}
       </div>
       <p role="status" className="sr-only">
-        {status}
+        {describeResults(search)}
       </p>
       {search.rowCount > 0 ? (
         <div

@@ -20,6 +20,8 @@ describe("mailErrorMessage", () => {
     expect(mailErrorMessage(new Error("Review this person's new key first."), FALLBACK)).toBe("Review this person's new key first.");
     const refused = { error: "Conflict", code: "CONFLICT", message: "That mailbox name is taken.", statusCode: 409 };
     expect(mailErrorMessage(refused, FALLBACK)).toBe("That mailbox name is taken.");
+    const own = { error: "Unknown Error", message: "Sign in again to answer this invitation.", statusCode: 500 };
+    expect(mailErrorMessage(own, FALLBACK)).toBe(own.message);
   });
 
   it.each([
@@ -49,6 +51,7 @@ describe("mailErrorMessage", () => {
       "the mail server through the API",
       { error: "Upstream Service Error", code: "UPSTREAM_SERVICE", message: "Stalwart request failed.", statusCode: 503 },
     ],
+    ["a gateway in front of the API", { error: "HTTP Error", message: "upstream connect error, reset reason: 111", statusCode: 503 }],
     ["nothing readable", undefined],
   ])("never shows what came from %s", (_source, error) => {
     expect(mailErrorMessage(error, FALLBACK)).toBe(FALLBACK);

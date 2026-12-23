@@ -1,4 +1,4 @@
-import { isApiError } from "./api-error";
+import { isApiError, isForeignAnswer } from "./api-error";
 import { getErrorMessage, isConnectionFailure } from "./calendar-helpers";
 import { MailServerError } from "./mail-jmap-validation";
 import * as z from "./zod";
@@ -28,6 +28,7 @@ function isTechnical(error: unknown): boolean {
     error instanceof z.ZodError ||
     (typeof DOMException !== "undefined" && error instanceof DOMException) ||
     (error instanceof Error && OPENPGP_FAILURE.test(error.message)) ||
+    isForeignAnswer(error) ||
     // The API passes on what the mail server told it under this code.
     (isApiError(error) && error.code === "UPSTREAM_SERVICE")
   );

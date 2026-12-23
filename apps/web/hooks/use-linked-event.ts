@@ -1,37 +1,67 @@
-import { useEffect, useEffectEvent, useRef } from "react";
-import { isEventNotFoundError } from "@workspace/calendar-core";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { isEventNotFoundError, type CalendarEvent } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { toast } from "@workspace/ui/lib/toast";
 
 const log = createLogger("linked-event");
 
-function openLinkedEvent(eventId: string, openEvent: (eventId: string) => Promise<void>) {
-  openEvent(eventId).catch((error: unknown) => {
-    log.error("Failed to open a linked event:", error);
-    if (isEventNotFoundError(error)) {
-      toast.error("This event is no longer in your calendar.");
-      return;
-    }
-    toast.error("Couldn't open the event", {
-      description: "Check your connection and try again.",
-      action: { label: "Try again", onClick: () => openLinkedEvent(eventId, openEvent) },
-    });
-  });
-}
-
-/** Opens the event a link names once Calendar is ready, and offers another try when it doesn't load. */
-export function useLinkedEvent(
-  eventId: string | null | undefined,
-  ready: boolean,
-  openEvent: (eventId: string) => Promise<void>,
-) {
+/** Shows the event a link names once Calendar is ready, and offers another try when it doesn't load. */
+export function useLinkedEvent({
+  eventId,
+  ready,
+  load,
+  show,
+}: {
+  eventId: string | null | undefined;
+  ready: boolean;
+  load: (eventId: string) => Promise<CalendarEvent>;
+  show: (event: CalendarEvent) => void;
+}) {
   const handledEventIdRef = useRef<string | null>(null);
-
-  const open = useEffectEvent((id: string) => openLinkedEvent(id, openEvent));
+  const offerRef = useRef<string | number | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
+  const read = useEffectEvent(load);
+  // Loading takes a while, and what is open by then decides whether showing it has to ask first.
+  const present = useEffectEvent(show);
 
   useEffect(() => {
     if (!eventId || !ready || handledEventIdRef.current === eventId) return;
-    handledEventIdRef.current = eventId;
-    open(eventId);
-  }, [eventId, ready]);
+    let left = false;
+    const settle = (finish: () => void) => {
+      if (left) return;
+      handledEventIdRef.current = eventId;
+      finish();
+    };
+    const fail = (error: unknown) => {
+      log.error("Failed to open a linked event:", error);
+      if (isEventNotFoundError(error)) {
+        toast.error("This event is no longer in your calendar.");
+        return;
+      }
+      const tryAgain = () => {
+        handledEventIdRef.current = null;
+        setAttempt((count) => count + 1);
+      };
+      offerRef.current = toast.error("Couldn't open the event", {
+        description: "Check your connection and try again.",
+        action: { label: "Try again", onClick: tryAgain },
+      });
+    };
+    read(eventId).then(
+      (event) => settle(() => present(event)),
+      (error: unknown) => settle(() => fail(error)),
+    );
+    return () => {
+      left = true;
+    };
+  }, [eventId, ready, attempt]);
+
+  // Its Try again would open the event the next link names.
+  useEffect(
+    () => () => {
+      if (offerRef.current !== undefined) toast.dismiss(offerRef.current);
+      offerRef.current = undefined;
+    },
+    [eventId],
+  );
 }

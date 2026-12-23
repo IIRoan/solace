@@ -52,7 +52,8 @@ function useSearchSuggestionsOpen(searching: boolean) {
   return { shown: open && !searching, open: () => setOpen(true), close: () => setOpen(false), handleRegionBlur };
 }
 
-function MailSearchState({ loading, query, mailbox }: { loading: boolean; query: string; mailbox: string }) {
+function MailSearchState({ loading, query, mailbox, onRetry }: { loading: boolean; query: string; mailbox: string; onRetry: (() => void) | undefined }) {
+  if (onRetry) return <LoadError title="Couldn't search your mail" onRetry={onRetry} />;
   if (loading) {
     return <div className="flex flex-1 items-center justify-center p-8"><p className="text-sm text-muted-foreground">Searching…</p></div>;
   }
@@ -384,10 +385,8 @@ export function MailAppListColumn({
         <div ref={listBodyRef} className="relative flex min-h-0 flex-1 flex-col">
           {suggestions.shown ? <MailAppListSearchSuggestions controller={controller} /> : null}
           <div className="flex min-h-0 flex-1 flex-col" inert={suggestions.shown}>
-            {retryFailedSearch ? (
-              <LoadError title="Couldn't search your mail" onRetry={retryFailedSearch} />
-            ) : showSearchLoadingState || (searchActive && shownCount === 0) ? (
-              <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} />
+            {showSearchLoadingState || (searchActive && shownCount === 0) ? (
+              <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} onRetry={retryFailedSearch} />
             ) : (
               <MessageList
                 key={activeMailbox.selectedMailboxId ?? "mailbox-list"}

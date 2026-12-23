@@ -161,4 +161,17 @@ describe("EventCalendar right-click menu", () => {
       { mode: "modal", eventViewMode: "duplicate" },
     );
   });
+
+  it("keeps the toolbar beside the error for dates that could not be loaded, so others can be opened", async () => {
+    await act(async () => {
+      root.render(
+        <CalendarProvider defaultView="agenda">
+          <EventCalendar timeFormat="24h" events={[eventFixture()]} loadError={<p role="alert">Not loaded</p>} />
+        </CalendarProvider>,
+      );
+    });
+    expect(container.querySelector("[role='alert']")?.textContent).toBe("Not loaded");
+    expect(container.textContent).not.toContain("Planning");
+    expect(container.querySelector("button[aria-label='Previous']")).not.toBeNull();
+  });
 });

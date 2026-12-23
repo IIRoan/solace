@@ -37,6 +37,7 @@ import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { useLinkedEvent } from "@/hooks/use-linked-event";
 import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { RecurringScopeModal } from "@/components/command-palette/recurring-scope-modal";
+import { LoadError } from "@/components/load-error";
 import { RiftboundCalendarSync } from "@/components/riftbound-calendar-sync";
 import { useFeedSyncWhileOpen } from "@/hooks/use-subscriptions";
 import { calendarApiService } from "@/lib/calendar-api-service";
@@ -102,12 +103,16 @@ function CalendarSearchParamHandlers() {
   const calendarData = useSharedCalendarData();
   const handledPaletteRef = useRef<string | null>(null);
 
-  useLinkedEvent(eventId, !isPending && Boolean(session?.user), async (id) => {
-    const event =
+  useLinkedEvent({
+    eventId,
+    ready: !isPending && Boolean(session?.user),
+    load: async (id) =>
       calendarData.events.find((candidate) => candidate.id === id) ??
-      (await calendarApiService.getEvent(id));
-    if (event.start) calendarData.setMonth(new Date(event.start));
-    openEventEditor(event, { eventViewMode: "view" });
+      calendarApiService.getEvent(id),
+    show: (event) => {
+      if (event.start) calendarData.setMonth(new Date(event.start));
+      openEventEditor(event, { eventViewMode: "view" });
+    },
   });
 
   useEffect(() => {
@@ -217,7 +222,11 @@ function MobileLayoutContent() {
         events={transformedEvents}
         loading={settingsLoading}
         eventsLoading={calendarData.eventsLoading}
-        error={calendarData.error}
+        loadError={
+          calendarData.loadFailed ? (
+            <LoadError title="Couldn't load your calendar" onRetry={calendarData.retryLoad} />
+          ) : null
+        }
         onMoveEvent={moveEvent}
         showWeekNumbers={settings?.showWeekNumbers}
         compactView={settings?.compactView}

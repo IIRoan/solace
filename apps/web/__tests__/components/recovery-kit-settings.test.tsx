@@ -140,9 +140,19 @@ it("closes on Escape only until a kit is asked for, and on leaving the page asks
   expect(dialog()?.textContent).toContain(MOCK_RECOVERY_KEY);
   expect(leavingAsks()).toBe(true);
 
+  const palette = jest.fn();
+  document.addEventListener("keydown", palette);
+  const pressPaletteShortcut = () =>
+    dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }));
+  pressPaletteShortcut();
+  expect(palette).not.toHaveBeenCalled();
+
   await click(dialog()?.querySelector("[role='checkbox']") ?? undefined);
   await click(button("Done"));
   expect(leavingAsks()).toBe(false);
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true }));
+  expect(palette).toHaveBeenCalledTimes(1);
+  document.removeEventListener("keydown", palette);
 });
 
 it("can be closed again after the password was refused", async () => {

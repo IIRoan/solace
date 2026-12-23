@@ -238,7 +238,8 @@ export function useCalendarEventsLoader(
     events: eventsQuery.data ?? [],
     // isLoading is false for disabled queries, so the overlay would dismiss before the first month fetch starts.
     eventsLoading: !activeMonth || eventsQuery.isPending,
-    eventsError: eventsQuery.error,
+    /** The month was never loaded; one that is shown stays on screen when reading it again fails. */
+    eventsFailed: eventsQuery.isLoadingError,
     subscribeToCachedEvents,
     setMonth,
     refetchEvents,

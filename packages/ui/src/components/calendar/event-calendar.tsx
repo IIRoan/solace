@@ -1,6 +1,12 @@
 "use client";
 
-import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useDeferredValue,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createLogger } from "@workspace/logger";
 import {
   getCalendarViewAnimationKey,
@@ -9,7 +15,6 @@ import {
   resolveTimezone,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { RefreshCw } from "lucide-react";
 import { toast } from "@workspace/ui/lib/toast";
 
 import { useCalendarContext } from "./calendar-context";
@@ -35,7 +40,6 @@ import { useEventCalendarContextMenu } from "./use-event-calendar-context-menu";
 import { addMinutesToDate } from "./utils";
 import type { CalendarEvent } from "./types";
 import { cn } from "@workspace/ui/lib/utils";
-import { Button } from "@workspace/ui/components/ui/button";
 import { ErrorBoundary } from "@workspace/ui/components/ui/error-boundary";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks/use-prefers-reduced-motion";
 import { slideFadeIn } from "@workspace/ui/lib/motion";
@@ -45,16 +49,13 @@ const log = createLogger("event-calendar");
 const EMPTY_CALENDAR_EVENTS: CalendarEvent[] = [];
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
 
-function reloadWindow() {
-  window.location.reload();
-}
-
 export interface EventCalendarProps {
   className?: string;
   events?: CalendarEvent[];
   loading?: boolean;
   eventsLoading?: boolean;
-  error?: { message?: string } | null;
+  /** Takes the place of the events when they could not be loaded; the toolbar stays. */
+  loadError?: ReactNode;
   onMoveEvent?: MoveCalendarEvent;
   /** Asks the app to confirm and delete an event; the calendar never deletes without that prompt. */
   onEventDeleteRequest?: (event: CalendarEvent) => void;
@@ -87,7 +88,7 @@ export function EventCalendar({
   events = EMPTY_CALENDAR_EVENTS,
   loading = false,
   eventsLoading = false,
-  error = null,
+  loadError,
   onMoveEvent = async () => null,
   onEventDeleteRequest,
   showWeekNumbers = false,
@@ -178,7 +179,7 @@ export function EventCalendar({
       onSearch: search ? () => search.onOpenChange(true) : undefined,
       onHelp: () => setShortcutsHelpOpen(true),
     },
-    keyboardShortcuts && !loading && !error,
+    keyboardShortcuts && !loading,
   );
 
   const calendarViewKey = getCalendarViewAnimationKey(
@@ -187,7 +188,7 @@ export function EventCalendar({
     weekStartDay,
     resolvedTimezone,
   );
-  const canAnimateCalendar = !loading && !error;
+  const canAnimateCalendar = !loading && !loadError;
 
   useLayoutEffect(() => {
     const node = viewStageRef.current;
@@ -261,21 +262,6 @@ export function EventCalendar({
     );
   }
 
-  if (error) {
-    return (
-      <div className={cn("flex items-center justify-center rounded-sheet bg-card", className)}>
-        <div className="text-center">
-          <p className="text-destructive mb-2">Failed to load calendar</p>
-          <p className="text-sm text-muted-foreground">{error.message}</p>
-          <Button variant="outline" className="mt-4" onClick={reloadWindow}>
-            <RefreshCw className="size-4 mr-2" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <ErrorBoundary
       onError={(caughtError, errorInfo) => {
@@ -320,21 +306,23 @@ export function EventCalendar({
             view={view}
             weekStartDay={weekStartDay}
           />
-          <EventCalendarViewStage
-            compactView={compactView}
-            currentDate={currentDate}
-            events={deferredEvents}
-            onEventCreate={handleEventCreate}
-            onEventSelect={handleEventSelect}
-            showWeekNumbers={showWeekNumbers}
-            stageKey={calendarViewKey}
-            stageRef={viewStageRef}
-            timeFormat={timeFormat}
-            timezone={timezone}
-            view={view}
-            weekStartDay={weekStartDay}
-            workingDays={workingDays}
-          />
+          {loadError ?? (
+            <EventCalendarViewStage
+              compactView={compactView}
+              currentDate={currentDate}
+              events={deferredEvents}
+              onEventCreate={handleEventCreate}
+              onEventSelect={handleEventSelect}
+              showWeekNumbers={showWeekNumbers}
+              stageKey={calendarViewKey}
+              stageRef={viewStageRef}
+              timeFormat={timeFormat}
+              timezone={timezone}
+              view={view}
+              weekStartDay={weekStartDay}
+              workingDays={workingDays}
+            />
+          )}
         </CalendarDndProvider>
       </div>
 

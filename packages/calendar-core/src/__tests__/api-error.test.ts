@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
 import {
+  CLIENT_ERROR,
   isEventNotFoundError,
+  isForeignAnswer,
   isInvalidField,
   isNetworkError,
   isPasskeyStepUpRequiredError,
@@ -44,6 +46,11 @@ describe("parseApiError", () => {
       message: "Short and stout",
       statusCode: 418,
     });
+  });
+
+  it("never takes a gateway's answer for an error of this client's own", () => {
+    const refused = answer(502, { error: CLIENT_ERROR, message: "upstream connection reset by peer" });
+    expect(isForeignAnswer(refused)).toBe(true);
   });
 
   it.each([

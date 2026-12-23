@@ -208,7 +208,9 @@ export interface UseCalendarDataReturn {
   calendarsLoading: boolean;
   categoriesLoading: boolean;
 
-  error: ApiError | null;
+  /** Something the calendar needs was never loaded; `retryLoad` asks for just that again. */
+  loadFailed: boolean;
+  retryLoad: () => void;
 
   refetchEvents: (dateRange?: DateRange) => Promise<void>;
   refetchCalendars: () => Promise<Calendar[]>;
@@ -254,7 +256,7 @@ export function useCalendarData(
   const {
     events,
     eventsLoading,
-    eventsError,
+    eventsFailed,
     setMonth,
     refetchEvents,
     prefetchRange,
@@ -463,6 +465,13 @@ export function useCalendarData(
     return res.data || [];
   };
 
+  const retryLoad = () => {
+    const failedLists = [calendarsQuery, categoriesQuery].filter((query) => query.isLoadingError);
+    const reads = failedLists.map((query): Promise<unknown> => query.refetch());
+    if (eventsFailed) reads.push(refetchEvents());
+    Promise.all(reads).catch(() => undefined);
+  };
+
   const createEvent = (event: CreateEventRequest) => createEventMutation.mutateAsync(event);
 
   const updateEvent = (id: string, event: UpdateEventRequest) =>
@@ -504,7 +513,9 @@ export function useCalendarData(
     calendarsLoading: calendarsQuery.isLoading,
     categoriesLoading: categoriesQuery.isLoading,
 
-    error: eventsError || calendarsQuery.error || categoriesQuery.error,
+    // Events show without their categories, as on native.
+    loadFailed: eventsFailed || calendarsQuery.isLoadingError,
+    retryLoad,
 
     refetchEvents,
     refetchCalendars,

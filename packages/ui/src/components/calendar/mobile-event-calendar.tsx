@@ -1,12 +1,11 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { createLogger } from "@workspace/logger";
 import { resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
-import { RefreshCw } from "lucide-react";
 import { toast } from "@workspace/ui/lib/toast";
 
 import { cn } from "@workspace/ui/lib/utils";
-import { Button } from "@workspace/ui/components/ui/button";
 import { ErrorBoundary } from "@workspace/ui/components/ui/error-boundary";
 import { useCalendarContext } from "./calendar-context";
 import { CalendarDndProvider } from "./calendar-dnd-context";
@@ -30,17 +29,14 @@ const log = createLogger("mobile-calendar");
 const EMPTY_CALENDAR_EVENTS: CalendarEvent[] = [];
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
 
-function reloadWindow() {
-  window.location.reload();
-}
-
 export interface MobileEventCalendarProps {
   className?: string;
   currentDateOverride?: Date;
   events?: CalendarEvent[];
   loading?: boolean;
   eventsLoading?: boolean;
-  error?: { message?: string } | null;
+  /** Takes the place of the events when they could not be loaded. */
+  loadError?: ReactNode;
   onMoveEvent?: MoveCalendarEvent;
   showWeekNumbers?: boolean;
   compactView?: boolean;
@@ -66,7 +62,7 @@ export function MobileEventCalendar({
   className,
   events = EMPTY_CALENDAR_EVENTS,
   loading = false,
-  error = null,
+  loadError,
   onMoveEvent = async () => null,
   showWeekNumbers = false,
   compactView = false,
@@ -123,20 +119,7 @@ export function MobileEventCalendar({
     );
   }
 
-  if (error) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <p className="text-destructive mb-2">Failed to load calendar</p>
-          <p className="text-sm text-muted-foreground">{error.message}</p>
-          <Button variant="outline" className="mt-4" onClick={reloadWindow}>
-            <RefreshCw className="size-4 mr-2" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  if (loadError) return <div className="flex h-full">{loadError}</div>;
 
   return (
     <ErrorBoundary

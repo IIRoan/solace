@@ -15,6 +15,7 @@ import {
 } from "@workspace/ui/components/ui/dialog";
 import { toast } from "@workspace/ui/lib/toast";
 import { useRecoveryKit } from "@/hooks/use-recovery-kit";
+import { focusPassword } from "@/lib/focus-password";
 import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
 import { getAccountSettingsErrorMessage } from "./account-settings-utils";
 import {
@@ -299,14 +300,6 @@ function KitPasswordForm({
   );
 }
 
-/** Starts a dialog around the form in its password field. */
-export function focusPassword(event: Event) {
-  event.preventDefault();
-  if (event.currentTarget instanceof HTMLElement) {
-    event.currentTarget.querySelector("input")?.focus();
-  }
-}
-
 /** Creates a kit behind the current password; the key is shown once and never kept, so its dialog must stay open past the password stage. */
 export function RecoveryKitForm({
   cancelLabel,
@@ -324,8 +317,16 @@ export function RecoveryKitForm({
   useEffect(() => {
     if (!isKeyAtRisk) return;
     const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    // The palette's own shortcuts would close it, and this dialog with it.
+    const holdShortcuts = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey) event.stopPropagation();
+    };
     window.addEventListener("beforeunload", askBeforeLeaving);
-    return () => window.removeEventListener("beforeunload", askBeforeLeaving);
+    window.addEventListener("keydown", holdShortcuts, { capture: true });
+    return () => {
+      window.removeEventListener("beforeunload", askBeforeLeaving);
+      window.removeEventListener("keydown", holdShortcuts, { capture: true });
+    };
   }, [isKeyAtRisk]);
 
   const submit = (event: React.FormEvent) => {

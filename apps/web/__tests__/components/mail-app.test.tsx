@@ -266,7 +266,7 @@ const mockJmapClient = {
     jest.fn<
       (...args: Parameters<StalwartJmapClient["getMailboxMessageFlags"]>) => Promise<any>
     >(),
-  getThreadMessages: jest.fn<() => Promise<any>>(),
+  getThreadMessages: jest.fn<(session: unknown, threadId: string) => Promise<any>>(),
   getIdentities: jest.fn<() => Promise<any>>(),
   sendMessage:
     jest.fn<
@@ -289,7 +289,7 @@ const mockJmapClient = {
   updateMailboxSortOrders: jest
     .fn<() => Promise<any>>()
     .mockResolvedValue(undefined),
-  getBlobAsText: jest.fn<() => Promise<any>>(),
+  getBlobAsText: jest.fn<(session: unknown, blobId: string) => Promise<any>>(),
   bulkMoveToTrash: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMoveToMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMarkAsUnread: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
@@ -382,12 +382,12 @@ jest.mock("@workspace/ui/components/layout", () => ({
     primaryAction,
     onLogout,
   }: {
-    primaryAction: { label: string; onClick: () => void };
+    primaryAction?: { label: string; onClick: () => void };
     onLogout: () => void;
   }) => (
     <header>
       Mail and Calendar
-      <button onClick={primaryAction.onClick} aria-label={primaryAction.label} />
+      {primaryAction ? <button onClick={primaryAction.onClick} aria-label={primaryAction.label} /> : null}
       <button onClick={onLogout} aria-label="Sign out">
         Sign out
       </button>
@@ -1180,6 +1180,60 @@ describe("MailApp", () => {
     }
   });
 
+  it("reads an encrypted text that didn't download again, and never quotes the mail opened before it", async () => {
+    const encrypted = (id: string, subject: string, email: string) => ({
+      id,
+      threadId: `thread-${id}`,
+      subject,
+      from: [{ email }],
+      receivedAt: "2026-11-13T10:00:00Z",
+      bodyValues: {},
+      bodyStructure: {
+        type: "multipart/encrypted",
+        subParts: [
+          { type: "application/pgp-encrypted" },
+          { type: "application/octet-stream", blobId: `blob-${id}` },
+        ],
+      },
+    });
+    const messages = [encrypted("first", "First mail", "bob@solace.onl"), encrypted("second", "Second mail", "carol@solace.onl")];
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages, total: 2 });
+    mockJmapClient.getMessagesByIds.mockImplementation(async (_session: unknown, ids: string[]) =>
+      messages.filter(({ id }) => ids.includes(id)),
+    );
+    mockJmapClient.getThreadMessages.mockImplementation(async (_session: unknown, threadId: string) =>
+      messages.filter((message) => message.threadId === threadId),
+    );
+    mockWorkerClient.decryptMessage.mockImplementation(async ({ armoredMessage }: { armoredMessage: string }) => ({
+      plaintext: `Text of ${armoredMessage}`,
+      hasVerifiedSignature: false,
+      signatureVerificationState: "not_signed",
+    }));
+    let offline = false;
+    mockJmapClient.getBlobAsText.mockImplementation(async (_session: unknown, blobId: string) => {
+      if (offline) throw new TypeError("fetch failed");
+      return blobId;
+    });
+    const shown = () => container.querySelector("output[data-signature]")?.textContent;
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Second mail"));
+    await clickButton("First mail");
+    await waitForExpectation(() => expect(shown()).toBe("Text of blob-first"));
+
+    offline = true;
+    await clickButton("Second mail");
+    await waitForExpectation(() => expect(container.textContent).toContain("Load body again"));
+    expect(shown()).toBe("");
+    await clickButton("Reply");
+    await waitForExpectation(() => expect(container.querySelector("textarea")).not.toBeNull());
+    expect(container.querySelector("textarea")?.value).not.toContain("blob-first");
+
+    offline = false;
+    await clickButton("Load body again");
+    await waitForExpectation(() => expect(shown()).toBe("Text of blob-second"));
+    expect(container.textContent).not.toContain("Load body again");
+  });
+
   it.each([true, false])("distinguishes an oversized signed message from a known sender's unsigned mail (signed=%s)", async (signed) => {
     const message = {
       id: "plain-mail", subject: "Known sender", from: [{ email: "known@example.test" }],
@@ -1554,6 +1608,9 @@ describe("MailApp", () => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't open your mailbox"),
     );
     expect(container.textContent).not.toContain("Loading…");
+    expect(container.textContent).toContain("Mail and Calendar");
+    await clickButton("Sign out");
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
 
     mockApi[request].mockImplementation(answer);
     await clickButton("Try again");
@@ -2996,9 +3053,15 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
     expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
     await waitForExpectation(() => expect(button.disabled).toBe(false));
+    const [first] = mockJmapClient.sendMessage.mock.calls;
+    mockJmapClient.uploadTextBlob.mockClear();
+    mockWorkerClient.encryptForRecipients.mockClear();
     await press();
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
     expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
+    expect(mockJmapClient.uploadTextBlob).not.toHaveBeenCalled();
+    expect(mockWorkerClient.encryptForRecipients).not.toHaveBeenCalled();
+    expect(mockJmapClient.sendMessage.mock.calls[1]?.[1].contentFingerprint).toBe(first?.[1].contentFingerprint);
   });
 
   it("keeps a replacement compose's fields when an older send finishes", async () => {
@@ -3072,8 +3135,11 @@ describe("MailApp", () => {
     expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
   });
 
-  it("asks to try an unanswered quick reply again in the same scope, without a draft it never had", async () => {
-    mockJmapClient.sendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
+  it("asks to try an unanswered quick reply again in the same scope, without a draft it never had or sealing it twice", async () => {
+    mockJmapClient.sendMessage.mockImplementationOnce(async (_session, input) => {
+      getMailSendAttemptStore("account").get(input.sendScope, "me@solace.test").mayHaveSubmitted = true;
+      throw new Error(UNKNOWN_SUBMISSION);
+    });
     await renderApp();
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
     const press = (label: string) =>
@@ -3084,10 +3150,12 @@ describe("MailApp", () => {
     await press("Encrypted hello");
     await press("Send reply");
     await waitForExpectation(() => expect(mockToastError.mock.calls.map(([message]) => message)).toEqual([UNKNOWN_SUBMISSION_WITHOUT_DRAFT]));
+    mockWorkerClient.encryptForRecipients.mockClear();
     await press("Send reply");
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
-    const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.sendScope);
-    expect(second).toBe(first);
+    const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => [input.sendScope, input.contentFingerprint]);
+    expect(second).toEqual(first);
+    expect(mockWorkerClient.encryptForRecipients).not.toHaveBeenCalled();
   });
 
   it("names a refused send and a failed folder load in its own words, never the mail server's", async () => {

@@ -17,6 +17,7 @@ import { CalendarEventPanel } from "./calendar-event-panel";
 import { useCommandPalette } from "./command-palette-context";
 import { RecurringScopeModal } from "./command-palette/recurring-scope-modal";
 import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
+import { LoadError } from "./load-error";
 import { useCalendarWorkspaceReady } from "@/components/calendar-workspace-ready";
 import { CalendarSearchCard, preloadCalendarSearch } from "./lazy-calendar-search";
 import {
@@ -76,7 +77,11 @@ export function CalendarWithData() {
           events={transformedEvents}
           loading={settingsLoading}
           eventsLoading={calendarData.eventsLoading}
-          error={calendarData.error}
+          loadError={
+            calendarData.loadFailed ? (
+              <LoadError title="Couldn't load your calendar" onRetry={calendarData.retryLoad} />
+            ) : null
+          }
           onMoveEvent={moveEvent}
           onEventDeleteRequest={requestDelete}
           showWeekNumbers={settings?.showWeekNumbers}

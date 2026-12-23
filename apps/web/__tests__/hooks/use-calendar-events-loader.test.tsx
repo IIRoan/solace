@@ -157,6 +157,28 @@ describe("useCalendarEventsLoader in the account time zone", () => {
     ).toEqual(["2026-03"]);
   });
 
+  it("counts a month as failed only until it was loaded once", async () => {
+    const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const start = new Date("2026-06-10T09:00:00Z");
+    const answer = mockGetEvents.getMockImplementation();
+    mockGetEvents.mockRejectedValue(new Error("Offline"));
+    renderLoader("UTC", true, start);
+    await settled();
+    expect(loader.current).toMatchObject({ eventsFailed: true, eventsLoading: false, events: [] });
+
+    serverEvents = [event("a", start, new Date("2026-06-10T10:00:00Z"))];
+    if (answer) mockGetEvents.mockImplementation(answer);
+    await act(async () => loader.current?.refetchEvents());
+    await settled();
+    expect(loader.current?.eventsFailed).toBe(false);
+
+    mockGetEvents.mockRejectedValue(new Error("Offline"));
+    await act(async () => loader.current?.refetchEvents());
+    await settled();
+    expect(loader.current?.eventsFailed).toBe(false);
+    expect(loader.current?.events.map(({ id }) => id)).toEqual(["a"]);
+  });
+
   it("refetches a month when the account zone changes", async () => {
     // Just after the Kiritimati-padded range of March, but inside the UTC-padded one.
     const edge = new Date("2026-04-07T12:00:00.000Z");

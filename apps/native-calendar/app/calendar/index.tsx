@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,8 +26,6 @@ import {
 } from "@/hooks/use-calendar-screen-queries";
 import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { AppScreen } from "@workspace/native-core/components/layout";
-import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
-import { LoadError } from "@workspace/native-core/components/ui/LoadError";
 import { CalendarScreenToolbar, ListsCard } from "@/components/lists/ListsPage";
 import { ListsSheet } from "@/components/lists/ListsSheet";
 import { useListsPage } from "@/hooks/use-lists-page";
@@ -35,6 +33,7 @@ import { CalendarDrawerSheet } from "@/components/calendar/CalendarDrawerSheet";
 import { CalendarAccountSheet } from "@/components/CalendarAccountSheet";
 import { CalendarsSheet } from "@/components/calendars/CalendarsSheet";
 import { CalendarBottomChrome } from "@/components/calendar/CalendarBottomChrome";
+import { CalendarLoadGate } from "@/components/calendar/CalendarLoadGate";
 import {
   CALENDAR_BAR_HEIGHT,
   calendarBottomChromeHeight,
@@ -262,7 +261,7 @@ export default function CalendarScreen() {
         }
       >
         <ListsCard lists={lists} style={styles.sheet}>
-          <CalendarLoadGate queries={screenQueries} events={eventsQuery} waiting={settingsFirstLoad} theme={theme}>
+          <CalendarLoadGate account={[settingsQuery, calendarsQuery]} events={eventsQuery} waiting={settingsFirstLoad}>
             {isTimelineCalendarView(activeView) ? (
               <NativeTimelineCalendar
                 ref={timelineRef}
@@ -334,43 +333,6 @@ export default function CalendarScreen() {
       />
     </>
   );
-}
-
-interface LoadedQuery {
-  isLoadingError: boolean;
-  refetch: () => Promise<unknown>;
-}
-
-/** Views wait for the account time zone so they never paint a day in the wrong zone first, and give way to an error that can be retried. */
-function CalendarLoadGate({
-  queries,
-  events,
-  waiting,
-  theme,
-  children,
-}: {
-  queries: readonly LoadedQuery[];
-  events: LoadedQuery;
-  waiting: boolean;
-  theme: ThemeTokens;
-  children: ReactNode;
-}) {
-  const failed = queries.filter((query) => query.isLoadingError);
-  if (failed.length > 0) {
-    return (
-      <LoadError
-        title={failed.every((query) => query === events) ? "Couldn't load these dates" : "Couldn't load your calendar"}
-        onRetry={() => {
-          // repo-rules-allow async-promise-handling: a refetch reports its failure on the query and never rejects.
-          for (const query of failed) void query.refetch();
-        }}
-      />
-    );
-  }
-  if (waiting) {
-    return <CenteredLoader theme={theme} size="small" color={theme.colors.mutedForeground} />;
-  }
-  return children;
 }
 
 function createStyles(theme: ThemeTokens) {

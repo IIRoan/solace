@@ -265,8 +265,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     enabled: Boolean(isEventReminderEmail && linkedCalendarEventId),
     // TanStack only runs queryFn while enabled, so linkedCalendarEventId is guaranteed set here.
     queryFn: () => calendarApiService.getEvent(linkedCalendarEventId!),
-    retry: (failureCount, error) =>
-      failureCount < 3 && !isEventNotFoundError(error),
+    retry: (failureCount, error) => failureCount < 1 && !isEventNotFoundError(error),
   });
   const linkedCalendarEvent = ((): LinkedCalendarEventState | null => {
     if (!isEventReminderEmail || !linkedCalendarEventId) {

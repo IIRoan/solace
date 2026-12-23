@@ -9,10 +9,8 @@ import {
   ConfirmationDialogContent,
   Dialog,
 } from "@workspace/ui/components/ui/dialog";
-import {
-  focusPassword,
-  RecoveryKitForm,
-} from "@/components/command-palette/recovery-kit-settings";
+import { RecoveryKitForm } from "@/components/command-palette/recovery-kit-settings";
+import { focusPassword } from "@/lib/focus-password";
 import { setNewAccount } from "@/lib/new-account";
 
 /** Closes only from its own buttons, because the recovery key inside is shown once. */

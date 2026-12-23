@@ -2,8 +2,8 @@
 
 import { useEffect } from "react";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
-import { LoadError } from "@/components/load-error";
 import { MailTrustReview } from "./mail-trust-review";
+import { MailboxUnavailable } from "./mailbox-unavailable";
 import { useMailApp } from "@/hooks/use-mail-app";
 import { useComposeDraftAutosave } from "@/hooks/use-compose-draft-autosave";
 import { useMailSyncedSettingsHydration } from "@/lib/mail/use-mail-synced-settings-hydration";
@@ -77,17 +77,7 @@ export function MailApp() {
     );
   }
 
-  if (mail.mailboxOpenFailed) {
-    return (
-      <main className="flex h-dvh bg-background">
-        <LoadError
-          title="Couldn't open your mailbox"
-          detail={mail.mailboxOpenFailureDetail}
-          onRetry={mail.retryOpenMailbox}
-        />
-      </main>
-    );
-  }
+  if (mail.mailboxOpenFailed) return <MailboxUnavailable mail={mail} />;
 
   return (
     <MailComposeProvider
