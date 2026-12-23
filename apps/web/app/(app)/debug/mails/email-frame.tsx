@@ -19,14 +19,14 @@ export function EmailFrame({ html }: { html: string }) {
     const iframe = iframeRef.current;
     if (!iframe) return;
 
-    function measure() {
+    const measure = () => {
       const doc = frameDocument(iframe);
       if (doc?.documentElement) {
         const h =
           doc.documentElement.scrollHeight || doc.body?.scrollHeight || 400;
         setHeight(h);
       }
-    }
+    };
 
     iframe.addEventListener("load", measure);
 

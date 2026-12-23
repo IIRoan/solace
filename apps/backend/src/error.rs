@@ -3,8 +3,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
-use solace_api_types::ErrorResponse;
+use solace_api_types::{ErrorCode, ErrorDetails, ErrorResponse};
 use thiserror::Error;
 
 use crate::http::request_context;
@@ -25,12 +24,21 @@ pub enum AppError {
     #[error("{message}")]
     Validation {
         message: String,
-        details: Option<Value>,
+        details: Option<ErrorDetails>,
     },
+    /// Two reminders of one event with the same type and time.
+    #[error("Duplicate notification configurations are not allowed")]
+    DuplicateReminders,
     #[error("Invalid request format")]
     Parse,
     #[error("{0}")]
     NotFound(String),
+    /// An event that is gone or belongs to someone else, which clients answer by dropping their copy.
+    #[error("Event not found or access denied")]
+    EventNotFound,
+    /// The caller's account is already deleted, on which clients clear its keys.
+    #[error("User account not found")]
+    AccountNotFound,
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
@@ -64,7 +72,10 @@ impl AppError {
     pub fn field(message: impl Into<String>, field: &str) -> Self {
         Self::Validation {
             message: message.into(),
-            details: Some(json!({ "field": field })),
+            details: Some(ErrorDetails {
+                field: Some(field.to_owned()),
+                issues: None,
+            }),
         }
     }
 
@@ -72,34 +83,38 @@ impl AppError {
         Self::Internal(error.to_string())
     }
 
-    /// The label the TypeScript handler logs as `code`.
-    fn code(&self) -> &'static str {
+    /// What the envelope tells clients to branch on, and what the failure is logged as.
+    pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Validation { details, .. } if is_schema_rejection(details.as_ref()) => {
-                "VALIDATION"
-            }
-            Self::Validation { .. } => "VALIDATION_ERROR",
-            Self::Unauthenticated => "UNAUTHORIZED",
-            Self::StepUpRequired => "FORBIDDEN",
-            Self::Parse => "PARSE",
-            Self::NotFound(_) => "NOT_FOUND",
-            Self::Forbidden(_) => "FORBIDDEN",
-            Self::Conflict(_) => "CONFLICT",
-            Self::RateLimited { .. } => "RATE_LIMIT",
-            Self::Upstream { .. } => "UPSTREAM_SERVICE",
-            Self::Unavailable => "SERVICE_UNAVAILABLE",
-            Self::Internal(_) => "UNKNOWN",
+            Self::Validation { .. } => ErrorCode::Validation,
+            Self::DuplicateReminders => ErrorCode::DuplicateReminders,
+            Self::Unauthenticated => ErrorCode::Unauthorized,
+            Self::StepUpRequired => ErrorCode::PasskeyStepUpRequired,
+            Self::Parse => ErrorCode::Parse,
+            Self::NotFound(_) => ErrorCode::NotFound,
+            Self::EventNotFound => ErrorCode::EventNotFound,
+            Self::AccountNotFound => ErrorCode::AccountNotFound,
+            Self::Forbidden(_) => ErrorCode::Forbidden,
+            Self::Conflict(_) => ErrorCode::Conflict,
+            Self::RateLimited { .. } => ErrorCode::RateLimited,
+            Self::Upstream { .. } => ErrorCode::UpstreamService,
+            Self::Unavailable => ErrorCode::ServiceUnavailable,
+            Self::Internal(_) => ErrorCode::Internal,
             Self::Unfinished { source, .. } => source.code(),
         }
     }
 
     fn status_and_label(&self) -> (StatusCode, &'static str) {
         match self {
-            Self::Validation { .. } => (StatusCode::BAD_REQUEST, "Validation Error"),
+            Self::Validation { .. } | Self::DuplicateReminders => {
+                (StatusCode::BAD_REQUEST, "Validation Error")
+            }
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "Unauthorized"),
             Self::StepUpRequired => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::Parse => (StatusCode::BAD_REQUEST, "Parse Error"),
-            Self::NotFound(_) => (StatusCode::NOT_FOUND, "Not Found"),
+            Self::NotFound(_) | Self::EventNotFound | Self::AccountNotFound => {
+                (StatusCode::NOT_FOUND, "Not Found")
+            }
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "Conflict"),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests"),
@@ -128,16 +143,12 @@ impl AppError {
         }
     }
 
-    fn details(&self) -> Option<Value> {
+    fn details(&self) -> Option<ErrorDetails> {
         match self {
             Self::Validation { details, .. } => details.clone(),
             _ => None,
         }
     }
-}
-
-fn is_schema_rejection(details: Option<&Value>) -> bool {
-    details.is_some_and(|details| details.get("issues").is_some())
 }
 
 impl From<sea_orm::DbErr> for AppError {
@@ -187,19 +198,15 @@ pub fn database_unavailable(error: &sea_orm::DbErr) -> bool {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, label) = self.status_and_label();
-        match self {
-            Self::Unauthenticated => return plain_error(status, label, &self.to_string(), None),
-            Self::StepUpRequired => {
-                let details = json!({ "code": "PASSKEY_STEP_UP_REQUIRED" });
-                return plain_error(status, label, &self.to_string(), Some(details));
-            }
-            _ => {}
+        if matches!(self, Self::Unauthenticated | Self::StepUpRequired) {
+            return plain_error(status, label, self.code(), &self.to_string());
         }
         let context = request_context::current();
         let request_id = context.as_ref().map(|c| c.id.clone()).unwrap_or_default();
         log_failure(&self, status, context.as_ref());
         let body = ErrorResponse {
             error: label.into(),
+            code: self.code(),
             message: self.client_message(),
             status_code: status.as_u16(),
             details: self.details(),
@@ -231,7 +238,7 @@ fn log_failure(
     if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
         tracing::error!(
             request_id,
-            code = error.code(),
+            code = error.code().as_str(),
             method,
             url,
             message,
@@ -240,7 +247,7 @@ fn log_failure(
     } else {
         tracing::warn!(
             request_id,
-            code = error.code(),
+            code = error.code().as_str(),
             method,
             url,
             message,
@@ -250,17 +257,13 @@ fn log_failure(
 }
 
 /// A plain answer without the envelope's request id, as the auth guard and a few routes send it.
-pub fn plain_error(
-    status: StatusCode,
-    label: &str,
-    message: &str,
-    details: Option<Value>,
-) -> Response {
+pub fn plain_error(status: StatusCode, label: &str, code: ErrorCode, message: &str) -> Response {
     let body = ErrorResponse {
         error: label.into(),
+        code,
         message: message.into(),
         status_code: status.as_u16(),
-        details,
+        details: None,
         request_id: None,
         timestamp: instant::iso(instant::now()),
     };
@@ -269,6 +272,8 @@ pub fn plain_error(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     async fn render(error: AppError) -> (StatusCode, Option<String>, Option<String>, Value) {
@@ -299,6 +304,7 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(header.as_deref(), Some("req-1"));
         assert_eq!(body["error"], json!("Internal Server Error"));
+        assert_eq!(body["code"], json!("INTERNAL"));
         assert_eq!(body["message"], json!(GENERIC_SERVER_ERROR));
         assert_eq!(body["requestId"], json!("req-1"));
         assert!(body["timestamp"].as_str().is_some_and(|t| t.ends_with('Z')));
@@ -324,6 +330,7 @@ mod tests {
             let (status, _, retry_after, body) = render(AppError::from(error)).await;
             assert_eq!((status.as_u16(), retry_after.as_deref()), (503, Some("5")));
             assert_eq!(body["error"], json!("Service Unavailable"));
+            assert_eq!(body["code"], json!("SERVICE_UNAVAILABLE"));
             assert!(!body.to_string().contains("reset"));
         }
     }
@@ -336,38 +343,64 @@ mod tests {
                 400,
                 "Validation Error",
                 "Bad input",
+                "VALIDATION",
             ),
             (
                 AppError::NotFound("Missing thing".into()),
                 404,
                 "Not Found",
                 "Missing thing",
+                "NOT_FOUND",
             ),
             (
                 AppError::Forbidden("Access forbidden".into()),
                 403,
                 "Forbidden",
                 "Access forbidden",
+                "FORBIDDEN",
             ),
             (
                 AppError::Conflict("Resource already exists".into()),
                 409,
                 "Conflict",
                 "Resource already exists",
+                "CONFLICT",
             ),
             (
                 AppError::Parse,
                 400,
                 "Parse Error",
                 "Invalid request format",
+                "PARSE",
+            ),
+            (
+                AppError::EventNotFound,
+                404,
+                "Not Found",
+                "Event not found or access denied",
+                "EVENT_NOT_FOUND",
+            ),
+            (
+                AppError::AccountNotFound,
+                404,
+                "Not Found",
+                "User account not found",
+                "ACCOUNT_NOT_FOUND",
+            ),
+            (
+                AppError::DuplicateReminders,
+                400,
+                "Validation Error",
+                "Duplicate notification configurations are not allowed",
+                "DUPLICATE_REMINDERS",
             ),
         ];
-        for (error, status, label, message) in cases {
+        for (error, status, label, message, code) in cases {
             let (actual, header, _, body) = render(error).await;
             assert_eq!(actual.as_u16(), status, "{body}");
             assert_eq!(
-                (&body["error"], &body["message"]),
-                (&json!(label), &json!(message))
+                (&body["error"], &body["message"], &body["code"]),
+                (&json!(label), &json!(message), &json!(code))
             );
             assert_eq!(body["statusCode"], json!(status));
             assert_eq!(header.as_deref(), Some("req-1"));
@@ -376,13 +409,15 @@ mod tests {
         assert_eq!(body["details"], json!({"field": "name"}));
         let (status, header, _, body) = render(AppError::Unauthenticated).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], json!("UNAUTHORIZED"));
         assert!(
             header.is_none() && body.get("requestId").is_none(),
             "the guard's 401 has no request id"
         );
         let (status, _, _, body) = render(AppError::StepUpRequired).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(body["details"], json!({"code": "PASSKEY_STEP_UP_REQUIRED"}));
+        assert_eq!(body["code"], json!("PASSKEY_STEP_UP_REQUIRED"));
+        assert!(body.get("details").is_none(), "{body}");
         let (status, _, retry_after, _) = render(AppError::RateLimited {
             message: "Slow down".into(),
             retry_after: 30,

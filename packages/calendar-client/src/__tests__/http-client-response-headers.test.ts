@@ -24,7 +24,7 @@ it("delivers renewal headers with the request's session before returning data", 
       );
     },
   });
-  await expect(client.get("/status")).resolves.toEqual({ ok: true });
+  await expect(client.get("/api/calendars")).resolves.toEqual({ ok: true });
   expect(persisted).toEqual([
     headers.get("set-cookie"),
     "session_token=fixture",
@@ -47,6 +47,6 @@ it("delivers revoked-session cookie clears before reporting an authentication er
     },
     onAuthError() { events.push("auth-error"); },
   });
-  await expect(client.get("/protected", { retries: 0 })).rejects.toMatchObject({ statusCode: 401 });
+  await expect(client.get("/api/calendars", { retries: 0 })).rejects.toMatchObject({ statusCode: 401 });
   expect(events).toEqual([clearingCookie, "auth-error"]);
 });

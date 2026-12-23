@@ -6,6 +6,7 @@ import type {
 
 import {
   buildEventEditorEncryptionPreview,
+  describeEventSaveError,
   formatReminderMinutes,
   getEnabledEmailReminderMinutes,
   getRecurringRuleSummary,
@@ -98,5 +99,40 @@ describe("event-editor-view-model", () => {
         recurrence: null,
       } as RecurringDeleteCandidate),
     ).toBe(false);
+  });
+});
+
+describe("describeEventSaveError", () => {
+  it.each([
+    [
+      0,
+      undefined,
+      "Network error - please check your connection and try again",
+    ],
+    [
+      400,
+      "DUPLICATE_REMINDERS",
+      "Cannot have multiple notifications for the same time. Please remove duplicate notification times.",
+    ],
+    [400, "VALIDATION", "Invalid event data - please check all fields"],
+    [403, "FORBIDDEN", "You don't have permission to save this event"],
+    [404, "EVENT_NOT_FOUND", "This event is no longer available."],
+    [500, "INTERNAL", "Server error - please try again later"],
+    [409, "CONFLICT", "Failed to save event"],
+  ])("explains a %i with code %s", (statusCode, code, expected) => {
+    expect(
+      describeEventSaveError({
+        error: "Refused",
+        message: "x",
+        statusCode,
+        code,
+      }),
+    ).toBe(expected);
+  });
+
+  it("falls back for an error that is not the API's", () => {
+    expect(describeEventSaveError(new Error("Network"))).toBe(
+      "Failed to save event",
+    );
   });
 });

@@ -18,9 +18,9 @@ import {
   withoutPlaintextName,
   type E2eeModule,
   type E2eeProvider as IE2eeProvider,
+  type EncryptedNameRecord,
 } from "@workspace/e2ee";
 import type {
-  Calendar,
   CalendarEvent,
   EventCategory,
   EventWireRequest,
@@ -28,12 +28,17 @@ import type {
   CreateCalendarRequest,
   CreateCategoryRequest,
   CreateEventRequest,
-  E2eeBootstrapResponse,
   UpdateCalendarRequest,
   UpdateCategoryRequest,
   UpdateEventRequest,
 } from "@workspace/calendar-core";
-import type { PasswordEnvelopeRequest } from "@workspace/calendar-client";
+import { isApiError } from "@workspace/calendar-core";
+import {
+  E2eeApiService,
+  HttpClient,
+  type E2eeBootstrapResponse,
+  type PasswordEnvelopeRequest,
+} from "@workspace/calendar-client";
 import { createLogger } from "@workspace/logger";
 import * as z from "@workspace/calendar-core/zod";
 import { createNativeCryptoProvider } from "./native-crypto-provider";
@@ -42,7 +47,6 @@ import {
   encryptReminderTitle,
 } from "./notification-title-crypto";
 import { SECURE_STORE_KEYS } from "./constants";
-import { getE2eeApiUrl } from "./e2ee-api-url";
 import { getAuthHeaders } from "./api";
 import {
   DEVICE_ONLY,
@@ -125,63 +129,44 @@ export interface E2eeSession {
   apiBaseUrl: string;
 }
 
-/** Validate the bootstrap before trusting its device list. */
-function isE2eeBootstrapResponse(
-  value: unknown,
-): value is E2eeBootstrapResponse {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  if (!Array.isArray(record.devices)) {
-    return false;
-  }
-  return record.devices.every(
-    (device) =>
-      typeof device === "object" &&
-      device !== null &&
-      typeof (device as Record<string, unknown>).deviceId === "string",
+/** Kept off the shared client: a 401 here means this session gets no keys, never that it ends. */
+function e2eeApi(apiBaseUrl: string): E2eeApiService {
+  return new E2eeApiService(
+    new HttpClient({
+      baseURL: apiBaseUrl.replace(/\/+$/, ""),
+      retries: 0,
+      timeoutCoversBody: true,
+      credentials: "omit",
+      getHeaders: getAuthHeaders,
+    }),
   );
 }
 
-async function withE2eeRequestTimeout<T>(
-  request: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  try {
-    return await request(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
+/** Validate the bootstrap before trusting its device list. */
+function hasDeviceList({ devices }: Partial<E2eeBootstrapResponse>): boolean {
+  return (
+    Array.isArray(devices) &&
+    devices.every((device) => typeof device?.deviceId === "string")
+  );
 }
 
 export async function fetchE2eeBootstrap(
   apiBaseUrl: string,
 ): Promise<E2eeBootstrapResponse | null> {
-  const bootstrapUrl = getE2eeApiUrl(apiBaseUrl, "/bootstrap");
-  return withE2eeRequestTimeout(async (signal) => {
-    // repo-rules-allow client-api-boundary: E2EE bootstrap endpoint; @workspace/calendar-client does not expose it.
-    const response = await fetch(bootstrapUrl, {
-      credentials: "omit",
-      headers: getAuthHeaders(),
-      signal,
-    });
-
-    if (!response.ok) {
+  const bootstrap = await e2eeApi(apiBaseUrl)
+    .getBootstrap()
+    .catch((error: unknown) => {
+      if (!isApiError(error)) throw error;
       log.warn("E2EE bootstrap endpoint returned a non-OK response", {
-        status: response.status,
+        status: error.statusCode,
       });
-      if (response.status === 401 || response.status === 403) return null;
+      if (error.statusCode === 401 || error.statusCode === 403) return null;
       throw new Error("Encryption setup is temporarily unavailable.");
-    }
-
-    const payload: unknown = await response.json();
-    if (!isE2eeBootstrapResponse(payload)) {
-      throw new Error("Encryption setup could not be validated.");
-    }
-    return payload;
-  });
+    });
+  if (bootstrap && !hasDeviceList(bootstrap)) {
+    throw new Error("Encryption setup could not be validated.");
+  }
+  return bootstrap;
 }
 
 export async function readStoredDevice(
@@ -285,32 +270,16 @@ export async function registerDeviceForSession({
   const exportedPrivateKeyJson = JSON.stringify(exportedPrivateKey);
 
   assertCurrent(isCurrent);
-  await withE2eeRequestTimeout(async (signal) => {
-    assertCurrent(isCurrent);
-    // repo-rules-allow client-api-boundary: E2EE device-registration endpoint; @workspace/calendar-client does not expose it.
-    const deviceResponse = await fetch(getE2eeApiUrl(apiBaseUrl, "/device"), {
-      method: "PUT",
-      credentials: "omit",
-      signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({
-        deviceId,
-        publicKey,
-        publicKeyAlgorithm: LOCAL_DEVICE_WRAP_ALGORITHM,
-        wrapAlgorithm: LOCAL_DEVICE_WRAP_ALGORITHM,
-        keyVersion: getAccountKeyVersion(accountKey),
-      }),
-    });
-
-    if (!deviceResponse.ok) {
-      throw new Error(
-        `E2EE device registration returned ${deviceResponse.status}.`,
-      );
-    }
-  });
+  await e2eeApi(apiBaseUrl).upsertDevice(
+    {
+      deviceId,
+      publicKey,
+      publicKeyAlgorithm: LOCAL_DEVICE_WRAP_ALGORITHM,
+      wrapAlgorithm: LOCAL_DEVICE_WRAP_ALGORITHM,
+      keyVersion: getAccountKeyVersion(accountKey),
+    },
+    { isCurrent },
+  );
 
   await withDeviceStorage(async () => {
     // Once begun the writes all finish, since sign-out deletes the key it finds only when the salt is stored beside it.
@@ -521,26 +490,7 @@ export async function uploadPasswordEnvelope(
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
   assertCurrent(isCurrent);
-  await withE2eeRequestTimeout(async (signal) => {
-    assertCurrent(isCurrent);
-    // repo-rules-allow client-api-boundary: E2EE password-envelope endpoint; @workspace/calendar-client does not expose it.
-    const response = await fetch(getE2eeApiUrl(apiBaseUrl, "/password"), {
-      method: "PUT",
-      credentials: "omit",
-      signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(envelope),
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `E2EE password registration returned ${response.status}.`,
-      );
-    }
-  });
+  await e2eeApi(apiBaseUrl).upsertPasswordEnvelope(envelope, { isCurrent });
   if (envelope.createOnly) return;
   await withDeviceStorage(async () => {
     assertCurrent(isCurrent);
@@ -642,7 +592,9 @@ export function createNativeE2eeProvider({
       );
     },
 
-    async hydrateEncryptedCalendar(calendar: Calendar): Promise<Calendar> {
+    async hydrateEncryptedCalendar<T extends EncryptedNameRecord>(
+      calendar: T,
+    ): Promise<T> {
       if (!calendar.encryptedName) {
         return calendar;
       }

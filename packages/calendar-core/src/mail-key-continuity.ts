@@ -1,5 +1,5 @@
 import { CLIENT_ENTITY_ID_PATTERN } from "./content-encryption";
-import { isApiError } from "./types";
+import { isApiError } from "./api-error";
 import * as z from "./zod";
 import { CRYPTO_POLICY } from "./crypto-policy";
 import {

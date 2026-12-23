@@ -93,10 +93,8 @@ export async function resealRetainedContent(
   let attempts = 0;
   let bytes = 0;
   for (let page = 0; page < MAX_PAGES && isCurrent(); page++) {
-    const path = cursor
-      ? `/api/e2ee/retained-content?afterKind=${encodeURIComponent(cursor.kind)}&afterId=${encodeURIComponent(cursor.id)}`
-      : "/api/e2ee/retained-content";
-    const report = await client.get<Schema<"RetainedContentInventory">>(path, {
+    const report = await client.get("/api/e2ee/retained-content", {
+      query: cursor ? { afterKind: cursor.kind, afterId: cursor.id } : {},
       isCurrent,
     });
     if (!isCurrent() || report.accountKeyVersion !== 2) return;
@@ -175,17 +173,16 @@ export async function resealRetainedContent(
         !isCurrent()
       )
         return;
-      await client.put<Schema<"SuccessMessage">>(
-        "/api/e2ee/retained-content",
-        {
+      await client.put("/api/e2ee/retained-content", {
+        body: {
           kind: record.kind,
           id: record.id,
           encryptionKeyVersion: record.encryptionKeyVersion,
           expectedEncryptedContent: record.encryptedContent,
           encryptedContent,
-        } satisfies Schema<"ResealRetainedContentRequest">,
-        { isCurrent },
-      );
+        },
+        isCurrent,
+      });
       return;
     }
     if (parseEncryptedJsonPayload(record.encryptedContent)?.version !== 1)
@@ -214,9 +211,8 @@ export async function resealRetainedContent(
     const sealed = await provider.encryptJson(opened, context);
     const encryptedContent = parseEncryptedJsonPayload(sealed);
     if (!isCurrent() || encryptedContent?.version !== 2) return;
-    await client.put<Schema<"SuccessMessage">>(
-      "/api/e2ee/retained-content",
-      {
+    await client.put("/api/e2ee/retained-content", {
+      body: {
         kind: record.kind,
         id: record.id,
         encryptionKeyVersion: record.encryptionKeyVersion,
@@ -227,8 +223,8 @@ export async function resealRetainedContent(
           iv: encryptedContent.iv,
           ciphertext: encryptedContent.ciphertext,
         },
-      } satisfies Schema<"ResealRetainedContentRequest">,
-      { isCurrent },
-    );
+      },
+      isCurrent,
+    });
   }
 }

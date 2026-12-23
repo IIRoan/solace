@@ -88,8 +88,8 @@ const mailDirectoryKeySchema = z.object({
   email: z.string(),
   publicKeyArmored: z.string(),
   fingerprint: z.string(),
-  source: z.string(),
-  trust: z.string(),
+  source: z.literal("internal"),
+  trust: z.literal("verified"),
 });
 
 const successMessageSchema = z.object({
@@ -138,7 +138,7 @@ export class MailApiService {
   async getConfig(): Promise<MailDemoConfig> {
     const config = parse(
       mailConfigSchema,
-      await this.client.get<unknown>("/api/mail/config"),
+      await this.client.get("/api/mail/config"),
     );
     return {
       ...config,
@@ -149,72 +149,73 @@ export class MailApiService {
     };
   }
 
-  async getAccountStatus() {
+  async getAccountStatus(): Promise<Schema<"MailAccountStatus">> {
     return parse(
       mailAccountStatusSchema,
-      await this.client.get<unknown>("/api/mail/account"),
-    ) as Schema<"MailAccountStatus">;
+      await this.client.get("/api/mail/account"),
+    );
   }
 
-  async bootstrapAccountMailbox(request: MailBootstrapRequest) {
+  async bootstrapAccountMailbox(
+    request: MailBootstrapRequest,
+  ): Promise<Schema<"MailSignup">> {
     return parse(
       mailSignupSchema,
-      await this.client.post<unknown>(
-        "/api/mail/account/bootstrap",
-        request,
-        SLOW,
-      ),
-    ) as Schema<"MailSignup">;
+      await this.client.post("/api/mail/account/bootstrap", {
+        body: request,
+        ...SLOW,
+      }),
+    );
   }
 
-  async getAccountVaultBackup(options?: { isCurrent?: () => boolean }) {
+  async getAccountVaultBackup(options?: {
+    isCurrent?: () => boolean;
+  }): Promise<Schema<"MailVaultBackup">> {
     return parse(
       mailVaultBackupSchema,
-      await this.client.get<unknown>("/api/mail/account/vault-backup", options),
-    ) as Schema<"MailVaultBackup">;
+      await this.client.get("/api/mail/account/vault-backup", options),
+    );
   }
 
   /** Replaces the vault only while it still holds `expectedEncryptedVaultB64`; a stale one answers 409. */
-  async upsertAccountVaultBackup(request: Schema<"MailVaultBackupRequest">) {
+  async upsertAccountVaultBackup(
+    request: Schema<"MailVaultBackupRequest">,
+  ): Promise<Schema<"MailVaultBackup">> {
     return parse(
       mailVaultBackupSchema,
-      await this.client.put<unknown>(
-        "/api/mail/account/vault-backup",
-        request,
-        ONCE,
-      ),
-    ) as Schema<"MailVaultBackup">;
+      await this.client.put("/api/mail/account/vault-backup", {
+        body: request,
+        ...ONCE,
+      }),
+    );
   }
 
-  async getRecipientKey(email: string) {
+  async getRecipientKey(email: string): Promise<Schema<"MailDirectoryKey">> {
     return parse(
       mailDirectoryKeySchema,
-      await this.client.get<unknown>(
-        `/api/mail/keys/${encodeURIComponent(email)}`,
-      ),
-    ) as Schema<"MailDirectoryKey">;
+      await this.client.get("/api/mail/keys/{email}", { path: { email } }),
+    );
   }
 
   /** Turns off Stalwart's encrypt-on-append under the key-rotation lock, keeping the mailbox's current key. */
-  async disableAppendEncryption() {
+  async disableAppendEncryption(): Promise<Schema<"SuccessMessage">> {
     return parse(
       successMessageSchema,
-      await this.client.post<unknown>(
+      await this.client.post(
         "/api/mail/account/append-encryption/disable",
-        undefined,
         SLOW,
       ),
-    ) as Schema<"SuccessMessage">;
+    );
   }
 
   /** Stalwart's changes since the stored state; records are JMAP objects the caller validates. */
-  async syncAccount(accountId: string) {
+  async syncAccount(accountId: string): Promise<Schema<"MailSyncResult">> {
     return parse(
       mailSyncResultSchema,
-      await this.client.get<unknown>(
-        `/api/mail/sync?accountId=${encodeURIComponent(accountId)}`,
-        SLOW,
-      ),
-    ) as Schema<"MailSyncResult">;
+      await this.client.get("/api/mail/sync", {
+        query: { accountId },
+        ...SLOW,
+      }),
+    );
   }
 }

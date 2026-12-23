@@ -8,7 +8,7 @@ use solace_api_types::e2ee::EncryptionUpgrades;
 use solace_api_types::events::InvitationImportSummary;
 use solace_api_types::subscriptions::{
     CalendarSubscription, CreateSubscriptionRequest, DeleteSubscriptionResponse, EncryptedIcsEvent,
-    EncryptedIcsImportRequest, ImportIcsResponse, UpdateSubscriptionRequest,
+    EncryptedIcsImportRequest, ImportIcsResponse, SyncStatus, UpdateSubscriptionRequest,
 };
 
 use crate::helpers::{
@@ -1274,7 +1274,7 @@ async fn sync_refuses_a_stored_private_url_and_records_the_failure() {
     );
 
     let listed: Vec<CalendarSubscription> = ok(user.get("/api/subscriptions").await.dto());
-    assert_eq!(listed[0].last_sync_status, "error");
+    assert_eq!(listed[0].last_sync_status, SyncStatus::Error);
     assert_eq!(
         listed[0].last_error_message.as_deref(),
         Some(PRIVATE_NETWORK)

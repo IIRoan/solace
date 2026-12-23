@@ -10,7 +10,7 @@ use super::queries;
 use crate::auth::guard::RouteUser;
 use crate::db::entities::event_category;
 use crate::entity_metadata::{
-    NameInput, apply_name, assert_valid_entity_color, resolve_name_persistence,
+    NameInput, apply_name, assert_valid_entity_color, encryption_state, resolve_name_persistence,
 };
 use crate::error::AppError;
 use crate::instant;
@@ -22,7 +22,7 @@ pub fn dto(model: event_category::Model) -> Category {
         name: model.name,
         encrypted_name: model.encrypted_name,
         blind_index_tokens: model.blind_index_tokens,
-        encryption_state: model.encryption_state,
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         color: model.color,
         is_active: model.is_active,

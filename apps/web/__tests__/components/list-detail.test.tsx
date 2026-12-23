@@ -168,6 +168,15 @@ describe("ListDetail", () => {
     expect(saved()?.place).toBeUndefined();
   });
 
+  it("keeps a date's place when the text typed over it names none", () => {
+    render(idea({ kind: "date", place: { name: "Vondelpark" } }));
+    const field = openPlaceSearch(byLabel("Change where: Vondelpark"), "Where");
+    type(field, ", Amsterdam");
+    key(field, { key: "Enter" });
+    expect(saved()).toBeUndefined();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
   it("saves nothing when the search is closed with Escape", () => {
     render(idea({ kind: "date" }));
     const field = openPlaceSearch(button("Add a place"), "Where");

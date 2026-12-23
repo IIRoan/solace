@@ -5,6 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::SuccessMessage;
+use solace_api_types::common::EncryptionState;
 use solace_api_types::e2ee::{
     E2eeAlgorithms, E2eeBootstrap, EncryptionDevice, PasswordEnvelope, PasswordEnvelopeRequest,
     RegisterDeviceRequest, ResetSnapshot,
@@ -973,7 +974,10 @@ async fn the_reset_snapshot_returns_raw_owned_records_for_re_encryption() {
         "owned only, default first, then by name"
     );
     assert!(snapshot.calendars[1].blind_index_tokens.is_empty());
-    assert_eq!(snapshot.calendars[1].encryption_state, "encrypted");
+    assert_eq!(
+        snapshot.calendars[1].encryption_state,
+        EncryptionState::Encrypted
+    );
     let category_ids: Vec<&str> = snapshot
         .categories
         .iter()

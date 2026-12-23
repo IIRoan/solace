@@ -48,7 +48,7 @@ jest.mock("@/lib/auth-navigation", () => ({
 // jsdom does not implement matchMedia
 Object.defineProperty(window, "matchMedia", {
   writable: true,
-  value: jest.fn().mockImplementation((query: string) => ({
+  value: jest.fn((query: string) => ({
     matches: false,
     media: query,
     onchange: null,

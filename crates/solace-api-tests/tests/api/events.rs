@@ -3,8 +3,9 @@
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::categories::{Category, CategoryList};
+use solace_api_types::common::OperationWarningCode;
 use solace_api_types::events::{
-    BulkEventRequest, BulkEventResult, Event, EventDeleted, SealEncryptionRequest,
+    BulkEventAction, BulkEventRequest, BulkEventResult, Event, EventDeleted, SealEncryptionRequest,
     UpdateEventRequest,
 };
 
@@ -18,7 +19,6 @@ use crate::helpers::{
 };
 
 const COLOR_MESSAGE: &str = "Color must be one of: blue, orange, violet, rose, emerald, red, cyan, lime, amber, indigo, pink, teal or a valid hex color (e.g., #FF0000)";
-const NOT_FOUND: &str = "Event not found or access denied";
 
 /// type, minutes, time, local time, zone, enabled, sent, title ciphertext.
 type ScheduleRow = (
@@ -599,7 +599,7 @@ async fn forged_owner_ids_are_rejected() {
     ok(victim
         .get(&format!("/api/events/{}", own.id))
         .await
-        .expect_error(400, "Validation Error", NOT_FOUND));
+        .expect_event_not_found());
 }
 
 #[tokio::test]
@@ -1143,15 +1143,19 @@ async fn other_users_cannot_read_change_or_delete_an_event() {
             .post(&format!("{path}/rsvp"), json!({"status": "accepted"}))
             .await,
     ] {
-        let body = ok(response.expect_error(400, "Validation Error", NOT_FOUND));
+        let body = ok(response.expect_event_not_found());
         assert!(body.get("details").is_none(), "{body}");
     }
-    for action in ["delete", "duplicate", "move"] {
+    for action in [
+        BulkEventAction::Delete,
+        BulkEventAction::Duplicate,
+        BulkEventAction::Move,
+    ] {
         let error = ok(other
             .post(
                 "/api/events/bulk",
                 to_json(&BulkEventRequest {
-                    action: action.into(),
+                    action,
                     event_ids: vec![event.id.clone()],
                     target_calendar_id: Some(other_calendar.clone().into()),
                 }),
@@ -1251,7 +1255,7 @@ async fn recurring_instance_ids_resolve_to_their_series() {
     ok(owner
         .get(&format!("/api/events/{}_garbage", series.id))
         .await
-        .expect_error(400, "Validation Error", NOT_FOUND));
+        .expect_event_not_found());
 }
 
 #[tokio::test]
@@ -1661,11 +1665,11 @@ async fn deleting_an_event_removes_its_reminders_and_logs() {
     ok(owner
         .delete(&format!("/api/events/{}", event.id))
         .await
-        .expect_error(400, "Validation Error", NOT_FOUND));
+        .expect_event_not_found());
     ok(owner
         .get(&format!("/api/events/{}", event.id))
         .await
-        .expect_error(400, "Validation Error", NOT_FOUND));
+        .expect_event_not_found());
 }
 
 #[tokio::test]
@@ -1812,7 +1816,7 @@ async fn bulk_move_checks_the_target_calendar() {
         .post(
             "/api/events/bulk",
             to_json(&BulkEventRequest {
-                action: "move".into(),
+                action: BulkEventAction::Move,
                 event_ids: ids.clone(),
                 target_calendar_id: Some(family.clone().into()),
             }),
@@ -1826,7 +1830,7 @@ async fn bulk_move_checks_the_target_calendar() {
             success: true,
             message: "Successfully moved 2 events".into(),
             events_processed: 2,
-            action: "move".into(),
+            action: BulkEventAction::Move,
             created_events: None,
         }
     );
@@ -1944,7 +1948,7 @@ async fn bulk_delete_removes_events_and_their_reminders() {
             success: true,
             message: "Successfully deleted 2 events".into(),
             events_processed: 2,
-            action: "delete".into(),
+            action: BulkEventAction::Delete,
             created_events: None,
         }
     );
@@ -2202,7 +2206,7 @@ async fn a_reminder_insert_failure_keeps_the_event_and_returns_a_warning() {
     assert_eq!(created.id.0, id);
     assert_eq!(
         created.warnings.unwrap()[0].code,
-        "reminder_schedule_failed"
+        OperationWarningCode::ReminderScheduleFailed
     );
     assert_eq!(
         count(

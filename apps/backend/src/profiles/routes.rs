@@ -71,7 +71,7 @@ pub async fn lookup(
 }
 
 /// Streams the smallest stored WebP variant covering `size` pixels (default 512) while the id is attached to an account.
-#[utoipa::path(get, path = "/api/profiles/avatars/{avatarId}", tag = "Profiles", operation_id = "getUploadedAvatar", params(("avatarId" = String, Path), ("size" = Option<u32>, Query)), responses((status = 200, description = "The WebP variant", content_type = "image/webp", body = String), (status = 404, description = "No picture")))]
+#[utoipa::path(get, path = "/api/profiles/avatars/{avatarId}", tag = "Profiles", operation_id = "getUploadedAvatar", params(("avatarId" = String, Path), AvatarSizeQuery), responses((status = 200, description = "The WebP variant", content_type = "image/webp", body = String), (status = 404, description = "No picture")))]
 #[tracing::instrument(skip_all)]
 pub async fn uploaded_avatar(
     State(state): State<AppState>,

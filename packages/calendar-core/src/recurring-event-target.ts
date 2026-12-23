@@ -1,4 +1,8 @@
-import type { CalendarEvent, UpdateEventRequest } from "./types";
+import type {
+  CalendarEvent,
+  RecurringEventUpdates,
+  UpdateEventRequest,
+} from "./types";
 import {
   getZonedDateParts,
   resolveTimezone,
@@ -97,10 +101,10 @@ export function isRecurringSeriesMember(
   );
 }
 
-/** The recurring edit endpoint rejects null reminder/recurrence and unknown fields. */
+/** Drops what the recurring edit endpoint rejects: null reminder/recurrence and unknown fields. */
 export function toRecurringEventUpdates(
   updates: UpdateEventRequest | Record<string, unknown>,
-): UpdateEventRequest {
+): RecurringEventUpdates {
   const source = updates as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const key of [
@@ -123,7 +127,7 @@ export function toRecurringEventUpdates(
   if (typeof source.recurrence === "string") {
     result.recurrence = source.recurrence;
   }
-  return result as UpdateEventRequest;
+  return result as RecurringEventUpdates;
 }
 
 /** Applies an occurrence's time change to the series start so "all events" keeps the series anchored instead of jumping to the occurrence. */

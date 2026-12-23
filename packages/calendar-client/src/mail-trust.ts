@@ -82,28 +82,25 @@ export class MailTrustApiService {
   }
   async get(): Promise<MailTrustResponse> {
     return parseMailTrustResponse(
-      await this.client.get<MailTrustResponse>(
-        "/api/mail/trust",
-        this.requestOptions(),
-      ),
+      await this.client.get("/api/mail/trust", this.requestOptions()),
     );
   }
   async readRecord(recordId: string): Promise<string> {
     const body: Schema<"GetMailTrustRecordRequest"> = { recordId };
-    const response = await this.client.post<Schema<"MailTrustRecord">>(
-      "/api/mail/trust/record", body, this.requestOptions(),
-    );
+    const response = await this.client.post("/api/mail/trust/record", {
+      body,
+      ...this.requestOptions(),
+    });
     return z.object({
       encryptedRecord: z.string().min(1).max(MAIL_TRUST_MAX_CIPHERTEXT_LENGTH),
     }).strict().parse(response).encryptedRecord;
   }
   async put(body: PutMailTrustRequest): Promise<MailTrustResponse> {
     return parseMailTrustResponse(
-      await this.client.put<MailTrustResponse>(
-        "/api/mail/trust",
+      await this.client.put("/api/mail/trust", {
         body,
-        this.requestOptions(),
-      ),
+        ...this.requestOptions(),
+      }),
     );
   }
 }

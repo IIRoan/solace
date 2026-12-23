@@ -17,6 +17,7 @@ use crate::db::entities::{
     user_settings,
 };
 use crate::instant;
+use solace_api_types::mail::{MailKeySource, MailKeyTrust};
 
 pub struct ProvisioningLock<'a> {
     _connection: sea_orm::sqlx::PgConnection,
@@ -367,8 +368,8 @@ fn entry_columns(provisioned: Provisioned<'_>) -> mail_directory_entry::ActiveMo
         public_key_armored: Set(provisioned.public_key_armored.to_owned()),
         public_key_fingerprint: Set(provisioned.fingerprint.to_owned()),
         key_algorithm: Set(provisioned.key_algorithm.to_owned()),
-        source: Set("internal".into()),
-        trust: Set("verified".into()),
+        source: Set(MailKeySource::Internal.into()),
+        trust: Set(MailKeyTrust::Verified.into()),
         key_created_at: Set(Some(provisioned.key_created_at)),
         ..Default::default()
     }

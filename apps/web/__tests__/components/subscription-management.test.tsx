@@ -91,7 +91,6 @@ function subscription(id: string, name: string): CalendarSubscription {
       color: "indigo",
       kind: "subscribed",
     },
-    _count: { syncLogs: 0 },
   };
 }
 

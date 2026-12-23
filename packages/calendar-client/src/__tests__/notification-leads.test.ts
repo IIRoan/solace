@@ -3,6 +3,7 @@ import { NoopE2eeProvider } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 class LeadSealingProvider extends NoopE2eeProvider {
   async encryptNotificationLead(eventId: string, minutesBefore: number) {
@@ -12,9 +13,10 @@ class LeadSealingProvider extends NoopE2eeProvider {
 
 function setup(e2ee: NoopE2eeProvider) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  const put = jest
-    .spyOn(client, "put")
-    .mockResolvedValue({ success: true, message: "ok" } as never);
+  const put = spyOnRequests(client, "put").mockResolvedValue({
+    success: true,
+    message: "ok",
+  } as never);
   return { api: new CalendarApiService(client, e2ee), put };
 }
 
@@ -51,7 +53,7 @@ describe("updateEventNotifications", () => {
 describe("getEventNotifications", () => {
   it("reads a generated occurrence's reminders from its series row", async () => {
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    const get = jest.spyOn(client, "get").mockResolvedValue({} as never);
+    const get = spyOnRequests(client, "get").mockResolvedValue({} as never);
     const api = new CalendarApiService(client, new NoopE2eeProvider());
 
     await api.getEventNotifications("evt_1_2026-11-06T17:00:00.000Z");

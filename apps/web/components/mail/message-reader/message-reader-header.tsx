@@ -49,7 +49,7 @@ export function MessageReaderHeader({
                   email={enrichedSender.email}
                   className="truncate text-[16.5px] leading-[1.35] font-semibold max-md:text-[17px]"
                 />
-                <AuthResultsBadge message={message} security={controller.props} />
+                <AuthResultsBadge message={view.message} security={controller.props} />
               </>
             ) : (
               <span className="truncate text-[16.5px] font-semibold">Unknown sender</span>
@@ -75,7 +75,7 @@ export function MessageReaderSenderActions({ controller }: { controller: Message
   const { message, props } = controller;
   return (
     <>
-      {props.readState === "decrypted" && props.onReviewSigner ? (
+      {message && props.readState === "decrypted" && props.onReviewSigner ? (
         <MailSignerPrompt key={message.id} review={props.onReviewSigner} signature={props.signatureVerificationState} />
       ) : null}
       <MessageReaderUnsubscribeLine controller={controller} />
@@ -86,7 +86,7 @@ export function MessageReaderSenderActions({ controller }: { controller: Message
 export function MessageReaderDate({ controller }: { controller: MessageReaderController }) {
   const { detailsBeside, isMobile, message, props } = controller;
   const { timeFormat, timezone } = props;
-  const { receivedAt } = message;
+  const receivedAt = message?.receivedAt;
   if (!receivedAt) return null;
   const fullDate = formatDateTimeLabel(new Date(receivedAt), resolveTimezone(timezone), timeFormat);
   return (

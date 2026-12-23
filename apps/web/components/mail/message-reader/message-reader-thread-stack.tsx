@@ -211,7 +211,7 @@ function CollapsedThreadMessage({
             {preview || "(No body)"}
           </span>
           <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
-            {formatMessageDate(threadMessage.receivedAt, timeFormat, timezone)}
+            {formatMessageDate(threadMessage.receivedAt, timeFormat, timezone ?? undefined)}
           </span>
         </button>
         {showActions ? (

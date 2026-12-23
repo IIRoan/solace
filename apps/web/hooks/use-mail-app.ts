@@ -2672,10 +2672,9 @@ export function useMailApp() {
   };
 
   const handleEmptyMailbox = async () => {
-    if (!activeMailbox?.selectedMailboxId) return;
-    const mailbox = activeMailbox.mailboxes.find(
-      (m) => m.id === activeMailbox.selectedMailboxId,
-    );
+    const mailboxId = activeMailbox?.selectedMailboxId;
+    if (!activeMailbox || !mailboxId) return;
+    const mailbox = activeMailbox.mailboxes.find((m) => m.id === mailboxId);
     const role = mailbox?.role;
     if (!isTrashMailboxRole(role) && !isSpamMailboxRole(role)) {
       return;
@@ -2685,7 +2684,7 @@ export function useMailApp() {
     const emptyMailbox = async () => {
       const destroyed = await activeMailbox.client.emptyMailbox(
         activeMailbox.session,
-        activeMailbox.selectedMailboxId,
+        mailboxId,
       );
       setActiveMailbox((cur) => (cur ? { ...cur, messages: [] } : cur));
       setSelectedMessageId(null);

@@ -707,7 +707,7 @@ it("native reader checks the raw signed MIME, saves only on approval and recheck
   mockCiphertext = later;
   const fresh = await decryptEncryptedMessage(runtime, message);
   expect(mockFetchRecord).toHaveBeenCalledWith(
-    "/api/mail/trust/record", { recordId }, expect.objectContaining({ retries: 0 }),
+    "/api/mail/trust/record", expect.objectContaining({ body: { recordId }, retries: 0 }),
   );
   expect(fresh.signatureVerificationState).toBe("verified");
   expect(fresh.reviewSigner).toBeUndefined();

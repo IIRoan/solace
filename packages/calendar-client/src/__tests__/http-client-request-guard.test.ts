@@ -1,4 +1,4 @@
-import { afterEach, expect, it, jest } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { HttpClient } from "../http-client";
 
 const originalFetch = globalThis.fetch;
@@ -65,4 +65,50 @@ it("keeps ordinary retries available while the captured request scope is current
     http.get("/api/mail/trust", { isCurrent: () => true }),
   ).resolves.toEqual({ encryptedTrust: null });
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+describe("an answer that stalls after its headers", () => {
+  const stallingFetch = jest.fn(
+    async (_url: RequestInfo | URL, options?: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            options?.signal?.addEventListener("abort", () =>
+              controller.error(new DOMException("Aborted", "AbortError")),
+            );
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      ),
+  );
+
+  it("fails at the timeout when it covers the body", async () => {
+    globalThis.fetch = stallingFetch;
+    const client = new HttpClient({
+      baseURL: "https://api.solace.test",
+      retries: 0,
+      timeout: 20,
+      timeoutCoversBody: true,
+    });
+    await expect(client.get("/api/e2ee/bootstrap")).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("is left to finish otherwise, since a large answer may take longer", async () => {
+    globalThis.fetch = stallingFetch;
+    const client = new HttpClient({
+      baseURL: "https://api.solace.test",
+      retries: 0,
+      timeout: 20,
+    });
+    const outcome = await Promise.race([
+      client.get("/api/e2ee/bootstrap").then(
+        () => "answered",
+        () => "failed",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("waiting"), 100)),
+    ]);
+    expect(outcome).toBe("waiting");
+  });
 });

@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use solace_api_tests::seed::{fake_envelope, fake_token};
 use solace_api_types::calendars::{
-    CalendarList, CreateCalendarRequest, SeedDefaultCalendarsRequest,
+    CalendarKind, CalendarList, CreateCalendarRequest, SeedDefaultCalendarsRequest,
 };
 use solace_api_types::events::{CreateEventRequest, Event, EventList};
 use sqlx::PgPool;
@@ -120,7 +120,7 @@ pub async fn calendar_id(user: &mut TestUser, name: &str) -> String {
         .await
         .calendars
         .into_iter()
-        .find(|calendar| calendar.color == color && calendar.kind == "owned")
+        .find(|calendar| calendar.color == color && calendar.kind == CalendarKind::Owned)
         .map(|calendar| calendar.id.0)
         .unwrap_or_else(|| panic!("no calendar {name}"))
 }

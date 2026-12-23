@@ -78,7 +78,7 @@ export async function respondToMailInvitation(
   }
 
   const result = await api.respondToInvitation(eventId, status);
-  if ("deleted" in result && result.deleted) {
+  if ("deleted" in result) {
     return {
       event: null,
       declined: true,
@@ -86,7 +86,7 @@ export async function respondToMailInvitation(
     };
   }
   return {
-    event: result as CalendarEvent,
+    event: result,
     declined: false,
     message: answeredMessage(status),
   };

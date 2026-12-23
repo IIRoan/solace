@@ -12,6 +12,7 @@ import {
   sealReadableInvitations,
 } from "../event-search-corpus";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 const event = (id: string): CalendarEvent => ({
   id,
@@ -62,8 +63,7 @@ describe("loadEventSearchCorpus", () => {
 describe("CalendarApiService.getEventSearchCorpus", () => {
   it("asks for series exceptions only when an export needs them", async () => {
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    const get = jest
-      .spyOn(client, "get")
+    const get = spyOnRequests(client, "get")
       .mockResolvedValue({ events: [], total: 0, nextOffset: null } as never);
     const service = new CalendarApiService(client);
 
@@ -71,7 +71,7 @@ describe("CalendarApiService.getEventSearchCorpus", () => {
     await loadEventSearchCorpus(service);
 
     expect(get.mock.calls.map(([path]) => path)).toEqual([
-      "/api/events/search-corpus?limit=200&offset=0&includeExceptions=true",
+      "/api/events/search-corpus?includeExceptions=true&limit=200&offset=0",
       "/api/events/search-corpus?limit=200&offset=0",
     ]);
   });

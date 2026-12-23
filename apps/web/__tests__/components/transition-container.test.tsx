@@ -78,7 +78,7 @@ describe("palette page transitions", () => {
     showPage("main", 1);
     showPage("settings", 2);
     expect(container.textContent).toBe("settings");
-    expect(animate.mock.calls[0][0]).toEqual([
+    expect(animate.mock.calls[0]?.[0]).toEqual([
       {
         opacity: 0,
         visibility: "visible",
@@ -87,7 +87,7 @@ describe("palette page transitions", () => {
       { opacity: 1, visibility: "visible", transform: "none" },
     ]);
     showPage("main", 1);
-    expect(animate.mock.calls[1][0][0].transform).toBe(
+    expect(animate.mock.calls[1]?.[0][0]?.transform).toBe(
       "translate(-24px, 0px) scale(1)",
     );
     expect(animationAt(0).cancel).toHaveBeenCalledTimes(1);
@@ -99,7 +99,7 @@ describe("palette page transitions", () => {
     showPage("appearance", 0);
     expect(container.textContent).toBe("appearance");
     expect(animate).toHaveBeenCalledTimes(1);
-    expect(animate.mock.calls[0][0][0].transform).toBe(
+    expect(animate.mock.calls[0]?.[0][0]?.transform).toBe(
       "translate(0px, 6px) scale(1)",
     );
   });

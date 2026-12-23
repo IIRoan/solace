@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 use solace_api_types::notifications::{
     EventNotifications, NotificationDeleteData, NotificationDeleteResult, NotificationSetting,
-    NotificationUpdateResult, SkippedNotification, UpdateEventNotificationsRequest,
+    NotificationType, NotificationUpdateResult, SkippedNotification, SkippedNotificationReason,
+    UpdateEventNotificationsRequest,
 };
 
 use crate::event_fixtures::{
@@ -12,8 +13,6 @@ use crate::event_fixtures::{
 };
 use crate::events::overdue_schedule_shape;
 use crate::helpers::{TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, ok};
-
-const NOT_FOUND: &str = "Event not found or access denied";
 
 pub fn title_ciphertext() -> String {
     format!(
@@ -24,7 +23,7 @@ pub fn title_ciphertext() -> String {
 
 fn setting(kind: &str, minutes: i32, enabled: bool) -> NotificationSetting {
     NotificationSetting {
-        notification_type: kind.into(),
+        notification_type: NotificationType::parse(kind).expect("a reminder kind"),
         minutes_before: minutes,
         is_enabled: enabled,
         encrypted_lead: None,
@@ -152,7 +151,7 @@ async fn an_update_stores_enabled_schedules_and_reports_skipped_ones() {
         .iter()
         .map(|n| {
             (
-                n.kind.clone(),
+                n.kind.into(),
                 n.minutes_before,
                 n.notification_time.0.clone(),
                 n.notification_date_local.clone(),
@@ -194,9 +193,9 @@ async fn an_update_stores_enabled_schedules_and_reports_skipped_ones() {
     assert_eq!(
         data.details.skipped_configurations,
         [SkippedNotification {
-            notification_type: "browser".into(),
+            notification_type: NotificationType::Browser,
             minutes_before: 60,
-            reason: "disabled".into(),
+            reason: SkippedNotificationReason::Disabled,
         }]
     );
     assert_eq!(
@@ -248,7 +247,7 @@ async fn an_update_stores_enabled_schedules_and_reports_skipped_ones() {
         .data
         .notifications
         .iter()
-        .map(|n| (n.notification_type.clone(), n.minutes_before))
+        .map(|n| (n.notification_type.into(), n.minutes_before))
         .collect();
     assert_eq!(
         order,
@@ -630,6 +629,7 @@ async fn title_ciphertext_and_settings_are_validated() {
             "Validation Error",
             "Duplicate notification configurations are not allowed",
         ));
+    assert_eq!(duplicate["code"], json!("DUPLICATE_REMINDERS"));
     assert!(duplicate.get("details").is_none());
     assert_eq!(schedules(&app, &event).await, before);
 }
@@ -866,7 +866,7 @@ async fn other_users_get_not_found() {
                 .await,
             other.delete(&path).await,
         ] {
-            let body = ok(response.expect_error(404, "Not Found", NOT_FOUND));
+            let body = ok(response.expect_event_not_found());
             assert!(body["requestId"].is_string());
         }
     }

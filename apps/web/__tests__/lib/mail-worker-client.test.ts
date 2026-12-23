@@ -43,6 +43,12 @@ class MockWorker {
   }
 }
 
+function spawnedWorker(index: number): MockWorker {
+  const worker = MockWorker.instances[index];
+  if (!worker) throw new Error(`Worker ${index} was not spawned`);
+  return worker;
+}
+
 describe("MailCryptoWorkerClient", () => {
   it("ends in-flight crypto and terminates its worker synchronously on session disposal", async () => {
     const worker: Worker = {
@@ -82,7 +88,7 @@ describe("MailCryptoWorkerClient", () => {
       email: "alice@solace.onl",
       privateKeyPassphrase: "hunter2",
     });
-    const firstWorker = MockWorker.instances[0];
+    const firstWorker = spawnedWorker(0);
 
     firstWorker.emitError("Mail crypto worker failed.");
 
@@ -94,9 +100,8 @@ describe("MailCryptoWorkerClient", () => {
       email: "bob@solace.onl",
       privateKeyPassphrase: "hunter2",
     });
-    const secondWorker = MockWorker.instances[1];
+    const secondWorker = spawnedWorker(1);
 
-    expect(secondWorker).toBeDefined();
     expect(secondWorker).not.toBe(firstWorker);
 
     secondWorker.emitMessage({
@@ -127,7 +132,7 @@ describe("MailCryptoWorkerClient", () => {
     const request = client.decryptMessage({
       armoredMessage: "ciphertext",
     });
-    const worker = MockWorker.instances[0];
+    const worker = spawnedWorker(0);
 
     jest.advanceTimersByTime(25);
 

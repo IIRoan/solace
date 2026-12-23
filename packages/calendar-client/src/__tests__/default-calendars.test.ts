@@ -9,6 +9,7 @@ import { NoopE2eeProvider } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -44,7 +45,7 @@ function setup(calendars: unknown[], e2ee = new EncryptingProvider()) {
       }),
   ) as typeof fetch;
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  const post = jest.spyOn(client, "post");
+  const post = spyOnRequests(client, "post");
   return { post, service: new CalendarApiService(client, e2ee) };
 }
 

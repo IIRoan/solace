@@ -139,7 +139,7 @@ async fn remove(
     // Read under the lock, so a request that waited for another deletion finds the account gone.
     let existing = store::find_user(&state.db, &user.id)
         .await?
-        .ok_or_else(|| AppError::NotFound("User account not found".into()))?;
+        .ok_or(AppError::AccountNotFound)?;
     let mailbox = queries::mailbox(&state.db, &user.id).await?;
     if let Some(proven) = proven {
         record_deletion(state, &user.id, proven).await?;
@@ -344,10 +344,7 @@ mod tests {
         let database = ScratchDatabase::create().await;
         let state = state_with_bucket(&database, &LocalBucket::default()).await;
         let error = remove(&state, &route_user(), None).await.unwrap_err();
-        assert!(
-            matches!(&error, AppError::NotFound(message) if message == "User account not found"),
-            "{error:?}"
-        );
+        assert!(matches!(error, AppError::AccountNotFound), "{error:?}");
     }
 
     #[tokio::test]

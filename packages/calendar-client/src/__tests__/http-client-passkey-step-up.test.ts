@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
-import { PASSKEY_STEP_UP_REQUIRED_MESSAGE } from "@workspace/calendar-core";
 import { HttpClient } from "../http-client";
 
 describe("HttpClient passkey step-up", () => {
@@ -15,7 +14,8 @@ describe("HttpClient passkey step-up", () => {
       return new Response(
         JSON.stringify({
           error: "Forbidden",
-          message: PASSKEY_STEP_UP_REQUIRED_MESSAGE,
+          code: "PASSKEY_STEP_UP_REQUIRED",
+          message: "Passkey verification required.",
           statusCode: 403,
         }),
         {
@@ -32,7 +32,7 @@ describe("HttpClient passkey step-up", () => {
     });
 
     await expect(client.get("/api/calendars")).rejects.toMatchObject({
-      message: PASSKEY_STEP_UP_REQUIRED_MESSAGE,
+      code: "PASSKEY_STEP_UP_REQUIRED",
       statusCode: 403,
     });
     expect(onPasskeyStepUpRequired).toHaveBeenCalledTimes(1);
@@ -44,6 +44,7 @@ describe("HttpClient passkey step-up", () => {
       return new Response(
         JSON.stringify({
           error: "Forbidden",
+          code: "FORBIDDEN",
           message: "Not an attendee",
           statusCode: 403,
         }),
@@ -60,7 +61,9 @@ describe("HttpClient passkey step-up", () => {
       onPasskeyStepUpRequired,
     });
 
-    await expect(client.get("/api/events/evt-1")).rejects.toMatchObject({
+    await expect(
+      client.get("/api/events/{id}", { path: { id: "evt-1" } }),
+    ).rejects.toMatchObject({
       message: "Not an attendee",
       statusCode: 403,
     });

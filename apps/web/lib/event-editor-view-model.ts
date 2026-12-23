@@ -1,5 +1,10 @@
 import { format } from "date-fns";
-import { type RecurrenceDeleteScope, type RecurrenceRule } from "@workspace/calendar-core";
+import {
+  isApiError,
+  isNetworkError,
+  type RecurrenceDeleteScope,
+  type RecurrenceRule,
+} from "@workspace/calendar-core";
 import type {
   CalendarEvent,
   EventNotification,
@@ -19,6 +24,29 @@ export const RECURRING_DELETE_FAILURE_MESSAGES: Record<RecurrenceDeleteScope, st
     this_and_future: "Failed to delete following events",
     all: "Failed to delete event series",
   };
+
+/** The toast for a save the API refused or never received. */
+export function describeEventSaveError(error: unknown): string {
+  if (isNetworkError(error))
+    return "Network error - please check your connection and try again";
+
+  switch (isApiError(error) ? error.code : undefined) {
+    case "DUPLICATE_REMINDERS":
+      return "Cannot have multiple notifications for the same time. Please remove duplicate notification times.";
+    case "VALIDATION":
+      return "Invalid event data - please check all fields";
+    case "EVENT_NOT_FOUND":
+      return "This event is no longer available.";
+    case "FORBIDDEN":
+      return "You don't have permission to save this event";
+    case "UPSTREAM_SERVICE":
+    case "SERVICE_UNAVAILABLE":
+    case "INTERNAL":
+      return "Server error - please try again later";
+    default:
+      return "Failed to save event";
+  }
+}
 
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 

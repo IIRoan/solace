@@ -18,7 +18,7 @@ mod sessions;
 pub(crate) mod store;
 
 use axum::Json;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use solace_api_types::auth::{AuthUser, MeResponse, SessionWithUser};
@@ -26,6 +26,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::AppError;
+use crate::http::{CacheJson, no_store};
 use crate::state::AppState;
 use guard::MaybeSession;
 
@@ -98,9 +99,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
 /// The session and user behind the cookie, or null; renews sessions older than a day.
 #[utoipa::path(get, path = "/api/auth/get-session", operation_id = "getSession", tag = "Auth", responses((status = 200, body = Option<SessionWithUser>)))]
 #[tracing::instrument(skip_all)]
-pub async fn get_session(MaybeSession(active): MaybeSession) -> Result<Response, AppError> {
-    let body = active?.as_ref().map(session::session_dto);
-    Ok(no_store(Json(body).into_response()))
+pub async fn get_session(
+    MaybeSession(active): MaybeSession,
+) -> Result<CacheJson<Option<SessionWithUser>>, AppError> {
+    Ok(no_store(active?.as_ref().map(session::session_dto)))
 }
 
 /// The session user, or `{ user: null }` without a session.
@@ -132,11 +134,4 @@ pub async fn user(MaybeSession(active): MaybeSession) -> Result<Json<AuthUser>, 
 /// Better Auth's router answers paths it does not know with an empty 404.
 pub fn unknown_auth_path() -> Response {
     StatusCode::NOT_FOUND.into_response()
-}
-
-fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }

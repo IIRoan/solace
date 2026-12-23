@@ -1,6 +1,6 @@
 //! An attendee's answer to an invitation copy: the reply to the organizer, and the hidden tombstone a decline leaves.
 
-use solace_api_types::events::{RsvpDeleted, RsvpRequest, RsvpResult};
+use solace_api_types::events::{RsvpDeleted, RsvpRequest, RsvpResult, RsvpStatus};
 
 use super::{queries, view};
 use crate::auth::guard::RouteUser;
@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::ics::export;
-use crate::invitations::rsvp_reply::{self, Reply, RsvpStatus};
+use crate::invitations::rsvp_reply::{self, Reply};
 use crate::invitations::{
     resolve_accepted_invitation_target_calendar, resolve_invitation_staging_calendar,
 };
@@ -24,9 +24,7 @@ pub async fn answer(
     event_id: &str,
     request: &RsvpRequest,
 ) -> Result<RsvpResult, AppError> {
-    let status = RsvpStatus::parse(&request.status)
-        .ok_or_else(|| AppError::field("Invalid RSVP status", "status"))?;
-    respond(state, user, event_id, status).await
+    respond(state, user, event_id, request.status).await
 }
 
 /// `respondToInvitation`: sets the caller's attendee status, replies to the organizer, and moves the copy.
@@ -40,7 +38,7 @@ pub async fn respond(
     let event = queries::find(&state.db, &user.id, event_id)
         .await?
         .filter(|event| event.subscription_id.is_none())
-        .ok_or_else(|| AppError::validation("Event not found or access denied"))?;
+        .ok_or(AppError::EventNotFound)?;
     let participants =
         queries::participants_with_users(&state.db, std::slice::from_ref(&event.id)).await?;
     let attendee = participants
@@ -121,7 +119,7 @@ pub async fn respond(
     }
     let updated = queries::find(&state.db, &user.id, event_id)
         .await?
-        .ok_or_else(|| AppError::validation("Event not found or access denied"))?;
+        .ok_or(AppError::EventNotFound)?;
     Ok(RsvpResult::Event(Box::new(
         view::one(&state.db, &updated).await?,
     )))

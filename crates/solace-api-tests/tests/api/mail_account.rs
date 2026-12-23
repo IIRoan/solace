@@ -22,13 +22,13 @@ use solace_api_tests::seed::{current_mail_key, fake_envelope};
 use solace_api_tests::webauthn::SoftPasskey;
 use solace_api_types::mail::{
     MailAccessToken, MailAccountStatus, MailBootstrapRequest, MailConfig, MailDirectoryKey,
-    MailKeyRotationRequest, MailSignup, MailVaultBackup, MailVaultBackupRequest,
-    MailVaultKdfParams,
+    MailKeyRotationRequest, MailKeySource, MailKeyTrust, MailSignup, MailVaultBackup,
+    MailVaultBackupRequest, MailVaultKdfParams,
 };
 
 use crate::helpers::{
-    TestApp, TestUser, count, expect_field_error, expect_invalid, expect_unauthorized,
-    expect_unknown_field, hex, json_body, ok,
+    TestApp, TestUser, count, expect_field_error, expect_invalid, expect_step_up_required,
+    expect_unauthorized, expect_unknown_field, hex, json_body, ok,
 };
 use crate::mail_support::{
     JMAP_MAIL, Mailbox, access_token, bootstrap, bootstrap_request, bridge_secret, kdf_params,
@@ -232,8 +232,8 @@ async fn bootstrap_provisions_an_encrypted_mailbox_linked_to_the_user() {
             email: user.email.clone(),
             public_key_armored: request.public_key_armored.trim().to_owned(),
             fingerprint: fingerprint.clone(),
-            source: "internal".into(),
-            trust: "verified".into(),
+            source: MailKeySource::Internal,
+            trust: MailKeyTrust::Verified,
         }
     );
 
@@ -1194,16 +1194,6 @@ async fn mail_tokens_are_stalwart_bearers_for_the_users_own_mailbox() {
         .await
         .expect("session JSON");
     assert_eq!(basic["username"], json!(user.email), "{basic}");
-}
-
-/// The guard's step-up 403, which the access-token route answers.
-fn expect_step_up_required(response: &solace_api_tests::client::ApiResponse) {
-    let error = ok(response.expect_error(403, "Forbidden", "Passkey verification required."));
-    assert_eq!(
-        error["details"],
-        json!({"code": "PASSKEY_STEP_UP_REQUIRED"})
-    );
-    assert!(error.get("requestId").is_none(), "{error}");
 }
 
 /// The proxy refuses a session that still needs step-up, like the access-token route, but still relays bearer tokens.

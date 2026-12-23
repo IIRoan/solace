@@ -1,7 +1,7 @@
 import { toast } from "@workspace/ui/lib/toast";
 import { createLogger } from "@workspace/logger";
 import {
-  getErrorMessage,
+  isInvalidField,
   type Calendar,
   type CreateCalendarRequest,
   type UpdateCalendarRequest,
@@ -14,6 +14,8 @@ const log = createLogger("calendar-utils");
 const ALLOWED_COLOR_VALUES = PRESET_COLORS.map((c) => c.value);
 
 type CalendarValidationErrors = { name?: string; color?: string };
+
+const INVALID_COLOR = { color: "Choose one of the preset colors" };
 
 type CalendarData = Pick<
   UseCalendarDataReturn,
@@ -53,7 +55,7 @@ export const validateCalendarForm = (
   // Validate color format (named colors or hex)
   const isHexColor = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/.test(calendarColor);
   if (!isHexColor && !ALLOWED_COLOR_VALUES.includes(calendarColor)) {
-    errors.color = "Choose one of the preset colors";
+    errors.color = INVALID_COLOR.color;
   }
 
   return errors;
@@ -98,10 +100,8 @@ export const handleCalendarCreate = async (
     goBack();
   } catch (error: unknown) {
     log.error("Failed to create calendar:", error);
-    if (getErrorMessage(error, "").includes("already exists")) {
-      setters.setCalendarValidationErrors({
-        name: "A calendar with this name already exists. Choose another name.",
-      });
+    if (isInvalidField(error, "color")) {
+      setters.setCalendarValidationErrors(INVALID_COLOR);
     } else {
       toast.error(
         "Calendar not created. Check your connection and try again.",
@@ -155,15 +155,8 @@ export const handleCalendarUpdate = async (
     goBack();
   } catch (error: unknown) {
     log.error("Failed to update calendar:", error);
-    const message = getErrorMessage(error, "");
-    if (message.includes("already exists")) {
-      setters.setCalendarValidationErrors({
-        name: "A calendar with this name already exists. Choose another name.",
-      });
-    } else if (message.includes("Color must be")) {
-      setters.setCalendarValidationErrors({
-        color: "Choose one of the preset colors",
-      });
+    if (isInvalidField(error, "color")) {
+      setters.setCalendarValidationErrors(INVALID_COLOR);
     } else {
       toast.error(
         "Calendar not updated. Check your connection and try again.",

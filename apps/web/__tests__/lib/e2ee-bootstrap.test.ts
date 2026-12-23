@@ -80,7 +80,7 @@ import {
   peekPendingAuthEmail,
   peekPendingAuthPassword,
 } from "@/lib/e2ee-password-cache";
-import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
+import type { E2eeBootstrapResponse } from "@workspace/calendar-client";
 
 type StoredDevice = Awaited<ReturnType<typeof getStoredE2eeDevice>>;
 type ActiveSession = ReturnType<typeof getActiveE2eeSession>;
@@ -200,6 +200,7 @@ const passwordEnvelope = {
 
 function createRemoteBootstrap(userId: string): E2eeBootstrapResponse {
   return {
+    enabled: true,
     algorithms: {
       content: "AES-GCM-256",
       blindIndex: "HMAC-SHA-256",

@@ -11,8 +11,8 @@ use sea_orm::{
 };
 use sha2::{Digest, Sha256};
 use solace_api_types::push_devices::{
-    PushDevice, PushDeviceList, PushDeviceRegistration, PushDeviceUnregistration, PushTestResult,
-    RegisterPushDeviceRequest, UnregisterPushDeviceRequest,
+    PushDevice, PushDeviceList, PushDeviceRegistration, PushDeviceUnregistration, PushEnvironment,
+    PushPlatform, PushTestResult, RegisterPushDeviceRequest, UnregisterPushDeviceRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -61,9 +61,9 @@ fn push_token() -> zod::Schema {
 
 request_schema!(RegisterPushDeviceRequest => zod::object([
     ("token", push_token()),
-    ("platform", zod::enumeration(&["ios", "android"])),
+    ("platform", zod::enumeration(PushPlatform::VALUES)),
     ("bundleId", zod::enumeration(&BUNDLE_IDS)),
-    ("environment", zod::enumeration(&["sandbox", "production"])),
+    ("environment", zod::enumeration(PushEnvironment::VALUES)),
 ]).strict());
 
 request_schema!(UnregisterPushDeviceRequest => zod::object([("token", push_token().optional())]).strict());
@@ -188,9 +188,10 @@ mod service {
                 .into_iter()
                 .map(|device| PushDevice {
                     id: device.id.into(),
-                    platform: device.platform,
+                    platform: PushPlatform::parse(&device.platform).unwrap_or(PushPlatform::Ios),
                     bundle_id: device.bundle_id,
-                    environment: device.environment,
+                    environment: PushEnvironment::parse(&device.environment)
+                        .unwrap_or(PushEnvironment::Production),
                     is_enabled: device.is_enabled,
                     last_seen_at: instant::iso(device.last_seen_at),
                     created_at: instant::iso(device.created_at),
@@ -261,9 +262,9 @@ mod queries {
         let row = push_device::ActiveModel {
             id: Set(cuid()),
             user_id: Set(user_id.to_owned()),
-            platform: Set(request.platform),
+            platform: Set(request.platform.into()),
             bundle_id: Set(request.bundle_id),
-            environment: Set(request.environment),
+            environment: Set(request.environment.into()),
             token: Set(token),
             token_hash: Set(hash),
             is_enabled: Set(true),

@@ -44,7 +44,7 @@ export function MessageReaderReplyBar({
     props: { onSendReply },
   } = controller;
   const { senderEmail, senderName } = view;
-  const simpleLoginAlias = getSimpleLoginForward(controller.message)?.alias;
+  const simpleLoginAlias = getSimpleLoginForward(view.message)?.alias;
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>

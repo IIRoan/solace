@@ -8,7 +8,9 @@ use sea_orm::{
 };
 use serde_json::Value;
 use solace_api_types::SuccessMessage;
-use solace_api_types::events::{Event, ParticipantInput, TrashedEvent, TrashedEventList};
+use solace_api_types::events::{
+    Event, ParticipantInput, ParticipantStatus, TrashedEvent, TrashedEventList,
+};
 
 use super::{participants, queries, view};
 use crate::auth::guard::RouteUser;
@@ -17,7 +19,7 @@ use crate::db::cuid;
 use crate::db::entities::{
     calendar, calendar_event, event_category, event_notification, recurrence_exception,
 };
-use crate::entity_metadata::is_mail_invitation_staging_calendar;
+use crate::entity_metadata::{encryption_state, is_mail_invitation_staging_calendar};
 use crate::error::AppError;
 use crate::instant;
 use crate::state::AppState;
@@ -165,7 +167,7 @@ pub async fn list(state: &AppState, user: &RouteUser) -> Result<TrashedEventList
             calendar_id: entry.calendar_id.into(),
             title: entry.title,
             encrypted_content: entry.encrypted_content,
-            encryption_state: entry.encryption_state,
+            encryption_state: encryption_state(&entry.encryption_state),
             encryption_key_version: entry.encryption_key_version,
             start: instant::iso(entry.start),
             end: instant::iso(entry.end),
@@ -335,8 +337,8 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
         people.entry(event_id).or_default().push(ParticipantInput {
             email: email.to_owned(),
             display_name: None,
-            role: text(participant, "role").map(str::to_owned),
-            status: text(participant, "status").map(str::to_owned),
+            role: text(participant, "role").map(participants::stored_role),
+            status: text(participant, "status").and_then(ParticipantStatus::parse),
         });
     }
     for event_id in &event_ids {

@@ -38,7 +38,6 @@ function subscription(
     lastSyncAt,
     lastSyncStatus: "success",
     calendar: { id: `cal-${id}`, name, color: "green", kind },
-    _count: { syncLogs: 0 },
   };
 }
 
