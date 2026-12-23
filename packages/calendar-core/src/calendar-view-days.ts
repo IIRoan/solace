@@ -3,6 +3,7 @@ import {
   differenceInCalendarDays,
   endOfMonth,
   endOfWeek,
+  getWeek,
   startOfMonth,
   startOfWeek,
 } from "date-fns";
@@ -86,6 +87,11 @@ export function getMonthGridWeeks(
   return Array.from({ length: days.length / 7 }, (_, week) =>
     days.slice(week * 7, week * 7 + 7),
   );
+}
+
+/** The number beside a month grid's row, from the row's first day: week 1 is the Sunday-to-Saturday week holding 1 January. */
+export function getCalendarWeekNumber(weekStart: Date): number {
+  return getWeek(weekStart, { weekStartsOn: 0, firstWeekContainsDate: 1 });
 }
 
 /** Weekday names in grid column order, formatted with a date-fns pattern (e.g. "EEE", "EEEEE"). */

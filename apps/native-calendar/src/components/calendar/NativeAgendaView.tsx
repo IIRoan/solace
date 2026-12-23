@@ -44,6 +44,8 @@ interface NativeAgendaViewProps {
   events: DecoratedCalendarEvent[];
   timezone: string;
   timeFormat: TimeFormat;
+  /** Less room around each day and event. */
+  compact: boolean;
   isLoading?: boolean;
   onRefresh: () => Promise<unknown>;
   onEventPress: (eventId: string) => void;
@@ -175,13 +177,17 @@ export function NativeAgendaView({
   events,
   timezone,
   timeFormat,
+  compact,
   isLoading = false,
   onRefresh,
   onEventPress,
 }: NativeAgendaViewProps) {
   const { theme } = useTheme();
   const columnScale = useCalendarTextScale(AGENDA_COLUMN_MAX_SCALE);
-  const styles = useMemo(() => createStyles(theme, columnScale), [columnScale, theme]);
+  const styles = useMemo(
+    () => createStyles(theme, columnScale, compact),
+    [columnScale, compact, theme],
+  );
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -272,13 +278,13 @@ function agendaKeyExtractor(event: DecoratedCalendarEvent): string {
   return event.id;
 }
 
-function createStyles(theme: ThemeTokens, columnScale: number) {
+function createStyles(theme: ThemeTokens, columnScale: number, compact: boolean) {
   const eventRow: ViewStyle = {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: theme.spacing["3"],
-    minHeight: 48,
-    paddingVertical: theme.spacing["2"],
+    minHeight: compact ? 44 : 48,
+    paddingVertical: theme.spacing[compact ? "1" : "2"],
     paddingHorizontal: theme.spacing["2"],
     borderRadius: 16,
   };
@@ -323,10 +329,10 @@ function createStyles(theme: ThemeTokens, columnScale: number) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       gap: theme.spacing["2"],
-      minHeight: 50,
+      minHeight: compact ? 40 : 50,
       backgroundColor: theme.colors.card,
-      paddingTop: theme.spacing["2"],
-      paddingBottom: theme.spacing["1"],
+      paddingTop: theme.spacing[compact ? "1" : "2"],
+      paddingBottom: compact ? 2 : theme.spacing["1"],
       paddingHorizontal: theme.spacing["2"],
     },
     todayPill: {

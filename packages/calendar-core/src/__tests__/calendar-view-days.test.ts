@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@jest/globals";
-import { differenceInCalendarDays } from "date-fns";
+import { addDays, differenceInCalendarDays, startOfWeek } from "date-fns";
 
 import {
   buildAgendaSections,
   getAgendaLastDay,
   getAgendaPageDate,
+  getCalendarWeekNumber,
   getMonthGridDays,
   getMonthGridWeeks,
   getWeekdayLabels,
@@ -117,6 +118,43 @@ describe("getMonthGridDays", () => {
     expect(weeks.every((week) => week.length === 7)).toBe(true);
     expect(weeks.every((week) => week[0]!.getDay() === 1)).toBe(true);
   });
+});
+
+describe("getCalendarWeekNumber", () => {
+  const numbers = (firstDay: Date, weeks: number) =>
+    Array.from({ length: weeks }, (_, week) =>
+      getCalendarWeekNumber(addDays(firstDay, week * 7)),
+    );
+
+  it("runs from 52 to 1 when 1 January falls early in the week", () => {
+    expect(numbers(new Date(2025, 11, 21), 3)).toEqual([52, 1, 2]);
+    expect(numbers(new Date(2025, 11, 22), 3)).toEqual([52, 1, 2]);
+  });
+
+  it("counts a week 53 when 31 December ends a Sunday-to-Saturday week", () => {
+    expect(numbers(new Date(2022, 11, 18), 3)).toEqual([52, 53, 1]);
+    expect(numbers(new Date(2022, 11, 19), 3)).toEqual([52, 53, 1]);
+  });
+
+  it("gives the week holding 1 January 2027 number 1 for both week starts", () => {
+    expect(numbers(new Date(2026, 11, 20), 3)).toEqual([52, 1, 2]);
+    expect(numbers(new Date(2026, 11, 21), 3)).toEqual([52, 1, 2]);
+  });
+
+  it.each([0, 1, 2, 3, 4, 5, 6] as const)(
+    "goes up by one each week and restarts at 1 when weeks start on day %i",
+    (weekStartsOn) => {
+      let day = startOfWeek(new Date(2020, 0, 1), { weekStartsOn });
+      let previous = getCalendarWeekNumber(day);
+      while (day.getFullYear() < 2045) {
+        day = addDays(day, 7);
+        const next = getCalendarWeekNumber(day);
+        if (next === 1) expect([52, 53]).toContain(previous);
+        else expect(next).toBe(previous + 1);
+        previous = next;
+      }
+    },
+  );
 });
 
 describe("getWeekdayLabels", () => {
