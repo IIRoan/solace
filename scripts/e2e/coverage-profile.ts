@@ -56,6 +56,6 @@ if (import.meta.main) {
   appendFileSync(GITHUB_OUTPUT, `profile=${profile}\nshards=${JSON.stringify(Object.keys(shardsFor(E2E_PLATFORM, profile)))}\n`);
   appendFileSync(
     GITHUB_STEP_SUMMARY,
-    `Native E2E profile: **${profile}**. Nightly runs, sensitive changes and unavailable diffs use full coverage; iOS pull requests always use smoke.\n`,
+    `Native E2E profile: **${profile}**. Sensitive changes and unavailable diffs use full coverage; iOS pull requests always use smoke.\n`,
   );
 }

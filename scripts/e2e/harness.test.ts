@@ -578,20 +578,25 @@ it("iOS uses a phone supported by the selected runtime", () => {
   }
 });
 
-it("Android error dialogs are turned off, and one left open by the boot is closed", () => {
+it("Android error dialogs are turned off, and those left open by the boot are closed", () => {
   const run = spyOn(host, "run").mockReturnValue("");
   const attempt = spyOn(host, "attempt");
   const adb = (...args: string[]) => ["adb", ...args];
-  const kill = ["adb", "shell", "su", "0", "pkill", "-9", "-f", "com.android.systemui"];
+  const ended = (windows: string) => {
+    attempt.mockClear().mockReturnValue({ status: 0, stdout: windows });
+    hideErrorDialogs(adb);
+    return attempt.mock.calls.map(([command]) => command).filter((command) => command.includes("pkill"));
+  };
+  const kill = (name: string) => ["adb", "shell", "su", "0", "pkill", "-9", "-f", name];
+  const dialog = (name: string) => `Window #9 Window{8a0 u0 Application Not Responding: ${name}}:\n`;
 
-  attempt.mockReturnValue({ status: 0, stdout: "Window #4 Window{2f1 u0 StatusBar}" });
-  hideErrorDialogs(adb);
+  expect(ended("Window #4 Window{2f1 u0 StatusBar}")).toEqual([]);
   expect(run).toHaveBeenCalledWith(["adb", "shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
-  expect(attempt).not.toHaveBeenCalledWith(kill);
-
-  attempt.mockReturnValue({ status: 0, stdout: "Window #9 Window{8a0 u0 Application Not Responding: com.android.systemui}:" });
-  hideErrorDialogs(adb);
-  expect(attempt).toHaveBeenLastCalledWith(kill);
+  expect(ended(dialog("com.android.systemui").repeat(2) + dialog("com.android.launcher3"))).toEqual([
+    kill("com.android.systemui"),
+    kill("com.android.launcher3"),
+  ]);
+  expect(ended(dialog("system"))).toEqual([]);
 });
 
 it("Maestro keeps normal exit codes and output and never kills a reaped group", async () => {

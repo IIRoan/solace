@@ -82,11 +82,13 @@ async function startAndroid(): Promise<void> {
 export function hideErrorDialogs(adb: (...args: string[]) => string[]): void {
   host.run(adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"));
   const windows = host.attempt(adb("shell", "dumpsys", "window", "windows")).stdout;
-  const hung = /Application Not Responding: ([\w.]+)/.exec(windows)?.[1];
-  if (!hung) return;
-  // The setting only stops new dialogs: one already open closes when its process ends, and Android restarts System UI.
-  host.attempt(adb("shell", "su", "0", "pkill", "-9", "-f", hung));
-  console.log(`Closed the "isn't responding" dialog of ${hung}`);
+  // Only a dotted package name: Android's own "system" process would match half the device.
+  const hung = new Set([...windows.matchAll(/Application Not Responding: (\w+(?:\.\w+)+)/g)].map((match) => match[1]));
+  for (const name of hung) {
+    console.log(`Ending ${name}, whose "isn't responding" dialog is open`);
+    // The setting only stops new dialogs: one already open closes when its process ends, and Android restarts System UI.
+    host.attempt(adb("shell", "su", "0", "pkill", "-9", "-f", name));
+  }
 }
 
 async function finishAndroid(): Promise<void> {
