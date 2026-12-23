@@ -339,7 +339,7 @@ describe("StalwartJmapClient", () => {
     expect(bodies[0].methodCalls[0]).toEqual(["EmailSubmission/set", { accountId: "sub-acc", update: { sub1: { undoStatus: "canceled" } } }, "c1"]);
     expect(bodies[1].methodCalls[0][1]).toEqual({
       accountId: "acc1",
-      update: { copy1: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      update: { copy1: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     });
     expect(bodies[2].methodCalls[0]).toEqual(["EmailSubmission/query", { accountId: "sub-acc", filter: { undoStatus: "pending" }, limit: 100 }, "q"]);
   });
