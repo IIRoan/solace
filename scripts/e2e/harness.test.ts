@@ -22,7 +22,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { keepNativeLayer, refreshJavascript, restoreBinaries } from "./build.ts";
 import { type AppName, directory, extract, glob, host, REPO } from "./common.ts";
 import { forwardingRetry } from "./connectivity.ts";
-import { startIos as bootIos } from "./device.ts";
+import { hideErrorDialogs, startIos as bootIos } from "./device.ts";
 import {
   agendaAnchorDate,
   awaitBuilds,
@@ -576,6 +576,22 @@ it("iOS uses a phone supported by the selected runtime", () => {
     const { identifier } = runtimes[index];
     expect(output).toHaveBeenLastCalledWith(["xcrun", "simctl", "create", "Solace E2E", model.identifier, identifier]);
   }
+});
+
+it("Android error dialogs are turned off, and one left open by the boot is closed", () => {
+  const run = spyOn(host, "run").mockReturnValue("");
+  const attempt = spyOn(host, "attempt");
+  const adb = (...args: string[]) => ["adb", ...args];
+  const kill = ["adb", "shell", "su", "0", "pkill", "-9", "-f", "com.android.systemui"];
+
+  attempt.mockReturnValue({ status: 0, stdout: "Window #4 Window{2f1 u0 StatusBar}" });
+  hideErrorDialogs(adb);
+  expect(run).toHaveBeenCalledWith(["adb", "shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
+  expect(attempt).not.toHaveBeenCalledWith(kill);
+
+  attempt.mockReturnValue({ status: 0, stdout: "Window #9 Window{8a0 u0 Application Not Responding: com.android.systemui}:" });
+  hideErrorDialogs(adb);
+  expect(attempt).toHaveBeenLastCalledWith(kill);
 });
 
 it("Maestro keeps normal exit codes and output and never kills a reaped group", async () => {

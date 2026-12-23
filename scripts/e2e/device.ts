@@ -78,6 +78,17 @@ async function startAndroid(): Promise<void> {
   saveDevice(ANDROID_DEVICE, "android");
 }
 
+/** Android draws its "isn't responding" dialogs over the app under test, and a loaded runner hangs System UI while it boots. */
+export function hideErrorDialogs(adb: (...args: string[]) => string[]): void {
+  host.run(adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"));
+  const windows = host.attempt(adb("shell", "dumpsys", "window", "windows")).stdout;
+  const hung = /Application Not Responding: ([\w.]+)/.exec(windows)?.[1];
+  if (!hung) return;
+  // The setting only stops new dialogs: one already open closes when its process ends, and Android restarts System UI.
+  host.attempt(adb("shell", "su", "0", "pkill", "-9", "-f", hung));
+  console.log(`Closed the "isn't responding" dialog of ${hung}`);
+}
+
 async function finishAndroid(): Promise<void> {
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? "";
   const adb = (...args: string[]) => [join(sdk, "platform-tools/adb"), "-s", ANDROID_DEVICE, ...args];
@@ -92,6 +103,7 @@ async function finishAndroid(): Promise<void> {
     if (Date.now() > deadline) throw new Error("Android emulator did not boot");
     await Bun.sleep(2000);
   }
+  hideErrorDialogs(adb);
   for (const scale of ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"]) {
     host.run(adb("shell", "settings", "put", "global", scale, "1"));
   }
