@@ -75,6 +75,7 @@ jest.mock("@/lib/mail/mail-trust-anchor-storage", () => ({
   readMailTrustAnchor: async () => mockAnchor,
   writeMailTrustAnchor: async (_id: string, value: string) => {
     mockAnchor = value;
+    return true;
   },
 }));
 jest.mock("@/lib/mail/worker-client", () => ({

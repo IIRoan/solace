@@ -206,6 +206,7 @@ test("mail under a replaced key opens on a fresh device by password and by recov
     await waitForWorkspace(recovered);
     const board = recovered.getByRole("region", { name: "Lists board" });
     await expect(board.getByText(lateIdea.title, { exact: true })).toBeVisible();
+    await account.signInAgain(newPassword);
     await expect.poll(() => account.generationOne(), { timeout: 60_000 }).toEqual({});
   } finally {
     await fresh.close();

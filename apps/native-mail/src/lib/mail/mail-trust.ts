@@ -91,7 +91,8 @@ async function clientFor(): Promise<MailTrustClient> {
     accountId: session.userId,
     ...cipher,
     readCiphertext: () => readMailTrustAnchor(session.userId),
-    writeCiphertext: (value) => writeMailTrustAnchor(session.userId, value),
+    writeCiphertext: (value, expected) =>
+      writeMailTrustAnchor(session.userId, value, expected),
   });
   const client = new MailTrustClient({
     accountId: session.userId,

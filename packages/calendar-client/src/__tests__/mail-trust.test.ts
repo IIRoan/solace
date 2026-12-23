@@ -120,6 +120,7 @@ async function setup() {
         if (anchorUnavailable)
           throw new Error("Synthetic local storage failure");
         anchors.set(device, value);
+        return true;
       },
     });
     return new MailTrustClient({
@@ -471,6 +472,7 @@ it("keeps establishment markers opaque, purpose-bound and invalid when corrupted
     writeCiphertext: async (value) => {
       writes++;
       stored = value;
+      return true;
     },
   });
   expect(await anchor.read()).toBeNull();
@@ -488,7 +490,7 @@ it("keeps establishment markers opaque, purpose-bound and invalid when corrupted
     encryptJson: s.encrypt,
     decryptJson: s.decrypt,
     readCiphertext: async () => stored,
-    writeCiphertext: async () => {},
+    writeCiphertext: async () => true,
   });
   await expect(reopened.read()).rejects.toThrow("Local key-history revision");
 });

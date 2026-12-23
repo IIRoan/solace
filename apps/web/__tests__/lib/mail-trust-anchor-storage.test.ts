@@ -28,6 +28,11 @@ const database = {
   createObjectStore() {},
   close() {},
   transaction() {
+    let open = 0;
+    const settle = () => {
+      open -= 1;
+      if (open === 0) tx.oncomplete?.();
+    };
     const tx = {
       oncomplete: null as (() => void) | null,
       onerror: null as (() => void) | null,
@@ -35,22 +40,24 @@ const database = {
       objectStore: () => ({
         get(key: string) {
           const result = request();
+          open += 1;
           queueMicrotask(() => {
             result.result = disk.get(key);
             result.onsuccess?.();
-            tx.oncomplete?.();
+            settle();
           });
           return result;
         },
         put(value: string, key: string) {
           const result = request();
+          open += 1;
           queueMicrotask(() => {
             const run = async () => {
               await pausePut?.();
               disk.set(key, value);
               result.result = key;
               result.onsuccess?.();
-              tx.oncomplete?.();
+              settle();
             };
             run().catch(() => tx.onerror?.());
           });
@@ -109,6 +116,7 @@ it("serializes an IndexedDB clear after a transaction that physically commits du
   const write = writeMailTrustAnchor(
     "opaque-a",
     "SYNTHETIC-ciphertext",
+    null,
     () => active,
   );
   const rejected = expect(write).rejects.toThrow("session changed");
@@ -121,17 +129,26 @@ it("serializes an IndexedDB clear after a transaction that physically commits du
   expect(disk.size).toBe(0);
 });
 it("isolates opaque account records and refuses stale writes", async () => {
-  await writeMailTrustAnchor("opaque-a", "SYNTHETIC-a", () => true);
+  await writeMailTrustAnchor("opaque-a", "SYNTHETIC-a", null, () => true);
   expect(await readMailTrustAnchor("opaque-a", () => true)).toBe("SYNTHETIC-a");
   expect(await readMailTrustAnchor("opaque-b", () => true)).toBeNull();
   await expect(
-    writeMailTrustAnchor("opaque-b", "SYNTHETIC-b", () => false),
+    writeMailTrustAnchor("opaque-b", "SYNTHETIC-b", null, () => false),
   ).rejects.toThrow("session changed");
   expect(disk.has("opaque-b")).toBe(false);
 });
 
+it("replaces only the mark it read, so a slower tab never puts an older one back", async () => {
+  const write = (value: string, expected: string | null) =>
+    writeMailTrustAnchor("opaque-a", value, expected, () => true);
+  expect(await write("SYNTHETIC-5", null)).toBe(true);
+  expect(await write("SYNTHETIC-6", "SYNTHETIC-5")).toBe(true);
+  expect(await write("SYNTHETIC-5-renewed", "SYNTHETIC-5")).toBe(false);
+  expect(disk.get("opaque-a")).toBe("SYNTHETIC-6");
+});
+
 it("does not allow a new anchor write to skip a failed physical wipe", async () => {
-  await writeMailTrustAnchor("opaque-a", "SYNTHETIC-a", () => true);
+  await writeMailTrustAnchor("opaque-a", "SYNTHETIC-a", null, () => true);
   let attempts = 0;
   Object.defineProperty(indexedDB, "deleteDatabase", {
     value: () => {
@@ -148,7 +165,7 @@ it("does not allow a new anchor write to skip a failed physical wipe", async () 
     },
   });
   await expect(clearMailTrustAnchors()).rejects.toThrow("could not be cleared");
-  await writeMailTrustAnchor("opaque-b", "SYNTHETIC-b", () => true);
+  await writeMailTrustAnchor("opaque-b", "SYNTHETIC-b", null, () => true);
   expect(attempts).toBe(2);
   expect(disk.has("opaque-a")).toBe(false);
   expect(disk.get("opaque-b")).toBe("SYNTHETIC-b");

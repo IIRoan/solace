@@ -7,8 +7,8 @@ import { countMailKeyUse, type MailKeyUseCount } from "../mail-key-use";
 
 type Stored = {
   id: string;
-  /** `nested` keeps its encrypted layer beside a readable text, and `later` its encrypted text after one. */
-  kind: "plain" | "sealed" | "inline" | "nested" | "later";
+  /** `nested` keeps its encrypted layer beside a readable text, `later` its encrypted text after one, `quoted` after another encrypted one and `long` far down; `flat` lost the structure around its layer. */
+  kind: "plain" | "sealed" | "inline" | "nested" | "later" | "quoted" | "long" | "flat";
   use: MailStartUse;
   /** What an encrypted file attached beside the text needs. */
   file?: MailStartUse;
@@ -46,14 +46,23 @@ function mailbox(initial: Stored[]) {
                 ],
               };
               const text = { type: "text/plain" };
-              const armored = { value: `-----BEGIN PGP MESSAGE-----${use}` };
+              const armor = `-----BEGIN PGP MESSAGE-----${use}`;
+              const armored = { value: armor };
+              const first = {
+                inline: armored,
+                quoted: { value: `-----BEGIN PGP MESSAGE-----current${armor}` },
+                long:
+                  Number(args.maxBodyValueBytes) > 1_000_000
+                    ? { value: `Invented${armor}`, isTruncated: use === "cut" }
+                    : { value: "Invented", isTruncated: true },
+              }[kind as string];
               return {
                 id,
                 attachments: [
                   ...(file
                     ? [{ name: "plan.pgp", type: "application/octet-stream", blobId: `f-${id}` }]
                     : []),
-                  ...(kind === "nested" ? layer.subParts : []),
+                  ...(kind === "nested" || kind === "flat" ? layer.subParts : []),
                 ],
                 bodyStructure:
                   kind === "sealed"
@@ -66,7 +75,7 @@ function mailbox(initial: Stored[]) {
                   { partId: "2", ...text },
                 ],
                 bodyValues: {
-                  "1": kind === "inline" ? armored : { value: "Invented" },
+                  "1": first ?? { value: "Invented" },
                   "2": kind === "later" ? armored : { value: "Invented" },
                 },
               };
@@ -168,6 +177,20 @@ describe("counting which mail still needs an earlier key", () => {
       { id: "5", kind: "later", use: "current" },
     ]);
     expect(await count(box)).toEqual({ total: 5, older: 2, unknown: 1, complete: true });
+  });
+
+  it("finds a quoted message, one far down a long text and one whose structure a relay removed", async () => {
+    const box = mailbox([
+      { id: "1", kind: "quoted", use: "older" },
+      { id: "2", kind: "quoted", use: "current" },
+      { id: "3", kind: "long", use: "older" },
+      { id: "4", kind: "long", use: "current" },
+      { id: "5", kind: "long", use: "cut" },
+      { id: "6", kind: "flat", use: "older" },
+      { id: "7", kind: "flat", use: "current" },
+      { id: "8", kind: "flat", use: "not_encrypted" },
+    ]);
+    expect(await count(box)).toEqual({ total: 8, older: 3, unknown: 2, complete: true });
   });
 
   it("leaves out mail deleted during the count", async () => {

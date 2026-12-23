@@ -40,9 +40,13 @@ pub(super) fn event_generation(column: &str) -> String {
     targets::generation(RetainedContentKind::TrashEvent, column)
 }
 
-/// The events saved in a trash entry `t`, whatever its JSON holds.
-pub(super) fn trash_events() -> String {
-    targets::trash_array("events")
+/// How many trash entries of `$1` still hold content that is not bound to its event.
+pub(super) fn unbound_trash_entries() -> String {
+    format!(
+        "SELECT count(DISTINCT t.id) AS n FROM {} AND {}",
+        readers::sealed_trash_events(),
+        readers::UNBOUND_TRASH_EVENT
+    )
 }
 
 /// Each kind's label, rows and generation; invalid JSON stays unclassified instead of emptying the backlog.
@@ -99,7 +103,8 @@ async fn inventory_counts<C: ConnectionTrait>(
         // Mail reseals its own key history on the device, where the saved revision guards against a rollback.
         ("mailTrustDirectory", format!("SELECT {} AS generation FROM (SELECT regexp_replace(encrypted_trust, '^mt1\\.', '') AS content FROM user_mail_trust WHERE user_id = $1) trust", judge("content"))),
         ("mailTrustRecords", format!("SELECT {} AS generation FROM user_mail_trust_record WHERE user_id = $1", judge("encrypted_record"))),
-        ("mailVaultSecret", "SELECT CASE v.wrap_algorithm WHEN 'e2ee-account-key-v2' THEN '2'::jsonb WHEN 'e2ee-account-key-v1' THEN '1'::jsonb END AS generation FROM mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE (d.user_id = $1 OR ($1 IS NULL AND d.user_id IS NULL))".into()),
+        // Clients open the secret by the version inside it, so its label alone proves nothing.
+        ("mailVaultSecret", format!("SELECT CASE WHEN wrap_algorithm = 'e2ee-account-key-v' || (named #>> '{{}}') THEN named END AS generation FROM (SELECT v.wrap_algorithm, {} AS named FROM {}) vaults", event_generation("v.wrapped_secret"), readers::VAULTS)),
     ] {
         add(kind, &source);
     }
@@ -160,11 +165,16 @@ pub async fn inventory(
         let after_id = (query.after_kind == Some(kind))
             .then_some(query.after_id.as_deref())
             .flatten();
-        let candidate = if targets::notification(kind) {
-            "octet_length(content) <= 65536 AND event_id IS NOT NULL".into()
+        let named = if targets::notification(kind) {
+            "event_id IS NOT NULL".into()
         } else {
             format!("{generation} = '1'::jsonb")
         };
+        // A damaged value over the limit could never be replaced and would end the page before the ones after it.
+        let candidate = format!(
+            "octet_length(content) <= {} AND {named}",
+            targets::max_bytes(kind)
+        );
         // The running size keeps ideas with pictures from loading many pages' worth of ciphertext at once.
         let rows = db.query_all_raw(Statement::from_sql_and_values(db.get_database_backend(), format!("SELECT id, content, version, event_id FROM (SELECT *, sum(octet_length(content)) OVER (ORDER BY id) - octet_length(content) AS bytes_before FROM ({source}) records WHERE id IS NOT NULL AND {candidate} AND ($2::text IS NULL OR id > $2)) page WHERE bytes_before <= {MAX_PAGE_BYTES} ORDER BY id LIMIT 33"), [user.id.as_str().into(), after_id.into()])).await?;
         for row in rows {

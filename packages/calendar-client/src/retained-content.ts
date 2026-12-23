@@ -103,7 +103,7 @@ export async function countAccountKeyUse(
   const isCurrent = () => sessionCurrent() && !signal.aborted;
   let cursor: Schema<"RetainedContentCursor"> | null = null;
   let report: Schema<"RetainedContentInventory">;
-  const reminders = { read: 0, older: 0, unreadable: 0 };
+  const reminders = { read: new Set<string>(), older: 0, unreadable: 0 };
   do {
     report = await client.get(
       "/api/e2ee/retained-content",
@@ -117,6 +117,9 @@ export async function countAccountKeyUse(
     for (const record of report.batch) {
       const kind = reminderKind(record.kind);
       if (!kind || !record.eventId) continue;
+      // One moved to or from the trash meanwhile keeps its id and must not stand in for one never read.
+      const id = `${kind}:${record.id.split(":").at(-1)}`;
+      if (reminders.read.has(id)) continue;
       // A stored reminder names no key, so only opening it on the device tells which one it needs.
       const resealed = await provider.resealNotificationValue(
         record.eventId,
@@ -125,7 +128,7 @@ export async function countAccountKeyUse(
       );
       if (resealed === null) reminders.unreadable += 1;
       else {
-        reminders.read += 1;
+        reminders.read.add(id);
         if (resealed !== record.encryptedContent) reminders.older += 1;
       }
     }
@@ -145,7 +148,7 @@ export async function countAccountKeyUse(
     // Reminders are settled apart from the rest, so one added meanwhile never hides another unreadable item.
     unknown:
       sum("unclassified", false) +
-      Math.max(reminders.unreadable, sum("unclassified", true) - reminders.read),
+      Math.max(reminders.unreadable, sum("unclassified", true) - reminders.read.size),
   };
 }
 

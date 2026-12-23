@@ -183,16 +183,8 @@ async fn trash_with_unbound_content<C: ConnectionTrait>(
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            // Saved JSON may hold any value, so everything but the bound version counts.
-            format!(
-                r#"SELECT count(*) AS n FROM event_trash t WHERE t.user_id = $1 AND EXISTS (
-                   SELECT 1 FROM jsonb_array_elements({}) e
-                   WHERE e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted'
-                     AND coalesce(e ->> 'encrypted_content', '') <> ''
-                     AND e -> 'encryption_key_version' IS DISTINCT FROM to_jsonb($2::int))"#,
-                super::retained::trash_events()
-            ),
-            [user_id.into(), BOUND_EVENT_CONTENT_VERSION.into()],
+            super::retained::unbound_trash_entries(),
+            [user_id.into()],
         ))
         .await?;
     row.map_or(Ok(0), |row| row.try_get("", "n"))

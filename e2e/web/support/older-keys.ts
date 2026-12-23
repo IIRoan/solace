@@ -70,7 +70,7 @@ export class OlderAccount {
   private constructor(
     readonly email: string,
     readonly userId: string,
-    readonly http: HttpClient,
+    public http: HttpClient,
     private readonly keys: Keys,
   ) {}
 
@@ -92,6 +92,11 @@ export class OlderAccount {
       },
     });
     return new OlderAccount(email, userId, http, { retired, current, search });
+  }
+
+  /** A recovery ends every session, the harness's own included. */
+  async signInAgain(password: string) {
+    this.http = (await signIn(this.email, password)).http;
   }
 
   private async sealOld(value: unknown, aad: string): Promise<string> {

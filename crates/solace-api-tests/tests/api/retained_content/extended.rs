@@ -461,7 +461,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .execute(&app.db)
             .await
             .expect("malformed saved arrays");
-        upgrades(&mut owner).await;
+        assert_eq!(upgrades(&mut owner).await.trash_with_unbound_content, 1);
         let report = inventory(&mut owner).await;
         assert_eq!(unbound_trash(&report), (1, 1));
         for kind in ["trashEvents", "trashedReminders"] {

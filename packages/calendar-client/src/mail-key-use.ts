@@ -2,10 +2,9 @@ import { base64ToBytes } from "@workspace/calendar-core/byte-encoding";
 import {
   chunkArray,
   classifyMessageEncryption,
-  containsArmoredPgpMessage,
-  extractMessageBodies,
   extractPgpMimeCiphertextBlobId,
   isPgpAttachment,
+  PGP_MESSAGE_BEGIN,
   type JmapBodyStructure,
   type JmapEmailMessage,
   type JmapMethodCallLike,
@@ -22,8 +21,9 @@ const PAGE = 32;
 const QUERY_PAGE = 5000;
 /** The first size holds mail to one or two post-quantum recipients; only a longer list is read again. */
 const PREFIX_BYTES = [4_096, 32_768, 262_144];
-/** Where inline PGP text is still looked for. */
+/** Inline PGP text is looked for this far, and a message with more text is read again on its own. */
 const TEXT_BYTES = 262_144;
+const LONG_TEXT_BYTES = 8_388_608;
 const MAX_ROUNDS = 5;
 
 type Input = {
@@ -89,34 +89,40 @@ function sealedLayers(part: JmapBodyStructure | undefined): (string | null)[] {
     : (part?.subParts ?? []).flatMap(sealedLayers);
 }
 
-/** Every place a message keeps ciphertext, because its text and its encrypted files can need different keys. */
-function ciphertext(message: JmapEmailMessage): {
-  texts: string[];
-  layers: (string | null)[];
-  files: string[];
-} {
-  // The reader opens only the first text, but a later one still needs its key.
-  const texts = [
-    extractMessageBodies(message).text,
-    ...(message.textBody ?? [])
-      .slice(1)
-      .map(({ partId, type }) =>
-        partId && type?.toLowerCase() === "text/plain"
-          ? message.bodyValues?.[partId]?.value
-          : null,
-      ),
-  ].filter(
-    (text): text is string => Boolean(text) && containsArmoredPgpMessage(text),
+const textsOf = (message: JmapEmailMessage) =>
+  Object.values(message.bodyValues ?? {});
+const hasMoreText = (message: JmapEmailMessage) =>
+  textsOf(message).some(({ isTruncated }) => isTruncated);
+
+/** Every place a message keeps ciphertext, because each can need a different key. */
+function ciphertext(message: JmapEmailMessage) {
+  const attachments = message.attachments ?? [];
+  // A relay can flatten PGP/MIME, which leaves its notice beside ciphertext without a telling name.
+  const announced = attachments.some(
+    ({ type }) => type?.toLowerCase() === "application/pgp-encrypted",
   );
   return {
-    texts,
+    // The reader opens only the first armoured message, but one quoted after it still needs its key.
+    texts: textsOf(message).flatMap(({ value = "" }) =>
+      value
+        .split(PGP_MESSAGE_BEGIN)
+        .slice(1)
+        .map((rest) => PGP_MESSAGE_BEGIN + rest),
+    ),
     layers: sealedLayers(message.bodyStructure),
     files:
       classifyMessageEncryption(message) === "plain"
         ? []
-        : (message.attachments ?? []).flatMap((part) =>
-            isPgpAttachment(part) && part.blobId ? [part.blobId] : [],
+        : attachments.flatMap((part) =>
+            part.blobId &&
+            (isPgpAttachment(part) ||
+              (announced &&
+                part.type?.toLowerCase() === "application/octet-stream"))
+              ? [part.blobId]
+              : [],
           ),
+    announced,
+    unread: hasMoreText(message),
   };
 }
 
@@ -163,8 +169,11 @@ async function blobUse(input: Input, blobIds: string[]) {
   return use;
 }
 
-/** What each message still on the server needs; readable mail needs no key. */
-async function pageUse(input: Input, ids: string[]) {
+async function readMessages(
+  input: Input,
+  ids: string[],
+  maxBodyValueBytes: number,
+): Promise<JmapEmailMessage[]> {
   const { list = [] } = result<{ list?: JmapEmailMessage[] }>(
     await input.call([
       [
@@ -181,17 +190,25 @@ async function pageUse(input: Input, ids: string[]) {
             "attachments",
           ],
           fetchTextBodyValues: true,
-          maxBodyValueBytes: TEXT_BYTES,
+          maxBodyValueBytes,
         },
         "g",
       ],
     ]),
     "Email/get",
   );
-  const sources = list.map((message) => ({
-    id: message.id,
-    ...ciphertext(message),
-  }));
+  return list;
+}
+
+/** What each message still on the server needs; readable mail needs no key. */
+async function pageUse(input: Input, ids: string[]) {
+  const sources: ({ id: string } & ReturnType<typeof ciphertext>)[] = [];
+  for (const message of await readMessages(input, ids, TEXT_BYTES)) {
+    const [whole = message] = hasMoreText(message)
+      ? await readMessages(input, [message.id], LONG_TEXT_BYTES)
+      : [];
+    sources.push({ id: message.id, ...ciphertext(whole) });
+  }
   const blobs = await blobUse(
     input,
     sources.flatMap(({ layers, files }) =>
@@ -199,7 +216,8 @@ async function pageUse(input: Input, ids: string[]) {
     ),
   );
   const found = new Map<string, MailKeyUse>();
-  for (const { id, texts, layers, files } of sources) {
+  for (const source of sources) {
+    const { id, texts, layers, files } = source;
     // A layer that says it is encrypted but shows no recipients cannot be cleared; a file may just carry the name.
     const uses: (MailStartUse | undefined)[] = [
       ...layers.map((layer) => (layer && blobs.get(layer)) || "unknown"),
@@ -214,6 +232,9 @@ async function pageUse(input: Input, ids: string[]) {
           answer === "current" || answer === "older" ? answer : "unknown",
         );
     }
+    // Text that was never read, or a notice without the ciphertext it announces, clears nothing.
+    if (source.unread || (source.announced && !uses.some(Boolean)))
+      uses.push("unknown");
     found.set(
       id,
       uses.includes("unknown")

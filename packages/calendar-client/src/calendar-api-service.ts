@@ -1231,10 +1231,10 @@ export class CalendarApiService {
       const { readable, preferences } = splitUserSettingsUpdate(settings);
       if (!preferences) {
         return await this.openUserSettings(
-          await this.client.put("/api/settings", { body: readable }),
+          await this.client.put("/api/settings", { body: readable, isCurrent }),
         );
       }
-      const current = await this.client.get("/api/settings");
+      const current = await this.client.get("/api/settings", { isCurrent });
       const encryptedPreferences = await this.sealUserSettings(
         current,
         preferences,
@@ -1247,6 +1247,7 @@ export class CalendarApiService {
             encryptedPreferences,
             expectedEncryptedPreferences: current.encryptedPreferences ?? null,
           },
+          isCurrent,
         }),
       );
     } catch (error) {
@@ -1268,10 +1269,9 @@ export class CalendarApiService {
   }
 
   private async sealPlaintextUserSettings(): Promise<boolean> {
-    if (!(await this.e2ee.hasActiveSession())) {
-      return false;
-    }
-    const settings = await this.client.get("/api/settings");
+    const isCurrent = await this.captureSessionGuard();
+    if (!isCurrent()) return false;
+    const settings = await this.client.get("/api/settings", { isCurrent });
     if (settings.encryptedPreferences) {
       return false;
     }
@@ -1285,6 +1285,7 @@ export class CalendarApiService {
           ),
           expectedEncryptedPreferences: null,
         },
+        isCurrent,
       })
       .then(
         () => true,

@@ -15,15 +15,23 @@ use crate::{db::entities::user, error::AppError};
 const DEVICES: &str = "user_encryption_device WHERE user_id = $1";
 const ENVELOPES: &str = "user_encryption_password WHERE user_id = $1";
 const KITS: &str = "user_recovery_kit WHERE user_id = $1";
-const VAULTS: &str = "mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE (d.user_id = $1 OR ($1 IS NULL AND d.user_id IS NULL))";
+pub(super) const VAULTS: &str = "mail_vault_backup v JOIN mail_directory_entry d ON d.id = v.directory_entry_id WHERE (d.user_id = $1 OR ($1 IS NULL AND d.user_id IS NULL))";
 const EVENTS: &str = "calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted' AND encrypted_content <> ''";
+
+/// Saved JSON may hold any value, so everything but the bound version counts.
+pub(super) const UNBOUND_TRASH_EVENT: &str =
+    "e -> 'encryption_key_version' IS DISTINCT FROM '2'::jsonb";
+
+/// Trashed events with their own sealed content, and saved values that are no event at all, because nothing tells what those held.
+pub(super) fn sealed_trash_events() -> String {
+    format!(
+        "event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) e WHERE t.user_id = $1 AND (jsonb_typeof(e) <> 'object' OR (e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted' AND coalesce(e ->> 'encrypted_content', '') <> ''))",
+        targets::trash_array("events")
+    )
+}
 
 /// Each reader beside the rows it could be asked to open and the condition only it can satisfy.
 fn queries() -> [(&'static str, String, &'static str); 10] {
-    let trash = format!(
-        "event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) e WHERE t.user_id = $1 AND (jsonb_typeof(e) <> 'object' OR (e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted' AND coalesce(e ->> 'encrypted_content', '') <> ''))",
-        targets::trash_array("events")
-    );
     [
         (
             "passwordEnvelopeRootOne",
@@ -60,9 +68,8 @@ fn queries() -> [(&'static str, String, &'static str); 10] {
         ),
         (
             "unboundTrashEvent",
-            trash,
-            // Saved JSON may hold any value, so everything but the bound version counts.
-            "e -> 'encryption_key_version' IS DISTINCT FROM '2'::jsonb",
+            sealed_trash_events(),
+            UNBOUND_TRASH_EVENT,
         ),
     ]
 }

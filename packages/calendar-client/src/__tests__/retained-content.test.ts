@@ -895,6 +895,18 @@ it("counts reminders by opening them and never writes or clears one no key opens
     .mockResolvedValueOnce(page(2, added, null));
   expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
 
+  // One that was read moves to the trash while an unread one comes back, so the totals look the same.
+  const [, opens] = reminders;
+  if (!opens) throw new Error("Missing reminder");
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders.slice(0, 2), { kind: "reminderLead", id: "lead-1" }),
+    )
+    .mockResolvedValueOnce(
+      page(2, [{ ...opens, kind: "trashReminderLead", id: "trash:lead-1" }], null),
+    );
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
   state.get.mockResolvedValueOnce(page(1, [], null));
   expect(await count()).toEqual({ total: 7, older: 0, unknown: 0 });
   expect(state.put).not.toHaveBeenCalled();

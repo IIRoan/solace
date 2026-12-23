@@ -173,6 +173,8 @@ async fn ideas_with_pictures_page_by_size_up_to_their_own_limit() {
     {
         idea(&app, &owner, id, &written(1, size)).await;
     }
+    // A damaged one over the limit sorts first and must not end the list there.
+    idea(&app, &owner, &"0".repeat(32), &written(1, 524_288)).await;
     migrate(&app, &owner).await;
     let mut seen = Vec::new();
     let mut path = PATH.to_owned();
@@ -204,7 +206,7 @@ async fn ideas_with_pictures_page_by_size_up_to_their_own_limit() {
     }
     assert_eq!((seen, pages), (ids, 3));
     let report = inventory(&mut owner).await;
-    assert_eq!(count_of(&report, "listItems"), (4, 0, 0));
+    assert_eq!(count_of(&report, "listItems"), (5, 1, 0));
     let mut small = resealed(&RetainedContent {
         kind: RetainedContentKind::CalendarName,
         id: hex(12),
@@ -281,7 +283,8 @@ async fn mail_history_and_every_wrapper_are_counted_without_offering_their_ciphe
 
 #[tokio::test]
 async fn operator_totals_cover_every_account_and_name_none() {
-    let app = TestApp::spawn().await;
+    // These totals read the whole database, so no other test may share it.
+    let app = TestApp::spawn_with_config(|_| {}).await;
     let mut first = app.user().await;
     let second = app.user().await;
     create_calendar(&mut first, "blue").await;
@@ -296,16 +299,25 @@ async fn operator_totals_cover_every_account_and_name_none() {
     migrate(&app, &first).await;
     // A mailbox linked to no account can still hold a vault only the oldest readers open.
     let mailbox = hex(12);
-    sqlx::query("INSERT INTO mail_directory_entry (id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, public_key_armored, public_key_fingerprint, created_at, updated_at) VALUES ($1, $1 || '@solace.test', $1, 'solace.test', $1, 'domain', 'synthetic key', 'SYNTHETIC', now(), now())")
-        .bind(&mailbox)
+    let mislabelled = hex(12);
+    for (mailbox, vault_version, label) in [
+        (&mailbox, 1, "e2ee-account-key-v1"),
+        (&mislabelled, 3, "e2ee-account-key-v2"),
+    ] {
+        sqlx::query("INSERT INTO mail_directory_entry (id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, public_key_armored, public_key_fingerprint, created_at, updated_at) VALUES ($1, $1 || '@solace.test', $1, 'solace.test', $1, 'domain', 'synthetic key', 'SYNTHETIC', now(), now())")
+        .bind(mailbox)
         .execute(&app.db)
         .await
         .expect("mailbox without an account");
-    sqlx::query("INSERT INTO mail_vault_backup (id, directory_entry_id, vault_version, encrypted_vault_b64, kdf, kdf_salt_b64, kdf_memory_kib, kdf_iterations, kdf_parallelism, wrapped_secret, wrap_algorithm, created_at, updated_at) VALUES ($1, $1, 1, 'synthetic', 'argon2id', 'synthetic', 65536, 3, 1, 'synthetic', 'e2ee-account-key-v1', now(), now())")
-        .bind(&mailbox)
+        sqlx::query("INSERT INTO mail_vault_backup (id, directory_entry_id, vault_version, encrypted_vault_b64, kdf, kdf_salt_b64, kdf_memory_kib, kdf_iterations, kdf_parallelism, wrapped_secret, wrap_algorithm, created_at, updated_at) VALUES ($1, $1, $2, 'synthetic', 'argon2id', 'synthetic', 65536, 3, 1, $3, $4, now(), now())")
+        .bind(mailbox)
+        .bind(vault_version)
+        .bind(written(1, 96))
+        .bind(label)
         .execute(&app.db)
         .await
         .expect("its vault");
+    }
     let db = solace_server::db::connect(&app.database_url, 1)
         .await
         .expect("database");
@@ -328,14 +340,23 @@ async fn operator_totals_cover_every_account_and_name_none() {
     );
     assert_eq!(
         totals["readers"]["mailVaultOne"],
-        json!({"total": 1, "dependents": 1})
+        json!({"total": 2, "dependents": 1})
     );
+    // The second secret needs the earlier key although its label names the current one.
     assert_eq!(
         totals["content"]["mailVaultSecret"],
-        json!({"total": 1, "generationOne": 1, "unclassified": 0})
+        json!({"total": 2, "generationOne": 1, "unclassified": 1})
     );
     let printed = totals.to_string();
-    for private in [&first.id, &second.id, &one, &two, &first.email, &mailbox] {
+    for private in [
+        &first.id,
+        &second.id,
+        &one,
+        &two,
+        &first.email,
+        &mailbox,
+        &mislabelled,
+    ] {
         assert!(!printed.contains(private.as_str()));
     }
 }

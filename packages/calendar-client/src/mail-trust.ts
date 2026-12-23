@@ -801,7 +801,8 @@ const mailTrustAnchorSchema = z
 export function createMailTrustAnchor(options: {
   accountId: string;
   readCiphertext: () => Promise<string | null>;
-  writeCiphertext: (ciphertext: string) => Promise<void>;
+  /** Writes only over `expected`; false when another tab wrote first. */
+  writeCiphertext: (ciphertext: string, expected: string | null) => Promise<boolean>;
   encryptJson: MailTrustClientOptions["encryptJson"];
   decryptJson: MailTrustClientOptions["decryptJson"];
 }) {
@@ -838,18 +839,21 @@ export function createMailTrustAnchor(options: {
       }),
     mark: (revision: number): Promise<void> =>
       serialize(async () => {
-        const stored = await readSaved();
-        if (highest !== null && highest > revision)
-          throw new MailTrustBlockedError({ kind: "rollback" });
-        // A mark under the retired account key is written again, once for as long as this device holds no newer key.
-        if (stored?.revision === revision && (stored === written || !needsRetiredKey(stored.ciphertext))) return;
-        const ciphertext = await options.encryptJson(
-          { version: 1, revision },
-          aad,
-        );
-        await options.writeCiphertext(ciphertext);
-        written = { ciphertext, revision };
-        highest = revision;
+        for (;;) {
+          const stored = await readSaved();
+          if (highest !== null && highest > revision)
+            throw new MailTrustBlockedError({ kind: "rollback" });
+          // A mark under the retired account key is written again, once for as long as this device holds no newer key.
+          if (stored?.revision === revision && (stored === written || !needsRetiredKey(stored.ciphertext))) return;
+          const ciphertext = await options.encryptJson(
+            { version: 1, revision },
+            aad,
+          );
+          if (!(await options.writeCiphertext(ciphertext, stored?.ciphertext ?? null))) continue;
+          written = { ciphertext, revision };
+          highest = revision;
+          return;
+        }
       }),
   };
 }

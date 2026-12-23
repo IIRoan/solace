@@ -95,8 +95,8 @@ function clientFor(context: MailVaultVerificationContext, queries = queryClient)
     accountId: session.userId,
     ...cipher,
     readCiphertext: () => readMailTrustAnchor(session.userId, isCurrent),
-    writeCiphertext: (value) =>
-      writeMailTrustAnchor(session.userId, value, isCurrent),
+    writeCiphertext: (value, expected) =>
+      writeMailTrustAnchor(session.userId, value, expected, isCurrent),
   });
   const client = new MailTrustClient({
     accountId: session.userId,

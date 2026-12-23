@@ -351,7 +351,12 @@ describe("upgradeStoredEncryption", () => {
   });
 
   it("never marks the account that signed in while the previous one's report was worked through", async () => {
-    const api = fakeApi({ eventsWithRetiredAccountKey: ["a"] });
+    const api = fakeApi({
+      eventsWithRetiredAccountKey: ["a", "b", "c", "d", "e"],
+      eventsWithUnsealedReminders: ["r"],
+      subscriptionsWithReadableNames: ["s1"],
+      subscriptionsWithReadableUrls: ["s1"],
+    });
     api.resealEventAttributes.mockImplementation(async () => {
       api.session.current = false;
       return false;
@@ -360,6 +365,15 @@ describe("upgradeStoredEncryption", () => {
     await upgradeStoredEncryption(api);
 
     expect(api.markEventContentBound).not.toHaveBeenCalled();
+    // The batch under way is all that still ran; nothing asks the new account for the old one's rows.
+    expect(api.resealEventAttributes).toHaveBeenCalledTimes(4);
+    for (const later of [
+      api.getUnboundSubscriptionUrls,
+      api.sealPendingReminders,
+      api.getSubscriptions,
+      api.resealRetainedContent,
+    ])
+      expect(later).not.toHaveBeenCalled();
   });
 
   it("keeps the account unmarked while the trash still holds unbound events a restore would bring back", async () => {

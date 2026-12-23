@@ -38,6 +38,7 @@ async function setup() {
     store.commit(body),
   );
   const anchors = new Map<string, string>();
+  const beforeMark = jest.fn(async () => {});
   const device = (key: CryptoKey, name: string) => {
     const cipher = {
       encryptJson: async (value: unknown, aad: string) =>
@@ -53,7 +54,12 @@ async function setup() {
       accountId: "user-a",
       ...cipher,
       readCiphertext: async () => anchors.get(name) ?? null,
-      writeCiphertext: async (value) => void anchors.set(name, value),
+      writeCiphertext: async (value, expected) => {
+        await beforeMark();
+        if ((anchors.get(name) ?? null) !== expected) return false;
+        anchors.set(name, value);
+        return true;
+      },
     });
     return new MailTrustClient({
       accountId: "user-a",
@@ -93,6 +99,7 @@ async function setup() {
   write.mockClear();
   return {
     anchors,
+    beforeMark,
     older,
     restore,
     sealOld: async (value: unknown, aad: string) =>
@@ -100,6 +107,8 @@ async function setup() {
     store,
     write,
     phone: device(current, "phone"),
+    phoneTab: device(current, "phone"),
+    reopenedPhone: device(current, "phone"),
     laptop: device(current, "laptop"),
     newDevice: device(current, "tablet"),
     retiredOnly: device(retired, "phone"),
@@ -143,6 +152,24 @@ it("never lets a restored older history pass for the newest one, also after a de
     await expect(client.hasExternalSigner(OUTSIDE)).rejects.toMatchObject({
       problem: { kind: "rollback" },
     });
+});
+
+it("never lowers the revision mark another tab raised while this one renewed it", async () => {
+  const { anchors, beforeMark, newDevice, phone, phoneTab, reopenedPhone, restore, store } =
+    await setup();
+  await newDevice.resealHistory();
+  const before = { row: store.row, records: new Map(store.records) };
+  // The other tab saves a key, and with it a newer revision, just before this tab writes the mark it renewed.
+  beforeMark.mockImplementationOnce(() =>
+    phoneTab.ensureRecipient("new@solace.test", "PUBLIC-B").then(() => {}),
+  );
+  await phone.renewRevisionMark();
+  expect(versionOf(anchors.get("phone"))).toBe(2);
+
+  restore(before);
+  await expect(reopenedPhone.hasSavedKey([ALICE])).rejects.toMatchObject({
+    problem: { kind: "rollback" },
+  });
 });
 
 it("leaves a newer change by another device in place and finishes on the next start", async () => {
