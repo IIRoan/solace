@@ -15,6 +15,7 @@ const SENDER = "noreply@solace.test";
 const RECIPIENT = "probe@remote.invalid";
 const SUBJECT = "solace alert probe";
 const ADDRESS = "https://discord.com/api/webhooks/1/solace-test-token";
+const LIMIT = 10;
 // Stalwart counts its queue and checks its alerts every five minutes, so a change can take two rounds to show.
 const CHECK_MS = 5 * 60_000;
 const TWO_CHECKS_MS = 2 * CHECK_MS + 30_000;
@@ -36,11 +37,11 @@ await withTarget(values.image, async ({ base, network, run, server }) => {
   const mock = `${network}-discord`;
   run(mock, {}, "--pull=missing", "--memory=96m", "--entrypoint=node", "cgr.dev/chainguard/node:latest", "-e", MOCK);
   const received = () => podman("logs", mock).split("\n").filter(Boolean).map((line): Delivery => JSON.parse(line));
-  const backlog = () => received().filter(({ body }) => body.embeds[0].title === "[Solace Mail] Delivery queue above 2 messages");
+  const backlog = () => received().filter(({ body }) => body.embeds[0].title === `[Solace Mail] Delivery queue above ${LIMIT} messages`);
 
   const admin = jmapClient(base, [CORE, "urn:stalwart:jmap"], "admin");
   const plan = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { STALWART_DISCORD_WEBHOOK_URL: ADDRESS });
-  const rewritten = { "mail-a.solace.internal": podman("exec", server, "hostname").trim(), "https://discord.com": `http://${mock}:8080`, "2000": "2" };
+  const rewritten = { "mail-a.solace.internal": podman("exec", server, "hostname").trim(), "https://discord.com": `http://${mock}:8080` };
   const alerts = Object.entries(rewritten).reduce((text, [from, to]) => text.replaceAll(from, to), plan.trim().split("\n").at(-1) ?? "");
   const { notCreated } = (await admin(["x:Alert/set", { create: JSON.parse(alerts).value }]))[0];
   assert.equal(notCreated, undefined);
@@ -67,8 +68,8 @@ await withTarget(values.image, async ({ base, network, run, server }) => {
   };
   const queue = async () => (await admin(["x:QueuedMessage/query", {}]))[0].ids;
   const fillQueue = async () => {
-    for (let count = 0; count < 3; count++) await send();
-    assert.ok((await queue()).length > 2, "mail left although its relay is unreachable");
+    for (let count = 0; count <= LIMIT; count++) await send();
+    assert.ok((await queue()).length > LIMIT, "mail left although its relay is unreachable");
   };
   const alerted = (episodes: number) => waitUntil(() => assert.equal(backlog().length, episodes), TWO_CHECKS_MS);
 
@@ -88,7 +89,7 @@ await withTarget(values.image, async ({ base, network, run, server }) => {
 
   const [{ path, body }] = backlog();
   assert.equal(path, new URL(ADDRESS).pathname);
-  assert.match(body.embeds[0].description, /^Component: .+\nMetric: queue\.count is \d+\nThreshold: more than 2 messages\n/);
+  assert.match(body.embeds[0].description, new RegExp(`^Component: .+\\nMetric: queue\\.count is \\d+\\nThreshold: more than ${LIMIT} messages\\n`));
   const messages = JSON.stringify(received().map((delivery) => delivery.body));
   const { stdout, stderr } = spawnSync("podman", ["logs", server], { encoding: "utf8", maxBuffer: 2 ** 30 });
   const log = stdout + stderr;
