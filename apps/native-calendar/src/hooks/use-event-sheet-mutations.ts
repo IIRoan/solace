@@ -3,7 +3,6 @@ import {
   getErrorMessage,
   isApiError,
   isEventNotFoundError,
-  resolveRecurringEventTarget,
   storedEventId,
   type CalendarEvent,
   type RecentContactContext,
@@ -72,7 +71,7 @@ interface EventSaveContext {
   ) => void;
 }
 
-/** Ids under which a create of this device was stored, or may have been because its answer was lost. */
+/** Ids of creates that may be stored although their answer was lost. */
 const possiblyStored = new Set<string>();
 
 function isRefused(error: unknown): boolean {
@@ -81,11 +80,7 @@ function isRefused(error: unknown): boolean {
 
 /** A conflict on a repeated create means its earlier try was stored; on a first one another device made the event, as for a date of a list. */
 async function createOrFinishEvent({ request, eventId }: CreateEventWrite) {
-  try {
-    const created = await calendarApiService.createEvent(request, eventId);
-    possiblyStored.add(eventId);
-    return created;
-  } catch (error) {
+  const saved = await calendarApiService.createEvent(request, eventId).catch((error: unknown) => {
     if (!isRefused(error)) possiblyStored.add(eventId);
     if (!isApiError(error) || error.statusCode !== 409) throw error;
     if (!possiblyStored.has(eventId)) {
@@ -94,7 +89,9 @@ async function createOrFinishEvent({ request, eventId }: CreateEventWrite) {
     // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
     const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));
     return calendarApiService.updateEvent(eventId, { ...request, ...(participants ? { participants } : {}) });
-  }
+  });
+  possiblyStored.delete(eventId);
+  return saved;
 }
 
 export function useCreateEventMutation({
@@ -164,18 +161,14 @@ export function useUpdateEventMutation({
     scope: EVENT_WRITES,
     mutationFn: async ({ event: shown, editScope, newEventId, request, reminders }: UpdateEventWrite) => {
       const event = currentEvent(queryClient, shown, editScope);
-      const { recurrence: _rule, ...content } = request;
-      // An occurrence opened as part of its series carries that series' rule, and may have a row of its own by now.
-      const isOccurrence = editScope === "this_only" && !resolveRecurringEventTarget(shown)?.detachedEventId;
-      const updates = isOccurrence ? content : request;
       const saved = editScope
         ? await persistRecurringEventEdit(calendarApiService, {
             event,
             scope: editScope,
-            updates,
+            updates: request,
             newEventId,
           })
-        : await calendarApiService.updateEvent(event.id, updates);
+        : await calendarApiService.updateEvent(event.id, request);
       await persistEventReminderNotifications(
         saved.id,
         request.title,

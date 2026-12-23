@@ -3,6 +3,7 @@ import { Alert } from "react-native";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   newClientEntityId,
+  resolveRecurringEventTarget,
   type CalendarEvent,
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
@@ -36,6 +37,12 @@ function holdUnsavedEvent(queryClient: QueryClient): () => void {
     .execute(undefined)
     .catch(() => undefined);
   return release;
+}
+
+/** A form opened on an occurrence starts with the rule of its series, which must not repeat the row that occurrence can have by now. */
+function withoutSeriesRule({ request, fields, ...submission }: EventFormSubmission): EventFormSubmission {
+  const { recurrence: _rule, ...content } = request;
+  return { ...submission, request: content, fields: { ...fields, recurrenceRule: null } };
 }
 
 /** What was typed into an event that is gone, to save as a new one; saving would mail every guest, so only those added just now stay. */
@@ -84,7 +91,9 @@ export function useEventSheetSubmit({
   });
 
   return useCallback(
-    (submission: EventFormSubmission) => {
+    (submitted: EventFormSubmission) => {
+      const isOwnRow = event?.id === mode?.eventId && !!resolveRecurringEventTarget(event)?.detachedEventId;
+      const submission = editScope === "this_only" && !isOwnRow ? withoutSeriesRule(submitted) : submitted;
       const offer = (draftMode: EventSheetMode) => {
         const release = holdUnsavedEvent(queryClient);
         const reopen = () => {
@@ -141,7 +150,9 @@ export function useEventSheetSubmit({
           if (missing === "never-stored") {
             offer({ type: "create", eventId: event.id, onSaved, draft: draftOf(error) });
           } else if (missing === "deleted") {
-            offer({ type: "create", eventId: newClientEntityId(), onSaved, draft: draftOfGoneEvent(submission) });
+            // A date of a list finds its event only under the id it already had.
+            const eventId = onSaved ? event.id : newClientEntityId();
+            offer({ type: "create", eventId, onSaved, draft: draftOfGoneEvent(submission) });
           } else {
             offer({
               type: "edit",

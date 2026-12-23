@@ -210,17 +210,11 @@ describe("useCreateEventMutation", () => {
     expect(shown("new-1")?.title).toBe("New");
   });
 
-  it("finishes an event that was stored before its reminders failed", async () => {
-    const write = { ...draft, eventId: "new-2", reminders: [10] };
-    mockApi.createEvent.mockResolvedValueOnce({ ...event, id: "new-2" }).mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
-    mockApi.updateEventNotifications.mockRejectedValueOnce(new Error("offline"));
-    mockApi.updateEvent.mockResolvedValue({ ...event, id: "new-2" });
-    await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
-    await act(async () => probe.create.mutateAsync(write));
-    expect(mockApi.updateEvent).toHaveBeenCalledWith("new-2", expect.anything());
-  });
-
   it("never writes over an event another device already made under a date's shared id", async () => {
+    // Stored and deleted again here first: only an unfinished create may take the event over.
+    mockApi.createEvent.mockResolvedValueOnce({ ...event, id: "date-1" });
+    await act(async () => probe.create.mutateAsync({ ...draft, eventId: "date-1" }));
+    mockApi.updateEvent.mockClear();
     mockApi.createEvent.mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
     const write = { ...draft, eventId: "date-1" };
     await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
@@ -455,27 +449,6 @@ describe("changes to an event whose identity an earlier one replaces", () => {
     expect(mockApi.updateEvent).toHaveBeenCalledWith("child-1", expect.objectContaining({ title: "Retro" }));
     await edit("all");
     expect(mockApi.editRecurringEvent).toHaveBeenLastCalledWith("series-1", expect.objectContaining({ editScope: "all" }));
-  });
-
-  it("keeps an occurrence that was changed twice from repeating, but lets one that has its own row start to", async () => {
-    const weekly = { ...occurrence, recurrence: "FREQ=WEEKLY" };
-    const detached = { ...event, id: "child-1", parentEventId: "series-1", recurrence: null } as CalendarEvent;
-    show(weekly);
-    const first = held<CalendarEvent>();
-    mockApi.editRecurringEvent.mockReturnValue(first.answer);
-    mockApi.updateEvent.mockResolvedValue(detached);
-    const edit = (shownEvent: CalendarEvent, title: string) =>
-      act(async () => probe.update.mutate({ ...editOf({ title, recurrence: "FREQ=WEEKLY" }), event: shownEvent, editScope: "this_only" }));
-    await edit(weekly, "One");
-    await edit(weekly, "Two");
-    await act(async () => first.resolve(detached));
-    await settle();
-    expect(mockApi.updateEvent).toHaveBeenLastCalledWith("child-1", expect.objectContaining({ title: "Two" }));
-    expect(mockApi.updateEvent.mock.calls.at(-1)?.[1]).not.toHaveProperty("recurrence");
-
-    await edit(detached, "Three");
-    await settle();
-    expect(mockApi.updateEvent).toHaveBeenLastCalledWith("child-1", expect.objectContaining({ title: "Three", recurrence: "FREQ=WEEKLY" }));
   });
 
   it("says when the event an edit was made to is gone, but not for a part of a series", async () => {

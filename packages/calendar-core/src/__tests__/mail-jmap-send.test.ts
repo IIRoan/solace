@@ -737,6 +737,7 @@ describe("compose submission receipts", () => {
     { inReplyTo: ["other@solace.onl"] },
     { references: ["other@solace.onl"] },
     { contentFingerprint: "b".repeat(64) },
+    { hold: { until: "2099-01-01T14:00:00.000Z" } },
   ])(
     "preserves edited content when an earlier version was accepted: %p",
     async (edit) => {

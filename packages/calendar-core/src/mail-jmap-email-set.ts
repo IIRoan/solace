@@ -739,6 +739,7 @@ async function sendFingerprint(message: OutgoingJmapMessage): Promise<string> {
       identityId: message.identityId,
       inReplyTo: message.inReplyTo ?? [],
       references: message.references ?? [],
+      sendAt: message.hold && "until" in message.hold ? message.hold.until : null,
       content,
     }),
   );
