@@ -88,6 +88,24 @@ describe("useMailKeyboardShortcuts", () => {
     expect(actions.focusSearch).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves the mail alone while an open dialog has the keyboard", async () => {
+    const actions = createActions();
+    await act(async () => root.render(<ShortcutHarness actions={actions} />));
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("role", "dialog");
+    dialog.dataset.state = "open";
+    const button = dialog.appendChild(document.createElement("button"));
+    const press = (key: string) => button.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    press("#");
+    press("Escape");
+    expect(actions.deleteMessage).not.toHaveBeenCalled();
+    expect(actions.closeMessage).not.toHaveBeenCalled();
+    dialog.dataset.state = "closed";
+    press("#");
+    expect(actions.deleteMessage).toHaveBeenCalledTimes(1);
+    dialog.remove();
+  });
+
   it("does not trigger shortcuts while typing in an input", async () => {
     const actions = createActions();
 
