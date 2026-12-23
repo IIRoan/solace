@@ -1,4 +1,4 @@
-import type { MailtoDraft } from "@workspace/calendar-core";
+import type { MailtoDraft, ReplyContext } from "@workspace/calendar-core";
 import type { PendingComposeAttachment } from "./compose-attachments";
 import type { ComposeFields } from "./compose-form";
 
@@ -10,6 +10,8 @@ export interface ComposeRestore {
   attachments: PendingComposeAttachment[];
   /** The copy in Drafts this message replaces. */
   draftId: string | null;
+  /** The conversation it answers, kept because the source may be a draft that is gone by now. */
+  replyContext: ReplyContext | null;
   identityId?: string | null;
   sendAt?: string | null;
   /** A failed send keeps its scope, so sending again confirms a message the server may already have. */

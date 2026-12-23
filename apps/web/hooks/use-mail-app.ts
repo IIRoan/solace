@@ -22,6 +22,8 @@ import {
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
+  refusedRecipientsNotice,
+  type SentJmapMessage,
   completeMailSendAttempt,
   normalizeEmailAddress,
   getConversationForMessage,
@@ -187,6 +189,7 @@ import {
   type MailAttachmentPreviewState,
   type MailAttachmentHoverPreview,
 } from "@/lib/mail/mail-app-helpers";
+import { resealSavedMailKeys } from "@/lib/mail/mail-trust";
 
 export type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
 
@@ -276,6 +279,11 @@ const PROTECTED_ROLES = new Set([
   "junk",
   "spam",
 ]);
+
+/** Stays until it is closed: no bounce follows, and the confirmation shown over it passes. */
+function announceRefusedRecipients({ refusedRecipients }: SentJmapMessage): void {
+  if (refusedRecipients) toast.error(refusedRecipientsNotice(refusedRecipients), { duration: Infinity });
+}
 
 export function useMailApp() {
   const { data: session, isPending: isSessionPending } = useSession();
@@ -1530,6 +1538,7 @@ export function useMailApp() {
       });
       setSelectedMessageId(null);
       setLoginPassword(effectivePassphrase);
+      resealSavedMailKeys(queryClient).catch(() => log.warn("Saved mail keys wait for the next start"));
     };
     await openMailbox().catch((error: unknown) => {
       if (!isCurrent()) return;
@@ -1933,6 +1942,7 @@ export function useMailApp() {
         hold,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
+      announceRefusedRecipients(sendResult);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
       const announceSent = () => {
         if (!hold || !sendResult.emailId) {
@@ -2415,6 +2425,7 @@ export function useMailApp() {
         references: replyContext.references,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), sendScope);
+      announceRefusedRecipients(sendResult);
       if (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope)) {
         toast(encrypted ? "Encrypted reply sent." : "Reply sent.");
         return false;

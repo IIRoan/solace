@@ -1,6 +1,7 @@
 //! Feed, trash and compact reminder writes preserve identities and every non-ciphertext field.
 
 use super::*;
+use crate::encryption_upgrades::upgrades;
 use crate::event_fixtures::{FUTURE_END, FUTURE_START, create_event, encrypted_event};
 use solace_api_types::e2ee::RetainedContent;
 
@@ -375,6 +376,16 @@ async fn restore_and_purge_racing_a_trash_reseal_never_recreate_or_overwrite_row
     }
 }
 
+/// Saved events the unbound-content reader must open, beside all saved events.
+fn unbound_trash(report: &RetainedContentInventory) -> (i64, i64) {
+    let count = report
+        .readers
+        .iter()
+        .find(|count| count.reader == "unboundTrashEvent")
+        .expect("reader count");
+    (count.total, count.dependents)
+}
+
 #[tokio::test]
 async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without_breaking_inventory()
  {
@@ -420,6 +431,8 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             (count.total, count.generation_one, count.unclassified),
             (1, 0, 1)
         );
+        assert_eq!(unbound_trash(&report), (1, 1));
+        assert_eq!(upgrades(&mut owner).await.trash_with_unbound_content, 1);
         assert!(
             !report
                 .batch
@@ -438,7 +451,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .expect("unchanged malformed snapshot");
         assert_eq!(unchanged, malformed);
     }
-    for container in [json!(null), json!({}), json!("not an array")] {
+    for container in [json!(null), json!({}), json!("not an array"), json!([{}])] {
         let mut malformed = original.clone();
         malformed["events"] = container.clone();
         malformed["reminders"] = container;
@@ -448,7 +461,9 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .execute(&app.db)
             .await
             .expect("malformed saved arrays");
+        assert_eq!(upgrades(&mut owner).await.trash_with_unbound_content, 1);
         let report = inventory(&mut owner).await;
+        assert_eq!(unbound_trash(&report), (1, 1));
         for kind in ["trashEvents", "trashedReminders"] {
             let count = report
                 .counts

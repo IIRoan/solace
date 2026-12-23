@@ -15,7 +15,7 @@ jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: (
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
 const failed = (subject: string): ComposeRequest => ({
-  restore: { fields: { to: "peer@solace.test", cc: "", bcc: "", subject, body: "Hi", htmlBody: "" }, attachments: [], draftId: null },
+  restore: { fields: { to: "peer@solace.test", cc: "", bcc: "", subject, body: "Hi", htmlBody: "" }, attachments: [], draftId: null, replyContext: null },
 });
 
 let open: (request?: ComposeRequest) => void;

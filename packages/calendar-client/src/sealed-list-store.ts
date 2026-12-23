@@ -1,5 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import * as z from "@workspace/calendar-core/zod";
+import { parseEncryptedJsonPayload } from "@workspace/e2ee";
 import type { ApiResponse } from "./http-client";
 
 /** Where a device keeps the board's ideas between launches, sealed exactly as the server sent them. */
@@ -19,7 +20,12 @@ const keptListItemSchema = z.strictObject({
   updatedAt: z.string().datetime(),
 });
 
-/** Kept ideas by id; one that cannot be read is simply downloaded again. */
+/** An own idea still sealed with an earlier account key, which a kept copy must not go on needing. */
+function needsRetiredKey(shareId: string | null, encryptedContent: string): boolean {
+  return shareId === null && parseEncryptedJsonPayload(encryptedContent)?.version === 1;
+}
+
+/** Kept ideas by id; one that cannot be read or needs an earlier key is simply downloaded again. */
 export async function readKeptListItems(store: SealedListStore): Promise<Map<string, ApiResponse<"ListItem">>> {
   const rows = await store.read().catch(() => []);
   return new Map(
@@ -27,6 +33,7 @@ export async function readKeptListItems(store: SealedListStore): Promise<Map<str
       const kept = keptListItemSchema.safeParse(row);
       if (!kept.success) return [];
       const { id, shareId, encryptedContent, encryptionKeyVersion, createdAt, updatedAt } = kept.data;
+      if (needsRetiredKey(shareId, encryptedContent)) return [];
       const item: ApiResponse<"ListItem"> = {
         id,
         shareId,

@@ -359,9 +359,6 @@ export function RecoveryKitSettings({
         >
           <PaletteButton
             variant="secondary"
-            aria-label={
-              status.data?.exists ? "New recovery kit" : "Recovery kit"
-            }
             onClick={() => dispatch({ type: "open" })}
           >
             {status.data?.exists ? "New kit" : "Create kit"}

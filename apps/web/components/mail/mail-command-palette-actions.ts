@@ -24,7 +24,8 @@ export async function runMailSettingUpdate<K extends keyof UserSettings>(input: 
   input.setSaving(true);
   const result = await persistSettingsUpdate({
     updateSettings: input.updateSettings,
-    next,
+    key: input.key,
+    value: input.value,
   });
   if (!result.ok) {
     input.setLocalSettings(previous);

@@ -2,6 +2,7 @@ import { buildDraftMethodCalls, MailServerError } from "@workspace/calendar-core
 import { MAX_MAIL_DISPLAY_CHARACTERS } from "@workspace/calendar-core/mail-mime-limits";
 import { MAIL_DRAFT_TEXT_LIMITS } from "@workspace/calendar-core/mail-mime-parser";
 import {
+  composeReplyContext,
   decryptDraftFields,
   decryptMessagePlaintext,
   planComposeSeed,
@@ -81,7 +82,7 @@ describe("planComposeSeed", () => {
   it("reopens an undone send from its form before loading the source", () => {
     const fields = { to: "ann@example.com", cc: "", bcc: "", subject: "Plans", body: "Hi", htmlBody: "<p>Hi</p>" };
     const attachments = [{ id: "a", name: "a.txt", type: "text/plain", size: 1, bytes: new Uint8Array([1]) }];
-    expect(plan({ params: { mode: "reply", messageId: "m", restore: { fields, attachments, draftId: "copy" } }, sourceMessage: null })).toEqual({
+    expect(plan({ params: { mode: "reply", messageId: "m", restore: { fields, attachments, draftId: "copy", replyContext: null } }, sourceMessage: null })).toEqual({
       kind: "fields", fields, draftId: "copy", restoredAttachments: attachments,
     });
   });
@@ -211,6 +212,25 @@ describe("planComposeSeed in rich compose", () => {
     const legacy = { ...source, bodyValues: { "1": { value: "**Bold** plan" } } };
     expect(fields(rich({ params: { mode: "draft" }, sourceMessage: legacy }))?.htmlBody).toBe("<p><strong>Bold</strong> plan</p>");
     expect(fields(rich({ params: { mode: "draft" } }))?.htmlBody).toBe("<p>See you there</p>");
+  });
+});
+
+describe("composeReplyContext", () => {
+  const received: JmapEmailMessage = { ...source, threadId: "t", messageId: ["parent@example.com"], references: ["root@example.com"] };
+  const lineage = { threadId: "t", inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"] };
+
+  it("reads a reopened draft's conversation from its own headers, and gives a draft that answers nothing none", () => {
+    const draft: JmapEmailMessage = { ...source, id: "d1", messageId: ["draft@example.com"], ...lineage };
+    expect(composeReplyContext({ mode: "draft", messageId: "d1" }, draft)).toEqual(lineage);
+    expect(composeReplyContext({ mode: "draft", messageId: "m1" }, { ...source, threadId: "t" })).toEqual({ threadId: "t", inReplyTo: undefined, references: undefined });
+  });
+
+  it("answers the source of a reply only, and keeps a restored message's conversation without its source", () => {
+    expect(composeReplyContext({ mode: "reply-all", messageId: "m1" }, received)).toEqual(lineage);
+    expect(composeReplyContext({ mode: "forward", messageId: "m1" }, received)).toBeNull();
+    expect(composeReplyContext({}, null)).toBeNull();
+    const restore = { fields: { to: "", cc: "", bcc: "", subject: "", body: "", htmlBody: "" }, attachments: [], draftId: "d1", replyContext: lineage };
+    expect(composeReplyContext({ restore }, null)).toEqual(lineage);
   });
 });
 

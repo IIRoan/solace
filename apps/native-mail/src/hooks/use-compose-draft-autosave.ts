@@ -4,6 +4,7 @@ import {
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
+  type ReplyContext,
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
@@ -38,6 +39,7 @@ type ComposeDraftAutosaveInput = {
   /** The rich body; empty while composing plain text. */
   htmlBody: string;
   identityId: string | null;
+  replyContext: ReplyContext | null;
   draftId: string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
@@ -127,6 +129,8 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           bcc: bccAddresses.length ? bccAddresses : undefined,
           subject: input.subject.trim() || "(No subject)",
           ciphertext,
+          inReplyTo: input.replyContext?.inReplyTo,
+          references: input.replyContext?.references,
           previousDraftId: previousDraftId ?? undefined,
         },
       );

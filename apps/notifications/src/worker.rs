@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use sea_orm::sqlx::{self, PgPool};
 use serde_json::{Value, json};
 use solace_server::integrations::stalwart::gate::StalwartGate;
-use solace_server::integrations::stalwart::mailer::{self, MailerConfig};
+use solace_server::integrations::stalwart::mailer::{self, MailerConfig, MailerError};
 use solace_server::push_devices::bundle_receives_kind;
 use solace_server::telemetry::redact_pii;
 use time::PrimitiveDateTime;
@@ -253,7 +253,7 @@ impl Worker {
         let minutes = job.minutes_before();
         let content = reminder::content(&reminder, minutes, event_id, &self.settings);
         let message = reminder::message(&content, &mailer.config.from);
-        let id = mailer::send(
+        let id = match mailer::send(
             &self.http,
             &mailer.gate,
             &mailer.config,
@@ -261,9 +261,19 @@ impl Worker {
             &message,
         )
         .await
-        .map_err(|error| {
-            Undelivered::Failed(format!("failed to send email with Stalwart: {error}"))
-        })?;
+        {
+            Ok(id) => id,
+            Err(MailerError::RecipientRefused) => {
+                return self
+                    .skip(job, "the mail server refused the recipient")
+                    .await;
+            }
+            Err(error) => {
+                return Err(Undelivered::Failed(format!(
+                    "failed to send email with Stalwart: {error}"
+                )));
+            }
+        };
         tracing::info!(submission = %id, "Reminder email queued");
         Ok(())
     }

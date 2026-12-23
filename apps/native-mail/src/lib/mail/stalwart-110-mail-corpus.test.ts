@@ -13,6 +13,7 @@ import {
   decryptMailMessage,
   decryptPgpMimeMessage,
   ensureVaultLoaded,
+  readKeyUse,
 } from "./mail-crypto";
 import type { UserKeyVault } from "./native-vault-crypto";
 import type { MailRuntime } from "./mail-runtime";
@@ -139,7 +140,7 @@ const runtime: MailRuntime = {
   mailServerPolicy: resolveMailServerPolicy({}),
 };
 
-async function loadKey(name: string) {
+async function loadKey(name: string, previous: string[] = []) {
   clearVaultCache();
   const key = fixtures.keyFor(name);
   mockVault = {
@@ -148,6 +149,19 @@ async function loadKey(name: string) {
     publicKeyArmored: key.publicKeyArmored,
     publicKeyFingerprint: key.fingerprint,
     encryptedPrivateKeyArmored: key.privateKeyArmored,
+    previousKeys: await Promise.all(
+      previous.map(async (earlier) => ({
+        publicKeyFingerprint: fixtures.keyFor(earlier).fingerprint,
+        privateKeyArmored: (
+          await openpgp.encryptKey({
+            privateKey: await openpgp.readPrivateKey({
+              armoredKey: fixtures.keyFor(earlier).privateKeyArmored,
+            }),
+            passphrase: "SYNTHETIC-secret",
+          })
+        ).armor(),
+      })),
+    ),
     kdf: "argon2id",
     kdfParams: {
       saltB64: "synthetic-salt",
@@ -600,4 +614,19 @@ it("signs outside mail with the native vault key and verifies it after at-rest e
     (await open(tampered, current.publicKey, sender.email))
       .signatureVerificationState,
   ).toBe("failed");
+});
+
+it("tells which vault key opens a message from its first bytes", async () => {
+  const record = fixtures.records.find((candidate) => candidate.owner === "ecc");
+  if (!record) throw new Error("Synthetic encrypted fixture missing");
+  const start = new TextEncoder().encode(fixtures.readCiphertext(record).slice(0, 2048));
+  const starts = [start, new Uint8Array(8)];
+  await loadKey("ecc");
+  await expect(readKeyUse(starts)).resolves.toEqual(["current", "not_encrypted"]);
+  await loadKey("unrelated", ["ecc"]);
+  await expect(readKeyUse(starts)).resolves.toEqual(["older", "not_encrypted"]);
+
+  const stopped = readKeyUse([start, start, start]);
+  setTimeout(clearVaultCache, 0);
+  await expect(stopped).rejects.toThrow("Mail encryption session changed.");
 });

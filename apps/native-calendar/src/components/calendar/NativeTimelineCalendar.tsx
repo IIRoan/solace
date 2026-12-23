@@ -27,6 +27,7 @@ import type {
 import { resolveTimezone } from "@workspace/calendar-core";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
+  KIT_COMPACT_HOUR_HEIGHT,
   KIT_DRAG_STEP_MINUTES,
   KIT_HOUR_HEIGHT,
   KIT_NUMBER_OF_DAYS,
@@ -52,6 +53,7 @@ import { TimelineEventBlock } from "./TimelineEventBlock";
 import { TimelineSelectedEvent } from "./TimelineSelectedEvent";
 import { timelineMinEventMinutes } from "./timeline-event-content";
 import { timelineEventTime } from "./timeline-event-time";
+import { TimelineHourHeightContext } from "./timeline-hour-height";
 import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
 import { useKitEvents } from "./use-kit-events";
 import { useTimelineDrag } from "./use-timeline-drag";
@@ -97,6 +99,8 @@ interface NativeTimelineCalendarProps {
   workingDays: readonly number[];
   timeFormat: TimeFormat;
   defaultEventDuration: number;
+  /** Shorter hours, so more of the day is on screen. */
+  compact: boolean;
   swipeEnabled?: boolean;
   isLoading?: boolean;
   onEventPress: (eventId: string) => void;
@@ -120,6 +124,7 @@ export const NativeTimelineCalendar = forwardRef<
     workingDays,
     timeFormat,
     defaultEventDuration,
+    compact,
     swipeEnabled = true,
     isLoading = false,
     onEventPress,
@@ -134,7 +139,8 @@ export const NativeTimelineCalendar = forwardRef<
   const calendarRef = useRef<CalendarKitHandle>(null);
   const resolvedTimezone = resolveTimezone(timezone);
   const textScale = useCalendarTextScale();
-  const allDayRowMinutes = ((theme.spacing["8"] * textScale) / KIT_HOUR_HEIGHT) * 60;
+  const hourHeight = compact ? KIT_COMPACT_HOUR_HEIGHT : KIT_HOUR_HEIGHT;
+  const allDayRowMinutes = ((theme.spacing["8"] * textScale) / hourHeight) * 60;
   const kitTheme = useMemo(() => toKitTheme(theme, view, textScale), [textScale, theme, view]);
   const dayShadeRegions = useMemo(
     () =>
@@ -331,10 +337,11 @@ export const NativeTimelineCalendar = forwardRef<
     });
   }, [isDraggingRef, selectedDate, view]);
 
-  return (
+  const timeline = (
     <View style={styles.container}>
       <CalendarContainer
-        key={view}
+        // The kit reads the hour height only when it mounts.
+        key={`${view}-${hourHeight}`}
         ref={calendarRef}
         events={kitEvents}
         numberOfDays={KIT_NUMBER_OF_DAYS[view]}
@@ -348,11 +355,11 @@ export const NativeTimelineCalendar = forwardRef<
         start={0}
         end={1440}
         timeInterval={60}
-        timeIntervalHeight={KIT_HOUR_HEIGHT}
-        initialTimeIntervalHeight={KIT_HOUR_HEIGHT}
-        minTimeIntervalHeight={KIT_HOUR_HEIGHT}
-        maxTimeIntervalHeight={KIT_HOUR_HEIGHT}
-        minRegularEventMinutes={timelineMinEventMinutes(KIT_HOUR_HEIGHT / textScale)}
+        timeIntervalHeight={hourHeight}
+        initialTimeIntervalHeight={hourHeight}
+        minTimeIntervalHeight={hourHeight}
+        maxTimeIntervalHeight={hourHeight}
+        minRegularEventMinutes={timelineMinEventMinutes(hourHeight / textScale)}
         useAllDayEvent
         rightEdgeSpacing={TIMELINE_EVENT_INSET * 2}
         overlapEventsSpacing={2}
@@ -391,7 +398,7 @@ export const NativeTimelineCalendar = forwardRef<
           renderHour={renderTimelineHour}
           renderCustomHorizontalLine={renderTimelineHourLine}
           showNowIndicator
-          initialScrollY={scrollHour(selectedDate) * KIT_HOUR_HEIGHT}
+          initialScrollY={scrollHour(selectedDate) * hourHeight}
           bounces={false}
           renderEvent={renderEvent}
           renderDraggingEvent={renderDraggingEvent}
@@ -400,6 +407,8 @@ export const NativeTimelineCalendar = forwardRef<
       </CalendarContainer>
     </View>
   );
+
+  return <TimelineHourHeightContext value={hourHeight}>{timeline}</TimelineHourHeightContext>;
 });
 
 const styles = StyleSheet.create({

@@ -1,10 +1,12 @@
 import { downloadJmapBlob } from "./jmap-download";
+import { countMailKeyUse, type MailKeyUseCount } from "./mail-key-use";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import type { WorkspaceLogger } from "@workspace/logger";
 import {
   assertMailSendCurrent,
   extractTextQueryFromJmapFilter,
   toJmapTextQuery,
+  isCustomMailbox,
   isJmapServerUnavailable,
   reportReachability,
   applyMailFilterChange,
@@ -65,6 +67,8 @@ import {
   type MailboxNameCipher,
   type MailFilterChange,
   type MailFilters,
+  type MailboxNameInventory,
+  type MailStartUse,
   type MailServerPolicy,
   type MailServerPolicyConfig,
   type ScheduledMailSend,
@@ -119,6 +123,8 @@ const MAIL_CAPABILITIES = [
   "urn:ietf:params:jmap:mail",
 ];
 
+const BLOB_CAPABILITIES = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:blob"];
+
 export abstract class JmapMailClient {
   protected mailServerPolicy: MailServerPolicy | null = null;
   private mailServerPolicyConfig: Partial<MailServerPolicyConfig> | null = null;
@@ -164,6 +170,8 @@ export abstract class JmapMailClient {
     wire: string,
     isCurrent: () => boolean,
   ): Promise<JmapPgpMimeCiphertext>;
+
+  private readonly staleDrafts = new Map<string, string[]>();
   private readonly mailboxNameMigrations = new WeakMap<
     MailboxNameCipher,
     ReturnType<typeof createMailboxNameMigration>
@@ -588,6 +596,40 @@ export abstract class JmapMailClient {
     const opened = await openMailboxNames(mailboxes, cipher).catch(() => null);
     if (cipher?.isCurrent && !cipher.isCurrent()) return [];
     return opened ?? openMailboxNames(mailboxes, null);
+  }
+
+  /** How many messages in every folder only an earlier mail key opens; the result holds totals, never an id. */
+  countMessageKeyUse(
+    session: JmapSession,
+    options: {
+      readUse: (starts: Uint8Array[]) => Promise<MailStartUse[]>;
+      signal: AbortSignal;
+      onProgress?: (count: MailKeyUseCount) => void;
+    },
+  ): Promise<MailKeyUseCount> {
+    return countMailKeyUse({
+      ...options,
+      accountId: this.requirePrimaryAccountId(session),
+      call: async (methodCalls) => {
+        const { signal } = options;
+        const envelope = await this.call(session, BLOB_CAPABILITIES, methodCalls, () => !signal.aborted);
+        signal.throwIfAborted();
+        return envelope.methodResponses ?? [];
+      },
+    });
+  }
+
+  /** Which key each custom folder name opens with, read again from the server and changing nothing. */
+  async countMailboxNameKeyUse(session: JmapSession): Promise<MailboxNameInventory> {
+    const cipher = await this.getMailboxNameCipher();
+    if (!cipher?.inspect) throw new Error("Unlock your encrypted data to check folder names.");
+    const envelope = await this.call(session, MAIL_CAPABILITIES, [
+      ["Mailbox/get", { accountId: this.requirePrimaryAccountId(session), properties: ["id", "name", "role"] }, "c1"],
+    ]);
+    const { list = [] } = this.getMethodResult<{ list?: JmapMailbox[] }>(envelope, "Mailbox/get");
+    const count: MailboxNameInventory = { current: 0, historical: 0, plaintext: 0, unreadable: 0 };
+    for (const mailbox of list.filter(isCustomMailbox)) count[(await cipher.inspect(mailbox.name)).kind] += 1;
+    return count;
   }
 
   private async sealMailboxName(name: string): Promise<string> {
@@ -1054,6 +1096,10 @@ export abstract class JmapMailClient {
       accountId: this.requirePrimaryAccountId(session),
       policy: this.mailServerPolicy,
       request: (using, calls) => this.call(session, using, calls),
+      staleDrafts: this.staleDrafts,
+      onCleanupError: (error) => {
+        this.log.warn("Older draft cleanup failed", sanitizeContext({ error }));
+      },
     });
   }
 

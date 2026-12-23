@@ -5,7 +5,7 @@ resources:
 configMapGenerator:
   - name: stalwart-config
     namespace: solace-mail
-    files: [plan.ndjson]
+    files: [plan.ndjson, render-plan.mts]
     options:
       immutable: true
       annotations:

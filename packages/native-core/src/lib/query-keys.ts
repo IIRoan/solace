@@ -26,6 +26,7 @@ export const QUERY_KEYS = {
   mailConfig: mailKeys.config,
   mailAccount: () => ["mail", "account"] as const,
   mailRuntime: () => ["mail", "runtime"] as const,
+  mailOlderKeys: () => ["mail", "older-keys"] as const,
   mailMessagesAll: mailKeys.messages,
   mailMessages: mailKeys.mailboxMessages,
   mailMessageDetailsAll: () => ["mail", "message"] as const,
