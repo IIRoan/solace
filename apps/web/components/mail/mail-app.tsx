@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
+import { LoadError } from "@/components/load-error";
 import { MailTrustReview } from "./mail-trust-review";
 import { useMailApp } from "@/hooks/use-mail-app";
 import { useComposeDraftAutosave } from "@/hooks/use-compose-draft-autosave";
@@ -60,6 +61,7 @@ export function MailApp() {
   const isOpeningMailbox =
     Boolean(mail.session?.user) &&
     !mail.activeMailbox &&
+    !mail.mailboxOpenFailed &&
     (mail.isMailboxStatusLoading ||
       mail.isBusy ||
       !mail.hasAttemptedMailboxOpen);
@@ -72,6 +74,18 @@ export function MailApp() {
         enableCycling
         priority
       />
+    );
+  }
+
+  if (mail.mailboxOpenFailed) {
+    return (
+      <main className="flex h-dvh bg-background">
+        <LoadError
+          title="Couldn't open your mailbox"
+          detail={mail.mailboxOpenFailureDetail}
+          onRetry={mail.retryOpenMailbox}
+        />
+      </main>
     );
   }
 

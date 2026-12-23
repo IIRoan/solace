@@ -50,10 +50,21 @@ jest.mock("@/components/event-editor/event-editor-body", () => ({
 }));
 
 jest.mock("@/components/event-editor/event-editor-footer", () => ({
-  EventEditorFooter: ({ onCancel }: { onCancel: () => void }) => (
-    <button type="button" onClick={onCancel}>
-      Cancel
-    </button>
+  EventEditorFooter: ({
+    onCancel,
+    handleEventSave,
+  }: {
+    onCancel: () => void;
+    handleEventSave: () => void;
+  }) => (
+    <>
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+      <button type="button" onClick={() => handleEventSave()}>
+        Save
+      </button>
+    </>
   ),
 }));
 
@@ -187,11 +198,13 @@ jest.mock("sonner", () => ({
   },
 }));
 
+import { toast } from "sonner";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import {
   EventEditor,
   type EventEditorCloseHandle,
 } from "@/components/event-editor";
+import { hasUnsavedWork } from "@/hooks/use-unsaved-work";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
 
@@ -448,6 +461,49 @@ describe("EventEditor", () => {
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(findButton("Discard event")).toBeUndefined();
+  });
+
+  it("keeps the form of a failed save open and counts it as unsaved until it is saved or discarded", async () => {
+    let failSave: (error: Error) => void = () => {};
+    const createEvent = jest.fn(
+      () => new Promise((_resolve, reject: (error: Error) => void) => { failSave = reject; }),
+    );
+    mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent } as any);
+    const onOpenChange = jest.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <EventEditor
+            open={true}
+            onOpenChange={onOpenChange}
+            eventToEdit={{ ...existingEvent, id: undefined, title: "" } as any}
+            onBack={() => {}}
+            localSettings={localSettings as any}
+          />
+        </QueryClientProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(hasUnsavedWork(queryClient)).toBe(false);
+
+    await act(async () => findButton("Type title").click());
+    expect(hasUnsavedWork(queryClient)).toBe(true);
+
+    await act(async () => findButton("Save").click());
+    expect(createEvent).toHaveBeenCalledTimes(1);
+    await act(async () => failSave(new Error("offline")));
+
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    const body = container.querySelector<HTMLElement>('[data-testid="event-editor-body"]');
+    expect(body?.dataset.title).toBe("Lunch");
+    expect(hasUnsavedWork(queryClient)).toBe(true);
+
+    await act(async () => findButton("Cancel").click());
+    await act(async () => findButton("Discard event").click());
+    act(() => root.unmount());
+    expect(hasUnsavedWork(queryClient)).toBe(false);
+    root = createRoot(container);
   });
 
   it("opens a new event with the guest it was asked for", async () => {

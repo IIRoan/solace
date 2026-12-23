@@ -18,7 +18,8 @@ const mockVacation = {
   loading: false,
   supported: true,
   response: null as VacationResponse | null,
-  loadError: null,
+  loadError: null as Error | null,
+  reload: jest.fn(),
   dataUpdatedAt: 1,
   save: (update: VacationResponseUpdate) => mockSave(update),
   saving: false,
@@ -85,6 +86,7 @@ describe("VacationReplySettingsPanel", () => {
     mockRealHook = false;
     mockVacation.supported = true;
     mockVacation.response = null;
+    mockVacation.loadError = null;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -92,6 +94,13 @@ describe("VacationReplySettingsPanel", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("offers another try when the auto-reply failed to load", () => {
+    mockVacation.loadError = new Error("offline");
+    render();
+    act(() => button("Try again").click());
+    expect(mockVacation.reload).toHaveBeenCalledTimes(1);
   });
 
   it("shows the plaintext notice under the message and saves text only", async () => {

@@ -9,11 +9,9 @@ import { toast } from "sonner";
 import {
   buildDraggedEventUpdate,
   persistDraggedCalendarEvent,
-  type MoveRecurringCalendarEvent,
+  type MoveCalendarEvent,
 } from "./event-calendar-mutations";
 import type { CalendarEvent } from "./types";
-
-type UpdateEvent = Parameters<typeof persistDraggedCalendarEvent>[0]["updateEvent"];
 
 const baseEvent: CalendarEvent = {
   id: "event-1",
@@ -55,126 +53,109 @@ describe("buildDraggedEventUpdate", () => {
 describe("persistDraggedCalendarEvent", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    Object.defineProperty(globalThis.navigator, "onLine", {
+      configurable: true,
+      value: true,
+    });
   });
 
-  it("updates single events directly", async () => {
-    const updateEvent = jest.fn<UpdateEvent>().mockResolvedValue(undefined);
-    const moveRecurringEvent = jest.fn<MoveRecurringCalendarEvent>().mockResolvedValue(true);
+  const moved = { ...baseEvent, ...movedTimes };
+  const longer = { ...baseEvent, end: new Date("2026-06-01T11:00:00.000Z") };
 
+  async function drag(moveEvent: MoveCalendarEvent, updatedEvent = moved, verb?: "resized") {
     await persistDraggedCalendarEvent({
       timezone: "UTC",
       timeFormat: "24h",
-      updateEvent,
-      moveRecurringEvent,
+      moveEvent,
       originalEvent: baseEvent,
-      updatedEvent: { ...baseEvent, ...movedTimes },
+      updatedEvent,
+      verb,
     });
+  }
 
-    expect(updateEvent).toHaveBeenCalledWith("event-1", {
+  async function clickUndo() {
+    const options = jest.mocked(toast.success).mock.calls[0]?.[1];
+    const { action } = options as { action: { label: string; onClick: () => void } };
+    expect(action.label).toBe("Undo");
+    jest.mocked(toast.success).mockClear();
+    action.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  it("saves the new times against the pre-drag event", async () => {
+    const moveEvent = jest.fn<MoveCalendarEvent>().mockResolvedValue({ undo: null });
+
+    await drag(moveEvent);
+
+    expect(moveEvent).toHaveBeenCalledWith(baseEvent, {
       start: "2026-06-02T11:00:00.000Z",
       end: "2026-06-02T12:00:00.000Z",
       allDay: false,
       timezone: "UTC",
     });
-    expect(moveRecurringEvent).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith('Event "Standup" moved', expect.anything());
   });
 
-  it("routes recurring occurrences through the scope prompt with the pre-drag event", async () => {
-    const updateEvent = jest.fn<UpdateEvent>().mockResolvedValue(undefined);
-    const moveRecurringEvent = jest.fn<MoveRecurringCalendarEvent>().mockResolvedValue(true);
-    const occurrence: CalendarEvent = {
-      ...baseEvent,
-      id: "series-1_2026-06-01T09:00:00.000Z",
-      parentEventId: "series-1",
-      isRecurringInstance: true,
-    };
+  it("says resized when an event is resized", async () => {
+    const moveEvent = jest.fn<MoveCalendarEvent>().mockResolvedValue({ undo: null });
 
-    await persistDraggedCalendarEvent({
-      timezone: "UTC",
-      timeFormat: "24h",
-      updateEvent,
-      moveRecurringEvent,
-      originalEvent: occurrence,
-      updatedEvent: { ...occurrence, ...movedTimes },
-    });
+    await drag(moveEvent, longer, "resized");
 
-    expect(updateEvent).not.toHaveBeenCalled();
-    expect(moveRecurringEvent).toHaveBeenCalledWith(occurrence, {
-      start: "2026-06-02T11:00:00.000Z",
-      end: "2026-06-02T12:00:00.000Z",
-      allDay: false,
-      timezone: "UTC",
-    });
-    expect(toast.success).toHaveBeenCalled();
+    expect(moveEvent).toHaveBeenCalledWith(
+      baseEvent,
+      expect.objectContaining({ end: "2026-06-01T11:00:00.000Z" }),
+    );
+    expect(toast.success).toHaveBeenCalledWith('Event "Standup" resized', expect.anything());
   });
 
   it("discards the drop silently when the scope prompt is cancelled", async () => {
-    const updateEvent = jest.fn<UpdateEvent>().mockResolvedValue(undefined);
-    const moveRecurringEvent = jest.fn<MoveRecurringCalendarEvent>().mockResolvedValue(false);
-    const series = {
-      ...baseEvent,
-      id: "series-1",
-      recurrence: "FREQ=DAILY",
-    };
+    await drag(jest.fn<MoveCalendarEvent>().mockResolvedValue(null));
 
-    await persistDraggedCalendarEvent({
-      timezone: "UTC",
-      timeFormat: "24h",
-      updateEvent,
-      moveRecurringEvent,
-      originalEvent: series,
-      updatedEvent: { ...series, ...movedTimes },
-    });
-
-    expect(updateEvent).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("says resized and asks for the recurring scope when an occurrence is resized", async () => {
-    const updateEvent = jest.fn<UpdateEvent>().mockResolvedValue(undefined);
-    const moveRecurringEvent = jest.fn<MoveRecurringCalendarEvent>().mockResolvedValue(true);
-    const occurrence: CalendarEvent = {
-      ...baseEvent,
-      id: "series-1_2026-06-01T09:00:00.000Z",
-      parentEventId: "series-1",
-      isRecurringInstance: true,
-    };
-    const longer = { ...occurrence, end: new Date("2026-06-01T11:00:00.000Z") };
+  it("offers no Undo when the move has no way back", async () => {
+    await drag(jest.fn<MoveCalendarEvent>().mockResolvedValue({ undo: null }));
 
-    await persistDraggedCalendarEvent({
-      timezone: "UTC",
-      timeFormat: "24h",
-      updateEvent,
-      moveRecurringEvent,
-      originalEvent: occurrence,
-      updatedEvent: longer,
-      verb: "resized",
-    });
+    expect(jest.mocked(toast.success).mock.calls[0]?.[1]).not.toHaveProperty("action");
+  });
 
-    expect(moveRecurringEvent).toHaveBeenCalledWith(occurrence, {
-      start: "2026-06-01T09:00:00.000Z",
-      end: "2026-06-01T11:00:00.000Z",
-      allDay: false,
-      timezone: "UTC",
-    });
-    expect(toast.success).toHaveBeenCalledWith(
-      'Event "Standup" resized',
-      expect.anything(),
+  it.each([
+    ["moved", undefined, moved, "Event moved back"],
+    ["resized", "resized", longer, "Event length restored"],
+  ] as const)("puts a %s event back when Undo is chosen", async (_label, verb, dropped, message) => {
+    const undo = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    await drag(jest.fn<MoveCalendarEvent>().mockResolvedValue({ undo }), dropped, verb);
+
+    expect(undo).not.toHaveBeenCalled();
+    await clickUndo();
+
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith(message, { position: "bottom-left" });
+  });
+
+  it("says why an Undo was refused", async () => {
+    const reason = "This event was changed again, so this can't be undone.";
+    const undo = jest.fn<() => Promise<void>>().mockRejectedValue(new Error(reason));
+    await drag(jest.fn<MoveCalendarEvent>().mockResolvedValue({ undo }));
+
+    await clickUndo();
+
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      "Failed to move event",
+      expect.objectContaining({ description: reason }),
     );
   });
 
   describe("when saving fails", () => {
     async function failedResizeToast(error: unknown) {
-      Object.defineProperty(globalThis.navigator, "onLine", {
-        configurable: true,
-        value: true,
-      });
       await persistDraggedCalendarEvent({
         timezone: "UTC",
         timeFormat: "24h",
-        updateEvent: jest.fn<UpdateEvent>().mockRejectedValue(error),
+        moveEvent: jest.fn<MoveCalendarEvent>().mockRejectedValue(error),
         originalEvent: baseEvent,
         updatedEvent: { ...baseEvent, end: new Date("2026-06-01T11:00:00.000Z") },
         verb: "resized",

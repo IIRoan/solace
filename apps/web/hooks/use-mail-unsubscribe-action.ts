@@ -1,6 +1,6 @@
 import { toast } from "@workspace/ui/lib/toast";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   getMailUnsubscribe,
   getMailUnsubscribePage,
   MAIL_UNSUBSCRIBE_LABELS,
@@ -24,7 +24,7 @@ function openPage(url: string) {
 function showUnsubscribeFailure(message: JmapEmailMessage, toastId: string | number, error: unknown) {
   log.error("Failed to unsubscribe", error);
   const page = getMailUnsubscribePage(message);
-  toast.error(getErrorMessage(error, MAIL_UNSUBSCRIBE_LABELS.failed), {
+  toast.error(mailErrorMessage(error, MAIL_UNSUBSCRIBE_LABELS.failed), {
     id: toastId,
     action: page ? { label: MAIL_UNSUBSCRIBE_LABELS.openPage, onClick: () => openPage(page) } : undefined,
   });

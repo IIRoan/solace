@@ -13,6 +13,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
       defaultOptions: {
         queries: {
           staleTime: 5 * 60 * 1000, // 5 minutes
+          retry: 1, // HttpClient already retries; three more rounds kept a failed screen loading for 40 seconds.
           refetchOnWindowFocus: false,
         },
       },

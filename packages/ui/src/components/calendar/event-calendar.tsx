@@ -18,9 +18,8 @@ import { CalendarShortcutsDialog } from "./calendar-shortcuts-dialog";
 import { EventCalendarContextMenu } from "./event-calendar-context-menu";
 import {
   persistDraggedCalendarEvent,
-  type DraggedEventUpdate,
   type DraggedEventVerb,
-  type MoveRecurringCalendarEvent,
+  type MoveCalendarEvent,
 } from "./event-calendar-mutations";
 import { EventCalendarToolbar, type CalendarToolbarSearch } from "./event-calendar-toolbar";
 import { EventCalendarViewStage } from "./event-calendar-views";
@@ -56,8 +55,7 @@ export interface EventCalendarProps {
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onUpdateEvent?: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
-  onMoveRecurringEvent?: MoveRecurringCalendarEvent;
+  onMoveEvent?: MoveCalendarEvent;
   /** Asks the app to confirm and delete an event; the calendar never deletes without that prompt. */
   onEventDeleteRequest?: (event: CalendarEvent) => void;
   showWeekNumbers?: boolean;
@@ -90,8 +88,7 @@ export function EventCalendar({
   loading = false,
   eventsLoading = false,
   error = null,
-  onUpdateEvent,
-  onMoveRecurringEvent,
+  onMoveEvent = async () => null,
   onEventDeleteRequest,
   showWeekNumbers = false,
   compactView = false,
@@ -116,7 +113,6 @@ export function EventCalendar({
   const navDirectionRef = useRef<1 | -1>(1);
   const viewStageRef = useRef<HTMLDivElement>(null);
   const shouldReduceMotion = usePrefersReducedMotion();
-  const updateEvent = onUpdateEvent || (async () => {});
   const [goToDateOpen, setGoToDateOpen] = useState(false);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
 
@@ -251,8 +247,7 @@ export function EventCalendar({
     persistDraggedCalendarEvent({
       timezone: resolvedTimezone,
       timeFormat,
-      updateEvent,
-      moveRecurringEvent: onMoveRecurringEvent,
+      moveEvent: onMoveEvent,
       originalEvent: events.find((event) => event.id === updatedEvent.id),
       updatedEvent,
       verb,

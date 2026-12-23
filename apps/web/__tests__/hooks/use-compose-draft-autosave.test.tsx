@@ -9,6 +9,7 @@ import {
   it,
   jest,
 } from "@jest/globals";
+import { QueryClient } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/components/mail/mail-compose-context";
 import { resolveMailServerLimits } from "@workspace/calendar-core";
 import { useComposeDraftAutosave } from "@/hooks/use-compose-draft-autosave";
+import { hasUnsavedWork } from "@/hooks/use-unsaved-work";
 import type { JmapSession, UserKeyVault } from "@/lib/mail/types";
 
 (
@@ -191,6 +193,55 @@ describe("useComposeDraftAutosave", () => {
       "-----BEGIN PGP MESSAGE-----\nsealed\n-----END PGP MESSAGE-----",
       "text/plain",
     );
+  });
+
+  it("counts as unsaved until the text is in a draft, and always with attachments", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const queryClient = new QueryClient();
+    const unsaved = () => hasUnsavedWork(queryClient);
+    const saveAfterTyping = async () => {
+      jest.advanceTimersByTime(2000);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    let finishSave: (id: string) => void = () => {};
+
+    await act(async () => {
+      root.render(
+        <MailComposeProvider
+          identities={[
+            { id: "identity-1", email: "alice@solace.onl", name: "Alice" },
+          ]}
+          mailServerLimits={fallbackMailServerLimits}
+          quoteDateOptions={{ timeFormat: "24h" }}
+        >
+          <ChromeProbe onReady={(value) => { chrome = value; }} />
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => chrome!.setIsComposeOpen(true));
+    expect(unsaved()).toBe(false);
+
+    await act(async () => compose!.setComposeTo("bob@example.com"));
+    expect(unsaved()).toBe(true);
+
+    saveDraft.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+    await act(saveAfterTyping);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(unsaved()).toBe(true);
+    await act(async () => {
+      finishSave("draft-1");
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(unsaved()).toBe(false);
+
+    await act(async () => {
+      compose!.setComposeAttachments([new File(["x"], "plan.txt")]);
+    });
+    await act(saveAfterTyping);
+    expect(unsaved()).toBe(true);
   });
 
   it("keeps a failed save visible until the next save starts", async () => {

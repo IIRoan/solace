@@ -6,9 +6,19 @@ import { expect, it, jest } from "@jest/globals";
 import { CalendarSearchCard } from "@/components/calendar-search-card";
 
 jest.mock("lucide-react", () => ({ Mail: () => null, Repeat: () => null, Search: () => null, X: () => null }));
-jest.mock("@workspace/ui/components/ui/button", () => ({ Button: () => null }));
+jest.mock("@workspace/ui/components/ui/button", () => ({
+  Button: ({ children, onClick }: { children?: unknown; onClick?: () => void }) => (
+    <button onClick={onClick}>{typeof children === "string" ? children : null}</button>
+  ),
+}));
+const mockSearch = { days: [], mail: [], query: "", debouncedQuery: "", rowCount: 0, searching: false };
+const mockRetry = jest.fn();
+let mockFailed = false;
 jest.mock("@/hooks/use-calendar-search", () => ({
-  useCalendarSearch: () => ({ days: [], query: "", rowCount: 0, searching: false }),
+  useCalendarSearch: () =>
+    mockFailed
+      ? { ...mockSearch, query: "budget", debouncedQuery: "budget", searching: true, retry: mockRetry }
+      : mockSearch,
 }));
 jest.mock("@/hooks/use-settings", () => ({ useSettings: () => ({ settings: null }) }));
 jest.mock("@/hooks/use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
@@ -36,5 +46,28 @@ it.each([true, false])("restores search focus only if the loading popover still 
     act(() => root.unmount());
     outside.remove();
     popover.remove();
+  }
+});
+
+it("says the events couldn't be searched instead of finding nothing, and keeps typing possible on another try", () => {
+  mockFailed = true;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<CalendarSearchCard onClose={jest.fn()} />));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't search your events");
+    expect(container.textContent).not.toContain("No events or mail match");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("");
+
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+    act(() => retry?.click());
+
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(container.querySelector("input"));
+  } finally {
+    mockFailed = false;
+    act(() => root.unmount());
+    container.remove();
   }
 });

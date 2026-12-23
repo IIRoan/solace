@@ -565,6 +565,46 @@ describe("MessageReader — linked calendar event", () => {
     expect(container.querySelector('section[aria-label="Event reminder"] a')).toBeNull();
   });
 
+  it("reads a reminder's event again after its details failed to load", async () => {
+    queryClient.setDefaultOptions({ queries: { retryDelay: 0 } });
+    const answer = mockCalendarApiService.getEvent.getMockImplementation();
+    mockCalendarApiService.getEvent.mockRejectedValue(new Error("offline"));
+    const reminderText = [
+      "Event reminder",
+      "30 minutes",
+      "Event ID: event-1",
+      "Open event: https://solace.onl/calendar?eventId=event-1",
+    ].join("\n");
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <MessageReader
+            {...defaultProps}
+            message={
+              {
+                ...baseMessage,
+                subject: "Event reminder in 30 minutes",
+                bodyValues: { "1": { value: reminderText } },
+              } as any
+            }
+            plaintext={reminderText}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await waitForText("Couldn't load event");
+
+    if (answer) mockCalendarApiService.getEvent.mockImplementation(answer);
+    await act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Try again")
+        ?.click();
+    });
+
+    await waitForText("Planning sync");
+    expect(container.textContent).not.toContain("Couldn't load event");
+  });
+
   it("shows decrypted ICS invitation details without importing before acceptance", async () => {
     const icsContent = [
       "BEGIN:VCALENDAR",
@@ -1752,6 +1792,26 @@ describe("MessageReader — message body", () => {
       message: { ...baseMessage, bodyValues: {} } as any,
     });
     expect(container.textContent).toContain("No message body");
+  });
+});
+
+describe("MessageReader — body that failed to load", () => {
+  it("says so in place of the text and tries again", () => {
+    const onRetryBody = jest.fn();
+    render({
+      plaintext: null,
+      message: { ...baseMessage, bodyValues: {} } as any,
+      onRetryBody,
+    });
+    expect(container.textContent).not.toContain("No message body");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load this message");
+
+    act(() => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Try again")
+        ?.click();
+    });
+    expect(onRetryBody).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -54,6 +54,7 @@ import {
   insertPlainTextSignature,
   isValidEmailAddress,
   listComposeSignatureOptions,
+  mailErrorMessage,
   parsedAddressesToEmails,
   replaceComposePlainTextSignature,
   resolveComposeSignature,
@@ -651,11 +652,7 @@ export function ComposeForm({
     try {
       await onSend({ skipAttachmentCheck, sendAt });
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not send the message.",
-      );
+      toast.error(mailErrorMessage(error, "Could not send the message."));
     }
   }
 

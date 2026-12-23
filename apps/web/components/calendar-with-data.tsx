@@ -10,7 +10,7 @@ import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { useCalendarPresentation } from "@/hooks/use-calendar-presentation";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
-import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
+import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useEventDeletePrompt } from "@/hooks/use-event-delete-prompt";
 import { CalendarEventPanel } from "./calendar-event-panel";
@@ -39,9 +39,7 @@ export function CalendarWithData() {
     openEventEditor,
   });
   const workspace = useCalendarWorkspaceReady();
-  const { moveRecurringEvent, scopePrompt } = useRecurringMovePrompt(
-    calendarData.editRecurringEvent,
-  );
+  const { moveEvent, scopePrompt } = useMoveCalendarEvent(calendarData);
   const {
     requestDelete,
     confirmPrompt: deleteConfirmPrompt,
@@ -79,8 +77,7 @@ export function CalendarWithData() {
           loading={settingsLoading}
           eventsLoading={calendarData.eventsLoading}
           error={calendarData.error}
-          onUpdateEvent={calendarData.updateEvent}
-          onMoveRecurringEvent={moveRecurringEvent}
+          onMoveEvent={moveEvent}
           onEventDeleteRequest={requestDelete}
           showWeekNumbers={settings?.showWeekNumbers}
           compactView={settings?.compactView}

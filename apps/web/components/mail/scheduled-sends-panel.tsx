@@ -2,7 +2,7 @@
 
 import {
   formatScheduledSendTime,
-  getErrorMessage,
+  mailErrorMessage,
   resolveTimezone,
   SCHEDULED_SEND_CANCELED_NOTICE,
   type ScheduledMailSend,
@@ -46,7 +46,7 @@ export function ScheduledSendsPanel({
         }
         toast(result === "canceled" ? SCHEDULED_SEND_CANCELED_NOTICE : "Too late to cancel. The message was sent.");
       },
-      (error: unknown) => toast.error(getErrorMessage(error, "Couldn't cancel the scheduled send.")),
+      (error: unknown) => toast.error(mailErrorMessage(error, "Couldn't cancel the scheduled send.")),
     );
   };
 
@@ -55,7 +55,10 @@ export function ScheduledSendsPanel({
       {scheduled.loading ? (
         <PaletteEmptyState>Loading scheduled mail…</PaletteEmptyState>
       ) : scheduled.loadError ? (
-        <PaletteEmptyState>{getErrorMessage(scheduled.loadError, "Couldn't load scheduled mail.")}</PaletteEmptyState>
+        <PaletteEmptyState>
+          <p role="alert">{mailErrorMessage(scheduled.loadError, "Couldn't load scheduled mail.")}</p>
+          <PaletteButton onClick={() => scheduled.reload()}>Try again</PaletteButton>
+        </PaletteEmptyState>
       ) : scheduled.sends.length === 0 ? (
         <PaletteEmptyState>No scheduled mail.</PaletteEmptyState>
       ) : (

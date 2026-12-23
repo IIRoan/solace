@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { getMailSendAttemptStore, JmapHttpStatusError, MailServerError, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
@@ -488,6 +488,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     senderKeyTrustState,
     plaintext,
     onReviewSigner,
+    onRetryBody,
+    onToggleFlagged,
     conversationMessages = [],
     onReply,
     onReplyAll,
@@ -499,6 +501,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
         <output data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
+        {onRetryBody ? <button type="button" onClick={onRetryBody}>Load body again</button> : null}
+        <button type="button" onClick={onToggleFlagged}>Star message</button>
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
@@ -1080,6 +1084,14 @@ describe("MailApp", () => {
     });
   }
 
+  function clickButton(label: string) {
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === label,
+    );
+    if (!button) throw new Error(`Missing ${label}`);
+    return act(async () => button.click());
+  }
+
   function enableRealRouteTransitions() {
     const { useSmoothRouter } = jest.requireActual<
       typeof import("@/hooks/use-smooth-router")
@@ -1343,6 +1355,20 @@ describe("MailApp", () => {
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
   });
 
+  it("asks before signing out while a reply is still being sent", async () => {
+    mockJmapClient.sendMessage.mockReturnValueOnce(new Promise(() => {}));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    await clickButton("Encrypted hello");
+    await waitForExpectation(() => expect(container.textContent).toContain("Send reply"));
+    await clickButton("Send reply");
+
+    await clickButton("Sign out");
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Sign out?");
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
   it("auto-provisions and opens the mailbox on first visit", async () => {
     mockApi.getAccountStatus.mockResolvedValueOnce({
       email: "alice@solace.onl",
@@ -1518,6 +1544,67 @@ describe("MailApp", () => {
       );
     });
     expect(container.textContent).toContain("Encrypted hello");
+  });
+
+  it.each(["getConfig", "getAccountStatus", "getAccountVaultBackup"] as const)("says Mail couldn't open when %s fails and opens it on Try again", async (request) => {
+    const answer = mockApi[request].getMockImplementation() as never;
+    mockApi[request].mockRejectedValue(new Error("offline"));
+    await renderApp();
+    await waitForExpectation(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't open your mailbox"),
+    );
+    expect(container.textContent).not.toContain("Loading…");
+
+    mockApi[request].mockImplementation(answer);
+    await clickButton("Try again");
+
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("offers a message whose text failed to load again instead of showing it as empty", async () => {
+    const answer = mockJmapClient.getMessagesByIds.getMockImplementation();
+    mockJmapClient.getMessagesByIds.mockRejectedValue(new Error("offline"));
+    mockJmapClient.getThreadMessages.mockResolvedValue([]);
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    await clickButton("Encrypted hello");
+    await waitForExpectation(() => expect(container.textContent).toContain("Load body again"));
+    // Starring changes the open conversation, which reads its missing text again.
+    const failedReads = mockJmapClient.getMessagesByIds.mock.calls.length;
+    await clickButton("Star message");
+    await waitForExpectation(() => expect(mockJmapClient.getMessagesByIds.mock.calls.length).toBeGreaterThan(failedReads));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(container.textContent).toContain("Load body again");
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    const reads = mockJmapClient.getMessagesByIds.mock.calls.length;
+
+    if (answer) mockJmapClient.getMessagesByIds.mockImplementation(answer);
+    await clickButton("Load body again");
+
+    await waitForExpectation(() => expect(container.textContent).not.toContain("Load body again"));
+    expect(mockJmapClient.getMessagesByIds.mock.calls.length).toBeGreaterThan(reads);
+    expect(container.querySelector('[data-testid="conversation-strip"]')?.textContent).toContain("Hello Alice");
+  });
+
+  it("says a mail search failed instead of showing the whole folder as its results", async () => {
+    mockJmapClient.searchMailboxMessages.mockRejectedValueOnce(new Error("offline"));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const searchInput = await openMailboxSearch();
+    await act(async () => {
+      setInputValue(searchInput, "invoice");
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    await waitForExpectation(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't search your mail"),
+    );
+    expect(container.textContent).not.toContain("Encrypted hello");
+
+    await clickButton("Try again");
+
+    await waitForExpectation(() => expect(container.textContent).toContain("No results for “invoice”"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("focuses inline search on / without inserting the slash or clearing the message list", async () => {
@@ -2891,6 +2978,29 @@ describe("MailApp", () => {
     });
   });
 
+  it("uploads nothing again for a message that may be out", async () => {
+    const button = await composeWithAttachment("peer@example.com");
+    mockJmapClient.sendMessage.mockImplementationOnce(async (_session, input) => {
+      getMailSendAttemptStore("account").restore(input.sendScope, {
+        accountId: "account", messageId: "m@solace.test", fingerprint: "a".repeat(64), submissionToken: "c".repeat(32),
+        requestedAt: Date.now(), hasSentCopy: false, acknowledged: null,
+      });
+      throw new Error(UNKNOWN_SUBMISSION);
+    });
+    const press = () =>
+      act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await press();
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+    expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
+    await waitForExpectation(() => expect(button.disabled).toBe(false));
+    await press();
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
+    expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a replacement compose's fields when an older send finishes", async () => {
     const button = await composeWithAttachment("bob@solace.onl");
     let finish: ((value: { emailId: string; threadId: string | null; submissionId: string }) => void) | undefined;
@@ -2978,6 +3088,27 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
     const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.sendScope);
     expect(second).toBe(first);
+  });
+
+  it("names a refused send and a failed folder load in its own words, never the mail server's", async () => {
+    mockJmapClient.sendMessage.mockRejectedValueOnce(new MailServerError("Rejected peer@solace.test [forbidden]", "forbidden"));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const press = (label: string) =>
+      act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes(label))?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    const shown = () => mockToastError.mock.calls.map(([message]) => message);
+    await press("Encrypted hello");
+    await press("Send reply");
+    await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply."]));
+
+    mockJmapClient.getMailboxMessages.mockRejectedValueOnce(
+      new JmapHttpStatusError(502, "JMAP request failed with status 502: <html>Bad gateway</html>"),
+    );
+    await press("Junk Mail");
+    await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply.", "Could not load messages."]));
   });
 
   describe("keyword edits against server answers that were read earlier", () => {

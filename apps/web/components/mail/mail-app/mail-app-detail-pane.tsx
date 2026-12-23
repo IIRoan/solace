@@ -39,6 +39,7 @@ export function MailAppDetailPane({
     selectedConversationMessages,
     isSelectedConversationReady,
     isMessageBodyLoading,
+    retryMessageBody,
     selectedMessageIsDecrypting,
     conversationDecryptedPreviews,
     conversationAttachments,
@@ -152,6 +153,7 @@ export function MailAppDetailPane({
                   decrypting: selectedMessageIsDecrypting,
                   conversation: !drawer.loaded,
                 }}
+                onRetryBody={retryMessageBody}
                 onSelectConversationMessage={(id) =>
                   setSelectedConversationMessageId(id)
                 }

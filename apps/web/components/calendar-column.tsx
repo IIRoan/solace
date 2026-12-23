@@ -10,6 +10,7 @@ import { useCommandPalette } from "@/components/command-palette-context";
 import { UpcomingAgenda } from "@/components/upcoming-agenda";
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { NextMailCard } from "@/components/workspace/next-mail-card";
+import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useInboxSummary } from "@/hooks/use-inbox-summary";
 import { useListsHref } from "@/hooks/use-lists";
@@ -31,26 +32,32 @@ export function CalendarHeader({ className }: { className?: string }) {
     defaultEventDuration: settings?.defaultEventDuration,
     openEventEditor,
   });
+  const { requestSignOut, signOutPrompt } = useSignOutPrompt(
+    () => void handleLogout().catch(() => undefined),
+  );
 
   return (
-    <WorkspaceHeader
-      activeApp="calendar"
-      unreadMail={unreadCount}
-      user={{
-        name: session?.user.name || "Unknown User",
-        email: session?.user.email || "",
-        avatar: resolveAvatarUrl(session?.user.image),
-      }}
-      onLogout={() => void handleLogout().catch(() => undefined)}
-      onOpenSettings={openPalette}
-      listsHref={listsHref}
-      primaryAction={{
-        label: "New event",
-        icon: <Plus aria-hidden className="size-[21px]" />,
-        onClick: openNewEventEditor,
-      }}
-      className={className}
-    />
+    <>
+      <WorkspaceHeader
+        activeApp="calendar"
+        unreadMail={unreadCount}
+        user={{
+          name: session?.user.name || "Unknown User",
+          email: session?.user.email || "",
+          avatar: resolveAvatarUrl(session?.user.image),
+        }}
+        onLogout={requestSignOut}
+        onOpenSettings={openPalette}
+        listsHref={listsHref}
+        primaryAction={{
+          label: "New event",
+          icon: <Plus aria-hidden className="size-[21px]" />,
+          onClick: openNewEventEditor,
+        }}
+        className={className}
+      />
+      <SignOutPrompt {...signOutPrompt} />
+    </>
   );
 }
 

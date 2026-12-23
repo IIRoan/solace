@@ -5,7 +5,7 @@ import { toast } from "@workspace/ui/lib/toast";
 import {
   type CalendarEvent,
   type InvitationResponseStatus,
-  getErrorMessage,
+  mailErrorMessage,
   invitationByExternalIdQueryKey,
   EVENTS_QUERY_KEY,
 } from "@workspace/calendar-core";
@@ -129,11 +129,7 @@ export function useMailCalendarInvitation({
         toast.success(outcome.message);
       })
       .catch((error: unknown) => {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Response not sent. Check your connection and try again.",
-        );
+        toast.error(mailErrorMessage(error, "Response not sent. Check your connection and try again."));
       });
     setInviteResponsePending(null);
   };
@@ -157,7 +153,7 @@ export function useMailCalendarInvitation({
       });
       toast.success("Cancelled event removed from your calendar.");
     } catch (error) {
-      toast.error(getErrorMessage(error, "Event not removed. Check your connection and try again."));
+      toast.error(mailErrorMessage(error, "Event not removed. Check your connection and try again."));
     }
     setCancelProcessPending(false);
   };

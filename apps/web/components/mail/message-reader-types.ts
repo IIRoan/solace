@@ -33,6 +33,8 @@ export interface MessageReaderProps {
   conversationPreviews?: Record<string, string>;
   conversationAttachments?: Record<string, MailAttachment[]>;
   loading?: MessageReaderLoadingState;
+  /** Set only while the body failed to load. */
+  onRetryBody?: () => void;
   onSelectConversationMessage?: (id: string) => void;
   plaintext: string | null;
   decryptedHtml: string | null;

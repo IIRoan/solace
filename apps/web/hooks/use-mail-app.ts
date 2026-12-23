@@ -14,11 +14,12 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   UntrustedMailDomainError,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
+  hasUnansweredMailSend,
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
@@ -47,6 +48,7 @@ import {
   isAutomatedMailAddress,
   isCurrentUserMailAddress,
   shouldEncryptOutgoingMail,
+  isMailSendHeld,
   resolveMailSendHold,
   resolveTimezone,
   isMailAccountEncryptedAtRest,
@@ -79,6 +81,7 @@ import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { useMailRealtime } from "@/hooks/use-mail-realtime";
 import { useMailKeywordReconciliation } from "@/hooks/use-mail-keyword-reconciliation";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
+import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { useSimpleLoginAliasAction } from "@/hooks/use-simplelogin-alias-action";
 import { useMailUnsubscribeAction } from "@/hooks/use-mail-unsubscribe-action";
 import {
@@ -307,6 +310,10 @@ export function useMailApp() {
     useState<JmapEmailMessage[]>([]);
   const [isMessageBodyLoading, setIsMessageBodyLoading] = useState(false);
   const [bodySettledFor, setBodySettledFor] = useState<string | null>(null);
+  const [bodyFailedFor, setBodyFailedFor] = useState<string | null>(null);
+  const [bodyLoadAttempt, setBodyLoadAttempt] = useState(0);
+  const failedBodyRef = useRef<string | null>(null);
+  const [signInFailed, setSignInFailed] = useState(false);
   const [selectedMessagePlaintext, setSelectedMessagePlaintext] = useState<
     string | null
   >(null);
@@ -380,7 +387,7 @@ export function useMailApp() {
   const accountDisplayName = session?.user?.name?.trim() ?? "";
   const accountUserId = session?.user?.id?.trim() ?? "";
 
-  const { data: config = null, error: configError } = useQuery({
+  const { data: config = null, error: configError, refetch: refetchConfig } = useQuery({
     queryKey: mailQueryKeys.config(),
     queryFn: () => mailDemoApiService.getConfig(),
     staleTime: 10 * 60 * 1000,
@@ -391,6 +398,7 @@ export function useMailApp() {
     data: mailboxStatus = null,
     isLoading: isMailboxStatusLoadingQuery,
     error: mailboxStatusError,
+    refetch: refetchMailboxStatus,
   } = useQuery({
     queryKey: mailQueryKeys.accountStatus(accountUserId || "anon"),
     queryFn: () => mailDemoApiService.getAccountStatus(),
@@ -453,7 +461,7 @@ export function useMailApp() {
     if (mailboxStatusError) {
       log.error("Failed to load mailbox status", mailboxStatusError);
       toast.error(
-        getErrorMessage(mailboxStatusError, "Could not load mailbox status."),
+        mailErrorMessage(mailboxStatusError, "Could not load mailbox status."),
       );
     }
   }, [mailboxStatusError]);
@@ -637,7 +645,7 @@ export function useMailApp() {
       handleSelectMessageId(message.id);
     } catch (error) {
       log.error("Failed to open message by id", error);
-      toast.error(getErrorMessage(error, "Could not open that message."));
+      toast.error(mailErrorMessage(error, "Could not open that message."));
     }
   };
 
@@ -777,9 +785,12 @@ export function useMailApp() {
     }
 
     let cancelled = false;
+    // A sync changes the conversation too, so a body that failed is read again without a new skeleton or toast.
+    const alreadyFailed = failedBodyRef.current === bodyTargetMessageId;
     queueMicrotask(() => {
-      if (!cancelled) {
+      if (!cancelled && !alreadyFailed) {
         setIsMessageBodyLoading(true);
+        setBodyFailedFor(null);
       }
     });
 
@@ -790,12 +801,16 @@ export function useMailApp() {
       requireBody: true,
     })
       .then((message) => {
-        if (!cancelled) applyLoadedMessage(message);
+        if (cancelled) return;
+        failedBodyRef.current = null;
+        applyLoadedMessage(message);
       })
       .catch((error) => {
         if (cancelled) return;
+        failedBodyRef.current = bodyTargetMessageId;
+        setBodyFailedFor(bodyTargetMessageId);
         log.error("Failed to load message body", error);
-        toast.error(getErrorMessage(error, "Could not load message content."));
+        if (!alreadyFailed) toast.error(mailErrorMessage(error, "Could not load message content."));
       })
       .finally(() => {
         if (!cancelled) {
@@ -811,6 +826,7 @@ export function useMailApp() {
       cancelled = true;
     };
   }, [
+    bodyLoadAttempt,
     queryClient,
     selectedConversationMessageId,
     selectedConversationMessages,
@@ -1314,7 +1330,7 @@ export function useMailApp() {
     await refresh()
       .catch((error: unknown) => {
         log.error("Failed to load mailbox messages", error);
-        toast.error(getErrorMessage(error, "Could not load messages."));
+        toast.error(mailErrorMessage(error, "Could not load messages."));
       })
       .finally(() => {
         if (!held) setIsBusy(false);
@@ -1378,6 +1394,7 @@ export function useMailApp() {
     mailboxOpenAttemptRef.current = attempt;
     const isCurrent = () => mailboxOpenAttemptRef.current === attempt && getActiveE2eeSession() === openingSession;
     setIsBusy(true);
+    setSignInFailed(false);
     const openMailbox = async () => {
       let email = mailboxEmail.trim().toLowerCase();
 
@@ -1529,15 +1546,30 @@ export function useMailApp() {
     };
     await openMailbox().catch((error: unknown) => {
       if (!isCurrent()) return;
+      setSignInFailed(true);
       log.error("Mail sign-in failed", error);
-      toast.error(
-        error instanceof Error ? error.message : "Could not open the mailbox.",
-      );
+      toast.error(mailErrorMessage(error, "Could not open the mailbox."));
     }).finally(() => {
       if (!isCurrent()) return;
       mailboxOpenAttemptRef.current = null;
       setIsBusy(false);
     });
+  };
+
+  const mailboxOpenFailed =
+    !activeMailbox &&
+    !isBusy &&
+    (signInFailed ||
+      (!config && configError !== null) ||
+      (!mailboxStatus && mailboxStatusError !== null));
+
+  // Once the missing answers are in, the mailbox opens by itself.
+  const retryOpenMailbox = () => {
+    Promise.all([
+      config ? null : refetchConfig(),
+      mailboxStatus ? null : refetchMailboxStatus(),
+      config && mailboxStatus ? handleSignIn() : null,
+    ]).catch((error: unknown) => log.error("Mail sign-in failed", error));
   };
 
   const autoOpenMailbox = useEffectEvent(() => handleSignIn());
@@ -1744,12 +1776,14 @@ export function useMailApp() {
         allRecipients,
         internalDomain,
       );
+      const unanswered = hasUnansweredMailSend(`compose:${composeSessionId}`);
       const { hold, error: holdError } = resolveMailSendHold({
         sendAt: options?.sendAt,
         undoSendSeconds: composeSettings.undoSendSeconds,
         policy: mailbox.mailServerPolicy,
         hasExternalRecipients: !willEncrypt,
         now: Date.now(),
+        unanswered,
       });
       if (holdError) throw new Error(holdError);
       const preparedAttachments = await prepareOutgoingAttachments(
@@ -1827,7 +1861,7 @@ export function useMailApp() {
       }
 
       let uploadedAttachments: JmapAttachmentInput[] | undefined;
-      if (outgoing.kind === "plaintext") {
+      if (outgoing.kind === "plaintext" && !unanswered) {
         uploadedAttachments = await uploadPlaintextMailAttachments(
           outgoing,
           async () => {
@@ -1931,7 +1965,7 @@ export function useMailApp() {
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
       const announceSent = () => {
-        if (!hold || !sendResult.emailId) {
+        if (!isMailSendHeld(hold, Date.now()) || !sendResult.emailId) {
           toast(sentMessage);
           return;
         }
@@ -2028,7 +2062,7 @@ export function useMailApp() {
         hasHtmlBody: hasComposeHtmlBody(composeHtmlBody),
         isReply: Boolean(composeReplyContext),
       });
-      toast.error(getErrorMessage(error, "Could not send the message."));
+      toast.error(mailErrorMessage(error, "Could not send the message."));
     }).finally(() => {
       composeSendInFlightRef.current = false;
       setIsBusy(false);
@@ -2064,11 +2098,7 @@ export function useMailApp() {
         toast("Message deleted.");
       } catch (error) {
         log.error("Failed to delete message", error);
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Could not delete the message.",
-        );
+        toast.error(mailErrorMessage(error, "Could not delete the message."));
       }
       setIsBusy(false);
       return;
@@ -2192,7 +2222,7 @@ export function useMailApp() {
         mergeMessageIntoMailboxCaches(queryClient, draft);
       } catch (error) {
         log.error("Failed to load draft", error);
-        toast.error(getErrorMessage(error, "Could not open this draft."));
+        toast.error(mailErrorMessage(error, "Could not open this draft."));
         return;
       }
     }
@@ -2221,7 +2251,7 @@ export function useMailApp() {
         truncated = decrypted.truncated;
       } catch (error) {
         log.error("Failed to decrypt draft", error);
-        toast.error(getErrorMessage(error, "Could not decrypt this draft."));
+        toast.error(mailErrorMessage(error, "Could not decrypt this draft."));
         // An editor without the body would autosave over the encrypted draft, so it stays closed and intact.
         return;
       }
@@ -2257,7 +2287,7 @@ export function useMailApp() {
       setSelectedMessageId((current) => (current === draftId ? null : current));
     } catch (error) {
       log.error("Failed to discard draft", error);
-      toast.error(getErrorMessage(error, "Could not discard the draft."));
+      toast.error(mailErrorMessage(error, "Could not discard the draft."));
     }
   };
 
@@ -2452,7 +2482,7 @@ export function useMailApp() {
         recipient: sender,
       });
       const shown = isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
-      toast.error(getErrorMessage(shown, "Could not send reply."));
+      toast.error(mailErrorMessage(shown, "Could not send reply."));
       throw shown;
     }).finally(() => {
       quickReplySendInFlightRef.current = false;
@@ -2696,9 +2726,7 @@ export function useMailApp() {
     };
     await emptyMailbox().catch((error: unknown) => {
       log.error("Failed to empty mailbox", error);
-      toast.error(
-        error instanceof Error ? error.message : "Could not empty the folder.",
-      );
+      toast.error(mailErrorMessage(error, "Could not empty the folder."));
     }).finally(() => setIsBusy(false));
   };
 
@@ -2753,11 +2781,7 @@ export function useMailApp() {
       );
     } catch (error) {
       log.error("Failed to rename mailbox", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not rename the mailbox.",
-      );
+      toast.error(mailErrorMessage(error, "Could not rename the mailbox."));
       setActiveMailbox((cur) =>
         cur
           ? {
@@ -2799,11 +2823,7 @@ export function useMailApp() {
       toast(`Mailbox "${name.trim()}" created.`);
     } catch (error) {
       log.error("Failed to create mailbox", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not create the mailbox.",
-      );
+      toast.error(mailErrorMessage(error, "Could not create the mailbox."));
     }
     setIsBusy(false);
   };
@@ -2840,11 +2860,7 @@ export function useMailApp() {
     };
     await deleteMailbox().catch((error: unknown) => {
       log.error("Failed to delete mailbox", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not delete the mailbox.",
-      );
+      toast.error(mailErrorMessage(error, "Could not delete the mailbox."));
     }).finally(() => setIsBusy(false));
   };
 
@@ -2878,11 +2894,7 @@ export function useMailApp() {
     };
     await deleteMessages().catch((error: unknown) => {
       log.error("Failed to bulk delete messages", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not delete the messages.",
-      );
+      toast.error(mailErrorMessage(error, "Could not delete the messages."));
     }).finally(() => setIsBusy(false));
   };
 
@@ -2914,9 +2926,7 @@ export function useMailApp() {
     };
     await moveMessages().catch((error: unknown) => {
       log.error("Failed to bulk move messages", error);
-      toast.error(
-        error instanceof Error ? error.message : "Could not move the messages.",
-      );
+      toast.error(mailErrorMessage(error, "Could not move the messages."));
     }).finally(() => setIsBusy(false));
   };
 
@@ -3053,7 +3063,7 @@ export function useMailApp() {
     } catch (error) {
       log.error("Failed to mark folder as read", error);
       setActiveMailbox(setUnreadSeen(false));
-      toast.error(getErrorMessage(error, "Could not mark the folder as read."));
+      toast.error(mailErrorMessage(error, "Could not mark the folder as read."));
     }
   };
 
@@ -3276,7 +3286,7 @@ export function useMailApp() {
     setIsRefreshing(true);
     await refresh().catch((error: unknown) => {
       log.error("Manual refresh failed", error);
-      toast.error(getErrorMessage(error, "Could not refresh mail."));
+      toast.error(mailErrorMessage(error, "Could not refresh mail."));
     }).finally(() => setIsRefreshing(false));
   };
 
@@ -3334,6 +3344,8 @@ export function useMailApp() {
     keywordReconciliation.reset();
     setIsBusy(false);
   }), [accountUserId, keywordReconciliation]);
+
+  useUnsavedWorkCheck(() => composeSendInFlightRef.current || quickReplySendInFlightRef.current);
 
   const handleSignOut = async () => {
     const finishNavigation = beginAuthNavigation("/");
@@ -3409,7 +3421,7 @@ export function useMailApp() {
       );
     } catch (error) {
       log.error("Failed to toggle flag", error);
-      toast.error(getErrorMessage(error, "Could not update the star."));
+      toast.error(mailErrorMessage(error, "Could not update the star."));
       patchMessageKeyword(msg, "$flagged", !next);
     }
   };
@@ -3442,7 +3454,7 @@ export function useMailApp() {
       );
     } catch (error) {
       log.error("Failed to set message label", error);
-      toast.error(getErrorMessage(error, "Could not update the label."));
+      toast.error(mailErrorMessage(error, "Could not update the label."));
       patchMessageKeyword(msg, keywordKey, !assigned);
     }
   };
@@ -3579,6 +3591,10 @@ export function useMailApp() {
     mailboxStatus,
     isMailboxStatusLoading,
     hasAttemptedMailboxOpen,
+    mailboxOpenFailed,
+    mailboxOpenFailureDetail:
+      configError instanceof UntrustedMailDomainError ? configError.message : undefined,
+    retryOpenMailbox,
     activeMailbox: encryptionUnlocked ? activeMailbox : null,
     composeMailPolicy,
     composeScheduling,
@@ -3594,6 +3610,13 @@ export function useMailApp() {
     conversationAttachments,
     isSelectedConversationReady,
     isMessageBodyLoading,
+    retryMessageBody:
+      bodyFailedFor !== null && bodyFailedFor === selectedMessage?.id && !selectedMessageBodyLoaded
+        ? () => {
+            failedBodyRef.current = null;
+            setBodyLoadAttempt((attempt) => attempt + 1);
+          }
+        : undefined,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
     selectedMessagePlaintext,

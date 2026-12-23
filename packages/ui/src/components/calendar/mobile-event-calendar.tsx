@@ -18,8 +18,7 @@ import {
 } from "./constants";
 import {
   persistDraggedCalendarEvent,
-  type DraggedEventUpdate,
-  type MoveRecurringCalendarEvent,
+  type MoveCalendarEvent,
 } from "./event-calendar-mutations";
 import { MobileEventCalendarViews } from "./mobile-event-calendar-views";
 import { useCalendarShortcuts } from "./use-calendar-view-shortcuts";
@@ -42,8 +41,7 @@ export interface MobileEventCalendarProps {
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onUpdateEvent?: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
-  onMoveRecurringEvent?: MoveRecurringCalendarEvent;
+  onMoveEvent?: MoveCalendarEvent;
   showWeekNumbers?: boolean;
   compactView?: boolean;
   timeFormat: TimeFormat;
@@ -69,8 +67,7 @@ export function MobileEventCalendar({
   events = EMPTY_CALENDAR_EVENTS,
   loading = false,
   error = null,
-  onUpdateEvent,
-  onMoveRecurringEvent,
+  onMoveEvent = async () => null,
   showWeekNumbers = false,
   compactView = false,
   timeFormat,
@@ -89,7 +86,6 @@ export function MobileEventCalendar({
   const currentDate = currentDateOverride || contextCurrentDate;
   const view = currentView;
   const resolvedTimezone = resolveTimezone(timezone);
-  const updateEvent = onUpdateEvent || (async () => {});
 
   const setView = (nextView: CalendarView) => {
     setCurrentView(nextView);
@@ -165,8 +161,7 @@ export function MobileEventCalendar({
             persistDraggedCalendarEvent({
               timezone: resolvedTimezone,
               timeFormat,
-              updateEvent,
-              moveRecurringEvent: onMoveRecurringEvent,
+              moveEvent: onMoveEvent,
               originalEvent: events.find(
                 (event) => event.id === updatedEvent.id,
               ),

@@ -3,7 +3,6 @@
 import dynamic from "next/dynamic";
 import { useSession } from "@/lib/auth-client";
 import { useSearchParams } from "next/navigation";
-import { createLogger } from "@workspace/logger";
 import {
   completeAuthNavigation,
   isAuthNavigationPending,
@@ -35,7 +34,8 @@ import { useCalendarContext } from "@workspace/ui/components/calendar";
 import { useCalendarPresentation } from "@/hooks/use-calendar-presentation";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
-import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
+import { useLinkedEvent } from "@/hooks/use-linked-event";
+import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { RecurringScopeModal } from "@/components/command-palette/recurring-scope-modal";
 import { RiftboundCalendarSync } from "@/components/riftbound-calendar-sync";
 import { useFeedSyncWhileOpen } from "@/hooks/use-subscriptions";
@@ -60,8 +60,6 @@ import { useCalendarUrlSync } from "@/hooks/use-calendar-url-sync";
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { NextMailCard } from "@/components/workspace/next-mail-card";
 import { CalendarSearchDrawer } from "@/components/calendar-search";
-
-const log = createLogger("calendar");
 
 // The settings menu brings every settings page with it, so it loads after the calendar is showing.
 const CommandPalette = dynamic(
@@ -102,47 +100,15 @@ function CalendarSearchParamHandlers() {
   const { data: session, isPending } = useSession();
   const { openEventEditor } = useCommandPaletteContext();
   const calendarData = useSharedCalendarData();
-  const handledEventIdRef = useRef<string | null>(null);
   const handledPaletteRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!eventId || handledEventIdRef.current === eventId) {
-      return;
-    }
-
-    if (isPending || !session?.user) {
-      return;
-    }
-
-    let cancelled = false;
-    handledEventIdRef.current = eventId;
-
-    const openLinkedEvent = async () => {
-      const existingEvent = calendarData.events.find(
-        (event) => event.id === eventId,
-      );
-      const event =
-        existingEvent || (await calendarApiService.getEvent(eventId));
-
-      if (cancelled) {
-        return;
-      }
-
-      if (event?.start) {
-        calendarData.setMonth(new Date(event.start));
-      }
-
-      openEventEditor(event, { eventViewMode: "view" });
-    };
-
-    void openLinkedEvent().catch((error: unknown) => {
-      log.error("Failed to open event from email link:", error);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [eventId, isPending, session?.user, calendarData, openEventEditor]);
+  useLinkedEvent(eventId, !isPending && Boolean(session?.user), async (id) => {
+    const event =
+      calendarData.events.find((candidate) => candidate.id === id) ??
+      (await calendarApiService.getEvent(id));
+    if (event.start) calendarData.setMonth(new Date(event.start));
+    openEventEditor(event, { eventViewMode: "view" });
+  });
 
   useEffect(() => {
     if (!palette || handledPaletteRef.current === palette) {
@@ -219,9 +185,7 @@ function MobileLayoutContent() {
     isCalendarVisible,
   });
   const workspace = useCalendarWorkspaceReady();
-  const { moveRecurringEvent, scopePrompt } = useRecurringMovePrompt(
-    calendarData.editRecurringEvent,
-  );
+  const { moveEvent, scopePrompt } = useMoveCalendarEvent(calendarData);
 
   useEffect(() => {
     if (FORCE_LOADING_DESIGN_PREVIEW || isAllInitialLoading) {
@@ -254,8 +218,7 @@ function MobileLayoutContent() {
         loading={settingsLoading}
         eventsLoading={calendarData.eventsLoading}
         error={calendarData.error}
-        onUpdateEvent={calendarData.updateEvent}
-        onMoveRecurringEvent={moveRecurringEvent}
+        onMoveEvent={moveEvent}
         showWeekNumbers={settings?.showWeekNumbers}
         compactView={settings?.compactView}
         timeFormat={timeFormat}

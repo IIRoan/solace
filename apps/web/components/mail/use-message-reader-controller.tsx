@@ -14,7 +14,7 @@ import {
   buildEventReminderMailView,
   enrichSelfMailRecipient,
   formatMailThreadDateRange,
-  getErrorMessage,
+  mailErrorMessage,
   getMailThreadParticipants,
   isCalendarAttachmentMeta,
   isDecryptedEventReminderContent,
@@ -59,6 +59,7 @@ import type { PreparedMailReader } from "@workspace/mail-reader";
 import { useMailReaderDocument } from "./message-reader/use-mail-reader-document";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { webQueryKeys } from "@/lib/query-keys";
+import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { useMailDetailsBeside } from "@/hooks/use-mail-details-beside";
 import { useMailCalendarInvitation } from "@/hooks/use-mail-calendar-invitation";
 import {
@@ -76,6 +77,7 @@ type LinkedCalendarEventState = {
   loading: boolean;
   deleted: boolean;
   error: string | null;
+  onRetry?: () => void;
 };
 
 export type KeyedMailAttachment = { key: string; attachment: MailAttachment };
@@ -209,6 +211,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     loadingAttachmentPreviewKey,
     showQuote,
   } = messageUi;
+  useUnsavedWorkCheck(() => replyText.trim() !== "" || attachedFiles.length > 0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const expandedWrapRef = useRef<HTMLDivElement>(null);
@@ -256,6 +259,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     isLoading: isLinkedEventLoading,
     isError: isLinkedEventError,
     error: linkedEventQueryError,
+    refetch: refetchLinkedEvent,
   } = useQuery({
     queryKey: webQueryKeys.eventDetail(linkedCalendarEventId),
     enabled: Boolean(isEventReminderEmail && linkedCalendarEventId),
@@ -287,6 +291,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
         error: deleted
           ? null
           : "Event details not loaded. Check your connection and try again, or open the event in Calendar.",
+        onRetry: deleted ? undefined : () => refetchLinkedEvent(),
       };
     }
     return {
@@ -420,7 +425,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
         });
       } catch (error) {
         toast.error(
-          getErrorMessage(
+          mailErrorMessage(
             error,
             "Reply not sent. Check your connection and try again.",
           ),

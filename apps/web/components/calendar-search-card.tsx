@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-calendar-search";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
+import { LoadError } from "@/components/load-error";
 import { PrivateSearchIndexPrompt } from "./command-palette/private-search-index-prompt";
 import { formatMessageDate } from "./mail/mail-helpers";
 
@@ -162,7 +163,8 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
   const listboxId = `${idPrefix}-results`;
   const optionId = (index: number) => `${idPrefix}-option-${index}`;
   const firstPastKey = search.days.find((day) => day.past)?.key;
-  const status = !search.searching
+  const { retry } = search;
+  const status = !search.searching || retry
     ? ""
     : search.rowCount === 0
       ? search.loading
@@ -267,6 +269,14 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
             </div>
           ) : null}
         </div>
+      ) : retry ? (
+        <LoadError
+          title="Couldn't search your events"
+          onRetry={() => {
+            retry();
+            inputRef.current?.focus();
+          }}
+        />
       ) : (
         <SearchMessage searching={search.searching} loading={search.loading} query={search.debouncedQuery} />
       )}
