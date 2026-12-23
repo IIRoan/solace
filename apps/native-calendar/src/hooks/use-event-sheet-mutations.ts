@@ -82,7 +82,7 @@ async function createOrFinishEvent({ request, eventId, sharedId }: CreateEventWr
   return calendarApiService.createEvent(request, eventId).catch((error: unknown) => {
     if (!isApiError(error) || error.statusCode !== 409) throw error;
     if (sharedIds.has(eventId)) {
-      throw new Error("This event is already in your calendar. Open it there to change it.");
+      throw new Error("This date already has an event in your calendar. Open the date in Lists to change it.");
     }
     // Everyone on a new event was put there on this device; the server mails only guests it did not have yet.
     const participants = request.participants?.map((guest) => ({ ...guest, invite: true as const }));

@@ -101,8 +101,8 @@ interface EventSheetEditState {
   openedAt: number;
   /** The form is on screen, so nothing that loads later may replace it and what was typed. */
   formShown: boolean;
-  /** The form on screen started from an occurrence that had its own row, not from its series. */
-  ownRow: boolean;
+  /** A repeat rule in the form on screen was chosen there: it started from a draft or an occurrence's own row, not from a series. */
+  ownRule: boolean;
   /** Saved or deleted and closing, so a second tap does nothing; opening the next event clears it. */
   submitted: boolean;
 }
@@ -115,7 +115,7 @@ function editStateForMode(mode: EventSheetMode | null): EventSheetEditState {
     draft: mode?.type === "view" ? undefined : mode?.draft,
     openedAt: Date.now(),
     formShown: false,
-    ownRow: false,
+    ownRule: false,
     submitted: false,
   };
 }
@@ -173,7 +173,7 @@ export function EventSheet({
   if (editState.mode !== mode) {
     setEditState(editStateForMode(mode));
   }
-  const { viewMode, editScope, draft, openedAt, formShown, ownRow, submitted } = editState;
+  const { viewMode, editScope, draft, openedAt, formShown, ownRule, submitted } = editState;
 
   const viewing = viewMode === "view";
   const {
@@ -197,7 +197,7 @@ export function EventSheet({
     setEditState((current) => ({
       ...current,
       formShown: true,
-      ownRow: !!resolveRecurringEventTarget(event)?.detachedEventId,
+      ownRule: !!current.draft || !!resolveRecurringEventTarget(event)?.detachedEventId,
     }));
   }
 
@@ -247,7 +247,7 @@ export function EventSheet({
     event,
     openedAt,
     editScope,
-    ownRow,
+    ownRule,
     onDismiss: finishSheet,
     onReopen: reopenDraft,
   });

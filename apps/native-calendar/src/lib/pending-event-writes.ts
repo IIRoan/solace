@@ -185,8 +185,7 @@ export function wasNeverStored({ event, pending: writes }: PendingEventWrite): b
   return (
     storedEventId(event.id) === event.id &&
     !!stored?.answered &&
-    !stored.event &&
-    !stored.detail
+    (!!stored.foreign || (!stored.event && !stored.detail))
   );
 }
 

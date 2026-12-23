@@ -773,6 +773,26 @@ describe("while one occurrence is being moved to a row of its own", () => {
     await press("edit", "this-only", "repeat", "save");
     expect(savedRule()).toBe(JSON.stringify({ frequency: "monthly", interval: 1 }));
   });
+
+  it("keeps that rule when the failed change is opened again before its event is loaded", async () => {
+    await showCalendar("weekly");
+    await move(occurrence(10), at(11), "this_only");
+    await open({ type: "view", eventId: rows.at(-1)?.id ?? "" });
+    await press("edit", "this-only", "repeat");
+    offline.add("write").add("detail");
+    await press("save");
+    await swipeTo(NEXT_WEEKS);
+    client.removeQueries({ type: "inactive" });
+    await pressToast("Open");
+    mockServer.updateEvent.mockClear();
+    await press("save");
+    expect(lastToast()).toContain("isn't loaded");
+    offline.clear();
+    await act(async () => client.refetchQueries({ queryKey: QUERY_KEYS.eventDetailsRoot() }));
+    await settle();
+    await press("save");
+    expect(savedRule()).toBe(JSON.stringify({ frequency: "monthly", interval: 1 }));
+  });
 });
 
 it("does not save an open form while its series is being changed", async () => {
