@@ -102,7 +102,7 @@ export function useMailMessageContent(messageId: string) {
   const { html: htmlContent, text: plainContent } = limitMailDisplayContent({
     html: decryptResult?.html ?? (isEncrypted || decryptResult ? null : (bodies?.html ?? null)),
     text:
-      decryptResult?.plaintext ?? (isEncrypted ? null : (bodies?.text ?? null)),
+      decryptResult ? decryptResult.plaintext : (isEncrypted ? null : (bodies?.text ?? null)),
     truncated: decryptResult ? decryptResult.truncated : bodies?.truncated,
   });
   const isDecrypting =
@@ -123,6 +123,7 @@ export function useMailMessageContent(messageId: string) {
     messageAttachments: message?.attachments,
   });
 
+  const invitationParts = decryptResult?.attachments?.filter((attachment) => attachment.unlisted) ?? [];
   const displayAttachmentItems = keyAttachments(messageId, displayAttachments);
   // The conversation the reader's drawer lists; until it loads it is just the open message.
   const threadMessages =
@@ -165,7 +166,7 @@ export function useMailMessageContent(messageId: string) {
     htmlContent,
     plainContent,
     rawHtmlSource,
-    displayAttachments,
+    calendarAttachments: [...displayAttachments, ...invitationParts],
     displayAttachmentItems,
   };
 }

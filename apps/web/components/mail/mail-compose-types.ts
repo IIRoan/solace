@@ -1,3 +1,4 @@
+import type { MailQuoteSource } from "@workspace/calendar-core";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 export type ComposeMode = "new" | "reply" | "forward" | "draft";
@@ -37,10 +38,10 @@ export type MailComposeBridge = {
   openNewCompose: () => void;
   seedReply: (
     message: JmapEmailMessage,
-    plaintext: string | null,
+    decrypted: MailQuoteSource | null,
     mode?: "reply" | "reply-all",
   ) => void;
-  seedForward: (message: JmapEmailMessage, plaintext: string | null) => void;
+  seedForward: (message: JmapEmailMessage, decrypted: MailQuoteSource | null) => void;
   seedNewMessage: (recipient: { email: string; name?: string | null }) => void;
   /** Reopens compose from the snapshot taken before an undone send; `draftId` is its sealed copy in Drafts. */
   restoreDraft: (draft: ComposeDraft, draftId: string | null) => void;

@@ -342,7 +342,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const isEventFile = ({ type, name }: MailAttachment) =>
     showsCalendarSection && isCalendarAttachmentMeta(type, name) && !(detailsBeside && name?.trim());
   const showAttachment = (attachment: MailAttachment) =>
-    !displaySettings.hideInlineImageAttachments || !attachment.shownInline;
+    !attachment.unlisted && (!displaySettings.hideInlineImageAttachments || !attachment.shownInline);
   const displayAttachments: MailAttachment[] = (
     attachments ??
     message?.attachments ??

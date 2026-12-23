@@ -265,9 +265,8 @@ export function extractMailCalendarInvite(input: {
     } else {
       continue;
     }
-    if (looksLikeCalendarPayload(text)) {
-      return parseMailCalendarInviteFromIcs(text, subject);
-    }
+    const invite = parseMailCalendarInviteFromIcs(text, subject);
+    if (invite) return invite;
   }
   return null;
 }

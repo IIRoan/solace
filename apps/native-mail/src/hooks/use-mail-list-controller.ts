@@ -228,7 +228,7 @@ export function useMailListController() {
     mailboxId: resolvedMailboxId,
     selectionActive: selection.selectionActive,
     selectedKey: Array.from(selection.selectedIds).sort().join(","),
-    previewKey: Object.keys(list.decryptedPreviews).sort().join(","),
+    previewKey: Object.keys({ ...list.decryptedPreviews, ...list.decryptedAttachments }).sort().join(","),
     listSettings,
     scheduledKey: scheduledSends.map((send) => send.emailId).join(","),
   };
@@ -276,6 +276,7 @@ export function useMailListController() {
     retryList: list.retryList,
     rowHandlers,
     decryptedPreviews: list.decryptedPreviews,
+    decryptedAttachments: list.decryptedAttachments,
     showRecipient: selectedMailbox?.role
       ? SENDER_AS_RECIPIENT_ROLES.has(selectedMailbox.role)
       : false,

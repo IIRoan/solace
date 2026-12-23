@@ -58,13 +58,16 @@ import {
   hasMoreMailboxMessages,
   formatQuotedMailDate,
   buildReplyContext,
+  isUneditableDraft,
   quotableText,
+  quotedMailBodies,
   type QuotedDateOptions,
   mergeMailboxRefresh,
   hasComposeHtmlBody,
   resolveOutgoingComposeBodies,
   htmlHasUnhydratedInlinePlaceholders,
 } from "@workspace/calendar-core";
+import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { toast } from "@workspace/ui/lib/toast";
@@ -1019,7 +1022,7 @@ export function useMailApp() {
         setSelectedMessageSenderKeyTrustState(signer.senderKeyTrustState);
         // The worker already stopped at the read limit, so its truncation result supplies the notice here.
         const shown = limitMailDisplayContent({
-          text: decrypted.plaintext ?? (decrypted.html ? null : decrypted.sourceText),
+          text: decrypted.plaintext ?? decrypted.sourceText,
           html: decrypted.html,
           truncated: decrypted.truncated || decrypted.sourceTruncated,
         });
@@ -1051,6 +1054,7 @@ export function useMailApp() {
             html: shown.html,
             attachments: attachments ?? [],
           });
+          noteDecryptedMailFiles(queryClient, selectedMessage.id, attachments);
         }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
@@ -2118,11 +2122,13 @@ export function useMailApp() {
   const selectedMessageBodyPending =
     isMessageBodyLoading && !selectedMessageBodyLoaded;
 
+  const selectedMessageQuoteSource = { text: selectedMessagePlaintext, html: selectedMessageDecryptedHtml };
+
   const seedMessageReply = (mode: "reply" | "reply-all") => {
     if (!selectedMessage || selectedMessageBodyPending) return;
     getMailComposeBridge()?.seedReply(
       selectedMessage,
-      selectedMessagePlaintext,
+      selectedMessageQuoteSource,
       mode,
     );
   };
@@ -2134,7 +2140,7 @@ export function useMailApp() {
     if (!selectedMessage || selectedMessageBodyPending) return;
     getMailComposeBridge()?.seedForward(
       selectedMessage,
-      selectedMessagePlaintext,
+      selectedMessageQuoteSource,
     );
   };
 
@@ -2211,14 +2217,11 @@ export function useMailApp() {
           config,
           editable: true,
         });
-        if (decrypted.rawMimeFallback) {
+        if (isUneditableDraft(decrypted)) {
           toast.error("This draft could not be opened safely here. The saved draft has not been changed.");
           return;
         }
-        overrides = {
-          plaintext: decrypted.text,
-          html: decrypted.html,
-        };
+        overrides = { plaintext: quotableText(decrypted), html: decrypted.html };
         truncated = decrypted.truncated;
       } catch (error) {
         log.error("Failed to decrypt draft", error);
@@ -2274,8 +2277,7 @@ export function useMailApp() {
     }
     const sender = selectedMessage.from?.[0]?.email ?? "";
     const subject = selectedMessage.subject ?? "";
-    const rawBodies = extractMessageBodies(selectedMessage);
-    const body = quotableText({ text: selectedMessagePlaintext ?? rawBodies.text, html: rawBodies.html });
+    const body = quotableText(quotedMailBodies(selectedMessage, selectedMessageQuoteSource));
     const date = formatQuotedMailDate(
       selectedMessage.receivedAt,
       quoteDateOptions,

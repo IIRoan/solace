@@ -86,7 +86,7 @@ export async function decryptMessageForCompose(
     };
   }
   return {
-    text: decrypted.plaintext ?? "",
+    text: decrypted.plaintext,
     truncated: decrypted.truncated,
     html: decrypted.html ?? null,
     attachments: encState === "pgp_mime" ? listedDecryptedAttachments(decrypted.attachments) : [],

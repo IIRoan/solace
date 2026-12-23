@@ -143,10 +143,11 @@ function toParsedMailAttachment(
     size: getAttachmentSize(attachment.content),
     content: attachment.content,
     shownInline: attachment.shownInline,
+    unlisted: attachment.unlisted,
   };
 }
 
-/** The parser returns only the parts the reader lists, so every one becomes an attachment row. */
+/** Every part the parser kept; the reader leaves the unlisted ones, such as an invitation, out of its files. */
 export function listedDecryptedAttachments(
   attachments: ParsedMailAttachment[] = [],
 ): MailAttachment[] {

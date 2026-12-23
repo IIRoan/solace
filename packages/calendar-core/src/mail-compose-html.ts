@@ -4,6 +4,8 @@ import { MAX_MAIL_DISPLAY_HTML_CHARACTERS } from "./mail-mime-limits";
 import { decodeMailHtmlEntities } from "./mail-html-entities";
 import { FORWARDED_MESSAGE_HEADER, formatReplyQuoteHeader } from "./mail-quote";
 import { mailFileName } from "./mail-file-name";
+import type { JmapMessageBody } from "./mail-jmap-types";
+import { classifyMessageEncryption, extractMessageBodies } from "./mail-message-bodies";
 import { signatureTextToHtml, type SignatureSource } from "./mail-signature";
 
 /** Marks the block that carries a quoted or forwarded message's own HTML in compose bodies and drafts. */
@@ -401,9 +403,19 @@ export function composeHtmlToPlainText(html: string): string {
     .join("\n");
 }
 
-/** The text a plain-text quote starts from; HTML-only mail has no text part of its own. */
-export function quotableText({ text, html }: { text: string | null; html: string | null }): string {
-  return text ?? (html ? composeHtmlToPlainText(html) : "");
+export type MailQuoteSource = { text: string | null; html: string | null };
+
+/** What a reply or forward quotes: encrypted mail as it was decrypted, never its armor, and its HTML when it has no text. */
+export function quotedMailBodies(message: JmapMessageBody, decrypted: MailQuoteSource | null | undefined): MailQuoteSource {
+  const encryption = classifyMessageEncryption(message);
+  const raw = encryption === "pgp_mime" || encryption === "inline_pgp" ? null : extractMessageBodies(message);
+  const text = decrypted?.text ?? raw?.text ?? null;
+  return { text, html: raw?.html ?? (text?.trim() ? null : (decrypted?.html ?? null)) };
+}
+
+/** The text a plain-text quote starts from; HTML-only mail has no text part of its own, or an empty one. */
+export function quotableText({ text, html }: MailQuoteSource): string {
+  return !text?.trim() && html ? composeHtmlToPlainText(html) : (text ?? "");
 }
 
 /** The draft or send bodies: the HTML and its text/plain alternative, or the plain body alone. */

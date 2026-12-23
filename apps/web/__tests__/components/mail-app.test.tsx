@@ -423,6 +423,7 @@ jest.mock("@/components/mail/mailbox-menu", () => ({
 jest.mock("@/components/mail/message-list", () => ({
   MessageList: ({
     messages,
+    decryptedFileIds,
     onSelect,
     onToggleFlagged,
     onMarkAsRead,
@@ -434,6 +435,7 @@ jest.mock("@/components/mail/message-list", () => ({
       subject?: string;
       keywords?: Record<string, boolean>;
     }[];
+    decryptedFileIds?: ReadonlySet<string>;
     onSelect?: (id: string) => void;
     onToggleFlagged?: (id: string) => void;
     onMarkAsRead?: (id: string) => void;
@@ -449,6 +451,7 @@ jest.mock("@/components/mail/message-list", () => ({
             key={m.id}
             data-message-row={m.id}
             data-unread={m.keywords?.$seen ? "false" : "true"}
+            data-file={decryptedFileIds?.has(m.id)}
             data-starred={m.keywords?.$flagged ? "true" : "false"}
           >
             <button type="button" onClick={() => onSelect?.(m.id)}>
@@ -1166,6 +1169,38 @@ describe("MailApp", () => {
       expect(mockJmapClient.getBlobAsText).toHaveBeenCalledTimes(1);
       expect(mockWorkerClient.decryptMessage).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("quotes an encrypted HTML-only mail in a quick reply and marks its file in the list once opened", async () => {
+    const message = {
+      id: "html-mail",
+      subject: "HTML only",
+      from: [{ email: "bob@solace.onl" }],
+      to: [{ email: "alice@solace.onl" }],
+      receivedAt: "2026-11-13T10:00:00Z",
+      bodyValues: {},
+      bodyStructure: { type: "multipart/encrypted", subParts: [{ type: "application/pgp-encrypted" }, { type: "application/octet-stream", blobId: "ciphertext" }] },
+    };
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [message], total: 1 });
+    mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+    mockJmapClient.getThreadMessages.mockResolvedValue([message]);
+    mockJmapClient.getBlobAsText.mockResolvedValue("synthetic ciphertext");
+    mockWorkerClient.decryptMessage.mockResolvedValue({
+      plaintext: null,
+      html: "<p>Lunch <b>today</b>?</p>",
+      attachments: [{ filename: "menu.jpeg", mimeType: "image/jpeg", content: new Uint8Array([1]) }],
+      hasVerifiedSignature: false,
+      signatureVerificationState: "not_signed",
+    });
+    await renderApp();
+    const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+    const row = () => container.querySelector('[data-message-row="html-mail"]');
+    await waitForExpectation(() => expect(row()?.getAttribute("data-file")).toBe("false"));
+    await act(async () => button(message.subject)?.click());
+    await waitForExpectation(() => expect(row()?.getAttribute("data-file")).toBe("true"));
+    await act(async () => button("Send reply")?.click());
+    await waitForExpectation(() => expect(mockWorkerClient.encryptForRecipients).toHaveBeenCalled());
+    expect(JSON.stringify(mockWorkerClient.encryptForRecipients.mock.calls)).toContain("Lunch today?");
   });
 
   it.each([true, false])("distinguishes an oversized signed message from a known sender's unsigned mail (signed=%s)", async (signed) => {

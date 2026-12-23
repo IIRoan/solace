@@ -488,6 +488,14 @@ describe("decrypted content in the snapshot", () => {
     ]);
   });
 
+  it("keeps a whole mail whose only extra part is an invitation, which is text", () => {
+    const queryClient = clientWithInbox(["invited"]);
+    const attachments = [{ name: "attachment", type: "text/calendar", content: "BEGIN:VCALENDAR", unlisted: true }];
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("invited"), decrypted("Trail walk", { attachments }));
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+    expect(snapshot?.decrypted).toMatchObject([{ messageId: "invited", partial: false, result: { plaintext: "Trail walk", attachments } }]);
+  });
+
   it("keeps only a preview for oversized bodies or ones carrying attachment bytes", () => {
     const queryClient = clientWithInbox(["big", "attached"]);
     queryClient.setQueryData(
@@ -508,8 +516,8 @@ describe("decrypted content in the snapshot", () => {
 
     const big = snapshot?.decrypted.find((entry) => entry.messageId === "big");
     expect(big?.partial).toBe(true);
-    expect(big?.result.plaintext.startsWith("Hello there")).toBe(true);
-    expect(big?.result.plaintext.length).toBeLessThanOrEqual(500);
+    expect(big?.result.plaintext).toMatch(/^Hello there/);
+    expect(big?.result.plaintext?.length).toBeLessThanOrEqual(500);
     const attached = snapshot?.decrypted.find(
       (entry) => entry.messageId === "attached",
     );

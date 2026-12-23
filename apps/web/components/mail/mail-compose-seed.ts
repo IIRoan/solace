@@ -12,11 +12,13 @@ import {
   plainTextToComposeHtml,
   prepareQuotedComposeHtml,
   quotableText,
+  quotedMailBodies,
   readDraftReplyContext,
   resolveMessageReplyFrom,
   resolveComposeSignature,
   resolveMessageReplyRecipients,
   type MailComposeSettings,
+  type MailQuoteSource,
   type MailtoDraft,
   type QuotedDateOptions,
   type SignatureSource,
@@ -69,7 +71,7 @@ function resolveSeedIdentity(
 
 export function buildReplySeed(
   message: JmapEmailMessage,
-  plaintext: string | null,
+  decrypted: MailQuoteSource | null,
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
   dateOptions: QuotedDateOptions,
@@ -98,8 +100,7 @@ export function buildReplySeed(
     identities,
   });
   const subject = message.subject ?? "";
-  const rawBodies = extractMessageBodies(message);
-  const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
+  const { text, html } = limitMailQuoteContent(quotedMailBodies(message, decrypted));
   const body = quotableText({ text, html });
   const date = formatQuotedMailDate(message.receivedAt, dateOptions);
   const sender = message.from?.[0]?.email ?? "";
@@ -139,7 +140,7 @@ export function buildReplySeed(
 
 export function buildForwardSeed(
   message: JmapEmailMessage,
-  plaintext: string | null,
+  decrypted: MailQuoteSource | null,
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
   dateOptions: QuotedDateOptions,
@@ -151,8 +152,7 @@ export function buildForwardSeed(
     message,
   );
   const subject = message.subject ?? "";
-  const rawBodies = extractMessageBodies(message);
-  const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
+  const { text, html } = limitMailQuoteContent(quotedMailBodies(message, decrypted));
   const body = quotableText({ text, html });
   const sender = message.from?.[0]?.email ?? "";
   const currentIdentity =

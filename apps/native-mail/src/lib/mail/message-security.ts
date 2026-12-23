@@ -47,11 +47,11 @@ export function resolveDisplayAttachments(input: {
       return [];
     }
     if (input.decryptSucceeded) {
-      return (input.decryptedAttachments ?? []).filter((a) => !isHiddenAttachment(a));
+      return (input.decryptedAttachments ?? []).filter((a) => !a.unlisted && !isHiddenAttachment(a));
     }
     return [];
   }
 
   const raw = input.decryptedAttachments ?? input.messageAttachments ?? [];
-  return raw.filter((a) => !isHiddenAttachment(a));
+  return raw.filter((a) => !a.unlisted && !isHiddenAttachment(a));
 }

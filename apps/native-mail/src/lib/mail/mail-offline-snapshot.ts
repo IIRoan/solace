@@ -98,7 +98,7 @@ export function isMailOfflineSnapshot(
         typeof entry.messageId === "string" &&
         typeof entry.partial === "boolean" &&
         isRecord(entry.result) &&
-        typeof entry.result.plaintext === "string" &&
+        (entry.result.plaintext === null || typeof entry.result.plaintext === "string") &&
         (entry.result.senderKeyTrustState === undefined ||
           mailSenderKeyTrustStateSchema.safeParse(
             entry.result.senderKeyTrustState,
@@ -229,13 +229,17 @@ function listTotal(data: MailboxMessagesCacheData): number {
 }
 
 function decryptedSize(result: MailDecryptResult): number {
-  return result.plaintext.length + (result.html?.length ?? 0);
+  const invitations = (result.attachments ?? []).reduce(
+    (total, { content }) => total + (typeof content === "string" ? content.length : 0),
+    0,
+  );
+  return (result.plaintext?.length ?? 0) + (result.html?.length ?? 0) + invitations;
 }
 
-/** Decrypted attachment bytes do not survive JSON and are too large to keep. */
+/** Decrypted attachment bytes do not survive JSON and are too large to keep; an invitation is text and stays. */
 function hasAttachmentContent(result: MailDecryptResult): boolean {
   return (result.attachments ?? []).some(
-    (attachment) => attachment.content != null,
+    (attachment) => attachment.content != null && typeof attachment.content !== "string",
   );
 }
 

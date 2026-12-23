@@ -25,6 +25,8 @@ export type ParsedMailAttachment = {
   content: Uint8Array<ArrayBuffer>;
   /** The HTML already shows this picture where the sender placed it. */
   shownInline?: true;
+  /** Read for what it says, such as an invitation, but no file of its own to list. */
+  unlisted?: true;
 };
 
 export type ParsedMailContent = {
@@ -328,14 +330,19 @@ const CONTROL_TYPES = new Set([
   "application/x-pkcs7-signature",
 ]);
 
-/** Parts that are no file of their own: signatures and keys, protected headers, and the calendar or AMP copy of a body. */
+/** Invitations often travel only as a calendar part beside the text; without a name it is part of the message. */
+function isInvitationPart({ type, filename }: LeafHeaders): boolean {
+  return type === "text/calendar" && !filename;
+}
+
+/** Parts that are no file of their own: signatures and keys, protected headers, and the AMP copy of a body. */
 function isControlPart(leaf: MailMimeLeaf, headers: LeafHeaders): boolean {
   const { type } = headers;
   return (
     CONTROL_TYPES.has(type) ||
     type.startsWith("multipart/") ||
     headers.isProtectedHeaders ||
-    (!headers.filename && (type === "text/calendar" || (leaf.alternative > 0 && type.startsWith("text/"))))
+    (!headers.filename && leaf.alternative > 0 && type.startsWith("text/") && !isInvitationPart(headers))
   );
 }
 
@@ -481,6 +488,7 @@ export function parseMailMimeContent(
           filename: headers.filename,
           mimeType: headers.type || "application/octet-stream",
           content: decodeLeafBytes(raw, leaf, headers.encoding),
+          ...(headers.disposition !== "attachment" && isInvitationPart(headers) ? { unlisted: true } : {}),
         },
       });
     }

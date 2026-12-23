@@ -684,7 +684,7 @@ it("native reader checks the raw signed MIME, saves only on approval and recheck
   expect(first.senderKeyTrustState?.kind).toBe("not_applicable");
   expect(first.html).toContain("<p>Hi</p>");
   expect(first.rawMimeFallback).toBeUndefined();
-  expect(first.plaintext).not.toContain("Content-Type:");
+  expect(first.plaintext).toBeNull();
   expect(mockWrite).not.toHaveBeenCalled();
   const decide = jest.fn<Parameters<typeof mailTrustReviewBridge.subscribe>[0]>().mockResolvedValue("cancel");
   const stop = mailTrustReviewBridge.subscribe(decide);

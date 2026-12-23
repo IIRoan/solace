@@ -16,6 +16,7 @@ import { MailFilterPicker } from "@/components/mail/mail-filter-picker";
 import { MailSearchSuggestions } from "@/components/mail/mail-search-suggestions";
 import { NextEventCard } from "@/components/workspace/next-event-card";
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
+import { useDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
 import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "@/components/mail/mail-app-list-chrome-state";
 import type { MailAppContentController } from "@/components/mail/use-mail-app-content-controller";
@@ -295,6 +296,7 @@ export function MailAppListColumn({
   const headerRef = useRef<HTMLDivElement>(null);
   const hasMailbox = Boolean(activeMailbox);
   const listsHref = useListsHref();
+  const decryptedFileIds = useDecryptedMailFiles();
   const suggestions = useSearchSuggestionsOpen(searchUiActive);
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
 
@@ -465,6 +467,7 @@ export function MailAppListColumn({
                 timezone={timezone}
                 weekStartsOn={composeScheduling.weekStartsOn}
                 scheduledSendAtById={scheduledSendAtById}
+                decryptedFileIds={decryptedFileIds}
                 onLoadMore={
                   searchActive
                     ? undefined

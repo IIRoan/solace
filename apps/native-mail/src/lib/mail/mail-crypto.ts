@@ -68,7 +68,8 @@ export type MailDecryptResult = {
   attachedSenderKey?: MailTrustObservedKey;
   replacementSenderKey?: MailTrustObservedKey;
   reviewSigner?: () => Promise<boolean>;
-  plaintext: string;
+  /** The text part; null when the message has none, and the source itself when it could not be parsed. */
+  plaintext: string | null;
   rawMimeFallback?: boolean;
   /** The text or HTML is shorter than the message, so it must not be saved back as a draft. */
   truncated?: boolean;
@@ -314,25 +315,31 @@ async function doLoadVault(
   }
 }
 
-/** The bounded body of a decrypt result; without a text part the start of the source stands in for it. */
+/** The bounded body of a decrypt result; the start of the source stands in for one that could not be parsed. */
 function decryptedContentFields(
   source: string,
   parsed: ParsedMailContent | null,
 ): Pick<MailDecryptResult, "plaintext" | "rawMimeFallback" | "truncated" | "html" | "attachments"> {
-  const text = parsed ? parsed.text : null;
-  const truncated =
-    Boolean(parsed?.truncated) ||
-    (text === null && source.length > MAX_MAIL_DISPLAY_CHARACTERS);
+  if (!parsed) {
+    return {
+      plaintext: clipMailText(source, MAX_MAIL_DISPLAY_CHARACTERS),
+      rawMimeFallback: true,
+      ...(source.length > MAX_MAIL_DISPLAY_CHARACTERS ? { truncated: true } : {}),
+      html: null,
+      attachments: [],
+    };
+  }
   return {
-    plaintext: text ?? clipMailText(source, MAX_MAIL_DISPLAY_CHARACTERS),
-    ...(text === null ? { rawMimeFallback: true } : {}),
-    ...(truncated ? { truncated: true } : {}),
-    html: parsed ? parsed.html : null,
-    attachments: (parsed ? parsed.attachments : []).filter((attachment) => !attachment.shownInline).map((attachment) => ({
+    plaintext: parsed.text,
+    ...(parsed.truncated ? { truncated: true } : {}),
+    html: parsed.html,
+    attachments: parsed.attachments.filter((attachment) => !attachment.shownInline).map((attachment) => ({
       name: attachment.filename ?? "attachment",
       type: attachment.mimeType,
       size: attachment.content.byteLength,
-      content: attachment.content,
+      // An invitation is kept as text, so the offline copy of the mail can hold it.
+      content: attachment.unlisted ? new TextDecoder().decode(attachment.content) : attachment.content,
+      ...(attachment.unlisted ? { unlisted: true } : {}),
     })),
   };
 }
@@ -423,9 +430,8 @@ export async function readSignedMessage(
   }, openpgp);
   if (vault && !isMailVaultCurrent(vault)) throw new Error("Mail encryption session changed.");
   const parsed = parseMailMimeContent(signed.plaintext);
-  if (!parsed || (parsed.text === null && parsed.html === null)) throw new Error("Cannot verify MIME content.");
-  // A read-only signed message can have just HTML. Never display raw MIME as its text preview.
-  return { ...signed, ...decryptedContentFields(signed.plaintext, { ...parsed, text: parsed.text ?? "" }) };
+  if (parsed.text === null && parsed.html === null) throw new Error("Cannot verify MIME content.");
+  return { ...signed, ...decryptedContentFields(signed.plaintext, parsed) };
 }
 
 /** Decrypts an RFC 3156 PGP/MIME message: ciphertext lives in `bodyStructure.subParts[1]`, body is read by the shared MIME parser. */
@@ -515,7 +521,7 @@ async function decryptArmoredMessage(
   senderEmail?: string,
   /** Set only when the sender resolved as this account, which alone may verify with its earlier keys. */
   senderIsSelf = false,
-): Promise<MailDecryptResult> {
+): Promise<MailDecryptResult & { plaintext: string }> {
   let unlockedVault: UnlockedVault;
   try {
     unlockedVault = await ensureVaultLoaded();

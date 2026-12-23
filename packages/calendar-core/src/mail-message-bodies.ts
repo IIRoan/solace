@@ -178,15 +178,35 @@ export function isPgpAttachment(attachment: {
 /** The one header that tells a list row its mail is encrypted; like the rest of the row it needs no body read. */
 export const CONTENT_TYPE_JMAP_PROPERTY = "header:Content-Type:asText";
 
-/** The server counts the envelope parts of encrypted mail as attachments, and its real files are known only once decrypted. */
-export function messageHasVisibleAttachments(message: {
-  hasAttachment?: boolean;
-  attachments?: { name?: string | null; type?: string | null }[];
-  bodyStructure?: JmapBodyStructure;
-  [CONTENT_TYPE_JMAP_PROPERTY]?: string | null;
+type ListedFile = Pick<JmapAttachment, "name" | "type" | "shownInline" | "unlisted">;
+
+/** Whether decrypted mail holds a file worth a paperclip; a picture its HTML shows in place, such as a logo, is none. */
+export function hasDecryptedFile(attachments: readonly ListedFile[] | null | undefined): boolean {
+  return attachments?.some((file) => !file.shownInline && !file.unlisted && !isPgpAttachment(file)) ?? false;
+}
+
+/** A sealed draft no editor may open: one it cannot read, or one that is only files, which would be saved over empty. */
+export function isUneditableDraft(draft: {
+  rawMimeFallback?: boolean;
+  text: string | null;
+  html?: string | null;
+  attachments?: readonly ListedFile[] | null;
 }): boolean {
+  return draft.rawMimeFallback === true || (!draft.text && !draft.html && hasDecryptedFile(draft.attachments));
+}
+
+/** The server counts the envelope parts of encrypted mail as attachments, so its files are known only once this device decrypted it. */
+export function messageHasVisibleAttachments(
+  message: {
+    hasAttachment?: boolean;
+    attachments?: { name?: string | null; type?: string | null }[];
+    bodyStructure?: JmapBodyStructure;
+    [CONTENT_TYPE_JMAP_PROPERTY]?: string | null;
+  },
+  decryptedFile = false,
+): boolean {
   const contentType = message.bodyStructure?.type ?? message[CONTENT_TYPE_JMAP_PROPERTY] ?? "";
-  if (/^\s*multipart\/encrypted\b/i.test(contentType)) return false;
+  if (/^\s*multipart\/encrypted\b/i.test(contentType)) return decryptedFile;
   return message.attachments
     ? message.attachments.some((attachment) => !isPgpAttachment(attachment))
     : message.hasAttachment === true;

@@ -162,6 +162,22 @@ it("keeps old encrypted mail readable and distinguishes current, previous, revok
   }
 });
 
+it("never hands over the source of a mail that is only a photo", async () => {
+  const armoredMessage = await openpgp.encrypt({
+    message: await openpgp.createMessage({
+      text: "Content-Type: image/png; name=trail.png\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n",
+    }),
+    encryptionKeys: await openpgp.readKey({ armoredKey: fixtures.keyFor("ecc").publicKeyArmored }),
+    format: "armored",
+  });
+  await loadKey("ecc");
+  const result = decryptedSchema.parse(await workerCommand("DECRYPT_PGP_MESSAGE", { armoredMessage }));
+  expect(result).toMatchObject({ plaintext: null, html: null, truncated: false });
+  expect(result.attachments.map((file) => file.filename)).toEqual(["trail.png"]);
+  expect(result.sourceText).toBeUndefined();
+  expect(result.rawMimeFallback).toBeUndefined();
+});
+
 it("returns content bounded in the worker with an explicit truncation result, and whole HTML for a draft", async () => {
   const rows = ("abc=20".repeat(12) + "=\r\n").repeat(30_000);
   const html = "<p>" + "x".repeat(MAX_MAIL_DISPLAY_HTML_CHARACTERS) + "</p>";

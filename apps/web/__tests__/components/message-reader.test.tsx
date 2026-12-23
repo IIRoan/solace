@@ -1407,6 +1407,16 @@ describe("MessageReader — attachments", () => {
     expect(container.textContent).not.toContain("shown.png");
   });
 
+  it("shows an invitation that came as a calendar part once, and never as a file", () => {
+    const content = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Trail walk", "DTSTART:20270108T090000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+    const part = { name: "Attachment", type: "text/calendar", content, unlisted: true };
+    render({ message: baseMessage as any, plaintext: "See you there", attachments: [part, { name: "invite.ics", type: "application/ics", content }] });
+    expect(container.textContent?.split("Trail walk")).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/\d files?|invite\.ics/);
+    render({ message: baseMessage as any, plaintext: "Hello", attachments: [{ ...part, content: "BEGIN:VCALENDAR" }] });
+    expect(container.textContent).not.toMatch(/Trail walk|Attachment|1 file/);
+  });
+
   it("shows the HTML of a mail with pictures in place even when only its text holds a quote", () => {
     const quoted = "Hello\n\nOn Monday, Ann wrote:\n> earlier";
     const reader = { message: baseMessage as any, plaintext: quoted, decryptedHtml: "<p>Hello</p>" };

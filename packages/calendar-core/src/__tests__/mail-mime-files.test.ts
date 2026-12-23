@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
+import { extractMailCalendarInvite } from "../mail-calendar-invite";
 import { MAX_MAIL_DISPLAY_HTML_CHARACTERS } from "../mail-mime-limits";
 import { parseMailMimeContent } from "../mail-mime-parser";
 
@@ -11,7 +12,10 @@ const multipart = (type: string, ...parts: string[]) =>
   [`Content-Type: multipart/${type}; boundary="${type}"`, "", ...parts.flatMap((entry) => [`--${type}`, entry]), `--${type}--`, ""].join("\r\n");
 const picture = (cid: string, extra: string[] = [], body = PNG) =>
   part([`Content-Type: image/png; name="${cid}.png"`, "Content-Disposition: inline", `Content-ID: <${cid}>`, B64, ...extra], body);
-const names = (raw: string) => parseMailMimeContent(raw).attachments.map((entry) => entry.filename);
+const names = (raw: string) =>
+  parseMailMimeContent(raw).attachments.flatMap((entry) => (entry.unlisted ? [] : [entry.filename]));
+const ics = (uid: string, method = "REQUEST") =>
+  ["BEGIN:VCALENDAR", `METHOD:${method}`, "BEGIN:VEVENT", `UID:${uid}`, "SUMMARY:Trail walk", "DTSTART:20270108T090000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
 
 describe("files without an attachment disposition", () => {
   it("lists an inline photo between two texts, as Apple Mail sends it", () => {
@@ -63,6 +67,17 @@ describe("files without an attachment disposition", () => {
         ),
       ),
     ).toEqual(["invite.ics"]);
+  });
+
+  it.each([
+    ["alone", [], []],
+    ["beside the same invitation as a file", [part(["Content-Type: application/ics; name=invite.ics", "Content-Disposition: attachment; filename=invite.ics"], ics("walk@example.com"))], ["invite.ics"]],
+    ["beside an unreadable calendar", [part(["Content-Type: text/calendar"], "BEGIN:VCALENDAR\r\nEND:VCALENDAR")], []],
+  ])("reads an invitation from a nameless calendar part, %s", (_name, others, listed) => {
+    const calendar = part(["Content-Type: text/calendar; method=REQUEST; charset=utf-8", B64], btoa(ics("walk@example.com")));
+    const { attachments } = parseMailMimeContent(multipart("mixed", ...others, multipart("alternative", plain("Trail walk"), calendar)));
+    expect(extractMailCalendarInvite({ attachments })).toMatchObject({ uid: "walk@example.com", method: "REQUEST", title: "Trail walk" });
+    expect(attachments.filter((entry) => !entry.unlisted).map((entry) => entry.filename)).toEqual(listed);
   });
 
   it("does not list PGP and S/MIME control parts, keys or protected headers", () => {

@@ -80,6 +80,8 @@ export type MailAttachment = {
   content?: MailAttachmentContent | null;
   /** The HTML already shows this picture where the sender placed it. */
   shownInline?: boolean;
+  /** Read for what it says, such as an invitation, but no file of its own to list. */
+  unlisted?: boolean;
 };
 
 export type JmapAttachment = Omit<MailAttachment, "content">;

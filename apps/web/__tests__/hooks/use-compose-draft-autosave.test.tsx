@@ -206,7 +206,7 @@ describe("useComposeDraftAutosave", () => {
     const parent = { id: "parent", subject: "Plans", from: [{ email: "bob@example.com" }], messageId: ["parent@example.com"], references: ["root@example.com"] };
     const saved = { id: "draft-1", subject: "Re: Plans", to: [{ email: "bob@example.com" }], messageId: ["draft@example.com"], inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"], keywords: { $draft: true } };
     await act(async () => {
-      if (kind === "reply") getMailComposeBridge()?.seedReply(parent, "Hello");
+      if (kind === "reply") getMailComposeBridge()?.seedReply(parent, { text: "Hello", html: null });
       else getMailComposeBridge()?.seedDraft(saved, { plaintext: "Hi" });
     });
     for (const month of ["May", "June"]) {

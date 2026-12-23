@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { classifyMessageEncryption, extractMessageBodies, hasMailMimeSignature, mailOriginalBlobId, MAX_MAIL_ORIGINAL_BYTES, messageHasVisibleAttachments, resolveMailAttachmentEncryption, withListedMailFiles } from "../mail-message-bodies";
+import { classifyMessageEncryption, extractMessageBodies, hasDecryptedFile, hasMailMimeSignature, mailOriginalBlobId, MAX_MAIL_ORIGINAL_BYTES, messageHasVisibleAttachments, resolveMailAttachmentEncryption, withListedMailFiles } from "../mail-message-bodies";
 
 const ENCRYPTED = 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"';
 
@@ -12,6 +12,20 @@ describe("messageHasVisibleAttachments", () => {
         bodyStructure: { type: "multipart/encrypted" },
       }),
     ).toBe(false);
+  });
+
+  it("counts the files of decrypted mail but not a logo its HTML shows, an invitation part or a key", () => {
+    const encrypted = { hasAttachment: true, "header:Content-Type:asText": ENCRYPTED };
+    const shown = (files: Parameters<typeof hasDecryptedFile>[0]) => messageHasVisibleAttachments(encrypted, hasDecryptedFile(files));
+    expect(shown([{ name: "trail.jpeg", type: "image/jpeg" }])).toBe(true);
+    expect(shown([{ name: "logo.png", type: "image/png", shownInline: true }, { type: "text/calendar", unlisted: true }, { name: "key.asc" }])).toBe(false);
+    expect(shown(null)).toBe(false);
+  });
+
+  it("counts a photo placed between texts, which the server lists only among the body parts", () => {
+    const body = [{ partId: "1", type: "text/plain" }, { blobId: "photo", type: "image/jpeg" }, { partId: "3", type: "text/plain" }];
+    const row = { id: "m", hasAttachment: false, attachments: [], textBody: body, htmlBody: body };
+    expect(messageHasVisibleAttachments(withListedMailFiles(row))).toBe(true);
   });
 
   it("believes the server about readable mail", () => {

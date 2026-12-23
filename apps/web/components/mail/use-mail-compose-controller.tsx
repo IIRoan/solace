@@ -20,6 +20,7 @@ import {
   htmlToPlainText,
   plainTextToComposeHtml,
   type ComposeTextFields,
+  type MailQuoteSource,
   type MailServerLimits,
   type MailtoDraft,
   type QuotedDateOptions,
@@ -371,13 +372,13 @@ export function useMailComposeController({
 
   const seedReply = (
     message: JmapEmailMessage,
-    plaintext: string | null,
+    decrypted: MailQuoteSource | null,
     mode: "reply" | "reply-all" = "reply",
   ) => {
     applySeed(
       buildReplySeed(
         message,
-        plaintext,
+        decrypted,
         identities,
         resolvedIdentityId,
         quoteDateOptions,
@@ -386,11 +387,11 @@ export function useMailComposeController({
     );
   };
 
-  const seedForward = (message: JmapEmailMessage, plaintext: string | null) => {
+  const seedForward = (message: JmapEmailMessage, decrypted: MailQuoteSource | null) => {
     applySeed(
       buildForwardSeed(
         message,
-        plaintext,
+        decrypted,
         identities,
         resolvedIdentityId,
         quoteDateOptions,

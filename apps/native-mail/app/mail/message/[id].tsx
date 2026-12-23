@@ -77,7 +77,7 @@ export default function MailMessageScreen() {
   const calendar = useMailMessageCalendar({
     message,
     plainContent: content.plainContent,
-    attachments: content.displayAttachments,
+    attachments: content.calendarAttachments,
     runtime,
     userId: user?.id,
     isDecrypting: content.isDecrypting,

@@ -5,11 +5,12 @@ import {
   formatQuotedMailDate,
   formatReplyQuoteHeader,
   prepareQuotedComposeHtml,
+  quotedMailBodies,
   resolveReplyRecipients,
   stripHtmlTags,
+  type MailQuoteSource,
   type QuotedDateOptions,
 } from "@workspace/calendar-core";
-import { extractMessageBodies } from "./message-security";
 import { limitMailQuoteContent } from "@workspace/calendar-core/mail-mime-limits";
 import type { JmapEmailMessage, MailAddress } from "./types";
 
@@ -42,9 +43,8 @@ function getReplyRecipients(
   }).join(", ");
 }
 
-function messageText(message: JmapEmailMessage, plaintext?: string): string {
-  const rawBodies = extractMessageBodies(message);
-  const bodies = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
+function messageText(message: JmapEmailMessage, decrypted?: MailQuoteSource): string {
+  const bodies = limitMailQuoteContent(quotedMailBodies(message, decrypted));
   return bodies.text?.trim() || stripHtmlToText(bodies.html);
 }
 
@@ -57,29 +57,26 @@ function replySender(message: JmapEmailMessage): string {
 }
 
 /** The quoted message's own HTML (or its text as paragraphs), sanitized, with `cid:` images awaiting their download. */
-function quotedHtml(message: JmapEmailMessage, plaintext?: string): string {
-  const rawBodies = extractMessageBodies(message);
-  return prepareQuotedComposeHtml(
-    limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html }),
-  );
+function quotedHtml(message: JmapEmailMessage, decrypted?: MailQuoteSource): string {
+  return prepareQuotedComposeHtml(limitMailQuoteContent(quotedMailBodies(message, decrypted)));
 }
 
 export function buildReplyHtml(
   message: JmapEmailMessage,
   dateOptions: QuotedDateOptions,
-  plaintext?: string,
+  decrypted?: MailQuoteSource,
 ): string {
   return buildReplyQuoteHtml({
     date: formatQuotedMailDate(message.receivedAt, dateOptions),
     sender: replySender(message),
-    quoteHtml: quotedHtml(message, plaintext),
+    quoteHtml: quotedHtml(message, decrypted),
   });
 }
 
 export function buildForwardHtml(
   message: JmapEmailMessage,
   dateOptions: QuotedDateOptions,
-  plaintext?: string,
+  decrypted?: MailQuoteSource,
 ): string {
   return buildForwardQuoteHtml({
     from: getReplyRecipients(message) || "Unknown sender",
@@ -87,18 +84,18 @@ export function buildForwardHtml(
     subject: message.subject?.trim() || "(no subject)",
     to: formatAddressList(message.to),
     cc: formatAddressList(message.cc),
-    quoteHtml: quotedHtml(message, plaintext),
+    quoteHtml: quotedHtml(message, decrypted),
   });
 }
 
 export function buildReplyBody(
   message: JmapEmailMessage,
   dateOptions: QuotedDateOptions,
-  plaintext?: string,
+  decrypted?: MailQuoteSource,
 ): string {
   const sender = replySender(message);
   const receivedAt = formatQuotedMailDate(message.receivedAt, dateOptions);
-  const source = messageText(message, plaintext);
+  const source = messageText(message, decrypted);
   const quoted = `> ${source.replace(/\r?\n/g, "\n> ")}`;
 
   return `\n\n${formatReplyQuoteHeader(receivedAt, sender)}\n${quoted}`;
@@ -107,9 +104,9 @@ export function buildReplyBody(
 export function buildForwardBody(
   message: JmapEmailMessage,
   dateOptions: QuotedDateOptions,
-  plaintext?: string,
+  decrypted?: MailQuoteSource,
 ): string {
-  const textBody = messageText(message, plaintext);
+  const textBody = messageText(message, decrypted);
   const from = getReplyRecipients(message) || "Unknown sender";
   const to = formatAddressList(message.to);
   const cc = formatAddressList(message.cc);

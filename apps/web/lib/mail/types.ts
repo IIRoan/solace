@@ -235,7 +235,7 @@ export type MailDecryptResult = {
   attachments?: ParsedMailAttachment[];
   /** The text or HTML is shorter than the message, so it must not be saved back as a draft. */
   truncated?: boolean;
-  /** The start of the decrypted source, sent only when there is no text part to show. */
+  /** The start of the decrypted source, sent only when it could not be parsed. */
   sourceText?: string;
   sourceTruncated?: boolean;
   rawMimeFallback?: boolean;
