@@ -40,7 +40,7 @@ test("a reply goes out from the plus address the message was sent to", async ({ 
 
     await openMessage(page, subject);
     await page.getByRole("button", { name: /^Reply to .*…$/ }).click();
-    const reply = page.getByRole("textbox", { name: new RegExp(`^Reply to .* as ${plus.replace(/[.+]/g, "\\$&")}`) });
+    const reply = page.getByRole("textbox", { name: ` as ${plus}` });
     await expect(reply).toBeVisible();
     await expectNoSeriousViolations(page, "mail-reply-plus-address");
     await reply.fill("Thank you, see you then.");

@@ -283,7 +283,9 @@ export function isSolaceMailAddress(value: string | null | undefined): boolean {
 /** The mailbox behind a Solace address: its plus addresses share one mailbox and one key. Other providers' addresses stay as they are. */
 export function solaceMailboxAddress(value: string): string {
   const email = normalizeEmailAddress(value);
-  return isSolaceMailAddress(email) ? email.replace(/\+[^@]*(?=@)/, "") : email;
+  const plus = email.indexOf("+");
+  // Found by position, because a pattern takes quadratic time on a long run of plus signs.
+  return plus >= 0 && isSolaceMailAddress(email) ? email.slice(0, plus) + email.slice(email.indexOf("@", plus)) : email;
 }
 
 /** The mail domain encryption decisions use: a solace.onl API may name only solace.onl, other APIs also the test domain. */

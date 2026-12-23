@@ -118,6 +118,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     runtime,
     enabled: open,
     identityId: "self",
+    answersMasked: false,
     draftId: "draft-older",
     setDraftId,
     setDraftSaveStatus: () => undefined,

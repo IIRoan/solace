@@ -260,6 +260,8 @@ describe("own addresses in replies", () => {
   it("treats plus addresses as one mailbox only on Solace", () => {
     expect(solaceMailboxAddress("Mira+News@Solace.Test")).toBe("mira@solace.test");
     expect(solaceMailboxAddress("mira+news@example.com")).toBe("mira+news@example.com");
+    expect(solaceMailboxAddress("mira+a+b@solace.test")).toBe("mira@solace.test");
+    expect(solaceMailboxAddress("mira+a@example.com@solace.test")).toBe("mira@example.com@solace.test");
   });
 });
 
