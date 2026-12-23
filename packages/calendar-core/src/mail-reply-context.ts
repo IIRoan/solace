@@ -13,3 +13,18 @@ export function buildReplyContext(message: {
     references: references.length > 0 ? references : undefined,
   };
 }
+
+export type ReplyContext = ReturnType<typeof buildReplyContext>;
+
+/** A reopened draft answers the mail its own headers name, never the draft itself. */
+export function readDraftReplyContext(draft: {
+  threadId?: string;
+  inReplyTo?: string[] | null;
+  references?: string[] | null;
+}): ReplyContext {
+  return {
+    threadId: draft.threadId ?? null,
+    inReplyTo: draft.inReplyTo?.length ? draft.inReplyTo : undefined,
+    references: draft.references?.length ? draft.references : undefined,
+  };
+}

@@ -153,6 +153,8 @@ export abstract class JmapMailClient {
     wire: string,
     isCurrent: () => boolean,
   ): Promise<JmapPgpMimeCiphertext>;
+
+  private readonly staleDrafts = new Map<string, string[]>();
   private readonly mailboxNameMigrations = new WeakMap<
     MailboxNameCipher,
     ReturnType<typeof createMailboxNameMigration>
@@ -1006,6 +1008,10 @@ export abstract class JmapMailClient {
       accountId: this.requirePrimaryAccountId(session),
       policy: this.mailServerPolicy,
       request: (using, calls) => this.call(session, using, calls),
+      staleDrafts: this.staleDrafts,
+      onCleanupError: (error) => {
+        this.log.warn("Older draft cleanup failed", sanitizeContext({ error }));
+      },
     });
   }
 

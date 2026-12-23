@@ -75,6 +75,13 @@ function buildEmailHeaders(
   };
 }
 
+function buildThreadHeaders(input: { inReplyTo?: string[]; references?: string[] }): Record<string, string[]> {
+  return {
+    ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
+    ...(input.references?.length ? { references: input.references } : {}),
+  };
+}
+
 function normalizeJmapBodyValue(value: string): string {
   return value
     .replace(/\r\n/g, "\n")
@@ -200,6 +207,9 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
 export type JmapDraft = OutgoingEmailHeaders & {
   draftsMailboxId: string;
   ciphertext: JmapPgpMimeCiphertext;
+  inReplyTo?: string[];
+  references?: string[];
+  /** Copy this draft replaces; destroyed only once the new one is stored. */
   previousDraftId?: string;
 };
 
@@ -267,8 +277,7 @@ export function buildSendMessageMethodCalls(
     ...(input.messageId || input.sentCopyCiphertext
       ? { messageId: [input.messageId ?? createMailMessageId(input.fromEmail)] }
       : {}),
-    ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
-    ...(input.references?.length ? { references: input.references } : {}),
+    ...buildThreadHeaders(input),
   };
   const sealedDraftKeywords = input.sentCopyCiphertext ? {} : scheduledKeyword;
   const create: Record<string, unknown> = {
@@ -351,22 +360,16 @@ export function withDraftsSeen<T extends { keywords?: Record<string, boolean> | 
 
 /** Drafts are stored only as PGP/MIME encrypted to the account's own key; the headers stay readable. */
 export function buildDraftMethodCalls(input: JmapDraft): JmapMethodCallLike[] {
-  const emailSetArgs: Record<string, unknown> = {
-    create: {
-      draft1: {
-        mailboxIds: { [input.draftsMailboxId]: true },
-        keywords: { $seen: true, $draft: true },
-        ...buildEmailHeaders(input),
-        ...buildPgpMimeContentFields(input.ciphertext),
-      },
+  const create = {
+    draft1: {
+      mailboxIds: { [input.draftsMailboxId]: true },
+      keywords: { $seen: true, $draft: true },
+      ...buildThreadHeaders(input),
+      ...buildEmailHeaders(input),
+      ...buildPgpMimeContentFields(input.ciphertext),
     },
   };
-
-  if (input.previousDraftId) {
-    emailSetArgs.destroy = [input.previousDraftId];
-  }
-
-  return [["Email/set", emailSetArgs, "c1"]];
+  return [["Email/set", { create }, "c1"]];
 }
 
 const createdEmailSchema = z.object({
@@ -395,6 +398,10 @@ const importResultSchema = z.object({
 });
 const draftSetResultSchema = z.object({
   created: z.object({ draft1: createdEmailSchema }),
+});
+const destroyResultSchema = z.object({
+  destroyed: z.array(z.string()).nullish(),
+  notDestroyed: z.record(z.string(), z.object({ type: z.string() })).nullish(),
 });
 
 function resultOf(
@@ -1173,13 +1180,29 @@ export async function listScheduledJmapSends(input: HeldSubmissionContext): Prom
   return [...sends].sort((left, right) => Date.parse(left.sendAt) - Date.parse(right.sendAt));
 }
 
+type DraftSaveContext = {
+  accountId: string;
+  policy: MailServerPolicy | null;
+  request: JmapRequest;
+  /** Older copies the server still held after a save, by the draft that replaced them; the next save tries them again. */
+  staleDrafts: Map<string, string[]>;
+  onCleanupError: (error: unknown) => void;
+};
+
+/** Destroys copies a stored draft replaced and returns those the server may still hold. */
+async function destroyReplacedDrafts(ids: string[], context: DraftSaveContext): Promise<string[]> {
+  const envelope = await context.request(MAIL_CAPABILITIES, [buildEmailDestroyMethodCall(context.accountId, ids)]);
+  const result = destroyResultSchema.safeParse(resultOf(envelope, "Email/set"));
+  const { destroyed, notDestroyed } = result.success ? result.data : {};
+  const left = ids.filter((id) => !destroyed?.includes(id) && notDestroyed?.[id]?.type !== "notFound");
+  if (left.length) context.onCleanupError(findJmapResponseError(envelope, "Remove older draft") ?? new Error("The older draft was not removed."));
+  return left;
+}
+
+/** The older copy goes in a second request, because a server that refuses the new one still runs the deletions beside it. */
 export async function saveJmapDraft(
   draft: JmapDraft,
-  context: {
-    accountId: string;
-    policy: MailServerPolicy | null;
-    request: JmapRequest;
-  },
+  context: DraftSaveContext,
 ): Promise<string> {
   const sizeError = validateOutgoingJmapMessage(
     {
@@ -1208,7 +1231,18 @@ export async function saveJmapDraft(
       new Error("Failed to save draft.")
     );
   }
-  return saved.data.created.draft1.id;
+  const savedId = saved.data.created.draft1.id;
+  const { previousDraftId } = draft;
+  if (previousDraftId) {
+    const replaced = [previousDraftId, ...(context.staleDrafts.get(previousDraftId) ?? [])];
+    const left = await destroyReplacedDrafts(replaced, context).catch((error: unknown) => {
+      context.onCleanupError(error);
+      return replaced;
+    });
+    context.staleDrafts.delete(previousDraftId);
+    if (left.length) context.staleDrafts.set(savedId, left);
+  }
+  return savedId;
 }
 
 export type MailMailboxRestore = {
