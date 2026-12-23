@@ -76,9 +76,12 @@ test("a masked address is made, turned off and deleted without its label leaving
   await settings.getByRole("button", { name: /^New masked address/ }).click();
   await settings.getByRole("textbox", { name: "Label" }).fill(LABEL);
   await settings.getByRole("textbox", { name: "Note" }).fill(NOTE);
+  await settings.getByRole("combobox", { name: "Expires" }).click();
+  await page.getByRole("option", { name: "In 7 days" }).click();
   await expectNoSeriousViolations(page, "mail-masked-address-new");
   await settings.getByRole("button", { name: "Create address" }).click();
   await expect(settings.getByRole("heading", { name: LABEL })).toBeVisible();
+  await expect(settings.getByText(/^On until \d/)).toBeVisible();
   const receive = settings.getByRole("switch", { name: /^Receive mail/ });
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await receive.click();

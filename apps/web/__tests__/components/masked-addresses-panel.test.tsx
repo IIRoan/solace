@@ -149,6 +149,20 @@ it("shows an address that expired since the list was last read as expired when t
   expect(button("Shop").textContent).toContain("Expired");
 });
 
+it("makes an address with the chosen expiry", async () => {
+  await press("New masked address");
+  type("Label", "Conference");
+  // Radix keeps a native select in the form, which stands in for its pointer-only list here.
+  const expires = container.querySelector("select");
+  if (!expires) throw new Error("No expiry field");
+  await act(async () => {
+    expires.value = "month";
+    expires.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await press("Create address");
+  expect(client.createMaskedAddress).toHaveBeenCalledWith({}, { label: "Conference", note: "", expiry: "month" });
+});
+
 it("keeps what was typed and names the limit when the server allows no more addresses", async () => {
   client.createMaskedAddress.mockRejectedValueOnce(new MailServerError("Too many", "overQuota"));
   await press("New masked address");
