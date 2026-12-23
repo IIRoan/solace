@@ -3,7 +3,7 @@ import {
   differenceInCalendarDays,
   endOfMonth,
   endOfWeek,
-  getWeek,
+  getISOWeek,
   startOfMonth,
   startOfWeek,
 } from "date-fns";
@@ -89,9 +89,9 @@ export function getMonthGridWeeks(
   );
 }
 
-/** The number beside a month grid's row, from the row's first day: week 1 is the Sunday-to-Saturday week holding 1 January. */
+/** The number beside a month grid's row, from the row's first day: the ISO 8601 week of the row's Thursday, whatever day weeks start on. */
 export function getCalendarWeekNumber(weekStart: Date): number {
-  return getWeek(weekStart, { weekStartsOn: 0, firstWeekContainsDate: 1 });
+  return getISOWeek(addDays(weekStart, (11 - weekStart.getDay()) % 7));
 }
 
 /** Weekday names in grid column order, formatted with a date-fns pattern (e.g. "EEE", "EEEEE"). */

@@ -126,20 +126,25 @@ describe("getCalendarWeekNumber", () => {
       getCalendarWeekNumber(addDays(firstDay, week * 7)),
     );
 
-  it("runs from 52 to 1 when 1 January falls early in the week", () => {
-    expect(numbers(new Date(2025, 11, 21), 3)).toEqual([52, 1, 2]);
+  it("gives the week holding 1 January number 53 when its Thursday is in the old year", () => {
+    expect(numbers(new Date(2026, 11, 21), 3)).toEqual([52, 53, 1]);
+    expect(numbers(new Date(2020, 11, 21), 3)).toEqual([52, 53, 1]);
+  });
+
+  it("gives the last days of December number 1 when their Thursday is in the new year", () => {
+    expect(numbers(new Date(2024, 11, 23), 3)).toEqual([52, 1, 2]);
     expect(numbers(new Date(2025, 11, 22), 3)).toEqual([52, 1, 2]);
   });
 
-  it("counts a week 53 when 31 December ends a Sunday-to-Saturday week", () => {
-    expect(numbers(new Date(2022, 11, 18), 3)).toEqual([52, 53, 1]);
-    expect(numbers(new Date(2022, 11, 19), 3)).toEqual([52, 53, 1]);
-  });
-
-  it("gives the week holding 1 January 2027 number 1 for both week starts", () => {
-    expect(numbers(new Date(2026, 11, 20), 3)).toEqual([52, 1, 2]);
-    expect(numbers(new Date(2026, 11, 21), 3)).toEqual([52, 1, 2]);
-  });
+  it.each([0, 1, 2, 3, 4, 5, 6] as const)(
+    "matches the ISO week of the row's Thursday when weeks start on day %i",
+    (weekStartsOn) => {
+      const row = (thursday: Date) => startOfWeek(thursday, { weekStartsOn });
+      expect(getCalendarWeekNumber(row(new Date(2026, 11, 31)))).toBe(53);
+      expect(getCalendarWeekNumber(row(new Date(2027, 0, 7)))).toBe(1);
+      expect(getCalendarWeekNumber(row(new Date(2026, 6, 16)))).toBe(29);
+    },
+  );
 
   it.each([0, 1, 2, 3, 4, 5, 6] as const)(
     "goes up by one each week and restarts at 1 when weeks start on day %i",

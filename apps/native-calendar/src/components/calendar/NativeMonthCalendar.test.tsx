@@ -128,11 +128,11 @@ function shownWeekNumbers(month: Date, weekStartDay: number): string[] {
 
 // Web's month-view.test.tsx holds the same rows, so the two apps cannot drift apart.
 it.each([
-  [new Date(2022, 11, 15), 0, ["49", "50", "51", "52", "53"]],
-  [new Date(2022, 11, 15), 1, ["49", "50", "51", "52", "53"]],
-  [new Date(2026, 11, 15), 1, ["49", "50", "51", "52", "1"]],
-  [new Date(2027, 0, 15), 1, ["1", "2", "3", "4", "5"]],
-  [new Date(2027, 0, 15), 0, ["1", "2", "3", "4", "5", "6"]],
+  [new Date(2022, 11, 15), 0, ["48", "49", "50", "51", "52"]],
+  [new Date(2024, 11, 15), 1, ["48", "49", "50", "51", "52", "1"]],
+  [new Date(2026, 11, 15), 1, ["49", "50", "51", "52", "53"]],
+  [new Date(2027, 0, 15), 1, ["53", "1", "2", "3", "4"]],
+  [new Date(2027, 0, 15), 0, ["53", "1", "2", "3", "4", "5"]],
 ])("numbers the weeks of %s starting on day %i as web does", (month, weekStartDay, expected) => {
   expect(shownWeekNumbers(month, weekStartDay)).toEqual(expected);
 });
