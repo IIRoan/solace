@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { renderPlan } from "../../../.zeabur/solace-mail/stalwart-config/render-plan.mts";
 import { CONFIG_DIR, planEntry, readApiKey, readPlan } from "./plan.mts";
 
 /** What the CLI needs for each repeatable operation; a plan that is applied again and again uses no other. */
@@ -26,6 +27,101 @@ describe("StalwartPlanTests", () => {
 
   it("it holds no secret values", () => {
     assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), /"(secret|privateKey)":/);
+  });
+});
+
+describe("AlertPlanTests", () => {
+  type Alert = { enable: boolean; condition: { else: string }; eventAlert: object; channel: { "@type": string; format: string; url?: unknown; title: string; message: string } };
+  type AlertOperation = { object: string; value: Record<string, Alert> };
+  const VARIABLE = "STALWART_DISCORD_WEBHOOK_URL";
+  const ADDRESS = "https://discord.com/api/webhooks/1/solace-test";
+  const COMPARISON = /metric\('([\w.-]+)'\) > (\d+)/g;
+  const QUEUE_LIMIT = " && metric('queue.count') < 1000000000";
+  const REPLICA = /^system\('node_hostname'\) == '([\w.-]+)' && (.+)$/;
+  const plan = readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8");
+  const alerts = Object.entries(planEntry<Record<string, Alert>>("Alert").value);
+  const webhooks = alerts.filter(([, { channel }]) => channel["@type"] === "Webhook");
+  const render = (address?: string) => renderPlan(plan, { [VARIABLE]: address }).trim().split("\n");
+  const rendered = (address?: string) => {
+    const operation = render(address).map((line): AlertOperation => JSON.parse(line)).find(({ object }) => object === "Alert");
+    return Object.entries(operation?.value ?? {});
+  };
+
+  // Stalwart accepts a quoted name without metric() but reads it as zero, so its alert would never fire.
+  it("every alert is on and its condition reads its metrics", () => {
+    for (const [id, { condition, enable }] of alerts) {
+      assert.ok(enable, id);
+      const comparisons = condition.else.replace(REPLICA, "$2").replace(/^\((.+)\)$/, "$1").replace(QUEUE_LIMIT, "");
+      assert.equal(comparisons.replace(COMPARISON, "").replaceAll(" || ", ""), "", id);
+    }
+  });
+
+  // A replica that delivers mail its peer queued can take its own count below zero, which reads as 2^64.
+  it("a queue count below zero is not a backlog", () => {
+    const queue = alerts.filter(([, { condition }]) => condition.else.includes("queue.count"));
+    assert.equal(queue.length, 3);
+    for (const [id, { condition }] of queue) assert.ok(condition.else.endsWith(QUEUE_LIMIT), id);
+  });
+
+  it("no two alerts match the same stored alert", () => {
+    const { matchOn } = planEntry("Alert") as unknown as { matchOn: (keyof Alert)[] };
+    const keys = alerts.map(([, alert]) => JSON.stringify(matchOn.map((property) => alert[property])));
+    assert.equal(new Set(keys).size, alerts.length);
+  });
+
+  it("queue, delivery, store and memory alerts go to Discord and name their component, metrics and threshold", () => {
+    const metrics = webhooks.map(([, { condition }]) => condition.else.match(/metric\('([\w.-]+)'\)/)?.[1]);
+    assert.deepEqual(new Set(metrics), new Set(["queue.count", "delivery.active-connections", "store.s3-error", "server.memory"]));
+    for (const [id, { condition, channel }] of webhooks) {
+      assert.deepEqual(channel.url, { "@type": "EnvironmentVariable", variableName: VARIABLE }, id);
+      assert.equal(channel.format, "discord", id);
+      assert.match(channel.title, /^\[Solace Mail\] /, id);
+      assert.match(channel.message, /^Component: .+\nMetric.*: .+\nThreshold: .+\n/, id);
+      for (const [, metric, threshold] of condition.else.matchAll(COMPARISON)) {
+        assert.ok(channel.message.includes(`${metric} is %{${metric}}%`), `${id} ${metric}`);
+        assert.ok(channel.message.includes(`more than ${threshold}`), `${id} ${threshold}`);
+      }
+      assert.doesNotMatch(channel.title + channel.message, /@|https?:/, id);
+    }
+  });
+
+  it("each replica has its own Discord alerts, which name it, and no two report the same condition", () => {
+    const comparisons = ["stalwart-a", "stalwart-b"].map((name) => {
+      const manifest = readFileSync(join(CONFIG_DIR, `../${name}/deployment.yaml`), "utf8");
+      const [, hostname] = manifest.match(/name: STALWART_HOSTNAME\n\s+value: (\S+)/) ?? [];
+      return webhooks.flatMap(([id, { condition, channel }]) => {
+        const [, replica, comparison] = condition.else.match(REPLICA) ?? [];
+        if (replica !== hostname) return [];
+        assert.match(channel.message, new RegExp(`^Component: .+ ${name}\n`), id);
+        return [comparison];
+      });
+    });
+    assert.equal(comparisons.flat().length, webhooks.length);
+    const [[queueA, ...ownA], [queueB, ...ownB]] = comparisons;
+    assert.deepEqual(ownA, ownB);
+    assert.notEqual(queueA, queueB, "both replicas would post the same alert about the queue they share");
+    assert.equal(new Set(webhooks.map(([, { channel }]) => channel.title)).size, webhooks.length);
+  });
+
+  it("the webhook address comes from the environment and reaches only the Discord alerts", () => {
+    assert.ok(!plan.includes("discord.com"));
+    const expected = alerts.map(([id, alert]) => (alert.channel.url ? [id, { ...alert, channel: { ...alert.channel, url: ADDRESS } }] : [id, alert]));
+    assert.deepEqual(rendered(`${ADDRESS}\n`), expected);
+    assert.deepEqual(render(ADDRESS).slice(0, -1), plan.trim().split("\n").slice(0, -1));
+    assert.equal(rendered(ADDRESS.replace("discord.com", "discordapp.com")).length, alerts.length);
+  });
+
+  it("without the address the email alerts and every other setting still apply", () => {
+    const email = alerts.filter(([, { channel }]) => channel["@type"] === "Email");
+    assert.equal(email.length, 5);
+    for (const address of [undefined, "", "\n"]) assert.deepEqual(rendered(address), email);
+    assert.equal(render().length, readPlan().length);
+  });
+
+  it("refuses an address that is not a Discord webhook without repeating it", () => {
+    for (const address of ["http://discord.com/api/webhooks/1/solace-test", "https://example.com/api/webhooks/1/solace-test", "https://discord.com.example.com/api/webhooks/1/solace-test", `${ADDRESS}?wait=true`]) {
+      assert.throws(() => render(address), { message: `${VARIABLE} is not a Discord webhook address` });
+    }
   });
 });
 

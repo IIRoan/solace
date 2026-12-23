@@ -5,11 +5,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { renderPlan } from "../../../.zeabur/solace-mail/stalwart-config/render-plan.mts";
 import { CONFIG_DIR, planEntry, readApiKey, readPlan } from "./plan.mts";
 import { CORE, MAIL, PASSWORD, withTarget } from "./probe-subject-search.mts";
 
 const FORBIDDEN = ["x:Account/get", "x:ApiKey/set", "x:Log/query", "x:Role/set", "Email/query", "Mailbox/get"];
-const [CLI_IMAGE = "", RELOAD_IMAGE] = readFileSync(join(CONFIG_DIR, "deployment.yaml"), "utf8").match(/(?<=image: ).+/g) ?? [];
+const [CLI_IMAGE = "", RELOAD_IMAGE] = readFileSync(join(CONFIG_DIR, "deployment.yaml"), "utf8").match(/(?<=image: )ghcr\.io\/stalwartlabs\/cli:.+/g) ?? [];
 
 const { values } = parseArgs({ options: { image: { type: "string", default: "localhost/solace-test-stalwart" } } });
 
@@ -53,15 +54,25 @@ await withTarget(values.image, async ({ base, network, server }) => {
   const [STALWART_TOKEN] = cli(administrator, ["create", "ApiKey", "--stdin"], key).match(/(?<=Secret: )\S+/) ?? [""];
 
   // Creating an ACME provider contacts Let's Encrypt.
-  const plan = readPlan().filter(({ object }) => object !== "AcmeProvider");
-  const domain = plan.find(({ object }) => object === "Domain");
-  for (const body of Object.values(domain?.value ?? {})) body.certificateManagement = { "@type": "Manual" };
+  const settings = (webhook?: string) => {
+    const rendered = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { STALWART_DISCORD_WEBHOOK_URL: webhook });
+    const plan: ReturnType<typeof readPlan> = rendered.trim().split("\n").map((line) => JSON.parse(line));
+    const domain = plan.find(({ object }) => object === "Domain");
+    for (const body of Object.values(domain?.value ?? {})) body.certificateManagement = { "@type": "Manual" };
+    return plan.filter(({ object }) => object !== "AcmeProvider");
+  };
+  const emailOnly = settings();
+  const plan = settings("https://discord.com/api/webhooks/1/solace-test");
+  const alerts = (operations: typeof plan) => Object.keys(operations.find(({ object }) => object === "Alert")?.value ?? {}).length;
+  const discordAlerts = alerts(plan) - alerts(emailOnly);
 
   assert.equal(CLI_IMAGE, RELOAD_IMAGE);
-  assert.equal(apply({ STALWART_TOKEN }, plan).failed, 0);
+  assert.equal(apply({ STALWART_TOKEN }, emailOnly).failed, 0);
+  assert.equal(apply({ STALWART_TOKEN }, plan).created, discordAlerts, "setting the webhook must only add the Discord alerts");
   cli({ STALWART_TOKEN }, ["create", "Action/ReloadSettings", "--json", "{}"]);
   const { created, destroyed, failed } = apply({ STALWART_TOKEN }, plan);
   assert.deepEqual({ created, destroyed, failed }, { created: 0, destroyed: 0, failed: 0 }, "applying the plan again must change nothing");
+  assert.equal(apply({ STALWART_TOKEN }, emailOnly).destroyed, discordAlerts, "removing the webhook must restore the email alerts alone");
 
   for (const method of FORBIDDEN) {
     const response = await fetch(`${base}/jmap/`, {

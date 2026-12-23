@@ -43,6 +43,36 @@ The production [Dockerfile](Dockerfile) uses the pinned official image to verify
 
 The [build recipe](Dockerfile.binary) applies the [PostgreSQL subject search patch](stalwart-subject-search.patch) and the [local DMARC patch](stalwart-local-dmarc.patch). See the [regression and reindex instructions](tests/SUBJECT-SEARCH.md) before replacing the binary. The [mail VPS guide](vps/README.md) covers the current deployment. The retired relay sources, Railway configuration and migration runbook remain in Git history.
 
+### Reloads
+
+| Change | What applies it |
+| --- | --- |
+| Settings in the plan | `Action/ReloadSettings` on one replica, which reloads itself and tells its peer through Redis. The `stalwart-config` Deployment sends it after every applied plan. |
+| A certificate added by hand | `Action/ReloadTlsCertificates`, which reaches the peer the same way. A settings reload leaves certificates as they are. ACME renewals reload both replicas on their own. |
+| Listeners, trusted proxy networks, stores, the coordinator, cache sizes, or a new environment variable | A restart of each replica, A before B. Add the variable and restart before merging a plan that reads it. |
+
+No change needs a reload of one replica alone. Stalwart does one on `SIGHUP`, for certificates and settings, without telling its peer; the production image has nothing to send that signal with.
+
+The answer to a reload covers only the replica that received it:
+
+- If that replica cannot load the settings, it keeps the old ones, its peer hears nothing and the Deployment's `reload` step fails.
+- If only the peer cannot load them, the step succeeds and the replicas differ. [Ask each replica](../../.zeabur/prerequisites/README.md#apply-the-stalwart-settings) for its own error. The usual cause is a variable its pod started without: restart that replica, which loads the stored settings, or fix the plan.
+- A peer that was cut off from Redis catches up by itself once it is connected again.
+
+Stalwart checks a new certificate but not its private key. Compare the two before storing them: `openssl x509 -in cert.pem -noout -pubkey` and `openssl pkey -in key.pem -pubout` must print the same key. Add the replacement as a new `Certificate` object, because of several valid ones for a name Stalwart serves the one that expires last. An unusable key makes the reload fail: the replica that received it loads every other certificate without this one, and its peer keeps what it had. Beside a working certificate clients notice nothing; in place of the working key, that replica stops serving the name. A key of another certificate is accepted. If that certificate is the one served, both replicas fail new TLS connections to its names until that object is deleted and the certificates are reloaded. Connections that are already open survive all of this.
+
+`bun apps/stalwart/tests/probe-stalwart-reload.mts` checks this on two disposable replicas with the test image.
+
+### Alerts
+
+Each replica checks the plan's alerts every five minutes and reports a condition once, until it has cleared. A restart reports it again. The queue and memory values are up to five minutes old, so those alerts can take ten minutes. The store, calendar and encryption alerts count since the replica started and never clear: each reports the first error of a run and nothing after it. Stalwart runs alerts only with an Enterprise licence.
+
+Email alerts wait in the queue they report on. The queue, delivery, store and memory alerts therefore also go straight to Discord over HTTPS, with the affected component, the metric's value and its threshold. Every Discord alert belongs to one replica and names it. Both count the same queue, so A reports it above 2000 messages and B above 4000, so that a growing backlog is also reported while A is down. A replica sends at most four messages per check. If Discord is unreachable or refuses a message for its rate limit, the next check sends it again as long as the condition holds; any other refusal, such as a deleted webhook, is only logged as `telemetry.alert-error`. Discord gets no message when a condition clears, and a stall that comes and goes is reported each time. Alerts come from Stalwart itself, so a complete outage sends none and needs monitoring from outside.
+
+Write conditions as `metric('queue.count') > 2000`. Stalwart also accepts `"queue.count" > 2000`, but reads the quoted name as zero. A replica that delivers mail its peer queued can take its own `queue.count` below zero until the next count, which reads as an enormous number, so queue conditions also have an upper limit. The delivery alert counts every delivery in progress, local ones included, against Stalwart's default of 50 slots for remote mail per replica.
+
+Stalwart takes a webhook address only as text. The Deployment's `render` step fills it in from the [`stalwart-discord` Secret](../../.zeabur/prerequisites/README.md#apply-the-stalwart-settings); without that Secret the Discord alerts are left out and the email alerts stay. The address is then stored in Stalwart's database, where administrators and the plan's key can read it. `bun apps/stalwart/tests/probe-stalwart-alerts.mts` checks delivery to a local mock while mail is down and needs a trial licence.
+
 ## Mailbox provisioning and operator access
 
 The API's `/api/health/mail-policy` and `/api/health/mail-key-expiry` probes report the shared hourly mailbox metadata scan, not key renewal or mail delivery availability. An interrupted scan retries after five minutes while retaining the last successful pass for at most three hours; failed retries never extend that window. A complete directory cycle must also be less than seven days old. Observed policy drift and expired or soon-expiring keys fail their respective probes immediately, even during an incomplete scan. Use `/api/health/mail-jmap` for API-to-mail-server reachability.
