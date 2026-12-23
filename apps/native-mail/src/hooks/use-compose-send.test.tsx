@@ -13,8 +13,11 @@ import {
   DEFAULT_MAIL_COMPOSE_SETTINGS,
   toHoldUntil,
   UNKNOWN_SUBMISSION,
+  MailRecipientsRefusedError,
+  refusedRecipientsNotice,
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
+  type SentJmapMessage,
 } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
@@ -42,7 +45,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const mockUploadBlob = jest.fn(async () => ({ blobId: "plain-blob", size: 3 }));
 
 const mockSendMessage = jest.fn(
-  async (_session: unknown, _input: Record<string, unknown>) => ({
+  async (_session: unknown, _input: Record<string, unknown>): Promise<SentJmapMessage> => ({
     emailId: "reply",
     threadId: "conversation",
     submissionId: "submission",
@@ -649,6 +652,28 @@ describe("native reply send headers", () => {
         restore: expect.objectContaining({ sendScope: "compose:test-session", error: UNKNOWN_SUBMISSION }),
       }),
     );
+  });
+
+  it("names who was refused when nobody got the message, also when only the second ask was answered", async () => {
+    const refused = new MailRecipientsRefusedError(["gone@solace.test"], false);
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(refused);
+    await send(undefined, { sends: 2 });
+    const [message, , options] = mockToast.mock.calls[0] as FailureToast;
+    expect(message).toBe("Not sent: the mail server refused gone@solace.test. Check the address and send again.");
+    options.action.onPress();
+    expect(mockOnRestore).toHaveBeenCalledWith(
+      expect.objectContaining({ restore: expect.objectContaining({ fields: expect.objectContaining({ body: "My reply" }), error: message }) }),
+    );
+  });
+
+  it("keeps a message sent when some recipients were refused, and says who until it is dismissed", async () => {
+    mockSendMessage.mockResolvedValueOnce({ emailId: "reply", threadId: "conversation", submissionId: "submission", refusedRecipients: ["gone@solace.test"] });
+    await send(undefined);
+    expect(mockToast.mock.calls).toEqual([
+      ["Encrypted message sent"],
+      [refusedRecipientsNotice(["gone@solace.test"]), "error", { duration: null }],
+    ]);
+    expect(mockOnRestore).not.toHaveBeenCalled();
   });
 
   it("holds the send for the undo window and restores the form with attachments on undo", async () => {

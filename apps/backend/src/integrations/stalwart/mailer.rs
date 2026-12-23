@@ -56,6 +56,12 @@ pub enum MailerError {
     Upload(u16),
     #[error("Stalwart did not queue the message for delivery")]
     NotQueued,
+    /// Asking again gets the same answer.
+    #[error("Stalwart refused the recipient")]
+    RecipientRefused,
+    /// A rate limit or a failed lookup; a later try can go through.
+    #[error("Stalwart refused the recipient for now")]
+    RecipientDeferred,
     #[error("Stalwart request failed")]
     Transport(#[from] reqwest::Error),
 }
@@ -108,16 +114,45 @@ pub async fn send(
         &attachments,
     );
     let envelope = client.call(&session.api_url, calls).await?;
-    if let Err(error) = assert_success(&without_implicit_destroy(&envelope), "Stalwart email send")
-    {
+    if let Err(error) = assert_success(&without_follow_ups(&envelope), "Stalwart email send") {
         discard_unsent(&client, &session, &envelope).await;
         return Err(error);
     }
-    method_result(&envelope, "EmailSubmission/set")?
-        .pointer("/created/s1/id")
+    let submission = method_result(&envelope, "EmailSubmission/set")?
+        .pointer("/created/s1")
+        .ok_or(MailerError::NotQueued)?;
+    if let Some(refusal) = recipient_refusal(submission, &envelope) {
+        return Err(refusal);
+    }
+    submission
+        .get("id")
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or(MailerError::NotQueued)
+}
+
+/// Stalwart answers a submission as created, already final, when it refused the recipient and queued nothing; its reply is only in the delivery status.
+fn recipient_refusal(submission: &Value, envelope: &Value) -> Option<MailerError> {
+    if submission.get("undoStatus") != Some(&json!("final")) {
+        return None;
+    }
+    let status = super::method_response(envelope, "EmailSubmission/get")?
+        .pointer("/list/0/deliveryStatus")?
+        .as_object()?
+        .values()
+        .next()?;
+    if status.get("delivered") != Some(&json!("no")) {
+        return None;
+    }
+    let permanent = status
+        .get("smtpReply")
+        .and_then(Value::as_str)
+        .is_some_and(|reply| reply.starts_with('5'));
+    Some(if permanent {
+        MailerError::RecipientRefused
+    } else {
+        MailerError::RecipientDeferred
+    })
 }
 
 fn basic(config: &MailerConfig) -> String {
@@ -334,11 +369,12 @@ fn send_calls(
     json!([
         ["Email/set", {"accountId": session.mail_account, "create": {"draft1": draft}}, "c1"],
         ["EmailSubmission/set", submission, "c2"],
+        ["EmailSubmission/get", {"accountId": session.submission_account, "ids": ["#s1"], "properties": ["id", "deliveryStatus"]}, "c3"],
     ])
 }
 
-/// The envelope without the implicit `Email/set` that answers `onSuccessDestroyEmail` (call id `c2`): once the submission is queued, a failed cleanup must not fail, and so resend, the mail.
-fn without_implicit_destroy(envelope: &Value) -> Value {
+/// The envelope without the implicit `Email/set` that answers `onSuccessDestroyEmail` (call id `c2`) and the delivery status (`c3`): once the submission is queued, neither may fail, and so resend, the mail.
+fn without_follow_ups(envelope: &Value) -> Value {
     let mut queued = envelope.clone();
     if let Some(responses) = queued
         .get_mut("methodResponses")
@@ -346,6 +382,7 @@ fn without_implicit_destroy(envelope: &Value) -> Value {
     {
         responses.retain(|response| {
             !(response.get(0) == Some(&json!("Email/set")) && response.get(2) == Some(&json!("c2")))
+                && response.get(2) != Some(&json!("c3"))
         });
     }
     queued
@@ -650,6 +687,66 @@ mod tests {
         let cleanup = &calls.last().unwrap()["methodCalls"][0];
         assert_eq!(cleanup[0], json!("Email/set"));
         assert_eq!(cleanup[1]["destroy"], json!(["e1"]));
+    }
+
+    /// What Stalwart 1.3.2 answers, with `status` as the delivery status call's reply.
+    async fn send_answered(undo_status: &str, status: Value) -> Result<String, MailerError> {
+        let (fake, _) = stalwart(
+            noreply(),
+            vec![(
+                "Email/set",
+                Reply::json(json!({"methodResponses": [
+                    ["Email/set", {"created": {"draft1": {"id": "e1"}}}, "c1"],
+                    ["EmailSubmission/set", {"created": {"s1": {"id": "sub1", "undoStatus": undo_status}}}, "c2"],
+                    ["Email/set", {"destroyed": ["e1"]}, "c2"],
+                    status,
+                ]})),
+            )],
+        )
+        .await;
+        let result = send_with(&fake, &fake.gate).await;
+        assert_eq!(
+            calls(&fake).len(),
+            2,
+            "Stalwart destroyed the draft already"
+        );
+        result
+    }
+
+    fn delivery(delivered: &str, reply: &str) -> Value {
+        json!(["EmailSubmission/get", {"list": [{"id": "sub1", "deliveryStatus": {"friend@example.com": {"delivered": delivered, "smtpReply": reply}}}]}, "c3"])
+    }
+
+    #[tokio::test]
+    async fn a_recipient_refused_in_a_created_submission_fails_the_send() {
+        let unknown = delivery("no", "550 5.1.1 Mailbox does not exist.");
+        let error = send_answered("final", unknown).await.unwrap_err();
+        assert!(matches!(error, MailerError::RecipientRefused), "{error:?}");
+        let limited = delivery("no", "452 4.4.5 Rate limit exceeded, try again later.");
+        let deferred = send_answered("final", limited).await.unwrap_err();
+        assert!(
+            matches!(deferred, MailerError::RecipientDeferred),
+            "{deferred:?}"
+        );
+        for error in [error, deferred] {
+            let text = error.to_string();
+            assert!(
+                !text.contains("friend") && !text.contains("5."),
+                "no address and no server text: {text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_mail_never_fails_on_its_delivery_status() {
+        for (undo_status, status) in [
+            ("final", json!(["error", {"type": "serverFail"}, "c3"])),
+            ("final", delivery("yes", "250 2.1.5 OK")),
+            ("pending", delivery("no", "550 5.2.2 Mailbox full")),
+        ] {
+            let sent = send_answered(undo_status, status.clone()).await;
+            assert_eq!(sent.unwrap(), "sub1", "{undo_status} {status}");
+        }
     }
 
     #[tokio::test]

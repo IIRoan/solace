@@ -12,6 +12,7 @@ import {
   continueMailSendInBackground,
   getCurrentMailComposeDraftId,
   hasUnansweredMailSend,
+  refusedRecipientsNotice,
   isEarlierVersionSent,
   isUnconfirmedMailSend,
   isMailSendScopeOpen,
@@ -428,6 +429,13 @@ describe("saveJmapDraft", () => {
   });
 });
 
+describe("refusedRecipientsNotice", () => {
+  it("names the addresses and never suggests sending to everyone again", () => {
+    expect(refusedRecipientsNotice(["a@example.com"])).toBe("a@example.com won't get this message because the mail server refused it. To try again, send it to that address separately.");
+    expect(refusedRecipientsNotice(["a@example.com", "b@example.com", "c@example.com"])).toBe("a@example.com, b@example.com and c@example.com won't get this message because the mail server refused them. To try again, send it to those addresses separately.");
+  });
+});
+
 describe("sendJmapMessage", () => {
   type Envelope = { methodResponses?: JmapMethodCallLike[] };
   const queued: JmapMethodCallLike = [
@@ -566,6 +574,73 @@ describe("sendJmapMessage", () => {
     expect(request.mock.calls[1]?.[1]).toEqual([
       ["Email/set", { accountId: "acc", destroy: ["plain-1", "copy-1"] }, "c1"],
     ]);
+  });
+
+  const mailboxUnknown = { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist.", displayed: "unknown" };
+  const rateLimited = { delivered: "no", smtpReply: "452 4.4.5 Rate limit exceeded, try again later.", displayed: "unknown" };
+  const waiting = { delivered: "queued", smtpReply: "250 2.1.5 Queued", displayed: "unknown" };
+  /** Stalwart 1.3.2's answer to the batch: a submission is created even when it was queued for nobody. */
+  function created(undoStatus: string, deliveryStatus: Record<string, unknown> | null, external = true): Envelope {
+    return {
+      methodResponses: [
+        ["Email/set", { created: external ? { draft1: { id: "plain-1" }, sent1: { id: "copy-1", threadId: "t-1" } } : { draft1: { id: "sealed-1", threadId: "t-1" } } }, "c1"],
+        ["EmailSubmission/set", { created: { s1: { id: "sub-1", undoStatus } } }, "c2"],
+        ["Email/set", external ? { destroyed: ["plain-1"] } : { updated: { "sealed-1": null } }, "c2"],
+        deliveryStatus ? ["EmailSubmission/get", { list: [{ id: "sub-1", deliveryStatus }] }, "c4"] : ["error", { type: "serverFail" }, "c4"],
+      ],
+    };
+  }
+  const removed = (id: string): Envelope => ({ methodResponses: [["Email/set", { destroyed: [id] }, "c1"]] });
+
+  it("asks who was refused in the same request that submits the message", async () => {
+    const { result, request } = send([created("pending", { "to@example.com": waiting }), removed("draft-old")]);
+    await result;
+    expect(request.mock.calls[0]?.[1].at(-1)).toEqual([
+      "EmailSubmission/get", { accountId: "acc", ids: ["#s1"], properties: ["id", "deliveryStatus"] }, "c4",
+    ]);
+  });
+
+  it.each([
+    ["the sealed Sent copy of outside mail", external, true, "copy-1"],
+    ["internal mail already moved to Sent", { ...external, sentCopyCiphertext: null }, false, "sealed-1"],
+  ])("fails a send that every recipient was refused for, and removes %s but not the draft", async (_name, message, isExternal, storedId) => {
+    const { result, request, onCleanupError } = send([created("final", { "gone@example.com": mailboxUnknown, "typo@example.com": mailboxUnknown }, isExternal), removed(storedId)], message);
+    await expect(result).rejects.toThrow("Not sent: the mail server refused gone@example.com and typo@example.com. Check the addresses and send again.");
+    expect(request.mock.calls.slice(1).map(([, calls]) => calls)).toEqual([[["Email/set", { accountId: "acc", destroy: [storedId] }, "c1"]]]);
+    expect(onCleanupError).not.toHaveBeenCalled();
+  });
+
+  it("says to wait when the server refused everyone only for now", async () => {
+    const { result } = send([created("final", { "busy@example.com": rateLimited }), removed("copy-1")]);
+    await expect(result).rejects.toThrow("Not sent: the mail server can't take mail for busy@example.com right now. Try again later.");
+  });
+
+  it("counts a message as sent when some recipients were refused, and names them", async () => {
+    const { result, request } = send([created("pending", { "gone@example.com": mailboxUnknown, "to@example.com": waiting }), removed("draft-old")]);
+    await expect(result).resolves.toEqual({ emailId: "copy-1", threadId: "t-1", submissionId: "sub-1", refusedRecipients: ["gone@example.com"] });
+    expect(request.mock.calls[1]?.[1]).toEqual([["Email/set", { accountId: "acc", destroy: ["draft-old"] }, "c1"]]);
+  });
+
+  it.each([
+    ["the delivery status could not be read", "final", null],
+    ["it was delivered before the status was read", "final", { "to@example.com": { ...waiting, delivered: "yes" } }],
+    ["its queued delivery failed at once, which brings a bounce", "pending", { "to@example.com": mailboxUnknown }],
+    ["the status names nobody", "final", {}],
+  ])("keeps a message sent when %s", async (_name, undoStatus, deliveryStatus) => {
+    const { result } = send([created(undoStatus, deliveryStatus), removed("draft-old")]);
+    await expect(result).resolves.toEqual({ emailId: "copy-1", threadId: "t-1", submissionId: "sub-1" });
+  });
+
+  it("sends again after a refusal under a new token, which a later lookup cannot mistake for the refused one", async () => {
+    const attempt = createMailSendAttempt(external.fromEmail);
+    const { submissionToken, messageId } = attempt;
+    const answers = [created("final", { "gone@example.com": mailboxUnknown }), removed("copy-1"), created("pending", { "to@example.com": waiting }), removed("draft-old")];
+    const context = { attempt, mailAccountId: "acc", submissionAccountId: "acc", policy: null, request: jest.fn(async () => answers.shift() ?? {}), onCleanupError: jest.fn() };
+    await expect(sendJmapMessage(external, context)).rejects.toThrow("Not sent");
+    expect(attempt).toMatchObject({ mayHaveSubmitted: false, acknowledged: null });
+    expect(attempt.submissionToken).not.toBe(submissionToken);
+    expect(attempt.messageId).not.toBe(messageId);
+    await expect(sendJmapMessage({ ...external, to: ["to@example.com"] }, context)).resolves.toMatchObject({ submissionId: "sub-1" });
   });
 
   it("removes the encrypted message of a refused internal send", async () => {
@@ -794,8 +869,8 @@ describe("compose submission receipts", () => {
       filter: { header: ["Message-ID", context.attempt.messageId] },
     });
     expect(
-      calls.find(([method]) => method === "EmailSubmission/get")?.[1],
-    ).toMatchObject({ properties: ["id", "emailId", "threadId", "undoStatus", "envelope"] });
+      calls.find(([, , id]) => id === "confirmReceipt")?.[1],
+    ).toMatchObject({ properties: ["id", "emailId", "threadId", "undoStatus", "envelope", "deliveryStatus"] });
     expect(calls.filter(([method]) => method === "Email/set")).toEqual([
       ["Email/set", { accountId: "account", destroy: ["source-draft"] }, "c1"],
     ]);
@@ -1083,7 +1158,7 @@ describe("account send intent lifetime", () => {
 
 describe("external single-batch nonce receipts", () => {
   const message: OutgoingJmapMessage = { ...base, sentMailboxId: "sent", sentCopyCiphertext: { blobId: "sealed-self", size: 50 }, previousDraftId: "source-draft" };
-  function harness(options: { loseResponse?: boolean; accepted?: boolean; wrongNonce?: boolean; status?: number; refuse?: string; cleanupFailure?: boolean; windowSize?: number; matchPosition?: number } = {}) {
+  function harness(options: { loseResponse?: boolean; accepted?: boolean; wrongNonce?: boolean; status?: number; refuse?: string; deliveryStatus?: Record<string, { delivered: string; smtpReply: string }>; cleanupFailure?: boolean; windowSize?: number; matchPosition?: number } = {}) {
     const attempt = createMailSendAttempt(message.fromEmail);
     let batches = 0;
     let submissions = 0;
@@ -1096,7 +1171,7 @@ describe("external single-batch nonce receipts", () => {
       const [method, params, id] = call;
       const reply = (result: Record<string, unknown>) => ({ methodResponses: [[method, result, id] as JmapMethodCallLike] });
       if (method === "Email/set" && params.create) {
-        expect(calls.map(([name]) => name)).toEqual(["Email/set", "EmailSubmission/set"]);
+        expect(calls.map(([name]) => name)).toEqual(["Email/set", "EmailSubmission/set", "EmailSubmission/get"]);
         const create = params.create as Record<string, Record<string, unknown>>;
         expect(create.sent1).toMatchObject({ mailboxIds: { sent: true }, keywords: { $seen: true } });
         const submission = calls[1]?.[1].create as { s1: { emailId: string; envelope: { mailFrom: { parameters: { ENVID: string } } } } };
@@ -1121,7 +1196,7 @@ describe("external single-batch nonce receipts", () => {
         }
         return reply({ ids: options.accepted === false ? [] : ["submission"], total: options.accepted === false ? 0 : 1, position: 0 });
       }
-      if (method === "EmailSubmission/get") return reply({ list: (params.ids as string[]).map((submissionId) => ({ id: submissionId, emailId: "original", threadId: "same-thread", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: options.wrongNonce || submissionId !== "submission" ? "other-nonce" : attempt.submissionToken } } } })) });
+      if (method === "EmailSubmission/get") return reply({ list: (params.ids as string[]).map((submissionId) => ({ id: submissionId, emailId: "original", threadId: "same-thread", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: options.wrongNonce || submissionId !== "submission" ? "other-nonce" : attempt.submissionToken } } }, deliveryStatus: options.deliveryStatus })) });
       if (method === "Email/query") return reply({ ids: ["stored"], total: 1, position: 0 });
       if (method === "Email/get") return reply({ list: [{ id: "stored", threadId: "same-thread", messageId: [attempt.messageId] }] });
       if (method === "Email/set" && params.destroy) {
@@ -1140,6 +1215,22 @@ describe("external single-batch nonce receipts", () => {
     await expect(sendJmapMessage(message, h.context)).resolves.toEqual({ emailId: "stored", threadId: "same-thread", submissionId: "submission" });
     expect(h.batches()).toBe(1);
     expect(h.submissions()).toBe(1);
+  });
+
+  it("learns from the lookup that an unanswered send was refused for everyone, and removes its Sent copy", async () => {
+    const h = harness({ loseResponse: true, deliveryStatus: { "gone@example.com": { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist." } } });
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("Not sent: the mail server refused gone@example.com.");
+    expect(h.request.mock.calls.at(-1)?.[1]).toEqual([["Email/set", { accountId: "external-account", destroy: ["stored"] }, "c1"]]);
+    expect(h.attempt.mayHaveSubmitted).toBe(false);
+    expect(h.batches()).toBe(1);
+  });
+
+  it("names who an unanswered send was refused for, and never sends it to the others again", async () => {
+    const h = harness({ loseResponse: true, deliveryStatus: { "gone@example.com": { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist." }, "to@example.com": { delivered: "yes", smtpReply: "250 2.1.5 OK" } } });
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage(message, h.context)).resolves.toMatchObject({ submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+    expect(h.batches()).toBe(1);
   });
 
   it.each([{ accepted: false }, { wrongNonce: true }])("does not infer acceptance from a Sent copy or the same thread: %p", async (options) => {
