@@ -232,15 +232,15 @@ export default function PrivacyPage() {
               without activity. Active apps renew their registration.
             </li>
             <li>
-              Mail in Trash is deleted after 30 days. The mail server keeps
-              delivery traces, which include IP and email addresses, for 30
-              days and records of sent messages for three days.
+              Mail is deleted after 30 days in Trash or Spam. The mail server
+              keeps delivery traces, which include IP and email addresses, for
+              30 days and records of sent messages for 8 days.
             </li>
           </ul>
           <p className="mt-3">
-            Cleanup runs hourly in bounded batches, so these windows describe
-            when records become eligible for removal, rather than an exact
-            deletion time.
+            Cleanup runs hourly in bounded batches, and nightly on the mail
+            server, so these windows describe when records become eligible for
+            removal, rather than an exact deletion time.
           </p>
           <p className="mt-3">
             Solace keeps a 14-day recovery window for the app and mail
@@ -338,7 +338,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 22 December 2026.</p>
+      <p className="mt-2">Last updated 23 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller

@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { expect, it, jest } from "@jest/globals";
 import { renderToStaticMarkup } from "react-dom/server.node";
@@ -120,6 +122,28 @@ it("explains actual retention windows and the limits of account deletion", () =>
   expect(page.textContent).toContain("recipients retain messages");
   expect(page.querySelector("#retention")?.textContent).toContain("14-day recovery window");
   expect(page.querySelector("#calendar-encryption")).not.toBeNull();
+});
+
+it("states the mail retention periods the mail server's settings apply", () => {
+  const plan = readFileSync(
+    join(__dirname, "../../../../.zeabur/solace-mail/stalwart-config/plan.ndjson"),
+    "utf8",
+  );
+  const { value } = plan
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find(({ object }) => object === "DataRetention");
+  const days = (milliseconds: number) => `${milliseconds / 86_400_000} days`;
+  const text = render(<PrivacyPage />)
+    .querySelector("#retention")
+    ?.textContent?.replace(/\s+/g, " ");
+  expect(text).toContain(
+    `deleted after ${days(value.expungeTrashAfter)} in Trash or Spam`,
+  );
+  expect(text).toContain(
+    `for ${days(value.holdTracesFor)} and records of sent messages for ${days(value.expungeSubmissionsAfter)}`,
+  );
 });
 
 it("names the providers that host, route and back up Solace data", () => {
