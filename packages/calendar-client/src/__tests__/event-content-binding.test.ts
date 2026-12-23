@@ -40,8 +40,12 @@ beforeAll(async () => {
 /** Real AES-GCM sealing, with the bound marker in memory. */
 class SessionProvider extends NoopE2eeProvider {
   bound = false;
+  current = true;
   async hasActiveSession() {
     return true;
+  }
+  async captureSessionGuard() {
+    return () => this.current;
   }
   async attachEventEncryptionShadow<T extends CreateEventRequest | UpdateEventRequest>(
     request: T,
@@ -364,6 +368,23 @@ describe("event content binding", () => {
 
     await expect(service.resealEventAttributes("e2")).resolves.toBe(false);
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends no re-seal and no marker once another account took over", async () => {
+    const { get, post, put, provider, service } = setup({ e1: stored({ id: "e1", ...(await sealed("e1")) }) });
+    const isCurrent = await service.captureSessionGuard();
+    get.mockImplementationOnce(async () => {
+      provider.current = false;
+      return stored({ id: "e1", ...(await sealed("e1")) }) as never;
+    });
+
+    await service.resealEventAttributes("e1");
+    const [, , options] = post.mock.calls[0] ?? [];
+    expect((options as { isCurrent: () => boolean }).isCurrent()).toBe(false);
+
+    await service.markEventContentBound(isCurrent);
+    expect(provider.bound).toBe(false);
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("opens a trashed and restored bound event, which keeps its id and ciphertext", async () => {

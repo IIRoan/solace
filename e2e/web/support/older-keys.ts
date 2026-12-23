@@ -104,6 +104,16 @@ export class OlderAccount {
     return e2ee.decryptJsonPayload(this.keys.current, payload, aad);
   }
 
+  /** Stores an idea the way a client from before the key change did. */
+  async addOldIdea(title: string) {
+    const id = newClientEntityId();
+    const content = { v: 1, kind: "cook", stage: "idea", title, note: "Playwright note" };
+    const { updatedAt } = await this.http.post("/api/lists/items", {
+      body: { id, encryptionKeyVersion: 1, encryptedContent: await this.sealOld(content, listItemAad(id)) },
+    });
+    return { id, content, updatedAt: new Date(updatedAt).toISOString() };
+  }
+
   /** Stores calendar data, a reminder, trash, ideas and settings the way a client from before the key change did. */
   async writeOldData() {
     const name = { name: OLD.calendar };
@@ -172,14 +182,7 @@ export class OlderAccount {
     const trashed = await addEvent("Playwright trashed event", today);
     await this.http.delete("/api/events/{id}", { path: { id: trashed.id } });
     const ideas = [];
-    for (let index = 0; index < 6; index += 1) {
-      const id = newClientEntityId();
-      const content = { v: 1, kind: "cook", stage: "idea", title: `${OLD.idea} ${index}`, note: "Playwright note" };
-      const { updatedAt } = await this.http.post("/api/lists/items", {
-        body: { id, encryptionKeyVersion: 1, encryptedContent: await this.sealOld(content, listItemAad(id)) },
-      });
-      ideas.push({ id, content, updatedAt: new Date(updatedAt).toISOString() });
-    }
+    for (let index = 0; index < 6; index += 1) ideas.push(await this.addOldIdea(`${OLD.idea} ${index}`));
     const mailSettings = unknown;
     await this.http.put("/api/mail-settings", {
       body: { encryptedContent: await this.sealOld(mailSettings, MAIL_SYNCED_SETTINGS_AAD), encryptionKeyVersion: 1 },

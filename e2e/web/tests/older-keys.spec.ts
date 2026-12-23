@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, APP_URL, readFixture } from "../support/fixture";
@@ -28,6 +28,12 @@ function gate() {
 async function leftForSweep() {
   const { mailTrustDirectory: _directory, mailTrustRecords: _records, ...left } = await account.generationOne();
   return left;
+}
+
+/** The row a re-seal names. */
+function rowOf(request: Request): string {
+  const { kind, id } = request.postDataJSON() as { kind: string; id: string };
+  return `${kind} ${id}`;
 }
 
 async function sendToSelf(page: Page, email: string, subject: string) {
@@ -67,6 +73,14 @@ test("an interrupted re-seal of old data finishes on two devices at once without
   contactKey = await account.saveOldContact(CONTACT);
   await expect(account.readWithCurrentKey(written)).rejects.toThrow("not sealed with the current key");
 
+  const before = await leftForSweep();
+  const stored: string[] = [];
+  const recordStored = (device: Page) =>
+    device.on("response", (response) => {
+      const request = response.request();
+      if (response.url() === RESEAL && request.method() === "PUT" && response.ok()) stored.push(rowOf(request));
+    });
+  recordStored(page);
   const loaded = gate();
   let writes = 0;
   let beforeReseal = async (context: BrowserContext) => {
@@ -83,14 +97,20 @@ test("an interrupted re-seal of old data finishes on two devices at once without
   await expect(oldEvent(page)).toBeVisible();
   loaded.open();
   await cut;
+  // Exactly the writes that were answered count as done; the one cut off and everything after it are still to do.
+  expect(stored).toHaveLength(2);
   const interrupted = await leftForSweep();
   expect(interrupted).toMatchObject({ listItems: written.ideas.length });
+  const left = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
+  // The events are re-sealed by their own route before these rows.
+  expect(left({ ...before, liveEvents: 0 }) - left(interrupted)).toBe(2);
 
   // The first device picks up again while a new one has already read the same rows.
   const other = await browser.newContext({ baseURL: APP_URL });
   try {
     await independentClient(other, "192.0.2.222");
     const second = await other.newPage();
+    recordStored(second);
     const finished = gate();
     const resumed = gate();
     beforeReseal = () => {
@@ -108,6 +128,7 @@ test("an interrupted re-seal of old data finishes on two devices at once without
     finished.open();
     await conflict;
     expect(await account.readWithCurrentKey(written)).toEqual(written);
+    expect(new Set(stored).size, "no row is replaced twice").toBe(stored.length);
 
     for (const device of [page, second]) {
       await device.reload();
@@ -159,6 +180,8 @@ test("mail under a replaced key opens on a fresh device by password and by recov
     await security.getByRole("button", { name: "Create kit", exact: true }).click();
     await security.getByLabel("Current password").fill(olderPassword);
     await security.getByRole("button", { name: "Create recovery kit", exact: true }).click();
+    // Written after this browser's sweep, so only a kit that also holds the earlier account key can open it.
+    const { content: lateIdea } = await account.addOldIdea("Playwright late idea");
     const recoveryKey = (await security.getByLabel("Recovery key", { exact: true }).textContent())?.trim() ?? "";
     await security.getByRole("checkbox", { name: "I saved my recovery key" }).check();
     await security.getByRole("button", { name: "Done", exact: true }).click();
@@ -179,6 +202,11 @@ test("mail under a replaced key opens on a fresh device by password and by recov
     await recovered.goto("/calendar");
     await waitForWorkspace(recovered);
     await expect(oldEvent(recovered)).toBeVisible();
+    await recovered.goto("/lists");
+    await waitForWorkspace(recovered);
+    const board = recovered.getByRole("region", { name: "Lists board" });
+    await expect(board.getByText(lateIdea.title, { exact: true })).toBeVisible();
+    await expect.poll(() => account.generationOne(), { timeout: 60_000 }).toEqual({});
   } finally {
     await fresh.close();
     await recovering.close();

@@ -288,6 +288,11 @@ async fn operator_totals_cover_every_account_and_name_none() {
     let (one, two) = (hex(16), hex(16));
     idea(&app, &first, &one, &written(1, 96)).await;
     idea(&app, &second, &two, &written(2, 96)).await;
+    // Both name the current key at their start, but one names another key at its end and the other lost its end.
+    let whole = written(2, 96);
+    let ending = whole.replace(r#""}"#, r#"","version":1}"#);
+    idea(&app, &second, &hex(16), &ending).await;
+    idea(&app, &second, &hex(16), &whole[..whole.len() - 8]).await;
     migrate(&app, &first).await;
     // A mailbox linked to no account can still hold a vault only the oldest readers open.
     let mailbox = hex(12);
@@ -314,7 +319,7 @@ async fn operator_totals_cover_every_account_and_name_none() {
     assert_eq!(totals["accounts"], json!(accounts));
     assert_eq!(
         totals["content"]["listItems"],
-        json!({"total": 2, "generationOne": 1, "unclassified": 0})
+        json!({"total": 4, "generationOne": 1, "unclassified": 2})
     );
     assert_eq!(totals["content"]["calendarName"]["generationOne"], json!(1));
     assert_eq!(

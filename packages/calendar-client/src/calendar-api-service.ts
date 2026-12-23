@@ -755,13 +755,17 @@ export class CalendarApiService {
     }
   }
 
+  /** Turns false once this unlock ended or another account's provider took over. */
+  async captureSessionGuard(): Promise<() => boolean> {
+    const generation = this.providerGeneration;
+    const sessionCurrent = await this.e2ee.captureSessionGuard();
+    return () => generation === this.providerGeneration && sessionCurrent();
+  }
+
   /** Re-seals historical names and settings without crossing an unlock or provider change. */
   async resealRetainedContent(): Promise<void> {
-    const generation = this.providerGeneration;
     const provider = this.e2ee;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      generation === this.providerGeneration && sessionCurrent();
+    const isCurrent = await this.captureSessionGuard();
     if (!isCurrent()) return;
     if (this.retainedContentRun?.isCurrent())
       return this.retainedContentRun.promise;
@@ -793,17 +797,22 @@ export class CalendarApiService {
   }
 
   /** Records that every event is bound to its id, so this and the account's other devices refuse unbound content. */
-  async markEventContentBound(): Promise<void> {
+  async markEventContentBound(isCurrent: () => boolean): Promise<void> {
+    if (!isCurrent()) return;
     await this.e2ee.markEventContentBound();
     if (!(await this.getUserSettings()).eventContentBound) {
-      await this.updateUserSettings({ eventContentBound: true });
+      await this.updateUserSettings({ eventContentBound: true }, isCurrent);
     }
   }
 
   /** Re-seals an event bound to its id, moving a readable colour and category inside; false when it cannot be opened here. */
   async resealEventAttributes(id: string): Promise<boolean> {
-    if (!(await this.e2ee.hasActiveSession())) return false;
-    const stored = await this.client.get("/api/events/{id}", { path: { id } });
+    const isCurrent = await this.captureSessionGuard();
+    if (!isCurrent()) return false;
+    const stored = await this.client.get("/api/events/{id}", {
+      path: { id },
+      isCurrent,
+    });
     if (typeof stored.encryptedContent !== "string") return false;
     const version = stored.encryptionKeyVersion ?? 1;
     if (
@@ -841,6 +850,7 @@ export class CalendarApiService {
         encryptionKeyVersion: BOUND_EVENT_CONTENT_VERSION,
         expectedEncryptedContent: stored.encryptedContent,
       },
+      isCurrent,
     });
     return true;
   }
@@ -2373,10 +2383,7 @@ export class CalendarApiService {
   /** Feeds whose URL was sealed before it was bound to the feed, with the URL opened here; none once this device refuses unbound content. */
   async getUnboundSubscriptionUrls(): Promise<UnboundSubscriptionUrl[]> {
     const provider = this.e2ee;
-    const generation = this.providerGeneration;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      generation === this.providerGeneration && sessionCurrent();
+    const isCurrent = await this.captureSessionGuard();
     if (!isCurrent()) throw new Error("Account session changed.");
     const refusesUnbound = await provider.refusesUnboundContent();
     if (!isCurrent()) throw new Error("Account session changed.");
@@ -2418,12 +2425,8 @@ export class CalendarApiService {
   /** Binding changes only AAD over the exact ciphertext read, never a newer foreground URL edit. */
   async bindSubscriptionUrl(record: UnboundSubscriptionUrl): Promise<void> {
     const provider = this.e2ee;
-    const generation = this.providerGeneration;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      record.isCurrent() &&
-      generation === this.providerGeneration &&
-      sessionCurrent();
+    const sessionCurrent = await this.captureSessionGuard();
+    const isCurrent = () => record.isCurrent() && sessionCurrent();
     if (!isCurrent()) throw new Error("Account session changed.");
     const opened = await provider.decryptJson(
       record.encryptedUrl,

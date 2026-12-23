@@ -22,6 +22,9 @@ import { HttpClient } from "../http-client";
 import { spyOnRequests } from "./spy-on-requests";
 
 class SealingProvider extends NoopE2eeProvider {
+  async captureSessionGuard() {
+    return () => true;
+  }
   async hasActiveSession() {
     return true;
   }
@@ -121,6 +124,9 @@ describe("resealEventAttributes", () => {
     const original = JSON.stringify(oldPayload);
     const stored = { ...event(id, original), encryptionKeyVersion: 2 };
     class MigratedProvider extends NoopE2eeProvider {
+      async captureSessionGuard() {
+        return () => true;
+      }
       async hasActiveSession() {
         return true;
       }
@@ -181,7 +187,7 @@ describe("resealEventAttributes", () => {
       encryptedContent: `sealed:${JSON.stringify({ title: "Gym", description: "Legs", color: "green" })}`,
       encryptionKeyVersion: 2,
       expectedEncryptedContent: stored,
-    });
+    }, { isCurrent: expect.any(Function) });
   });
 
   it("leaves an event it cannot open alone", async () => {
@@ -235,7 +241,10 @@ describe("upgradeStoredEncryption", () => {
     subscriptionsWithReadableNames?: string[];
     subscriptionsWithReadableUrls?: string[];
   }) {
+    const session = { current: true };
     return {
+      session,
+      captureSessionGuard: jest.fn(async () => () => session.current),
       resealRetainedContent: jest.fn(async () => undefined),
       getEncryptionUpgrades: jest.fn(async () => ({
         eventsWithReadableAttributes: [],
@@ -275,7 +284,7 @@ describe("upgradeStoredEncryption", () => {
         return true;
       }),
       sealPendingReminders: jest.fn(async () => true),
-      markEventContentBound: jest.fn(async () => undefined),
+      markEventContentBound: jest.fn(async (_isCurrent: () => boolean) => undefined),
       getSubscriptions: jest.fn(
         async () =>
           [
@@ -338,6 +347,18 @@ describe("upgradeStoredEncryption", () => {
       "b",
       "c",
     ]);
+    expect(api.markEventContentBound).not.toHaveBeenCalled();
+  });
+
+  it("never marks the account that signed in while the previous one's report was worked through", async () => {
+    const api = fakeApi({ eventsWithRetiredAccountKey: ["a"] });
+    api.resealEventAttributes.mockImplementation(async () => {
+      api.session.current = false;
+      return false;
+    });
+
+    await upgradeStoredEncryption(api);
+
     expect(api.markEventContentBound).not.toHaveBeenCalled();
   });
 

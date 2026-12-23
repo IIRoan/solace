@@ -1,6 +1,6 @@
 //! What an account still stores in an older form, by opaque id, for the client to re-seal in the background.
 
-use sea_orm::sea_query::Condition;
+use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{
     AccessMode, ColumnTrait, ConnectionTrait, EntityTrait, IsolationLevel, JoinType, QueryFilter,
     QueryOrder, QuerySelect, RelationTrait, Statement, TransactionTrait,
@@ -19,6 +19,9 @@ use crate::state::AppState;
 
 /// At most this many ids of each kind per report; the next start picks up the rest.
 const BATCH: u64 = 200;
+
+/// A changing order, so events that never open cannot fill every report and hide the ones that do.
+const ANY_ORDER: &str = "random()";
 
 pub async fn report(state: &AppState, user: &RouteUser) -> Result<EncryptionUpgrades, AppError> {
     // One snapshot, so a trash or restore between the live and trashed reads never makes both look empty.
@@ -71,11 +74,13 @@ async fn events_with_retired_account_key<C: ConnectionTrait>(
 ) -> Result<Vec<String>, sea_orm::DbErr> {
     db.query_all_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        r#"SELECT id FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL
+        format!(
+            r#"SELECT id FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL
              AND encryption_state = 'encrypted'
-             AND CASE WHEN encrypted_content IS JSON OBJECT
-                 THEN encrypted_content::jsonb -> 'version' = '1'::jsonb ELSE false END
-             ORDER BY id LIMIT $2"#,
+             AND {} = '1'::jsonb
+             ORDER BY {ANY_ORDER} LIMIT $2"#,
+            super::retained::event_generation("encrypted_content")
+        ),
         [user_id.into(), BATCH.into()],
     ))
     .await?
@@ -143,7 +148,7 @@ async fn events_with_readable_attributes<C: ConnectionTrait>(
                 .add(calendar_event::Column::Color.is_not_null())
                 .add(calendar_event::Column::CategoryId.is_not_null()),
         )
-        .order_by_asc(calendar_event::Column::Id)
+        .order_by_asc(Expr::cust(ANY_ORDER))
         .limit(BATCH)
         .into_tuple()
         .all(db)
@@ -163,7 +168,7 @@ async fn events_with_unbound_content<C: ConnectionTrait>(
         .filter(calendar_event::Column::EncryptionState.eq("encrypted"))
         .filter(calendar_event::Column::EncryptedContent.ne(""))
         .filter(calendar_event::Column::EncryptionKeyVersion.lt(BOUND_EVENT_CONTENT_VERSION))
-        .order_by_asc(calendar_event::Column::Id)
+        .order_by_asc(Expr::cust(ANY_ORDER))
         .limit(BATCH)
         .into_tuple()
         .all(db)
@@ -178,11 +183,15 @@ async fn trash_with_unbound_content<C: ConnectionTrait>(
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            r#"SELECT count(*) AS n FROM event_trash t WHERE t.user_id = $1 AND EXISTS (
-                   SELECT 1 FROM jsonb_array_elements(t.rows -> 'events') e
+            // Saved JSON may hold any value, so everything but the bound version counts.
+            format!(
+                r#"SELECT count(*) AS n FROM event_trash t WHERE t.user_id = $1 AND EXISTS (
+                   SELECT 1 FROM jsonb_array_elements({}) e
                    WHERE e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted'
                      AND coalesce(e ->> 'encrypted_content', '') <> ''
-                     AND (e ->> 'encryption_key_version')::int < $2)"#,
+                     AND e -> 'encryption_key_version' IS DISTINCT FROM to_jsonb($2::int))"#,
+                super::retained::trash_events()
+            ),
             [user_id.into(), BOUND_EVENT_CONTENT_VERSION.into()],
         ))
         .await?;

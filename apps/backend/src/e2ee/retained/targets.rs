@@ -34,24 +34,18 @@ pub(super) fn generation(kind: RetainedContentKind, column: &str) -> String {
     }
 }
 
-/// What the inventory reads: a Lists value is judged by its start, so a board of pictures is never loaded only to be counted.
-pub(super) fn claimed_generation(kind: RetainedContentKind, column: &str) -> String {
-    match kind {
-        RetainedContentKind::ListItem | RetainedContentKind::ListShareKey => {
-            started_generation(column)
-        }
-        _ => generation(kind, column),
-    }
-}
+/// How an inventory judges a value that can be large.
+pub(super) type Judge = fn(&str) -> String;
 
+/// Reads only the start, so an app that opens never makes the server load a board of pictures to count it.
 pub(super) fn started_generation(column: &str) -> String {
     format!(
         r#"CASE WHEN left({column}, 128) ~ '^\{{"version":[12],"algorithm":"AES-GCM","iv":"[A-Za-z0-9_-]+","ciphertext":"[A-Za-z0-9_-]' THEN to_jsonb(substr({column}, 12, 1)::int) END"#
     )
 }
 
-/// Anything but the closed envelope in its written field order is refused a replacement.
-fn written_generation(column: &str) -> String {
+/// Anything but the closed envelope in its written field order is refused a replacement and never counted as moved in the operator's totals.
+pub(super) fn written_generation(column: &str) -> String {
     format!(
         r#"CASE WHEN {column} ~ '^\{{"version":[12],"algorithm":"AES-GCM","iv":"[A-Za-z0-9_-]+","ciphertext":"[A-Za-z0-9_-]+"\}}$' THEN to_jsonb(substr({column}, 12, 1)::int) END"#
     )

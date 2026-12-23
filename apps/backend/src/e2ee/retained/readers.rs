@@ -111,13 +111,15 @@ pub async fn totals(db: &DatabaseConnection) -> Result<Value, AppError> {
         .into_tuple()
         .all(&snapshot)
         .await?;
-    let sources = sources();
+    // These totals decide what may be removed, so every value is read to its end.
+    let judge = targets::written_generation;
+    let sources = sources(judge);
     let mut content: BTreeMap<String, [i64; 3]> = BTreeMap::new();
     let mut readers: BTreeMap<String, [i64; 2]> = BTreeMap::new();
     // A mailbox can be linked to no account, so those vaults are counted after every account's.
     let owners = accounts.iter().map(|id| Some(id.as_str())).chain([None]);
     for owner in owners {
-        for count in inventory_counts(&snapshot, owner, &sources).await? {
+        for count in inventory_counts(&snapshot, owner, &sources, judge).await? {
             let sum = content.entry(count.kind).or_default();
             sum[0] += count.total;
             sum[1] += count.generation_one;

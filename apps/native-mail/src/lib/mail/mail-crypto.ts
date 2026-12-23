@@ -380,12 +380,14 @@ export async function decryptMailMessage(
 
 /** Which mail key opens each message, given its first bytes; the message itself is not decrypted. */
 export async function readKeyUse(starts: Uint8Array[]): Promise<MailStartUse[]> {
-  const { decryptionKeys } = await ensureVaultLoaded();
+  const vault = await ensureVaultLoaded();
   const uses: MailStartUse[] = [];
   for (const start of starts) {
-    uses.push(await readMailKeyUse(start, decryptionKeys, openpgp));
+    uses.push(await readMailKeyUse(start, vault.decryptionKeys, openpgp));
     // Opening a session key holds the JS thread, so touches get a turn between two of them.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    if (!isMailVaultCurrent(vault))
+      throw new Error("Mail encryption session changed.");
   }
   return uses;
 }

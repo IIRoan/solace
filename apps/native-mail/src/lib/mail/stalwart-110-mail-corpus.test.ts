@@ -625,4 +625,8 @@ it("tells which vault key opens a message from its first bytes", async () => {
   await expect(readKeyUse(starts)).resolves.toEqual(["current", "not_encrypted"]);
   await loadKey("unrelated", ["ecc"]);
   await expect(readKeyUse(starts)).resolves.toEqual(["older", "not_encrypted"]);
+
+  const stopped = readKeyUse([start, start, start]);
+  setTimeout(clearVaultCache, 0);
+  await expect(stopped).rejects.toThrow("Mail encryption session changed.");
 });

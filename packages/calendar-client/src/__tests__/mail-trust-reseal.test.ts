@@ -74,8 +74,15 @@ async function setup() {
       }),
     });
   };
+  const snapshot = () => ({ row: store.row, records: new Map(store.records) });
+  const restore = ({ row, records }: ReturnType<typeof snapshot>) => {
+    store.row = row;
+    store.records.clear();
+    records.forEach((value, id) => store.records.set(id, value));
+  };
   const old = device(retired, "phone");
   await old.ensureRecipient(ALICE, "PUBLIC-A");
+  const older = snapshot();
   await old.reviewExternalSigner(
     OUTSIDE,
     { fingerprint: "B".repeat(40), publicKeyArmored: "PUBLIC-B" },
@@ -86,19 +93,22 @@ async function setup() {
   write.mockClear();
   return {
     anchors,
+    older,
+    restore,
+    sealOld: async (value: unknown, aad: string) =>
+      JSON.stringify(await crypto.encryptJsonPayload(retired, value, aad)),
     store,
     write,
     phone: device(current, "phone"),
     laptop: device(current, "laptop"),
+    newDevice: device(current, "tablet"),
     retiredOnly: device(retired, "phone"),
   };
 }
 
 it("moves saved keys and both devices' revision marks off the retired account key", async () => {
   const { anchors, store, write, phone, laptop } = await setup();
-  const replayed = store.row;
-  const replayedRecords = new Map(store.records);
-  expect(versionOf(replayed)).toBe(1);
+  expect(versionOf(store.row)).toBe(1);
 
   await phone.resealHistory();
 
@@ -116,17 +126,23 @@ it("moves saved keys and both devices' revision marks off the retired account ke
   await laptop.renewRevisionMark();
   expect(versionOf(anchors.get("laptop"))).toBe(2);
   expect(await laptop.lookupVerificationKey(ALICE)).toBe("PUBLIC-A");
+});
 
-  // A server that puts the old history back is refused on both devices, and nothing freshens it.
-  store.row = replayed;
-  store.records.clear();
-  replayedRecords.forEach((value, id) => store.records.set(id, value));
+it("never lets a restored older history pass for the newest one, also after a device without a mark re-sealed it", async () => {
+  const { older, restore, store, phone, laptop, newDevice } = await setup();
+  await phone.resealHistory();
+  restore(older);
+  await expect(phone.resealHistory()).rejects.toMatchObject({
+    problem: { kind: "rollback" },
+  });
+  expect(store.row).toBe(older.row);
+
+  await newDevice.resealHistory();
+  expect(versionOf(store.row)).toBe(2);
   for (const client of [phone, laptop])
-    await expect(client.resealHistory()).rejects.toMatchObject({
+    await expect(client.hasExternalSigner(OUTSIDE)).rejects.toMatchObject({
       problem: { kind: "rollback" },
     });
-  expect(store.row).toBe(replayed);
-  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it("leaves a newer change by another device in place and finishes on the next start", async () => {
@@ -157,12 +173,15 @@ it("never saves a replayed history as the newest one while this device cannot re
   expect(store.row).toBe(old);
 });
 
-it("moves every other saved key when one no longer opens, and leaves that one as it is", async () => {
+it("moves every other saved key when a large one no longer opens, and leaves that one as it is", async () => {
   const { store, write, phone } = await setup();
   const [damaged] = store.records.keys();
   if (!damaged) throw new Error("Missing saved key");
   const payload = parseEncryptedJsonPayload(store.records.get(damaged) ?? "");
-  const ciphertext = JSON.stringify({ ...payload, ciphertext: "damaged" });
+  const ciphertext = JSON.stringify({
+    ...payload,
+    ciphertext: "damaged".repeat(160_000),
+  });
   store.records.set(damaged, ciphertext);
 
   await phone.resealHistory();
@@ -173,6 +192,31 @@ it("moves every other saved key when one no longer opens, and leaves that one as
   expect(versionOf(store.row)).toBe(2);
   expect([...store.records.values()].map(versionOf).sort()).toEqual([1, 2]);
   expect(await phone.hasSavedKey([ALICE])).toBe(true);
+});
+
+it("moves an earlier history whose keys sit in the directory, a damaged one included", async () => {
+  const { sealOld, store, newDevice } = await setup();
+  const pin = (email: string, name: string, publicKeyArmored: string) => ({
+    email,
+    fingerprint: FINGERPRINTS[name],
+    publicKeyArmored,
+    revision: 1,
+    firstSeen: "2026-01-01T00:00:00.000Z",
+  });
+  const pins = [
+    pin(ALICE, "PUBLIC-A", "PUBLIC-A"),
+    pin("carol@solace.test", "PUBLIC-B", "DAMAGED"),
+  ];
+  store.records.clear();
+  store.row = `mt1.${await sealOld({ version: 1, revision: 2, pins }, "mail-trust:v1:user-a")}`;
+
+  await newDevice.resealHistory();
+
+  expect([store.row, ...store.records.values()].map(versionOf)).toEqual([2, 2, 2]);
+  expect(await newDevice.lookupVerificationKey(ALICE)).toBe("PUBLIC-A");
+  await expect(
+    newDevice.lookupVerificationKey("carol@solace.test"),
+  ).rejects.toMatchObject({ problem: { kind: "unavailable" } });
 });
 
 it("writes nothing from a session that only holds the retired key", async () => {

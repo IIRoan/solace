@@ -7,7 +7,8 @@ import { countMailKeyUse, type MailKeyUseCount } from "../mail-key-use";
 
 type Stored = {
   id: string;
-  kind: "plain" | "sealed" | "inline";
+  /** `nested` keeps its encrypted layer beside a readable text, and `later` its encrypted text after one. */
+  kind: "plain" | "sealed" | "inline" | "nested" | "later";
   use: MailStartUse;
   /** What an encrypted file attached beside the text needs. */
   file?: MailStartUse;
@@ -36,35 +37,47 @@ function mailbox(initial: Stored[]) {
           state: "s0",
           list: stored
             .filter(({ id }) => ids.includes(id))
-            .map(({ id, kind, use, file }) => ({
-              id,
-              attachments: file
-                ? [{ name: "plan.pgp", type: "application/octet-stream", blobId: `f-${id}` }]
-                : [],
-              bodyStructure:
-                kind === "sealed"
-                  ? {
-                      type: "multipart/encrypted",
-                      subParts: [
-                        { type: "application/pgp-encrypted", blobId: `v-${id}` },
-                        { type: "application/octet-stream", blobId: `b-${id}` },
-                      ],
-                    }
-                  : { type: "text/plain" },
-              textBody: [{ partId: "1" }],
-              bodyValues: {
-                "1": {
-                  value:
-                    kind === "inline" ? `-----BEGIN PGP MESSAGE-----${use}` : "Invented",
+            .map(({ id, kind, use, file }) => {
+              const layer = {
+                type: "multipart/encrypted",
+                subParts: [
+                  { type: "application/pgp-encrypted", blobId: `v-${id}` },
+                  { type: "application/octet-stream", blobId: `b-${id}` },
+                ],
+              };
+              const text = { type: "text/plain" };
+              const armored = { value: `-----BEGIN PGP MESSAGE-----${use}` };
+              return {
+                id,
+                attachments: [
+                  ...(file
+                    ? [{ name: "plan.pgp", type: "application/octet-stream", blobId: `f-${id}` }]
+                    : []),
+                  ...(kind === "nested" ? layer.subParts : []),
+                ],
+                bodyStructure:
+                  kind === "sealed"
+                    ? layer
+                    : kind === "nested"
+                      ? { type: "multipart/mixed", subParts: [text, layer] }
+                      : text,
+                textBody: [
+                  { partId: "1", ...text },
+                  { partId: "2", ...text },
+                ],
+                bodyValues: {
+                  "1": kind === "inline" ? armored : { value: "Invented" },
+                  "2": kind === "later" ? armored : { value: "Invented" },
                 },
-              },
-            })),
+              };
+            }),
         };
       case "Blob/get":
         return {
           list: stored
             .flatMap(({ id, use, file }) => [
               { id: `b-${id}`, use },
+              { id: `v-${id}`, use: "not_encrypted" },
               ...(file ? [{ id: `f-${id}`, use: file }] : []),
             ])
             .filter(({ id }) => ids.includes(id))
@@ -144,6 +157,17 @@ describe("counting which mail still needs an earlier key", () => {
       { id: "3", kind: "sealed", use: "current", file: "unknown" },
     ]);
     expect(await count(box)).toEqual({ total: 3, older: 1, unknown: 1, complete: true });
+  });
+
+  it("finds ciphertext beside or after readable text", async () => {
+    const box = mailbox([
+      { id: "1", kind: "nested", use: "older" },
+      { id: "2", kind: "nested", use: "current" },
+      { id: "3", kind: "nested", use: "not_encrypted" },
+      { id: "4", kind: "later", use: "older" },
+      { id: "5", kind: "later", use: "current" },
+    ]);
+    expect(await count(box)).toEqual({ total: 5, older: 2, unknown: 1, complete: true });
   });
 
   it("leaves out mail deleted during the count", async () => {

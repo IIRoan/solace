@@ -2,9 +2,11 @@ import { base64ToBytes } from "@workspace/calendar-core/byte-encoding";
 import {
   chunkArray,
   classifyMessageEncryption,
+  containsArmoredPgpMessage,
   extractMessageBodies,
   extractPgpMimeCiphertextBlobId,
   isPgpAttachment,
+  type JmapBodyStructure,
   type JmapEmailMessage,
   type JmapMethodCallLike,
   type MailKeyUse,
@@ -80,24 +82,41 @@ async function allMessages({ accountId, call }: Input) {
   }
 }
 
+/** The ciphertext of every PGP/MIME layer, one nested beside other parts included; null when it names no blob. */
+function sealedLayers(part: JmapBodyStructure | undefined): (string | null)[] {
+  return part?.type?.toLowerCase() === "multipart/encrypted"
+    ? [extractPgpMimeCiphertextBlobId(part)]
+    : (part?.subParts ?? []).flatMap(sealedLayers);
+}
+
 /** Every place a message keeps ciphertext, because its text and its encrypted files can need different keys. */
 function ciphertext(message: JmapEmailMessage): {
-  text?: string;
-  blobIds: string[];
-  pgpMime: boolean;
+  texts: string[];
+  layers: (string | null)[];
+  files: string[];
 } {
-  const encryption = classifyMessageEncryption(message);
-  if (encryption === "plain") return { blobIds: [], pgpMime: false };
-  const sealed = extractPgpMimeCiphertextBlobId(message.bodyStructure);
-  const files = (message.attachments ?? []).flatMap((part) =>
-    isPgpAttachment(part) && part.blobId ? [part.blobId] : [],
+  // The reader opens only the first text, but a later one still needs its key.
+  const texts = [
+    extractMessageBodies(message).text,
+    ...(message.textBody ?? [])
+      .slice(1)
+      .map(({ partId, type }) =>
+        partId && type?.toLowerCase() === "text/plain"
+          ? message.bodyValues?.[partId]?.value
+          : null,
+      ),
+  ].filter(
+    (text): text is string => Boolean(text) && containsArmoredPgpMessage(text),
   );
   return {
-    blobIds: [...(sealed ? [sealed] : []), ...files],
-    pgpMime: encryption === "pgp_mime",
-    ...(encryption === "inline_pgp"
-      ? { text: extractMessageBodies(message).text ?? "" }
-      : {}),
+    texts,
+    layers: sealedLayers(message.bodyStructure),
+    files:
+      classifyMessageEncryption(message) === "plain"
+        ? []
+        : (message.attachments ?? []).flatMap((part) =>
+            isPgpAttachment(part) && part.blobId ? [part.blobId] : [],
+          ),
   };
 }
 
@@ -175,17 +194,26 @@ async function pageUse(input: Input, ids: string[]) {
   }));
   const blobs = await blobUse(
     input,
-    sources.flatMap(({ blobIds }) => blobIds),
+    sources.flatMap(({ layers, files }) =>
+      [...layers, ...files].filter((id): id is string => id !== null),
+    ),
   );
   const found = new Map<string, MailKeyUse>();
-  for (const { id, text, blobIds, pgpMime } of sources) {
-    const uses: (MailStartUse | undefined)[] = blobIds.map((id) => blobs.get(id));
-    if (text !== undefined) {
-      const [answer] = await input.readUse([new TextEncoder().encode(text)]);
-      uses.push(answer === "current" || answer === "older" ? answer : "unknown");
+  for (const { id, texts, layers, files } of sources) {
+    // A layer that says it is encrypted but shows no recipients cannot be cleared; a file may just carry the name.
+    const uses: (MailStartUse | undefined)[] = [
+      ...layers.map((layer) => (layer && blobs.get(layer)) || "unknown"),
+      ...files.map((file) => blobs.get(file)),
+    ];
+    if (texts.length > 0) {
+      const answers = await input.readUse(
+        texts.map((text) => new TextEncoder().encode(text)),
+      );
+      for (const answer of answers)
+        uses.push(
+          answer === "current" || answer === "older" ? answer : "unknown",
+        );
     }
-    // Mail that says it is encrypted but shows no recipients cannot be cleared.
-    if (pgpMime && !uses.some(Boolean)) uses.push("unknown");
     found.set(
       id,
       uses.includes("unknown")

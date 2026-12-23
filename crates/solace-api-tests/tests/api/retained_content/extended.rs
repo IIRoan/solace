@@ -1,6 +1,7 @@
 //! Feed, trash and compact reminder writes preserve identities and every non-ciphertext field.
 
 use super::*;
+use crate::encryption_upgrades::upgrades;
 use crate::event_fixtures::{FUTURE_END, FUTURE_START, create_event, encrypted_event};
 use solace_api_types::e2ee::RetainedContent;
 
@@ -431,6 +432,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             (1, 0, 1)
         );
         assert_eq!(unbound_trash(&report), (1, 1));
+        assert_eq!(upgrades(&mut owner).await.trash_with_unbound_content, 1);
         assert!(
             !report
                 .batch
@@ -459,6 +461,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .execute(&app.db)
             .await
             .expect("malformed saved arrays");
+        upgrades(&mut owner).await;
         let report = inventory(&mut owner).await;
         assert_eq!(unbound_trash(&report), (1, 1));
         for kind in ["trashEvents", "trashedReminders"] {

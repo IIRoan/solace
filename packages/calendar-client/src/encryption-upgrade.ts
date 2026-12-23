@@ -6,6 +6,7 @@ const BATCH_SIZE = 4;
 
 type UpgradeApi = Pick<
   CalendarApiService,
+  | "captureSessionGuard"
   | "getEncryptionUpgrades"
   | "resealRetainedContent"
   | "ensureSealedUserSettings"
@@ -92,6 +93,7 @@ async function bindSubscriptionUrls(api: UpgradeApi): Promise<boolean> {
 export async function upgradeStoredEncryption(
   api: UpgradeApi,
 ): Promise<boolean> {
+  const isCurrent = await api.captureSessionGuard();
   const report = await api.getEncryptionUpgrades();
   const settingsSealed = report.unsealedSettings
     ? await api.ensureSealedUserSettings().catch(() => false)
@@ -109,13 +111,15 @@ export async function upgradeStoredEncryption(
   ];
   await inBatches(resealed, (id) => api.resealEventAttributes(id));
   const urlsBound = await bindSubscriptionUrls(api).catch(() => false);
+  // Another account signed in meanwhile, which this report says nothing about.
+  if (!isCurrent()) return settingsSealed;
   // Once nothing unbound is left, trash and feed URLs included, unbound content is refused here and on the account's other devices.
   if (
     report.eventsWithUnboundContent.length === 0 &&
     report.trashWithUnboundContent === 0 &&
     urlsBound
   ) {
-    await api.markEventContentBound().catch(() => undefined);
+    await api.markEventContentBound(isCurrent).catch(() => undefined);
   }
   await inBatches(report.eventsWithUnsealedReminders, (id) =>
     api.sealPendingReminders(id),
