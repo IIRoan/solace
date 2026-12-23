@@ -1,7 +1,11 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { RecurrenceEditScope } from "@workspace/calendar-core";
+import {
+  getOperationWarningMessages,
+  type RecurrenceEditScope,
+} from "@workspace/calendar-core";
 import type { MoveRecurringCalendarEvent } from "@workspace/ui/components/calendar";
+import { toast } from "@workspace/ui/lib/toast";
 
 import {
   findEventInCache,
@@ -35,7 +39,8 @@ export function useRecurringMovePrompt(
     });
     if (!scope) return false;
 
-    await editRecurringEvent({ event, scope, updates: update });
+    const moved = await editRecurringEvent({ event, scope, updates: update });
+    for (const message of getOperationWarningMessages(moved)) toast.warning(message);
     return true;
   };
 

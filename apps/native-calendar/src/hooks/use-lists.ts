@@ -3,7 +3,7 @@ import {
   DEFAULT_LISTS_PREFERENCES,
   getErrorMessage,
   groupListIdeas,
-  isApiError,
+  isEventNotFoundError,
   listEventSeed,
   listPlanDraft,
   listDateShared,
@@ -119,7 +119,7 @@ export function useNativeListEventSheet() {
       .then(
         () => true,
         (error: unknown) => {
-          if (isApiError(error) && error.statusCode === 404) return false;
+          if (isEventNotFoundError(error)) return false;
           throw error;
         },
       );

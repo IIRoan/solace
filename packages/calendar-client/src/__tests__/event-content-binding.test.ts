@@ -195,6 +195,15 @@ describe("event content binding", () => {
     await expect(service.editRecurringEvent("series", edit)).resolves.toMatchObject({ id: edit.newEventId });
     expect(put.mock.calls.map(([path]) => path)).toEqual(["/api/recurring/event/series", `/api/events/${edit.newEventId}`]);
 
+    // One occurrence never repeats by itself, although the editor sends the series' rule along.
+    const rule = "FREQ=WEEKLY";
+    for (const [editScope, sent] of [["this_only", undefined], ["this_and_future", rule]] as const) {
+      const again = setup({ series, [edit.newEventId]: child });
+      again.put.mockRejectedValueOnce(conflict);
+      await again.service.editRecurringEvent("series", { ...edit, editScope, updates: { ...edit.updates, recurrence: rule } });
+      expect((again.put.mock.calls.at(-1)?.[1] as { recurrence?: string }).recurrence).toBe(sent);
+    }
+
     // Without a row under its id, the conflict is about something else.
     const other = setup({ series });
     other.get.mockImplementation(async (path: string) => {
@@ -298,6 +307,24 @@ describe("event content binding", () => {
       expect(body.updates.participants).toEqual([person]);
       await expect(opened(body.newEventId, body.updates)).resolves.toMatchObject({ attendees, ...(released ? { invited: [guest.email] } : {}) });
       expect(edited.warnings?.map(({ code }) => code)).toEqual(released ? undefined : ["guests_not_emailed"]);
+    });
+
+    it.each([
+      ["this_only", [guest], ["guests_not_emailed"]],
+      ["this_and_future", [guest], ["guests_not_emailed"]],
+      ["this_and_future", [], undefined],
+    ] as const)("says that a change of only the times (%s) left the guests it copied without an email", async (editScope, people, codes) => {
+      const { put, service } = setup({ series: await seal("series") });
+      const organizer = { email: "owner@solace.test", role: "organizer" as const };
+      put.mockResolvedValue({ ...stored({ id: "child" }), participants: [organizer, ...people] } as never);
+
+      const moved = await service.editRecurringEvent("series", {
+        editScope,
+        occurrenceDate: "2099-03-09T09:00:00.000Z",
+        updates: { start: "2099-03-09T14:00:00.000Z", end: "2099-03-09T15:00:00.000Z" },
+      });
+
+      expect(moved.warnings?.map(({ code }) => code)).toEqual(codes);
     });
   });
 

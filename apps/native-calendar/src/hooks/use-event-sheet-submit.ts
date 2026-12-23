@@ -21,6 +21,9 @@ import {
 const EVENT_UNAVAILABLE_NOTICE =
   "This event isn't loaded, so your changes aren't saved yet. Check your connection and try again.";
 
+// Zero would make the cache restart its timer without end while the change waits.
+const FORGET_AFTER_MS = 1000;
+
 /** Counts a failed event as unsaved work, so signing out asks first, until the result is called. */
 function holdUnsavedEvent(queryClient: QueryClient): () => void {
   let release: () => void = () => undefined;
@@ -29,10 +32,21 @@ function holdUnsavedEvent(queryClient: QueryClient): () => void {
   });
   queryClient
     .getMutationCache()
-    .build(queryClient, { mutationFn: () => waiting, networkMode: "always", gcTime: 0 })
+    .build(queryClient, { mutationFn: () => waiting, networkMode: "always", gcTime: FORGET_AFTER_MS })
     .execute(undefined)
     .catch(() => undefined);
   return release;
+}
+
+/** What was typed into an event that is gone, to save as a new one; saving would mail every guest, so only those added just now stay. */
+function draftOfGoneEvent({ fields }: EventFormSubmission): EventSheetDraft {
+  const participants = fields.participants.filter((guest) => guest.invite);
+  const leavesGuestsOut = fields.participants.some((guest) => !guest.invite && guest.role !== "organizer");
+  const error = "This event is no longer available. Save to add it as a new event";
+  return {
+    fields: { ...fields, participants },
+    error: leavesGuestsOut ? `${error}, and invite its guests again.` : `${error}.`,
+  };
 }
 
 /** Closes the sheet at once and saves behind it; a save that fails offers back exactly what was typed. */
@@ -122,20 +136,24 @@ export function useEventSheetSubmit({
         editScope,
         newEventId,
         onSaved: editing?.onSaved,
-        onFailed: (error, neverStored) =>
-          offer(
-            neverStored
-              ? { type: "create", eventId: event.id, onSaved: editing?.onSaved, draft: draftOf(error) }
-              : {
-                  type: "edit",
-                  eventId: event.id,
-                  scope: editScope,
-                  newEventId,
-                  onSaved: editing?.onSaved,
-                  onDeleted: editing?.onDeleted,
-                  draft: draftOf(error),
-                },
-          ),
+        onFailed: (error, missing) => {
+          const onSaved = editing?.onSaved;
+          if (missing === "never-stored") {
+            offer({ type: "create", eventId: event.id, onSaved, draft: draftOf(error) });
+          } else if (missing === "deleted") {
+            offer({ type: "create", eventId: newClientEntityId(), onSaved, draft: draftOfGoneEvent(submission) });
+          } else {
+            offer({
+              type: "edit",
+              eventId: event.id,
+              scope: editScope,
+              newEventId,
+              onSaved,
+              onDeleted: editing?.onDeleted,
+              draft: draftOf(error),
+            });
+          }
+        },
       });
     },
     [mode, event, openedAt, editScope, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],

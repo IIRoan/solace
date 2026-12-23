@@ -250,11 +250,13 @@ const GUESTS_NOT_EMAILED: OperationWarning = {
 /** An occurrence that became an event of its own reaches only invited guests; the rest are named by the server alone. */
 function warnOfGuestsLeftOut(
   event: WithOperationWarnings<CalendarEvent>,
-  participants: UpdateEventRequest["participants"],
+  edited: UpdateEventRequest["participants"],
 ): WithOperationWarnings<CalendarEvent> {
+  // A change of only the times names no guests, but the new event still takes over those of the series.
+  const participants = edited ?? event.participants;
   const isLeavingGuestsOut =
     participants?.some((guest) => guest.role !== "organizer") &&
-    !participants.some((guest) => guest.invite);
+    !edited?.some((guest) => guest.invite);
   return isLeavingGuestsOut
     ? { ...event, warnings: [...(event.warnings ?? []), GUESTS_NOT_EMAILED] }
     : event;
@@ -2062,7 +2064,10 @@ export class CalendarApiService {
       if (!newEventId || !stored) throw failure;
       // That try can have ended before its guests were stored; the server mails only those it did not have yet.
       const invited = request.updates.invited ?? stored.invited;
-      const inviting = invitingGuests(request.updates, (email) => Boolean(invited?.includes(email)));
+      const { recurrence: _rule, ...content } = request.updates;
+      // The server never repeats a single occurrence, but it would repeat the event that occurrence has become.
+      const updates = request.editScope === "this_only" ? content : request.updates;
+      const inviting = invitingGuests(updates, (email) => Boolean(invited?.includes(email)));
       return warnOfGuestsLeftOut(
         await this.updateEvent(newEventId, inviting),
         inviting.participants,
