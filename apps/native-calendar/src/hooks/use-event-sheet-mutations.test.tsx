@@ -211,16 +211,53 @@ describe("useCreateEventMutation", () => {
   });
 
   it("never writes over an event another device already made under a date's shared id", async () => {
-    // Stored and deleted again here first: only an unfinished create may take the event over.
-    mockApi.createEvent.mockResolvedValueOnce({ ...event, id: "date-1" });
-    await act(async () => probe.create.mutateAsync({ ...draft, eventId: "date-1" }));
-    mockApi.updateEvent.mockClear();
     mockApi.createEvent.mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
-    const write = { ...draft, eventId: "date-1" };
+    await act(async () => probe.create.mutateAsync({ ...draft, eventId: "date-1", sharedId: true }).catch(() => undefined));
+    expect(mockApi.updateEvent).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("already in your calendar"), "never-stored");
+  });
+
+  it("saves the second of two failed versions of a new event over the first", async () => {
+    mockApi.createEvent.mockRejectedValueOnce(refusal(0, "", "offline")).mockResolvedValueOnce({ ...event, id: "new-1" });
+    await act(async () => probe.create.mutateAsync(draft).catch(() => undefined));
+    await act(async () => probe.create.mutateAsync(draft));
+    mockApi.createEvent.mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
+    mockApi.updateEvent.mockResolvedValue({ ...event, id: "new-1", title: "Newer" });
+    await act(async () => probe.create.mutateAsync({ ...draft, request: { ...draft.request, title: "Newer" } }));
+    expect(mockApi.updateEvent).toHaveBeenCalledWith("new-1", expect.objectContaining({ title: "Newer" }));
+  });
+
+  it("does not take another device's event for its own lost try when both know the id", async () => {
+    mockApi.createEvent.mockRejectedValueOnce(refusal(0, "", "offline")).mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
+    const write = { ...draft, eventId: "date-2", sharedId: true };
     await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
     await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
     expect(mockApi.updateEvent).not.toHaveBeenCalled();
     expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("already in your calendar"), "never-stored");
+  });
+
+  it("sends no change made meanwhile to the event another device has under the id", async () => {
+    const server = held<CalendarEvent>();
+    mockApi.createEvent.mockReturnValue(server.answer);
+    await act(async () => probe.create.mutate({ ...draft, eventId: "date-3", sharedId: true }));
+    const optimistic = shown("date-3");
+    if (!optimistic) throw new Error("The new event is not on screen");
+    await act(async () => {
+      void probe.drag.moveEvent({ eventId: "date-3", start: at(14).toISOString(), end: at(15).toISOString(), resized: false });
+      probe.update.mutate({ ...editOf({ title: "Later" }), event: optimistic });
+      probe.remove.mutate({ event: optimistic });
+    });
+    await act(async () => server.reject(refusal(409, "CONFLICT", "Resource already exists")));
+    await settle();
+    expect(mockApi.updateEvent).not.toHaveBeenCalled();
+    expect(mockApi.deleteEvent).not.toHaveBeenCalled();
+    expect(onFailed.mock.calls.map(([, missing]) => missing)).toEqual(["never-stored", "never-stored"]);
+    expect(hasPendingEventWrites()).toBe(false);
+
+    // Once those settled, the event that is really there can be changed like any other.
+    mockApi.updateEvent.mockResolvedValue({ ...event, id: "date-3" });
+    await act(async () => probe.update.mutateAsync({ ...editOf({ title: "Later" }), event: { ...event, id: "date-3" } }));
+    expect(mockApi.updateEvent).toHaveBeenCalledTimes(1);
   });
 });
 

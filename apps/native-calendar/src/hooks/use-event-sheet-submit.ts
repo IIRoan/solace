@@ -3,7 +3,6 @@ import { Alert } from "react-native";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   newClientEntityId,
-  resolveRecurringEventTarget,
   type CalendarEvent,
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
@@ -62,6 +61,7 @@ export function useEventSheetSubmit({
   event,
   openedAt,
   editScope,
+  ownRow,
   onDismiss,
   onReopen,
 }: {
@@ -69,6 +69,8 @@ export function useEventSheetSubmit({
   event?: CalendarEvent;
   openedAt: number;
   editScope?: RecurrenceEditScope;
+  /** The form was opened on an occurrence that had its own row, so a rule in it was chosen there. */
+  ownRow: boolean;
   onDismiss: () => void;
   /** `keepWaiting` puts the offer back when another open form is kept instead. */
   onReopen: (mode: EventSheetMode, keepWaiting: () => void) => void;
@@ -92,8 +94,7 @@ export function useEventSheetSubmit({
 
   return useCallback(
     (submitted: EventFormSubmission) => {
-      const isOwnRow = event?.id === mode?.eventId && !!resolveRecurringEventTarget(event)?.detachedEventId;
-      const submission = editScope === "this_only" && !isOwnRow ? withoutSeriesRule(submitted) : submitted;
+      const submission = editScope === "this_only" && !ownRow ? withoutSeriesRule(submitted) : submitted;
       const offer = (draftMode: EventSheetMode) => {
         const release = holdUnsavedEvent(queryClient);
         const reopen = () => {
@@ -122,6 +123,7 @@ export function useEventSheetSubmit({
         createEvent({
           ...submission,
           eventId,
+          sharedId: mode.sharedId,
           onSaved: mode.onSaved,
           onFailed: (error) => offer({ ...mode, eventId, draft: draftOf(error) }),
         });
@@ -148,11 +150,11 @@ export function useEventSheetSubmit({
         onFailed: (error, missing) => {
           const onSaved = editing?.onSaved;
           if (missing === "never-stored") {
-            offer({ type: "create", eventId: event.id, onSaved, draft: draftOf(error) });
+            offer({ type: "create", eventId: event.id, onSaved, draft: { fields: submitted.fields, error } });
           } else if (missing === "deleted") {
             // A date of a list finds its event only under the id it already had.
             const eventId = onSaved ? event.id : newClientEntityId();
-            offer({ type: "create", eventId, onSaved, draft: draftOfGoneEvent(submission) });
+            offer({ type: "create", eventId, sharedId: !!onSaved, onSaved, draft: draftOfGoneEvent(submission) });
           } else {
             offer({
               type: "edit",
@@ -167,6 +169,6 @@ export function useEventSheetSubmit({
         },
       });
     },
-    [mode, event, openedAt, editScope, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
+    [mode, event, openedAt, editScope, ownRow, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
   );
 }

@@ -122,12 +122,20 @@ jest.mock("./EventSheetForm", () => ({
       end: draft?.end ?? new Date(event?.end ?? 0).toISOString(),
     }));
     const [title, setTitle] = useState(seed.title);
+    const [recurrenceRule, setRule] = useState(() => (draft ? draft.recurrenceRule : JSON.parse(event?.recurrence ?? "null")));
     useImperativeHandle(ref, () => ({
       isDirty: () => title !== seed.title,
       submit: () =>
         onSubmit({
-          fields: { ...seed, title } as EventFormFields,
-          request: { title, calendarId: "cal-1", timezone: "UTC", start: seed.start, end: seed.end } as CreateEventRequest,
+          fields: { ...seed, title, recurrenceRule } as EventFormFields,
+          request: {
+            title,
+            calendarId: "cal-1",
+            timezone: "UTC",
+            start: seed.start,
+            end: seed.end,
+            recurrence: recurrenceRule ? JSON.stringify(recurrenceRule) : null,
+          } as CreateEventRequest,
           reminders: [],
         }),
     }));
@@ -135,6 +143,7 @@ jest.mock("./EventSheetForm", () => ({
       <form>
         {`form ${title} ${seed.start.slice(8, 13)} [${serverErrors.join()}]`}
         <button name="type" type="button" onClick={() => setTitle(mockTyped)} />
+        <button name="repeat" type="button" onClick={() => setRule({ frequency: "monthly", interval: 1 })} />
       </form>
     );
   },
@@ -739,6 +748,31 @@ it("leaves a later move alone when an older Undo is tapped", async () => {
   await pressToast("Undo", 0);
   expect(sent).toEqual([]);
   expect(timesOnScreen()).toEqual(["10T14", "12T14", "17T08"]);
+});
+
+describe("while one occurrence is being moved to a row of its own", () => {
+  const savedRule = () => mockServer.updateEvent.mock.calls.at(-1)?.[1].recurrence;
+
+  it("does not repeat that row with the rule a form opened before it started from", async () => {
+    await showCalendar("weekly");
+    await open({ type: "view", eventId: occurrence(10) });
+    await press("edit", "this-only", "type");
+    await move(occurrence(10), at(11), "this_only");
+    await press("save");
+    expect(sent.at(-1)?.slice(0, 3)).toEqual(["update", expect.stringMatching(/^row-/), "Typed"]);
+    expect(savedRule()).toBeUndefined();
+  });
+
+  it("repeats that row with a rule chosen in a form opened after it", async () => {
+    await showCalendar("weekly");
+    held.add("write");
+    await move(occurrence(10), at(11), "this_only");
+    await open({ type: "view", eventId: occurrence(10) });
+    held.clear();
+    await answer("write");
+    await press("edit", "this-only", "repeat", "save");
+    expect(savedRule()).toBe(JSON.stringify({ frequency: "monthly", interval: 1 }));
+  });
 });
 
 it("does not save an open form while its series is being changed", async () => {
