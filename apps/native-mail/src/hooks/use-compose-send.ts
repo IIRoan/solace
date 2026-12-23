@@ -7,6 +7,8 @@ import {
   isEarlierVersionSent,
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
+  MailRecipientsRefusedError,
+  refusedRecipientsNotice,
   buildReplyContext,
   canSendCompose,
   extractComposeInlineImages,
@@ -169,7 +171,8 @@ export function useComposeSend({
       forgetOutgoingMessage(sendScope);
       discardMailSendAttempt(sendScope);
     });
-    toast(sent?.toast ?? "Couldn't send your message.", "error", {
+    const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
+    toast(sent?.toast ?? refused ?? "Couldn't send your message.", "error", {
       duration: null,
       action: { label: "Open", onPress: open },
       onDismiss: ifWaiting(() => confirmDismiss({ sent, saved, hasAttachments: attachments.length > 0 }, open, dismiss)),
@@ -339,7 +342,9 @@ export function useComposeSend({
         // A dropped connection leaves the answer unknown; the same scope only looks the submission up, never sends twice.
         .catch((err: unknown) => {
           if (!isUnconfirmedMailSend(err)) throw err;
-          return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => { throw isEarlierVersionSent(again) ? again : err; });
+          return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => {
+            throw isEarlierVersionSent(again) || again instanceof MailRecipientsRefusedError ? again : err;
+          });
         })
         .then((receipt) => {
           clearTimeout(sendingNotice);
@@ -376,6 +381,7 @@ export function useComposeSend({
           } else {
             toast(sentMessage);
           }
+          if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
         });
     };
     const sendAndReport = () =>

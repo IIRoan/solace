@@ -213,6 +213,8 @@ export type SentJmapMessage = {
   emailId: string;
   threadId: string | null;
   submissionId: string;
+  /** Who the server refused while it queued the message for everyone else; no bounce tells the sender. */
+  refusedRecipients?: string[];
 };
 
 const MAIL_CAPABILITIES = [
@@ -388,8 +390,10 @@ const submissionRefusalSchema = z.object({
 const draftUpdateSchema = z.object({ updated: z.record(z.string(), z.unknown()).nullish() });
 
 const sendSubmissionResultSchema = z.object({
-  created: z.object({ s1: z.object({ id: z.string().min(1) }) }),
+  created: z.object({ s1: z.object({ id: z.string().min(1), undoStatus: z.string().nullish() }) }),
 });
+const deliveryStatusSchema = z.record(z.string(), z.object({ delivered: z.string(), smtpReply: z.string().nullish() }));
+const deliveryStatusResultSchema = z.object({ list: z.tuple([z.object({ deliveryStatus: deliveryStatusSchema })]) });
 const importResultSchema = z.object({
   created: sendEmailSetResultSchema.shape.created,
 });
@@ -692,6 +696,41 @@ export function isEarlierVersionSent(error: unknown): boolean {
   return error instanceof Error && error.message === EARLIER_VERSION;
 }
 
+function joinAddresses(addresses: string[]): string {
+  return addresses.length > 1 ? `${addresses.slice(0, -1).join(", ")} and ${addresses.at(-1)}` : addresses.join("");
+}
+
+/** Nothing was queued because the server refused every recipient, so sending again reaches nobody twice. */
+export class MailRecipientsRefusedError extends Error {
+  constructor(addresses: string[], temporary: boolean) {
+    super(
+      temporary
+        ? `Not sent: the mail server can't take mail for ${joinAddresses(addresses)} right now. Try again later.`
+        : `Not sent: the mail server refused ${joinAddresses(addresses)}. Check the ${addresses.length > 1 ? "addresses" : "address"} and send again.`,
+    );
+    this.name = "MailRecipientsRefusedError";
+  }
+}
+
+/** For a message that went out to its other recipients, which sending it again would reach twice. */
+export function refusedRecipientsNotice(addresses: string[]): string {
+  const several = addresses.length > 1;
+  return `${joinAddresses(addresses)} won't get this message because the mail server refused ${several ? "them" : "it"}. To try again, send it to ${several ? "those addresses" : "that address"} separately.`;
+}
+
+type RecipientRefusals = { addresses: string[]; everyone: boolean; temporary: boolean };
+
+/** Stalwart answers a submission as created even when it refused recipients; only their delivery status says so. */
+function readRecipientRefusals(status: z.infer<typeof deliveryStatusSchema> | null | undefined): RecipientRefusals {
+  const recipients = Object.entries(status ?? {});
+  const refused = recipients.filter(([, { delivered }]) => delivered === "no");
+  return {
+    addresses: refused.map(([address]) => address),
+    everyone: refused.length > 0 && refused.length === recipients.length,
+    temporary: refused.every(([, { smtpReply }]) => smtpReply?.startsWith("4")),
+  };
+}
+
 export function assertMailSendCurrent(message: Pick<OutgoingJmapMessage, "isCurrent">): void {
   if (message.isCurrent && !message.isCurrent())
     throw new Error(
@@ -761,6 +800,7 @@ const receiptSubmissions = z.object({
   list: z.array(z.object({
     id: z.string().min(1), emailId: z.string().min(1), threadId: z.string().nullish(), undoStatus: z.string(),
     envelope: z.object({ mailFrom: z.object({ parameters: z.record(z.string(), z.unknown()).nullish() }) }).optional(),
+    deliveryStatus: deliveryStatusSchema.nullish().catch(null),
   })).max(100),
 });
 
@@ -804,6 +844,22 @@ async function findAttemptEmails(message: OutgoingJmapMessage, context: SendCont
   return [];
 }
 
+function acceptedRefusals({ addresses, everyone }: RecipientRefusals): Pick<SentJmapMessage, "refusedRecipients"> {
+  // A message that was queued and then failed for everyone brings the sender a bounce.
+  return addresses.length && !everyone ? { refusedRecipients: addresses } : {};
+}
+
+/** Takes back what a send that reached nobody stored; the draft it would have replaced stays. */
+async function refuseSend(message: OutgoingJmapMessage, context: SendContext, storedIds: string[], refusals: RecipientRefusals): Promise<never> {
+  const { attempt } = context;
+  attempt.mayHaveSubmitted = false;
+  // The refused submission stays on the server, so the next try must not be looked up under its token.
+  attempt.submissionToken = createMailSendSessionId();
+  attempt.messageId = createMailMessageId(message.fromEmail);
+  await cleanupEmails(message, context, storedIds).catch(context.onCleanupError);
+  throw new MailRecipientsRefusedError(refusals.addresses, refusals.temporary);
+}
+
 async function reconcileSubmission(message: OutgoingJmapMessage, context: SendContext): Promise<SentJmapMessage | null> {
   const using = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:submission"];
   const pageSize = context.policy ? resolveMailboxSearchPageSize(context.policy, 100) : 100;
@@ -822,12 +878,17 @@ async function reconcileSubmission(message: OutgoingJmapMessage, context: SendCo
     const page = receiptQuery.parse(resultOf(queried, "EmailSubmission/query"));
     if (page.position !== position || page.ids.length > pageSize) return null;
     if (page.ids.length) {
-      const read = await request([["EmailSubmission/get", { accountId: context.submissionAccountId, ids: page.ids, properties: ["id", "emailId", "threadId", "undoStatus", "envelope"] }, "confirmReceipt"]]);
+      const read = await request([["EmailSubmission/get", { accountId: context.submissionAccountId, ids: page.ids, properties: ["id", "emailId", "threadId", "undoStatus", "envelope", "deliveryStatus"] }, "confirmReceipt"]]);
       const receipt = receiptSubmissions.parse(resultOf(read, "EmailSubmission/get")).list.find((item) => (item.undoStatus === "pending" || item.undoStatus === "final") && item.envelope?.mailFrom.parameters?.ENVID === context.attempt.submissionToken);
       if (receipt) {
+        const refusals = readRecipientRefusals(receipt.deliveryStatus);
+        if (receipt.undoStatus === "final" && refusals.everyone) {
+          const copies = await findAttemptEmails(message, context);
+          return refuseSend(message, context, copies.map((email) => email.id), refusals);
+        }
         const emails = await findAttemptEmails(message, context).catch(() => []);
         const stored = message.sentCopyCiphertext ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
-        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id };
+        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals) };
       }
     }
     if (!page.ids.length || position + page.ids.length >= page.total) break;
@@ -840,7 +901,7 @@ function requestCalls(
   context: SendContext,
   imported?: JmapPgpMimeCiphertext,
 ): JmapMethodCallLike[] {
-  return buildSendMessageMethodCalls(
+  const calls = buildSendMessageMethodCalls(
     { ...message, messageId: context.attempt.messageId, submissionToken: context.attempt.submissionToken },
     imported,
   ).map(([method, params, id]) => [
@@ -853,7 +914,11 @@ function requestCalls(
           : context.mailAccountId,
     },
     id,
-  ]);
+  ] satisfies JmapMethodCallLike);
+  return [
+    ...calls,
+    ["EmailSubmission/get", { accountId: context.submissionAccountId, ids: ["#s1"], properties: ["id", "deliveryStatus"] }, "c4"],
+  ];
 }
 
 function assertRequestBudget(
@@ -900,7 +965,10 @@ async function performSend(
   if (attempt.accountId && attempt.accountId !== context.mailAccountId)
     throw new Error("This compose attempt belongs to another mailbox.");
   if (attempt.mayHaveSubmitted) {
-    const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch(() => null);
+    const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch((error: unknown) => {
+      if (error instanceof MailRecipientsRefusedError) throw error;
+      return null;
+    });
     assertMailSendCurrent(message);
     if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
     attempt.acknowledged = receipt;
@@ -1015,11 +1083,20 @@ async function performSend(
     }
     throw new Error(UNKNOWN_SUBMISSION);
   }
+  const deliveryStatus = deliveryStatusResultSchema.safeParse(resultOf(envelope, "EmailSubmission/get"));
+  const refusals = readRecipientRefusals(deliveryStatus.data?.list[0].deliveryStatus);
+  if (submission.data.created.s1.undoStatus === "final" && refusals.everyone) {
+    // The server already ran onSuccessDestroyEmail or onSuccessUpdateEmail, as if the message had gone out.
+    const destroyed = envelope.methodResponses?.flatMap(([method, result]) => method === "Email/set" && Array.isArray(result.destroyed) ? result.destroyed : []);
+    const storedIds = [created?.draft1?.id, created?.[SENT_COPY_CREATION_ID]?.id].filter((id): id is string => Boolean(id) && !destroyed?.includes(id));
+    return refuseSend(message, context, storedIds, refusals);
+  }
   const stored = created?.[SENT_COPY_CREATION_ID] ?? created?.draft1;
   const receipt = {
     emailId: stored?.id ?? "",
     threadId: stored?.threadId ?? null,
     submissionId: submission.data.created.s1.id,
+    ...acceptedRefusals(refusals),
   };
   attempt.acknowledged = receipt;
   if (failure) context.onCleanupError(failure);
