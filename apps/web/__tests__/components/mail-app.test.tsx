@@ -332,7 +332,7 @@ jest.mock("@/lib/mail/jmap-client", () => ({
 }));
 
 const mockReviewSigner = jest.fn<() => Promise<boolean>>();
-const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"] };
+const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"], hasPreviousKeys: false };
 // Key continuity is covered by __tests__/lib/mail-trust.test.ts; here every directory key is the saved one.
 jest.mock("@/lib/mail/mail-trust", () => {
   const { mailDemoApiService } = jest.requireMock<typeof import("@/lib/mail/api-service")>("@/lib/mail/api-service");
@@ -342,6 +342,8 @@ jest.mock("@/lib/mail/mail-trust", () => {
     mailTrustReviewBridge: lifecycle.mailTrustReviewBridge,
     cancelMailTrustReview: lifecycle.cancelMailTrustReview,
     configureMailTrustQueryClient: () => () => undefined,
+    resealSavedMailKeys: async () => undefined,
+    holdsOlderKeys: () => false,
     resolveTrustedMailRecipient: published,
     hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length

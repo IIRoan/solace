@@ -31,6 +31,8 @@ import { MailSignaturesPanel } from "./mail-signatures-panel";
 import { VacationReplySettingsPanel } from "./vacation-reply-settings-panel";
 import { ScheduledSendsPanel } from "./scheduled-sends-panel";
 import type { MailConnection } from "@/hooks/use-mail-vacation-response";
+import { holdsOlderKeys } from "@/lib/mail/mail-trust";
+import { OlderKeysRow } from "./older-keys-row";
 import { TrustedSendersPanel } from "./trusted-senders-panel";
 import { MailboxManager } from "./mailbox-manager";
 import { LabelManager } from "./label-manager";
@@ -192,6 +194,11 @@ export function MailCommandPaletteViewContent(
         accountEmail={props.sessionEmail ?? null}
         handleDeleteAccount={props.handleDeleteAccount}
         privateSearchIndexOverride={props.privateSearchIndex}
+        olderKeys={
+          props.mailConnection && holdsOlderKeys() ? (
+            <OlderKeysRow connection={props.mailConnection} />
+          ) : null
+        }
       />
     );
   }

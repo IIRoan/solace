@@ -1,7 +1,9 @@
-//! Boots one API process type (`serve`, `jobs`, `migrate`, `grant-lists`); with no command it migrates, then serves and runs the jobs together for local development.
+//! Boots one API process type (`serve`, `jobs`, `migrate`, `grant-lists`, `key-dependencies`); with no command it migrates, then serves and runs the jobs together for local development.
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+use std::io::Write;
 
 use anyhow::Context;
 use solace_server::config::Config;
@@ -11,7 +13,8 @@ use solace_server::subscriptions::scheduler;
 use solace_server::{db, telemetry};
 use tokio::task::JoinHandle;
 
-const USAGE: &str = "usage: solace-server [serve | jobs | migrate | grant-lists <user id>]";
+const USAGE: &str =
+    "usage: solace-server [serve | jobs | migrate | grant-lists <user id> | key-dependencies]";
 
 fn main() -> anyhow::Result<()> {
     let command: Vec<String> = std::env::args().skip(1).collect();
@@ -82,6 +85,12 @@ async fn run(config: Config, command: Vec<String>) -> anyhow::Result<()> {
                 .context("grant Lists access")?;
             tracing::info!("Lists access is granted");
             Ok(())
+        }
+        ["key-dependencies"] => {
+            let totals = solace_server::e2ee::retained::totals(&db)
+                .await
+                .context("count what still needs an older key or reader")?;
+            writeln!(std::io::stdout(), "{totals:#}").context("print the totals")
         }
         _ => anyhow::bail!(USAGE),
     }

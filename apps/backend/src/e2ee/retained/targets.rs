@@ -6,8 +6,6 @@ use solace_api_types::e2ee::{ResealRetainedContentRequest, RetainedContentKind};
 
 use crate::{auth::guard::RouteUser, error::AppError, state::AppState};
 
-use super::generation;
-
 pub(super) fn notification(kind: RetainedContentKind) -> bool {
     matches!(
         kind,
@@ -15,6 +13,31 @@ pub(super) fn notification(kind: RetainedContentKind) -> bool {
             | RetainedContentKind::ReminderLead
             | RetainedContentKind::TrashReminderTitle
             | RetainedContentKind::TrashReminderLead
+    )
+}
+
+/// A Lists idea carries its picture, so its envelope may reach the Lists routes' own limit.
+pub(super) fn max_bytes(kind: RetainedContentKind) -> usize {
+    match kind {
+        RetainedContentKind::ListItem => 524_288,
+        _ => 65_536,
+    }
+}
+
+/// Lists values can exceed the parser's bound, so they are matched as the exact envelope every client writes.
+pub(super) fn generation(kind: RetainedContentKind, column: &str) -> String {
+    match kind {
+        RetainedContentKind::ListItem | RetainedContentKind::ListShareKey => {
+            written_generation(column)
+        }
+        _ => format!("public.solace_retained_content_generation({column})"),
+    }
+}
+
+/// Anything but the closed envelope in its written field order stays unclassified.
+pub(super) fn written_generation(column: &str) -> String {
+    format!(
+        r#"CASE WHEN {column} ~ '^\{{"version":[12],"algorithm":"AES-GCM","iv":"[A-Za-z0-9_-]+","ciphertext":"[A-Za-z0-9_-]+"\}}$' THEN to_jsonb(substr({column}, 12, 1)::int) END"#
     )
 }
 
@@ -58,6 +81,19 @@ pub(super) fn source(kind: RetainedContentKind) -> (&'static str, String) {
             "encrypted_url",
             "1",
         ),
+        // A shared idea has no owner here: its list's own key seals it, never an account root.
+        ListItem => {
+            return (
+                "listItems",
+                "SELECT id, encrypted_content AS content, encryption_key_version AS version, NULL::text AS event_id FROM list_item WHERE user_id = $1".into(),
+            );
+        }
+        ListShareKey => {
+            return (
+                "listShareKeys",
+                "SELECT share_id AS id, encrypted_key AS content, encryption_key_version AS version, NULL::text AS event_id FROM list_share_member WHERE user_id = $1".into(),
+            );
+        }
         TrashEvent => {
             return (
                 "trashEvents",
@@ -125,6 +161,12 @@ pub(super) async fn replace(
             "encryption_key_version",
         ),
         SubscriptionUrl => ("calendar_subscription", "encrypted_url", "1"),
+        ListItem => ("list_item", "encrypted_content", "encryption_key_version"),
+        ListShareKey => (
+            "list_share_member",
+            "encrypted_key",
+            "encryption_key_version",
+        ),
         ReminderTitle | ReminderLead => {
             let column = if request.kind == ReminderTitle {
                 "encrypted_display_title"
@@ -148,12 +190,20 @@ pub(super) async fn replace(
     };
     // URL binding also needs current-root ciphertext CAS; inventory still offers only historical-root envelopes.
     let historical = if request.kind == SubscriptionUrl {
-        format!("{} IN ('1'::jsonb, '2'::jsonb)", generation(column))
+        format!(
+            "{} IN ('1'::jsonb, '2'::jsonb)",
+            generation(request.kind, column)
+        )
     } else {
-        format!("{} = '1'::jsonb", generation(column))
+        format!("{} = '1'::jsonb", generation(request.kind, column))
+    };
+    let id = if request.kind == ListShareKey {
+        "share_id"
+    } else {
+        "id"
     };
     // Identifiers come only from the closed enum; caller values are bound parameters.
-    Ok(state.db.execute_raw(Statement::from_sql_and_values(state.db.get_database_backend(), format!("UPDATE {table} SET {column} = $1 WHERE id = $2 AND user_id = $3 AND {column} = $4 AND {version} = $5 AND {historical}"), [replacement.into(), request.id.as_str().into(), user.id.as_str().into(), request.expected_encrypted_content.as_str().into(), request.encryption_key_version.into()])).await?.rows_affected())
+    Ok(state.db.execute_raw(Statement::from_sql_and_values(state.db.get_database_backend(), format!("UPDATE {table} SET {column} = $1 WHERE {id} = $2 AND user_id = $3 AND {column} = $4 AND {version} = $5 AND {historical}"), [replacement.into(), request.id.as_str().into(), user.id.as_str().into(), request.expected_encrypted_content.as_str().into(), request.encryption_key_version.into()])).await?.rows_affected())
 }
 
 async fn replace_trash(
@@ -214,7 +264,10 @@ async fn replace_trash(
         let classified = db
             .query_one_raw(Statement::from_sql_and_values(
                 db.get_database_backend(),
-                format!("SELECT {} = '1'::jsonb AS historical", generation("$1")),
+                format!(
+                    "SELECT {} = '1'::jsonb AS historical",
+                    generation(request.kind, "$1")
+                ),
                 [request.expected_encrypted_content.as_str().into()],
             ))
             .await?;

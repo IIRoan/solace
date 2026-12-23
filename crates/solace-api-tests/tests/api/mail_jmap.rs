@@ -564,6 +564,88 @@ async fn subject_search_finds_literal_words_in_an_encrypted_draft() {
     assert_eq!(method(&removed, "d")["destroyed"], json!([identifier]));
 }
 
+/// Historical mail keeps its keys until this changes: no supported call swaps a message's ciphertext in place.
+#[tokio::test]
+async fn stalwart_cannot_replace_a_stored_messages_ciphertext_and_keep_its_identity() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let folder = owner.mailbox_id("inbox").await;
+    let raw = include_str!(
+        "../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/ecc-rfc3156-import.eml"
+    );
+    let first = ok(
+        session_upload(&app, &owner, raw.as_bytes(), None, "message/rfc822")
+            .await
+            .value(),
+    );
+    let replaced = raw.replacen("SYNTHETIC", "RESEALED", 1);
+    let second = ok(
+        session_upload(&app, &owner, replaced.as_bytes(), None, "message/rfc822")
+            .await
+            .value(),
+    );
+    let imported = owner
+        .jmap(
+            json!([["Email/import", {"accountId": account, "emails": {"old": {
+            "blobId": first["blobId"], "mailboxIds": {folder.clone(): true},
+            "keywords": {"$seen": true}, "receivedAt": "2026-01-02T03:04:05Z"
+        }}}, "i"]]),
+        )
+        .await;
+    let id = method(&imported, "i")["created"]["old"]["id"].clone();
+    assert!(id.is_string(), "{imported}");
+    let read = json!([["Email/get", {"accountId": account, "ids": [id],
+        "properties": ["id", "threadId", "blobId", "size", "receivedAt", "mailboxIds", "keywords"]}, "g"]]);
+    let before = method(&owner.jmap(read.clone()).await, "g")["list"][0].clone();
+
+    for patch in [
+        json!({"blobId": second["blobId"]}),
+        json!({"bodyValues": {"1": {"value": "resealed"}}}),
+        json!({"textBody": [{"partId": "1", "type": "text/plain"}], "bodyValues": {"1": {"value": "resealed"}}}),
+        json!({"bodyStructure": {"type": "message/rfc822", "blobId": second["blobId"]}}),
+        json!({"attachments": [{"blobId": second["blobId"], "type": "application/octet-stream"}]}),
+        json!({"receivedAt": "2026-02-03T04:05:06Z"}),
+    ] {
+        let refused = owner
+            .jmap(json!([["Email/set", {"accountId": account,
+                "update": {id.as_str().expect("id"): patch}}, "s"]]))
+            .await;
+        assert_eq!(
+            method(&refused, "s")["notUpdated"][id.as_str().expect("id")]["type"],
+            json!("invalidProperties"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        method(&owner.jmap(read.clone()).await, "g")["list"][0],
+        before
+    );
+
+    let flagged = owner
+        .jmap(json!([["Email/set", {"accountId": account,
+            "update": {id.as_str().expect("id"): {"keywords/$flagged": true}}}, "s"]]))
+        .await;
+    assert!(method(&flagged, "s")["updated"].is_object(), "{flagged}");
+    let after = method(&owner.jmap(read).await, "g")["list"][0].clone();
+    assert_eq!(
+        (&after["blobId"], &after["receivedAt"]),
+        (&before["blobId"], &before["receivedAt"])
+    );
+
+    // A second import is another message with its own id, never the first one with new content.
+    let again = owner
+        .jmap(
+            json!([["Email/import", {"accountId": account, "emails": {"new": {
+            "blobId": second["blobId"], "mailboxIds": {folder: true},
+            "keywords": {"$seen": true}, "receivedAt": "2026-01-02T03:04:05Z"
+        }}}, "i"]]),
+        )
+        .await;
+    let copy = &method(&again, "i")["created"]["new"]["id"];
+    assert!(copy.is_string() && *copy != id, "{again}");
+}
+
 /// A session upload through the proxy, with an optional client bearer next to the session cookie.
 async fn session_upload(
     app: &TestApp,

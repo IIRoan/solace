@@ -26,6 +26,7 @@ import {
 import * as z from "@workspace/calendar-core/zod";
 import type { Schema } from "@workspace/api-contracts";
 import type { QueryClient } from "@tanstack/react-query";
+import { parseEncryptedJsonPayload } from "@workspace/e2ee";
 import type { HttpClient } from "./http-client";
 
 const mailTrustResponseSchema = z
@@ -132,6 +133,14 @@ type PendingTrust = {
   pins: (MailTrustReference | MailTrustPin)[];
   externalSigners?: (MailTrustReference | TrustRecord)[];
 };
+
+/** One conditional write moves about this much ciphertext, so a large history stays inside the API's body limit. */
+const RESEAL_BYTES = 1_000_000;
+
+/** Only the first account key wrote this version; everything newer opens with the current one alone. */
+function needsRetiredKey(ciphertext: string): boolean {
+  return parseEncryptedJsonPayload(ciphertext)?.version === 1;
+}
 
 function emptyTrustIndex(revision: number): MailTrustIndex {
   return { version: 3, revision, pins: [], externalSigners: [] };
@@ -472,6 +481,33 @@ export class MailTrustClient {
       throw new MailTrustBlockedError({ kind: "unavailable" });
     await this.rememberRevision(next.revision);
   }
+  /** Moves saved keys off the retired account key as an ordinary next revision, so a replayed older history is still refused. */
+  resealHistory(): Promise<void> {
+    return this.enqueue(async () => {
+      // A session that only holds the retired key would write the same version again without end.
+      if (needsRetiredKey(await this.checked(() => this.options.encryptJson(null, this.aad)))) return;
+      for (;;) {
+        const { state, encryptedTrust } = await this.open(true);
+        if (encryptedTrust === null) return;
+        let bytes = 0;
+        const current = async (ref: MailTrustReference | TrustRecord) => {
+          if (!("recordId" in ref) || bytes >= RESEAL_BYTES) return true;
+          const ciphertext = await this.checked(() => this.options.readRecord(ref.recordId));
+          if (!needsRetiredKey(ciphertext)) return true;
+          bytes += ciphertext.length;
+          return false;
+        };
+        const pins: PendingTrust["pins"] = [];
+        for (const pin of state.pins)
+          pins.push((await current(pin)) ? pin : await this.readRecord(pin, "pin"));
+        const externalSigners: NonNullable<PendingTrust["externalSigners"]> = [];
+        for (const signer of state.externalSigners ?? [])
+          externalSigners.push((await current(signer)) ? signer : await this.readRecord(signer, "signer"));
+        if (bytes === 0 && !needsRetiredKey(openTrustCiphertext(encryptedTrust))) return;
+        await this.save({ ...state, pins, externalSigners }, encryptedTrust);
+      }
+    });
+  }
   async verifySender(
     email: string,
     lookupDirectory: () => Promise<string>,
@@ -708,6 +744,19 @@ export class MailTrustClient {
       await this.save({ ...opened.state, pins }, opened.encryptedTrust);
     });
   }
+}
+
+/** Runs behind an open mailbox once the server counts saved keys under the retired account key; a conflict or outage waits for the next start. */
+export async function resealMailTrustHistory(
+  http: HttpClient,
+  openClient: () => MailTrustClient | Promise<MailTrustClient>,
+): Promise<void> {
+  const { accountKeyVersion, counts } = await http.get("/api/e2ee/retained-content");
+  const retired = counts.some(
+    ({ kind, generationOne }) =>
+      (kind === "mailTrustDirectory" || kind === "mailTrustRecords") && generationOne > 0,
+  );
+  if (retired && accountKeyVersion === 2) await (await openClient()).resealHistory();
 }
 
 /** The saved key and the keys it replaced, so mail signed before a rotation still verifies. */

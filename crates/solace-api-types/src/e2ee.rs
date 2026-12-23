@@ -47,6 +47,8 @@ pub enum RetainedContentKind {
     ReminderLead,
     TrashReminderTitle,
     TrashReminderLead,
+    ListItem,
+    ListShareKey,
 }
 
 /// Counts describe public envelope metadata, not proof that the ciphertext opens.
@@ -57,6 +59,15 @@ pub struct RetainedContentCount {
     pub total: i64,
     pub generation_one: i64,
     pub unclassified: i64,
+}
+
+/// Stored rows that only one historical reader can open, beside all rows of that table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalReaderCount {
+    pub reader: String,
+    pub total: i64,
+    pub dependents: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -98,6 +109,7 @@ pub struct RetainedContentQuery {
 pub struct RetainedContentInventory {
     pub account_key_version: i32,
     pub counts: Vec<RetainedContentCount>,
+    pub readers: Vec<HistoricalReaderCount>,
     pub batch: Vec<RetainedContent>,
     /// More candidates follow the last returned row. This is pagination, never retirement proof.
     #[schema(required = true)]

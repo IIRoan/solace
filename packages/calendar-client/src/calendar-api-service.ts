@@ -1,5 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
-import { resealRetainedContent } from "./retained-content";
+import { countAccountKeyUse, resealRetainedContent } from "./retained-content";
+import type { KeyUseCount } from "./mail-key-use";
 import {
   readKeptListItems,
   sealedListItem,
@@ -746,6 +747,11 @@ export class CalendarApiService {
     });
     this.retainedContentRun = entry;
     return entry.promise;
+  }
+
+  /** Totals of what still needs the earlier account key, for `checkOlderKeyUse`. */
+  countAccountKeyUse(signal: AbortSignal): Promise<KeyUseCount> {
+    return countAccountKeyUse(this.client, this.e2ee, signal);
   }
 
   /** The stored content opened, or null when it does not open on this device. */

@@ -1,0 +1,151 @@
+import { describe, expect, it, jest } from "@jest/globals";
+import type {
+  JmapMethodCallLike,
+  MailStartUse,
+} from "@workspace/calendar-core";
+import { countMailKeyUse, type MailKeyUseCount } from "../mail-key-use";
+
+type Stored = { id: string; kind: "plain" | "sealed" | "inline"; use: MailStartUse };
+
+/** A mailbox whose ciphertext is a word naming the answer the device would give for it. */
+function mailbox(initial: Stored[]) {
+  const stored = [...initial];
+  let created: string[] = [];
+  let queryState = 0;
+  const calls: [string, Record<string, unknown>][] = [];
+  const answer = (name: string, args: Record<string, unknown>): unknown => {
+    const ids = args.ids as string[];
+    switch (name) {
+      case "Email/query": {
+        const position = Number(args.position);
+        return {
+          ids: stored.slice(position, position + 2).map(({ id }) => id),
+          total: stored.length,
+          queryState: String(queryState),
+        };
+      }
+      case "Email/get":
+        return {
+          state: "s0",
+          list: stored
+            .filter(({ id }) => ids.includes(id))
+            .map(({ id, kind, use }) => ({
+              id,
+              bodyStructure:
+                kind === "sealed"
+                  ? {
+                      type: "multipart/encrypted",
+                      subParts: [
+                        { type: "application/pgp-encrypted", blobId: `v-${id}` },
+                        { type: "application/octet-stream", blobId: `b-${id}` },
+                      ],
+                    }
+                  : { type: "text/plain" },
+              textBody: [{ partId: "1" }],
+              bodyValues: {
+                "1": {
+                  value:
+                    kind === "inline" ? `-----BEGIN PGP MESSAGE-----${use}` : "Invented",
+                },
+              },
+            })),
+        };
+      case "Blob/get":
+        return {
+          list: stored
+            .filter(({ id }) => ids.includes(`b-${id}`))
+            .map(({ id, use }) => ({
+              id: `b-${id}`,
+              "data:asBase64": Buffer.from(
+                use === "cut" && Number(args.length) > 100_000 ? "older" : use,
+              ).toString("base64"),
+            })),
+        };
+      default: {
+        const answer = { created, newState: "s1" };
+        created = [];
+        return answer;
+      }
+    }
+  };
+  return {
+    calls,
+    arrive: (message: Stored) => {
+      stored.push(message);
+      created.push(message.id);
+      queryState += 1;
+    },
+    call: jest.fn(async (methodCalls: JmapMethodCallLike[]) =>
+      methodCalls.map(([name, args, id]): JmapMethodCallLike => {
+        calls.push([name, args]);
+        return [name, answer(name, args) as Record<string, unknown>, id];
+      }),
+    ),
+    readUse: async (starts: Uint8Array[]) =>
+      starts.map(
+        (start) =>
+          new TextDecoder()
+            .decode(start)
+            .replace("-----BEGIN PGP MESSAGE-----", "") as MailStartUse,
+      ),
+  };
+}
+
+const count = (
+  box: ReturnType<typeof mailbox>,
+  signal = new AbortController().signal,
+  onProgress?: (count: MailKeyUseCount) => void,
+) => countMailKeyUse({ accountId: "a", signal, onProgress, ...box });
+
+describe("counting which mail still needs an earlier key", () => {
+  it("counts every message once, reads further when recipients are cut off and never clears what it cannot tell", async () => {
+    const box = mailbox([
+      { id: "1", kind: "plain", use: "not_encrypted" },
+      { id: "2", kind: "sealed", use: "current" },
+      { id: "3", kind: "sealed", use: "older" },
+      { id: "4", kind: "sealed", use: "cut" },
+      { id: "5", kind: "sealed", use: "unknown" },
+      { id: "6", kind: "sealed", use: "not_encrypted" },
+      { id: "7", kind: "inline", use: "older" },
+      { id: "8", kind: "inline", use: "cut" },
+    ]);
+    expect(await count(box)).toEqual({
+      total: 8,
+      older: 3,
+      unknown: 3,
+      complete: true,
+    });
+    expect(box.calls.every(([name]) => !name.endsWith("/set"))).toBe(true);
+  });
+
+  it("includes mail that arrives during the count", async () => {
+    const box = mailbox([{ id: "1", kind: "sealed", use: "current" }]);
+    const result = await count(box, undefined, ({ total }) => {
+      if (total === 1) box.arrive({ id: "2", kind: "sealed", use: "older" });
+    });
+    expect(result).toEqual({ total: 2, older: 1, unknown: 0, complete: true });
+  });
+
+  it("does not call itself complete while the mailbox keeps changing", async () => {
+    const box = mailbox([{ id: "1", kind: "sealed", use: "current" }]);
+    let next = 2;
+    const result = await count(box, undefined, () =>
+      box.arrive({ id: String(next++), kind: "sealed", use: "current" }),
+    );
+    expect(result.complete).toBe(false);
+  });
+
+  it("stops at the first request after it is cancelled", async () => {
+    const controller = new AbortController();
+    const box = mailbox([{ id: "1", kind: "sealed", use: "current" }]);
+    const call = box.call.getMockImplementation();
+    if (!call) throw new Error("Missing mailbox");
+    box.call.mockImplementation(async (methodCalls) => {
+      controller.signal.throwIfAborted();
+      if (methodCalls.some(([name]) => name === "Blob/get")) controller.abort();
+      return call(methodCalls);
+    });
+    await expect(count(box, controller.signal)).rejects.toThrow();
+    expect(box.calls.at(-1)?.[0]).toBe("Blob/get");
+  });
+});

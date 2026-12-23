@@ -18,6 +18,9 @@ const PEER_PASSWORD: &str = "solace-test-peer-password";
 /// The web suite signs this account up through the invite form, so it meets the form's password rules.
 const BROWSER_EMAIL: &str = "browser@solace.test";
 const BROWSER_PASSWORD: &str = "Solace-test-browser-1";
+/// The web suite gives this account data sealed with a retired account key, as an older client left it.
+const OLDER_EMAIL: &str = "older@solace.test";
+const OLDER_PASSWORD: &str = "solace-test-older-password";
 
 pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     let env = TestEnv::from_env()?;
@@ -103,6 +106,7 @@ async fn seed(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
     for (email, password, name) in [
         (EMAIL, PASSWORD, "Maestro Journey"),
         (PEER_EMAIL, PEER_PASSWORD, "Maestro Correspondent"),
+        (OLDER_EMAIL, OLDER_PASSWORD, "Playwright Older"),
     ] {
         let token = hex(32);
         insert_invite(
@@ -151,9 +155,11 @@ async fn seed(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
             "inviteToken": invite_token,
             "inviteEmail": BROWSER_EMAIL,
             "invitePassword": BROWSER_PASSWORD,
+            "olderEmail": OLDER_EMAIL,
+            "olderPassword": OLDER_PASSWORD,
         }))?,
     )?;
-    println!("Created two disposable journey accounts; encryption is initialized by the apps");
+    println!("Created three disposable journey accounts; encryption is initialized by the apps");
     Ok(())
 }
 

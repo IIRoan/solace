@@ -34,7 +34,9 @@ import {
   clearActiveE2eeSession,
 } from "@/lib/e2ee-session";
 import { decryptJsonPayload, encryptJsonPayload } from "@/lib/e2ee-crypto";
+import { generateAccountKey } from "@/lib/e2ee-crypto";
 import { parseEncryptedJsonPayload } from "@workspace/e2ee";
+import { accountWithHistory } from "../../../../packages/e2ee/src/__tests__/account-key-fixture";
 import { loadStalwart110MailFixtures } from "../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/fixture-loader";
 
 jest.mock("@workspace/calendar-core", () => ({
@@ -51,9 +53,17 @@ const mockDirectory =
 const mockRead = jest.fn(mockTrust.read);
 const mockFetchRecord = jest.fn(mockTrust.fetchRecord);
 const mockWrite = jest.fn(mockTrust.write);
+const mockInventory = {
+  accountKeyVersion: 2,
+  counts: [
+    { kind: "mailTrustDirectory", total: 1, generationOne: 1, unclassified: 0 },
+  ],
+};
+const mockCount = jest.fn(async () => mockInventory);
 jest.mock("@/lib/api-clients", () => ({
   httpClient: {
-    get: (...args: Parameters<typeof mockRead>) => mockRead(...args),
+    get: (path: string) =>
+      path === "/api/e2ee/retained-content" ? mockCount() : mockRead(),
     post: (...args: Parameters<typeof mockFetchRecord>) => mockFetchRecord(...args),
     put: (...args: Parameters<typeof mockWrite>) => mockWrite(...args),
   },
@@ -89,6 +99,7 @@ jest.mock("@/lib/mail/worker-client", () => ({
 
 import {
   configureMailTrustQueryClient,
+  resealSavedMailKeys,
   resolveTrustedMailRecipient,
   mailTrustReviewBridge,
 } from "@/lib/mail/mail-trust";
@@ -794,4 +805,25 @@ it("reviews a signed outside message in the worker and verifies subsequent mail 
     expect(result.attachedSenderKey).toBeUndefined();
   }
   expect(mockDirectory).not.toHaveBeenCalled();
+});
+
+it("moves the saved keys to the current account key once, and asks nothing for an account that never replaced its key", async () => {
+  await resolveTrustedMailRecipient(fixtures.keyFor("sender").email, context());
+  const before = await opened();
+  await resealSavedMailKeys();
+  expect(mockCount).not.toHaveBeenCalled();
+
+  const session = getActiveE2eeSession();
+  if (!session) throw new Error("Synthetic session missing");
+  setActiveE2eeSession({
+    ...session,
+    accountKey: await accountWithHistory({ generateAccountKey }, session.accountKey),
+  });
+  await resealSavedMailKeys();
+  expect(parseEncryptedJsonPayload(mockTrust.row?.slice(4) ?? "")?.version).toBe(2);
+  expect(await opened()).toMatchObject({
+    pins: (before as { pins: { email: string; fingerprint: string }[] }).pins.map(
+      ({ email, fingerprint }) => ({ email, fingerprint }),
+    ),
+  });
 });

@@ -375,6 +375,16 @@ async fn restore_and_purge_racing_a_trash_reseal_never_recreate_or_overwrite_row
     }
 }
 
+/// Saved events the unbound-content reader must open, beside all saved events.
+fn unbound_trash(report: &RetainedContentInventory) -> (i64, i64) {
+    let count = report
+        .readers
+        .iter()
+        .find(|count| count.reader == "unboundTrashEvent")
+        .expect("reader count");
+    (count.total, count.dependents)
+}
+
 #[tokio::test]
 async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without_breaking_inventory()
  {
@@ -420,6 +430,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             (count.total, count.generation_one, count.unclassified),
             (1, 0, 1)
         );
+        assert_eq!(unbound_trash(&report), (1, 1));
         assert!(
             !report
                 .batch
@@ -449,6 +460,7 @@ async fn malformed_saved_aad_versions_and_containers_remain_unclassified_without
             .await
             .expect("malformed saved arrays");
         let report = inventory(&mut owner).await;
+        assert_eq!(unbound_trash(&report), (1, 1));
         for kind in ["trashEvents", "trashedReminders"] {
             let count = report
                 .counts

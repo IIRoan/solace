@@ -4,12 +4,15 @@ import {
   MAIL_SYNCED_SETTINGS_AAD,
   encryptedNameAad,
   eventContentAad,
+  listItemAad,
+  listShareKeyAad,
   subscriptionUrlAad,
   UNBOUND_SUBSCRIPTION_URL_AAD,
 } from "@workspace/calendar-core";
 import * as z from "@workspace/calendar-core/zod";
 import { parseEncryptedJsonPayload, type E2eeProvider } from "@workspace/e2ee";
 import type { HttpClient } from "./http-client";
+import type { KeyUseCount } from "./mail-key-use";
 
 const textEncoder = new TextEncoder();
 const PROGRESS_AAD = "retained-content-progress:v1";
@@ -31,6 +34,8 @@ const cursorSchema = z
       "reminderLead",
       "trashReminderTitle",
       "trashReminderLead",
+      "listItem",
+      "listShareKey",
     ]),
     id: z.string().min(1).max(128),
   })
@@ -57,6 +62,10 @@ function aad(record: Schema<"RetainedContent">): string | null {
       return record.eventId
         ? eventContentAad(record.encryptionKeyVersion, record.eventId)
         : null;
+    case "listItem":
+      return listItemAad(record.id);
+    case "listShareKey":
+      return listShareKeyAad(record.id);
     default:
       return null;
   }
@@ -68,6 +77,64 @@ function reminderKind(
   if (kind === "reminderTitle" || kind === "trashReminderTitle") return "title";
   if (kind === "reminderLead" || kind === "trashReminderLead") return "lead";
   return null;
+}
+
+/** Reminders the inventory counts a second time beside their sealed title and lead. */
+const COUNTED_TWICE = new Set([
+  "pendingReminders",
+  "storedReminders",
+  "trashedReminders",
+]);
+
+/** Counts the calendar data, settings and saved keys that still need the earlier account key; writes nothing. */
+export async function countAccountKeyUse(
+  client: HttpClient,
+  provider: E2eeProvider,
+  signal: AbortSignal,
+): Promise<KeyUseCount> {
+  const sessionCurrent = await provider.captureSessionGuard();
+  const isCurrent = () => sessionCurrent() && !signal.aborted;
+  let count: KeyUseCount | null = null;
+  let cursor: Schema<"RetainedContentCursor"> | null = null;
+  do {
+    const report: Schema<"RetainedContentInventory"> = await client.get(
+      "/api/e2ee/retained-content",
+      {
+        query: cursor ? { afterKind: cursor.kind, afterId: cursor.id } : {},
+        isCurrent,
+      },
+    );
+    signal.throwIfAborted();
+    if (!isCurrent()) throw new Error("Encryption session changed.");
+    count ??= report.counts
+      .filter(({ kind }) => !COUNTED_TWICE.has(kind))
+      .reduce(
+        (sum, { total, generationOne, unclassified }) => ({
+          total: sum.total + total,
+          older: sum.older + generationOne,
+          unknown: sum.unknown + unclassified,
+        }),
+        { total: 0, older: 0, unknown: 0 },
+      );
+    // An account that never replaced its key has no earlier one to depend on.
+    if (report.accountKeyVersion < 2)
+      return { total: count.total, older: 0, unknown: 0 };
+    for (const record of report.batch) {
+      const kind = reminderKind(record.kind);
+      if (!kind || !record.eventId) continue;
+      // A stored reminder names no key, so only opening it on the device tells which one it needs.
+      const resealed = await provider.resealNotificationValue(
+        record.eventId,
+        kind,
+        record.encryptedContent,
+      );
+      if (resealed === null) continue;
+      count.unknown = Math.max(0, count.unknown - 1);
+      if (resealed !== record.encryptedContent) count.older += 1;
+    }
+    cursor = report.nextCursor;
+  } while (cursor);
+  return count;
 }
 
 /** A bounded keyset pass checkpoints attempted rows; a later pass retries unreadable ciphertext. */
