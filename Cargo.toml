@@ -29,9 +29,11 @@ axum = { version = "0.8", features = ["macros"] }
 http-body = "1"
 tower = { version = "0.5", features = ["util"] }
 # One pool for everything, over SQLx; `time` because SeaORM has no jiff support.
-sea-orm = { version = "=2.0.4", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-time", "with-json"] }
+sea-orm = { version = "=2.0.4", default-features = false, features = ["sqlx-postgres", "runtime-tokio", "macros", "with-time", "with-json"] }
+# Turns on aws-lc-rs TLS in SeaORM's SQLx; SeaORM's own `rustls` feature picks ring, which has no post-quantum key exchange.
+sqlx-tls = { package = "sqlx", version = "0.9", default-features = false, features = ["tls-rustls-aws-lc-rs"] }
 # The schema migrations the API applies at startup; SeaORM's own, without its CLI.
-sea-orm-migration = { version = "=2.0.4", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls"] }
+sea-orm-migration = { version = "=2.0.4", default-features = false, features = ["sqlx-postgres", "runtime-tokio"] }
 # Routes and their OpenAPI entries registered together.
 utoipa-axum = "0.3"
 tracing = "0.1"

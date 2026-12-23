@@ -77,7 +77,8 @@ export async function waitUntil<T>(check: () => T | Promise<T>, timeoutMs = 60_0
   }
 }
 
-async function removeOwned(command: string[]): Promise<void> {
+/** Runs one removal, trying three times. */
+export async function removeOwned(command: string[]): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       podman(...command);

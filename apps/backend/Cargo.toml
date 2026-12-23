@@ -38,6 +38,7 @@ serde_cbor_2.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 solace-api-types.workspace = true
+sqlx-tls.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tikv-jemallocator.workspace = true

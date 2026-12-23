@@ -258,6 +258,9 @@ jobs:
       - name: Verify DKIM and DMARC on internal mail
         run: bun apps/stalwart/tests/probe-local-dmarc.mts
 
+      - name: Verify what Stalwart's own PostgreSQL TLS accepts
+        run: bun apps/stalwart/tests/probe-direct-postgres-tls.mts
+
       - name: Verify the Stalwart plan applies with its own key
         run: bun apps/stalwart/tests/probe-stalwart-plan.mts
 

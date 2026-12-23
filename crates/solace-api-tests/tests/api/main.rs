@@ -45,6 +45,7 @@ mod search_token_retirement;
 mod settings;
 mod stalwart_webhook;
 mod subscriptions;
+mod transport;
 
 // Shared by every domain module; no single module uses every helper.
 #[allow(dead_code)]
