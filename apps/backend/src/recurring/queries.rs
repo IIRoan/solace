@@ -7,8 +7,8 @@ use sea_orm::{
 use crate::db::entities::{calendar_event, recurrence_exception};
 use solace_api_types::events::RecurrenceExceptionKind;
 
-/// The owner's event with a recurrence rule.
-pub async fn series<C: ConnectionTrait>(
+/// The owner's event, whether or not it still repeats.
+pub async fn event<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     id: &str,
@@ -16,7 +16,6 @@ pub async fn series<C: ConnectionTrait>(
     calendar_event::Entity::find()
         .filter(calendar_event::Column::Id.eq(id))
         .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::Recurrence.is_not_null())
         .one(db)
         .await
 }

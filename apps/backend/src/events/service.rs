@@ -628,8 +628,8 @@ pub async fn update(
     let updated = queries::update_if_unchanged(&state.db, row, &id, seen)
         .await?
         .ok_or_else(|| {
-            AppError::validation(
-                "Event was modified by another process. Please refresh and try again.",
+            AppError::Conflict(
+                "Event was modified by another process. Please refresh and try again.".into(),
             )
         })?;
     let mut warnings = Vec::new();

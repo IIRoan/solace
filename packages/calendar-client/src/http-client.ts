@@ -26,6 +26,8 @@ export interface HttpClientConfig {
   baseURL: string;
   /** Request timeout in milliseconds. Defaults to 10 000. */
   timeout?: number;
+  /** Lets the timeout cover reading the answer too; leave it off where a large answer may take longer. */
+  timeoutCoversBody?: boolean;
   /** Maximum number of retries on retryable errors. Defaults to 3. */
   retries?: number;
   /** Base delay between retries in milliseconds. Defaults to 1 000. */
@@ -105,6 +107,7 @@ export type ApiResponse<Name extends keyof components["schemas"]> = JsonRevived<
 export class HttpClient {
   readonly baseURL: string;
   private timeout: number;
+  private timeoutCoversBody: boolean;
   private retries: number;
   private retryDelay: number;
   private credentials: RequestCredentials;
@@ -117,6 +120,7 @@ export class HttpClient {
   constructor(config: HttpClientConfig) {
     this.baseURL = config.baseURL;
     this.timeout = config.timeout ?? 10_000;
+    this.timeoutCoversBody = config.timeoutCoversBody ?? false;
     this.retries = config.retries ?? 3;
     this.retryDelay = config.retryDelay ?? 1_000;
     this.credentials = config.credentials ?? "include";
@@ -263,7 +267,7 @@ export class HttpClient {
         if (isCurrent && !isCurrent())
           throw new Error("Account session changed.");
         const response = await fetch(fullUrl, requestOptions);
-        clearTimeout(timeoutId);
+        if (!this.timeoutCoversBody) clearTimeout(timeoutId);
         if (abortListener && externalSignal) {
           externalSignal.removeEventListener("abort", abortListener);
           abortListener = null;
@@ -320,7 +324,6 @@ export class HttpClient {
         // The API's own suite pins every answer to the contract `Result` comes from.
         return this.transformDates(data) as Result;
       } catch (error) {
-        clearTimeout(timeoutId);
         if (abortListener && externalSignal) {
           externalSignal.removeEventListener("abort", abortListener);
           abortListener = null;
@@ -349,6 +352,8 @@ export class HttpClient {
         if (isUnreachableError(error, externalSignal?.aborted ?? false))
           reportReachability("api", false);
         throw error;
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 

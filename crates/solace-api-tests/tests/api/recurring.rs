@@ -21,6 +21,7 @@ use crate::helpers::{
 };
 
 const WEEKLY_FIVE: &str = r#"{"frequency":"weekly","interval":1,"count":5}"#;
+const NO_LONGER_REPEATS: &str = "This event no longer repeats. Open it again and retry.";
 const SERIES_START: &str = "2099-03-02T09:00:00.000Z";
 const SERIES_END: &str = "2099-03-02T10:30:00.000Z";
 
@@ -1215,16 +1216,16 @@ async fn edit_requests_are_validated() {
             "Internal Server Error",
             "An unexpected error occurred. If this keeps happening, contact support and include the request id.",
         ));
-    for (user, id) in [(&mut owner, &single.id.0), (&mut other, &series.id.0)] {
-        let body = ok(user
-            .put(
-                &format!("/api/recurring/event/{id}"),
-                json!({"editScope": "all", "updates": {"color": "red"}}),
-            )
-            .await
-            .expect_event_not_found());
-        assert!(body.get("details").is_none());
-    }
+    let recolor = json!({"editScope": "all", "updates": {"color": "red"}});
+    ok(owner
+        .put(
+            &format!("/api/recurring/event/{}", single.id),
+            recolor.clone(),
+        )
+        .await
+        .expect_error(409, "Conflict", NO_LONGER_REPEATS));
+    let body = ok(other.put(&path, recolor).await.expect_event_not_found());
+    assert!(body.get("details").is_none());
     assert_eq!(
         row_snapshot(&app.db, "calendar_event", &series.id.0).await,
         before
@@ -1873,13 +1874,18 @@ async fn delete_requests_are_validated() {
             "Internal Server Error",
             "An unexpected error occurred. If this keeps happening, contact support and include the request id.",
         ));
-    for (user, id) in [(&mut owner, &single.id.0), (&mut other, &series.id.0)] {
-        for scope in ["all", "this_only&occurrenceDate=2099-03-09T09:00:00.000Z"] {
-            ok(user
-                .delete(&format!("/api/recurring/event/{id}?deleteScope={scope}"))
-                .await
-                .expect_event_not_found());
-        }
+    for scope in ["all", "this_only&occurrenceDate=2099-03-09T09:00:00.000Z"] {
+        ok(owner
+            .delete(&format!(
+                "/api/recurring/event/{}?deleteScope={scope}",
+                single.id
+            ))
+            .await
+            .expect_error(409, "Conflict", NO_LONGER_REPEATS));
+        ok(other
+            .delete(&format!("{base}?deleteScope={scope}"))
+            .await
+            .expect_event_not_found());
     }
     assert_eq!(
         row_snapshot(&app.db, "calendar_event", &series.id.0).await,

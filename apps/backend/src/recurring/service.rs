@@ -101,9 +101,15 @@ struct Series {
 }
 
 async fn series(state: &AppState, user_id: &str, id: &str) -> Result<Series, AppError> {
-    let row = queries::series(&state.db, user_id, id)
+    let row = queries::event(&state.db, user_id, id)
         .await?
         .ok_or(AppError::EventNotFound)?;
+    // Not "gone": clients answer that by saving their copy as a new event, beside this one.
+    if row.recurrence.is_none() {
+        return Err(AppError::Conflict(
+            "This event no longer repeats. Open it again and retry.".into(),
+        ));
+    }
     let participants =
         events::participants_with_users(&state.db, std::slice::from_ref(&row.id)).await?;
     Ok(Series { row, participants })

@@ -132,6 +132,7 @@ function e2eeApi(apiBaseUrl: string): E2eeApiService {
     new HttpClient({
       baseURL: apiBaseUrl.replace(/\/+$/, ""),
       retries: 0,
+      timeoutCoversBody: true,
       credentials: "omit",
       getHeaders: getAuthHeaders,
     }),
