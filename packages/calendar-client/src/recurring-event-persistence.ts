@@ -1,5 +1,6 @@
 import {
   isSameRecurrenceRule,
+  landsWithSeries,
   resolveRecurringEventTarget,
   shiftRecurrenceRule,
   shiftRecurringSeriesTimes,
@@ -40,16 +41,24 @@ export async function persistRecurringEventEdit(
   }
 
   const recurringUpdates = toRecurringEventUpdates(updates);
+  const { start, end, ...rest } = recurringUpdates;
   if (scope !== "all") {
+    // The split-off half begins at this occurrence, so the days its rule names move as far as it does.
+    const rule =
+      scope === "this_and_future" && start && !target.detachedEventId
+        ? movedRule(event, rest.recurrence, { from: event.start, to: start })
+        : {};
     return api.editRecurringEvent(target.parentEventId, {
       editScope: scope,
       occurrenceDate: target.occurrenceDate,
-      updates: recurringUpdates,
+      updates: { ...recurringUpdates, ...rule },
       ...(newEventId ? { newEventId } : {}),
     });
   }
 
-  const { start, end, ...rest } = recurringUpdates;
+  // The occurrence was made all-day, or no longer is, on its own; the series follows only when this edit says so.
+  const retimed = rest.allDay !== undefined && rest.allDay !== event.allDay;
+  if (target.detachedEventId && !retimed) delete rest.allDay;
   if (!start && !end) {
     return api.editRecurringEvent(target.parentEventId, {
       editScope: scope,
@@ -65,25 +74,38 @@ export async function persistRecurringEventEdit(
     occurrence: event,
     next: { start, end },
     timezone: updates.timezone ?? series.timezone,
+    retimed,
+  });
+  const rule = movedRule(series, rest.recurrence, {
+    from: series.start,
+    to: times.start,
+    // An occurrence with a row of its own gets its new times by itself.
+    dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
   });
   return api.editRecurringEvent(target.parentEventId, {
     editScope: scope,
-    updates: { ...rest, ...times, ...movedRule(series, rest.recurrence, times.start) },
+    updates: { ...rest, ...times, ...rule },
     ...(target.detachedEventId
       ? { movedOccurrence: movedOccurrence(event, { start, end }) }
       : {}),
   });
 }
 
+const DAYS_CANNOT_FOLLOW =
+  "The days this event repeats on can't all move that way. Open the event and choose its new days instead.";
+
 /** A rule that names its weekday or date would leave the series behind on the old one; a rule chosen in this edit stays as chosen. */
 function movedRule(
-  series: CalendarEvent,
+  series: Pick<CalendarEvent, "recurrence">,
   chosen: string | undefined,
-  start: string | undefined,
+  { from, to, dropped }: { from: Date | string; to?: string; dropped?: { from: Date | string; to: string } },
 ): { recurrence?: string } {
-  if (!start || !series.recurrence) return {};
+  if (!to || !series.recurrence) return {};
   if (chosen !== undefined && !isSameRecurrenceRule(chosen, series.recurrence)) return {};
-  const recurrence = shiftRecurrenceRule(series.recurrence, series.start, start);
+  const recurrence = shiftRecurrenceRule(series.recurrence, from, to);
+  if (recurrence === null || (dropped && !landsWithSeries(series.recurrence, to, dropped.from, dropped.to))) {
+    throw new Error(DAYS_CANNOT_FOLLOW);
+  }
   return recurrence === series.recurrence ? {} : { recurrence };
 }
 

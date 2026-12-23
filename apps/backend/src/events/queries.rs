@@ -324,6 +324,19 @@ pub async fn delete_reminders<C: ConnectionTrait>(
         .rows_affected)
 }
 
+/// Nothing is due any more, but the rows still hold which reminders the event has.
+pub async fn mark_reminders_sent<C: ConnectionTrait>(
+    db: &C,
+    event_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    event_notification::Entity::update_many()
+        .col_expr(event_notification::Column::IsSent, Expr::value(true))
+        .filter(event_notification::Column::EventId.eq(event_id))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
 pub async fn delete_notification_logs<C: ConnectionTrait>(
     db: &C,
     user_id: Option<&str>,

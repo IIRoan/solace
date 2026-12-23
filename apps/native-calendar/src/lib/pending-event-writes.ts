@@ -203,7 +203,10 @@ export function beginEventWrite(
 
   const series = scope && scope !== "this_only" ? seriesId(event) : undefined;
   const write = { event, key: series ?? event.id, pending: writes };
-  writes.latest.set(write.key, write);
+  // One occurrence can be changed by itself and through its series; the later of the two is the one to undo.
+  const parent = seriesId(event) ?? "";
+  if (writes.latest.get(parent)?.event.id === event.id) writes.latest.set(parent, write);
+  writes.latest.set(event.id, write).set(write.key, write);
   if (series) writes.series.set(series, write);
   return write;
 }

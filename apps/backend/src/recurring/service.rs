@@ -26,6 +26,7 @@ use crate::events::recurrence::{follow_occurrences, parse_rule, validate_rule};
 use crate::events::service::{
     assert_editable, assert_recurrence, assert_writable, invitation_event, is_attendee_invitation,
     own_calendar, own_category, parse_instant, refuse_plaintext, refuse_synced,
+    reschedule_reminders,
 };
 use crate::events::view::{Relations, event_dto};
 use crate::events::{participants, queries as events, trash};
@@ -106,14 +107,20 @@ async fn series(state: &AppState, user_id: &str, id: &str) -> Result<Series, App
     let row = queries::event(&state.db, user_id, id)
         .await?
         .ok_or(AppError::EventNotFound)?;
+    with_participants(&state.db, row).await
+}
+
+async fn with_participants<C: ConnectionTrait>(
+    db: &C,
+    row: calendar_event::Model,
+) -> Result<Series, AppError> {
     // Not "gone": clients answer that by saving their copy as a new event, beside this one.
     if row.recurrence.is_none() {
         return Err(AppError::Conflict(
             "This event no longer repeats. Open it again and retry.".into(),
         ));
     }
-    let participants =
-        events::participants_with_users(&state.db, std::slice::from_ref(&row.id)).await?;
+    let participants = events::participants_with_users(db, std::slice::from_ref(&row.id)).await?;
     Ok(Series { row, participants })
 }
 
@@ -331,11 +338,11 @@ pub async fn edit(
     match request.edit_scope {
         RecurrenceScope::ThisOnly => {
             let date = occurrence_date(occurrence, "this_only", "edit")?;
-            let row = child_row(&existing.row, updates, id, child_id, None, date)?;
-            let (transaction, _) = lock_parent(state, &user.id, id).await?;
+            let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
+            let row = child_row(&current.row, updates, id, child_id, None, date)?;
             let detached = events::insert(&transaction, row).await?;
             let guests =
-                store_guests(&transaction, user, &detached, updates, Some(&existing)).await?;
+                store_guests(&transaction, user, &detached, updates, Some(&current)).await?;
             queries::insert_exception(
                 &transaction,
                 id,
@@ -349,16 +356,15 @@ pub async fn edit(
         }
         RecurrenceScope::ThisAndFuture => {
             let date = occurrence_date(occurrence, "this_and_future", "edit")?;
+            let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
             let recurrence = updates
                 .recurrence
                 .clone()
-                .or_else(|| existing.row.recurrence.clone());
-            let row = child_row(&existing.row, updates, id, child_id, recurrence, date)?;
-            let (transaction, _) = lock_parent(state, &user.id, id).await?;
-            split(&transaction, &existing.row, date).await?;
+                .or_else(|| current.row.recurrence.clone());
+            let row = child_row(&current.row, updates, id, child_id, recurrence, date)?;
+            split(&transaction, &current.row, date).await?;
             let future = events::insert(&transaction, row).await?;
-            let guests =
-                store_guests(&transaction, user, &future, updates, Some(&existing)).await?;
+            let guests = store_guests(&transaction, user, &future, updates, Some(&current)).await?;
             transaction.commit().await?;
             respond(state, future, guests, targets).await
         }
@@ -366,7 +372,11 @@ pub async fn edit(
             let (transaction, current) = lock_parent(state, &user.id, id).await?;
             let row = series_update(&current, updates)?;
             let updated = events::update(&transaction, row).await?;
+            if updates.start.is_some() || updates.end.is_some() {
+                assert_ends_after_start(updated.start, updated.end)?;
+            }
             follow_series(&transaction, &current, &updated).await?;
+            move_reminders(&transaction, &current, &updated).await?;
             if let Some(moved) = &request.moved_occurrence {
                 move_along(&transaction, &updated, moved, updates).await?;
             }
@@ -388,6 +398,43 @@ async fn lock_parent(
         .await?
         .ok_or(AppError::EventNotFound)?;
     Ok((transaction, row))
+}
+
+/// The parent as it is now, for a child made from the occurrence `seen` had; one that moved in between has no such occurrence left.
+async fn lock_unmoved_parent(
+    state: &AppState,
+    seen: &calendar_event::Model,
+) -> Result<(DatabaseTransaction, Series), AppError> {
+    let (transaction, row) = lock_parent(state, &seen.user_id, &seen.id).await?;
+    if row.start != seen.start || row.recurrence != seen.recurrence {
+        return Err(AppError::Conflict(
+            "This event was just changed. Open it again and retry.".into(),
+        ));
+    }
+    let current = with_participants(&transaction, row).await?;
+    Ok((transaction, current))
+}
+
+fn assert_ends_after_start(
+    start: PrimitiveDateTime,
+    end: PrimitiveDateTime,
+) -> Result<(), AppError> {
+    if start >= end {
+        return Err(AppError::field("End time must be after start time", "end"));
+    }
+    Ok(())
+}
+
+/// Reminders hold the instant they are due, so they move with the start.
+async fn move_reminders<C: ConnectionTrait>(
+    db: &C,
+    before: &calendar_event::Model,
+    after: &calendar_event::Model,
+) -> Result<(), AppError> {
+    if before.start == after.start || before.start.max(after.start) <= instant::now() {
+        return Ok(());
+    }
+    reschedule_reminders(db, &after.id, None, after.start, &after.timezone).await
 }
 
 /// Exceptions name a day, so after the series moved each one is kept on the occurrence it was made for.
@@ -445,15 +492,13 @@ async fn move_along<C: ConnectionTrait>(
     moved: &MovedOccurrence,
     updates: &RecurringUpdates,
 ) -> Result<(), AppError> {
-    let row = queries::detached_occurrence(db, &series.user_id, &series.id, &moved.event_id.0)
+    let before = queries::detached_occurrence(db, &series.user_id, &series.id, &moved.event_id.0)
         .await?
         .ok_or(AppError::EventNotFound)?;
     let start = parse_instant(&moved.start, "start")?;
     let end = parse_instant(&moved.end, "end")?;
-    if start >= end {
-        return Err(AppError::field("End time must be after start time", "end"));
-    }
-    let mut row = row.into_active_model();
+    assert_ends_after_start(start, end)?;
+    let mut row = before.clone().into_active_model();
     row.start = Set(start);
     row.end = Set(end);
     if let Some(all_day) = updates.all_day {
@@ -462,8 +507,8 @@ async fn move_along<C: ConnectionTrait>(
     if let Some(timezone) = &updates.timezone {
         row.timezone = Set(timezone.clone());
     }
-    events::update(db, row).await?;
-    Ok(())
+    let after = events::update(db, row).await?;
+    move_reminders(db, &before, &after).await
 }
 
 /// Ends the stored rule the day before the split, when it is readable.

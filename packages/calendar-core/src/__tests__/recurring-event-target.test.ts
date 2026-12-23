@@ -1,7 +1,9 @@
 import {
   isRecurringSeriesMember,
+  isSeriesEditReversible,
   occurrenceOfSeries,
   resolveRecurringEventTarget,
+  landsWithSeries,
   shiftRecurrenceRule,
   shiftRecurringSeriesTimes,
   toRecurringEventUpdates,
@@ -177,6 +179,53 @@ describe("shiftRecurringSeriesTimes", () => {
       }),
     ).toEqual({ end: "2026-06-01T11:00:00.000Z" });
   });
+
+  describe("from an occurrence that differs from the others", () => {
+    const series = { start: "2026-06-01T09:00:00.000Z", end: "2026-06-01T09:30:00.000Z" };
+    const occurrence = { start: "2026-06-09T14:00:00.000Z", end: "2026-06-09T16:00:00.000Z" };
+
+    it("keeps the series' own length when it only moved, and adds what it grew", () => {
+      const next = { start: "2026-06-09T15:00:00.000Z", end: "2026-06-09T17:00:00.000Z" };
+      expect(shiftRecurringSeriesTimes({ series, occurrence, next })).toEqual({
+        start: "2026-06-01T10:00:00.000Z",
+        end: "2026-06-01T10:30:00.000Z",
+      });
+      const longer = { start: occurrence.start, end: "2026-06-09T16:45:00.000Z" };
+      expect(shiftRecurringSeriesTimes({ series, occurrence, next: longer })).toEqual({ end: "2026-06-01T10:15:00.000Z" });
+    });
+
+    it("never ends the series before it starts when it shrinks by more than the others last", () => {
+      const shorter = { start: occurrence.start, end: "2026-06-09T14:45:00.000Z" };
+      expect(shiftRecurringSeriesTimes({ series, occurrence, next: shorter })).toEqual({ end: "2026-06-01T09:45:00.000Z" });
+    });
+
+    it("gives the series whole days when it was made all-day", () => {
+      const allDay = { start: "2026-06-09T00:00:00.000Z", end: "2026-06-10T00:00:00.000Z" };
+      expect(
+        shiftRecurringSeriesTimes({ series, occurrence, next: allDay, timezone: "UTC", retimed: true }),
+      ).toEqual({ start: "2026-06-01T00:00:00.000Z", end: "2026-06-02T00:00:00.000Z" });
+    });
+  });
+});
+
+describe("isSeriesEditReversible", () => {
+  const generated = {
+    id: "series-1_2026-06-08T09:00:00.000Z",
+    parentEventId: "series-1",
+    start: "2026-06-08T09:00:00.000Z",
+    end: "2026-06-08T10:00:00.000Z",
+    allDay: false,
+  };
+  const detached = { ...generated, id: "exception-1" };
+  const shorter = { end: "2026-06-08T09:30:00.000Z" };
+
+  it("tells whether the others can be put back through this occurrence", () => {
+    expect(isSeriesEditReversible(generated, shorter)).toBe(true);
+    expect(isSeriesEditReversible(generated, { allDay: true })).toBe(true);
+    expect(isSeriesEditReversible(detached, { start: "2026-06-08T11:00:00.000Z", end: "2026-06-08T12:00:00.000Z", allDay: false })).toBe(true);
+    expect(isSeriesEditReversible(detached, shorter)).toBe(false);
+    expect(isSeriesEditReversible(detached, { allDay: true })).toBe(false);
+  });
 });
 
 describe("occurrenceOfSeries", () => {
@@ -206,24 +255,28 @@ describe("shiftRecurrenceRule", () => {
   const rule = (fields: object) => JSON.stringify({ frequency: "weekly", interval: 1, ...fields });
   const monday = "2026-06-01T09:00:00.000Z";
   const tuesday = "2026-06-02T09:00:00.000Z";
+  const shifted = (before: string, to: string, from = monday) => JSON.parse(shiftRecurrenceRule(before, from, to) ?? "null");
 
   it.each([
     ["the weekday", { byWeekDay: [1] }, tuesday, { byWeekDay: [2] }],
     ["every weekday", { byWeekDay: [1, 3, 6] }, tuesday, { byWeekDay: [2, 4, 0] }],
     ["the weekday backwards", { byWeekDay: [1] }, "2026-05-30T09:00:00.000Z", { byWeekDay: [6] }],
+    ["several days of every second week", { interval: 2, byWeekDay: [1, 5] }, tuesday, { interval: 2, byWeekDay: [2, 6] }],
+    ["several days of the month", { frequency: "monthly", byMonthDay: [1, 15] }, tuesday, { frequency: "monthly", byMonthDay: [2, 16] }],
+    ["the last day", { until: "2026-06-29T23:59:59.000Z" }, tuesday, { until: "2026-06-30T23:59:59.000Z" }],
+    ["an end at the last start", { until: "2026-06-29T09:00:00.000Z" }, "2026-06-01T15:00:00.000Z", { until: "2026-06-29T15:00:00.000Z" }],
     ["the day of the month", { frequency: "monthly", byMonthDay: [1] }, "2026-06-05T09:00:00.000Z", { frequency: "monthly", byMonthDay: [5] }],
     ["the date of the year", { frequency: "yearly", byMonthDay: [1], byMonth: [6] }, "2026-05-31T09:00:00.000Z", { frequency: "yearly", byMonthDay: [31], byMonth: [5] }],
   ])("moves %s with the first day", (_name, before, to, after) => {
-    expect(JSON.parse(shiftRecurrenceRule(rule(before), monday, to))).toEqual(JSON.parse(rule(after)));
+    expect(shifted(rule(before), to)).toEqual(JSON.parse(rule(after)));
   });
 
   it.each([
     ["the same day", { byWeekDay: [1] }, "2026-06-01T15:00:00.000Z"],
     ["a rule that names no day", {}, tuesday],
-    ["several days of every second week", { interval: 2, byWeekDay: [1, 5] }, tuesday],
-    ["several days of the month", { frequency: "monthly", byMonthDay: [1, 15] }, tuesday],
+    ["an end that still counts its last day", { until: "2026-06-29T23:59:59.000Z" }, "2026-06-01T15:00:00.000Z"],
   ])("keeps the rule for %s", (_name, fields, to) => {
-    expect(JSON.parse(shiftRecurrenceRule(rule(fields), monday, to))).toEqual(JSON.parse(rule(fields)));
+    expect(shifted(rule(fields), to)).toEqual(JSON.parse(rule(fields)));
   });
 
   it("counts days in the zone the rule is read in", () => {
@@ -231,10 +284,37 @@ describe("shiftRecurrenceRule", () => {
     const [before, after] = ["2026-06-01T21:30:00.000Z", "2026-06-01T22:30:00.000Z"];
     expect(shiftRecurrenceRule(rule({ byWeekDay: [1] }), before, after)).toBe(rule({ byWeekDay: [1] }));
     const zoned = { timezone: "Europe/Amsterdam" };
-    expect(JSON.parse(shiftRecurrenceRule(rule({ byWeekDay: [1], ...zoned }), before, after)).byWeekDay).toEqual([2]);
+    expect(shifted(rule({ byWeekDay: [1], ...zoned }), after, before).byWeekDay).toEqual([2]);
+  });
+
+  it.each([
+    ["one day of every second week into the next", { interval: 2, byWeekDay: [1, 5] }, "2026-06-04T09:00:00.000Z"],
+    ["a date past the end of some months", { frequency: "monthly", byMonthDay: [1, 28] }, tuesday],
+    ["several dates to another month", { frequency: "monthly", byMonthDay: [1, 15] }, "2026-05-31T09:00:00.000Z"],
+  ])("says so when the move would take %s", (_name, fields, to) => {
+    expect(shiftRecurrenceRule(rule(fields), monday, to)).toBeNull();
   });
 
   it("leaves a rule it cannot read alone", () => {
     expect(shiftRecurrenceRule("FREQ=WEEKLY", monday, tuesday)).toBe("FREQ=WEEKLY");
+  });
+});
+
+describe("landsWithSeries", () => {
+  const monthly = JSON.stringify({ frequency: "monthly", interval: 1 });
+  const yearly = JSON.stringify({ frequency: "yearly", interval: 1 });
+  const at = (day: string, time = "09:00") => `${day}T${time}:00.000Z`;
+
+  it.each([
+    ["within the month", monthly, "2026-02-20", "2026-03-15", "2026-03-20", true],
+    ["past the end of a longer month", monthly, "2026-03-04", "2026-03-15", "2026-04-01", false],
+    ["over a leap day", yearly, "2024-02-29", "2026-02-20", "2026-03-01", false],
+    ["every week", JSON.stringify({ frequency: "weekly", interval: 1 }), "2026-03-04", "2026-03-15", "2026-04-01", true],
+  ])("knows a move %s", (_name, rule, series, from, to, lands) => {
+    expect(landsWithSeries(rule, at(series), at(from), at(to))).toBe(lands);
+  });
+
+  it("lets the last day of a shorter month change its time", () => {
+    expect(landsWithSeries(monthly, at("2026-01-31", "11:00"), at("2026-02-28"), at("2026-02-28", "11:00"))).toBe(true);
   });
 });

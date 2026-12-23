@@ -51,6 +51,7 @@ const single = {
   allDay: false,
   start: new Date("2026-06-08T09:00:00.000Z"),
   end: new Date("2026-06-08T09:30:00.000Z"),
+  updatedAt: new Date("2026-06-01T08:00:00.000Z"),
 } as CalendarEvent;
 const occurrence = {
   ...single,
@@ -72,7 +73,10 @@ const update = {
   allDay: false,
   timezone: "UTC",
 };
-const movedTimes = { start: new Date(update.start), end: new Date(update.end) };
+/** Without the zone of whoever drags, because a series repeats in its own. */
+const timesOf = ({ start, end, allDay }: typeof update) => ({ start, end, allDay });
+const movedTimes = { start: new Date(update.start), end: new Date(update.end), updatedAt: new Date("2026-06-01T08:01:00.000Z") };
+const changedLater = { updatedAt: new Date("2026-06-01T08:02:00.000Z") };
 
 let container: HTMLDivElement;
 let root: Root;
@@ -163,7 +167,7 @@ describe("useMoveCalendarEvent", () => {
     expect(editRecurringEvent).toHaveBeenCalledWith({
       event: occurrence,
       scope: "this_and_future",
-      updates: update,
+      updates: timesOf(update),
     });
   });
 
@@ -179,7 +183,7 @@ describe("useMoveCalendarEvent", () => {
     expect(editRecurringEvent).toHaveBeenLastCalledWith({
       event: saved,
       scope: "this_only",
-      updates: before,
+      updates: timesOf(before),
     });
   });
 
@@ -192,9 +196,9 @@ describe("useMoveCalendarEvent", () => {
     await undo?.();
 
     expect(editRecurringEvent).toHaveBeenLastCalledWith({
-      event: { ...occurrence, ...movedTimes },
+      event: { ...occurrence, start: movedTimes.start, end: movedTimes.end },
       scope: "all",
-      updates: before,
+      updates: timesOf(before),
     });
   });
 
@@ -206,23 +210,51 @@ describe("useMoveCalendarEvent", () => {
     expect(editRecurringEvent).toHaveBeenLastCalledWith({
       event: saved,
       scope: "all",
-      updates: before,
+      updates: timesOf(before),
     });
   });
 
+  it("puts a series back while the month on screen still shows it as it was", async () => {
+    const { undo } = await drop(occurrence, "all");
+    queryClient.setQueryData(KEY, [occurrence]);
+    await undo?.();
+    expect(editRecurringEvent).toHaveBeenCalledTimes(2);
+  });
+
+  const detached = { ...single, id: "detached-1", parentEventId: "series-1" } as CalendarEvent;
+
   it.each([
-    ["an event", single, undefined],
-    ["a series", occurrence, "all"],
-  ] as const)("keeps a later change to %s instead of undoing over it", async (_label, event, scope) => {
-    const { saved, undo } = await drop(event, scope);
+    ["an event", single, undefined, { ...single, ...movedTimes, end: new Date("2026-06-09T12:00:00.000Z") }],
+    // The next occurrence of a daily series stands where this one was moved to.
+    ["a series", occurrence, "all", { ...occurrence, ...movedTimes, ...changedLater, id: `series-1_${update.start}` }],
+    ["the occurrence it was made on", detached, "all", { ...detached, ...movedTimes, end: new Date("2026-06-09T12:00:00.000Z") }],
+  ] as const)("keeps a later change to %s instead of undoing over it", async (_label, event, scope, shown) => {
+    const { undo } = await drop(event, scope);
     updateEvent.mockClear();
     editRecurringEvent.mockClear();
-    queryClient.setQueryData(KEY, [{ ...saved, end: new Date("2026-06-09T12:00:00.000Z") }]);
+    queryClient.setQueryData(KEY, [shown]);
 
     await expect(undo?.()).rejects.toThrow(CHANGED_AGAIN);
 
     expect(updateEvent).not.toHaveBeenCalled();
     expect(editRecurringEvent).not.toHaveBeenCalled();
+  });
+
+  it("undoes only the last of two moves of a series, before the first is read again", async () => {
+    const first = await drop(occurrence, "all");
+    const second = await drop({ ...occurrence, ...movedTimes, id: `series-1_${update.start}` } as CalendarEvent, "all");
+    editRecurringEvent.mockClear();
+
+    await expect(first.undo?.()).rejects.toThrow(CHANGED_AGAIN);
+    expect(editRecurringEvent).not.toHaveBeenCalled();
+    await second.undo?.();
+    expect(editRecurringEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no way back when a shorter occurrence of its own set the others' length", async () => {
+    const long = { ...detached, end: new Date("2026-06-08T11:00:00.000Z") };
+    const { undo } = await drop(long, "all");
+    expect(undo).toBeNull();
   });
 
   it("says when a drag left the guests of a moved occurrence without an email", async () => {

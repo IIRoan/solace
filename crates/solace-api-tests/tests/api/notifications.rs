@@ -654,10 +654,18 @@ async fn past_events_skip_every_schedule() {
         )
         .await
         .expect_status(200));
+    let unsent: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM event_notification WHERE event_id = $1 AND NOT is_sent",
+    )
+    .bind(&event)
+    .fetch_one(&app.db)
+    .await
+    .expect("unsent");
+    assert_eq!(unsent, 0, "nothing is due for a past event");
     assert_eq!(
-        schedules(&app, &event).await,
-        [],
-        "moving into the past drops schedules"
+        schedules(&app, &event).await.len(),
+        1,
+        "moving it back finds its reminder"
     );
 
     let result = put(

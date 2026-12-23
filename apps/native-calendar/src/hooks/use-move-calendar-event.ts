@@ -4,6 +4,7 @@ import { persistRecurringEventEdit } from "@workspace/calendar-client";
 import {
   afterPaint,
   getErrorMessage,
+  isSeriesEditReversible,
   resolveRecurringEventTarget,
   type CalendarEvent,
   type RecurrenceEditScope,
@@ -36,7 +37,7 @@ interface EventTimeChange {
   undoing?: boolean;
 }
 
-/** The change that puts the old times back, or null when a series was split and has no single way back. */
+/** The change that puts the old times back, or null when a series was split or has no single way back. */
 function undoTimeChange(
   { event, scope, start, end, resized }: EventTimeChange,
   saved: CalendarEvent,
@@ -50,6 +51,7 @@ function undoTimeChange(
   };
   // One moved occurrence now has a row of its own, so it goes back like any single event.
   if (scope !== "all") return { ...before, event: saved };
+  if (!isSeriesEditReversible(event, { start, end })) return null;
   const isSeriesRow = resolveRecurringEventTarget(event)?.parentEventId === event.id;
   return {
     ...before,

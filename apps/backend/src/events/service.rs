@@ -653,13 +653,13 @@ pub async fn update(
     }
     if (start.is_some() || end.is_some() || request.reminder.is_some())
         && let Err(error) = reschedule_reminders(
-            state,
+            &state.db,
             &id,
-            request.reminder.is_some(),
-            final_reminder,
+            request.reminder.is_some().then(|| {
+                final_reminder.filter(|m| *m > 0 && schedules_reminders(settings.as_ref()))
+            }),
             final_start,
             &timezone,
-            settings.as_ref(),
         )
         .await
     {
@@ -677,17 +677,21 @@ pub async fn update(
     Ok(event)
 }
 
-/// Rebuilds the event's reminders after a time or reminder change, keeping the encrypted title and leads.
-async fn reschedule_reminders(
-    state: &AppState,
+/// Rebuilds the event's reminders after a time change, or as the one `chosen` when the edit sets it, keeping the encrypted title and leads.
+pub async fn reschedule_reminders<C: sea_orm::ConnectionTrait>(
+    db: &C,
     event_id: &str,
-    reminder_changed: bool,
-    final_reminder: Option<i32>,
+    chosen: Option<Option<i32>>,
     start: time::PrimitiveDateTime,
     timezone: &str,
-    settings: Option<&user_settings::Model>,
 ) -> Result<(), AppError> {
-    let existing = queries::reminders(&state.db, event_id).await?;
+    // Moving the event back, as Undo does, needs its reminders again.
+    if chosen.is_none() && start <= instant::now() {
+        return queries::mark_reminders_sent(db, event_id)
+            .await
+            .map_err(Into::into);
+    }
+    let existing = queries::reminders(db, event_id).await?;
     let preserved = existing
         .iter()
         .find_map(|n| n.encrypted_display_title.clone());
@@ -697,19 +701,16 @@ async fn reschedule_reminders(
             .find(|n| n.minutes_before == minutes)
             .and_then(|n| n.encrypted_lead.clone())
     };
-    let configs: Vec<(String, i32, bool, Sealed)> = if reminder_changed {
-        match final_reminder.filter(|m| *m > 0) {
-            Some(minutes) if schedules_reminders(settings) => {
-                let sealed = Sealed {
-                    title: preserved,
-                    lead: lead_for(minutes),
-                };
-                vec![("email".into(), minutes, true, sealed)]
-            }
-            _ => Vec::new(),
+    let configs: Vec<(String, i32, bool, Sealed)> = match chosen {
+        Some(None) => Vec::new(),
+        Some(Some(minutes)) => {
+            let sealed = Sealed {
+                title: preserved,
+                lead: lead_for(minutes),
+            };
+            vec![("email".into(), minutes, true, sealed)]
         }
-    } else {
-        existing
+        None => existing
             .iter()
             .map(|n| {
                 let sealed = Sealed {
@@ -726,12 +727,12 @@ async fn reschedule_reminders(
                     sealed,
                 )
             })
-            .collect()
+            .collect(),
     };
-    queries::delete_reminders(&state.db, vec![event_id.to_owned()]).await?;
+    queries::delete_reminders(db, vec![event_id.to_owned()]).await?;
     for (kind, minutes, enabled, sealed) in configs {
         if enabled {
-            insert_reminder(&state.db, event_id, start, minutes, timezone, sealed, &kind).await?;
+            insert_reminder(db, event_id, start, minutes, timezone, sealed, &kind).await?;
         }
     }
     Ok(())

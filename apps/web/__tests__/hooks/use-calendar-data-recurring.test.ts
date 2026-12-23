@@ -144,7 +144,6 @@ describe("persistRecurringEventEdit", () => {
     expect(api.editRecurringEvent).toHaveBeenCalledWith("series-1", {
       editScope: "all",
       updates: {
-        allDay: false,
         timezone: "Europe/Amsterdam",
         start: "2026-06-02T10:00:00.000Z",
         end: "2026-06-02T10:30:00.000Z",
@@ -177,6 +176,99 @@ describe("persistRecurringEventEdit", () => {
     const [, request] = api.editRecurringEvent.mock.calls[0]!;
     expect(request.updates.recurrence).toBe(saved);
     expect(request.movedOccurrence).toBeUndefined();
+  });
+
+  const biweeklySeries = {
+    id: "series-1",
+    recurrence: '{"frequency":"weekly","interval":2,"byWeekDay":[1,5]}',
+    start: "2026-06-01T09:00:00.000Z",
+    end: "2026-06-01T09:30:00.000Z",
+  };
+
+  it("makes the series all-day only when this edit did, not when the occurrence already was", async () => {
+    api.getEvent.mockResolvedValue(biweeklySeries as never);
+    const detached = {
+      ...occurrence,
+      id: "exception-1",
+      isRecurringInstance: false,
+      allDay: true,
+      start: new Date("2026-06-09T00:00:00.000Z"),
+      end: new Date("2026-06-10T00:00:00.000Z"),
+    };
+    const nextDay = { start: "2026-06-10T00:00:00.000Z", end: "2026-06-11T00:00:00.000Z", timezone: "UTC" };
+
+    await persistRecurringEventEdit({ event: detached, scope: "all", updates: { ...nextDay, allDay: true } });
+
+    const [, moved] = api.editRecurringEvent.mock.calls[0]!;
+    expect(moved.updates).toEqual({
+      timezone: "UTC",
+      start: "2026-06-02T09:00:00.000Z",
+      end: "2026-06-02T09:30:00.000Z",
+      recurrence: '{"frequency":"weekly","interval":2,"byWeekDay":[2,6]}',
+    });
+
+    await persistRecurringEventEdit({
+      event: { ...detached, allDay: false, start: new Date("2026-06-09T14:00:00.000Z"), end: new Date("2026-06-09T15:00:00.000Z") },
+      scope: "all",
+      updates: { start: "2026-06-09T00:00:00.000Z", end: "2026-06-10T00:00:00.000Z", timezone: "UTC", allDay: true },
+    });
+
+    const [, retimed] = api.editRecurringEvent.mock.calls[1]!;
+    expect(retimed.updates).toEqual({
+      allDay: true,
+      timezone: "UTC",
+      start: "2026-06-01T00:00:00.000Z",
+      end: "2026-06-02T00:00:00.000Z",
+    });
+  });
+
+  it("lets the days of this and following events move with the first of them", async () => {
+    await persistRecurringEventEdit({
+      event: { ...occurrence, recurrence: JSON.stringify({ frequency: "weekly", interval: 1, byWeekDay: [1] }) },
+      scope: "this_and_future",
+      updates: { start: "2026-06-09T09:00:00.000Z", end: "2026-06-09T09:30:00.000Z" },
+    });
+    const { updates } = api.editRecurringEvent.mock.calls[0]?.[1] ?? {};
+    expect(JSON.parse(updates?.recurrence ?? "{}")).toMatchObject({ byWeekDay: [2] });
+  });
+
+  it("refuses to drop a monthly event where its moved series would not land", async () => {
+    const monthly = {
+      id: "series-1",
+      start: "2026-02-15T09:00:00.000Z",
+      end: "2026-02-15T09:30:00.000Z",
+      recurrence: JSON.stringify({ frequency: "monthly", interval: 1 }),
+    };
+    api.getEvent.mockResolvedValue(monthly as never);
+    const march = {
+      ...occurrence,
+      id: "series-1_2026-03-15T09:00:00.000Z",
+      start: new Date("2026-03-15T09:00:00.000Z"),
+      end: new Date("2026-03-15T09:30:00.000Z"),
+    };
+    const drop = (day: string) =>
+      persistRecurringEventEdit({
+        event: march,
+        scope: "all",
+        updates: { start: `${day}T09:00:00.000Z`, end: `${day}T09:30:00.000Z` },
+      });
+
+    await expect(drop("2026-04-01")).rejects.toThrow("can't all move that way");
+    expect(api.editRecurringEvent).not.toHaveBeenCalled();
+    await drop("2026-03-20");
+    expect(api.editRecurringEvent.mock.calls[0]?.[1].updates.start).toBe("2026-02-20T09:00:00.000Z");
+  });
+
+  it("refuses a move that not every named day can make, and changes nothing", async () => {
+    api.getEvent.mockResolvedValue(biweeklySeries as never);
+    await expect(
+      persistRecurringEventEdit({
+        event: occurrence,
+        scope: "all",
+        updates: { ...moveUpdates, start: "2026-06-11T09:00:00.000Z", end: "2026-06-11T09:30:00.000Z" },
+      }),
+    ).rejects.toThrow("can't all move that way");
+    expect(api.editRecurringEvent).not.toHaveBeenCalled();
   });
 
   it("updates an already detached occurrence in place for this event only", async () => {

@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
   getOperationWarningMessages,
-  isRecurringSeriesMember,
+  isSeriesEditReversible,
   resolveRecurringEventTarget,
+  storedEventId,
   type CalendarEvent,
   type RecurrenceEditScope,
   type UpdateEventRequest,
@@ -26,6 +27,16 @@ function isAt(event: CalendarEvent, { start, end }: EventTimes): boolean {
   );
 }
 
+/** When the newest copy of a series on screen was stored; every occurrence it generates carries that. */
+function latestSeriesVersion(queryClient: QueryClient, seriesId: string): number {
+  const versions = queryClient
+    .getQueriesData<CalendarEvent[]>({ queryKey: EVENTS_QUERY_KEY })
+    .flatMap(([, events]) => (Array.isArray(events) ? events : []))
+    .filter(({ id }) => storedEventId(id) === seriesId)
+    .map(({ updatedAt }) => new Date(updatedAt).getTime());
+  return Math.max(0, ...versions);
+}
+
 /** Saves an event dropped or resized on the grid: a repeating one asks which occurrences change, and Undo puts it back. */
 export function useMoveCalendarEvent({
   updateEvent,
@@ -33,6 +44,8 @@ export function useMoveCalendarEvent({
 }: Pick<UseCalendarDataReturn, "updateEvent" | "editRecurringEvent">) {
   const queryClient = useQueryClient();
   const resolverRef = useRef<ScopeResolver | null>(null);
+  // The grid shows a second move of a series before anything read since says it changed.
+  const latestMovesRef = useRef(new Map<string, object>());
   const [pendingTitle, setPendingTitle] = useState<string | null>(null);
 
   const settle = (scope: RecurrenceEditScope | null) => {
@@ -42,29 +55,22 @@ export function useMoveCalendarEvent({
     resolve?.(scope);
   };
 
-  /** A later change would be lost by going back; a moved series may show under other occurrence ids by now. */
+  /** A later change would be lost by going back; a moved series shows under other occurrence ids, so its version tells. */
   const isStillMoved = (
     event: CalendarEvent,
     saved: CalendarEvent,
     scope: RecurrenceEditScope | null,
     moved: EventTimes,
   ) => {
-    const seriesId = resolveRecurringEventTarget(event)?.parentEventId;
-    if (scope !== "all" || !seriesId) {
-      const shown =
-        findEventInCache(queryClient, saved.id) ?? findEventInCache(queryClient, event.id);
-      return shown !== null && isAt(shown, moved);
+    const target = scope === "all" ? resolveRecurringEventTarget(event) : null;
+    if (target && latestSeriesVersion(queryClient, target.parentEventId) > new Date(saved.updatedAt).getTime()) {
+      return false;
     }
-    return queryClient
-      .getQueriesData<CalendarEvent[]>({ queryKey: EVENTS_QUERY_KEY })
-      .some(
-        ([, events]) =>
-          Array.isArray(events) &&
-          events.some(
-            (candidate) =>
-              isRecurringSeriesMember(candidate, seriesId) && isAt(candidate, moved),
-          ),
-      );
+    if (target && !target.detachedEventId) return true;
+    const shown =
+      findEventInCache(queryClient, target ? event.id : saved.id) ??
+      findEventInCache(queryClient, event.id);
+    return shown !== null && isAt(shown, moved);
   };
 
   const moveEvent: MoveCalendarEvent = async (originalEvent, update) => {
@@ -87,20 +93,36 @@ export function useMoveCalendarEvent({
       if (!scope) return null;
     }
 
-    const save = (moving: CalendarEvent, updates: UpdateEventRequest) =>
+    // A series repeats in its own time zone, so a drag seen from another one must not replace it.
+    const save = (moving: CalendarEvent, { timezone, ...times }: UpdateEventRequest) =>
       scope
-        ? editRecurringEvent({ event: moving, scope, updates })
-        : updateEvent(moving.id, updates);
-    const saved = await save(event, update);
+        ? editRecurringEvent({ event: moving, scope, updates: times })
+        : updateEvent(moving.id, { ...times, timezone });
+    const changed = scope === "all" && target ? target.parentEventId : event.id;
+    const latestMoves = latestMovesRef.current;
+    const [move, earlier] = [{}, latestMoves.get(changed)];
+    latestMoves.set(changed, move);
+    const saved = await save(event, update).catch((error: unknown) => {
+      // A move that was not stored leaves the one before it to be undone.
+      if (earlier && latestMoves.get(changed) === move) latestMoves.set(changed, earlier);
+      throw error;
+    });
     for (const message of getOperationWarningMessages(saved)) toast.warning(message);
     if (scope === "this_and_future") return { undo: null };
+    if (scope === "all" && !isSeriesEditReversible(event, update)) return { undo: null };
 
     const undo = async () => {
-      if (!isStillMoved(event, saved, scope, update)) throw new Error(CHANGED_AGAIN);
+      const isLatest = latestMoves.get(changed) === move;
+      if (!isLatest || !isStillMoved(event, saved, scope, update)) throw new Error(CHANGED_AGAIN);
       // One moved occurrence has a row of its own now; a whole series is moved back through the same occurrence.
       const moved =
         scope === "all" && target?.parentEventId !== event.id
-          ? { ...event, start: new Date(update.start), end: new Date(update.end) }
+          ? {
+              ...event,
+              start: new Date(update.start),
+              end: new Date(update.end),
+              allDay: update.allDay ?? event.allDay,
+            }
           : saved;
       for (const message of getOperationWarningMessages(await save(moved, before))) {
         toast.warning(message);

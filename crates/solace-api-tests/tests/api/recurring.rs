@@ -19,6 +19,7 @@ use crate::event_fixtures::{
 use crate::helpers::{
     TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, hex, ok,
 };
+use crate::notifications::{lead_ciphertext, title_ciphertext};
 
 const WEEKLY_FIVE: &str = r#"{"frequency":"weekly","interval":1,"count":5}"#;
 const NO_LONGER_REPEATS: &str = "This event no longer repeats. Open it again and retry.";
@@ -2383,6 +2384,220 @@ async fn only_an_occurrence_of_the_series_moves_along_with_it() {
             row_snapshot(&app.db, "calendar_event", &id.0).await,
             before,
             "a refused move changes neither the series nor another row"
+        );
+    }
+}
+
+/// `(due, title, lead)` of an event's reminders.
+async fn reminders(app: &TestApp, event: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT to_char(notification_time, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), encrypted_display_title, \
+         encrypted_lead FROM event_notification WHERE event_id = $1 ORDER BY minutes_before",
+    )
+    .bind(event)
+    .fetch_all(&app.db)
+    .await
+    .expect("reminders")
+}
+
+#[tokio::test]
+async fn reminders_follow_a_moved_series_and_the_occurrence_dragged_with_it() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let mut detached = Vec::new();
+    for day in ["09", "16"] {
+        let date = format!("2099-03-{day}T09:00:00.000Z");
+        let request = edit_request("this_only", Some(&date), RecurringUpdates::default());
+        detached.push(edit(&mut owner, &series.id.0, &request).await.id.0);
+    }
+    let (title, lead) = (title_ciphertext(), lead_ciphertext('a'));
+    for id in detached.iter().chain([&series.id.0]) {
+        ok(owner
+            .put(
+                &format!("/api/notifications/event/{id}"),
+                json!({
+                    "notifications": [{
+                        "notificationType": "push",
+                        "minutesBefore": 10,
+                        "isEnabled": true,
+                        "encryptedLead": lead,
+                    }],
+                    "encryptedDisplayTitle": title,
+                }),
+            )
+            .await
+            .expect_status(200));
+    }
+    let due = |time: &str| vec![(time.to_owned(), Some(title.clone()), Some(lead.clone()))];
+
+    let mut request = edit_request(
+        "all",
+        None,
+        times("2099-03-03T11:00:00.000Z", "2099-03-03T12:30:00.000Z"),
+    );
+    request.moved_occurrence = Some(MovedOccurrence {
+        event_id: detached[1].clone().into(),
+        start: "2099-03-17T11:00:00.000Z".into(),
+        end: "2099-03-17T12:30:00.000Z".into(),
+    });
+    edit(&mut owner, &series.id.0, &request).await;
+
+    assert_eq!(
+        reminders(&app, &series.id.0).await,
+        due("2099-03-03T10:50:00.000Z")
+    );
+    assert_eq!(
+        reminders(&app, &detached[1]).await,
+        due("2099-03-17T10:50:00.000Z")
+    );
+    assert_eq!(
+        reminders(&app, &detached[0]).await,
+        due("2099-03-09T08:50:00.000Z"),
+        "an occurrence that keeps its time keeps its reminder"
+    );
+}
+
+#[tokio::test]
+async fn a_series_moved_into_the_past_and_back_keeps_its_reminder() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let (title, lead) = (title_ciphertext(), lead_ciphertext('a'));
+    ok(owner
+        .put(
+            &format!("/api/notifications/event/{}", series.id),
+            json!({
+                "notifications": [{
+                    "notificationType": "push",
+                    "minutesBefore": 10,
+                    "isEnabled": true,
+                    "encryptedLead": lead,
+                }],
+                "encryptedDisplayTitle": title,
+            }),
+        )
+        .await
+        .expect_status(200));
+    let unsent = async || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM event_notification WHERE event_id = $1 AND NOT is_sent",
+        )
+        .bind(&series.id.0)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    };
+    let stored = reminders(&app, &series.id.0).await;
+
+    let past = times("2020-03-02T09:00:00.000Z", "2020-03-02T10:00:00.000Z");
+    edit(&mut owner, &series.id.0, &edit_request("all", None, past)).await;
+    assert_eq!(unsent().await, 0, "nothing is due for a past event");
+
+    let back = times(SERIES_START, SERIES_END);
+    edit(&mut owner, &series.id.0, &edit_request("all", None, back)).await;
+    assert_eq!(reminders(&app, &series.id.0).await, stored);
+    assert_eq!(unsent().await, 1);
+}
+
+#[tokio::test]
+async fn a_series_cannot_be_made_to_end_before_it_starts() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let before = row_snapshot(&app.db, "calendar_event", &series.id.0).await;
+    let only = |start: Option<&str>, end: Option<&str>| RecurringUpdates {
+        start: start.map(str::to_owned),
+        end: end.map(str::to_owned),
+        ..RecurringUpdates::default()
+    };
+    for updates in [
+        only(Some(SERIES_END), Some(SERIES_START)),
+        only(Some(SERIES_END), None),
+        only(None, Some("2099-03-02T08:00:00.000Z")),
+    ] {
+        let refused = owner
+            .put(
+                &format!("/api/recurring/event/{}", series.id),
+                to_json(&edit_request("all", None, updates)),
+            )
+            .await;
+        ok(refused.expect_error(400, "Validation Error", "End time must be after start time"));
+    }
+    assert_eq!(
+        row_snapshot(&app.db, "calendar_event", &series.id.0).await,
+        before
+    );
+}
+
+#[tokio::test]
+async fn a_child_is_never_made_from_a_series_that_moved_while_it_was_saved() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    for scope in ["this_only", "this_and_future"] {
+        let series = weekly_series(&mut owner, &calendar).await.id.0;
+        // This transaction stands in for a move that is still being stored.
+        let mut moving = app.db.begin().await.expect("transaction");
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *moving)
+            .await
+            .expect("backend pid");
+        sqlx::query(
+            "UPDATE calendar_event SET start = start + interval '1 day', \"end\" = \"end\" + interval '1 day' \
+             WHERE id = $1",
+        )
+        .bind(&series)
+        .execute(&mut *moving)
+        .await
+        .expect("move the series");
+        let mut twin = owner.agent.clone();
+        let path = format!("/api/recurring/event/{series}");
+        let body = to_json(&edit_request(
+            scope,
+            Some("2099-03-16T09:00:00.000Z"),
+            RecurringUpdates::default(),
+        ));
+        let edit = tokio::spawn(async move { twin.put(&path, body).await });
+        for attempt in 0.. {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(pid)
+            .fetch_one(&app.db)
+            .await
+            .expect("blocked queries");
+            if waiting > 0 || edit.is_finished() {
+                break;
+            }
+            assert!(attempt < 1200, "the edit never reached the series");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        moving.commit().await.expect("commit");
+
+        let refused = ok(edit.await.expect("edit task"));
+        ok(refused.expect_error(
+            409,
+            "Conflict",
+            "This event was just changed. Open it again and retry.",
+        ));
+        assert_eq!(
+            count(
+                &app.db,
+                "SELECT count(*) FROM calendar_event WHERE parent_event_id = $1",
+                &series,
+            )
+            .await,
+            0,
+            "{scope}"
+        );
+        assert_eq!(
+            stored_rule(&app, &series).await.as_deref(),
+            Some(WEEKLY_FIVE),
+            "{scope}"
         );
     }
 }

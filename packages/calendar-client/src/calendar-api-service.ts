@@ -20,6 +20,7 @@ import {
   type EncryptedNameRecord,
 } from "@workspace/e2ee";
 import {
+  CLIENT_ERROR,
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
   UNEXPECTED_ANSWER_MESSAGE,
@@ -2753,7 +2754,7 @@ export class CalendarApiService {
     }
 
     return {
-      error: "Unknown Error",
+      error: CLIENT_ERROR,
       message:
         error instanceof Error && error.message
           ? error.message
