@@ -22,7 +22,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { keepNativeLayer, refreshJavascript, restoreBinaries } from "./build.ts";
 import { type AppName, directory, extract, glob, host, REPO } from "./common.ts";
 import { forwardingRetry } from "./connectivity.ts";
-import { startIos as bootIos } from "./device.ts";
+import { hideErrorDialogs, startIos as bootIos } from "./device.ts";
 import {
   agendaAnchorDay,
   awaitBuilds,
@@ -576,6 +576,27 @@ it("iOS uses a phone supported by the selected runtime", () => {
     const { identifier } = runtimes[index];
     expect(output).toHaveBeenLastCalledWith(["xcrun", "simctl", "create", "Solace E2E", model.identifier, identifier]);
   }
+});
+
+it("Android error dialogs are turned off, and those left open by the boot are closed", () => {
+  const run = spyOn(host, "run").mockReturnValue("");
+  const attempt = spyOn(host, "attempt");
+  const adb = (...args: string[]) => ["adb", ...args];
+  const ended = (windows: string) => {
+    attempt.mockClear().mockReturnValue({ status: 0, stdout: windows });
+    hideErrorDialogs(adb);
+    return attempt.mock.calls.map(([command]) => command).filter((command) => command.includes("pkill"));
+  };
+  const kill = (name: string) => ["adb", "shell", "su", "0", "pkill", "-9", "-f", name];
+  const dialog = (name: string) => `Window #9 Window{8a0 u0 Application Not Responding: ${name}}:\n`;
+
+  expect(ended("Window #4 Window{2f1 u0 StatusBar}")).toEqual([]);
+  expect(run).toHaveBeenCalledWith(["adb", "shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
+  expect(ended(dialog("com.android.systemui").repeat(2) + dialog("com.android.launcher3"))).toEqual([
+    kill("com.android.systemui"),
+    kill("com.android.launcher3"),
+  ]);
+  expect(ended(dialog("system"))).toEqual([]);
 });
 
 it("Maestro keeps normal exit codes and output and never kills a reaped group", async () => {
