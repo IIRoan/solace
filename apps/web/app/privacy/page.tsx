@@ -124,7 +124,10 @@ export default function PrivacyPage() {
             {MAIL_READABLE_METADATA} Names of folders you create, and your label
             names, are encrypted on your device. Built-in folder names, read and
             flag status, which labels a message has, and message sizes are
-            readable to the mail server. With the on-device search index switched
+            readable to the mail server. So are your auto-reply, the senders and
+            domains you block or allow, and the addresses and mailing lists in
+            your mail rules, because the server uses them on new mail while your
+            devices are off. With the on-device search index switched
             on, Mail searches on your device and does not send your search words
             to the server; with it off, the words you search for are sent to the
             mail server. Remote images stay blocked until you allow them;
@@ -184,8 +187,9 @@ export default function PrivacyPage() {
             Other data
           </h2>
           <p className="mt-2">
-            Contacts, mail settings and app preferences such as theme and working
-            hours are encrypted on your device before syncing. Your time zone,
+            Contacts, app preferences such as theme and working hours, and mail
+            settings other than the ones the mail server uses (above) are
+            encrypted on your device before syncing. Your time zone,
             time format, notification switches and default calendar stay
             readable so reminders and invitations work. Account details needed
             for sign-in and delivery, and uploaded profile pictures, are not
@@ -232,15 +236,15 @@ export default function PrivacyPage() {
               without activity. Active apps renew their registration.
             </li>
             <li>
-              Mail in Trash is deleted after 30 days. The mail server keeps
-              delivery traces, which include IP and email addresses, for 30
-              days and records of sent messages for three days.
+              Mail is deleted after 30 days in Trash or Spam. The mail server
+              keeps delivery traces, which include IP and email addresses, for
+              30 days and records of sent messages for 8 days.
             </li>
           </ul>
           <p className="mt-3">
-            Cleanup runs hourly in bounded batches, so these windows describe
-            when records become eligible for removal, rather than an exact
-            deletion time.
+            Cleanup runs hourly in bounded batches, and nightly on the mail
+            server, so these windows describe when records become eligible for
+            removal, rather than an exact deletion time.
           </p>
           <p className="mt-3">
             Solace keeps a 14-day recovery window for the app and mail
@@ -298,12 +302,12 @@ const DATA_USES: ReadonlyArray<readonly [string, string, string]> = [
     "Our agreement with you",
   ],
   [
-    "Mail: messages, attachments, addresses, labels and mailbox settings",
-    "Send, receive, store and search your mail",
+    "Mail: messages, attachments, addresses, labels and mailbox settings, including your auto-reply, rules, and blocked and allowed senders",
+    "Send, receive, store, sort and search your mail",
     "Our agreement with you",
   ],
   [
-    "Contacts, mail settings and app preferences such as theme and working hours, encrypted on your device; time zone, time format, notification switches and default calendar",
+    "Contacts, other mail settings and app preferences such as theme and working hours, encrypted on your device; time zone, time format, notification switches and default calendar",
     "Keep your contacts and preferences in sync",
     "Our agreement with you",
   ],
@@ -338,7 +342,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 22 December 2026.</p>
+      <p className="mt-2">Last updated 23 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller

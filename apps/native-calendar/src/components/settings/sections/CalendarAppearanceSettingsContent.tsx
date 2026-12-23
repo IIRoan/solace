@@ -4,9 +4,10 @@ import {
   SheetGroup,
   SheetItem,
   SheetSection,
+  SheetSwitchItem,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
-import { VIEW_OPTIONS } from "@/lib/calendar-view-options";
+import { DISPLAY_OPTIONS, VIEW_OPTIONS } from "@/lib/calendar-view-options";
 
 function DefaultViewSection() {
   const { settings, pendingKeys, updateSetting } = useNativeUserSettings();
@@ -36,9 +37,33 @@ function DefaultViewSection() {
   );
 }
 
+function DisplaySection() {
+  const { settings, pendingKeys, updateSetting } = useNativeUserSettings();
+
+  return (
+    <SheetSection title="Calendar">
+      <SheetGroup>
+        {DISPLAY_OPTIONS.map(({ key, label, detail, icon }) => (
+          <SheetSwitchItem
+            key={key}
+            icon={icon}
+            label={label}
+            detail={detail}
+            value={settings?.[key] ?? false}
+            onValueChange={(value) => updateSetting({ [key]: value })}
+            pending={pendingKeys.has(key)}
+            disabled={!settings}
+          />
+        ))}
+      </SheetGroup>
+    </SheetSection>
+  );
+}
+
 export function CalendarAppearanceSettingsContent() {
   return (
     <AppearanceSettingsContent>
+      <DisplaySection />
       <DefaultViewSection />
     </AppearanceSettingsContent>
   );

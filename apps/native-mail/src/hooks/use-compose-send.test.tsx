@@ -13,8 +13,11 @@ import {
   DEFAULT_MAIL_COMPOSE_SETTINGS,
   toHoldUntil,
   UNKNOWN_SUBMISSION,
+  MailRecipientsRefusedError,
+  refusedRecipientsNotice,
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
+  type SentJmapMessage,
 } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
@@ -23,6 +26,7 @@ import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { flattenMailboxMessagesCache, type MailboxMessagesInfiniteData, type MailboxMessagesPage } from "@/lib/mail/mail-message-cache";
 import { resetMailSync, setMailSyncState, syncMailboxChanges } from "@/lib/mail/mail-sync";
 import { INITIAL_COMPOSE_FORM } from "@/lib/mail/compose-form";
+import { composeReplyContext } from "@/lib/mail/compose-seed";
 import type { ComposeMode } from "@/lib/mail/compose-request";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import { resolveComposeContext } from "@/lib/mail/use-mail";
@@ -41,7 +45,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const mockUploadBlob = jest.fn(async () => ({ blobId: "plain-blob", size: 3 }));
 
 const mockSendMessage = jest.fn(
-  async (_session: unknown, _input: Record<string, unknown>) => ({
+  async (_session: unknown, _input: Record<string, unknown>): Promise<SentJmapMessage> => ({
     emailId: "reply",
     threadId: "conversation",
     submissionId: "submission",
@@ -66,6 +70,7 @@ jest.mock("@workspace/native-core/hooks/use-recent-contacts", () => ({
 jest.mock("@/lib/mail/mail-api", () => ({}));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 jest.mock("@/lib/mail/account-bootstrap", () => ({}));
+jest.mock("@/lib/mail/mail-crypto", () => ({}));
 jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
@@ -108,6 +113,12 @@ const original: JmapEmailMessage = {
   references: ["root@solace.test"],
 };
 
+const lineage = {
+  threadId: "conversation",
+  inReplyTo: ["parent@solace.test"],
+  references: ["root@solace.test", "parent@solace.test"],
+};
+
 const attachment: PendingComposeAttachment = {
   id: "fixture",
   name: "fixture.txt",
@@ -122,6 +133,7 @@ function Composer({
   attachments = [],
   recipient = "peer@solace.test",
   body = "My reply",
+  source = original,
   htmlBody = "",
   settings = DEFAULT_MAIL_COMPOSE_SETTINGS,
   flushBody,
@@ -133,6 +145,7 @@ function Composer({
   attachments?: PendingComposeAttachment[];
   recipient?: string;
   body?: string;
+  source?: JmapEmailMessage;
   htmlBody?: string;
   settings?: MailComposeSettings;
   flushBody?: () => Promise<string | null>;
@@ -143,7 +156,7 @@ function Composer({
     sendScope: "compose:test-session",
     runtime,
     mode,
-    sourceMessage: original,
+    sourceMessage: source,
     answersMasked: mode === "draft",
     form: {
       ...INITIAL_COMPOSE_FORM,
@@ -152,6 +165,7 @@ function Composer({
       subject: "Re: Plans",
       body,
       htmlBody,
+      replyContext: composeReplyContext({ mode }, source),
     },
     identityId: "self",
     composeContext: resolveComposeContext(runtime),
@@ -221,6 +235,7 @@ describe("native reply send headers", () => {
       sends?: number;
       maxDelayedSendSeconds?: number;
       body?: string;
+      source?: JmapEmailMessage;
       htmlBody?: string;
       settings?: MailComposeSettings;
       flushBody?: () => Promise<string | null>;
@@ -246,6 +261,7 @@ describe("native reply send headers", () => {
             attachments={options.attachments}
             recipient={options.recipient}
             body={options.body}
+            source={options.source}
             htmlBody={options.htmlBody}
             settings={options.settings}
             flushBody={options.flushBody}
@@ -320,6 +336,7 @@ describe("native reply send headers", () => {
         sendAt: null,
         answersMasked: false,
         draftId: "draft-latest",
+        replyContext: lineage,
         sendScope: "compose:test-session",
         error: "Over quota",
       },
@@ -520,6 +537,14 @@ describe("native reply send headers", () => {
     },
   );
 
+  it("sends a reopened reply draft into the conversation it answers, and reopens it there when that fails", async () => {
+    mockSendMessage.mockRejectedValueOnce(new Error("Offline"));
+    const submitted = await send("draft", { source: { id: "draft", messageId: ["draft@solace.test"], ...lineage } });
+    expect(submitted).toMatchObject({ inReplyTo: lineage.inReplyTo, references: lineage.references });
+    (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: undefined, messageId: undefined, restore: { replyContext: lineage } });
+  });
+
   it.each(["forward", undefined] as const)(
     "keeps %s out of the source conversation",
     async (mode) => {
@@ -639,6 +664,28 @@ describe("native reply send headers", () => {
     );
   });
 
+  it("names who was refused when nobody got the message, also when only the second ask was answered", async () => {
+    const refused = new MailRecipientsRefusedError(["gone@solace.test"], false);
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(refused);
+    await send(undefined, { sends: 2 });
+    const [message, , options] = mockToast.mock.calls[0] as FailureToast;
+    expect(message).toBe("Not sent: the mail server refused gone@solace.test. Check the address and send again.");
+    options.action.onPress();
+    expect(mockOnRestore).toHaveBeenCalledWith(
+      expect.objectContaining({ restore: expect.objectContaining({ fields: expect.objectContaining({ body: "My reply" }), error: message }) }),
+    );
+  });
+
+  it("keeps a message sent when some recipients were refused, and says who until it is dismissed", async () => {
+    mockSendMessage.mockResolvedValueOnce({ emailId: "reply", threadId: "conversation", submissionId: "submission", refusedRecipients: ["gone@solace.test"] });
+    await send(undefined);
+    expect(mockToast.mock.calls).toEqual([
+      ["Encrypted message sent"],
+      [refusedRecipientsNotice(["gone@solace.test"]), "error", { duration: null }],
+    ]);
+    expect(mockOnRestore).not.toHaveBeenCalled();
+  });
+
   it("holds the send for the undo window and restores the form with attachments on undo", async () => {
     const submitted = await send("reply", { attachments: [attachment], maxDelayedSendSeconds: 600 });
     expect(submitted?.hold).toEqual({ forSeconds: 5 });
@@ -659,6 +706,7 @@ describe("native reply send headers", () => {
         sendAt: null,
         answersMasked: false,
         draftId: "reply",
+        replyContext: lineage,
       },
     });
   });

@@ -16,6 +16,7 @@ import {
   hydrateEncryptedName,
   openEncryptedEvent,
   openEncryptedEvents,
+  parseEncryptedJsonPayload,
   type CryptoProvider,
   type E2eeSessionKeys,
   type EncryptedNameRecord,
@@ -39,14 +40,28 @@ beforeAll(async () => {
 /** Real AES-GCM sealing, with the bound marker in memory. */
 class SessionProvider extends NoopE2eeProvider {
   bound = false;
+  current = true;
   async hasActiveSession() {
     return true;
+  }
+  async captureSessionGuard() {
+    return () => this.current;
   }
   async attachEventEncryptionShadow<T extends CreateEventRequest | UpdateEventRequest>(
     request: T,
     eventId: string,
   ) {
     return encryptEventContentRequest(e2ee, keys, request, eventId);
+  }
+  async decryptJson(encrypted: string, aad: string) {
+    const payload = parseEncryptedJsonPayload(encrypted);
+    return payload && e2ee.decryptJsonPayload(keys.accountKey, payload, aad).catch(() => null);
+  }
+  async encryptJson(value: unknown, aad: string) {
+    return JSON.stringify(await e2ee.encryptJsonPayload(keys.accountKey, value, aad));
+  }
+  async refusesUnboundContent() {
+    return this.bound;
   }
   async markEventContentBound() {
     this.bound = true;
@@ -355,6 +370,23 @@ describe("event content binding", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it("sends no re-seal and no marker once another account took over", async () => {
+    const { get, post, put, provider, service } = setup({ e1: stored({ id: "e1", ...(await sealed("e1")) }) });
+    const isCurrent = await service.captureSessionGuard();
+    get.mockImplementationOnce(async () => {
+      provider.current = false;
+      return stored({ id: "e1", ...(await sealed("e1")) }) as never;
+    });
+
+    await service.resealEventAttributes("e1");
+    const [, , options] = post.mock.calls[0] ?? [];
+    expect((options as { isCurrent: () => boolean }).isCurrent()).toBe(false);
+
+    await service.markEventContentBound(isCurrent);
+    expect(provider.bound).toBe(false);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("opens a trashed and restored bound event, which keeps its id and ciphertext", async () => {
     const content = await sealed("e1");
     const { get, post, service } = setup();
@@ -433,5 +465,17 @@ describe("event content binding", () => {
 
     await expect(service.getUserSettings()).resolves.toMatchObject({ eventContentBound: true });
     expect(provider.bound).toBe(true);
+  });
+
+  it("does not mark the account that took over while the previous one's settings were opened", async () => {
+    const { get, provider, service } = setup();
+    jest.spyOn(provider, "decryptJson").mockImplementation(async () => {
+      provider.current = false;
+      return { eventContentBound: true };
+    });
+    get.mockResolvedValue({ timezone: "UTC", encryptedPreferences: "sealed" } as never);
+
+    await service.getUserSettings();
+    expect(provider.bound).toBe(false);
   });
 });

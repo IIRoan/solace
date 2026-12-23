@@ -1,12 +1,16 @@
 import { downloadJmapBlob } from "./jmap-download";
+import { countMailKeyUse, type MailKeyUseCount } from "./mail-key-use";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import type { WorkspaceLogger } from "@workspace/logger";
 import {
   assertMailSendCurrent,
   extractTextQueryFromJmapFilter,
   toJmapTextQuery,
+  isCustomMailbox,
   isJmapServerUnavailable,
   reportReachability,
+  applyMailFilterChange,
+  assertMailFiltersSet,
   assertSuccessfulJmapResponses,
   assertVacationResponseSet,
   buildBearerAuthHeader,
@@ -17,6 +21,8 @@ import {
   buildMaskedAddressDestroyCall,
   buildMaskedAddressGetCall,
   buildMaskedAddressUpdateCall,
+  buildMailFiltersGetCalls,
+  buildMailFiltersSetCalls,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
@@ -34,11 +40,16 @@ import {
   listScheduledJmapSends,
   MASKED_ADDRESS_DETAILS_AAD,
   MASKED_ADDRESS_USING,
+  MAIL_FILTERS_OTHER_SCRIPT,
+  MAIL_FILTERS_USING,
+  MailFilterError,
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
   mergeMaskedAddressDraft,
   parseCreatedMaskedAddressId,
+  parseMailFilterFolders,
+  parseMailFilters,
   parseVacationResponseGet,
   readMaskedAddresses,
   resolveMailboxSearchPageSize,
@@ -64,6 +75,10 @@ import {
   type JmapPgpMimeCiphertext,
   type JmapSession,
   type MailboxNameCipher,
+  type MailFilterChange,
+  type MailFilters,
+  type MailboxNameInventory,
+  type MailStartUse,
   type MailServerPolicy,
   type MailServerPolicyConfig,
   type MaskedAddress,
@@ -122,6 +137,8 @@ const MAIL_CAPABILITIES = [
   "urn:ietf:params:jmap:mail",
 ];
 
+const BLOB_CAPABILITIES = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:blob"];
+
 export abstract class JmapMailClient {
   protected mailServerPolicy: MailServerPolicy | null = null;
   private mailServerPolicyConfig: Partial<MailServerPolicyConfig> | null = null;
@@ -167,6 +184,8 @@ export abstract class JmapMailClient {
     wire: string,
     isCurrent: () => boolean,
   ): Promise<JmapPgpMimeCiphertext>;
+
+  private readonly staleDrafts = new Map<string, string[]>();
   private readonly mailboxNameMigrations = new WeakMap<
     MailboxNameCipher,
     ReturnType<typeof createMailboxNameMigration>
@@ -593,6 +612,40 @@ export abstract class JmapMailClient {
     return opened ?? openMailboxNames(mailboxes, null);
   }
 
+  /** How many messages in every folder only an earlier mail key opens; the result holds totals, never an id. */
+  countMessageKeyUse(
+    session: JmapSession,
+    options: {
+      readUse: (starts: Uint8Array[]) => Promise<MailStartUse[]>;
+      signal: AbortSignal;
+      onProgress?: (count: MailKeyUseCount) => void;
+    },
+  ): Promise<MailKeyUseCount> {
+    return countMailKeyUse({
+      ...options,
+      accountId: this.requirePrimaryAccountId(session),
+      call: async (methodCalls) => {
+        const { signal } = options;
+        const envelope = await this.call(session, BLOB_CAPABILITIES, methodCalls, () => !signal.aborted);
+        signal.throwIfAborted();
+        return envelope.methodResponses ?? [];
+      },
+    });
+  }
+
+  /** Which key each custom folder name opens with, read again from the server and changing nothing. */
+  async countMailboxNameKeyUse(session: JmapSession): Promise<MailboxNameInventory> {
+    const cipher = await this.getMailboxNameCipher();
+    if (!cipher?.inspect) throw new Error("Unlock your encrypted data to check folder names.");
+    const envelope = await this.call(session, MAIL_CAPABILITIES, [
+      ["Mailbox/get", { accountId: this.requirePrimaryAccountId(session), properties: ["id", "name", "role"] }, "c1"],
+    ]);
+    const { list = [] } = this.getMethodResult<{ list?: JmapMailbox[] }>(envelope, "Mailbox/get");
+    const count: MailboxNameInventory = { current: 0, historical: 0, plaintext: 0, unreadable: 0 };
+    for (const mailbox of list.filter(isCustomMailbox)) count[(await cipher.inspect(mailbox.name)).kind] += 1;
+    return count;
+  }
+
   private async sealMailboxName(name: string): Promise<string> {
     const cipher = await this.getMailboxNameCipher();
     if (!cipher) throw new Error("Unlock your encrypted data to name folders.");
@@ -792,6 +845,43 @@ export abstract class JmapMailClient {
     assertVacationResponseSet(
       this.getMethodResult<unknown>(envelope, "VacationResponse/set"),
     );
+  }
+
+  /** Sender lists and rules in the order the server applies them. */
+  async getMailFilters(session: JmapSession): Promise<MailFilters> {
+    const accountId = this.requirePrimaryAccountId(session);
+    return this.sendMailFilterCalls(session, accountId, []);
+  }
+
+  private async sendMailFilterCalls(
+    session: JmapSession,
+    accountId: string,
+    calls: JmapMethodCallLike[],
+  ): Promise<MailFilters> {
+    const cipher = await this.getMailboxNameCipher().catch(() => null);
+    const envelope = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
+    const responses = envelope.methodResponses ?? [];
+    assertMailFiltersSet(calls, responses);
+    const { list, state } = parseMailFilterFolders(responses);
+    return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
+  }
+
+  /** Applies one change to what the server holds now, not to what a screen loaded earlier, and returns the result. */
+  async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const save = async (): Promise<MailFilters> => {
+      const current = await this.getMailFilters(session);
+      if (current.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
+      let stored = current;
+      for (const calls of buildMailFiltersSetCalls(accountId, current, applyMailFilterChange(current, change))) {
+        stored = await this.sendMailFilterCalls(session, accountId, calls);
+      }
+      return stored;
+    };
+    return save().catch((error: unknown) => {
+      if (error instanceof MailFilterError && error.retry) return save();
+      throw error;
+    });
   }
 
   private emailQuery(
@@ -1084,6 +1174,10 @@ export abstract class JmapMailClient {
       accountId: this.requirePrimaryAccountId(session),
       policy: this.mailServerPolicy,
       request: (using, calls) => this.call(session, using, calls),
+      staleDrafts: this.staleDrafts,
+      onCleanupError: (error) => {
+        this.log.warn("Older draft cleanup failed", sanitizeContext({ error }));
+      },
     });
   }
 

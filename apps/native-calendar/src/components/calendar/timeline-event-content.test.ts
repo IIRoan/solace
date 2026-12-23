@@ -1,3 +1,4 @@
+import { KIT_COMPACT_HOUR_HEIGHT } from "./calendar-kit-adapter";
 import {
   resolveTimelineEventDensity,
   TIMELINE_MIN_EVENT_HEIGHT_PX,
@@ -73,6 +74,23 @@ describe("wideTimelineEventLayout", () => {
       titleLines: 3,
     });
     expect(wideTimelineEventLayout(600).titleLines).toBe(4);
+  });
+});
+
+describe("compact hours", () => {
+  it("keeps an hour tall enough to tap and to show its title and start time", () => {
+    expect(timelineEventHeight(60, KIT_COMPACT_HOUR_HEIGHT)).toBeGreaterThanOrEqual(44);
+    expect(wideTimelineEventLayout(60, KIT_COMPACT_HOUR_HEIGHT)).toEqual({
+      showTime: true,
+      titleLines: 1,
+    });
+  });
+
+  it("does not make short events smaller than in the regular view", () => {
+    const minutes = timelineDisplayMinutes(15, KIT_COMPACT_HOUR_HEIGHT);
+    expect(timelineEventHeight(minutes, KIT_COMPACT_HOUR_HEIGHT)).toBeGreaterThanOrEqual(
+      TIMELINE_MIN_EVENT_HEIGHT_PX,
+    );
   });
 });
 

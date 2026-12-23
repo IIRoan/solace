@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, readFixture } from "../support/fixture";
-import { signIn } from "../support/session";
+import { independentClient, signIn } from "../support/session";
 
 test("send encrypted mail to self, then receive and decrypt it", async ({
   page,
@@ -108,4 +108,28 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
   expect((await saved).ok()).toBe(true);
   await page.goto("/mail");
   await expect(row).toHaveAccessibleName(/Playwright message.*Unread/);
+});
+
+test("say who the mail server refused, and keep a message nobody would get", async ({ page }) => {
+  const { email, password } = readFixture();
+  const refused = "robin@refused.example.com";
+  await independentClient(page.context(), "192.0.2.213");
+  await signIn(page, email, password, "/mail");
+  await page.getByRole("button", { name: "Compose" }).click();
+  const compose = page.getByRole("dialog", { name: "New mail" });
+  const to = compose.getByRole("combobox", { name: "To" });
+  const send = compose.getByRole("button", { name: "Send", exact: true });
+  await to.fill(refused);
+  await to.press("Enter");
+  await compose.getByRole("textbox", { name: "Subject" }).fill("Playwright refused message");
+  await compose.getByRole("textbox", { name: "Message body" }).fill("Nobody has this address");
+  await send.click();
+  await expect(page.getByText(`Not sent: the mail server refused ${refused}.`)).toBeVisible();
+  await expect(compose.getByRole("textbox", { name: "Message body" })).toContainText("Nobody has this address");
+
+  await to.fill(email);
+  await to.press("Enter");
+  await send.click();
+  await expect(compose).toBeHidden();
+  await expect(page.getByText(`${refused} won't get this message`)).toBeVisible();
 });

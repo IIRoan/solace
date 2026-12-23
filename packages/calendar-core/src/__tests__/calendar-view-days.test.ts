@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@jest/globals";
-import { differenceInCalendarDays } from "date-fns";
+import { addDays, differenceInCalendarDays, startOfWeek } from "date-fns";
 
 import {
   buildAgendaSections,
   getAgendaLastDay,
   getAgendaPageDate,
+  getCalendarWeekNumber,
   getMonthGridDays,
   getMonthGridWeeks,
   getWeekdayLabels,
@@ -117,6 +118,48 @@ describe("getMonthGridDays", () => {
     expect(weeks.every((week) => week.length === 7)).toBe(true);
     expect(weeks.every((week) => week[0]!.getDay() === 1)).toBe(true);
   });
+});
+
+describe("getCalendarWeekNumber", () => {
+  const numbers = (firstDay: Date, weeks: number) =>
+    Array.from({ length: weeks }, (_, week) =>
+      getCalendarWeekNumber(addDays(firstDay, week * 7)),
+    );
+
+  it("counts the week holding 1 January to the old year when its Thursday is in December", () => {
+    expect(numbers(new Date(2026, 11, 21), 3)).toEqual([52, 53, 1]);
+    expect(numbers(new Date(2021, 11, 20), 3)).toEqual([51, 52, 1]);
+  });
+
+  it("gives the last days of December number 1 when their Thursday is in the new year", () => {
+    expect(numbers(new Date(2024, 11, 23), 3)).toEqual([52, 1, 2]);
+    expect(numbers(new Date(2025, 11, 22), 3)).toEqual([52, 1, 2]);
+  });
+
+  it.each([0, 1, 2, 3, 4, 5, 6] as const)(
+    "matches the ISO week of the row's Thursday when weeks start on day %i",
+    (weekStartsOn) => {
+      const row = (thursday: Date) => startOfWeek(thursday, { weekStartsOn });
+      expect(getCalendarWeekNumber(row(new Date(2026, 11, 31)))).toBe(53);
+      expect(getCalendarWeekNumber(row(new Date(2027, 0, 7)))).toBe(1);
+      expect(getCalendarWeekNumber(row(new Date(2026, 6, 16)))).toBe(29);
+    },
+  );
+
+  it.each([0, 1, 2, 3, 4, 5, 6] as const)(
+    "goes up by one each week and restarts at 1 when weeks start on day %i",
+    (weekStartsOn) => {
+      let day = startOfWeek(new Date(2020, 0, 1), { weekStartsOn });
+      let previous = getCalendarWeekNumber(day);
+      while (day.getFullYear() < 2045) {
+        day = addDays(day, 7);
+        const next = getCalendarWeekNumber(day);
+        if (next === 1) expect([52, 53]).toContain(previous);
+        else expect(next).toBe(previous + 1);
+        previous = next;
+      }
+    },
+  );
 });
 
 describe("getWeekdayLabels", () => {

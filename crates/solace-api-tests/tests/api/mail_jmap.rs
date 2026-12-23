@@ -415,6 +415,64 @@ async fn mail_flows_between_users_and_tokens_stay_in_their_own_account() {
     assert!(!sent.is_empty());
 }
 
+/// Changes a sender list or the rules as the clients do: with the owner's own session and mail token only.
+async fn set_filter(owner: &mut Mailbox, object: &str, mut change: Value) -> Value {
+    change["accountId"] = json!(owner.account_id());
+    let reply = ok(owner
+        .user
+        .post(
+            "/api/mail/jmap/jmap/",
+            json!({
+                "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+                "methodCalls": [[format!("{object}/set"), change, "set"]],
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    method(&reply, "set").clone()
+}
+
+#[tokio::test]
+async fn an_owners_sender_lists_and_rules_sort_their_new_mail() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let mut friend = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let plus = owner.user.email.replacen('@', "+receipts@", 1);
+    let created = owner
+        .jmap(json!([["Mailbox/set", {"accountId": account, "create": {"f": {"name": "enc1.receipts"}}}, "f"]]))
+        .await;
+    let folder = method(&created, "f")["created"]["f"]["id"]
+        .as_str()
+        .expect("folder id")
+        .to_owned();
+    let recipient =
+        |kind: &str| json!({"@type": kind, "operator": "is", "values": {plus.as_str(): true}});
+    let rule = json!({
+        "name": "Solace rule", "isEnabled": true, "position": 1,
+        "conditions": {"matchAny": {"0": recipient("RecipientAddress"), "1": recipient("ToOrCc")}},
+        "actions": {"moveTo": {folder.as_str(): true}, "stopProcessing": true},
+    });
+    let saved = set_filter(&mut owner, "x:MailRule", json!({"create": {"r": rule}})).await;
+    assert!(saved["created"]["r"]["id"].is_string(), "{saved}");
+    let blocked = json!({"create": {"b": {"address": friend.user.email}}});
+    let saved = set_filter(&mut owner, "x:BlockedSender", blocked).await;
+    let entry = saved["created"]["b"]["id"].clone();
+    assert!(entry.is_string(), "{saved}");
+
+    let subject = unique_subject("Blocked");
+    friend.send(&plus, &subject).await;
+    let junk = owner.mailbox_id("junk").await;
+    owner.wait_for_mail(&junk, &subject).await;
+
+    let removed = set_filter(&mut owner, "x:BlockedSender", json!({"destroy": [entry]})).await;
+    assert_eq!(removed["destroyed"], json!([entry]), "{removed}");
+    let subject = unique_subject("Receipt");
+    friend.send(&plus, &subject).await;
+    owner.wait_for_mail(&folder, &subject).await;
+}
+
 #[tokio::test]
 async fn uploads_and_downloads_relay_binary_bodies_unchanged() {
     let app = TestApp::spawn().await;
@@ -562,6 +620,90 @@ async fn subject_search_finds_literal_words_in_an_encrypted_draft() {
         .jmap(json!([["Email/set", {"accountId": account, "destroy": [identifier]}, "d"]]))
         .await;
     assert_eq!(method(&removed, "d")["destroyed"], json!([identifier]));
+}
+
+/// Historical mail keeps its keys until this changes: no supported call swaps a message's ciphertext in place.
+#[tokio::test]
+async fn stalwart_cannot_replace_a_stored_messages_ciphertext_and_keep_its_identity() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let folder = owner.mailbox_id("inbox").await;
+    let raw = include_str!(
+        "../../../../packages/calendar-core/test-fixtures/stalwart-1.1.0-mail/ecc-rfc3156-import.eml"
+    );
+    let first = ok(
+        session_upload(&app, &owner, raw.as_bytes(), None, "message/rfc822")
+            .await
+            .value(),
+    );
+    // The same message with its ciphertext sealed anew, which is all a re-encryption would change.
+    let replaced = raw.replacen("SAQdAQ410", "SAQdAR521", 1);
+    assert_ne!(raw, replaced);
+    let second = ok(
+        session_upload(&app, &owner, replaced.as_bytes(), None, "message/rfc822")
+            .await
+            .value(),
+    );
+    let imported = owner
+        .jmap(
+            json!([["Email/import", {"accountId": account, "emails": {"old": {
+            "blobId": first["blobId"], "mailboxIds": {folder.clone(): true},
+            "keywords": {"$seen": true}, "receivedAt": "2026-01-02T03:04:05Z"
+        }}}, "i"]]),
+        )
+        .await;
+    let id = method(&imported, "i")["created"]["old"]["id"].clone();
+    assert!(id.is_string(), "{imported}");
+    let read = json!([["Email/get", {"accountId": account, "ids": [id],
+        "properties": ["id", "threadId", "blobId", "size", "receivedAt", "mailboxIds", "keywords"]}, "g"]]);
+    let before = method(&owner.jmap(read.clone()).await, "g")["list"][0].clone();
+
+    for patch in [
+        json!({"blobId": second["blobId"]}),
+        json!({"bodyValues": {"1": {"value": "resealed"}}}),
+        json!({"textBody": [{"partId": "1", "type": "text/plain"}], "bodyValues": {"1": {"value": "resealed"}}}),
+        json!({"bodyStructure": {"type": "message/rfc822", "blobId": second["blobId"]}}),
+        json!({"attachments": [{"blobId": second["blobId"], "type": "application/octet-stream"}]}),
+        json!({"receivedAt": "2026-02-03T04:05:06Z"}),
+    ] {
+        let refused = owner
+            .jmap(json!([["Email/set", {"accountId": account,
+                "update": {id.as_str().expect("id"): patch}}, "s"]]))
+            .await;
+        assert_eq!(
+            method(&refused, "s")["notUpdated"][id.as_str().expect("id")]["type"],
+            json!("invalidProperties"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        method(&owner.jmap(read.clone()).await, "g")["list"][0],
+        before
+    );
+
+    let flagged = owner
+        .jmap(json!([["Email/set", {"accountId": account,
+            "update": {id.as_str().expect("id"): {"keywords/$flagged": true}}}, "s"]]))
+        .await;
+    assert!(method(&flagged, "s")["updated"].is_object(), "{flagged}");
+    let after = method(&owner.jmap(read).await, "g")["list"][0].clone();
+    assert_eq!(
+        (&after["blobId"], &after["receivedAt"]),
+        (&before["blobId"], &before["receivedAt"])
+    );
+
+    // A second import is another message with its own id, never the first one with new content.
+    let again = owner
+        .jmap(
+            json!([["Email/import", {"accountId": account, "emails": {"new": {
+            "blobId": second["blobId"], "mailboxIds": {folder: true},
+            "keywords": {"$seen": true}, "receivedAt": "2026-01-02T03:04:05Z"
+        }}}, "i"]]),
+        )
+        .await;
+    let copy = &method(&again, "i")["created"]["new"]["id"];
+    assert!(copy.is_string() && *copy != id, "{again}");
 }
 
 /// A session upload through the proxy, with an optional client bearer next to the session cookie.

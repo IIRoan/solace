@@ -148,7 +148,8 @@ export function useCommandPaletteController({
     dispatchBusy({ type: "setSaving", value: true });
     const result = await persistSettingsUpdate({
       updateSettings,
-      next: newSettings,
+      key,
+      value,
     });
     if (!result.ok) {
       setLocalSettings(previous);

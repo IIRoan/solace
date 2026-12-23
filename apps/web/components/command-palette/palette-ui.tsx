@@ -577,6 +577,7 @@ export function PaletteSelect<T extends string>({
   options,
   onValueChange,
   disabled,
+  errorId,
   compact = false,
 }: {
   id: string;
@@ -585,6 +586,8 @@ export function PaletteSelect<T extends string>({
   options: readonly PaletteSelectOption<T>[];
   onValueChange: (value: T) => void;
   disabled?: boolean;
+  /** The message that says why this choice was refused. */
+  errorId?: string;
   compact?: boolean;
 }) {
   const selectedOption = options.find((option) => option.value === value);
@@ -600,6 +603,8 @@ export function PaletteSelect<T extends string>({
       <SelectTrigger
         id={id}
         aria-label={label}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         className={cn(
           compact
             ? `w-auto min-w-[120px] whitespace-nowrap ${PALETTE_COMPACT_SELECT_CLASS}`
@@ -689,12 +694,17 @@ export function PaletteFieldError({ id, message }: { id: string; message?: strin
 /** An edit form's own error, then Delete (when editing), Cancel and Save. */
 export function PaletteFormFooter({
   formError,
+  saving = false,
   onCancel,
   onDelete,
+  deleteAction = null,
 }: {
   formError?: string;
+  saving?: boolean;
   onCancel: () => void;
   onDelete?: () => void;
+  /** Stands in for the Delete button where deleting asks first. */
+  deleteAction?: ReactNode;
 }) {
   return (
     <>
@@ -708,11 +718,13 @@ export function PaletteFormFooter({
           <PaletteButton variant="destructive" className="mr-auto" onClick={onDelete}>
             Delete
           </PaletteButton>
-        ) : null}
+        ) : (
+          deleteAction
+        )}
         <PaletteButton variant="ghost" onClick={onCancel}>
           Cancel
         </PaletteButton>
-        <PaletteButton type="submit" variant="primary">
+        <PaletteButton type="submit" variant="primary" loading={saving}>
           Save
         </PaletteButton>
       </PaletteFormActions>

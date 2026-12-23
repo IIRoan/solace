@@ -233,6 +233,26 @@ function BusyState({ onRender }: { onRender: (state: { busy: boolean; starPendin
   return null;
 }
 
+it("offers no sender list for the owner's own mail, also when their identities did not load", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let address: string | null | undefined;
+  function Open({ from }: { from: string }) {
+    const { senderAddress } = useMailMessageActions({
+      messageId: "a",
+      message: { id: "a", keywords: { $seen: true }, from: [{ email: from }] },
+      runtime: { mailboxes: [], identities: [], session: { username: "alice@solace.test" } } as unknown as MailRuntime, // Only what the hook reads.
+    });
+    useEffect(() => { address = senderAddress; });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Open from="eve@shop.test" />));
+  expect(address).toBe("eve@shop.test");
+  await act(async () => root.render(<Open from="Alice@solace.test" />));
+  expect(address).toBeNull();
+  await act(async () => root.unmount());
+});
+
 describe("reader busy state", () => {
   it("frees the actions for the next mail while the last one still moves", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

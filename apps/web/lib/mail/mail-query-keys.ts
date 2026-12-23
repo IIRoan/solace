@@ -1,11 +1,14 @@
 import { mailKeys } from "@workspace/calendar-core";
 
+/** What a settings page outside Mail needs from the mailbox before it can show. */
+export type SettingsMailboxNeed = "identities" | "connection";
+
 export const mailQueryKeys = {
   ...mailKeys,
   accountStatus: (userId: string) =>
     [...mailQueryKeys.all, "account-status", userId] as const,
-  settingsMailbox: (userId: string | null, needsConnection: boolean) =>
-    [...mailKeys.all, "settings-mailbox", userId, needsConnection ? "connection" : "identities"] as const,
+  settingsMailbox: (userId: string | null, need: SettingsMailboxNeed) =>
+    [...mailKeys.all, "settings-mailbox", userId, need] as const,
   inboxSummary: (userId: string | null) =>
     [...mailQueryKeys.all, "inbox-summary", userId] as const,
   threadMessages: mailKeys.thread,

@@ -13,6 +13,9 @@ class SealingProvider extends NoopE2eeProvider {
   async hasActiveSession() {
     return true;
   }
+  async captureSessionGuard() {
+    return () => true;
+  }
   async encryptJson(value: unknown, aad: string) {
     return `sealed(${aad}):${JSON.stringify(value)}`;
   }
@@ -119,6 +122,28 @@ describe("sealed user settings", () => {
     expect((await server.service.getUserSettings()).keyboardShortcuts).toBe(false);
   });
 
+  it("keeps week numbers and compact view sealed beside the preferences already there", async () => {
+    const server = statefulServer({
+      encryptedPreferences: sealed({ theme: "dark", weekStartDay: 0, futureKey: 1 }),
+    });
+
+    await server.service.updateUserSettings({ showWeekNumbers: true });
+    await server.service.updateUserSettings({ compactView: true });
+
+    expect(server.preferences()).toMatchObject({
+      theme: "dark",
+      weekStartDay: 0,
+      futureKey: 1,
+      showWeekNumbers: true,
+      compactView: true,
+    });
+    expect(server.row).toMatchObject({ showWeekNumbers: false, compactView: false });
+    expect(await server.service.getUserSettings()).toMatchObject({
+      showWeekNumbers: true,
+      compactView: true,
+    });
+  });
+
   it("keeps Lists settings with the account, sealed, so every device opens the same ones", async () => {
     const lists = { country: "NL", animeSite: "https://anime.example.com/search?q={title}", watchSite: "" };
     const server = statefulServer({});
@@ -208,6 +233,30 @@ describe("sealed user settings", () => {
     const done = setup({ encryptedPreferences: sealed({ theme: "dark" }) });
     await expect(done.service.ensureSealedUserSettings()).resolves.toBe(false);
     expect(done.put).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing once another account took over while a request was prepared", async () => {
+    const fetched = jest.spyOn(globalThis, "fetch");
+    let prepared = 0;
+    for (const write of [
+      (service: CalendarApiService) => service.ensureSealedUserSettings(),
+      (service: CalendarApiService) => service.updateUserSettings({ theme: "dark" }),
+    ]) {
+      const client = new HttpClient({
+        baseURL: "https://api.test",
+        retries: 0,
+        getHeaders: async () => {
+          prepared += 1;
+          service.setE2eeProvider(new SealingProvider());
+          return {};
+        },
+      });
+      const service = new CalendarApiService(client, new SealingProvider());
+      await expect(write(service)).rejects.toBeTruthy();
+    }
+    expect(prepared).toBe(2);
+    expect(fetched).not.toHaveBeenCalled();
+    fetched.mockRestore();
   });
 
   it("keeps both of two quick changes, since writes on one device run one at a time", async () => {

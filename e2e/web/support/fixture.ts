@@ -12,9 +12,21 @@ type Fixture = {
   inviteToken: string;
   inviteEmail: string;
   invitePassword: string;
+  olderEmail: string;
+  olderPassword: string;
 };
 
-const FIXTURE_KEYS = ["email", "password", "peerEmail", "peerPassword", "inviteToken", "inviteEmail", "invitePassword"] as const;
+const FIXTURE_KEYS = [
+  "email",
+  "password",
+  "peerEmail",
+  "peerPassword",
+  "inviteToken",
+  "inviteEmail",
+  "invitePassword",
+  "olderEmail",
+  "olderPassword",
+] as const;
 
 /** The isolated run directory the native helpers also require; credentials and traces stay in its private/. */
 export function e2eDirectory(): string {

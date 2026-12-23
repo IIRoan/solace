@@ -1,9 +1,14 @@
 import * as openpgp from "openpgp";
-import { createE2eeModule, parseEncryptedJsonPayload } from "@workspace/e2ee";
+import {
+  createE2eeModule,
+  getLegacyAccountKeys,
+  parseEncryptedJsonPayload,
+} from "@workspace/e2ee";
 import {
   MailTrustApiService,
   MailTrustClient,
   createMailTrustAnchor,
+  resealMailTrustHistory,
   resolveMailTrustRecipient,
   reviewMailTrustSender,
 } from "@workspace/calendar-client";
@@ -86,7 +91,8 @@ async function clientFor(): Promise<MailTrustClient> {
     accountId: session.userId,
     ...cipher,
     readCiphertext: () => readMailTrustAnchor(session.userId),
-    writeCiphertext: (value) => writeMailTrustAnchor(session.userId, value),
+    writeCiphertext: (value, expected) =>
+      writeMailTrustAnchor(session.userId, value, expected),
   });
   const client = new MailTrustClient({
     accountId: session.userId,
@@ -109,6 +115,18 @@ async function clientFor(): Promise<MailTrustClient> {
   });
   active = { session, vault, client };
   return client;
+}
+
+/** Whether this account ever replaced its account key, so an earlier one may still be needed. */
+export function holdsRetiredAccountKey(): boolean {
+  const session = getActiveE2eeSession();
+  return session !== null && getLegacyAccountKeys(session.accountKey).length > 0;
+}
+
+/** Runs once behind an opened mailbox; saved keys that cannot move now are tried again at the next start. */
+export async function resealSavedMailKeys(): Promise<void> {
+  if (!MAIL_KEY_CONTINUITY_ENABLED || !holdsRetiredAccountKey()) return;
+  await resealMailTrustHistory(httpClient, await clientFor());
 }
 
 export async function resolveTrustedMailRecipient(

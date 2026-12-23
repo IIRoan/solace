@@ -25,6 +25,8 @@ export type MailPaletteView =
   | "trusted-senders"
   | "mail-list"
   | "contacts"
+  | "mail-senders"
+  | "mail-rules"
   | "auto-reply"
   | "masked-addresses"
   | "scheduled"

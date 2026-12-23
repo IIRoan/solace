@@ -33,11 +33,13 @@ export async function sealReadableInvitations(
     CalendarApiService,
     "getEventSearchCorpus" | "sealImportedInvitationIfNeeded"
   >,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const readable = await loadEventSearchCorpus(api, {
     readableInvitations: true,
   });
   for (const batch of chunkArray(readable, SEAL_BATCH_SIZE)) {
+    if (!isCurrent()) return;
     await Promise.all(batch.map((event) => api.sealImportedInvitationIfNeeded(event)));
   }
 }

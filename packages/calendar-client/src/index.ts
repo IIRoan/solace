@@ -63,6 +63,7 @@ export {
   MailTrustApiService,
   MailTrustClient,
   createMailTrustAnchor,
+  resealMailTrustHistory,
   resolveMailTrustRecipient,
   reviewMailTrustSender,
 } from "./mail-trust";
@@ -71,4 +72,5 @@ export type {
   MailTrustResponse,
   PutMailTrustRequest,
 } from "./mail-trust";
+export { checkOlderKeyUse } from "./older-key-use";
 export { cancelMailMessageReads } from "./mail-query-coordination";

@@ -496,11 +496,35 @@ fn summary(imported: InvitationImportSummary) -> MailCalendarImportSummary {
     }
 }
 
+fn has_keyword(email: &Value, keyword: &str) -> bool {
+    email["keywords"][keyword] == json!(true)
+}
+
+/// An invitation in Spam waits there until its owner wants it; moving it leaves its `$junk` keyword behind, so its own folders decide when they are known.
+fn outside_spam<'a>(emails: &'a [Value], mailboxes: &[Value]) -> Vec<&'a Value> {
+    emails
+        .iter()
+        .filter(|email| {
+            let roles: Vec<_> = mailboxes
+                .iter()
+                .filter(|mailbox| {
+                    mailbox["id"]
+                        .as_str()
+                        .is_some_and(|id| email["mailboxIds"][id] == json!(true))
+                })
+                .map(|mailbox| mailbox["role"].as_str().unwrap_or_default())
+                .collect();
+            let thrown_away = roles.is_empty() || roles.contains(&"trash");
+            !roles.contains(&"junk") && !(thrown_away && has_keyword(email, "$junk"))
+        })
+        .collect()
+}
+
 /// `ingestCalendarEventsFromMail`: a failed import is reported in the summary, never as a failed sync.
-async fn ingest(state: &AppState, user_id: &str, records: &[Value]) -> MailCalendarImportSummary {
+async fn ingest(state: &AppState, user_id: &str, records: &[&Value]) -> MailCalendarImportSummary {
     let emails: Vec<MailEmail> = records
         .iter()
-        .filter_map(|record| serde_json::from_value(record.clone()).ok())
+        .filter_map(|record| serde_json::from_value((*record).clone()).ok())
         .collect();
     match ingest_from_emails(state, user_id, &emails).await {
         Ok(imported) => summary(imported),
@@ -560,7 +584,8 @@ async fn initialize(
     .await?;
     cache_state(state, &stored);
     let recent = emails(state, account_id, &recent_ids(state, account_id, 50).await?).await?;
-    let calendar_import = ingest(state, user_id, &recent).await;
+    let mailboxes = list(mailboxes);
+    let calendar_import = ingest(state, user_id, &outside_spam(&recent, &mailboxes)).await;
     let now = instant::unix_millis(instant::now());
     let inbound: Vec<Value> = recent
         .into_iter()
@@ -591,7 +616,7 @@ async fn initialize(
             },
             inbound,
         ),
-        mailbox: collection(None, mailbox_state, Changes::default(), list(mailboxes)),
+        mailbox: collection(None, mailbox_state, Changes::default(), mailboxes),
         thread: collection(None, thread_state, Changes::default(), Vec::new()),
         calendar_import,
     })
@@ -690,7 +715,12 @@ pub async fn sync_for_user(
     .filter(|(_, changed)| *changed)
     .map(|(kind, _)| kind.to_owned())
     .collect();
-    let calendar_import = ingest(state, user_id, &email.records).await;
+    let calendar_import = ingest(
+        state,
+        user_id,
+        &outside_spam(&email.records, &mailbox.records),
+    )
+    .await;
     tracing::info!(account_id, "Mail sync completed");
     Ok(MailSyncResult {
         account_id: account_id.to_owned().into(),
@@ -834,6 +864,10 @@ pub async fn sync_account(
 pub(super) struct IngestedEmail {
     pub message_ids: Vec<String>,
     pub from_email: Option<String>,
+    /// Filed in Spam by the owner's own block list, which the spam filter's verdict does not know.
+    pub is_junk: bool,
+    /// Marked as read by one of the owner's rules, or already read.
+    pub is_read: bool,
 }
 
 /// Read reminder headers as the owner. Match by ID because JMAP may reorder or omit records.
@@ -847,7 +881,7 @@ pub(super) async fn ingested_emails(
         "Email",
         account_id,
         ids,
-        &["id", "from", "messageId"],
+        &["id", "from", "messageId", "keywords"],
     )
     .await?;
     let requested: HashSet<_> = ids.iter().map(String::as_str).collect();
@@ -864,6 +898,8 @@ pub(super) async fn ingested_emails(
                             .pointer("/from/0/email")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
+                        is_junk: has_keyword(&email, "$junk"),
+                        is_read: has_keyword(&email, "$seen"),
                     },
                 )
             })
@@ -891,10 +927,14 @@ pub(super) async fn file_invitations(
             "Email",
             account_id,
             ids,
-            &["id", "bodyStructure", "bodyValues"],
+            &["id", "keywords", "bodyStructure", "bodyValues"],
         )
         .await?;
-        ingest(state, user_id, &records).await;
+        let wanted: Vec<_> = records
+            .iter()
+            .filter(|email| !has_keyword(email, "$junk"))
+            .collect();
+        ingest(state, user_id, &wanted).await;
     }
     Ok(())
 }
@@ -1316,27 +1356,59 @@ pub(super) mod tests {
         assert_eq!(stored, "email-state-1", "checking never advances");
     }
 
+    #[test]
+    fn spam_is_told_by_its_folder_and_by_its_keyword_while_the_folders_are_unknown() {
+        let emails = [
+            json!({"id": "moved-out", "mailboxIds": {"inbox": true}, "keywords": {"$junk": true}}),
+            json!({"id": "in-spam", "mailboxIds": {"spam": true}, "keywords": {"$junk": true}}),
+            json!({"id": "thrown-away", "mailboxIds": {"trash": true}, "keywords": {"$junk": true}}),
+            json!({"id": "wanted", "mailboxIds": {"inbox": true}, "keywords": {}}),
+        ];
+        let ids = |mailboxes: &[Value]| -> Vec<String> {
+            outside_spam(&emails, mailboxes)
+                .iter()
+                .filter_map(|email| email["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let folders = [
+            json!({"id": "inbox", "role": "inbox"}),
+            json!({"id": "spam", "role": "junk"}),
+            json!({"id": "trash", "role": "trash"}),
+        ];
+        assert_eq!(ids(&folders), ["moved-out", "wanted"]);
+        assert_eq!(
+            ids(&folders[..1]),
+            ["moved-out", "wanted"],
+            "its own folder is enough"
+        );
+        assert_eq!(ids(&[]), ["wanted"]);
+    }
+
     #[tokio::test]
     async fn delivery_filing_reads_only_the_delivered_emails_and_keeps_the_stored_state() {
         let database = ScratchDatabase::create().await;
         let fake = stalwart(|method, arguments| {
             assert_eq!(method, "Email/get");
-            assert_eq!(arguments["ids"], json!(["eaaaaab"]));
+            assert_eq!(arguments["ids"], json!(["eaaaaab", "eaaaaac"]));
             assert_eq!(arguments["fetchAllBodyValues"], json!(true));
-            assert_eq!(arguments["properties"], json!(["id", "bodyStructure", "bodyValues"]));
-            let invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:receipt@example.com\r\nDTSTAMP:20261014T120000Z\r\nDTSTART:20261120T090000Z\r\nDTEND:20261120T100000Z\r\nSUMMARY:Lunch\r\nORGANIZER:mailto:sam@example.com\r\nATTENDEE:mailto:alice@solace.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            assert_eq!(arguments["properties"], json!(["id", "keywords", "bodyStructure", "bodyValues"]));
+            let invite = |uid: &str| format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:{uid}@example.com\r\nDTSTAMP:20261014T120000Z\r\nDTSTART:20261120T090000Z\r\nDTEND:20261120T100000Z\r\nSUMMARY:Lunch\r\nORGANIZER:mailto:sam@example.com\r\nATTENDEE:mailto:alice@solace.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
             (
                 method.into(),
-                json!({"list": [{"id": "eaaaaab", "bodyValues": {"calendar": {"value": invite}}}]}),
+                json!({"list": [
+                    {"id": "eaaaaab", "bodyValues": {"calendar": {"value": invite("receipt")}}},
+                    {"id": "eaaaaac", "keywords": {"$junk": true}, "bodyValues": {"calendar": {"value": invite("spam")}}},
+                ]}),
             )
         })
         .await;
         let state = ready(&database, &fake, true).await;
-        file_invitations(&state, "acct-1", "other-owner", &["eaaaaab".into()])
+        let delivered = ["eaaaaab".into(), "eaaaaac".into()];
+        file_invitations(&state, "acct-1", "other-owner", &delivered)
             .await
             .unwrap();
         assert!(jmap_requests(&fake).is_empty());
-        file_invitations(&state, "acct-1", OWNER, &["eaaaaab".into()])
+        file_invitations(&state, "acct-1", OWNER, &delivered)
             .await
             .unwrap();
         assert_eq!(jmap_requests(&fake).len(), 1);
@@ -1344,12 +1416,17 @@ pub(super) mod tests {
             .db
             .query_one_raw(sea_orm::Statement::from_string(
                 state.db.get_database_backend(),
-                "SELECT email_state, (SELECT count(*) FROM calendar_event WHERE external_id = 'receipt@example.com') AS copies FROM mail_jmap_sync_state WHERE id = 'sync-1'",
+                "SELECT email_state, (SELECT count(*) FROM calendar_event WHERE external_id = 'receipt@example.com') AS copies, (SELECT count(*) FROM calendar_event) AS events FROM mail_jmap_sync_state WHERE id = 'sync-1'",
             ))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(stored.try_get::<i64>("", "copies").unwrap(), 1);
+        assert_eq!(
+            stored.try_get::<i64>("", "events").unwrap(),
+            1,
+            "an invitation filed in Spam stays there"
+        );
         assert_eq!(
             stored.try_get::<String>("", "email_state").unwrap(),
             "email-state-1"
@@ -1361,9 +1438,15 @@ pub(super) mod tests {
         let database = ScratchDatabase::create().await;
         let fake = stalwart(|method, args| {
             assert_eq!(method, "Email/get");
-            assert_eq!(args["properties"], json!(["id", "from", "messageId"]));
+            assert_eq!(
+                args["properties"],
+                json!(["id", "from", "messageId", "keywords"])
+            );
             assert_eq!(args["ids"], json!(["c", "b"]));
-            (method.into(), json!({"list":[{"id":"b"}, {"id":"d"}]}))
+            (
+                method.into(),
+                json!({"list":[{"id":"b", "keywords": {"$seen": true}}, {"id":"d"}]}),
+            )
         })
         .await;
         let state = ready(&database, &fake, false).await;
@@ -1373,5 +1456,6 @@ pub(super) mod tests {
         assert_eq!(found.len(), 1);
         assert!(found["b"].message_ids.is_empty());
         assert_eq!(found["b"].from_email, None);
+        assert!(found["b"].is_read && !found["b"].is_junk);
     }
 }

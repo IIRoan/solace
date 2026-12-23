@@ -58,15 +58,16 @@ function mockEvent(id: string): CalendarEvent {
   };
 }
 
-function Reader({ id }: { id: string }) {
-  return <QueryClientProvider client={client}><Message id={id} /></QueryClientProvider>;
+function Reader({ id, unwanted = false }: { id: string; unwanted?: boolean }) {
+  return <QueryClientProvider client={client}><Message id={id} unwanted={unwanted} /></QueryClientProvider>;
 }
 
-function Message({ id }: { id: string }) {
+function Message({ id, unwanted }: { id: string; unwanted: boolean }) {
   const { currentCalendarInviteEvent } = useMailCalendarInvitation({
     message: { id },
     plaintext: null,
     attachments: [],
+    unwanted,
   });
   return <output>{currentCalendarInviteEvent?.event?.id ?? "loading"}</output>;
 }
@@ -95,6 +96,15 @@ describe("mail invitation sealing lifetime", () => {
     }
     expect(mockImport).toHaveBeenCalledTimes(1);
     expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+  it.each(["CANCEL", "REQUEST"])("changes no calendar when %s in Spam is opened, until it is moved out", async (id) => {
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    await act(async () => root.render(<Reader id={id} unwanted />));
+    await settle();
+    expect(mockImport).not.toHaveBeenCalled();
+    await act(async () => root.render(<Reader id={id} />));
+    await settle();
+    expect(mockImport).toHaveBeenCalledTimes(1);
   });
   it.each([false, true])(
     "keeps the new invitation when the old seal finishes late (imported=%s)",

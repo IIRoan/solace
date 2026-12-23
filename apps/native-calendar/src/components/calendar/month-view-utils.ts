@@ -37,14 +37,28 @@ export const MONTH_DAY_NUMBER_HEIGHT = 26;
 export const MONTH_CHIP_HEIGHT = 16;
 export const MONTH_CHIP_GAP = 2;
 
+/** Compact chips are three quarters as tall with half the gap, as on web; their text keeps its size. */
+export function getMonthChipSize(compact: boolean): { height: number; gap: number } {
+  return compact
+    ? { height: MONTH_CHIP_HEIGHT * 0.75, gap: MONTH_CHIP_GAP * 0.5 }
+    : { height: MONTH_CHIP_HEIGHT, gap: MONTH_CHIP_GAP };
+}
+
 /** Chip rows that fit under the day number for a measured cell height; larger text makes both taller. */
-export function getMonthChipCapacity(cellHeight: number, textScale = 1): number {
-  const chipHeight = MONTH_CHIP_HEIGHT * textScale;
-  const available = cellHeight - MONTH_DAY_NUMBER_HEIGHT * textScale - MONTH_CHIP_GAP;
+export function getMonthChipCapacity(cellHeight: number, textScale = 1, compact = false): number {
+  const { height, gap } = getMonthChipSize(compact);
+  const chipHeight = height * textScale;
+  const available = cellHeight - MONTH_DAY_NUMBER_HEIGHT * textScale - gap;
   if (available < chipHeight) return 0;
-  return Math.floor(
-    (available + MONTH_CHIP_GAP) / (chipHeight + MONTH_CHIP_GAP),
-  );
+  return Math.floor((available + gap) / (chipHeight + gap));
+}
+
+const MIN_DAY_WIDTH = 44;
+
+/** Room for two digits beside each row; narrow phones give up part of it so days stay wide enough to tap. */
+export function getWeekNumberWidth(pageWidth: number, textScale = 1): number {
+  const spare = pageWidth - 7 * MIN_DAY_WIDTH;
+  return Math.min(24 * textScale, Math.max(12 * textScale, spare));
 }
 
 /** A day cell as a screen reader says it, e.g. "Tuesday 22 December, today, 3 events". */

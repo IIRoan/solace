@@ -18,6 +18,7 @@ export function useNativeUserSettings() {
   const query = useQuery(userSettingsQueryOptions());
 
   const updateSettingsMutation = useMutation({
+    mutationKey: QUERY_KEYS.settings(),
     mutationFn: (input: {
       update: UpdateSettingsRequest;
       isCurrent?: () => boolean;
@@ -46,9 +47,16 @@ export function useNativeUserSettings() {
     },
     onError: (_err, input, context) => {
       if (input.isCurrent && !input.isCurrent()) return;
-      if (context?.previous) {
-        queryClient.setQueryData(QUERY_KEYS.settings(), context.previous);
-      }
+      const previous = context?.previous;
+      if (!previous) return;
+      // Only this change is taken back; another one may still be on its way.
+      const undone = Object.fromEntries(
+        Object.entries(previous).filter(([key]) => key in input.update),
+      );
+      queryClient.setQueryData<UserSettings>(
+        QUERY_KEYS.settings(),
+        (current) => current && { ...current, ...undone },
+      );
     },
     onSettled: (_data, _error, { update, isCurrent }) => {
       if (isCurrent && !isCurrent()) return;
@@ -58,6 +66,8 @@ export function useNativeUserSettings() {
         for (const key of keys) next.delete(key);
         return next;
       });
+      // Reading while another change is still being saved would show its old value for a moment.
+      if (queryClient.isMutating({ mutationKey: QUERY_KEYS.settings() }) > 1) return;
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings() });
     },
   });

@@ -43,6 +43,8 @@ describe("settings navigation catalog", () => {
         "signatures",
         "mail-display",
         "mail-list",
+        "mail-senders",
+        "mail-rules",
         "auto-reply",
         "masked-addresses",
       ]),
@@ -56,6 +58,8 @@ describe("settings navigation catalog", () => {
       "signatures",
       "mail-display",
       "mail-list",
+      "mail-senders",
+      "mail-rules",
       "auto-reply",
       "masked-addresses",
     ]);

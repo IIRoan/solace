@@ -19,6 +19,8 @@ it("keeps our colours and font where sonner's own unlayered rules would win", as
   await act(async () => root.render(<Toaster />));
   await act(async () => {
     toast("Your account is deleted.", { closeButton: true, duration: Infinity });
+    // Sonner shows a toast from a zero-delay timer, so this one fires right after it.
+    await new Promise((resolve) => setTimeout(resolve));
   });
   expect(document.querySelector("[data-sonner-toaster]")?.className).toContain("font-sans!");
   expect(document.querySelector("[data-close-button]")?.className.split(" ")).toEqual(

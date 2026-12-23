@@ -1,5 +1,7 @@
 //! `GET /api/e2ee/upgrades` and the writes that clear it: what an account still stores in an older form, by id, and the re-seals.
 
+use std::collections::BTreeSet;
+
 use reqwest::Method;
 use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
@@ -14,7 +16,7 @@ use crate::event_fixtures::{
 use crate::helpers::{TestApp, TestUser, expect_unauthorized, hex, ok};
 use crate::notifications::{lead_ciphertext, title_ciphertext};
 
-async fn upgrades(user: &mut TestUser) -> EncryptionUpgrades {
+pub async fn upgrades(user: &mut TestUser) -> EncryptionUpgrades {
     ok(user
         .agent
         .send(
@@ -201,6 +203,39 @@ async fn migrated_accounts_list_retired_ciphertext_even_when_it_is_already_bound
             .events_with_retired_account_key
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn events_that_never_open_do_not_hide_the_others_from_every_report() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let event = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    let event = create_event(&mut owner, &event).await.id.0;
+    sqlx::query("INSERT INTO calendar_event SELECT (jsonb_populate_record(e, jsonb_build_object('id', md5(e.id || n)))).* FROM calendar_event e, generate_series(1, 200) n WHERE e.id = $1")
+        .bind(&event).execute(&app.db).await.expect("one event more than a report holds");
+    sqlx::query(
+        "UPDATE calendar_event SET encryption_key_version = 1, color = 'blue' WHERE user_id = $1",
+    )
+    .bind(&owner.id)
+    .execute(&app.db)
+    .await
+    .expect("older rows");
+    sqlx::query("INSERT INTO user_encryption_password (id, user_id, kdf_salt, wrapped_account_key, wrapped_search_key, key_version, updated_at) VALUES ($1, $2, 'salt', 'wrapped', 'wrapped', 2, now())")
+        .bind(hex(12)).bind(&owner.id).execute(&app.db).await.expect("migrated account metadata");
+    let mut listed: [BTreeSet<String>; 3] = Default::default();
+    for _ in 0..8 {
+        let report = upgrades(&mut owner).await;
+        for (seen, ids) in listed.iter_mut().zip([
+            report.events_with_retired_account_key,
+            report.events_with_unbound_content,
+            report.events_with_readable_attributes,
+        ]) {
+            assert_eq!(ids.len(), 200);
+            seen.extend(ids.into_iter().map(|id| id.0));
+        }
+    }
+    assert_eq!(listed.map(|ids| ids.len()), [201; 3]);
 }
 
 #[tokio::test]

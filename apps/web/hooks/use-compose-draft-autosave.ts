@@ -154,6 +154,8 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         bcc: bccAddresses.length ? bccAddresses : undefined,
         subject: draft.subject.trim() || "(No subject)",
         ciphertext,
+        inReplyTo: draft.replyContext?.inReplyTo,
+        references: draft.replyContext?.references,
         previousDraftId: previousDraftId ?? undefined,
         answersMasked,
       });

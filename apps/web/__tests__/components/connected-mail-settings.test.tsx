@@ -36,6 +36,9 @@ jest.mock("@/components/mail/masked-addresses-panel", () => ({
     `${userId} ${connection ? "connected" : "not connected"}`,
 }));
 
+jest.mock("@/components/mail/sender-lists-panel", () => ({ SenderListsPanel: () => "Sender lists" }));
+jest.mock("@/components/mail/mail-rules-panel", () => ({ MailRulesPanel: () => "Rules list" }));
+
 it("uses the unlocked mailbox for signature defaults and drops them on lock or account switch", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const client = new QueryClient();
@@ -64,6 +67,33 @@ it("uses the unlocked mailbox for signature defaults and drops them on lock or a
     await show("mail-masked-addresses");
     expect(container.textContent).toBe("b connected");
     expect(mockIdentities).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+  }
+});
+
+it("opens the mailbox for sender lists and rules without reading identities", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  mockUser = "a";
+  mockIdentities.mockClear();
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const show = async (view: "mail-senders" | "mail-rules") => {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}>
+        <ConnectedMailSettings view={view} goBack={jest.fn()} goForward={jest.fn()} />
+      </QueryClientProvider>,
+    ));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  };
+  try {
+    await show("mail-senders");
+    expect(container.textContent).toBe("Sender lists");
+    await show("mail-rules");
+    expect(container.textContent).toBe("Rules list");
+    expect(mockIdentities).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     client.clear();

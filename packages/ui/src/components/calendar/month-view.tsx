@@ -2,12 +2,13 @@
 
 import React, { useMemo, useSyncExternalStore } from "react";
 import {
+  getCalendarWeekNumber,
   getMonthGridWeeks,
   resolveTimezone,
   utcToPickerDate,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { addDays, format, getWeek, startOfWeek } from "date-fns";
+import { addDays, format, startOfWeek } from "date-fns";
 
 import { MonthDayCell } from "./month-day-cell";
 import { getMonthDayBuckets } from "./utils";
@@ -110,7 +111,7 @@ export function MonthView({
               {showWeekNumbers && (
                 <div className="flex border-r border-b border-border/80 items-center justify-center">
                   <span className="text-muted-foreground text-xs font-medium tabular-nums">
-                    {getWeek(weekStart)}
+                    {getCalendarWeekNumber(weekStart)}
                   </span>
                 </div>
               )}

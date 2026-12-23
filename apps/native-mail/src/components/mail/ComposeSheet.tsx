@@ -205,6 +205,7 @@ function ComposeSession({
     htmlBody,
     identityId: selectedIdentityId,
     answersMasked,
+    replyContext: form.replyContext,
     draftId: form.draftId,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,

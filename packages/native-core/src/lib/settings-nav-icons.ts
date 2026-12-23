@@ -24,6 +24,8 @@ export const SETTINGS_MAIL_ICONS: Record<SettingsMailId, FeatherIcon> = {
   signatures: "edit-3",
   "mail-display": "eye",
   "mail-list": "list",
+  "mail-senders": "slash",
+  "mail-rules": "filter",
   "auto-reply": "corner-up-left",
   "masked-addresses": "at-sign",
 };

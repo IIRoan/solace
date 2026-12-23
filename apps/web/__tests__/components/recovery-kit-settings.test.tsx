@@ -66,7 +66,7 @@ it("shows a new key once behind the current password, and keeps it only until sa
   const storageWrites = jest.spyOn(Storage.prototype, "setItem");
   expect(container.textContent).toContain("Not set up");
 
-  await click(button("Recovery kit"));
+  await click(button("Create kit"));
   const password = container.querySelector<HTMLInputElement>(
     "input[type='password']",
   );
@@ -101,7 +101,7 @@ it("shows a new key once behind the current password, and keeps it only until sa
 });
 
 it("asks for the password before creating anything", async () => {
-  await click(button("Recovery kit"));
+  await click(button("Create kit"));
   await act(async () => {
     container
       .querySelector("form")

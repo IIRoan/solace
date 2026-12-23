@@ -26,6 +26,7 @@ export const QUERY_KEYS = {
   mailConfig: mailKeys.config,
   mailAccount: () => ["mail", "account"] as const,
   mailRuntime: () => ["mail", "runtime"] as const,
+  mailOlderKeys: () => ["mail", "older-keys"] as const,
   mailMessagesAll: mailKeys.messages,
   mailMessages: mailKeys.mailboxMessages,
   mailMessageDetailsAll: () => ["mail", "message"] as const,
@@ -44,6 +45,7 @@ export const QUERY_KEYS = {
   mailSyncedSettings: mailKeys.syncedSettings,
   mailVacationResponse: mailKeys.vacationResponse,
   mailMaskedAddresses: mailKeys.maskedAddresses,
+  mailFilters: mailKeys.filters,
   mailScheduledSends: mailKeys.scheduledSends,
   mailSearchMessages: (mailboxId: string | null, revision: number) =>
     ["mail", "messages", mailboxId, "search", revision] as const,

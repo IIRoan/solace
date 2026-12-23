@@ -2,7 +2,7 @@ import type { JmapEmailMessage } from "./mail-jmap-types";
 
 type ThreadMessage = Pick<
   JmapEmailMessage,
-  "id" | "threadId" | "messageId" | "inReplyTo" | "references" | "receivedAt"
+  "id" | "threadId" | "messageId" | "inReplyTo" | "references" | "receivedAt" | "keywords"
 >;
 
 export type MailConversation<T> = {
@@ -29,7 +29,14 @@ function headerFieldValues(value: unknown): string[] {
   return [];
 }
 
+/** A reply being written shares its conversation's thread on the server, but stands on its own until it is sent. */
+export function isUnsentDraft(message: Pick<ThreadMessage, "keywords">): boolean {
+  return message.keywords?.$draft === true;
+}
+
 function getConversationTokens(message: ThreadMessage): string[] {
+  if (isUnsentDraft(message)) return [`message:${message.id}`];
+
   const tokens = new Set<string>();
 
   if (message.threadId) {
@@ -139,7 +146,7 @@ export function buildMailConversations<T extends ThreadMessage>(
       return {
         rank,
         conversation: {
-          id: latestMessage.threadId ?? latestMessage.id,
+          id: (isUnsentDraft(latestMessage) ? null : latestMessage.threadId) ?? latestMessage.id,
           messages: orderedMessages,
           messageIds: orderedMessages.map((message) => message.id),
           latestMessage,
