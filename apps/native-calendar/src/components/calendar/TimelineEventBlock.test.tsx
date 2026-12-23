@@ -24,7 +24,12 @@ interface FocusedProps {
 
 const mockFocused: FocusedProps[] = [];
 
+const mockPlatform = { OS: "ios" };
+
 jest.mock("react-native", () => ({
+  get Platform() {
+    return mockPlatform;
+  },
   StyleSheet: { create: (styles: object) => styles, absoluteFill: {} },
   // A Pressable is accessible unless told otherwise, a View only when told so.
   View: (props: FocusedProps) => {
@@ -87,7 +92,10 @@ function focusedElement({
   return mockFocused[0];
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockPlatform.OS = "ios";
+});
 
 it.each([
   ["an event you can change", { editable: true }],
@@ -129,7 +137,18 @@ it("offers no such actions where dragging does nothing", () => {
   const allDay = focusedElement({ allDay: true, overrides: { allDay: true } });
   expect(allDay.accessibilityRole).toBe("button");
   expect(allDay.accessibilityValue).toEqual({ text: "Tuesday 18 August, All day" });
-  expect(allDay.accessibilityActions).toBeUndefined();
+  expect(allDay.accessibilityActions).toEqual([]);
+});
+
+it("opens the event on Android, which has no tap event for a view", () => {
+  mockPlatform.OS = "android";
+  for (const allDay of [false, true]) {
+    const focused = focusedElement({ allDay });
+    expect(focused.accessibilityActions?.[0]).toEqual({ name: "activate" });
+    focused.onAccessibilityAction?.({ nativeEvent: { actionName: "activate" } });
+  }
+  expect(onEventPress).toHaveBeenCalledTimes(2);
+  expect(onEventAction).not.toHaveBeenCalled();
 });
 
 it.each(["EventItem", "SingleDayBarItem", "MultiDayBarItem"])(

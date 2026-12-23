@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import type { PackedAllDayEvent, PackedEvent } from "@howljs/calendar-kit";
 import type { DecoratedCalendarEvent, TimeFormat } from "@workspace/calendar-core";
 import {
@@ -90,12 +90,17 @@ export function TimelineEventBlock({
     );
   }
 
+  // Android opens a view that is no Pressable only through an action; iOS has onAccessibilityTap for that.
+  const openActions = Platform.OS === "android" ? [{ name: "activate" }] : [];
   return (
     <View
       accessible
       {...accessibility}
-      accessibilityActions={source && !allDay ? timelineEventActions(source) : undefined}
-      onAccessibilityAction={({ nativeEvent }) => onEventAction(event.id, nativeEvent.actionName)}
+      accessibilityActions={[...openActions, ...(source && !allDay ? timelineEventActions(source) : [])]}
+      onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+        if (actionName === "activate") onEventPress(event);
+        else onEventAction(event.id, actionName);
+      }}
       onAccessibilityTap={() => onEventPress(event)}
       style={StyleSheet.absoluteFill}
     >
