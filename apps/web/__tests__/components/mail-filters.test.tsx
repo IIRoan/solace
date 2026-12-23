@@ -185,7 +185,9 @@ it("gives focus back to where the user was before the menu and the dialog", asyn
   expect(document.activeElement).not.toBe(opener);
   onClose.mockImplementationOnce(() => root.render(<SenderListDialog request={null} connection={connection} onClose={onClose} />));
   await click(button("Cancel"));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  for (let turn = 0; turn < 100 && document.activeElement !== opener; turn += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  }
   expect(document.activeElement).toBe(opener);
   opener.remove();
 });

@@ -67,7 +67,8 @@ async function setup(initial: MailFilters = STORED) {
   const run = async (step: () => unknown) => {
     await act(async () => {
       step();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      // A number of turns, not a time, so a busy computer cannot cut a save and its refetch short.
+      for (let turn = 0; turn < 25; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
     });
   };
   await run(() => undefined);

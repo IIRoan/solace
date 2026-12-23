@@ -39,7 +39,7 @@ export function parseSenderEntry(input: string): SenderEntryResult {
   if (isMailDomain(domain) && (local === null || LOCAL_PART.test(local)) && entry.length <= MAX_ENTRY_LENGTH) {
     return { value: entry };
   }
-  if (/^\S*[\u00a1-\uffff]\S*$/.test(domain) && domain.includes(".")) {
+  if (/[\u00a1-\uffff]/.test(domain) && domain.includes(".") && !/\s/.test(domain)) {
     return { error: "Write this domain in its xn-- form, as mail uses it." };
   }
   return { error: "Use an address like name@example.com or a domain like example.com." };

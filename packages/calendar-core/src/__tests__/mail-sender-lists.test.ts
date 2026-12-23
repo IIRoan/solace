@@ -55,6 +55,10 @@ describe("parseSenderEntry", () => {
     expect(parseSenderEntry(input)).toEqual({ error: expect.any(String) });
   });
 
+  it("answers at once for a very long pasted text", () => {
+    expect(parseSenderEntry(`${"\u00a1".repeat(100_000)} x.example`).error).toContain("name@example.com");
+  });
+
   it("names the form an internationalized domain needs", () => {
     expect(parseSenderEntry("bücher.example").error).toContain("xn--");
     expect(parseSenderEntry("info@bücher.example").error).toContain("xn--");
