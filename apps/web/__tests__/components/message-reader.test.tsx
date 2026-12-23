@@ -1397,6 +1397,25 @@ describe("MessageReader — attachments", () => {
     expect(container.textContent).toContain("Attachment");
   });
 
+  it("leaves only pictures the mail already shows in place out of the files", () => {
+    const attachments = [
+      { name: "shown.png", type: "image/png", shownInline: true },
+      { name: "unplaced.png", type: "image/png", cid: "unplaced", disposition: "inline" },
+    ];
+    render({ message: baseMessage as any, decryptedHtml: "<p>Hello</p>", attachments });
+    expect(container.textContent).toContain("unplaced.png");
+    expect(container.textContent).not.toContain("shown.png");
+  });
+
+  it("shows the HTML of a mail with pictures in place even when only its text holds a quote", () => {
+    const quoted = "Hello\n\nOn Monday, Ann wrote:\n> earlier";
+    const reader = { message: baseMessage as any, plaintext: quoted, decryptedHtml: "<p>Hello</p>" };
+    render({ ...reader, attachments: [] });
+    expect(container.querySelector("iframe")).toBeNull();
+    render({ ...reader, attachments: [{ name: "shown.png", type: "image/png", shownInline: true }] });
+    expect(container.querySelector("iframe")).not.toBeNull();
+  });
+
   it("prefers decrypted attachments over raw PGP control parts", () => {
     render({
       message: {

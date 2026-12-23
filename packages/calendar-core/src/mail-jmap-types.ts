@@ -38,8 +38,9 @@ export type JmapEmailChanges = {
   destroyed: string[];
 };
 
-export type JmapBodyPartRef = {
-  partId?: string;
+/** A media part of a body list carries its blob and file fields instead of a body value. */
+export type JmapBodyPartRef = Omit<JmapAttachment, "type"> & {
+  partId?: string | null;
   type?: string;
 };
 
@@ -77,6 +78,8 @@ export type MailAttachment = {
   disposition?: string | null;
   cid?: string | null;
   content?: MailAttachmentContent | null;
+  /** The HTML already shows this picture where the sender placed it. */
+  shownInline?: boolean;
 };
 
 export type JmapAttachment = Omit<MailAttachment, "content">;

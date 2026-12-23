@@ -1,5 +1,6 @@
 import {
   normalizeJmapHeaderValues,
+  withListedMailFiles,
   type MailVaultKdfParams,
   type JmapBodyStructure,
   type JmapEmailMessage,
@@ -64,10 +65,6 @@ const mailAddressSchema = z.object({
   name: z.string().nullable().optional(),
 });
 
-const jmapBodyPartRefSchema = z.object({
-  partId: z.string().optional(),
-});
-
 const jmapBodyValueSchema = z.object({
   value: z.string().optional(),
   isTruncated: z.boolean().optional(),
@@ -104,6 +101,11 @@ const jmapAttachmentSchema = z.object({
   size: z.number().nullable().optional(),
   disposition: z.string().nullable().optional(),
   cid: z.string().nullable().optional(),
+});
+
+const jmapBodyPartRefSchema = jmapAttachmentSchema.extend({
+  partId: z.string().nullable().optional(),
+  type: jmapOptional(z.string().optional()),
 });
 
 const jmapEmailMessageSchema = z.object({
@@ -183,7 +185,7 @@ const mailSyncResponseSchema = z.object({
   accountId: z.string(),
   initialized: z.boolean(),
   changedTypes: z.array(z.string()),
-  email: mailSyncCollectionSchema(jmapEmailMessageSchema),
+  email: mailSyncCollectionSchema(jmapEmailMessageSchema.transform(withListedMailFiles)),
   mailbox: mailSyncCollectionSchema(jmapMailboxSchema),
   thread: mailSyncCollectionSchema(mailSyncThreadRecordSchema),
   calendarImport: mailCalendarImportSummarySchema,

@@ -328,7 +328,7 @@ function decryptedContentFields(
     ...(text === null ? { rawMimeFallback: true } : {}),
     ...(truncated ? { truncated: true } : {}),
     html: parsed ? parsed.html : null,
-    attachments: (parsed ? parsed.attachments : []).map((attachment) => ({
+    attachments: (parsed ? parsed.attachments : []).filter((attachment) => !attachment.shownInline).map((attachment) => ({
       name: attachment.filename ?? "attachment",
       type: attachment.mimeType,
       size: attachment.content.byteLength,

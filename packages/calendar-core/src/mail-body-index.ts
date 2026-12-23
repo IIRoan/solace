@@ -47,7 +47,8 @@ export function buildMailBodyExcerpt(input: {
   html?: string | null;
 }): string {
   const text = input.text?.slice(0, MAIL_BODY_SOURCE_MAX_CHARS);
-  const html = input.html?.slice(0, MAIL_BODY_SOURCE_MAX_CHARS);
+  // Embedded pictures hold no words and would use up the whole window.
+  const html = input.html?.replace(/data:image\/[^"'\s>]*/gi, "").slice(0, MAIL_BODY_SOURCE_MAX_CHARS);
   const source =
     text?.trim() && !(html && looksLikeMimeMessage(text))
       ? text

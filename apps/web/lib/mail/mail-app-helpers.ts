@@ -142,6 +142,7 @@ function toParsedMailAttachment(
     type: attachment.mimeType || "application/octet-stream",
     size: getAttachmentSize(attachment.content),
     content: attachment.content,
+    shownInline: attachment.shownInline,
   };
 }
 

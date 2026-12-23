@@ -239,6 +239,12 @@ function hasAttachmentContent(result: MailDecryptResult): boolean {
   );
 }
 
+/** Embedded pictures would push a readable body out of the snapshot; opening the message online reads them again. */
+function withoutLargePictures(result: MailDecryptResult): MailDecryptResult {
+  if (!result.html || decryptedSize(result) <= MAX_DECRYPTED_CHARS) return result;
+  return { ...result, html: result.html.replace(/(\ssrc=")data:image\/[^"]*"/gi, '$1cid:offline"') };
+}
+
 /** Decrypted content for saved messages only, so removed mail never keeps a plaintext copy on disk. */
 function captureDecrypted(
   queryClient: QueryClient,
@@ -256,13 +262,14 @@ function captureDecrypted(
     );
     const stored = state?.data;
     if (!state || !stored) continue;
-    const result: MailDecryptResult =
+    const result = withoutLargePictures(
       MAIL_KEY_CONTINUITY_ENABLED && state.status === "error"
         ? {
             ...stored,
             senderKeyTrustState: { kind: "unavailable", reason: "history" },
           }
-        : stored;
+        : stored,
+    );
 
     const size = decryptedSize(result);
     // A cached preview stays partial until a successful decrypt replaces it, including after a failed refresh.

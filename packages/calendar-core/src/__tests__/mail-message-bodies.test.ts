@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { resolveMailAttachmentEncryption, MAX_MAIL_SIGNATURE_BYTES, classifyMessageEncryption, hasMailMimeSignature, mailSignatureBlobId, messageHasVisibleAttachments } from "../mail-message-bodies";
+import { classifyMessageEncryption, extractMessageBodies, hasMailMimeSignature, mailOriginalBlobId, MAX_MAIL_ORIGINAL_BYTES, messageHasVisibleAttachments, resolveMailAttachmentEncryption, withListedMailFiles } from "../mail-message-bodies";
 
 const ENCRYPTED = 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"';
 
@@ -44,7 +44,7 @@ it("distinguishes a decoded .asc public key from an encrypted attachment with th
 });
 
 it("uses the complete original blob for signed MIME and key attachments only within the read budget", () => {
-  const message = { id: "m", blobId: "original", size: MAX_MAIL_SIGNATURE_BYTES };
+  const message = { id: "m", blobId: "original", size: MAX_MAIL_ORIGINAL_BYTES };
   const signed = {
     ...message,
     bodyStructure: {
@@ -53,18 +53,130 @@ it("uses the complete original blob for signed MIME and key attachments only wit
     },
   };
   expect(hasMailMimeSignature(signed)).toBe(true);
-  expect(mailSignatureBlobId(signed)).toBe("original");
-  for (const size of [undefined, 0, -1, 0.1, NaN, MAX_MAIL_SIGNATURE_BYTES + 1]) {
-    expect(mailSignatureBlobId({ ...signed, size })).toBeNull();
+  expect(mailOriginalBlobId(signed)).toBe("original");
+  for (const size of [undefined, 0, -1, 0.1, NaN, MAX_MAIL_ORIGINAL_BYTES + 1]) {
+    expect(mailOriginalBlobId({ ...signed, size })).toBeNull();
   }
-  expect(mailSignatureBlobId(message)).toBeNull();
+  expect(mailOriginalBlobId(message)).toBeNull();
   const key = { ...message, attachments: [{ name: "publickey - sender - 0123.asc", type: "application/pgp-keys" }] };
   expect(classifyMessageEncryption(key)).toBe("plain");
-  expect(mailSignatureBlobId(key)).toBe("original");
-  expect(mailSignatureBlobId({ ...key, bodyStructure: { type: "multipart/encrypted" } })).toBeNull();
-  expect(mailSignatureBlobId({ ...message, attachments: [{ name: "sender.ASC" }] })).toBe("original");
+  expect(mailOriginalBlobId(key)).toBe("original");
+  expect(mailOriginalBlobId({ ...key, bodyStructure: { type: "multipart/encrypted" } })).toBeNull();
+  expect(mailOriginalBlobId({ ...message, attachments: [{ name: "sender.ASC" }] })).toBe("original");
   const archived = { ...message, attachments: [{ name: "publickey - sender - 0123", type: "application/octet-stream" }] };
   expect(classifyMessageEncryption(archived)).toBe("plain");
-  expect(mailSignatureBlobId(archived)).toBe("original");
-  expect(mailSignatureBlobId({ ...message, attachments: [{ name: "report.pdf" }] })).toBeNull();
+  expect(mailOriginalBlobId(archived)).toBe("original");
+  expect(mailOriginalBlobId({ ...message, attachments: [{ name: "report.pdf" }] })).toBeNull();
+});
+
+// Body lists as Stalwart returns them (RFC 8621 section 4.1.4).
+describe("extractMessageBodies with several parts", () => {
+  const PLAIN = { type: "text/plain" };
+  const HTML = { type: "text/html" };
+  const PHOTO = { blobId: "photo", type: "image/jpeg", name: "IMG_1.jpeg", disposition: "inline", size: 9 };
+
+  it("keeps the text after a picture and before a mailing-list footer", () => {
+    const list = [{ partId: "1", ...PLAIN }, PHOTO, { partId: "3", ...PLAIN }];
+    expect(
+      extractMessageBodies({ textBody: list, htmlBody: list, bodyValues: { 1: { value: "Before\n" }, 3: { value: "After" } } }),
+    ).toEqual({ text: "Before\n\nAfter", html: null });
+  });
+
+  it("escapes a plain footer placed under an HTML body", () => {
+    expect(
+      extractMessageBodies({
+        textBody: [{ partId: "1", ...PLAIN }, { partId: "3", ...PLAIN }],
+        htmlBody: [{ partId: "2", ...HTML }, { partId: "3", ...PLAIN }],
+        bodyValues: { 1: { value: "Hi" }, 2: { value: "<p>Hi</p>" }, 3: { value: "<img src=x onerror=alert(1)>\nleave & go" } },
+      }),
+    ).toEqual({
+      text: "Hi\n\n<img src=x onerror=alert(1)>\nleave & go",
+      html: "<p>Hi</p>\n<div>&lt;img src=x onerror=alert(1)&gt;<br>leave &amp; go</div>",
+    });
+  });
+
+  it("joins the HTML around an inline picture and reads an HTML part as text beside plain parts", () => {
+    expect(
+      extractMessageBodies({
+        textBody: [{ partId: "1", ...PLAIN }, { partId: "2", ...HTML }],
+        htmlBody: [{ partId: "2", ...HTML }, PHOTO, { partId: "4", ...HTML }],
+        bodyValues: { 1: { value: "One" }, 2: { value: "<b>Two</b>" }, 4: { value: "<i>Three</i>" } },
+      }),
+    ).toEqual({ text: "One\n\nTwo", html: "<b>Two</b>\n<i>Three</i>" });
+  });
+
+  it("does not show text-only mail as HTML or HTML-only mail as text", () => {
+    const text = [{ partId: "1", ...PLAIN }];
+    expect(extractMessageBodies({ textBody: text, htmlBody: text, bodyValues: { 1: { value: "a <b>\nb" } } })).toEqual({
+      text: "a <b>\nb",
+      html: null,
+    });
+    const html = [{ partId: "1", ...HTML }];
+    expect(extractMessageBodies({ textBody: html, htmlBody: html, bodyValues: { 1: { value: "<p>a</p>" } } })).toEqual({
+      text: null,
+      html: "<p>a</p>",
+    });
+  });
+
+  it("reports a part the server cut short", () => {
+    expect(
+      extractMessageBodies({
+        textBody: [{ partId: "1", ...PLAIN }, { partId: "2", ...PLAIN }],
+        bodyValues: { 1: { value: "a" }, 2: { value: "b", isTruncated: true } },
+      }),
+    ).toEqual({ text: "a\n\nb", html: null, truncated: true });
+  });
+
+  it("decrypts an armored first part alone and leaves armor quoted further down readable", () => {
+    const armor = "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----";
+    const parts = [{ partId: "1", ...PLAIN }, { partId: "2", ...PLAIN }];
+    const encrypted = { textBody: parts, htmlBody: parts, bodyValues: { 1: { value: armor }, 2: { value: "list footer" } } };
+    expect(classifyMessageEncryption(encrypted)).toBe("inline_pgp");
+    expect(extractMessageBodies(encrypted)).toEqual({ text: armor, html: null });
+    const quoted = { textBody: parts, htmlBody: parts, bodyValues: { 1: { value: "See below" }, 2: { value: armor } } };
+    expect(classifyMessageEncryption(quoted)).toBe("plain");
+    expect(extractMessageBodies(quoted).text).toBe(`See below\n\n${armor}`);
+  });
+});
+
+describe("withListedMailFiles", () => {
+  it("lists a picture JMAP reports only among the body parts, once, with safe names", () => {
+    const photo = { blobId: "photo", type: "image/jpeg", name: null, disposition: "inline", size: 9 };
+    const message = {
+      id: "m",
+      textBody: [{ partId: "1", type: "text/plain" }, photo],
+      htmlBody: [{ partId: "2", type: "text/html" }, photo, { blobId: "known", type: "image/png" }],
+      attachments: [
+        { blobId: "known", type: "image/png", name: "a.png" },
+        { blobId: "file", type: "application/octet-stream", name: "report\u202efdp.exe" },
+      ],
+    };
+    const listed = withListedMailFiles(message);
+    expect(listed.attachments).toEqual([
+      { blobId: "known", type: "image/png", name: "a.png" },
+      { blobId: "file", type: "application/octet-stream", name: "reportfdp.exe" },
+      { ...photo, name: "image.jpg" },
+    ]);
+    expect(withListedMailFiles(listed)).toEqual(listed);
+  });
+
+  it("leaves a list row without body parts as it is", () => {
+    const row = { id: "m", hasAttachment: true };
+    expect(withListedMailFiles(row)).toBe(row);
+  });
+});
+
+it("reads the original of a readable message whose HTML names an attached picture", () => {
+  const message = {
+    id: "m",
+    blobId: "original",
+    size: 1000,
+    htmlBody: [{ partId: "1", type: "text/html" }],
+    bodyValues: { 1: { value: '<img src="cid:logo">' } },
+    attachments: [{ blobId: "p", type: "image/png", cid: "logo" }],
+  };
+  expect(mailOriginalBlobId(message)).toBe("original");
+  expect(mailOriginalBlobId({ ...message, size: MAX_MAIL_ORIGINAL_BYTES + 1 })).toBeNull();
+  expect(mailOriginalBlobId({ ...message, attachments: [{ blobId: "p", type: "image/png" }] })).toBeNull();
+  expect(mailOriginalBlobId({ ...message, bodyValues: { 1: { value: "<p>No picture</p>" } } })).toBeNull();
 });

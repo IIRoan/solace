@@ -3,6 +3,7 @@ import { sanitizeUntrustedEmailHtml } from "./sanitize-email-html";
 import { MAX_MAIL_DISPLAY_HTML_CHARACTERS } from "./mail-mime-limits";
 import { decodeMailHtmlEntities } from "./mail-html-entities";
 import { FORWARDED_MESSAGE_HEADER, formatReplyQuoteHeader } from "./mail-quote";
+import { mailFileName } from "./mail-file-name";
 import { signatureTextToHtml, type SignatureSource } from "./mail-signature";
 
 /** Marks the block that carries a quoted or forwarded message's own HTML in compose bodies and drafts. */
@@ -196,7 +197,7 @@ type ComposeInlineImagePart = {
 const DATA_IMAGE_URL = /^data:(image\/(?:png|gif|jpe?g|webp|bmp|avif));base64,([a-z0-9+/=\s]+)$/i;
 
 function imageFilename(alt: string | null, contentType: string, index: number): string {
-  const name = alt?.trim().replace(/[\r\n\t"\\/]+/g, " ").slice(0, 120);
+  const name = mailFileName(alt?.replace(/[\r\n\t"\\/]+/g, " "), null)?.slice(0, 120);
   if (name && /\.[a-z0-9]{2,5}$/i.test(name)) return name;
   const extension = contentType.split("/")[1]?.replace("jpeg", "jpg") ?? "img";
   return `${name || `image-${index + 1}`}.${extension}`;
@@ -400,6 +401,11 @@ export function composeHtmlToPlainText(html: string): string {
     .join("\n");
 }
 
+/** The text a plain-text quote starts from; HTML-only mail has no text part of its own. */
+export function quotableText({ text, html }: { text: string | null; html: string | null }): string {
+  return text ?? (html ? composeHtmlToPlainText(html) : "");
+}
+
 /** The draft or send bodies: the HTML and its text/plain alternative, or the plain body alone. */
 export function resolveOutgoingComposeBodies(input: {
   body: string;
@@ -418,7 +424,7 @@ export function getEmbeddedImagesSizeError(html: string | undefined): string | n
   return "The images in this message are too large to send encrypted. Use smaller images or attach them as files.";
 }
 
-/** The Sent copy keeps its images embedded, because the reader drops the cid parts of decrypted mail; past the reader's HTML limit it falls back to the sent parts. */
+/** The Sent copy keeps its images embedded, so it opens like the encrypted mail; past the reader's HTML limit it falls back to the sent parts. */
 export function selfCopyWithEmbeddedImages<T extends { html?: string }>(sent: T, embeddedHtml: string | undefined): T {
   if (!embeddedHtml || embeddedHtml === sent.html || embeddedHtml.length > MAX_MAIL_DISPLAY_HTML_CHARACTERS) return sent;
   return { ...sent, html: embeddedHtml };

@@ -447,6 +447,20 @@ describe("mail-crypto", () => {
       expect(result.html).toBe("<p>Hello <strong>world</strong></p>");
     });
 
+    it("lists the files the HTML does not already show in place", async () => {
+      const picture = (cid: string) =>
+        `--r\r\nContent-Type: image/png; name=${cid}.png\r\nContent-Disposition: inline\r\nContent-ID: <${cid}>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n`;
+      const mime =
+        'Content-Type: multipart/related; boundary="r"\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src="cid:shown">\r\n' +
+        `${picture("shown")}${picture("unplaced")}--r--\r\n`;
+      mockReadMessage.mockResolvedValueOnce({});
+      mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
+      mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
+      const result = await decryptMailMessage("pictures", "-----BEGIN PGP MESSAGE-----");
+      expect(result.html).toBe('<img src="data:image/png;base64,iVBORw0KGgo=">');
+      expect(result.attachments?.map((attachment) => attachment.name)).toEqual(["unplaced.png"]);
+    });
+
     it("marks an inline HTML-only MIME fallback as unsuitable for draft editing", async () => {
       const mime = "Content-Type: text/html\r\n\r\n<p>HTML only</p>";
       mockReadMessage.mockResolvedValueOnce({});

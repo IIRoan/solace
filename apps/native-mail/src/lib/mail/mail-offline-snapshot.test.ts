@@ -473,6 +473,21 @@ describe("decrypted content in the snapshot", () => {
     ]);
   });
 
+  it("keeps the words of a body whose embedded pictures are too large to store", () => {
+    const queryClient = clientWithInbox(["pictures", "small"]);
+    const picture = (length: number) =>
+      `<p>Before</p><img alt="Beach" src="data:image/png;base64,${"A".repeat(length)}"><p>After</p>`;
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("pictures"), decrypted("Before After", { html: picture(900_000) }));
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("small"), decrypted("Before After", { html: picture(400) }));
+
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+
+    expect(snapshot?.decrypted).toMatchObject([
+      { messageId: "pictures", partial: false, result: { html: '<p>Before</p><img alt="Beach" src="cid:offline"><p>After</p>' } },
+      { messageId: "small", partial: false, result: { html: picture(400) } },
+    ]);
+  });
+
   it("keeps only a preview for oversized bodies or ones carrying attachment bytes", () => {
     const queryClient = clientWithInbox(["big", "attached"]);
     queryClient.setQueryData(

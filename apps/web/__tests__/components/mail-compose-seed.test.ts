@@ -196,3 +196,15 @@ describe("the signature a compose opens with", () => {
     expect(seed.patch).toMatchObject({ composeBody: "Draft text", composeHtmlBody: "<p>Draft text</p>" });
   });
 });
+
+it("quotes the words, not the markup, of an HTML-only message in a plain-text reply", () => {
+  const html = [{ partId: "1", type: "text/html" }];
+  const message = { ...conversation, textBody: html, htmlBody: html, bodyValues: { 1: { value: "<p>Lunch <b>today</b>?</p>" } } };
+  for (const seed of [
+    buildReplySeed(message, null, identities, "primary", DATE_OPTIONS),
+    buildForwardSeed(message, null, identities, "primary", DATE_OPTIONS),
+  ]) {
+    expect(seed.patch.composeBody).toContain("Lunch today?");
+    expect(seed.patch.composeBody).not.toContain("<b>");
+  }
+});

@@ -1,6 +1,7 @@
 import { base64ToBytes } from "./byte-encoding";
-import { replaceHtmlTags } from "./html-text";
-import { decodeMailHtmlEntities } from "./mail-html-entities";
+import { htmlPartToText, plainPartToHtml } from "./mail-body-parts";
+import { mailFileName } from "./mail-file-name";
+import { embedCidPictures } from "./mail-inline-pictures";
 import {
   clipMailText,
   MAX_MAIL_DISPLAY_CHARACTERS,
@@ -16,13 +17,14 @@ import {
   PGP_PUBLIC_KEY_BEGIN,
   resolveNestedPgpMimeCiphertext,
 } from "./mail-pgp-layers";
-import { signatureTextToHtml } from "./mail-signature";
 import { looksLikeMimeMessage } from "./outgoing-mime";
 
 export type ParsedMailAttachment = {
   filename: string | null;
   mimeType: string;
   content: Uint8Array<ArrayBuffer>;
+  /** The HTML already shows this picture where the sender placed it. */
+  shownInline?: true;
 };
 
 export type ParsedMailContent = {
@@ -61,7 +63,8 @@ type LeafHeaders = {
   encoding: string;
   disposition: string;
   filename: string | null;
-  hasContentId: boolean;
+  contentId: string;
+  isProtectedHeaders: boolean;
 };
 
 function hexNibble(code: number): number {
@@ -311,9 +314,29 @@ function readLeafHeaders(block: string): LeafHeaders {
         .toLowerCase()
         .split(/[^\w-]/)[0] ?? "",
     disposition: disposition.value,
-    filename: filename ? decodeEncodedWords(filename) : null,
-    hasContentId: Boolean(headerValue(headers, "content-id")),
+    filename: mailFileName(filename && decodeEncodedWords(filename), type.value),
+    contentId: headerValue(headers, "content-id") ?? "",
+    isProtectedHeaders: type.value === "text/rfc822-headers" && type.params.has("protected-headers"),
   };
+}
+
+const CONTROL_TYPES = new Set([
+  "application/pgp-encrypted",
+  "application/pgp-keys",
+  "application/pgp-signature",
+  "application/pkcs7-signature",
+  "application/x-pkcs7-signature",
+]);
+
+/** Parts that are no file of their own: signatures and keys, protected headers, and the calendar or AMP copy of a body. */
+function isControlPart(leaf: MailMimeLeaf, headers: LeafHeaders): boolean {
+  const { type } = headers;
+  return (
+    CONTROL_TYPES.has(type) ||
+    type.startsWith("multipart/") ||
+    headers.isProtectedHeaders ||
+    (!headers.filename && (type === "text/calendar" || (leaf.alternative > 0 && type.startsWith("text/"))))
+  );
 }
 
 /** RFC 3676 format=flowed: a line ending in a space continues on the next one, except the "-- " signature separator. */
@@ -394,45 +417,6 @@ function decodeLeafBytes(
   );
 }
 
-const BLOCK_TAGS = new Set(["p", "div", "table", "tr", "td", "th"]);
-const INLINE_TAGS = new Set(["span", "em", "i", "strong", "b", "u", "a"]);
-const LIST_ITEM = "\u0002";
-
-/** One HTML part as text for a message that also has plain parts: link targets, list bullets and rules stay readable. */
-function htmlPartToText(html: string): string {
-  // Each pattern ends at the end of input, so an unclosed comment, element or tag is one match and hostile mail stays linear.
-  const marked = html
-    .replace(/\r?\n/g, "\u0001")
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-    .replace(/<(script|style|head)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
-  const text = replaceHtmlTags(marked, (tag) => {
-    const name = (/^<\/?([a-z][a-z0-9]*)/i.exec(tag)?.[1] ?? "").toLowerCase();
-    const closing = tag.charAt(1) === "/";
-    if (name === "br") return "\n";
-    if (BLOCK_TAGS.has(name)) return "\n\n";
-    if (name === "hr") return "\n-------------\n";
-    if (name === "li" && !closing) return LIST_ITEM;
-    const href =
-      name === "a" && !closing
-        ? /\bhref\s*=\s*["']?([^\s"'>]+)/i.exec(tag)?.[1]
-        : undefined;
-    if (href) return ` (${href}) `;
-    return INLINE_TAGS.has(name) ? "" : " ";
-  })
-    .replace(/\u0002[\u0001\s]*/g, "* ")
-    .replace(/\u0001/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/^[ \t]+$/gm, "")
-    .replace(/\n\n+/g, "\n\n")
-    .replace(/^\n+/, "\n")
-    .replace(/\n+$/, "\n");
-  return decodeMailHtmlEntities(text);
-}
-
-function plainPartToHtml(text: string): string {
-  return `<div>${signatureTextToHtml(text.trim())}</div>`;
-}
-
 /** Reads a MIME message from offsets, decoding no more body text than `limits` allows; attachments are decoded whole. */
 export function parseMailMimeContent(
   raw: string,
@@ -441,7 +425,7 @@ export function parseMailMimeContent(
   type TextGroup = { plain: string[]; html: string[] };
   const groups: TextGroup[] = [];
   const alternatives = new Map<number, TextGroup>();
-  const attachments: ParsedMailAttachment[] = [];
+  const files: { contentId: string; file: ParsedMailAttachment }[] = [];
   let textLeft = limits.text;
   let htmlLeft = limits.html;
   let hasPlain = false;
@@ -488,16 +472,16 @@ export function parseMailMimeContent(
       }
       if (decoded.truncated) truncated = true;
     } else if (
-      (headers.disposition === "attachment" &&
-        !(leaf.isRelated && headers.hasContentId)) ||
-      headers.type === "message/rfc822"
+      headers.disposition === "attachment" ||
+      !isControlPart(leaf, headers)
     ) {
-      attachments.push({
-        filename:
-          headers.filename ??
-          (headers.type === "message/rfc822" ? "message.eml" : null),
-        mimeType: headers.type || "application/octet-stream",
-        content: decodeLeafBytes(raw, leaf, headers.encoding),
+      files.push({
+        contentId: headers.contentId,
+        file: {
+          filename: headers.filename,
+          mimeType: headers.type || "application/octet-stream",
+          content: decodeLeafBytes(raw, leaf, headers.encoding),
+        },
       });
     }
   }
@@ -520,8 +504,8 @@ export function parseMailMimeContent(
   const htmlFits = (shownHtml?.length ?? 0) <= limits.html;
   return {
     text: shownText === null ? null : clipMailText(shownText, limits.text),
-    html: htmlFits ? shownHtml : null,
-    attachments,
+    html: shownHtml !== null && htmlFits ? embedCidPictures(shownHtml, files, limits.html) : null,
+    attachments: files.map(({ file }) => file),
     truncated: truncated || !htmlFits || (shownText?.length ?? 0) > limits.text,
   };
 }

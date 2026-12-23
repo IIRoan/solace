@@ -11,6 +11,7 @@ import {
   placeComposeQuote,
   plainTextToComposeHtml,
   prepareQuotedComposeHtml,
+  quotableText,
   resolveMessageReplyFrom,
   resolveComposeSignature,
   resolveMessageReplyRecipients,
@@ -98,7 +99,7 @@ export function buildReplySeed(
   const subject = message.subject ?? "";
   const rawBodies = extractMessageBodies(message);
   const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
-  const body = text ?? "";
+  const body = quotableText({ text, html });
   const date = formatQuotedMailDate(message.receivedAt, dateOptions);
   const sender = message.from?.[0]?.email ?? "";
   const from = message.from?.[0];
@@ -151,7 +152,7 @@ export function buildForwardSeed(
   const subject = message.subject ?? "";
   const rawBodies = extractMessageBodies(message);
   const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
-  const body = text ?? "";
+  const body = quotableText({ text, html });
   const sender = message.from?.[0]?.email ?? "";
   const currentIdentity =
     identities.find((entry) => entry.id === forwardIdentityId) ??

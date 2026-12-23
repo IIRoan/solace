@@ -147,7 +147,7 @@ describe("outgoing inline images", () => {
     const parsed = parseMailMimeContent(mime);
     expect(parsed.text).toBe("See chart");
     expect(parsed.html).toBe('<p>See <img src="cid:chart@solace"></p>');
-    expect(parsed.attachments.map((attachment) => attachment.filename)).toEqual(["notes.txt"]);
+    expect(parsed.attachments.map((attachment) => attachment.filename)).toEqual(["chart.png", "notes.txt"]);
   });
 
   it("needs no multipart/mixed when the only attachments are inline images", () => {

@@ -29,7 +29,7 @@ import {
   collectOwnMailAddresses,
   mailSignerAddress,
   resolveMailSignerReview,
-  mailSignatureBlobId,
+  mailOriginalBlobId,
   hasMailMimeSignature,
   parsedAddressesToEmails,
   capIdentitiesForPicker,
@@ -58,6 +58,7 @@ import {
   hasMoreMailboxMessages,
   formatQuotedMailDate,
   buildReplyContext,
+  quotableText,
   type QuotedDateOptions,
   mergeMailboxRefresh,
   hasComposeHtmlBody,
@@ -926,7 +927,7 @@ export function useMailApp() {
         return;
       }
       const encState = classifyMessageEncryption(selectedMessage);
-      const rawBlob = encState === "inline_pgp" ? null : mailSignatureBlobId(selectedMessage);
+      const rawBlob = encState === "inline_pgp" ? null : mailOriginalBlobId(selectedMessage);
       if (!rawBlob && encState !== "inline_pgp" && encState !== "pgp_mime") {
         queueMicrotask(() => {
           if (isCancelled()) return;
@@ -1758,7 +1759,7 @@ export function useMailApp() {
           maxBytes: mailbox.mailServerPolicy.limits.maxOutgoingAttachmentBytes,
         },
       );
-      // Encrypted mail keeps its images embedded: the Solace reader drops the cid parts of decrypted mail.
+      // Encrypted mail keeps its images embedded, so one HTML body holds the whole message.
       const rewritten: {
         html: string | undefined;
         attachments: ReturnType<
@@ -1791,7 +1792,7 @@ export function useMailApp() {
           : undefined;
       const embeddedImagesError = willEncrypt && !plainTextMode ? getEmbeddedImagesSizeError(outgoingHtml) : null;
       if (embeddedImagesError) throw new Error(embeddedImagesError);
-      // The Sent copy keeps its images embedded, since the reader drops cid parts of decrypted mail.
+      // The Sent copy keeps its images embedded, like the encrypted mail.
       const selfCopy = selfCopyWithEmbeddedImages(
         { text: outgoingText, html: htmlForSend, attachments: fileMimeAttachments },
         plainTextMode ? undefined : outgoingHtml,
@@ -2228,7 +2229,7 @@ export function useMailApp() {
     }
 
     const draftBodies = extractMessageBodies(draft);
-    const draftSizeError = getMailDraftSizeError({ text: overrides?.plaintext ?? draftBodies.text, html: overrides?.html ?? draftBodies.html, truncated });
+    const draftSizeError = getMailDraftSizeError({ text: overrides?.plaintext ?? draftBodies.text, html: overrides?.html ?? draftBodies.html, truncated: truncated || draftBodies.truncated });
     if (draftSizeError) {
       toast.error(draftSizeError);
       return;
@@ -2273,8 +2274,8 @@ export function useMailApp() {
     }
     const sender = selectedMessage.from?.[0]?.email ?? "";
     const subject = selectedMessage.subject ?? "";
-    const { text } = extractMessageBodies(selectedMessage);
-    const body = selectedMessagePlaintext ?? text ?? "";
+    const rawBodies = extractMessageBodies(selectedMessage);
+    const body = quotableText({ text: selectedMessagePlaintext ?? rawBodies.text, html: rawBodies.html });
     const date = formatQuotedMailDate(
       selectedMessage.receivedAt,
       quoteDateOptions,
@@ -3552,7 +3553,7 @@ export function useMailApp() {
     selectedMessageRead.state !== "pending";
   const selectedDecryptSettled =
     (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
-      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
+      !(selectedMessage && mailOriginalBlobId(selectedMessage))) || selectedReadSettled;
   // The reader opens only once the thread's earlier messages, the body and its decryption are in, so it never shows half loaded.
   const isSelectedConversationReady =
     selectedMessage !== null &&

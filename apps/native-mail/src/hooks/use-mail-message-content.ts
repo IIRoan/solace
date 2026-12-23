@@ -1,7 +1,7 @@
 import {
   MAIL_KEY_CONTINUITY_ENABLED,
   mailSignerAddress,
-  mailSignatureBlobId,
+  mailOriginalBlobId,
   hasMailMimeSignature,
   resolveMailAttachmentEncryption,
   resolveMailMessageContext,
@@ -34,10 +34,10 @@ export function useMailMessageContent(messageId: string) {
     useConversationThread(runtime, message);
   const bodies = message ? extractMessageBodies(message) : null;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
-  const checkSignature = Boolean(message && encryption !== "inline_pgp" && mailSignatureBlobId(message));
+  const readsOriginal = Boolean(message && encryption !== "inline_pgp" && mailOriginalBlobId(message));
   const signed = Boolean(message && hasMailMimeSignature(message));
-  const isEncrypted = encryption !== "plain" && !checkSignature && !(signed && encryption === "unknown_encrypted");
-  const unsignedSender = !isEncrypted && !checkSignature && !signed ? mailSignerAddress(message?.from) : undefined;
+  const isEncrypted = encryption !== "plain" && !readsOriginal && !(signed && encryption === "unknown_encrypted");
+  const unsignedSender = !isEncrypted && !readsOriginal && !signed ? mailSignerAddress(message?.from) : undefined;
   const { data: savedSigner } = useQuery({
     queryKey: QUERY_KEYS.mailUnsignedSigner(messageId),
     enabled: Boolean(runtime && unsignedSender),
@@ -55,7 +55,7 @@ export function useMailMessageContent(messageId: string) {
     refetch: refetchDecrypt,
   } = useQuery<MailDecryptResult>({
     queryKey: QUERY_KEYS.mailDecrypted(messageId),
-    enabled: (isEncrypted || checkSignature) && Boolean(runtime) && Boolean(message),
+    enabled: (isEncrypted || readsOriginal) && Boolean(runtime) && Boolean(message),
     retry: 1,
     staleTime: MAIL_KEY_CONTINUITY_ENABLED ? 60_000 : Infinity,
     gcTime: 5 * 60 * 1000,
@@ -70,7 +70,7 @@ export function useMailMessageContent(messageId: string) {
     cachedDecryptResult && !cachedDecryptResult.offlinePreviewOnly,
   );
   const unverified: MailDecryptResult | undefined =
-    !isEncrypted && (!checkSignature || decryptQueryError) && (signed || (unsignedSender && savedSigner))
+    !isEncrypted && (!readsOriginal || decryptQueryError) && (signed || (unsignedSender && savedSigner))
       ? {
           plaintext: bodies?.text ?? "",
           html: bodies?.html,
@@ -103,10 +103,10 @@ export function useMailMessageContent(messageId: string) {
     html: decryptResult?.html ?? (isEncrypted || decryptResult ? null : (bodies?.html ?? null)),
     text:
       decryptResult?.plaintext ?? (isEncrypted ? null : (bodies?.text ?? null)),
-    truncated: decryptResult?.truncated,
+    truncated: decryptResult ? decryptResult.truncated : bodies?.truncated,
   });
   const isDecrypting =
-    (isEncrypted || checkSignature) &&
+    (isEncrypted || readsOriginal) &&
     !hasCompleteCachedBody &&
     (isDecryptLoading || isDecryptFetching);
   const decryptError =

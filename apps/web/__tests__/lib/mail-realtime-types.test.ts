@@ -156,4 +156,31 @@ describe("parseMailRealtimeEvent", () => {
     expect(record?.["header:Authentication-Results:asText:all"]).toEqual(["mx; dkim=pass"]);
     expect(record?.["header:Auto-Submitted:asText"]).toBe("auto-replied");
   });
+
+  it("keeps the type of every body part and lists a photo named only there", () => {
+    const empty = { oldState: null, newState: "s", created: [], updated: [], destroyed: [], records: [] };
+    const body = [
+      { partId: "1", type: "text/plain", name: null },
+      { partId: "2", blobId: "photo", type: "image/jpeg", name: null, disposition: "inline", cid: null, size: 9 },
+    ];
+    const event = parseMailRealtimeEvent({
+      type: "mail.changed",
+      accountId: "acc-1",
+      changedTypes: ["Email"],
+      receivedAt: "2026-06-08T15:26:45.000Z",
+      sync: {
+        accountId: "acc-1",
+        calendarImport,
+        initialized: false,
+        changedTypes: ["Email"],
+        email: { ...empty, updated: ["msg-1"], records: [{ id: "msg-1", textBody: body, htmlBody: body, attachments: [] }] },
+        mailbox: empty,
+        thread: empty,
+      },
+    });
+
+    const record = event.sync?.email.records[0];
+    expect(record?.textBody?.map((part) => part.type)).toEqual(["text/plain", "image/jpeg"]);
+    expect(record?.attachments).toMatchObject([{ blobId: "photo", name: "image.jpg" }]);
+  });
 });
