@@ -17,11 +17,10 @@ import {
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { deviceFiles } from "@/lib/mail/device-files.fixture";
+import { deviceFiles, deviceState } from "@/lib/mail/device-files.fixture";
 import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
-import { legacyFileSystem } from "@/lib/mail/device-files.fixture";
 import { useInterruptedSends } from "./use-interrupted-sends";
 
 type Fixture = typeof import("@/lib/mail/device-files.fixture");
@@ -119,6 +118,7 @@ describe("a message that was being sent when the app ended", () => {
     jest.clearAllMocks();
     clearMailSendAttempts();
     deviceFiles.clear();
+    deviceState.locked = false;
     root = createRoot(document.createElement("div"));
     queryClient = new QueryClient();
   });
@@ -309,9 +309,9 @@ describe("a message that was being sent when the app ended", () => {
 
   it("waits for the next launch when its file could not be read just now", async () => {
     await inAnEarlierLaunch(submit);
-    const read = jest.spyOn(legacyFileSystem, "readAsStringAsync").mockRejectedValue(new Error("Device is locked"));
+    deviceState.locked = true;
     await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toEqual([]); });
-    read.mockRestore();
+    deviceState.locked = false;
     expect(stored()).toHaveLength(2);
     await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toHaveLength(1); });
   });
@@ -319,9 +319,9 @@ describe("a message that was being sent when the app ended", () => {
   it("counts as changed when its previous copy could not be read", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      const read = jest.spyOn(legacyFileSystem, "readAsStringAsync").mockRejectedValueOnce(new Error("Device is locked"));
+      deviceState.locked = true;
       await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
-      read.mockRestore();
+      deviceState.locked = false;
     });
     await launch({ online: true, accepted: true });
     await until(() => mockToast.mock.calls.length > 0);

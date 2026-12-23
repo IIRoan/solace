@@ -1,7 +1,9 @@
 /** An in-memory cache folder and keychain that outlive a module reset, so a test can end the app and start it again. */
-const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string> };
+const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string>; deviceState?: { locked: boolean } };
 export const deviceFiles = (device.deviceFiles ??= new Map());
 export const deviceKeychain = (device.deviceKeychain ??= new Map());
+/** While locked, files are there but cannot be read. */
+export const deviceState = (device.deviceState ??= { locked: false });
 
 export const legacyFileSystem = {
   cacheDirectory: "file:///cache/",
@@ -9,6 +11,7 @@ export const legacyFileSystem = {
   makeDirectoryAsync: async () => undefined,
   readDirectoryAsync: async (folder: string) => [...deviceFiles.keys()].filter((name) => name.startsWith(folder)).map((name) => name.slice(folder.length)),
   readAsStringAsync: async (path: string) => {
+    if (deviceState.locked) throw new Error("Device is locked");
     const content = deviceFiles.get(path);
     if (typeof content !== "string") throw new Error("No such file");
     return content;
