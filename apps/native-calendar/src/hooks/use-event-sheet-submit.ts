@@ -61,7 +61,7 @@ export function useEventSheetSubmit({
   event,
   openedAt,
   editScope,
-  ownRow,
+  ownRule,
   onDismiss,
   onReopen,
 }: {
@@ -69,8 +69,8 @@ export function useEventSheetSubmit({
   event?: CalendarEvent;
   openedAt: number;
   editScope?: RecurrenceEditScope;
-  /** The form was opened on an occurrence that had its own row, so a rule in it was chosen there. */
-  ownRow: boolean;
+  /** A repeat rule in the form was chosen there, not taken from the series of the occurrence it opened on. */
+  ownRule: boolean;
   onDismiss: () => void;
   /** `keepWaiting` puts the offer back when another open form is kept instead. */
   onReopen: (mode: EventSheetMode, keepWaiting: () => void) => void;
@@ -94,7 +94,7 @@ export function useEventSheetSubmit({
 
   return useCallback(
     (submitted: EventFormSubmission) => {
-      const submission = editScope === "this_only" && !ownRow ? withoutSeriesRule(submitted) : submitted;
+      const submission = editScope === "this_only" && !ownRule ? withoutSeriesRule(submitted) : submitted;
       const offer = (draftMode: EventSheetMode) => {
         const release = holdUnsavedEvent(queryClient);
         const reopen = () => {
@@ -169,6 +169,6 @@ export function useEventSheetSubmit({
         },
       });
     },
-    [mode, event, openedAt, editScope, ownRow, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
+    [mode, event, openedAt, editScope, ownRule, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
   );
 }

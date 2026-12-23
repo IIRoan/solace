@@ -214,7 +214,7 @@ describe("useCreateEventMutation", () => {
     mockApi.createEvent.mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
     await act(async () => probe.create.mutateAsync({ ...draft, eventId: "date-1", sharedId: true }).catch(() => undefined));
     expect(mockApi.updateEvent).not.toHaveBeenCalled();
-    expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("already in your calendar"), "never-stored");
+    expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("Open the date in Lists"), "never-stored");
   });
 
   it("saves the second of two failed versions of a new event over the first", async () => {
@@ -233,10 +233,14 @@ describe("useCreateEventMutation", () => {
     await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
     await act(async () => probe.create.mutateAsync(write).catch(() => undefined));
     expect(mockApi.updateEvent).not.toHaveBeenCalled();
-    expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("already in your calendar"), "never-stored");
+    expect(onFailed).toHaveBeenLastCalledWith(expect.stringContaining("Open the date in Lists"), "never-stored");
   });
 
-  it("sends no change made meanwhile to the event another device has under the id", async () => {
+  it.each([
+    ["not loaded", []],
+    ["already loaded", [{ ...event, id: "date-3", title: "Theirs" }]],
+  ])("sends no change made meanwhile to the event another device has under the id, %s", async (_, loaded) => {
+    show(event, ...loaded);
     const server = held<CalendarEvent>();
     mockApi.createEvent.mockReturnValue(server.answer);
     await act(async () => probe.create.mutate({ ...draft, eventId: "date-3", sharedId: true }));

@@ -53,13 +53,13 @@ let root: Root;
 let client: QueryClient;
 let submit: ReturnType<typeof useEventSheetSubmit>;
 
-function Probe({ mode, loaded, scope, ownRow = false }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope; ownRow?: boolean }) {
+function Probe({ mode, loaded, scope, ownRule = false }: { mode: EventSheetMode; loaded?: CalendarEvent; scope?: RecurrenceEditScope; ownRule?: boolean }) {
   const value = useEventSheetSubmit({
     mode,
     event: loaded,
     openedAt: 0,
     editScope: scope ?? (mode.type === "edit" ? mode.scope : undefined),
-    ownRow,
+    ownRule,
     onDismiss,
     onReopen,
   });
@@ -69,10 +69,10 @@ function Probe({ mode, loaded, scope, ownRow = false }: { mode: EventSheetMode; 
   return null;
 }
 
-function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope, ownRow?: boolean) {
+function open(mode: EventSheetMode, loaded = mode.type === "create" ? undefined : event, scope?: RecurrenceEditScope, ownRule?: boolean) {
   root = createRoot(document.createElement("div"));
   client = new QueryClient();
-  act(() => root.render(<QueryClientProvider client={client}><Probe mode={mode} loaded={loaded} scope={scope} ownRow={ownRow} /></QueryClientProvider>));
+  act(() => root.render(<QueryClientProvider client={client}><Probe mode={mode} loaded={loaded} scope={scope} ownRule={ownRule} /></QueryClientProvider>));
 }
 
 beforeEach(() => {
