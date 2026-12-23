@@ -8,6 +8,7 @@ import {
   extractReminderLeadMinutes,
   getCalendarEventLinkSource,
   isSolaceEventReminderEmail,
+  isUnwantedMail,
 } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { calendarApiService } from "@workspace/native-core/lib/api";
@@ -43,6 +44,7 @@ export function useMailMessageCalendar({
     runtime,
     userId,
     enabled: Boolean(message) && !isDecrypting,
+    unwanted: message ? isUnwantedMail(message, runtime?.mailboxes ?? []) : false,
   });
 
   const inviteMethod = calendarInvitation.mailCalendarInvite?.method;

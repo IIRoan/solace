@@ -415,6 +415,64 @@ async fn mail_flows_between_users_and_tokens_stay_in_their_own_account() {
     assert!(!sent.is_empty());
 }
 
+/// Changes a sender list or the rules as the clients do: with the owner's own session and mail token only.
+async fn set_filter(owner: &mut Mailbox, object: &str, mut change: Value) -> Value {
+    change["accountId"] = json!(owner.account_id());
+    let reply = ok(owner
+        .user
+        .post(
+            "/api/mail/jmap/jmap/",
+            json!({
+                "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+                "methodCalls": [[format!("{object}/set"), change, "set"]],
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    method(&reply, "set").clone()
+}
+
+#[tokio::test]
+async fn an_owners_sender_lists_and_rules_sort_their_new_mail() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let mut friend = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let plus = owner.user.email.replacen('@', "+receipts@", 1);
+    let created = owner
+        .jmap(json!([["Mailbox/set", {"accountId": account, "create": {"f": {"name": "enc1.receipts"}}}, "f"]]))
+        .await;
+    let folder = method(&created, "f")["created"]["f"]["id"]
+        .as_str()
+        .expect("folder id")
+        .to_owned();
+    let recipient =
+        |kind: &str| json!({"@type": kind, "operator": "is", "values": {plus.as_str(): true}});
+    let rule = json!({
+        "name": "Solace rule", "isEnabled": true, "position": 1,
+        "conditions": {"matchAny": {"0": recipient("RecipientAddress"), "1": recipient("ToOrCc")}},
+        "actions": {"moveTo": {folder.as_str(): true}, "stopProcessing": true},
+    });
+    let saved = set_filter(&mut owner, "x:MailRule", json!({"create": {"r": rule}})).await;
+    assert!(saved["created"]["r"]["id"].is_string(), "{saved}");
+    let blocked = json!({"create": {"b": {"address": friend.user.email}}});
+    let saved = set_filter(&mut owner, "x:BlockedSender", blocked).await;
+    let entry = saved["created"]["b"]["id"].clone();
+    assert!(entry.is_string(), "{saved}");
+
+    let subject = unique_subject("Blocked");
+    friend.send(&plus, &subject).await;
+    let junk = owner.mailbox_id("junk").await;
+    owner.wait_for_mail(&junk, &subject).await;
+
+    let removed = set_filter(&mut owner, "x:BlockedSender", json!({"destroy": [entry]})).await;
+    assert_eq!(removed["destroyed"], json!([entry]), "{removed}");
+    let subject = unique_subject("Receipt");
+    friend.send(&plus, &subject).await;
+    owner.wait_for_mail(&folder, &subject).await;
+}
+
 #[tokio::test]
 async fn uploads_and_downloads_relay_binary_bodies_unchanged() {
     let app = TestApp::spawn().await;
