@@ -140,6 +140,7 @@ describe("parseMailRealtimeEvent", () => {
               id: "msg-1",
               "header:Received": [],
               "header:DKIM-Signature": null,
+              "header:Auto-Submitted:asText": "auto-replied",
               "header:Authentication-Results:asText:all": ["mx; dkim=pass"],
             },
           ],
@@ -153,5 +154,6 @@ describe("parseMailRealtimeEvent", () => {
     expect(record?.["header:Received"]).toBeUndefined();
     expect(record?.["header:DKIM-Signature"]).toBeUndefined();
     expect(record?.["header:Authentication-Results:asText:all"]).toEqual(["mx; dkim=pass"]);
+    expect(record?.["header:Auto-Submitted:asText"]).toBe("auto-replied");
   });
 });

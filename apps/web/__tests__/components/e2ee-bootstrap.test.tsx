@@ -59,7 +59,6 @@ jest.mock("next/navigation", () => ({
   usePathname: () => mockPathname.current,
 }));
 
-import { webQueryKeys } from "@/lib/query-keys";
 import { E2eeBootstrap } from "@/components/e2ee-bootstrap";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import type { E2eeBootstrapResponse } from "@workspace/calendar-client";
@@ -334,10 +333,6 @@ describe("E2eeBootstrap component", () => {
 
   it("clears the auth passwords after a signed-in session ends", async () => {
     await renderComponent();
-    const calendar = webQueryKeys.unifiedSearchCalendarCorpus("user-1");
-    const mail = webQueryKeys.unifiedSearchMailCorpus();
-    queryClient.setQueryData(calendar, ["event"]);
-    queryClient.setQueryData(mail, ["mail"]);
 
     mockUseSession.mockReturnValue({
       data: null,
@@ -359,7 +354,5 @@ describe("E2eeBootstrap component", () => {
     await flushEffects();
 
     expect(mockClearAuthPasswords).toHaveBeenCalled();
-    expect(queryClient.getQueryData(calendar)).toBeUndefined();
-    expect(queryClient.getQueryData(mail)).toBeUndefined();
   });
 });

@@ -11,6 +11,8 @@ import { useEventFormParticipants } from "./use-event-form-participants";
 
 type Participants = ReturnType<typeof useEventFormParticipants>;
 
+const updateFields = jest.fn();
+
 function Harness({
   participants,
   onRender,
@@ -18,7 +20,7 @@ function Harness({
   participants: EventParticipantInput[];
   onRender: (result: Participants) => void;
 }) {
-  const result = useEventFormParticipants(participants, jest.fn(), jest.fn());
+  const result = useEventFormParticipants(participants, updateFields, jest.fn());
   useEffect(() => onRender(result));
   return null;
 }
@@ -54,6 +56,21 @@ function render(participants: EventParticipantInput[]): Participants {
 describe("useEventFormParticipants", () => {
   it("renders a new event's empty participant list", () => {
     expect(render([]).sortedParticipants).toEqual([]);
+  });
+
+  it("marks a guest the user adds as one to invite", () => {
+    const listed: EventParticipantInput = { email: "listed@example.com", role: "attendee" };
+    const { inviteParticipant } = render([listed]);
+
+    act(() => {
+      inviteParticipant("Added@example.com");
+    });
+
+    const update = updateFields.mock.calls[0]?.[0];
+    expect(update({ participants: [listed] }).participants).toEqual([
+      listed,
+      { email: "added@example.com", role: "attendee", status: "pending", invite: true },
+    ]);
   });
 
   it("lists the organizer first, then attendees by name, without reordering the form's list", () => {

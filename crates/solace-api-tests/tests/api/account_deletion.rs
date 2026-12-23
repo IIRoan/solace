@@ -12,7 +12,6 @@ use solace_api_types::Timestamp;
 use solace_api_types::account::{
     AuthStatus, DeleteAccountResponse, EmailAvailability, EmailAvailabilityCode, SignupConfig,
 };
-use solace_api_types::events::ParticipantInput;
 use solace_api_types::subscriptions::{EncryptedIcsEvent, EncryptedIcsImportRequest};
 use sqlx::PgPool;
 
@@ -164,7 +163,6 @@ fn encrypted_event(external_id: &str, start: &str, end: &str) -> EncryptedIcsEve
         encrypted_content: fake_envelope(),
         blind_index_tokens: Some(vec![fake_token()]),
         encryption_key_version: Some(2),
-        participants: None,
     }
 }
 
@@ -231,12 +229,6 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
     );
     moved.series_external_id = Some("series".into());
     moved.occurrence_date = Some(Timestamp("2099-11-04T09:00:00.000Z".into()));
-    moved.participants = Some(vec![ParticipantInput {
-        email: "guest@example.com".into(),
-        display_name: Some("Guest".into()),
-        role: None,
-        status: None,
-    }]);
     let binned = encrypted_event(
         "binned",
         "2099-11-06T09:00:00.000Z",
@@ -244,6 +236,14 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
     );
     import(user, &calendar, vec![series, moved, binned]).await;
     let series_id = event_id(db, &calendar, "series").await;
+    let moved_id = event_id(db, &calendar, "moved").await;
+    exec(
+        db,
+        "INSERT INTO event_participant (id, event_id, user_id, email, display_name, status, role, created_at, updated_at) \
+         VALUES ($1, $2, NULL, 'guest@example.com', 'Guest', 'pending', 'attendee', now(), now())",
+        &[&format!("suitepart{}", hex(8)), &moved_id],
+    )
+    .await;
     // A deleted event waits in the trash, which the user row's cascade must take along.
     let binned_id = event_id(db, &calendar, "binned").await;
     ok(user

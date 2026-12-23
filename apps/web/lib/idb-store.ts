@@ -22,7 +22,12 @@ export function createIdbStore(
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const database = request.result;
+        // Lets a sign-out in another tab delete this database as soon as the running transaction ends.
+        database.onversionchange = () => database.close();
+        resolve(database);
+      };
       request.onerror = () => reject(request.error ?? new Error(openError));
     });
   }

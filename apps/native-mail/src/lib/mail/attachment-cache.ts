@@ -10,6 +10,7 @@ import {
   isSessionDataScopeCurrent,
   type SessionDataScope,
 } from "@workspace/native-core/lib/session-data-lifecycle";
+import { TITLE_INDEX_FILE } from "@workspace/native-core/lib/constants";
 import { normalizeAttachmentContent } from "./binary-utils";
 import {
   buildAttachmentCachePath,
@@ -40,14 +41,16 @@ export type CachedAttachment = {
 /** Viewers and share sheets need decrypted files, so they live only here and the folder is wiped at launch and on sign-out. */
 const ATTACHMENT_CACHE_DIRECTORY = `${FileSystem.cacheDirectory ?? ""}mail-attachments/`;
 
-/** Earlier builds wrote decrypted attachments straight into the cache root, where the mailbox snapshot is the only other file this app keeps. */
+const KEPT_IN_CACHE_ROOT = new Set([MAIL_OFFLINE_SNAPSHOT_FILE, TITLE_INDEX_FILE]);
+
+/** Earlier builds wrote decrypted attachments straight into the cache root, where this app otherwise keeps only the mailbox snapshot and the search index. */
 async function clearLegacyCachedAttachments(): Promise<void> {
   const root = FileSystem.cacheDirectory;
   if (!root) return;
   const names = await FileSystem.readDirectoryAsync(root);
   await Promise.all(
     names
-      .filter((name) => name !== MAIL_OFFLINE_SNAPSHOT_FILE)
+      .filter((name) => !KEPT_IN_CACHE_ROOT.has(name))
       .map(async (name) => {
         const info = await FileSystem.getInfoAsync(`${root}${name}`);
         if (info.exists && !info.isDirectory) {

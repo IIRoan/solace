@@ -60,7 +60,7 @@ describe("deleteCategory", () => {
   it("re-seals every event that carries the category before deleting it", async () => {
     const { calls, put, service } = setup([
       [
-        row("a", `sealed:${JSON.stringify({ title: "Gym", description: "Legs", categoryId: "cat-1", color: "green" })}`),
+        row("a", `sealed:${JSON.stringify({ title: "Gym", description: "Legs", categoryId: "cat-1", color: "green", invited: ["guest@example.com"] })}`),
         row("b", `sealed:${JSON.stringify({ title: "Lunch", categoryId: "cat-2" })}`),
       ],
       [row("c", `sealed:${JSON.stringify({ title: "Run", categoryId: "cat-1" })}`)],
@@ -75,6 +75,8 @@ describe("deleteCategory", () => {
       location: "",
       color: "green",
       categoryId: "",
+      invited: ["guest@example.com"],
+      attendees: [],
     });
   });
 

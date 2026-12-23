@@ -641,6 +641,37 @@ describe("useEventForm reminder hydration", () => {
     expect(latestFormRef.current?.recurrenceRule).toBeNull();
   });
 
+  it("marks only a guest the user added as one to invite, not one the server lists", async () => {
+    const calendarData = {
+      createEvent: jest.fn<UseCalendarDataReturn["createEvent"]>(),
+      editRecurringEvent: jest.fn<UseCalendarDataReturn["editRecurringEvent"]>(),
+      updateEvent: jest.fn(async (_eventId: string, event: any) => ({ ...baseEvent, ...event, id: "event-1" })),
+    };
+    mockGetEventNotifications.mockResolvedValue({ data: { notifications: [] }, success: true } as any);
+    await act(async () => {
+      await latestFormRef.current!.loadEventData({
+        ...baseEvent,
+        participants: [{ email: "listed@example.com", role: "attendee", status: "pending", invite: true }],
+      } as any);
+    });
+    act(() => {
+      latestFormRef.current!.setEventParticipants([
+        ...latestFormRef.current!.eventParticipants,
+        { email: "added@example.com", role: "attendee", status: "pending", invite: true },
+      ]);
+    });
+
+    await act(async () => {
+      await latestFormRef.current!.handleEventSave(calendarData);
+    });
+
+    const sent = calendarData.updateEvent.mock.calls[0]?.[1].participants;
+    expect(sent.map(({ email, invite }: any) => [email, invite])).toEqual([
+      ["listed@example.com", undefined],
+      ["added@example.com", true],
+    ]);
+  });
+
   it("sends empty location, description, and participants when those values are cleared", async () => {
     const calendarData = {
       createEvent: jest.fn<UseCalendarDataReturn["createEvent"]>(),

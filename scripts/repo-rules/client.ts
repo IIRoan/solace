@@ -249,6 +249,22 @@ export const clientRules: Rule[] = [
     },
   },
   {
+    id: "secure-store-options",
+    summary: "Every SecureStore write names its keychain class; without options an item joins phone backups and moves to other phones.",
+    files: appSourceUnder(NATIVE_BUNDLED_SOURCE),
+    check: (file) =>
+      find(file, (node) =>
+        ts.isCallExpression(node) && /^SecureStore\??\.setItem(Async)?$/.test(node.expression.getText()) && node.arguments.length < 3
+          ? "SecureStore write without options; pass DEVICE_ONLY from native-core secure-store-chunked"
+          : null,
+      ),
+    examples: {
+      path: "packages/native-core/src/lib/push-notifications.ts",
+      bad: ["await SecureStore.setItemAsync(key, value);", "SecureStore.setItem(key, value);"],
+      good: ["await SecureStore.setItemAsync(key, value, DEVICE_ONLY);", "authSecureStore.setItem(key, value);"],
+    },
+  },
+  {
     id: "hermes-safe-builtins",
     summary: "Code the native apps bundle uses no built-in the shipped Hermes lacks (packages/native-core/hermes-missing-builtins.ts) outside a typeof feature check.",
     files: appSourceUnder(NATIVE_BUNDLED_SOURCE),

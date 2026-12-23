@@ -5,9 +5,11 @@ import {
   type MailSenderKeyTrustState,
 } from "./mail-key-continuity";
 import { isImportedExternalInvitationEvent } from "./invitation-encryption";
+import { isSolaceMailAddress, normalizeEmailAddress } from "./mail-addresses";
 import type { MessageEncryptionState } from "./mail-types";
 import { getMailReadLimitNotice } from "./mail-mime-limits";
 import { isVerifiedMailSignature, type PgpSignatureVerificationState } from "./mail-pgp-layers";
+import { verifiedSenderLogoDomain, type SenderLogoFields } from "./sender-identity";
 
 export interface EncryptableCalendarItem {
   encryptionState?: string | null;
@@ -138,6 +140,15 @@ export function resolveMailMessageContext(
     : "received";
 }
 
+export const AUTO_SUBMITTED_JMAP_PROPERTY = "header:Auto-Submitted:asText";
+
+/** What tells mail Solace leaves unsigned from mail that should have carried a signature. */
+export type UnsignedMailFields = SenderLogoFields & {
+  to?: readonly { email?: string | null }[] | null;
+  cc?: readonly { email?: string | null }[] | null;
+  [AUTO_SUBMITTED_JMAP_PROPERTY]?: string | null;
+};
+
 export type MailSecurityNoticeInput = {
   messageState: MessageEncryptionState;
   accountEncryptedAtRest: boolean;
@@ -145,17 +156,55 @@ export type MailSecurityNoticeInput = {
   readState: MailReadState;
   messageContext?: MailMessageContext;
   senderKeyTrustState?: MailSenderKeyTrustState;
+  message?: UnsignedMailFields | null;
 };
 
 export type MailSignatureNoticeInput = Partial<
-  Pick<MailSecurityNoticeInput, "readState" | "signatureVerificationState" | "senderKeyTrustState">
+  Pick<MailSecurityNoticeInput, "readState" | "signatureVerificationState" | "senderKeyTrustState" | "message">
 >;
+
+/** Null for outside senders. Headers can be forged, so every reason says the sender is not confirmed. */
+function getUnsignedSolaceMailNotice(message: UnsignedMailFields | null | undefined) {
+  if (!message?.from?.some((sender) => isSolaceMailAddress(sender.email))) return null;
+  const verifiedDomain = verifiedSenderLogoDomain(message);
+  const systemMail = verifiedDomain !== null &&
+    normalizeEmailAddress(message.from[0]?.email ?? "") === `noreply@${verifiedDomain}`;
+  const autoSubmitted = message[AUTO_SUBMITTED_JMAP_PROPERTY]?.trim();
+  if (systemMail || (autoSubmitted && !/^no\b/i.test(autoSubmitted)))
+    return {
+      label: "Automatic message, not signed",
+      caption: "Automatic message, not signed",
+      description: "Auto-replies and notices from Solace are not signed, so the sender is not confirmed.",
+      tone: "plain" as const,
+      confirmed: false,
+    };
+  const sentOutside = [...(message.to ?? []), ...(message.cc ?? [])].some(
+    (recipient) => !isSolaceMailAddress(recipient.email),
+  );
+  if (verifiedDomain && sentOutside)
+    return {
+      label: "Unsigned message",
+      caption: "Unsigned",
+      description: "This message also went to someone outside Solace. Such mail is only signed when the sender turns signing on, so the sender is not confirmed.",
+      tone: "plain" as const,
+      confirmed: false,
+    };
+  return {
+    label: "Not signed",
+    caption: null,
+    description: "This message has no signature, so the sender is not confirmed. Solace signs mail when every recipient, including Bcc, has a Solace account.",
+    tone: "warning" as const,
+    confirmed: false,
+  };
+}
 
 /** A signature authenticates the signed content separately from delivery and mailbox encryption. */
 export function getMailSignatureNotice(input: MailSignatureNoticeInput) {
   const { signatureVerificationState: signature, senderKeyTrustState: trust } = input;
   if (input.readState !== "decrypted" || !signature) return null;
   if (signature === "not_signed") {
+    const unsigned = getUnsignedSolaceMailNotice(input.message);
+    if (unsigned) return unsigned;
     if (trust?.kind !== "pinned") return null;
     return {
       label: "Saved key · Unsigned message",
@@ -216,7 +265,7 @@ export function getMailSecurityNotice(input: MailSecurityNoticeInput): {
 
   if (input.messageState === "plain" || input.messageState === "unknown_encrypted") {
     const signed = getMailSignatureNotice(input);
-    if (signed && input.signatureVerificationState !== "not_signed") return signed;
+    if (signed && (input.signatureVerificationState !== "not_signed" || signed.tone === "warning")) return signed;
   }
   const pgp =
     input.messageState === "inline_pgp" ||
@@ -266,6 +315,16 @@ export function getMailSecurityNotice(input: MailSecurityNoticeInput): {
           `${protection} ${signatureLabel ? `${signatureLabel}. ` : ""}${previousKeyNotice}${trustNotice.description} ${storage}`.trim(),
         tone: "warning",
       };
+    const unsigned = input.signatureVerificationState === "not_signed"
+      ? getUnsignedSolaceMailNotice(input.message)
+      : null;
+    if (unsigned?.tone === "warning") {
+      return {
+        label: "Encrypted, not signed",
+        description: `${protection} ${unsigned.description} ${storage}`.trim(),
+        tone: "warning",
+      };
+    }
     if (input.signatureVerificationState === "failed") {
       return {
         label: "PGP encrypted, signature check failed",

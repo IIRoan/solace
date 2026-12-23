@@ -270,7 +270,7 @@ END:VEVENT`),
     });
   });
 
-  it("keeps the organizer and at most the participants the API takes", () => {
+  it("keeps the organizer and at most 200 people", () => {
     const attendees = Array.from(
       { length: 250 },
       (_, index) => `ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest-${index}@example.com`,
@@ -286,13 +286,33 @@ ORGANIZER:mailto:host@example.com
 END:VEVENT`),
       "UTC",
     );
-    const participants = result.events[0]?.participants ?? [];
-    expect(participants).toHaveLength(MAX_EVENT_PARTICIPANTS);
-    expect(participants[0]).toMatchObject({
+    expect(result.events[0]).not.toHaveProperty("participants");
+    const people = result.events[0]?.attendees ?? [];
+    expect(people).toHaveLength(MAX_EVENT_PARTICIPANTS);
+    expect(people[0]).toMatchObject({
       email: "host@example.com",
       role: "organizer",
     });
-    expect(participants[1]?.email).toBe("guest-0@example.com");
+    expect(people[1]?.email).toBe("guest-0@example.com");
+  });
+
+  it("lists an organizer who also attends once, as the organizer", () => {
+    const result = parseIcsImport(
+      wrap(`BEGIN:VEVENT
+UID:both
+DTSTART:20260601T090000Z
+DTEND:20260601T100000Z
+SUMMARY:Review
+ATTENDEE:mailto:Host@example.com
+ATTENDEE:mailto:guest@example.com
+ORGANIZER:mailto:host@example.com
+END:VEVENT`),
+      "UTC",
+    );
+    expect(result.events[0]?.attendees?.map(({ email, role }) => [email, role])).toEqual([
+      ["host@example.com", "organizer"],
+      ["guest@example.com", "attendee"],
+    ]);
   });
 
   it("shows a single UTC event in the calendar's zone without moving its instant", () => {

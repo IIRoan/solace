@@ -14,7 +14,7 @@ import {
   resolveTimezone,
   utcToPickerDate,
   type EventCategory,
-  type EventParticipantInput,
+  type EventGuest,
   type UserSettings,
 } from "@workspace/calendar-core";
 import { formatEventDescription, getColorSwatchValue } from "@workspace/ui/components/calendar";
@@ -197,8 +197,6 @@ export function EventRemindersRow({ minutes }: { minutes: number[] }) {
   );
 }
 
-type EventGuest = EventParticipantInput & { image?: string | null };
-
 export function GuestList({ guests }: { guests: EventGuest[] }) {
   return (
     <section aria-label="Guests">
@@ -246,7 +244,7 @@ export function EventEditorReadView({
   answer,
   categories,
   eventForm,
-  participantItems,
+  guests,
   recurrenceSummary,
   reminderMinutes,
   settings,
@@ -254,7 +252,7 @@ export function EventEditorReadView({
   answer: ReactNode;
   categories: EventCategory[];
   eventForm: EventEditorFormState;
-  participantItems: EventGuest[];
+  guests: EventGuest[];
   recurrenceSummary: string;
   reminderMinutes: number[];
   settings: UserSettings | null | undefined;
@@ -364,8 +362,8 @@ export function EventEditorReadView({
         ) : null}
       </dl>
 
-      {hasOptionalEventParticipants(participantItems) ? (
-        <GuestList guests={participantItems} />
+      {hasOptionalEventParticipants(guests) ? (
+        <GuestList guests={guests} />
       ) : null}
     </>
   );

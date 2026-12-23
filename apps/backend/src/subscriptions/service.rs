@@ -872,10 +872,6 @@ pub async fn import_ics(
         if event.recurrence.is_some() {
             series.insert(entry.external_id.clone(), event.id.clone());
         }
-        let people = entry.participants.as_deref().unwrap_or_default();
-        if !people.is_empty() {
-            participants::sync(&transaction, &event.id, people, None).await?;
-        }
         let excluded = entry
             .excluded_dates
             .iter()

@@ -5,7 +5,6 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::calendars::CalendarKind;
 use crate::common::{CalendarId, EncryptionState, EventId, SubscriptionId, Timestamp, UserId};
-use crate::events::ParticipantInput;
 
 crate::text_enums!(
     SyncStatus { Pending = "pending", Success = "success", Error = "error" }
@@ -214,9 +213,6 @@ pub struct EncryptedIcsEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub encryption_key_version: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub participants: Option<Vec<ParticipantInput>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

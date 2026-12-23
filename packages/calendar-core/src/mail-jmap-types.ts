@@ -106,6 +106,7 @@ export type JmapEmailMessage<
     size?: number;
     attachments?: Attachment[];
     "header:Content-Type:asText"?: string | null;
+    "header:Auto-Submitted:asText"?: string | null;
     /** JMAP header:* property — Received header values */
     "header:Received"?: string[] | null;
     /** JMAP header:* property — DKIM-Signature header values */

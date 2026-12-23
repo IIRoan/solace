@@ -207,13 +207,6 @@ async fn participant_lists_are_capped() {
         message,
         "updates.participants",
     );
-    let mut import = import_body(&calendar);
-    import["encryptedEvents"][0]["participants"] = guests(PARTICIPANT_CAP + 1);
-    expect_invalid(
-        &owner.post("/api/subscriptions/import-ics", import).await,
-        message,
-        "encryptedEvents.0.participants",
-    );
 }
 
 #[tokio::test]

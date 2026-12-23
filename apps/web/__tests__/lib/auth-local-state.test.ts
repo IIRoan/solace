@@ -17,7 +17,8 @@ const mockGetSession = jest.fn();
 const mockCancelMailTrustReview = jest.fn();
 const mockClearMailTrustAnchors = jest.fn<() => Promise<void>>();
 const mockClearLocalSearchIndexDatabase = jest.fn<() => Promise<void>>();
-const mockDeleteRecoverableE2eeDevices = jest.fn<() => Promise<void>>();
+const mockDeleteRecoverableE2eeDevices =
+  jest.fn<(deviceIds?: string[]) => Promise<void>>();
 const mockListRecoverableE2eeDevices =
   jest.fn<() => Promise<Array<{ userId: string; deviceId: string }>>>();
 const mockDeleteE2eeDevice = jest.fn<(deviceId: string) => Promise<unknown>>();
@@ -47,7 +48,8 @@ jest.mock("@/lib/e2ee-bootstrap", () => ({
 }));
 
 jest.mock("@/lib/e2ee-storage", () => ({
-  deleteRecoverableE2eeDevices: () => mockDeleteRecoverableE2eeDevices(),
+  deleteRecoverableE2eeDevices: (deviceIds?: string[]) =>
+    mockDeleteRecoverableE2eeDevices(deviceIds),
   listRecoverableE2eeDevices: () => mockListRecoverableE2eeDevices(),
 }));
 
@@ -80,6 +82,7 @@ import {
   clearSolaceClientAuthArtifacts,
   endLockedSession,
   reconcileAuthSession,
+  settleLocalWipe,
   signOutAndClearLocalState,
 } from "@/lib/auth-local-state";
 
@@ -103,22 +106,22 @@ describe("auth-local-state", () => {
     jest.useRealTimers();
   });
 
-  it("clears all Solace client auth artifacts", () => {
-    clearSolaceClientAuthArtifacts();
+  it("clears all Solace client auth artifacts", async () => {
+    await clearSolaceClientAuthArtifacts();
 
     expect(mockClearAuthPasswords).toHaveBeenCalledTimes(1);
     expect(mockResetE2eeBootstrap).toHaveBeenCalledTimes(1);
     expect(mockClearMailLinkHandoff).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes recoverable device keys, the mail vault key and the search index from disk", () => {
+  it("deletes recoverable device keys, the mail vault key and the search index from disk", async () => {
     const deleteDatabase = jest.fn((_name: string) => ({}));
     Object.defineProperty(globalThis, "indexedDB", {
       value: { deleteDatabase },
       configurable: true,
     });
 
-    clearSolaceClientAuthArtifacts();
+    void clearSolaceClientAuthArtifacts();
 
     // The device-key database keeps keys no password envelope is known to hold.
     expect(deleteDatabase.mock.calls.map(([name]) => name)).toEqual([
@@ -129,13 +132,13 @@ describe("auth-local-state", () => {
     Reflect.deleteProperty(globalThis, "indexedDB");
   });
 
-  it("clears local mail settings so they cannot seed the next account", () => {
+  it("clears local mail settings so they cannot seed the next account", async () => {
     localStorage.setItem("mail:displaySettings", '{"trustedSenders":["a@example.com"]}');
     localStorage.setItem("mail:composeSettings", "{}");
     localStorage.setItem("mail:listSettings", "{}");
     localStorage.setItem("mail:settingsSyncPending", "1");
 
-    clearSolaceClientAuthArtifacts();
+    await clearSolaceClientAuthArtifacts();
 
     expect(localStorage.getItem("mail:displaySettings")).toBeNull();
     expect(localStorage.getItem("mail:composeSettings")).toBeNull();
@@ -143,13 +146,114 @@ describe("auth-local-state", () => {
     expect(localStorage.getItem("mail:settingsSyncPending")).toBeNull();
   });
 
-  it("clears only orphaned encryption artifacts when unauthenticated", async () => {
+  it("wipes the keys on disk once the server confirms the session ended", async () => {
+    mockGetSession.mockResolvedValue({ data: null, error: null } as never);
+    mockListRecoverableE2eeDevices.mockResolvedValue([
+      { userId: "user-1", deviceId: "web-device-1" },
+    ]);
+
     const result = await reconcileAuthSession({ hasClientSession: false });
 
     expect(result).toEqual({ status: "unauthenticated" });
-    expect(mockClearLegacyRememberedPassword).toHaveBeenCalledTimes(1);
-    expect(mockClearMailLinkHandoff).toHaveBeenCalledTimes(1);
+    // Only the devices listed before the check, so one another tab signs in with stays.
+    expect(mockDeleteRecoverableE2eeDevices).toHaveBeenCalledWith([
+      "web-device-1",
+    ]);
+    expect(mockClearLocalSearchIndexDatabase).toHaveBeenCalledTimes(1);
+    expect(mockClearMailTrustAnchors).toHaveBeenCalledTimes(1);
     expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the network fails", { data: null, error: { message: "network" } }],
+    ["the answer is no session answer", { data: "maintenance", error: null }],
+    ["another tab has signed in", { data: { user: { id: "user-1" } }, error: null }],
+  ])("wipes nothing without a client session when %s", async (_case, answer) => {
+    mockGetSession.mockResolvedValue(answer as never);
+
+    await reconcileAuthSession({ hasClientSession: false });
+
+    expect(mockDeleteRecoverableE2eeDevices).not.toHaveBeenCalled();
+    expect(mockClearMailTrustAnchors).not.toHaveBeenCalled();
+    expect(mockClearAuthPasswords).not.toHaveBeenCalled();
+  });
+
+  it("drops a session check still unanswered when a sign-in starts", async () => {
+    let answer = (_value: unknown) => {};
+    mockGetSession.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }) as never,
+    );
+    const check = reconcileAuthSession({ hasClientSession: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await settleLocalWipe();
+    answer({ data: null, error: null });
+
+    expect(await check).toEqual({ status: "unavailable" });
+    expect(mockDeleteRecoverableE2eeDevices).not.toHaveBeenCalled();
+    expect(mockClearAuthPasswords).not.toHaveBeenCalled();
+  });
+
+  it("makes a sign-in wait for the deletions of a wipe already running", async () => {
+    const order: string[] = [];
+    let finish = () => {};
+    mockGetSession.mockResolvedValue({ data: null, error: null } as never);
+    mockDeleteRecoverableE2eeDevices.mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => {
+          order.push("keys deleted");
+          resolve();
+        };
+      }),
+    );
+    const check = reconcileAuthSession({ hasClientSession: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const signIn = settleLocalWipe().then(() => order.push("sign-in continues"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual([]);
+
+    finish();
+    await Promise.all([check, signIn]);
+    expect(order).toEqual(["keys deleted", "sign-in continues"]);
+  });
+
+  it("signs out only after the keys are gone, but never waits forever for a blocked store", async () => {
+    let finished = false;
+    let finish = () => {};
+    mockDeleteRecoverableE2eeDevices.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve();
+      }),
+    );
+    const signedOut = signOutAndClearLocalState().then(() => {
+      finished = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finished).toBe(false);
+    finish();
+    await signedOut;
+
+    jest.useFakeTimers();
+    mockDeleteRecoverableE2eeDevices.mockReturnValueOnce(new Promise(() => {}));
+    finished = false;
+    void signOutAndClearLocalState().then(() => {
+      finished = true;
+    });
+    await jest.advanceTimersByTimeAsync(2_999);
+    expect(finished).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(finished).toBe(true);
+  });
+
+  it("still signs out when the device keys cannot be listed", async () => {
+    mockListRecoverableE2eeDevices.mockRejectedValueOnce(new Error("storage"));
+
+    await signOutAndClearLocalState();
+
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockClearAuthPasswords).toHaveBeenCalledTimes(1);
   });
 
   it("validates cached sessions against Better Auth's durable session", async () => {

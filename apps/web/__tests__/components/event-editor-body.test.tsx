@@ -222,6 +222,14 @@ describe("EventEditorBody", () => {
                     status: "pending",
                   },
                 ],
+                attendees: [
+                  {
+                    email: "imported@example.org",
+                    displayName: "Named in the file",
+                    role: "attendee",
+                    status: "accepted",
+                  },
+                ],
               },
               showNotifications: false,
             } as any
@@ -233,6 +241,7 @@ describe("EventEditorBody", () => {
     expect(container.textContent).toContain("Owner");
     expect(container.textContent).toContain("Organizer");
     expect(container.textContent).toContain("Teammate");
+    expect(container.textContent).toContain("Named in the file");
     expect(container.textContent).toContain("No reply");
     expect(
       container.querySelector('[data-testid="solace-avatar"]'),

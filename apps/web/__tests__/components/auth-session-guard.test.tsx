@@ -46,6 +46,7 @@ import { accountApiService } from "@/lib/api-clients";
 import { reconcileAuthSession } from "@/lib/auth-local-state";
 import { redirectToPasskeyStepUpLogin } from "@/lib/auth-navigation";
 import { AuthSessionGuard } from "@/components/auth-session-guard";
+import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 
 const mockUseSession = jest.mocked(useSession);
 const mockGetAuthStatus = jest.mocked(accountApiService.getAuthStatus);
@@ -212,5 +213,35 @@ describe("AuthSessionGuard", () => {
 
     expect(mockRedirectToPasskeyStepUpLogin).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Calendar");
+  });
+
+  it.each([
+    ["the session ends", null],
+    ["another account takes over", { user: { id: "user-2" } }],
+  ])("drops every cached query when %s, and keeps rendering", async (_case, data) => {
+    mockGetAuthStatus.mockResolvedValue({
+      authenticated: true,
+      hasPasskeys: false,
+      requiresPasskeyStepUp: false,
+    });
+    await renderGuard();
+    queryClient.setQueryData(["events"], ["event"]);
+    queryClient.setQueryData(mailQueryKeys.threads(), ["mail"]);
+
+    // A background refetch of the same session keeps the cache.
+    await renderGuard();
+    expect(queryClient.getQueryData(["events"])).toEqual(["event"]);
+
+    mockUseSession.mockReturnValue({
+      data,
+      isPending: false,
+      refetch: jest.fn(),
+    } as never);
+    await renderGuard();
+
+    expect(queryClient.getQueryData(["events"])).toBeUndefined();
+    expect(queryClient.getQueryData(mailQueryKeys.threads())).toBeUndefined();
+    expect(container.textContent).toContain("Calendar");
+    expect(mockGetAuthStatus).toHaveBeenCalledTimes(data ? 2 : 1);
   });
 });

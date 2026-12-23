@@ -61,7 +61,9 @@ async function saveThemePreference(pref: ThemePreference): Promise<void> {
   cachedPreference = pref;
   try {
     const SecureStore = await import("expo-secure-store");
-    await SecureStore.setItemAsync(THEME_PREF_CACHE_KEY, pref);
+    await SecureStore.setItemAsync(THEME_PREF_CACHE_KEY, pref, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   } catch {
     // Secure store unavailable — preference lives only in memory.
   }

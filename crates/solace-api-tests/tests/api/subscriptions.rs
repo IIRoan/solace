@@ -5,7 +5,7 @@ use solace_api_tests::client::ResponseResult;
 use solace_api_tests::seed::{fake_envelope, fake_token};
 use solace_api_types::Timestamp;
 use solace_api_types::e2ee::EncryptionUpgrades;
-use solace_api_types::events::{InvitationImportSummary, ParticipantInput};
+use solace_api_types::events::InvitationImportSummary;
 use solace_api_types::subscriptions::{
     CalendarSubscription, CreateSubscriptionRequest, DeleteSubscriptionResponse, EncryptedIcsEvent,
     EncryptedIcsImportRequest, ImportIcsResponse, SyncStatus, UpdateSubscriptionRequest,
@@ -1949,7 +1949,6 @@ fn encrypted_event(external_id: &str, start: &str, end: &str) -> EncryptedIcsEve
         encrypted_content: fake_envelope(),
         blind_index_tokens: None,
         encryption_key_version: Some(2),
-        participants: None,
     }
 }
 
@@ -2048,16 +2047,9 @@ async fn encrypted_import_stores_ciphertext_as_sent_and_links_overrides() {
     moved.series_external_id = Some("series-1".into());
     moved.occurrence_date = Some(Timestamp("2026-11-03T09:00:00.000Z".into()));
     moved.recurrence = Some(r#"{"frequency":"daily","interval":1}"#.into());
-    moved.participants = Some(vec![ParticipantInput {
-        email: "guest2@example.com".into(),
-        display_name: Some("Guest Two".into()),
-        role: None,
-        status: None,
-    }]);
     let mut orphan = moved.clone();
     orphan.external_id = "override-2".into();
     orphan.series_external_id = Some("missing-series".into());
-    orphan.participants = None;
     let series_content = series.encrypted_content.clone();
     let moved_content = moved.encrypted_content.clone();
 
@@ -2153,19 +2145,9 @@ async fn encrypted_import_stores_ciphertext_as_sent_and_links_overrides() {
             (
                 "modified".into(),
                 "2026-11-03T09:00:00.000Z".into(),
-                Some(override_id.clone())
+                Some(override_id)
             ),
         ]
-    );
-    let attendees: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT email, display_name FROM event_participant WHERE event_id = $1")
-            .bind(&override_id)
-            .fetch_all(&app.db)
-            .await
-            .expect("attendees");
-    assert_eq!(
-        attendees,
-        [("guest2@example.com".into(), Some("Guest Two".into()))]
     );
     assert_eq!(
         count(

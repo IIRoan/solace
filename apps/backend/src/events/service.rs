@@ -212,6 +212,12 @@ fn checked_reminder(minutes: Option<i32>) -> Result<Option<i32>, AppError> {
     Ok(minutes)
 }
 
+/// The keyed id a client gives an event it imported from a file, instead of an invitation's own UID.
+static IMPORTED_FILE_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z0-9_-]{43}$")
+        .unwrap_or_else(|error| panic!("imported file id pattern: {error}"))
+});
+
 /// A mailed invitation's copy held by the caller as an attendee; deleting one declines or removes it instead of trashing it.
 pub fn is_attendee_invitation(
     user_id: &str,
@@ -221,7 +227,8 @@ pub fn is_attendee_invitation(
         Option<crate::db::entities::user::Model>,
     )],
 ) -> bool {
-    non_blank(event.external_id.as_deref()).is_some() && attendee_copy(user_id, participants)
+    non_blank(event.external_id.as_deref()).is_some_and(|id| !IMPORTED_FILE_ID.is_match(id))
+        && attendee_copy(user_id, participants)
 }
 
 /// `isAttendeeCopyForUser`: the caller is on the event as an attendee.

@@ -260,7 +260,6 @@ pub fn encrypted_ics_import_event_schema() -> Schema {
             "encryptionKeyVersion",
             zod::number().int().min(1).max(zod::I32_MAX).optional(),
         ),
-        ("participants", event_participants_schema()),
     ])
     .strict()
     .super_refine(|event, ctx| {
