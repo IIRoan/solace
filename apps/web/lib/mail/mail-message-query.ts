@@ -5,27 +5,12 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   messageHasLoadedBody,
+  sortMessagesNewestFirst,
 } from "@workspace/calendar-core";
 import {
   mailQueryKeys,
   type MailMailboxMessagesCache,
 } from "@/lib/mail/mail-query-keys";
-
-function mergeUniqueMessages(
-  existing: JmapEmailMessage[],
-  incoming: JmapEmailMessage[],
-): JmapEmailMessage[] {
-  const seen = new Set(existing.map((message) => message.id));
-  const merged = [...existing];
-
-  for (const message of incoming) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    merged.push(message);
-  }
-
-  return merged;
-}
 
 function mailboxIdFromMessagesQueryKey(
   queryKey: readonly unknown[],
@@ -109,12 +94,16 @@ export function mergeMessageIntoMailboxCaches(
     const mailboxId = mailboxIdFromMessagesQueryKey(key);
     const alreadyPresent = data.messages.some((entry) => entry.id === merged.id);
     const belongsHere = Boolean(mailboxId && belongingIds.has(mailboxId));
+    // The server may not have said how many there are, which 0 beside loaded mail means.
+    const isTotalUnknown = data.total === 0 && data.messages.length > 0;
+    const totalAfter = (change: number) => (isTotalUnknown ? 0 : Math.max(0, data.total + change));
+    const loadedTo = data.loadedTo ?? data.messages.at(-1)?.receivedAt;
 
-    if (alreadyPresent && belongingIds.size > 0 && !belongsHere) {
-      queryClient.setQueryData(key, {
-        ...data,
+    if (alreadyPresent && merged.mailboxIds && !belongsHere) {
+      queryClient.setQueryData<MailMailboxMessagesCache>(key, {
         messages: data.messages.filter((entry) => entry.id !== merged.id),
-        total: Math.max(0, data.total - 1),
+        total: totalAfter(-1),
+        loadedTo,
       });
       continue;
     }
@@ -130,11 +119,13 @@ export function mergeMessageIntoMailboxCaches(
     }
 
     if (!belongsHere) continue;
+    // Listing mail older than the pages loaded so far would shift where the next page starts, so that page brings it.
+    if (data.messages.length < data.total && loadedTo !== undefined && (merged.receivedAt ?? "") < loadedTo) continue;
 
     queryClient.setQueryData(key, {
       ...data,
-      messages: mergeUniqueMessages(data.messages, [merged]),
-      total: data.total + 1,
+      messages: sortMessagesNewestFirst([...data.messages, merged]),
+      total: totalAfter(1),
     });
   }
 }

@@ -344,24 +344,29 @@ function patchMessageInCache(
 export function useUndoMailMove(
   runtime: MailRuntime | undefined,
   callbacks: {
-    onSuccess?: (snapshot: MailMoveSnapshot) => void;
+    onSuccess?: (snapshot: MailMoveSnapshot, restored: number) => void;
     onError?: (error: Error) => void;
   } = {},
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: MAIL_MOVE_MUTATION_KEY,
-    onSuccess: (_data, snapshot) => {
-      if (isMoveSessionCurrent(snapshot)) callbacks.onSuccess?.(snapshot);
+    onSuccess: (elsewhere, snapshot) => {
+      if (!isMoveSessionCurrent(snapshot)) return;
+      // Undo showed these in their old folders before the server said that they are somewhere else.
+      for (const { id, mailboxIds } of elsewhere)
+        beginOptimisticMove(queryClient, [id], Object.keys(mailboxIds)[0] ?? null);
+      callbacks.onSuccess?.(snapshot, snapshot.restores.length - elsewhere.length);
     },
     onError: (error, snapshot) => {
       if (isMoveSessionCurrent(snapshot)) callbacks.onError?.(error);
     },
     mutationFn: async (snapshot: MailMoveSnapshot) => {
-      if (!runtime) throw new Error("Your mailbox is not connected.");
-      await runtime.client.restoreMessageMailboxes(
+      if (!runtime || !snapshot.targetMailboxId) throw new Error("Your mailbox is not connected.");
+      return runtime.client.restoreMessageMailboxes(
         runtime.session,
         snapshot.restores,
+        snapshot.targetMailboxId,
       );
     },
     onMutate: (snapshot) => reinsertUndoneMessages(queryClient, snapshot),

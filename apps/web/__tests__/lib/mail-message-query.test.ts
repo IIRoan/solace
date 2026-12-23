@@ -91,6 +91,49 @@ describe("mail message query cache", () => {
     expect(mailboxCache?.messages[0]?.subject).toBe("Updated");
   });
 
+  it("takes mail out of a held list once it is in no folder, and puts it back in its place by date", () => {
+    const queryClient = new QueryClient();
+    const at = (id: string, minute: number) =>
+      message({ id, mailboxIds: { inbox: true }, receivedAt: `2026-12-01T10:0${minute}:00.000Z` });
+    const held = () =>
+      queryClient.getQueryData<{ messages: JmapEmailMessage[]; total: number }>(mailQueryKeys.mailboxMessages("inbox"));
+    seedMailMessageCache(queryClient, "inbox", [at("new", 3), at("middle", 2), at("old", 1)], 3);
+
+    mergeMessageIntoMailboxCaches(queryClient, { ...at("middle", 2), mailboxIds: {} });
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "old" }], total: 2 });
+    mergeMessageIntoMailboxCaches(queryClient, at("middle", 2));
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "middle" }, { id: "old" }], total: 3 });
+  });
+
+  it("lists every loaded message again after all of them left, and leaves older ones to their page", () => {
+    const queryClient = new QueryClient();
+    const at = (id: string, minute: number, folder = "inbox") =>
+      message({ id, mailboxIds: { [folder]: true }, receivedAt: `2026-12-01T10:0${minute}:00.000Z` });
+    const held = () => {
+      const data = queryClient.getQueryData<{ messages: JmapEmailMessage[]; total: number }>(mailQueryKeys.mailboxMessages("inbox"));
+      return [data?.messages.map(({ id }) => id), data?.total];
+    };
+    seedMailMessageCache(queryClient, "inbox", [at("new", 3), at("old", 2)], 40);
+    for (const entry of [at("new", 3, "work"), at("old", 2, "work")]) mergeMessageIntoMailboxCaches(queryClient, entry);
+    expect(held()).toEqual([[], 38]);
+    for (const entry of [at("old", 2), at("new", 3)]) mergeMessageIntoMailboxCaches(queryClient, entry);
+    expect(held()).toEqual([["new", "old"], 40]);
+
+    // Reading or starring mail from a later page, found by search, says nothing new about the folder.
+    mergeMessageIntoMailboxCaches(queryClient, at("older", 1));
+    mergeMessageIntoMailboxCaches(queryClient, at("older", 1));
+    expect(held()).toEqual([["new", "old"], 40]);
+  });
+
+  it("keeps an unknown total unknown", () => {
+    const queryClient = new QueryClient();
+    const at = (id: string, folder = "inbox") => message({ id, mailboxIds: { [folder]: true } });
+    seedMailMessageCache(queryClient, "inbox", [at("a"), at("b")], 0);
+    mergeMessageIntoMailboxCaches(queryClient, at("a", "work"));
+    mergeMessageIntoMailboxCaches(queryClient, at("a"));
+    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"))).toMatchObject({ messages: [{}, {}], total: 0 });
+  });
+
   it("does not insert sent mail into the inbox mailbox cache", () => {
     const queryClient = new QueryClient();
     seedMailMessageCache(

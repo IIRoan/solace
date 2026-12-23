@@ -13,6 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getMailSendAttemptStore, JmapHttpStatusError, MailServerError, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import { MAIL_LIST_SETTINGS_STORAGE_KEY } from "@/lib/mail/mail-settings-storage";
 
 let mockComposeAttachmentFiles: File[] = [];
 let mockQuickReplyFiles: File[] = [];
@@ -282,16 +283,19 @@ const mockJmapClient = {
   markAsRead: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   markAsUnread: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   toggleFlagged: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
-  moveToTrash: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
-  moveToMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   createMailbox: jest.fn<() => Promise<any>>(),
   deleteMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   updateMailboxSortOrders: jest
     .fn<() => Promise<any>>()
     .mockResolvedValue(undefined),
   getBlobAsText: jest.fn<(session: unknown, blobId: string) => Promise<any>>(),
-  bulkMoveToTrash: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
-  bulkMoveToMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
+  moveMessages: jest.fn<StalwartJmapClient["moveMessages"]>().mockImplementation(async (_session, ids) => ({
+    origins: ids.map((id) => ({ id, mailboxIds: { "inbox-1": true } })),
+    error: null,
+  })),
+  restoreMessageMailboxes: jest.fn<StalwartJmapClient["restoreMessageMailboxes"]>().mockResolvedValue([]),
+  destroyMessagesIn: jest.fn<StalwartJmapClient["destroyMessagesIn"]>().mockResolvedValue([]),
+  ensureArchiveMailbox: jest.fn<StalwartJmapClient["ensureArchiveMailbox"]>(),
   bulkMarkAsUnread: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMarkAsRead: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   ensureEncryptOnAppendDisabled: jest
@@ -428,6 +432,8 @@ jest.mock("@/components/mail/message-list", () => ({
     onMarkAsRead,
     onMarkAsUnread,
     onDelete,
+    onArchive,
+    hasMore,
   }: {
     messages: {
       id: string;
@@ -439,11 +445,13 @@ jest.mock("@/components/mail/message-list", () => ({
     onMarkAsRead?: (id: string) => void;
     onMarkAsUnread?: (id: string) => void;
     onDelete?: (id: string) => void;
+    onArchive?: (ids: string[]) => void;
+    hasMore?: boolean;
   }) =>
     messages.length === 0 ? (
       <p>No messages</p>
     ) : (
-      <ul>
+      <ul data-more-mail={hasMore ? "" : undefined}>
         {messages.map((m) => (
           <li
             key={m.id}
@@ -471,6 +479,11 @@ jest.mock("@/components/mail/message-list", () => ({
             />
             <button
               type="button"
+              aria-label={`Archive ${m.id}`}
+              onClick={() => onArchive?.([m.id])}
+            />
+            <button
+              type="button"
               aria-label={`Trash ${m.id}`}
               onClick={() => onDelete?.(m.id)}
             />
@@ -491,6 +504,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     onRetryBody,
     onToggleFlagged,
     conversationMessages = [],
+    onSelectConversationMessage,
+    onDelete,
     onReply,
     onReplyAll,
     onSendReply,
@@ -503,6 +518,7 @@ jest.mock("@/components/mail/message-reader", () => ({
         <output data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
         {onRetryBody ? <button type="button" onClick={onRetryBody}>Load body again</button> : null}
         <button type="button" onClick={onToggleFlagged}>Star message</button>
+        <button type="button" aria-label="Trash open message" onClick={onDelete} />
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
@@ -514,6 +530,7 @@ jest.mock("@/components/mail/message-reader", () => ({
             <li key={entry.id}>
               {entry.from?.[0]?.email ?? "unknown"}|{entry.subject ?? ""}|
               {entry.bodyValues?.text?.value ?? ""}
+              <button type="button" aria-label={`Pick ${entry.id}`} onClick={() => onSelectConversationMessage?.(entry.id)} />
             </li>
           ))}
         </ul>
@@ -820,6 +837,7 @@ describe("MailApp", () => {
       }
     });
     localStorage.removeItem("mail:composeSettings");
+    localStorage.removeItem(MAIL_LIST_SETTINGS_STORAGE_KEY);
 
     const sessionPayload = {
       data: {
@@ -982,6 +1000,7 @@ describe("MailApp", () => {
         { id: "inbox-1", name: "Inbox", role: "inbox" },
         { id: "drafts-1", name: "Drafts", role: "drafts" },
         { id: "junk-1", name: "Junk Mail", role: "junk" },
+        { id: "trash-1", name: "Trash", role: "trash" },
         { id: "sent-1", name: "Sent Items", role: "sent" },
       ],
       identities: [{ id: "identity-1", email: "alice@solace.onl" }],
@@ -1004,6 +1023,7 @@ describe("MailApp", () => {
       { id: "inbox-1", name: "Inbox", role: "inbox" },
       { id: "drafts-1", name: "Drafts", role: "drafts" },
       { id: "junk-1", name: "Junk Mail", role: "junk" },
+      { id: "trash-1", name: "Trash", role: "trash" },
       { id: "sent-1", name: "Sent Items", role: "sent" },
     ]);
     mockJmapClient.getMailboxMessages.mockResolvedValue({
@@ -3299,17 +3319,177 @@ describe("MailApp", () => {
       );
     }
 
-    it("returns the oldest message to the end of the inbox on Undo", async () => {
-      await openInbox([row("mail-1"), row("mail-2")]);
-      await press("Trash mail-2");
-      expect(listRow("mail-2")).toBeNull();
-      const action = mockToast.mock.calls.find(([title]) => title === "Moved to trash.")?.[1]?.action;
+    const readerOpen = () => container.querySelector('[aria-label="Close message"]') !== null;
+    const listedIds = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-message-row]"), (item) => item.dataset.messageRow);
+
+    async function openRow(id: string) {
+      await act(async () => listRow(id)?.querySelector("button")?.click());
+      await waitForExpectation(() => expect(readerOpen()).toBe(true));
+    }
+
+    async function pressUndo() {
+      const action = mockToast.mock.calls.find(([title]) => title === "Moved to trash")?.[1]?.action;
       if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing Undo");
       expect(action.label).toBe("Undo");
       await act(async () => { Reflect.apply(action.onClick, action, []); });
-      expect(Array.from(container.querySelectorAll<HTMLElement>("[data-message-row]"),
-        (item) => item.dataset.messageRow)).toEqual(["mail-1", "mail-2"]);
-      expect(mockJmapClient.moveToTrash).not.toHaveBeenCalled();
+    }
+
+    it("writes a move at once and returns the oldest message to the end of the inbox on Undo", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      await press("Trash mail-2");
+      expect(listRow("mail-2")).toBeNull();
+      expect(mockJmapClient.moveMessages).toHaveBeenCalledWith(expect.anything(), ["mail-2"], "trash-1");
+      await pressUndo();
+      expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+      expect(isUnread("mail-2")).toBe(true);
+      expect(mockJmapClient.restoreMessageMailboxes).toHaveBeenCalledWith(
+        expect.anything(), [{ id: "mail-2", mailboxIds: { "inbox-1": true } }], "trash-1",
+      );
+    });
+
+    it("closes the open mail before the move answered, and keeps it out while its body and a sync still arrive", async () => {
+      localStorage.setItem(MAIL_LIST_SETTINGS_STORAGE_KEY, JSON.stringify({ autoAdvance: "list" }));
+      await openInbox([row("mail-1"), row("mail-2")]);
+      const write = deferred<Awaited<ReturnType<StalwartJmapClient["moveMessages"]>>>();
+      const body = deferred<unknown>();
+      mockJmapClient.moveMessages.mockReturnValueOnce(write.promise);
+      mockJmapClient.getMessagesByIds.mockReturnValueOnce(body.promise as Promise<any>);
+      await act(async () => listRow("mail-1")?.querySelector("button")?.click());
+      await press("Trash mail-1");
+      expect(readerOpen()).toBe(false);
+      expect(listedIds()).toEqual(["mail-2"]);
+
+      await act(async () => body.resolve([{
+        ...row("mail-1"), textBody: [{ partId: "text" }], bodyValues: { text: { value: "Hello Alice" } },
+      }]));
+      await deliverSync([row("mail-1"), row("mail-2")]);
+      expect(listedIds()).toEqual(["mail-2"]);
+      mockJmapClient.getMessagesByIds.mockResolvedValue([{ ...row("mail-1"), mailboxIds: { "trash-1": true } }]);
+      await act(async () => write.resolve({ origins: [], error: null }));
+      expect(listedIds()).toEqual(["mail-2"]);
+    });
+
+    it("moves on to the next mail unless the reading settings say otherwise", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      await openRow("mail-1");
+      await press("Trash mail-1");
+      await waitForExpectation(() => expect(
+        container.querySelector('[aria-label="Close message"]')?.nextElementSibling?.textContent,
+      ).toBe("Second message"));
+    });
+
+    it("moves only the message picked inside a conversation, and leaves the reader as for any other", async () => {
+      const received = { ...row("mail-1"), threadId: "thread-1" };
+      const sent = { ...row("mail-3"), threadId: "thread-1", mailboxIds: { "sent-1": true } };
+      mockJmapClient.getThreadMessages.mockResolvedValue([received, sent]);
+      await openInbox([received, row("mail-2")]);
+      await openRow("mail-1");
+      await waitForExpectation(() => expect(container.querySelector('[aria-label="Pick mail-3"]')).not.toBeNull());
+      await press("Pick mail-3");
+      await press("Trash open message");
+      expect(mockJmapClient.moveMessages).toHaveBeenCalledWith(expect.anything(), ["mail-3"], "trash-1");
+      expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+      await waitForExpectation(() => expect(
+        container.querySelector('[aria-label="Close message"]')?.nextElementSibling?.textContent,
+      ).toBe("Second message"));
+    });
+
+    it("moves on past the message picked in a conversation when that one is next in the list", async () => {
+      const first = { ...row("mail-1"), threadId: "thread-1" };
+      const second = { ...row("mail-2"), threadId: "thread-1" };
+      mockJmapClient.getThreadMessages.mockImplementation(async (_session, threadId) => (threadId === "thread-1" ? [first, second] : []));
+      await openInbox([first, second, row("mail-3")]);
+      await openRow("mail-1");
+      await waitForExpectation(() => expect(container.querySelector('[aria-label="Pick mail-2"]')).not.toBeNull());
+      await press("Pick mail-2");
+      await press("Trash open message");
+      expect(listedIds()).toEqual(["mail-1", "mail-3"]);
+      await waitForExpectation(() => expect(
+        container.querySelector('[aria-label="Close message"]')?.nextElementSibling?.textContent,
+      ).toBe("Second message"));
+      expect(isUnread("mail-3")).toBe(false);
+    });
+
+    it("still loads older mail after mail that arrived by sync was moved away", async () => {
+      await openInbox([row("mail-1")]);
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1")], total: 2 });
+      await refresh();
+      await deliverSync([row("mail-3")]);
+      await press("Trash mail-3");
+      expect(listedIds()).toEqual(["mail-1"]);
+      expect(container.querySelector("[data-more-mail]")).not.toBeNull();
+    });
+
+    it("leaves mail read that is moved before the server took the read mark", async () => {
+      localStorage.setItem(MAIL_LIST_SETTINGS_STORAGE_KEY, JSON.stringify({ autoAdvance: "list", markAsReadDelay: "instant" }));
+      const read = deferred<void>();
+      mockJmapClient.markAsRead.mockReturnValueOnce(read.promise);
+      await openInbox([row("mail-1"), row("mail-2")]);
+      await openRow("mail-1");
+      await waitForExpectation(() => expect(isUnread("mail-1")).toBe(false));
+      await press("Trash mail-1");
+      await act(async () => read.resolve());
+      await pressUndo();
+      expect(isUnread("mail-1")).toBe(false);
+      expect(mockJmapClient.markAsUnread).not.toHaveBeenCalled();
+    });
+
+    it("destroys mail in Trash only after the server did, without an Undo", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      const inTrash = (id: string) => ({ ...row(id), mailboxIds: { "trash-1": true } });
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [inTrash("mail-1"), inTrash("mail-2")], total: 2 });
+      await act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Trash")?.click();
+      });
+      const destroy = deferred<{ id: string; mailboxIds: Record<string, boolean> }[]>();
+      mockJmapClient.destroyMessagesIn.mockReturnValueOnce(destroy.promise);
+      await press("Trash mail-2");
+      expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+      expect(mockToast).not.toHaveBeenCalled();
+
+      await act(async () => destroy.resolve([]));
+      expect(listedIds()).toEqual(["mail-1"]);
+      expect(mockJmapClient.moveMessages).not.toHaveBeenCalled();
+      expect(mockToast.mock.calls).toEqual([["Message deleted."]]);
+    });
+
+    it("takes a found mail out of the results at once and brings it back on Undo, here or on another device", async () => {
+      await openInbox([row("mail-1")]);
+      let isInInbox = true;
+      mockJmapClient.searchMailboxMessages.mockImplementation(async () => ({ messages: isInInbox ? [row("mail-2")] : [], total: 0 }));
+      const trash = async () => {
+        isInInbox = false;
+        return { origins: [{ id: "mail-2", mailboxIds: { "inbox-1": true } }], error: null };
+      };
+      mockJmapClient.moveMessages.mockImplementationOnce(trash).mockImplementationOnce(trash);
+      mockJmapClient.restoreMessageMailboxes.mockImplementationOnce(async () => {
+        isInInbox = true;
+        return [];
+      });
+      setInputValue(await openMailboxSearch(), "Second");
+      await waitForExpectation(() => expect(listedIds()).toEqual(["mail-2"]));
+      await press("Trash mail-2");
+      expect(listedIds()).toEqual([]);
+      await pressUndo();
+      await waitForExpectation(() => expect(listedIds()).toEqual(["mail-2"]));
+
+      await press("Trash mail-2");
+      await waitForExpectation(() => expect(listedIds()).toEqual([]));
+      isInInbox = true;
+      setInputValue(await openMailboxSearch(), "Second m");
+      await waitForExpectation(() => expect(listedIds()).toEqual(["mail-2"]));
+    });
+
+    it("leaves mail in Trash that was deleted while the Archive folder was still being created", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      const created = deferred<Awaited<ReturnType<StalwartJmapClient["ensureArchiveMailbox"]>>>();
+      mockJmapClient.ensureArchiveMailbox.mockReturnValueOnce(created.promise);
+      await press("Archive mail-2");
+      await press("Trash mail-2");
+      await act(async () => created.resolve({ id: "archive-1", name: "Archive", role: "archive" }));
+      expect(mockJmapClient.moveMessages.mock.calls.map(([, ids, target]) => [ids, target])).toEqual([[["mail-2"], "trash-1"]]);
+      expect(mockToast.mock.calls.map(([title]) => title)).toEqual(["Moved to trash"]);
     });
 
     it("checks a signed message delivered with its body by realtime sync without refetching it", async () => {
@@ -3438,6 +3618,8 @@ describe("MailApp", () => {
       });
       await press("Trash mail-2");
       expect(listRow("mail-2")).toBeNull();
+      // The page read before the trash is not used, so the refresh asks once more.
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1", { $seen: true })], total: 1 });
 
       await act(async () => {
         page.resolve({
@@ -3468,8 +3650,6 @@ describe("MailApp", () => {
             .find((button) => button.textContent === "Encrypted hello")
             ?.click();
         });
-        const readerOpen = () =>
-          container.querySelector('[aria-label="Close message"]') !== null;
         await waitForExpectation(() => expect(readerOpen()).toBe(true));
 
         await deliverSync([], ["mail-2"]);

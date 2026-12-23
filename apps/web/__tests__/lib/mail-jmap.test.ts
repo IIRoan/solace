@@ -758,6 +758,13 @@ describe("StalwartJmapClient", () => {
         );
       }
       if (queryCount === 2) {
+        const list = ["m1", "m2"].map((id) => ({ id, mailboxIds: { trash: true } }));
+        return new Response(
+          JSON.stringify({ methodResponses: [["Email/get", { state: "s1", list }, "c1"]] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (queryCount === 3) {
         return new Response(
           JSON.stringify({
             methodResponses: [

@@ -42,4 +42,6 @@ import type { JmapEmailMessage } from "@/lib/mail/types";
 export type MailMailboxMessagesCache = {
   messages: JmapEmailMessage[];
   total: number;
+  /** When the oldest mail of the loaded pages came in, kept once that mail has left the list. */
+  loadedTo?: string;
 };

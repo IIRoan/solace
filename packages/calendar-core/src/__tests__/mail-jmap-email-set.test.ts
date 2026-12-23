@@ -5,7 +5,9 @@ import {
   buildEmailRestoreMailboxesMethodCall,
   buildUnreadMailboxQueryMethodCall,
   collectMailboxRestores,
+  describeMailRestore,
   drainMailboxInBatches,
+  mailFoldersKey,
 } from "../mail-jmap-email-set";
 
 describe("mail JMAP Email/set builders", () => {
@@ -34,10 +36,11 @@ describe("mail JMAP Email/set builders", () => {
       { id: "m1", mailboxIds: { inbox: true, project: true } },
       { id: "m2", mailboxIds: { archive: true } },
     ]);
-    expect(buildEmailRestoreMailboxesMethodCall("acc", restores)).toEqual([
+    expect(buildEmailRestoreMailboxesMethodCall("acc", restores, "s1")).toEqual([
       "Email/set",
       {
         accountId: "acc",
+        ifInState: "s1",
         update: {
           m1: { mailboxIds: { inbox: true, project: true } },
           m2: { mailboxIds: { archive: true } },
@@ -45,6 +48,21 @@ describe("mail JMAP Email/set builders", () => {
       },
       "c1",
     ]);
+  });
+});
+
+describe("what an Undo of a move reached", () => {
+  it("compares folder memberships whatever their order, and ignores folders marked false", () => {
+    expect(mailFoldersKey({ inbox: true, work: true })).toBe(mailFoldersKey({ work: true, old: false, inbox: true }));
+    expect(mailFoldersKey({ inbox: true })).not.toBe(mailFoldersKey({ trash: true }));
+    expect(mailFoldersKey(undefined)).toBe(mailFoldersKey({}));
+  });
+
+  it("never says that mail was restored which another device moved or deleted", () => {
+    expect([describeMailRestore(1, 1), describeMailRestore(3, 3)]).toEqual(["Message restored", "Restored 3 messages"]);
+    expect(describeMailRestore(2, 3)).toBe("Restored 2 of 3 messages. The rest were moved or deleted since.");
+    expect(describeMailRestore(0, 1)).toBe("This message was moved or deleted since, so there is nothing to undo.");
+    expect(describeMailRestore(0, 2)).toBe("These messages were moved or deleted since, so there is nothing to undo.");
   });
 });
 

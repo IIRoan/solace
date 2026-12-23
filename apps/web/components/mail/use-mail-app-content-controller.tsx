@@ -9,6 +9,7 @@ import {
   privateSearchCoverageText,
   rememberRecentMailSearch,
   resolveMailAutoAdvanceTarget,
+  resolveMailSearchScope,
   type MailSearchFilterCondition,
 } from "@workspace/calendar-core";
 
@@ -111,6 +112,8 @@ export function useMailAppContentController(
     isPaletteOpen,
     setIsPaletteOpen,
     refreshMailboxMessages,
+    isInMailbox,
+    readSettled,
     handleManualRefresh,
     isRefreshing,
     loadMoreMessages,
@@ -260,6 +263,7 @@ export function useMailAppContentController(
           limit: 40,
         }
       : null,
+    readSettled,
   );
 
   const showSearchLoadingState =
@@ -272,17 +276,21 @@ export function useMailAppContentController(
   const searchFailed =
     isSearchError && searchActive && !isSearchDebouncing && serverSearchResults === undefined;
 
+  const searchScope = mailboxId ? resolveMailSearchScope(mailboxId, searchFilters) : null;
+  const foundMessages = serverSearchResults?.messages.filter((message) =>
+    isInMailbox(message.id, searchScope),
+  );
   const listSourceMessages: JmapEmailMessage[] =
     searchUiActive || searchActive
-      ? serverSearchResults === undefined
+      ? foundMessages === undefined
         ? []
         : searchText && !typedOperators
           ? mergeInlineSearchResults(
-              serverSearchResults.messages,
+              foundMessages,
               activeMailbox?.messages ?? [],
               searchText,
             )
-          : serverSearchResults.messages
+          : foundMessages
       : (activeMailbox?.messages ?? []);
 
   const filteredListMessages = applyMailListViewFilter(
@@ -409,8 +417,9 @@ export function useMailAppContentController(
 
   const { settings: listSettings } = useMailListSettings();
 
-  /** The open message is skipped by the walk, so single removes pass no ids. */
-  const advanceAfter = (removedIds: readonly string[] = []) => ({
+  const messageOnScreen = selectedMessage ? [selectedMessage.id] : [];
+  /** Skips what is removed, which without ids is the message on screen, also when it was picked inside a conversation. */
+  const advanceAfter = (removedIds: readonly string[] = messageOnScreen) => ({
     advanceTo: resolveMailAutoAdvanceTarget(
       filteredListMessages.map((message) => message.id),
       removedIds,
@@ -435,7 +444,7 @@ export function useMailAppContentController(
   const handleBulkReportSpam = (messageIds: string[]) =>
     bulkReportSpam(messageIds, advanceAfter(messageIds));
   const handleArchiveMessages = (messageIds: string[]) =>
-    archiveMessages(messageIds, advanceAfter(messageIds.length > 1 ? messageIds : []));
+    archiveMessages(messageIds, advanceAfter(messageIds));
 
   const handleCloseMessage = () => {
     if (selectedIsDraft) {
@@ -468,7 +477,7 @@ export function useMailAppContentController(
   const handleArchive = resolveArchiveOpenMessage(
     activeMailbox?.mailboxes,
     currentMailboxId,
-    selectedMessageId,
+    selectedMessage?.id ?? selectedMessageId,
     handleArchiveMessages,
   );
 
