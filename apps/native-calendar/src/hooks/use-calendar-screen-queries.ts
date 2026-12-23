@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -14,6 +14,7 @@ import {
   eventsRangeQueryOptions,
   userSettingsQueryOptions,
 } from "@/lib/calendar-query-options";
+import { readCachedEventsForRange } from "@/lib/optimistic-events";
 import { eventWritesSettled, hasPendingEventWrites } from "@/lib/pending-event-writes";
 
 export function useCalendarScreenSettings() {
@@ -33,10 +34,13 @@ export function useCachedDefaultView() {
 export function useCalendarScreenEvents(input: {
   start: Date;
   end: Date;
+  /** The dates on screen, without the pages loaded beside them. */
+  page: { start: Date; end: Date };
   enabled: boolean;
   seed: { data: EventsResponse; updatedAt: number } | undefined;
 }) {
-  return useQuery({
+  const client = useQueryClient();
+  const query = useQuery({
     ...eventsRangeQueryOptions(input.start, input.end),
     // Returning to the app shows what changed elsewhere; an unsaved change reads the range again itself once it settles.
     refetchOnWindowFocus: () => !hasPendingEventWrites(),
@@ -45,6 +49,20 @@ export function useCalendarScreenEvents(input: {
     initialDataUpdatedAt: input.seed?.updatedAt,
     placeholderData: keepPreviousData,
   });
+  const { isLoadingError } = query;
+  const { start, end } = input.page;
+  // Offline the range fails as soon as one page beside it was never loaded, while the page on screen may well be.
+  const loaded = useMemo(
+    () => (isLoadingError ? readCachedEventsForRange(client, start, end)?.data : undefined),
+    [client, isLoadingError, start, end],
+  );
+  return {
+    data: query.data ?? loaded,
+    isLoading: query.isLoading,
+    isPlaceholderData: query.isPlaceholderData,
+    isLoadingError: isLoadingError && !loaded,
+    refetch: query.refetch,
+  };
 }
 
 /** Pull to refresh; read before an unsaved change is stored, the event would jump back. */

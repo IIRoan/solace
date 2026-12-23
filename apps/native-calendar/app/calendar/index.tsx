@@ -115,16 +115,18 @@ export default function CalendarScreen() {
   const calendarsQuery = useCalendars();
   const calendars = calendarsQuery.data;
 
-  const detailDateRange = useMemo(
+  const [pageDateRange, detailDateRange] = useMemo(
     () =>
-      getSurroundingCalendarDateRange({
-        // The range helper takes an instant; noon keeps the selected picker day in the account zone.
-        currentDate: wallClockToUtc(selectedDate, 12, 0, resolvedTimezone),
-        view: activeView,
-        weekStartDay: settings?.weekStartDay ?? 1,
-        pageRadius: 2,
-        timezone: resolvedTimezone,
-      }),
+      [0, 2].map((pageRadius) =>
+        getSurroundingCalendarDateRange({
+          // The range helper takes an instant; noon keeps the selected picker day in the account zone.
+          currentDate: wallClockToUtc(selectedDate, 12, 0, resolvedTimezone),
+          view: activeView,
+          weekStartDay: settings?.weekStartDay ?? 1,
+          pageRadius,
+          timezone: resolvedTimezone,
+        }),
+      ),
     [selectedDate, activeView, settings?.weekStartDay, resolvedTimezone],
   );
 
@@ -142,6 +144,7 @@ export default function CalendarScreen() {
   const eventsQuery = useCalendarScreenEvents({
     start: detailDateRange.start,
     end: detailDateRange.end,
+    page: pageDateRange,
     enabled: !settingsLoading,
     seed: detailSeed,
   });

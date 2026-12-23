@@ -30,7 +30,7 @@ function response(title: string): EventsResponse {
 }
 
 function Events() {
-  useCalendarScreenEvents({ start, end, enabled: true, seed: undefined });
+  useCalendarScreenEvents({ start, end, page: { start, end }, enabled: true, seed: undefined });
   useRefreshAfterOutage();
   return null;
 }
@@ -100,6 +100,38 @@ it("retains the range on an identical refetch but publishes a changed event", as
     expect(client.getQueryData(queryKey)).toBe(first);
     await act(async () => client.refetchQueries({ queryKey }));
     expect(client.getQueryData(queryKey)).toEqual(response("Two"));
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+  }
+});
+
+it("keeps showing a page that was loaded ahead when the pages beside it cannot be read", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRoot(document.createElement("div"));
+  const month = (from: string, to: string) => ({ start: new Date(from), end: new Date(to) });
+  const march = month("2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z");
+  const april = month("2026-04-01T00:00:00Z", "2026-05-01T00:00:00Z");
+  const seen = jest.fn<void, [{ titles: (string | undefined)[] | undefined; isLoadingError: boolean }]>();
+  function Page({ page }: { page: typeof march }) {
+    const { data, isLoadingError } = useCalendarScreenEvents({
+      start: march.start, end: new Date("2026-08-01T00:00:00Z"), page, enabled: true, seed: undefined,
+    });
+    useLayoutEffect(() => seen({ titles: data?.events.map(({ title }) => title), isLoadingError }));
+    return null;
+  }
+  mockEvents.mockReset().mockRejectedValue(new Error("Offline"));
+  client.setQueryData(QUERY_KEYS.events(march.start.toISOString(), march.end.toISOString()), response("One"));
+  const show = async (page: typeof march) => {
+    await act(async () => root.render(<QueryClientProvider client={client}><Page page={page} /></QueryClientProvider>));
+    // TanStack tells its readers in a later task, which act does not wait for.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  };
+  try {
+    await show(march);
+    expect(seen).toHaveBeenLastCalledWith({ titles: ["One"], isLoadingError: false });
+    await show(april);
+    expect(seen).toHaveBeenLastCalledWith({ titles: undefined, isLoadingError: true });
   } finally {
     act(() => root.unmount());
     client.clear();
