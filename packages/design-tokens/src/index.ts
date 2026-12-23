@@ -317,9 +317,7 @@ function oklchToHex(oklchStr: string): string {
   const match = oklchStr.match(/oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)/);
   if (!match) return oklchStr; // passthrough non-oklch values (e.g. rgba)
 
-  const L = parseFloat(match[1]);
-  const C = parseFloat(match[2]);
-  const H = parseFloat(match[3]);
+  const [L = NaN, C = NaN, H = NaN] = match.slice(1).map(parseFloat);
 
   // oklch → OKLab
   const hRad = (H * Math.PI) / 180;

@@ -49,7 +49,8 @@ export function useRefreshGesture({
     let triggered = false;
 
     const handleTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) {
+      const touch = event.touches[0];
+      if (!touch || event.touches.length !== 1) {
         tracking = false;
         return;
       }
@@ -64,14 +65,15 @@ export function useRefreshGesture({
         tracking = false;
         return;
       }
-      touchStartY = event.touches[0].clientY;
+      touchStartY = touch.clientY;
       tracking = true;
       triggered = false;
     };
 
     const handleTouchMove = (event: TouchEvent) => {
-      if (!tracking || triggered) return;
-      const dy = event.touches[0].clientY - touchStartY;
+      const touch = event.touches[0];
+      if (!touch || !tracking || triggered) return;
+      const dy = touch.clientY - touchStartY;
       if (dy > 80) {
         triggered = true;
         tracking = false;

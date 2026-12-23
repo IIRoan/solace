@@ -44,7 +44,7 @@ import {
   peekPendingAuthEmail,
   peekPendingAuthPassword,
 } from "./e2ee-password-cache";
-import type { E2eeBootstrapResponse, E2eeDeviceRecord } from "@workspace/calendar-core";
+import type { E2eeBootstrapResponse, E2eeDeviceRecord } from "@workspace/calendar-client";
 
 const log = createLogger("e2ee-bootstrap");
 

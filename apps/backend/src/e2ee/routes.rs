@@ -6,8 +6,7 @@ use solace_api_types::SuccessMessage;
 use solace_api_types::e2ee::{
     E2eeBootstrap, EncryptionDevice, EncryptionUpgrades, PasswordEnvelope, PasswordEnvelopeRequest,
     RecoveryKitRequest, RecoveryKitStatus, RegisterDeviceRequest, ResealRetainedContentRequest,
-    ResetSnapshot, RetainedContentEnvelope, RetainedContentInventory, RetainedContentKind,
-    RetainedContentQuery,
+    ResetSnapshot, RetainedContentEnvelope, RetainedContentInventory, RetainedContentQuery,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -107,7 +106,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing.
-#[utoipa::path(get, path = "/api/e2ee/retained-content", operation_id = "getRetainedContent", tag = "E2EE", params(("afterKind" = Option<RetainedContentKind>, Query), ("afterId" = Option<String>, Query)), responses((status = 200, body = RetainedContentInventory)))]
+#[utoipa::path(get, path = "/api/e2ee/retained-content", operation_id = "getRetainedContent", tag = "E2EE", params(RetainedContentQuery), responses((status = 200, body = RetainedContentInventory)))]
 #[tracing::instrument(skip_all)]
 pub async fn retained_content(
     user: RouteUser,

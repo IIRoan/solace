@@ -53,7 +53,7 @@ function renderHeader(event: Record<string, unknown>, canEditEvent = true) {
   act(() =>
     root.render(
       <EventEditorReadHeader
-        badgeItem={null}
+        badgeItem={{}}
         calendar={{ name: "Work", color: "blue" }}
         canEditEvent={canEditEvent}
         eventForm={eventForm}
@@ -72,7 +72,9 @@ const invitation = (status: string) => ({
 });
 
 describe("EventEditorReadHeader", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
 
   it("offers edit, delete, duplicate and export for an own event", () => {
     expect(renderHeader({})).toEqual(["Edit", "Delete", "More actions", "Close"]);

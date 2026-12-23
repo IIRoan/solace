@@ -4,12 +4,14 @@ use std::collections::HashMap;
 
 use solace_api_types::events::{
     Event, EventCalendar, EventCategory, EventParticipant, RecurrenceException,
+    RecurrenceExceptionKind,
 };
 
 use super::{participants, queries};
 use crate::db::entities::{
     calendar, calendar_event, event_category, event_participant, recurrence_exception, user,
 };
+use crate::entity_metadata::{calendar_kind, encryption_state};
 use crate::error::AppError;
 use crate::instant;
 
@@ -152,10 +154,10 @@ pub fn calendar_dto(model: &calendar::Model) -> EventCalendar {
         name: model.name.clone(),
         encrypted_name: model.encrypted_name.clone(),
         blind_index_tokens: model.blind_index_tokens.clone(),
-        encryption_state: model.encryption_state.clone(),
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         color: model.color.clone(),
-        kind: model.kind.clone(),
+        kind: calendar_kind(&model.kind),
         is_public: model.is_public,
         is_visible: model.is_visible,
         is_default: model.is_default,
@@ -175,7 +177,7 @@ pub fn category_dto(model: &event_category::Model) -> EventCategory {
         name: model.name.clone(),
         encrypted_name: model.encrypted_name.clone(),
         blind_index_tokens: model.blind_index_tokens.clone(),
-        encryption_state: model.encryption_state.clone(),
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         color: model.color.clone(),
         is_active: model.is_active,
@@ -191,7 +193,8 @@ pub fn exception_dto(model: &recurrence_exception::Model) -> RecurrenceException
         parent_event_id: model.parent_event_id.clone().into(),
         exception_date: instant::iso(model.exception_date),
         modified_event_id: model.modified_event_id.clone().map(Into::into),
-        kind: model.r#type.clone(),
+        kind: RecurrenceExceptionKind::parse(&model.r#type)
+            .unwrap_or(RecurrenceExceptionKind::Modified),
         created_at: instant::iso(model.created_at),
         updated_at: instant::iso(model.updated_at),
     }
@@ -213,7 +216,7 @@ pub fn event_dto(model: &calendar_event::Model, relations: &Relations) -> Result
         description: model.description.clone(),
         encrypted_content: model.encrypted_content.clone(),
         blind_index_tokens: model.blind_index_tokens.clone(),
-        encryption_state: model.encryption_state.clone(),
+        encryption_state: encryption_state(&model.encryption_state),
         encryption_key_version: model.encryption_key_version,
         start: instant::iso(model.start),
         end: instant::iso(model.end),

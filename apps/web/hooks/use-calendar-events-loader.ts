@@ -44,7 +44,7 @@ const GC_TIME = 30 * 60 * 1000;
 
 /** Padded fetch range for an account-zone month key (`"YYYY-MM"`). */
 export function monthFetchRange(month: string, timezone: string): DateRange {
-  const [year, monthNumber] = month.split("-").map(Number);
+  const [year = NaN, monthNumber = NaN] = month.split("-").map(Number);
   return getPaddedCalendarMonthRange(
     new Date(year, monthNumber - 1, 1),
     MONTH_PADDING_DAYS,
@@ -146,7 +146,7 @@ export function useCalendarEventsLoader(
   useEffect(() => {
     if (!activeMonth || preloadMonthsAhead <= 0) return;
 
-    const [year, month] = activeMonth.split("-").map(Number);
+    const [year = NaN, month = NaN] = activeMonth.split("-").map(Number);
     const center = wallClockToUtc(
       new Date(year, month - 1, 15),
       12,

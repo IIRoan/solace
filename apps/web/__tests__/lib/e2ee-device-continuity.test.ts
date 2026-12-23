@@ -16,7 +16,7 @@ import {
 import { peekPendingAuthPassword } from "@/lib/e2ee-password-cache";
 import { ensureE2eeBootstrap, resetE2eeBootstrap } from "@/lib/e2ee-bootstrap";
 import { clearActiveE2eeSession } from "@/lib/e2ee-session";
-import type { E2eeBootstrapResponse } from "@workspace/calendar-core";
+import type { E2eeBootstrapResponse } from "@workspace/calendar-client";
 
 jest.mock("@/lib/e2ee-crypto", () => ({
   ...jest.requireActual<object>("@/lib/e2ee-crypto"),
@@ -127,6 +127,7 @@ async function setup(matching: boolean, localExists = true) {
     updatedAt: date,
   };
   const bootstrap: E2eeBootstrapResponse = {
+    enabled: true,
     algorithms: {
       content: "AES-GCM-256",
       blindIndex: "HMAC-SHA-256",

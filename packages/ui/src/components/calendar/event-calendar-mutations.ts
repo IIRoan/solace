@@ -2,6 +2,9 @@ import { createLogger } from "@workspace/logger";
 import {
   clockTimePattern,
   formatInUserTimezone,
+  getErrorMessage,
+  isApiError,
+  isNetworkError,
   resolveRecurringEventTarget,
   type TimeFormat,
 } from "@workspace/calendar-core";
@@ -11,83 +14,30 @@ import type { CalendarEvent } from "./types";
 
 const log = createLogger("event-calendar");
 
-type EventMutationError = {
-  details?: { message?: string }[];
-  error?: string;
-  message?: string;
-  statusCode?: number;
-};
-
-function describeNetworkOrStatusError(
-  error: EventMutationError,
-  fallback: string,
-) {
-  return error?.message || fallback;
-}
-
-export function toastEventMutationError(
-  error: EventMutationError,
+function describeEventMutationError(
+  error: unknown,
   fallback: string,
   permissionMessage: string,
-) {
-  const errorMessage = describeNetworkOrStatusError(error, fallback);
-  const isNetworkError =
-    error?.error === "Network Error" ||
-    error?.statusCode === 0 ||
-    !navigator.onLine;
+): [title: string, description: string] {
+  const message = getErrorMessage(error, fallback);
+  if (isNetworkError(error) || !navigator.onLine)
+    return ["Network error", "Check your connection and try again"];
+  if (!isApiError(error)) return [fallback, message];
 
-  if (isNetworkError) {
-    toast.error("Network error", {
-      description: "Check your connection and try again",
-      position: "bottom-left",
-    });
-    return;
+  switch (error.code) {
+    case "UNAUTHORIZED":
+      return ["Authentication required", "Sign in again to continue"];
+    case "FORBIDDEN":
+      return ["Permission denied", permissionMessage];
+    case "EVENT_NOT_FOUND":
+      return ["Event not found", "This event is no longer available."];
+    case "VALIDATION": {
+      const issues = error.details?.issues?.map((issue) => issue.message);
+      return ["Validation error", issues?.join(", ") || message];
+    }
+    default:
+      return [fallback, message];
   }
-
-  if (error?.statusCode === 401) {
-    toast.error("Authentication required", {
-      description: "Sign in again to continue",
-      position: "bottom-left",
-    });
-    return;
-  }
-
-  if (error?.statusCode === 403) {
-    toast.error("Permission denied", {
-      description: permissionMessage,
-      position: "bottom-left",
-    });
-    return;
-  }
-
-  if (error?.details && error.details.length > 0) {
-    toast.error("Validation error", {
-      description: error.details.map((detail) => detail.message).join(", "),
-      position: "bottom-left",
-    });
-    return;
-  }
-
-  if (error?.statusCode === 404) {
-    toast.error("Event not found", {
-      description: "This event is no longer available.",
-      position: "bottom-left",
-    });
-    return;
-  }
-
-  if (error?.statusCode === 400) {
-    toast.error("Invalid request", {
-      description: errorMessage,
-      position: "bottom-left",
-    });
-    return;
-  }
-
-  toast.error(fallback, {
-    description: errorMessage,
-    position: "bottom-left",
-  });
 }
 
 /** Omitting content keeps the stored ciphertext instead of re-encrypting a placeholder title. */
@@ -124,7 +74,7 @@ export async function persistDraggedCalendarEvent({
 }: {
   timezone: string;
   timeFormat: TimeFormat;
-  updateEvent: (id: string, event: unknown) => Promise<unknown>;
+  updateEvent: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
   moveRecurringEvent?: MoveRecurringCalendarEvent;
   originalEvent?: CalendarEvent;
   updatedEvent: CalendarEvent;
@@ -151,10 +101,11 @@ export async function persistDraggedCalendarEvent({
   } catch (error: unknown) {
     log.error("Failed to update event:", error);
     const action = verb === "resized" ? "resize" : "move";
-    toastEventMutationError(
-      error as EventMutationError,
+    const [title, description] = describeEventMutationError(
+      error,
       `Failed to ${action} event`,
       `You don't have permission to ${action} this event`,
     );
+    toast.error(title, { description, position: "bottom-left" });
   }
 }

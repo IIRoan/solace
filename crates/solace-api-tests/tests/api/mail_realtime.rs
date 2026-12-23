@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use solace_api_tests::client::ApiResponse;
-use solace_api_types::mail::MailChangedEvent;
+use solace_api_types::mail::{MailChangedEvent, MailChangedEventKind};
 use tokio::time::Instant;
 
 use crate::helpers::{TestApp, TestUser, expect_unauthorized, ok};
@@ -184,7 +184,7 @@ async fn mailbox_changes_are_announced_to_the_owner_only() {
         let Some(event) = received else {
             continue;
         };
-        assert_eq!(event.kind, "mail.changed");
+        assert_eq!(event.kind, MailChangedEventKind::MailChanged);
         assert_eq!(event.account_id.0, account);
         assert!(!event.changed_types.is_empty());
         assert!(

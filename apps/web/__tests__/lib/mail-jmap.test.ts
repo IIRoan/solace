@@ -1588,7 +1588,7 @@ describe("parallel chunked JMAP requests", () => {
   function parseMethodCalls(init?: RequestInit) {
     return (
       JSON.parse(String(init?.body)) as {
-        methodCalls: Array<[string, Record<string, unknown>, string]>;
+        methodCalls: [[string, Record<string, unknown>, string]];
       }
     ).methodCalls;
   }

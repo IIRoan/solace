@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use solace_api_tests::seed::{fake_envelope, fake_token};
 use solace_api_types::SuccessMessage;
 use solace_api_types::categories::{Category, CategoryList, CreateCategoryRequest};
+use solace_api_types::common::EncryptionState;
 use sqlx::PgPool;
 
 use crate::calendars::{
@@ -115,7 +116,7 @@ async fn create_stores_only_the_encrypted_name() {
     );
     assert_eq!(created.user_id.0, user.id);
     assert!(created.is_active);
-    assert_eq!(created.encryption_state, "encrypted");
+    assert_eq!(created.encryption_state, EncryptionState::Encrypted);
     assert_eq!(created.encryption_key_version, 1);
     assert_eq!(created.created_at, created.updated_at);
     let row = category_row(&app.db, &created.id.0).await.expect("row");
@@ -267,7 +268,7 @@ async fn updates_change_name_and_color() {
         ),
         (Some("renamed-ciphertext"), "emerald", "")
     );
-    assert_eq!(updated.encryption_state, "encrypted");
+    assert_eq!(updated.encryption_state, EncryptionState::Encrypted);
     assert_eq!(updated.created_at, created.created_at);
     assert!(updated.updated_at > created.updated_at);
     let row = category_row(&app.db, &created.id.0).await.expect("row");

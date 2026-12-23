@@ -18,6 +18,7 @@ import {
 } from "./constants";
 import {
   persistDraggedCalendarEvent,
+  type DraggedEventUpdate,
   type MoveRecurringCalendarEvent,
 } from "./event-calendar-mutations";
 import { MobileEventCalendarViews } from "./mobile-event-calendar-views";
@@ -41,7 +42,7 @@ export interface MobileEventCalendarProps {
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onUpdateEvent?: (id: string, event: unknown) => Promise<unknown>;
+  onUpdateEvent?: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
   onMoveRecurringEvent?: MoveRecurringCalendarEvent;
   showWeekNumbers?: boolean;
   compactView?: boolean;

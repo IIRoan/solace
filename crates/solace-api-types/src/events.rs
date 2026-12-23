@@ -1,13 +1,24 @@
 //! `/api/events`: calendar events with their calendar, category and participants, invitations and RSVP.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
+use crate::calendars::CalendarKind;
 use crate::common::{
-    CalendarId, CategoryId, EventId, OperationWarning, SubscriptionId, Timestamp, UserId,
+    CalendarId, CategoryId, EncryptionState, EventId, OperationWarning, SubscriptionId, Timestamp,
+    UserId,
 };
 
 crate::id_types!(EventParticipantId, RecurrenceExceptionId, TrashedEventId);
+
+crate::text_enums!(
+    ParticipantRole { Organizer = "organizer", Attendee = "attendee" }
+    ParticipantStatus { Pending = "pending", Accepted = "accepted", Declined = "declined", Tentative = "tentative" }
+    RsvpStatus { Accepted = "accepted", Declined = "declined", Tentative = "tentative" }
+    InvitationImportStatus { Accepted = "accepted", Tentative = "tentative" }
+    RecurrenceExceptionKind { Modified = "modified", Deleted = "deleted" }
+    BulkEventAction { Move = "move", Delete = "delete", Duplicate = "duplicate" }
+);
 
 /// A `calendar_event` row with its relations, as create, read, update and list return it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -24,7 +35,7 @@ pub struct Event {
     /// A JSON array of blind-index tokens, stored as text.
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub start: Timestamp,
     pub end: Timestamp,
@@ -96,10 +107,10 @@ pub struct EventCalendar {
     pub encrypted_name: Option<String>,
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
-    pub kind: String,
+    pub kind: CalendarKind,
     pub is_public: bool,
     pub is_visible: bool,
     pub is_default: bool,
@@ -125,7 +136,7 @@ pub struct EventCategory {
     pub encrypted_name: Option<String>,
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub color: String,
     pub is_active: bool,
@@ -147,8 +158,8 @@ pub struct EventParticipant {
     /// A Solace avatar path (`/api/profiles/avatars/:id`), never a remote URL.
     #[schema(required = true)]
     pub image: Option<String>,
-    pub role: String,
-    pub status: String,
+    pub role: ParticipantRole,
+    pub status: ParticipantStatus,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -161,9 +172,8 @@ pub struct RecurrenceException {
     pub exception_date: Timestamp,
     #[schema(required = true)]
     pub modified_event_id: Option<EventId>,
-    /// `modified` or `deleted`.
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: RecurrenceExceptionKind,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -206,7 +216,7 @@ pub struct SearchEvent {
     pub encrypted_content: Option<String>,
     #[schema(required = true)]
     pub blind_index_tokens: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub calendar_id: CalendarId,
     #[schema(required = true)]
@@ -266,7 +276,7 @@ pub struct TrashedEvent {
     pub title: String,
     #[schema(required = true)]
     pub encrypted_content: Option<String>,
-    pub encryption_state: String,
+    pub encryption_state: EncryptionState,
     pub encryption_key_version: i32,
     pub start: Timestamp,
     pub end: Timestamp,
@@ -291,7 +301,7 @@ pub struct BulkEventResult {
     pub success: bool,
     pub message: String,
     pub events_processed: i64,
-    pub action: String,
+    pub action: BulkEventAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub created_events: Option<Vec<Event>>,
@@ -339,16 +349,18 @@ pub struct RsvpDeleted {
 }
 
 /// `GET /api/events`: an instant range, both required.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct EventListQuery {
     pub start: String,
     pub end: String,
 }
 
 /// `GET /api/events/search`: plaintext `q`, or comma-separated blind-index tokens for encrypted events.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct EventSearchQuery {
     pub q: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,8 +376,9 @@ pub struct EventSearchQuery {
 }
 
 /// `GET /api/events/search-corpus`: pages of the owner's events for on-device indexing.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct EventSearchCorpusQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
@@ -382,8 +395,9 @@ pub struct EventSearchCorpusQuery {
 }
 
 /// `GET /api/events/invitations/by-external-id`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct InvitationByExternalIdQuery {
     pub external_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -508,10 +522,10 @@ pub struct ParticipantInput {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub role: Option<String>,
+    pub role: Option<ParticipantRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub status: Option<String>,
+    pub status: Option<ParticipantStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -529,8 +543,7 @@ pub struct InvitationContent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RsvpRequest {
-    /// `accepted`, `declined` or `tentative`.
-    pub status: String,
+    pub status: RsvpStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -552,8 +565,7 @@ pub struct SealEncryptionRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BulkEventRequest {
-    /// `move`, `delete` or `duplicate`.
-    pub action: String,
+    pub action: BulkEventAction,
     pub event_ids: Vec<EventId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -565,10 +577,10 @@ pub struct BulkEventRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportInvitationRequest {
     pub ics_content: String,
-    /// `accepted` or `tentative`; without it the invitation is staged.
+    /// Without it the invitation is staged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub status: Option<String>,
+    pub status: Option<InvitationImportStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub calendar_id: Option<CalendarId>,

@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
-use solace_api_types::events::{Event, ParticipantInput};
+use solace_api_types::events::{Event, ParticipantInput, RecurrenceExceptionKind};
 use solace_api_types::recurring::{
-    DeleteRecurringQuery, EditRecurringRequest, RecurrencePattern, RecurrencePatterns,
-    RecurrenceRule, RecurrenceRuleInput, RecurrenceValidation, RecurringDeleted, RecurringUpdates,
+    DeleteRecurringQuery, EditRecurringRequest, RecurrenceFrequency, RecurrencePattern,
+    RecurrencePatterns, RecurrenceRule, RecurrenceRuleInput, RecurrenceScope, RecurrenceValidation,
+    RecurringDeleteAction, RecurringDeleted, RecurringUpdates,
 };
 use time::PrimitiveDateTime;
 
@@ -30,8 +31,6 @@ use crate::http::zod::non_blank;
 use crate::instant;
 use crate::invitations::request;
 use crate::state::AppState;
-
-const NOT_FOUND: &str = "Recurring event not found or access denied";
 
 /// `validate`: the parsed rule (echoed as JSON, unknown keys of rule text included), its errors and description.
 pub fn validate(input: &RecurrenceRuleInput) -> RecurrenceValidation {
@@ -63,12 +62,13 @@ pub fn validate(input: &RecurrenceRuleInput) -> RecurrenceValidation {
 
 /// `getCommonPatterns`.
 pub fn patterns() -> RecurrencePatterns {
-    let pattern = |frequency: &str,
+    use RecurrenceFrequency::{Daily, Monthly, Weekly, Yearly};
+    let pattern = |frequency: RecurrenceFrequency,
                    interval: i32,
                    weekdays: Option<Vec<i32>>,
                    description: &str| RecurrencePattern {
         rule: RecurrenceRule {
-            frequency: frequency.into(),
+            frequency,
             interval,
             count: None,
             until: None,
@@ -81,17 +81,14 @@ pub fn patterns() -> RecurrencePatterns {
     };
     RecurrencePatterns {
         patterns: BTreeMap::from([
-            ("daily".into(), pattern("daily", 1, None, "Daily")),
-            ("weekly".into(), pattern("weekly", 1, None, "Weekly")),
-            (
-                "biweekly".into(),
-                pattern("weekly", 2, None, "Every 2 weeks"),
-            ),
-            ("monthly".into(), pattern("monthly", 1, None, "Monthly")),
-            ("yearly".into(), pattern("yearly", 1, None, "Yearly")),
+            ("daily".into(), pattern(Daily, 1, None, "Daily")),
+            ("weekly".into(), pattern(Weekly, 1, None, "Weekly")),
+            ("biweekly".into(), pattern(Weekly, 2, None, "Every 2 weeks")),
+            ("monthly".into(), pattern(Monthly, 1, None, "Monthly")),
+            ("yearly".into(), pattern(Yearly, 1, None, "Yearly")),
             (
                 "weekdays".into(),
-                pattern("weekly", 1, Some(vec![1, 2, 3, 4, 5]), "Every weekday"),
+                pattern(Weekly, 1, Some(vec![1, 2, 3, 4, 5]), "Every weekday"),
             ),
         ]),
     }
@@ -104,9 +101,15 @@ struct Series {
 }
 
 async fn series(state: &AppState, user_id: &str, id: &str) -> Result<Series, AppError> {
-    let row = queries::series(&state.db, user_id, id)
+    let row = queries::event(&state.db, user_id, id)
         .await?
-        .ok_or_else(|| AppError::validation(NOT_FOUND))?;
+        .ok_or(AppError::EventNotFound)?;
+    // Not "gone": clients answer that by saving their copy as a new event, beside this one.
+    if row.recurrence.is_none() {
+        return Err(AppError::Conflict(
+            "This event no longer repeats. Open it again and retry.".into(),
+        ));
+    }
     let participants =
         events::participants_with_users(&state.db, std::slice::from_ref(&row.id)).await?;
     Ok(Series { row, participants })
@@ -172,7 +175,7 @@ async fn assert_targets_owned(
         }
         None => calendars::find(&state.db, &user.id, &series.calendar_id)
             .await?
-            .ok_or_else(|| AppError::validation(NOT_FOUND))?,
+            .ok_or(AppError::EventNotFound)?,
     };
     let category = match updates
         .category_id
@@ -323,8 +326,8 @@ pub async fn edit(
     )?;
     let occurrence = request.occurrence_date.as_deref();
     let child_id = request.new_event_id.as_ref().map(|id| id.0.as_str());
-    match request.edit_scope.as_str() {
-        "this_only" => {
+    match request.edit_scope {
+        RecurrenceScope::ThisOnly => {
             let date = occurrence_date(occurrence, "this_only", "edit")?;
             let row = child_row(&existing.row, updates, id, child_id, None, date)?;
             let transaction = lock_parent(state, &user.id, id).await?;
@@ -333,14 +336,14 @@ pub async fn edit(
                 &transaction,
                 id,
                 column(date)?,
-                "modified",
+                RecurrenceExceptionKind::Modified,
                 Some(detached.id.clone()),
             )
             .await?;
             transaction.commit().await?;
             respond(state, user, detached, updates, Some(&existing), targets).await
         }
-        "this_and_future" => {
+        RecurrenceScope::ThisAndFuture => {
             let date = occurrence_date(occurrence, "this_and_future", "edit")?;
             let recurrence = updates
                 .recurrence
@@ -353,7 +356,7 @@ pub async fn edit(
             transaction.commit().await?;
             respond(state, user, future, updates, Some(&existing), targets).await
         }
-        _ => {
+        RecurrenceScope::All => {
             let row = series_update(&existing.row, updates)?;
             let updated = events::update(&state.db, row).await?;
             respond(state, user, updated, updates, None, targets).await
@@ -369,7 +372,7 @@ async fn lock_parent(
 ) -> Result<DatabaseTransaction, AppError> {
     let transaction = state.db.begin().await?;
     if !queries::lock_series(&transaction, user_id, id).await? {
-        return Err(AppError::validation(NOT_FOUND));
+        return Err(AppError::EventNotFound);
     }
     Ok(transaction)
 }
@@ -439,32 +442,50 @@ pub async fn delete(
     id: &str,
     query: &DeleteRecurringQuery,
 ) -> Result<RecurringDeleted, AppError> {
-    tracing::info!(event_id = id, delete_scope = %query.delete_scope, "Delete recurring event request");
+    tracing::info!(
+        event_id = id,
+        delete_scope = query.delete_scope.as_str(),
+        "Delete recurring event request"
+    );
     let existing = series(state, &user.id, id).await?;
     refuse_synced(&existing.row, "delete")?;
     let occurrence = query.occurrence_date.as_deref();
     let mut trash_id = None;
-    let (message, action) = match query.delete_scope.as_str() {
-        "this_only" => {
+    let (message, action) = match query.delete_scope {
+        RecurrenceScope::ThisOnly => {
             let date = column(occurrence_date(occurrence, "this_only", "delete")?)?;
             match queries::exception(&state.db, id, date).await? {
-                Some(exception) if exception.r#type != "deleted" => {
+                Some(exception)
+                    if exception.r#type != RecurrenceExceptionKind::Deleted.as_str() =>
+                {
                     queries::mark_exception_deleted(&state.db, exception).await?;
                 }
                 Some(_) => {}
-                None => queries::insert_exception(&state.db, id, date, "deleted", None).await?,
+                None => {
+                    queries::insert_exception(
+                        &state.db,
+                        id,
+                        date,
+                        RecurrenceExceptionKind::Deleted,
+                        None,
+                    )
+                    .await?
+                }
             }
             (
                 "Single occurrence deleted successfully",
-                "delete_occurrence",
+                RecurringDeleteAction::DeleteOccurrence,
             )
         }
-        "this_and_future" => {
+        RecurrenceScope::ThisAndFuture => {
             let date = occurrence_date(occurrence, "this_and_future", "delete")?;
             split(&state.db, &existing.row, date).await?;
-            ("Future occurrences deleted successfully", "delete_future")
+            (
+                "Future occurrences deleted successfully",
+                RecurringDeleteAction::DeleteFuture,
+            )
         }
-        _ => {
+        RecurrenceScope::All => {
             let transaction = state.db.begin().await?;
             if is_attendee_invitation(&user.id, &existing.row, &existing.participants) {
                 queries::delete_series(&transaction, &user.id, id).await?;
@@ -475,14 +496,17 @@ pub async fn delete(
                     .next();
             }
             transaction.commit().await?;
-            ("Entire recurring series deleted successfully", "delete_all")
+            (
+                "Entire recurring series deleted successfully",
+                RecurringDeleteAction::DeleteAll,
+            )
         }
     };
     Ok(RecurringDeleted {
         success: true,
         message: message.into(),
         deleted_event_id: id.to_owned().into(),
-        action: action.into(),
+        action,
         trash_id: trash_id.map(Into::into),
     })
 }
@@ -520,7 +544,7 @@ mod tests {
             })
         );
         let rule = RecurrenceRule {
-            frequency: "weekly".into(),
+            frequency: RecurrenceFrequency::Weekly,
             interval: 1,
             count: None,
             until: Some("2099-12-01T00:00:00.000Z".into()),

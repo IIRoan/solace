@@ -777,13 +777,15 @@ it("reviews a signed outside message in the worker and verifies subsequent mail 
   expect(mockWrite).toHaveBeenCalledTimes(1);
   expect(mockTrust.row).not.toContain(email);
   expect(mockTrust.records.size).toBe(1);
-  const [recordId, encrypted] = [...mockTrust.records.entries()][0] ?? [];
+  const [saved] = mockTrust.records.entries();
+  if (!saved) throw new Error("No record was saved");
+  const [recordId, encrypted] = saved;
   expect(encrypted).not.toContain(email);
   expect(encrypted).not.toContain(fingerprint);
   expect(encrypted).not.toContain("BEGIN PGP PUBLIC KEY BLOCK");
   const known = await resolve();
   expect(mockFetchRecord).toHaveBeenCalledWith(
-    "/api/mail/trust/record", { recordId }, expect.objectContaining({ retries: 0 }),
+    "/api/mail/trust/record", expect.objectContaining({ body: { recordId }, retries: 0 }),
   );
   expect(known.senderKeyTrustState).toEqual({ kind: "pinned" });
   for (const rawMime of [initial, later]) {

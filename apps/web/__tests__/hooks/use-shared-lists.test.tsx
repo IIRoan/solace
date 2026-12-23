@@ -177,10 +177,10 @@ describe("list sections", () => {
 
 describe("refreshing old pictures", () => {
   const url = "https://store.steampowered.com/app/1145350/";
-  const linked: ListIdea = {
+  const linked = {
     ...idea("a".repeat(32), null),
     content: { ...listContentFromTitle("Hades II", "play"), note: "Co-op night", source: { url }, image: `${LIST_IMAGE_PREFIX}b2xk` },
-  };
+  } satisfies ListIdea;
   const sharper = `${LIST_IMAGE_PREFIX}bmV3`;
 
   function mountRefresh(version: number | undefined) {

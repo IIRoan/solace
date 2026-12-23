@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solace_api_types::push_devices::{
-    PushDeviceList, PushDeviceRegistration, PushDeviceUnregistration, PushTestResult,
-    RegisterPushDeviceRequest, UnregisterPushDeviceRequest,
+    PushDeviceList, PushDeviceRegistration, PushDeviceUnregistration, PushEnvironment,
+    PushPlatform, PushTestResult, RegisterPushDeviceRequest, UnregisterPushDeviceRequest,
 };
 
 use crate::helpers::{
@@ -18,9 +18,9 @@ const NO_DEVICE: &str =
 fn registration(token: &str) -> RegisterPushDeviceRequest {
     RegisterPushDeviceRequest {
         token: token.into(),
-        platform: "ios".into(),
+        platform: PushPlatform::Ios,
         bundle_id: "onl.solace.calendar".into(),
-        environment: "sandbox".into(),
+        environment: PushEnvironment::Sandbox,
     }
 }
 
@@ -227,9 +227,9 @@ async fn re_registering_keeps_the_learned_environment() {
         &mut user,
         &RegisterPushDeviceRequest {
             token: raw.clone(),
-            platform: "android".into(),
+            platform: PushPlatform::Android,
             bundle_id: "onl.solace.mail.dev".into(),
-            environment: "production".into(),
+            environment: PushEnvironment::Production,
         },
     )
     .await;

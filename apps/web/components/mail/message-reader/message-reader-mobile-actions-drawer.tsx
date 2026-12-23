@@ -24,6 +24,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/ui/popover";
 import { LabelPickerPanel } from "@/components/mail/label-picker-panel";
+import { EMPTY_ARRAY } from "./constants";
 import { MessageReaderReplyActions } from "./message-reader-reply-actions";
 import { getMailboxDisplayName } from "@/lib/mail/mail-mailbox-roles";
 import type {
@@ -62,7 +63,7 @@ export function MessageReaderMobileActionsDrawer({
     onReportSpam,
     onNotSpam,
     onDelete,
-    labels,
+    labels = EMPTY_ARRAY,
   } = props;
   const { hasPrev, hasNext } = controller;
   const {

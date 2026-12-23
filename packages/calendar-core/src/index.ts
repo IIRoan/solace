@@ -1,6 +1,7 @@
 export * from "./route-schemas";
 export * from "./loading-motion";
 export * from "./types";
+export * from "./api-error";
 export * from "./content-encryption";
 export * from "./calendar-query-keys";
 export * from "./mail-types";
@@ -72,7 +73,6 @@ export * from "./calendar-month-ranges";
 export * from "./calendar-navigation";
 export * from "./auth-accounts";
 export * from "./auth-session";
-export * from "./passkey-step-up";
 export { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 export * from "./calendar-event-link";
 export * from "./event-links";

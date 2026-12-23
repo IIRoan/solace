@@ -6,11 +6,12 @@ use sea_orm::{ConnectionTrait, Set};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use solace_api_types::events::{
-    ImportInvitationRequest, InvitationDeclined, InvitationEncryptionEntry, InvitationImportSummary,
+    ImportInvitationRequest, InvitationDeclined, InvitationEncryptionEntry, InvitationImportStatus,
+    InvitationImportSummary, ParticipantStatus, RsvpStatus,
 };
 
 use super::queries;
-use super::rsvp_reply::{self, Reply, RsvpStatus};
+use super::rsvp_reply::{self, Reply};
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
 use crate::db::entities::{calendar, calendar_event, event_participant, user_settings};
@@ -134,11 +135,10 @@ pub async fn import_ics(
     user: &RouteUser,
     request: ImportInvitationRequest,
 ) -> Result<InvitationImportSummary, AppError> {
-    let status = match request.status.as_deref() {
-        Some("accepted") => Some(RsvpStatus::Accepted),
-        Some("tentative") => Some(RsvpStatus::Tentative),
-        _ => None,
-    };
+    let status = request.status.map(|status| match status {
+        InvitationImportStatus::Accepted => RsvpStatus::Accepted,
+        InvitationImportStatus::Tentative => RsvpStatus::Tentative,
+    });
     let source = Source {
         id: "Decrypted mail invitation".into(),
         ics: request.ics_content,
@@ -683,7 +683,7 @@ async fn record_declined_tombstone(
     let mut inputs = participant_inputs(parsed.participants.as_deref());
     for input in &mut inputs {
         if email == Some(js_trim(&input.email).to_lowercase().as_str()) {
-            input.status = Some("declined".into());
+            input.status = Some(ParticipantStatus::Declined);
         }
     }
     // A tombstone only blocks re-importing the invitation, so the declined event's text is not kept.

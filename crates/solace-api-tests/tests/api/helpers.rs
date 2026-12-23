@@ -509,6 +509,13 @@ pub fn ok<T>(result: Result<T>) -> T {
     result.unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// The guard's 403 for a session that still owes a passkey check.
+pub fn expect_step_up_required(response: &ApiResponse) {
+    let body = ok(response.expect_error(403, "Forbidden", "Passkey verification required."));
+    assert_eq!(body["code"], json!("PASSKEY_STEP_UP_REQUIRED"), "{body}");
+    assert!(body.get("requestId").is_none(), "{body}");
+}
+
 /// A Zod rejection: Zod v3's message and the path of the first issue.
 pub fn expect_invalid(response: &ApiResponse, message: &str, path: &str) -> Value {
     let body = ok(response.expect_error(400, "Validation Error", message));

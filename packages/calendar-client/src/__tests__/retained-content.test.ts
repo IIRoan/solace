@@ -15,6 +15,7 @@ import {
 } from "@workspace/e2ee";
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 // Node WebCrypto has the same implementation with different DOM declarations.
 const crypto = createE2eeModule(webcrypto as unknown as CryptoProvider);
@@ -111,7 +112,7 @@ async function setup() {
       ),
     });
   }
-  const get = jest.spyOn(client, "get").mockImplementation(async (path) => {
+  const get = spyOnRequests(client, "get").mockImplementation(async (path) => {
     const query = new URL(String(path), "http://api.test").searchParams;
     const afterKind = query.get("afterKind");
     const afterId = query.get("afterId") ?? "";
@@ -158,9 +159,8 @@ async function setup() {
           : null,
     } as never;
   });
-  const put = jest
-    .spyOn(client, "put")
-    .mockImplementation(async (_path, body) => {
+  const put = spyOnRequests(client, "put").mockImplementation(
+    async (_path, body) => {
       const request = body as Schema<"ResealRetainedContentRequest">;
       const row = batch.find((row) => row.id === request.id);
       if (!row || row.encryptedContent !== request.expectedEncryptedContent)
@@ -170,7 +170,8 @@ async function setup() {
           ? request.encryptedContent
           : JSON.stringify(request.encryptedContent);
       return { success: true } as never;
-    });
+    },
+  );
   return {
     client,
     get,

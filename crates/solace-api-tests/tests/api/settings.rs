@@ -3,7 +3,7 @@
 use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::SuccessMessage;
-use solace_api_types::settings::UserSettings;
+use solace_api_types::settings::{CalendarView, Theme, UserSettings};
 
 use crate::helpers::{
     TestApp, count, expect_invalid, expect_unauthorized, expect_unknown_field, hex, ok,
@@ -185,9 +185,9 @@ async fn the_three_day_view_can_be_the_default_view() {
         .await
         .expect_status(200)
         .and_then(|r| r.dto()));
-    assert_eq!(updated.default_view, "3day");
+    assert_eq!(updated.default_view, CalendarView::ThreeDays);
     let read: UserSettings = ok(user.get("/api/settings").await.dto());
-    assert_eq!(read.default_view, "3day");
+    assert_eq!(read.default_view, CalendarView::ThreeDays);
 }
 
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn an_update_without_a_row_creates_it() {
         .expect_status(200)
         .and_then(|r| r.dto()));
     assert!(settings.compact_view);
-    assert_eq!(settings.theme, "light");
+    assert_eq!(settings.theme, Theme::Light);
 }
 
 #[tokio::test]
@@ -442,7 +442,7 @@ async fn reset_deletes_the_row_and_the_next_read_recreates_defaults() {
     );
 
     let fresh: UserSettings = ok(user.get("/api/settings").await.dto());
-    assert_eq!(fresh.theme, "light");
+    assert_eq!(fresh.theme, Theme::Light);
     assert_ne!(fresh.id, changed.id);
 
     let again: SuccessMessage = ok(user

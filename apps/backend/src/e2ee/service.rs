@@ -17,6 +17,7 @@ use crate::auth::guard::RouteUser;
 use crate::db::entities::{
     calendar, event_category, user, user_encryption_device, user_encryption_password,
 };
+use crate::entity_metadata::{calendar_kind, encryption_state};
 use crate::error::AppError;
 use crate::http::zod::js_trim;
 use crate::instant;
@@ -427,10 +428,10 @@ fn calendar_record(calendar: calendar::Model) -> EncryptionCalendar {
         name: calendar.name,
         blind_index_tokens: blind_index_tokens(calendar.blind_index_tokens.as_deref()),
         encrypted_name: calendar.encrypted_name,
-        encryption_state: calendar.encryption_state,
+        encryption_state: encryption_state(&calendar.encryption_state),
         encryption_key_version: calendar.encryption_key_version,
         color: calendar.color,
-        kind: calendar.kind,
+        kind: calendar_kind(&calendar.kind),
         is_default: calendar.is_default,
         is_visible: calendar.is_visible,
         created_at: instant::iso(calendar.created_at),
@@ -444,7 +445,7 @@ fn category_record(category: event_category::Model) -> EncryptionCategory {
         name: category.name,
         blind_index_tokens: blind_index_tokens(category.blind_index_tokens.as_deref()),
         encrypted_name: category.encrypted_name,
-        encryption_state: category.encryption_state,
+        encryption_state: encryption_state(&category.encryption_state),
         encryption_key_version: category.encryption_key_version,
         color: category.color,
         is_active: category.is_active,
@@ -460,7 +461,7 @@ fn event_record(event: EventRow) -> EncryptionEvent {
         description: event.description,
         blind_index_tokens: blind_index_tokens(event.blind_index_tokens.as_deref()),
         encrypted_content: event.encrypted_content,
-        encryption_state: event.encryption_state,
+        encryption_state: encryption_state(&event.encryption_state),
         encryption_key_version: event.encryption_key_version,
         start: instant::iso(event.start),
         end: instant::iso(event.end),

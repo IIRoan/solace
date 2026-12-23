@@ -22,8 +22,7 @@ export const CALENDAR_VIEWS: readonly CalendarView[] = CORE_CALENDAR_VIEWS;
 
 export type Calendar = CoreCalendar;
 
-export interface CalendarEvent extends Omit<CoreCalendarEvent, "color"> {
-  color?: EventColor;
+export interface CalendarEvent extends CoreCalendarEvent {
   label?: string;
   isPreview?: boolean;
 }

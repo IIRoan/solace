@@ -5,9 +5,10 @@ use sea_orm::{
 };
 
 use crate::db::entities::{calendar_event, recurrence_exception};
+use solace_api_types::events::RecurrenceExceptionKind;
 
-/// The owner's event with a recurrence rule.
-pub async fn series<C: ConnectionTrait>(
+/// The owner's event, whether or not it still repeats.
+pub async fn event<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     id: &str,
@@ -15,7 +16,6 @@ pub async fn series<C: ConnectionTrait>(
     calendar_event::Entity::find()
         .filter(calendar_event::Column::Id.eq(id))
         .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::Recurrence.is_not_null())
         .one(db)
         .await
 }
@@ -51,13 +51,13 @@ pub async fn insert_exception<C: ConnectionTrait>(
     db: &C,
     parent_event_id: &str,
     date: time::PrimitiveDateTime,
-    kind: &str,
+    kind: RecurrenceExceptionKind,
     modified_event_id: Option<String>,
 ) -> Result<(), sea_orm::DbErr> {
     recurrence_exception::ActiveModel {
         parent_event_id: Set(parent_event_id.to_owned()),
         exception_date: Set(date),
-        r#type: Set(kind.to_owned()),
+        r#type: Set(kind.into()),
         modified_event_id: Set(modified_event_id),
         ..Default::default()
     }
@@ -71,7 +71,7 @@ pub async fn mark_exception_deleted<C: ConnectionTrait>(
     row: recurrence_exception::Model,
 ) -> Result<(), sea_orm::DbErr> {
     let mut row: recurrence_exception::ActiveModel = row.into();
-    row.r#type = Set("deleted".into());
+    row.r#type = Set(RecurrenceExceptionKind::Deleted.into());
     row.update(db).await.map(|_| ())
 }
 

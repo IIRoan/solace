@@ -576,8 +576,9 @@ async fn a_second_deletion_that_waited_for_the_first_finds_the_account_gone() {
     answers.sort_by_key(|answer| answer.status);
     let [deleted, gone] = <[_; 2]>::try_from(answers).expect("two answers");
     ok(deleted.expect_status(200));
-    // Both clients read exactly this answer as an account that is already deleted.
-    ok(gone.expect_error(404, "Not Found", "User account not found"));
+    // Both clients read this code as an account that is already deleted.
+    let gone = ok(gone.expect_error(404, "Not Found", "User account not found"));
+    assert_eq!(gone["code"], "ACCOUNT_NOT_FOUND", "{gone}");
 }
 
 #[tokio::test]

@@ -51,7 +51,7 @@ describe("shared account query options", () => {
 
     await options.mutationFn(invite.email);
     expect(createInvite).toHaveBeenCalledWith(invite.email);
-    expect(options.onSuccess({ ...invite, warnings: [{ code: "INVITE_EMAIL_DELIVERY_FAILED", message: "Delivery delayed." }] }, invite.email)).toBe(refreshed);
+    expect(options.onSuccess({ ...invite, warnings: [{ code: "email_delivery_failed", message: "Delivery delayed." }] }, invite.email)).toBe(refreshed);
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(onFeedback).toHaveBeenCalledWith({ tone: "warning", text: `Invite created for ${invite.email}. Delivery delayed.` });
     expect(invalidate).toHaveBeenCalledTimes(1);

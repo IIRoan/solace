@@ -13,11 +13,7 @@ const originalEnv = {
   SOLACE_APP_URL: process.env.SOLACE_APP_URL,
 };
 
-type TestGlobal = typeof globalThis & {
-  window?: Window & typeof globalThis;
-};
-
-const testGlobal = globalThis as TestGlobal;
+const testGlobal: { window?: Window & typeof globalThis } = globalThis;
 const originalWindow = testGlobal.window;
 
 describe("api-url helpers", () => {

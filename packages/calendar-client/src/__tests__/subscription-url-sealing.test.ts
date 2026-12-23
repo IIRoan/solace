@@ -7,6 +7,7 @@ import {
 
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+import { spyOnRequests } from "./spy-on-requests";
 
 class UrlSealingProvider extends NoopE2eeProvider {
   bound = false;
@@ -63,9 +64,8 @@ function feed(id: string, overrides: Record<string, unknown> = {}) {
 
 function setup(subscriptions: ReturnType<typeof feed>[]) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-  jest.spyOn(client, "get").mockResolvedValue(subscriptions as never);
-  const post = jest
-    .spyOn(client, "post")
+  spyOnRequests(client, "get").mockResolvedValue(subscriptions as never);
+  const post = spyOnRequests(client, "post")
     .mockImplementation(
       async (path: string, body?: unknown) =>
         (path === "/api/subscriptions"
@@ -79,7 +79,7 @@ function setup(subscriptions: ReturnType<typeof feed>[]) {
                 eventsDeleted: 1,
               }) as never,
     );
-  const put = jest.spyOn(client, "put").mockResolvedValue(feed("s1") as never);
+  const put = spyOnRequests(client, "put").mockResolvedValue(feed("s1") as never);
   const provider = new UrlSealingProvider();
   return {
     post,

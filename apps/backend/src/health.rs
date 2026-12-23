@@ -6,13 +6,14 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use solace_api_types::health::{ConnectionTest, HealthStatus, MailHealthFailure};
+use solace_api_types::health::{ConnectionTest, HealthState, HealthStatus, MailHealthFailure};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::AppError;
 use crate::http::client_ip::client_ip;
 use crate::http::rate_limit::{self, Limit};
+use crate::http::{CacheJson, no_store};
 use crate::instant;
 use crate::integrations::stalwart::reachability;
 use crate::mail::maintenance::monitor;
@@ -32,7 +33,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 #[tracing::instrument(skip_all)]
 pub async fn health() -> Json<HealthStatus> {
     Json(HealthStatus {
-        status: "ok".into(),
+        status: HealthState::Ok,
     })
 }
 
@@ -45,7 +46,7 @@ pub async fn health() -> Json<HealthStatus> {
     responses((status = 200, body = HealthStatus), (status = 503, body = MailHealthFailure))
 )]
 #[tracing::instrument(skip_all)]
-pub async fn mail_jmap(State(state): State<AppState>) -> Response {
+pub async fn mail_jmap(State(state): State<AppState>) -> (HeaderMap, MailJmapHealth) {
     let started = Instant::now();
     let upstream = reachability::probe(
         &state.http_no_redirect,
@@ -54,44 +55,44 @@ pub async fn mail_jmap(State(state): State<AppState>) -> Response {
     )
     .await;
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let mut response = match upstream {
-        Ok(()) => Json(HealthStatus {
-            status: "ok".into(),
-        })
-        .into_response(),
-        Err(upstream_status) => (
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(timing) = HeaderValue::from_str(&format!("stalwart-jmap;dur={elapsed_ms:.3}")) {
+        headers.insert("server-timing", timing);
+    }
+    let health = match upstream {
+        Ok(()) => Ok(Json(HealthStatus {
+            status: HealthState::Ok,
+        })),
+        Err(upstream_status) => Err((
             StatusCode::SERVICE_UNAVAILABLE,
             Json(MailHealthFailure {
-                status: "error".into(),
+                status: HealthState::Error,
                 upstream_status,
             }),
-        )
-            .into_response(),
+        )),
     };
-    if let Ok(timing) = HeaderValue::from_str(&format!("stalwart-jmap;dur={elapsed_ms:.3}")) {
-        response.headers_mut().insert("server-timing", timing);
-    }
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    (headers, health)
 }
 
 /// Fresh complete metadata cycles without encryption-policy drift; never gates mail delivery.
 #[utoipa::path(get, path = "/api/health/mail-policy", operation_id = "getMailPolicyHealth", tag = "Health", responses((status = 200, body = HealthStatus), (status = 503, body = HealthStatus), (status = 429, body = HealthStatus)))]
 #[tracing::instrument(skip_all)]
-pub async fn mail_policy(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn mail_policy(State(state): State<AppState>, headers: HeaderMap) -> MetadataHealth {
     metadata_health(&state, &headers, false).await
 }
 
 /// Fresh complete user-directory cycles without keys expired or expiring within fourteen days.
 #[utoipa::path(get, path = "/api/health/mail-key-expiry", operation_id = "getMailKeyExpiryHealth", tag = "Health", responses((status = 200, body = HealthStatus), (status = 503, body = HealthStatus), (status = 429, body = HealthStatus)))]
 #[tracing::instrument(skip_all)]
-pub async fn mail_key_expiry(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn mail_key_expiry(State(state): State<AppState>, headers: HeaderMap) -> MetadataHealth {
     metadata_health(&state, &headers, true).await
 }
 
-async fn metadata_health(state: &AppState, headers: &HeaderMap, expiry: bool) -> Response {
+type MetadataHealth = (StatusCode, CacheJson<HealthStatus>);
+
+type MailJmapHealth = Result<Json<HealthStatus>, (StatusCode, Json<MailHealthFailure>)>;
+async fn metadata_health(state: &AppState, headers: &HeaderMap, expiry: bool) -> MetadataHealth {
     let store = if expiry {
         "mail-key-expiry-health"
     } else {
@@ -108,17 +109,14 @@ async fn metadata_health(state: &AppState, headers: &HeaderMap, expiry: bool) ->
             _ => StatusCode::SERVICE_UNAVAILABLE,
         }
     };
-    let mut response = (
-        status,
-        Json(HealthStatus {
-            status: if status.is_success() { "ok" } else { "error" }.into(),
-        }),
-    )
-        .into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    let body = HealthStatus {
+        status: if status.is_success() {
+            HealthState::Ok
+        } else {
+            HealthState::Error
+        },
+    };
+    (status, no_store(body))
 }
 
 /// Confirms request routing and shows the server time.

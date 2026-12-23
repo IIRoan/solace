@@ -89,11 +89,11 @@ async function settleAuthStatusAtIndex(
   lastStatus: AuthStatusResult | null,
   options?: { allowPasskeyStepUp?: boolean },
 ): Promise<AuthStatusResult | null> {
-  if (index >= AUTH_STATUS_RETRY_DELAYS_MS.length) {
+  const delayMs = AUTH_STATUS_RETRY_DELAYS_MS[index];
+  if (delayMs === undefined) {
     return lastStatus;
   }
 
-  const delayMs = AUTH_STATUS_RETRY_DELAYS_MS[index];
   if (delayMs > 0) {
     await new Promise((resolve) => window.setTimeout(resolve, delayMs));
   }

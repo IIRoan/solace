@@ -11,7 +11,7 @@ it("revives nested instants and token lists while leaving other strings alone", 
   const fetcher = jest.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(body));
   try {
     const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
-    await expect(client.get<typeof body>("/events")).resolves.toEqual([
+    await expect(client.get("/api/subscriptions")).resolves.toEqual([
       { start: new Date(instant), title: instant, nested: { createdAt: new Date(instant), blindIndexTokens: ["a"] } },
       { end: null, blindIndexTokens: [] },
       { blindIndexTokens: [] },

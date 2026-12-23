@@ -58,7 +58,7 @@ describe("native session validation after 401", () => {
         ),
       );
       await expect(
-        httpClient.get("/protected", { retries: 0 }),
+        httpClient.get("/api/calendars", { retries: 0 }),
       ).rejects.toMatchObject({ statusCode: 401 });
       for (let i = 0; i < 4; i += 1) await Promise.resolve();
       expect(authClient.getSession).toHaveBeenCalledWith({

@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::SuccessMessage;
 use solace_api_types::events::{
-    BulkEventResult, Event, EventDeleted, ParticipantInput, TrashedEvent, TrashedEventList,
+    BulkEventResult, Event, EventDeleted, ParticipantInput, ParticipantStatus, TrashedEvent,
+    TrashedEventList,
 };
 use solace_api_types::recurring::RecurringDeleted;
 use sqlx::PgPool;
@@ -106,7 +107,7 @@ async fn a_deleted_event_waits_in_the_trash_and_comes_back_unchanged() {
         email: "guest@example.com".into(),
         display_name: Some("Guest".into()),
         role: None,
-        status: Some("tentative".into()),
+        status: Some(ParticipantStatus::Tentative),
     }]);
     let event = create_event(&mut owner, &request).await;
     ok(owner
@@ -134,7 +135,7 @@ async fn a_deleted_event_waits_in_the_trash_and_comes_back_unchanged() {
     ok(owner
         .get(&format!("/api/events/{}", event.id))
         .await
-        .expect_error(400, "Validation Error", "Event not found or access denied"));
+        .expect_event_not_found());
     assert!(reminders(&app.db, &event.id.0).await.is_empty());
     assert!(participants(&app.db, &event.id.0).await.is_empty());
 
@@ -375,8 +376,10 @@ async fn an_occurrence_edited_while_its_series_is_trashed_waits_and_is_never_lef
         .expect("delete the saved family");
     trashing.commit().await.expect("commit");
 
-    let response = ok(edit.await.expect("edit task"));
-    assert_eq!(response.status.as_u16(), 400, "the series is gone");
+    ok(edit
+        .await
+        .expect("edit task")
+        .and_then(|response| response.expect_event_not_found()));
     assert_eq!(
         count(
             &app.db,
@@ -596,9 +599,10 @@ async fn racing_deletes_of_one_event_leave_one_trash_entry() {
                 twin.post("/api/events/bulk", bulk)
             )
         };
+        // The later single delete misses its event; the later bulk delete refuses its list.
         for response in [first, second].map(ok) {
             assert!(
-                matches!(response.status.as_u16(), 200 | 400),
+                matches!(response.status.as_u16(), 200 | 400 | 404),
                 "{}",
                 response.status
             );

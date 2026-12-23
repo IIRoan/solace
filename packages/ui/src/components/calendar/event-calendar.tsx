@@ -18,6 +18,7 @@ import { CalendarShortcutsDialog } from "./calendar-shortcuts-dialog";
 import { EventCalendarContextMenu } from "./event-calendar-context-menu";
 import {
   persistDraggedCalendarEvent,
+  type DraggedEventUpdate,
   type DraggedEventVerb,
   type MoveRecurringCalendarEvent,
 } from "./event-calendar-mutations";
@@ -55,7 +56,7 @@ export interface EventCalendarProps {
   loading?: boolean;
   eventsLoading?: boolean;
   error?: { message?: string } | null;
-  onUpdateEvent?: (id: string, event: unknown) => Promise<unknown>;
+  onUpdateEvent?: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
   onMoveRecurringEvent?: MoveRecurringCalendarEvent;
   /** Asks the app to confirm and delete an event; the calendar never deletes without that prompt. */
   onEventDeleteRequest?: (event: CalendarEvent) => void;

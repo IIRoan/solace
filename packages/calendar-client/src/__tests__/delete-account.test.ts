@@ -37,12 +37,12 @@ it("sends the password proof once, so a failure never uses up the attempts left"
 });
 
 it("treats an account another request already deleted as deleted, but never a gateway's 404", async () => {
-  const gone = { error: "Not Found", message: "User account not found", statusCode: 404 };
+  const gone = { error: "Not Found", code: "ACCOUNT_NOT_FOUND", message: "Reworded", statusCode: 404 };
   await expect(serviceAnswering(404, JSON.stringify(gone)).deleteAccount("user-1", request)).resolves.toEqual({ confirmed: true });
   await expect(serviceAnswering(404, "404 page not found").deleteAccount("user-1", request)).rejects.toMatchObject({
     statusCode: 404,
   });
-  const unrouted = { ...gone, message: "Not Found" };
+  const unrouted = { ...gone, code: "NOT_FOUND", message: "User account not found" };
   await expect(serviceAnswering(404, JSON.stringify(unrouted)).deleteAccount("user-1", request)).rejects.toMatchObject({
     statusCode: 404,
   });
@@ -75,7 +75,6 @@ it("never shows a proxy's error page as a message", async () => {
     error: "HTTP Error",
     message: "Solace did not answer as expected. Try again in a moment.",
     statusCode: 502,
-    details: [],
   });
 });
 

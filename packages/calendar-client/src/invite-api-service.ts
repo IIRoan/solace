@@ -11,36 +11,35 @@ export class InviteApiService {
   constructor(private readonly client: HttpClient) {}
 
   async listInvites(): Promise<ApiResponse<"InviteList">> {
-    return this.client.get<Schema<"InviteList">>("/api/invites");
+    return this.client.get("/api/invites");
   }
 
   async createInvite(email: string): Promise<InviteRecord> {
-    return this.client.post<Schema<"Invite">>("/api/invites", {
-      email,
-    } satisfies Schema<"CreateInviteRequest">);
+    return this.client.post("/api/invites", {
+      body: {
+        email,
+      },
+    });
   }
 
   async revokeInvite(id: string): Promise<Schema<"SuccessFlag">> {
-    return this.client.delete<Schema<"SuccessFlag">>(
-      `/api/invites/${encodeURIComponent(id)}`,
-    );
+    return this.client.delete("/api/invites/{id}", { path: { id } });
   }
 
   async validateInviteToken(
     token: string,
   ): Promise<ValidateInviteTokenResponse> {
-    return this.client.get<Schema<"InviteValidation">>(
-      `/api/account/invite/validate?token=${encodeURIComponent(token)}`,
-    );
+    return this.client.get("/api/account/invite/validate", {
+      query: { token },
+    });
   }
 
   async claimInviteToken(
     token: string,
     chosenEmail: string,
   ): Promise<ClaimInviteResponse> {
-    return this.client.post<Schema<"InviteClaimResult">>(
-      "/api/account/invite/claim",
-      { token, chosenEmail } satisfies Schema<"ClaimInviteRequest">,
-    );
+    return this.client.post("/api/account/invite/claim", {
+      body: { token, chosenEmail },
+    });
   }
 }
