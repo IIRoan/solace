@@ -104,7 +104,7 @@ describe("AlertPlanTests", () => {
   });
 
   it("the webhook address comes from the environment and reaches only the Discord alerts", () => {
-    assert.ok(!plan.includes("discord.com"));
+    assert.doesNotMatch(plan, /api\/webhooks/);
     const expected = alerts.map(([id, alert]) => (alert.channel.url ? [id, { ...alert, channel: { ...alert.channel, url: ADDRESS } }] : [id, alert]));
     assert.deepEqual(rendered(`${ADDRESS}\n`), expected);
     assert.deepEqual(render(ADDRESS).slice(0, -1), plan.trim().split("\n").slice(0, -1));
