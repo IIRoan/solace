@@ -205,6 +205,34 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
     assert.equal(upstream.requests.at(-1)?.headers.authorization, headers.Authorization);
   });
 
+  it("the private gate refuses a password sent as a token", async () => {
+    const login = Buffer.from("ada@solace.test:derived-password").toString("base64");
+    const seen = upstream.requests.length;
+    for (const Authorization of [`Bearer ${login}`, `bearer   ${login}`, `Bearer\t${login}`]) {
+      assert.equal(await request("/jmap/session", { headers: { Authorization } }), 401, Authorization);
+    }
+    assert.equal(upstream.requests.length, seen);
+    assert.equal(await request("/jmap/session", { headers: { Authorization: "Bearer mailbox-test-token" } }), 200);
+  });
+
+  it("a token full of colons costs no more than any other", async () => {
+    const fastest = async (filler: string, port: number) => {
+      const headers = { Authorization: `Bearer ${Buffer.from(`${filler.repeat(9_000)}\x01`).toString("base64")}` };
+      const times: number[] = [];
+      for (let i = 0; i < 15; i += 1) {
+        const started = performance.now();
+        assert.equal(await request("/jmap/session", { headers, port }), 200);
+        times.push(performance.now() - started);
+      }
+      return Math.min(...times);
+    };
+    for (const port of [publicPort, gatePort]) {
+      const plain = await fastest("a", port);
+      const hostile = await fastest(":", port);
+      assert.ok(hostile < plain * 4, `${hostile} ms against ${plain} ms`);
+    }
+  });
+
   it("public gateway preserves IPv6 client addresses", async () => {
     assert.equal(await request("/jmap/session", { headers: { [PUBLIC_IP_HEADER]: "2001:db8::9" }, port: publicPort }), 200);
     assert.equal(upstream.requests.at(-1)?.source, "2001:db8::9");
