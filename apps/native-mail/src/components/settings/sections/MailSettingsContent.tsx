@@ -44,6 +44,8 @@ export function MailSettingsContent() {
         : contactsCount === 1
           ? "1 contact"
           : `${contactsCount} contacts`,
+    // The full description takes half the row and cuts the page's name off.
+    "mail-senders": "Senders",
   };
 
   return (
