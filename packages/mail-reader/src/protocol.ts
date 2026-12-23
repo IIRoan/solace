@@ -91,9 +91,10 @@ const SHELL_CSP = [
   "base-uri 'none'",
 ].join("; ");
 
-/** Native host page: the reader script is injected by the WebView and renders the mail into the script-less frame. */
-export function buildMailReaderShellDocument(): string {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><meta http-equiv="Content-Security-Policy" content="${SHELL_CSP}"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}</style></head><body style="height:100dvh"><iframe sandbox="allow-same-origin" title="Email body" style="display:block;width:100%;height:100%;border:0"></iframe></body></html>`;
+/** Native host page: the reader script is injected by the WebView and renders the mail into the script-less frame; Android needs `hiddenUntilLoaded`, see the reader script. */
+export function buildMailReaderShellDocument({ hiddenUntilLoaded = false } = {}): string {
+  const hidden = hiddenUntilLoaded ? ' aria-hidden="true" data-hidden-until-loaded="true"' : "";
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><meta http-equiv="Content-Security-Policy" content="${SHELL_CSP}"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}</style></head><body style="height:100dvh"><iframe${hidden} sandbox="allow-same-origin" title="Email body" style="display:block;width:100%;height:100%;border:0"></iframe></body></html>`;
 }
 
 export function mailReaderRenderScript(payload: MailReaderRenderPayload): string {

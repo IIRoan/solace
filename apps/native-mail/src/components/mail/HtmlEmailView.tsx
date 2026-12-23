@@ -31,7 +31,7 @@ export type MailLinkPress = (link: { href: string; text: string }) => void;
 
 type RenderRequest = Omit<MailReaderRenderPayload, "page">;
 
-const SHELL = { html: buildMailReaderShellDocument() };
+const SHELL = { html: buildMailReaderShellDocument({ hiddenUntilLoaded: Platform.OS === "android" }) };
 
 interface HtmlEmailViewProps {
   messageId: string;

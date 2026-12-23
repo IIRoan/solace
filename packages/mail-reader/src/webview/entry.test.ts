@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "@jest/globals";
+import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import { parseMailReaderMessage, type MailReaderMessage, type MailReaderRenderPayload } from "../protocol";
 
@@ -75,6 +75,27 @@ describe("native reader script", () => {
     expect(doc?.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml,/);
     expect(posted.map(({ type }) => type)).toEqual(["analysis", "height", "ready"]);
     expect(posted[0]).toMatchObject({ page: "r:1", analysis: { hasRemoteContent: true, renderedDark: true } });
+  });
+
+  it("shows the mail to a screen reader only once it settled, where the shell asks for that", () => {
+    jest.useFakeTimers();
+    try {
+      reader().render(payload("r:plain", "<p>Hello</p>"));
+      expect(frame.hasAttribute("aria-hidden")).toBe(false);
+
+      frame = installFrame();
+      frame.dataset.hiddenUntilLoaded = "true";
+      for (const page of ["r:first", "r:second"]) {
+        reader().render(payload(page, "<p>Hello</p>"));
+        expect(posted.at(-1)).toEqual({ page, type: "ready" });
+        expect(frame.getAttribute("aria-hidden")).toBe("true");
+      }
+      // Both timers are due: the first belongs to a mail that is gone, the second to the one on screen.
+      jest.advanceTimersByTime(300);
+      expect(frame.hasAttribute("aria-hidden")).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("hands link taps to the host and keeps the mail's own fragment links inside the frame", () => {
