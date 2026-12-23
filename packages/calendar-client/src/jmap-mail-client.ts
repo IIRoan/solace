@@ -37,6 +37,7 @@ import {
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
+  mergeMaskedAddressDraft,
   parseCreatedMaskedAddressId,
   parseVacationResponseGet,
   readMaskedAddresses,
@@ -748,7 +749,9 @@ export abstract class JmapMailClient {
     draft: MaskedAddressDraft,
   ): Promise<void> {
     if (!address.details) throw new Error("This label can't be opened on this device, so it can't be changed here.");
-    const sealedDetails = await this.sealMaskedAddress(draft, address.details);
+    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id)?.details;
+    if (!stored) throw new Error("This address changed on another device and can't be saved here.");
+    const sealedDetails = await this.sealMaskedAddress(mergeMaskedAddressDraft(stored, address.details, draft), stored);
     await this.setMaskedAddresses(session, [
       buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), address.id, { sealedDetails }),
     ]);

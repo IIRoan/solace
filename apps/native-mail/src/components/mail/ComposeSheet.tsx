@@ -16,6 +16,7 @@ import {
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { JmapIdentity } from "@/lib/mail/types";
 import {
+  answersMaskedAddress,
   continueMailSendInBackground,
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -186,6 +187,8 @@ function ComposeSession({
   });
 
   const hasUserContent =
+    // A saved draft moved to another address is an edit even when its text is the same.
+    (params.mode === "draft" && identity.changed) ||
     hasComposeUserContent({ to, cc, bcc, subject, body }, form.seed ?? EMPTY_COMPOSE_FIELDS) ||
     hasComposeHtmlEdits(form);
 
@@ -199,6 +202,7 @@ function ComposeSession({
     body,
     htmlBody,
     identityId: selectedIdentityId,
+    answersMasked: params.mode !== "forward" && answersMaskedAddress(identities, sourceMessage),
     draftId: form.draftId,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,

@@ -12,6 +12,7 @@ import {
 } from "./mail-sender";
 import {
   getDeliveredToAddresses,
+  getOriginalRecipient,
   getSimpleLoginForward,
   getSimpleLoginReplyNotice,
   type MailSimpleLoginFields,
@@ -143,7 +144,22 @@ export function receivedMaskedAddress(
     (recipient) => recipient.email?.trim().toLowerCase() || [],
   );
   if (recipients.some((email) => own.has(solaceMailboxAddress(email)))) return null;
+  // To and Cc can name someone else's masked address, or leave out the one a Bcc or a list used.
+  const original = getOriginalRecipient(message);
+  if (original !== undefined) return isMaskedMailAddress(original) ? original : null;
   return recipients.find(isMaskedMailAddress) ?? null;
+}
+
+/** Marks a saved reply to mail from a masked address, so reopening it warns again; it tells the server nothing beyond the delivery it made. */
+export const MASKED_REPLY_KEYWORD = "$solace-masked-reply";
+
+/** Whether a reply to this message, or this saved reply, leaves a masked address for a real one. */
+export function answersMaskedAddress(
+  identities: readonly { email: string }[],
+  message: (ReplySourceMessage & { keywords?: Record<string, boolean> }) | null | undefined,
+): boolean {
+  if (!message) return false;
+  return message.keywords?.[MASKED_REPLY_KEYWORD] === true || receivedMaskedAddress(identities, message) !== null;
 }
 
 /** Said before sending whenever the address the user expects to write from can't send; null when it can. */
@@ -154,16 +170,34 @@ export function getSenderNotice(input: {
   message?: ReplySourceMessage | null;
   /** The From of a reopened draft. */
   draftFrom?: string | null;
+  /** The reopened draft answers mail from a masked address. */
+  draftAnswersMasked?: boolean;
 }): string | null {
-  const { identities, fromEmail, message, draftFrom } = input;
+  const { identities, fromEmail, message, draftFrom, draftAnswersMasked } = input;
   if (!fromEmail || identities.length === 0) return null;
   const maskedAddress = message ? receivedMaskedAddress(identities, message) : null;
   if (maskedAddress) {
     const sender = message?.from?.[0];
     return `You got this at a masked address, which can't send. ${sender?.name?.trim() || sender?.email || "The sender"} will see ${fromEmail}.`;
   }
+  if (draftAnswersMasked) {
+    return `This answers mail you got at a masked address, which can't send. The recipient will see ${fromEmail}.`;
+  }
   return draftFrom?.trim() && !findMailSenderByAddress(identities, draftFrom)
     ? `You can't send from ${draftFrom.trim()}. This goes out from ${fromEmail}.`
+    : null;
+}
+
+/** Said beside an invitation's answers when declining, which the API reports to the organiser, would show a real address instead of the masked one. */
+export function getInvitationAnswerNotice(
+  identities: readonly ReplyIdentity[],
+  message: ReplySourceMessage | null | undefined,
+): string | null {
+  if (!message || !receivedMaskedAddress(identities, message)) return null;
+  const receivingId = resolveMessageForwardFrom(identities, message)?.identityId;
+  const email = (identities.find(({ id }) => id === receivingId) ?? identities[0])?.email;
+  return email
+    ? `You got this at a masked address, which can't send. If you answer No, the organiser will see ${email}.`
     : null;
 }
 

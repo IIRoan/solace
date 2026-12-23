@@ -11,7 +11,10 @@ import {
   senderIdentityId,
 } from "../mail-sender";
 import {
+  answersMaskedAddress,
+  getInvitationAnswerNotice,
   getSenderNotice,
+  MASKED_REPLY_KEYWORD,
   resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
@@ -23,7 +26,12 @@ const work = { id: "w", email: "work@solace.test", name: "Work" };
 const identities = [alex, work];
 /** Made by a disposable Stalwart 1.3.2. */
 const MASKED = "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test";
+const OTHER_MASKED = "nvrkr1tvm75clohy.aa4hoegyx04otqvho5uatmv8@solace.test";
 const shop = { name: "Shop", email: "hello@shop.example" };
+/** What Stalwart notes about the envelope: the plus or masked address it mapped, or nothing for the mailbox itself. */
+const sentTo = (email: string | null) => ({
+  "header:X-Original-To:asAddresses:all": email ? [[{ email }]] : [],
+});
 const received = (fields: Record<string, unknown>) => ({
   from: [shop],
   "header:Delivered-To:asAddresses:all": [[{ email: "alex@solace.test" }]],
@@ -108,6 +116,15 @@ describe("listMailSenders", () => {
   });
 });
 
+it("offers, but never picks by itself, the plus address a list or a Bcc used", () => {
+  const listed = received({ to: [{ email: "news@list.example" }], ...sentTo("alex+news@solace.test") });
+  expect(listMailSenders(identities, "a", listed).map(({ id }) => id)).toEqual(["a", "w", "a+news"]);
+  expect(resolveMessageReplyFrom(identities, listed)).toEqual({ identityId: "a" });
+  const forwarded = { ...listed, "header:X-Solace-SimpleLogin:asText": "forward" };
+  expect(listMailSenders(identities, "a", forwarded).map(({ id }) => id)).toEqual(["a", "w"]);
+  expect(listMailSenders(identities, "a", { ...listed, ...sentTo("mira+news@solace.test") }).map(({ id }) => id)).toEqual(["a", "w"]);
+});
+
 describe("parsePlusSenderInput", () => {
   it("accepts what a person would type", () => {
     expect(parsePlusSenderInput(alex, " Book-Club.2026 ")).toEqual({ senderId: "a+book-club.2026" });
@@ -141,6 +158,22 @@ describe("getSenderNotice", () => {
     );
   });
 
+  it("warns when a list or a Bcc used the masked address, which To never names", () => {
+    const message = received({ to: [{ email: "customers@shop.example" }], ...sentTo(MASKED) });
+    expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toContain("Shop will see alex@solace.test");
+  });
+
+  it("warns again for a saved reply to such mail, whatever address it was saved with", () => {
+    const draft = { from: [{ email: "alex@solace.test" }], to: [shop], keywords: { $draft: true, [MASKED_REPLY_KEYWORD]: true } };
+    expect(answersMaskedAddress(identities, draft)).toBe(true);
+    expect(answersMaskedAddress(identities, { ...draft, keywords: { $draft: true } })).toBe(false);
+    expect(answersMaskedAddress(identities, received({ to: [{ email: MASKED }] }))).toBe(true);
+    expect(answersMaskedAddress(identities, null)).toBe(false);
+    expect(getSenderNotice({ identities, fromEmail: "work@solace.test", draftFrom: "alex@solace.test", draftAnswersMasked: true })).toBe(
+      "This answers mail you got at a masked address, which can't send. The recipient will see work@solace.test.",
+    );
+  });
+
   it("says when a draft's sender is no longer available", () => {
     expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", draftFrom: "old@solace.test" })).toBe(
       "You can't send from old@solace.test. This goes out from alex@solace.test.",
@@ -154,9 +187,21 @@ describe("getSenderNotice", () => {
       received({ to: [{ email: MASKED }], "header:X-Solace-SimpleLogin:asText": "forward" }),
       received({ to: [{ email: "alex@solace.test" }], cc: [{ email: MASKED }] }),
       received({ from: [{ email: "alex+a@solace.test" }], to: [{ email: MASKED }] }),
+      received({ to: [{ email: OTHER_MASKED }], ...sentTo(null) }),
+      received({ to: [{ email: OTHER_MASKED }], ...sentTo("alex+a@solace.test") }),
     ];
     for (const message of quiet) expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message })).toBeNull();
   });
+});
+
+it("names the address an organiser sees when mail to a masked address is declined", () => {
+  const invitation = (fields: Record<string, unknown>) => getInvitationAnswerNotice(identities, received(fields));
+  expect(invitation({ to: [{ email: MASKED }] })).toBe(
+    "You got this at a masked address, which can't send. If you answer No, the organiser will see alex@solace.test.",
+  );
+  expect(invitation({ to: [{ email: "alex@solace.test" }] })).toBeNull();
+  expect(getInvitationAnswerNotice([], received({ to: [{ email: MASKED }] }))).toBeNull();
+  expect(getInvitationAnswerNotice(identities, null)).toBeNull();
 });
 
 describe("own addresses in replies", () => {
@@ -168,6 +213,14 @@ describe("own addresses in replies", () => {
     expect(
       resolveMessageReplyRecipients(received({ to: [{ email: MASKED }, ...people] }), { mode: "reply-all", fromEmail: "alex@solace.test", identities }).cc,
     ).toEqual(["ben@example.com", "mira+x@solace.test"]);
+  });
+
+  it("tells the user's masked address from someone else's in Reply all", () => {
+    const both = { to: [{ email: OTHER_MASKED }, { email: MASKED }] };
+    const replyAll = (fields: Record<string, unknown>) =>
+      resolveMessageReplyRecipients(received(fields), { mode: "reply-all", fromEmail: "alex@solace.test", identities }).cc;
+    expect(replyAll({ ...both, ...sentTo(MASKED) })).toEqual([OTHER_MASKED]);
+    expect(replyAll({ to: [{ email: OTHER_MASKED }], ...sentTo(null) })).toEqual([OTHER_MASKED]);
   });
 
   it("continues the conversation from a message sent as a plus address", () => {

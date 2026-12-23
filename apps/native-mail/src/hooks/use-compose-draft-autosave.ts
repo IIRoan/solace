@@ -39,6 +39,8 @@ type ComposeDraftAutosaveInput = {
   /** The rich body; empty while composing plain text. */
   htmlBody: string;
   identityId: string | null;
+  /** The mail being answered came in at a masked address, which the draft keeps so it can warn again. */
+  answersMasked: boolean;
   draftId: string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
@@ -128,6 +130,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           subject: input.subject.trim() || "(No subject)",
           ciphertext,
           previousDraftId: previousDraftId ?? undefined,
+          answersMasked: input.answersMasked,
         },
       );
 

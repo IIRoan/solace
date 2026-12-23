@@ -79,7 +79,7 @@ export function MaskedAddressesSettingsContent() {
                   key={address.id}
                   icon="at-sign"
                   label={maskedAddressTitle(address)}
-                  detail={`${address.email}\n${maskedAddressStatusLabel(address, state.readAt, timezone)}`}
+                  detail={`${maskedAddressStatusLabel(address, state.readAt, timezone)}\n${address.email}`}
                   chevron
                   onPress={() => navigate(`${MASKED_ADDRESS_PREFIX}${address.id}`)}
                 />
@@ -111,6 +111,8 @@ export function MaskedAddressPage({ pageId }: { pageId: string }) {
     >
       {address ? (
         <MaskedAddressDetails key={address.id} address={address} state={state} />
+      ) : createdId && state.outdated ? (
+        <LoadError title={MASKED_ADDRESS_LABELS.createdNotLoaded} onRetry={state.retry} />
       ) : openId ? (
         <SheetCenteredState loading={state.loading} message={state.loading ? MASKED_ADDRESS_LABELS.loading : MASKED_ADDRESS_LABELS.missing} />
       ) : (

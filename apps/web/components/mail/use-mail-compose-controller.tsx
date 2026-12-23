@@ -3,6 +3,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -155,7 +156,8 @@ export function useMailComposeController({
   );
 
   const draftRef = useRef(draft);
-  useEffect(() => {
+  // Before the autosave's own effect, which compares this draft with the saved one.
+  useLayoutEffect(() => {
     draftRef.current = draft;
   }, [draft]);
 
@@ -618,6 +620,7 @@ export function useMailComposeController({
     composeMode: state.composeMode,
     composeReplySource: state.composeReplyContext?.sourceMessage ?? null,
     composeDraftFrom: state.composeReplyContext?.draftFrom ?? null,
+    composeAnswersMasked: state.composeReplyContext?.answersMasked ?? false,
     quotedAttachments: state.quotedAttachments,
     openNewCompose,
     composeSessionId: state.composeSessionId,

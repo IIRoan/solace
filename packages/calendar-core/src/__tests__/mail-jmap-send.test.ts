@@ -359,6 +359,8 @@ describe("buildDraftMethodCalls", () => {
       previousDraftId: "draft-old",
     });
 
+    const [[, masked]] = buildDraftMethodCalls({ ...base, ciphertext: { blobId: "b", size: 1 }, answersMasked: true });
+    expect(masked).toMatchObject({ create: { draft1: { keywords: { $seen: true, $draft: true, "$solace-masked-reply": true } } } });
     expect(calls).toEqual([
       [
         "Email/set",

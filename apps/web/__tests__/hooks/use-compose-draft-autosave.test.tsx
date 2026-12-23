@@ -297,6 +297,39 @@ describe("useComposeDraftAutosave", () => {
     expect(getMailComposeBridge()?.isComposeDirty()).toBe(false);
   });
 
+  it("saves a reopened draft when only its sender changed, still marked as answering a masked address", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    await act(async () => {
+      root.render(
+        <MailComposeProvider
+          identities={[
+            { id: "identity-1", email: "alice@solace.onl", name: "Alice" },
+          ]}
+          mailServerLimits={fallbackMailServerLimits}
+          quoteDateOptions={{ timeFormat: "24h" }}
+        >
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => {
+      getMailComposeBridge()?.openDraftEditor(
+        { id: "draft-1", from: [{ email: "alice@solace.onl" }], to: [{ email: "shop@example.com" }], keywords: { $draft: true, "$solace-masked-reply": true } },
+        { plaintext: "Hold it", html: "<p>Hold it</p>" },
+      );
+    });
+    expect(compose!.composeAnswersMasked).toBe(true);
+    await act(async () => {
+      compose!.setSelectedIdentityId("identity-1+orders");
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(saveDraft).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ previousDraftId: "draft-1", fromEmail: "alice+orders@solace.onl", answersMasked: true }));
+  });
+
   it("settles before a send without sealing a throwaway draft", async () => {
     let compose: ReturnType<typeof useMailCompose> | null = null;
     let chrome: ReturnType<typeof useMailComposeChrome> | null = null;

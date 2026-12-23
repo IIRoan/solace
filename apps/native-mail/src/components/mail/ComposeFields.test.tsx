@@ -117,7 +117,7 @@ it("gives a new message editable recipients and a subject row", () => {
 
 it("shows From, and why, when the address a message came to can't answer", () => {
   const onChooseIdentity = jest.fn();
-  const show = (sourceTo: string, identityId = "i", fromEmail = "sam@solace.test") =>
+  const show = (sourceTo: string, identityId = "i", fromEmail = "sam@solace.test", mode: "reply" | "draft" = "reply", keywords = {}) =>
     act(() =>
       root.render(
         <ComposeFields
@@ -126,8 +126,8 @@ it("shows From, and why, when the address a message came to can't answer", () =>
           bcc=""
           showCcBcc={false}
           dispatch={dispatch}
-          mode="reply"
-          sourceMessage={{ id: "m", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: sourceTo }] }}
+          mode={mode}
+          sourceMessage={{ id: "m", from: [{ name: "Shop", email: mode === "draft" ? fromEmail : "shop@example.com" }], to: [{ email: sourceTo }], keywords }}
           identities={[{ id: "i", email: "sam@solace.test", name: "Sam" }]}
           composeContext={{ identityId, fromEmail, fromName: "Sam", draftsMailboxId: "d", sentMailboxId: null }}
           onChooseIdentity={onChooseIdentity}
@@ -151,4 +151,9 @@ it("shows From, and why, when the address a message came to can't answer", () =>
   expect(container.textContent).toContain("You got this at a masked address, which can't send. Shop will see sam@solace.test.");
   act(() => from()?.click());
   expect(onChooseIdentity).toHaveBeenCalledTimes(1);
+  show("shop@example.com", "i", "sam@solace.test", "draft");
+  expect(from()?.textContent).toContain("sam@solace.test");
+  expect(container.textContent).not.toContain("masked address");
+  show("shop@example.com", "i", "sam@solace.test", "draft", { "$solace-masked-reply": true });
+  expect(container.textContent).toContain("This answers mail you got at a masked address, which can't send. The recipient will see sam@solace.test.");
 });

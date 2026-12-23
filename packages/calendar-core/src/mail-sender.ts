@@ -1,4 +1,5 @@
 import { isSolaceMailAddress, normalizeEmailAddress, solaceMailboxAddress } from "./mail-addresses";
+import { getOriginalRecipient, getSimpleLoginForward, type MailSimpleLoginFields } from "./mail-simplelogin";
 import { parseSubAddress } from "./mail-sub-addressing";
 
 const TAG_SEPARATOR = "+";
@@ -52,7 +53,7 @@ export function findMailSenderByAddress<T extends SenderIdentity>(
   return base ? findMailSender(identities, `${base.id}${TAG_SEPARATOR}${tag}`) : null;
 }
 
-type AddressedMessage = Partial<Record<"from" | "to" | "cc", { email?: string | null }[] | null>>;
+type AddressedMessage = MailSimpleLoginFields & Partial<Record<"from" | "to" | "cc", { email?: string | null }[] | null>>;
 
 /** The account's own senders a message was written to, once each. */
 export function addressedMailSenders<T extends SenderIdentity>(
@@ -74,9 +75,12 @@ export function listMailSenders<T extends SenderIdentity>(
   message?: AddressedMessage | null,
 ): T[] {
   const own = findMailSenderByAddress(identities, message?.from?.[0]?.email);
+  // A Bcc or a list can leave out the plus address it was sent to, so that one is offered and never picked by itself.
+  const original = message && !getSimpleLoginForward(message) ? getOriginalRecipient(message) : null;
   const candidates = [
     ...identities,
     ...addressedMailSenders(identities, message),
+    findMailSenderByAddress(identities, original),
     own,
     findMailSender(identities, selectedId),
   ];

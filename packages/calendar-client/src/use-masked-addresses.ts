@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import type {
-  JmapSession,
-  MaskedAddress,
-  MaskedAddressDraft,
-  MaskedAddressExpiry,
+import {
+  nextMaskedAddressExpiry,
+  type JmapSession,
+  type MaskedAddress,
+  type MaskedAddressDraft,
+  type MaskedAddressExpiry,
 } from "@workspace/calendar-core";
 import type { JmapMailClient } from "./jmap-mail-client";
 
@@ -41,6 +42,8 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
       return client.getMaskedAddresses(session);
     },
     enabled: connection !== null,
+    // Read again when the next address expires, so an open list never shows it as working.
+    refetchInterval: ({ state }) => nextMaskedAddressExpiry(state.data ?? NO_ADDRESSES, Date.now()),
   });
   const create = useMutation({
     mutationFn: async (input: MaskedAddressDraft & { expiry: MaskedAddressExpiry }) => {
@@ -87,6 +90,8 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
     readAt: query.dataUpdatedAt,
     loading: query.isPending,
     loadFailed: query.isLoadingError,
+    /** The last read failed, so an address made since may be missing from the list. */
+    outdated: query.isError,
     reload: query.refetch,
     create: create.mutateAsync,
     creating: create.isPending,

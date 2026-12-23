@@ -1,4 +1,5 @@
 import {
+  answersMaskedAddress,
   buildEmbeddedSignatureHtml,
   buildForwardQuoteHtml,
   buildReplyContext,
@@ -116,7 +117,7 @@ export function buildReplySeed(
       composeHtmlBody: settings.plainTextMode ? "" : signed.html,
       plainTextMode: settings.plainTextMode,
       composeAttachments: [],
-      composeReplyContext: { ...buildReplyContext(message), sourceMessage: message },
+      composeReplyContext: { ...buildReplyContext(message), sourceMessage: message, answersMasked: answersMaskedAddress(identities, message) },
       composeMode: "reply",
       quotedAttachments: mapQuotedAttachments(message),
       draftId: null,
@@ -287,7 +288,7 @@ export function buildDraftSeed(
       composeBody: bodyText,
       plainTextMode: readMailComposeSettings().plainTextMode,
       composeAttachments: [],
-      composeReplyContext: { ...buildReplyContext(message), draftFrom: draftFromEmail },
+      composeReplyContext: { ...buildReplyContext(message), draftFrom: draftFromEmail, answersMasked: answersMaskedAddress(identities, message) },
       composeMode: "draft",
       quotedAttachments: mapQuotedAttachments(message),
       draftId: message.id,

@@ -48,6 +48,7 @@ test("a reply goes out from the plus address the message was sent to", async ({ 
 
     await openMessage(peer, `Re: ${subject}`);
     await expect(peer.getByRole("main").getByText(plus).first()).toBeVisible();
+    await expect(peer.getByRole("main").getByRole("button", { name: "PGP verified" }).last()).toBeVisible();
     await expect(peer.getByRole("main").getByText("Thank you, see you then.").last()).toBeVisible();
   } finally {
     await other.close();

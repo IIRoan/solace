@@ -46,12 +46,10 @@ export function useComposeIdentity({
   const [pickedIdentityId, setPickedIdentityId] = useState<string | null>(initialIdentityId);
   const [pickerOpen, setPickerOpen] = useState(false);
   const identities = runtime?.pickerIdentities ?? NO_IDENTITIES;
+  const suggestedIdentityId =
+    messageSenderId(identities, sourceMessage, mode, autoSelectReplyIdentity) ?? identities[0]?.id ?? null;
   // An explicit pick wins, then the sender the opened message asks for, then the first identity.
-  const selectedIdentityId =
-    pickedIdentityId ??
-    messageSenderId(identities, sourceMessage, mode, autoSelectReplyIdentity) ??
-    identities[0]?.id ??
-    null;
+  const selectedIdentityId = pickedIdentityId ?? suggestedIdentityId;
   const selectedIdentity = findMailSender(identities, selectedIdentityId) ?? identities[0] ?? null;
   const composeContext = resolveComposeContext(
     runtime,
@@ -67,6 +65,8 @@ export function useComposeIdentity({
     identities,
     selectedIdentityId,
     selectedIdentity,
+    /** The user moved this message to another address than the one it opened with. */
+    changed: selectedIdentityId !== suggestedIdentityId,
     composeContext,
     pickerOpen,
     setPickerOpen,

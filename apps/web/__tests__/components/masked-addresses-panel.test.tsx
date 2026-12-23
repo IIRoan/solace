@@ -116,6 +116,24 @@ it("makes an address and opens it ready to copy", async () => {
   expect(writeText).toHaveBeenCalledWith("new.def@solace.test");
 });
 
+it("says a new address exists when the list can't be read again, and shows it on retry", async () => {
+  await press("New masked address");
+  client.getMaskedAddresses.mockRejectedValueOnce(new Error("Offline"));
+  await press("Create address");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Your address was created, but it couldn't be loaded");
+  await press("Try again");
+  expect(container.textContent).toContain("new.def@solace.test");
+});
+
+it("reads the list again when the next address expires", async () => {
+  stored = [{ ...shop, expiresAt: new Date(Date.now() + 1_100).toISOString() }];
+  await act(async () => queryClient.refetchQueries());
+  await flush();
+  expect(button("Shop").textContent).toContain("On until");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1_300)));
+  expect(button("Shop").textContent).toContain("Expired");
+});
+
 it("keeps what was typed and names the limit when the server allows no more addresses", async () => {
   client.createMaskedAddress.mockRejectedValueOnce(new MailServerError("Too many", "overQuota"));
   await press("New masked address");

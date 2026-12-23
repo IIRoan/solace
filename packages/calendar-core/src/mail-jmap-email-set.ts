@@ -18,6 +18,7 @@ import {
   type JmapMethodCallLike,
   type MailServerPolicy,
 } from "./mail-server-policy";
+import { MASKED_REPLY_KEYWORD } from "./mail-reply-identity";
 import { isPlusSender } from "./mail-sender";
 import {
   assertMailSendHold,
@@ -203,6 +204,7 @@ export type JmapDraft = OutgoingEmailHeaders & {
   draftsMailboxId: string;
   ciphertext: JmapPgpMimeCiphertext;
   previousDraftId?: string;
+  answersMasked?: boolean;
 };
 
 /** One JMAP request through a mail client's transport. */
@@ -375,7 +377,7 @@ export function buildDraftMethodCalls(input: JmapDraft): JmapMethodCallLike[] {
     create: {
       draft1: {
         mailboxIds: { [input.draftsMailboxId]: true },
-        keywords: { $seen: true, $draft: true },
+        keywords: { $seen: true, $draft: true, ...(input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}) },
         ...buildEmailHeaders(input),
         ...buildPgpMimeContentFields(input.ciphertext),
       },

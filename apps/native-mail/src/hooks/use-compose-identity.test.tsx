@@ -58,6 +58,8 @@ it("reopens a draft from the address it was saved with, and an unavailable one f
 it("keeps a picked address over the one the message asks for", () => {
   const message = mail({ to: [{ email: "work+shop@solace.test" }] });
   render({ message, mode: "reply" });
+  expect(latest.changed).toBe(false);
   act(() => latest.pick("a+orders"));
   expect(latest.selectedIdentity?.email).toBe("alex+orders@solace.test");
+  expect(latest.changed).toBe(true);
 });

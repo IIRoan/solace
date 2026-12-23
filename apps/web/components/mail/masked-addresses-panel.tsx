@@ -99,6 +99,13 @@ export function MaskedAddressesPanel({
       </PaletteView>
     );
   }
+  if (openId && state.outdated) {
+    return (
+      <PaletteView title={MASKED_ADDRESS_LABELS.title} onBack={() => setOpenId(null)}>
+        <MaskedAddressesLoadError message={MASKED_ADDRESS_LABELS.createdNotLoaded} state={state} />
+      </PaletteView>
+    );
+  }
   return (
     <PaletteView
       title={MASKED_ADDRESS_LABELS.title}
@@ -107,6 +114,15 @@ export function MaskedAddressesPanel({
     >
       <MaskedAddressList state={state} timezone={zone} onOpen={setOpenId} />
     </PaletteView>
+  );
+}
+
+function MaskedAddressesLoadError({ message, state }: { message: string; state: MaskedAddressesState }) {
+  return (
+    <PaletteEmptyState>
+      <p role="alert">{message}</p>
+      <PaletteButton onClick={() => state.reload()}>Try again</PaletteButton>
+    </PaletteEmptyState>
   );
 }
 
@@ -120,14 +136,7 @@ function MaskedAddressList({
   onOpen: (id: string) => void;
 }) {
   if (state.loading) return <PaletteEmptyState>{MASKED_ADDRESS_LABELS.loading}</PaletteEmptyState>;
-  if (state.loadFailed) {
-    return (
-      <PaletteEmptyState>
-        <p role="alert">{MASKED_ADDRESS_LABELS.loadFailed}</p>
-        <PaletteButton onClick={() => state.reload()}>Try again</PaletteButton>
-      </PaletteEmptyState>
-    );
-  }
+  if (state.loadFailed) return <MaskedAddressesLoadError message={MASKED_ADDRESS_LABELS.loadFailed} state={state} />;
   return (
     <>
       <PaletteSection>

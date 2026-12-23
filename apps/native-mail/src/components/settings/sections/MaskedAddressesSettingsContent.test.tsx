@@ -94,7 +94,7 @@ const press = (label: string) =>
 
 it("lists addresses and opens one, and offers to try again when they failed to load", async () => {
   render(<MaskedAddressesSettingsContent />);
-  expect(container.querySelector("button")?.textContent).toBe("Shop|abc.def@solace.test\nOn");
+  expect(container.querySelector("button")?.textContent).toBe("Shop|On\nabc.def@solace.test");
   await press("Shop");
   expect(mockNavigate).toHaveBeenCalledWith(`${MASKED_ADDRESS_PREFIX}m1`);
   mockState = { ...mockState, loadFailed: true };
@@ -111,6 +111,14 @@ it("makes an address with an expiry and then shows it ready to copy", async () =
   expect(mockState.create).toHaveBeenCalledWith({ label: "Books", note: "", expiry: "week" });
   await press("abc.def@solace.test");
   expect(mockCopy).toHaveBeenCalledWith("abc.def@solace.test");
+});
+
+it("says a new address exists when the list can't be read again", async () => {
+  mockState = { ...mockState, addresses: [], outdated: true };
+  render(<MaskedAddressPage pageId={NEW_MASKED_ADDRESS_PAGE} />);
+  await press("Create address");
+  await press("Your address was created, but it couldn't be loaded");
+  expect(mockState.retry).toHaveBeenCalledTimes(1);
 });
 
 it("names the limit and keeps the form when the server allows no more addresses", async () => {

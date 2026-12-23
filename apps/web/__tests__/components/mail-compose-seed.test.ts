@@ -220,4 +220,13 @@ describe("the sender a compose opens with", () => {
     const gone = buildDraftSeed({ ...conversation, from: [{ email: "old@solace.test" }] }, identities, "alias", overrides);
     expect(gone).toMatchObject({ identityId: "alias", patch: { composeReplyContext: { draftFrom: "old@solace.test" } } });
   });
+
+  it("remembers that a reply, and its saved draft, answers mail from a masked address", () => {
+    const masked: JmapEmailMessage = { ...conversation, to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }], cc: [] };
+    const answers = (seed: ReturnType<typeof buildDraftSeed>) => seed.patch.composeReplyContext?.answersMasked;
+    expect(answers(buildReplySeed(masked, "Hello", identities, "primary", DATE_OPTIONS))).toBe(true);
+    expect(answers(buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS))).toBe(false);
+    const draft: JmapEmailMessage = { ...conversation, from: [{ email: "me@solace.test" }], keywords: { $draft: true, "$solace-masked-reply": true } };
+    expect(answers(buildDraftSeed(draft, identities, "primary", { plaintext: "Text", html: "" }))).toBe(true);
+  });
 });

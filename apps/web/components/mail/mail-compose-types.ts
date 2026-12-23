@@ -10,6 +10,8 @@ export type MailReplyContext = {
   sourceMessage?: JmapEmailMessage;
   /** The From a reopened draft was saved with, which this account may no longer send from. */
   draftFrom?: string | null;
+  /** The mail being answered came in at a masked address, which a saved draft keeps so it can warn again. */
+  answersMasked?: boolean;
 };
 
 export type ComposeDraft = {

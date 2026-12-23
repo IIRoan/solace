@@ -35,6 +35,7 @@ export type MailComposeFieldsContextValue = {
   composeMode: ComposeMode;
   composeReplySource: JmapEmailMessage | null;
   composeDraftFrom: string | null;
+  composeAnswersMasked: boolean;
   quotedAttachments: QuotedInlineAttachment[];
   openNewCompose: () => void;
   composeSessionId: number;

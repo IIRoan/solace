@@ -11,6 +11,8 @@ import {
   maskedAddressStatus,
   maskedAddressStatusLabel,
   maskedAddressTitle,
+  mergeMaskedAddressDraft,
+  nextMaskedAddressExpiry,
   readMaskedAddresses,
   sealMaskedAddressDetails,
   validateMaskedAddressDraft,
@@ -120,6 +122,24 @@ it("checks lengths and words the limit for people", () => {
   expect(Object.keys(validateMaskedAddressDraft({ label: "x".repeat(MASKED_ADDRESS_LIMITS.label + 1), note: "x".repeat(MASKED_ADDRESS_LIMITS.note + 1) }))).toEqual(["label", "note"]);
   expect(maskedAddressErrorMessage(new MailServerError("quota", "overQuota"), "Fallback")).toContain("limit");
   expect(maskedAddressErrorMessage(new Error("overQuota"), "Fallback")).toBe("Fallback");
+});
+
+it("keeps what another device changed meanwhile, field by field", () => {
+  const opened = { label: "Shop", note: "Old note" };
+  const stored = { label: "Shop", note: "Note from the phone" };
+  expect(mergeMaskedAddressDraft(stored, opened, { label: "Bookshop", note: "Old note" })).toEqual({ label: "Bookshop", note: "Note from the phone" });
+  expect(mergeMaskedAddressDraft(stored, opened, { label: "Shop", note: "" })).toEqual({ label: "Shop", note: "" });
+});
+
+it("waits for the next expiry only, at most a day", () => {
+  const now = Date.parse("2026-12-23T10:00:00Z");
+  const expiring = (...dates: (string | null)[]) =>
+    nextMaskedAddressExpiry(dates.map((expiresAt, id) => ({ id: `${id}`, email: "", enabled: true, createdAt: "", expiresAt, details: null })), now);
+  expect(expiring()).toBe(false);
+  expect(expiring(null, "2026-12-23T09:00:00Z")).toBe(false);
+  expect(expiring("2026-12-23T09:00:00Z", "2026-12-23T12:00:00Z", "2026-12-23T11:00:00Z")).toBe(3_600_000);
+  expect(expiring("2026-12-23T10:00:00.010Z")).toBe(1_000);
+  expect(expiring("2027-12-23T10:00:00Z")).toBe(86_400_000);
 });
 
 it("names the last day of an address in the user's own time zone", () => {

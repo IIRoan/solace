@@ -29,6 +29,7 @@ export const MASKED_ADDRESS_LABELS = {
   expiresDetail: "Mail is refused after it expires. You can't change this later.",
   unreadable: "This label can't be opened on this device, so it can't be changed here.",
   missing: "This address isn't in your list.",
+  createdNotLoaded: "Your address was created, but it couldn't be loaded",
   copied: "Address copied",
   copyFailed: "Couldn't copy the address.",
   createFailed: "Couldn't create the address. Try again.",
@@ -108,6 +109,23 @@ export function validateMaskedAddressDraft(
       ? { note: `Use ${MASKED_ADDRESS_LIMITS.note} characters or fewer.` }
       : {}),
   };
+}
+
+/** Lays only the fields edited here over what is stored now, so an edit made meanwhile on another device survives. */
+export function mergeMaskedAddressDraft(
+  stored: MaskedAddressDraft,
+  opened: MaskedAddressDraft,
+  draft: MaskedAddressDraft,
+): MaskedAddressDraft {
+  const merge = (field: keyof MaskedAddressDraft) =>
+    draft[field].trim() === opened[field] ? stored[field] : draft[field];
+  return { label: merge("label"), note: merge("note") };
+}
+
+/** How long until the next address in the list expires, at most a day; false when none will. */
+export function nextMaskedAddressExpiry(addresses: readonly MaskedAddress[], now: number): number | false {
+  const waits = addresses.flatMap(({ expiresAt }) => (expiresAt ? [Date.parse(expiresAt) - now] : [])).filter((wait) => wait > 0);
+  return waits.length > 0 && Math.min(DAY_MS, Math.max(1_000, Math.min(...waits)));
 }
 
 export async function sealMaskedAddressDetails(

@@ -355,6 +355,7 @@ export function ComposeForm({
     composeMode,
     composeReplySource,
     composeDraftFrom,
+    composeAnswersMasked,
     quotedAttachments,
     requestComposeClose,
     plainTextMode,
@@ -476,6 +477,7 @@ export function ComposeForm({
     fromEmail,
     message: composeReplySource,
     draftFrom: composeDraftFrom,
+    draftAnswersMasked: composeAnswersMasked,
   });
   // Only finished addresses count, so the status does not flicker while an address is typed.
   const finishedRecipients = recipientEmails.filter(isValidEmailAddress);

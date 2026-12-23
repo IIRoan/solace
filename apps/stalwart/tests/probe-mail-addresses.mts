@@ -17,16 +17,34 @@ import {
   MASKED_ADDRESS_USING,
 } from "../../../packages/calendar-core/src/mail-masked-addresses.ts";
 import { isMaskedMailAddress } from "../../../packages/calendar-core/src/mail-sender.ts";
+import { getOriginalRecipient, type MailSimpleLoginFields } from "../../../packages/calendar-core/src/mail-simplelogin.ts";
 import type { JmapMethodCallLike } from "../../../packages/calendar-core/src/mail-server-policy.ts";
 import { CORE, getSession, jmapClient, MAIL, PASSWORD, waitUntil, withTarget } from "./probe-subject-search.mts";
 
 const SUBMISSION = "urn:ietf:params:jmap:submission";
 const LIMIT = 100;
-const EXPIRES_IN_MS = 9_000;
+const EXPIRES_IN_MS = 12_000;
+const SCHEDULED_IN_MS = 4_000;
 const ALEX = "alex@solace.test";
 const MIRA = "mira@solace.test";
 
 type Masked = { id: string; email: string; enable: boolean; expiresAt: string | null };
+type Message = MailSimpleLoginFields & {
+  subject: string;
+  from: { email: string }[];
+  to: { email: string }[];
+  keywords: Record<string, boolean>;
+  "header:Return-Path:asRaw": string;
+};
+const MESSAGE_PROPERTIES = [
+  "subject",
+  "from",
+  "to",
+  "keywords",
+  "header:Return-Path:asRaw",
+  "header:Delivered-To:asAddresses:all",
+  "header:X-Original-To:asAddresses:all",
+];
 type SetResult = {
   created?: Record<string, { id: string }>;
   updated?: Record<string, unknown>;
@@ -79,10 +97,10 @@ async function openMailbox(base: string, user: string) {
   const messages = async (role: string) => {
     const [, { list }] = await jmap(
       ["Email/query", { accountId, filter: { inMailbox: mailbox(role) } }],
-      ["Email/get", { accountId, "#ids": { resultOf: "0", name: "Email/query", path: "/ids" }, properties: ["subject", "from", "to", "header:Return-Path:asRaw"] }],
+      ["Email/get", { accountId, "#ids": { resultOf: "0", name: "Email/query", path: "/ids" }, properties: MESSAGE_PROPERTIES }],
     );
     // Exactly the properties asked for above.
-    return list as unknown as { subject: string; from: { email: string }[]; to: { email: string }[]; "header:Return-Path:asRaw": string }[];
+    return list as unknown as Message[];
   };
   const received = (subject: string) =>
     waitUntil(async () => {
@@ -127,7 +145,10 @@ async function probePlusAddresses(alex: Mailbox, mira: Mailbox) {
     onMoveError: () => undefined,
   });
   const undone = (await alex.messages("drafts")).find((entry) => entry.subject === "plus held");
-  await alex.send("plus scheduled", MIRA, { ...plus, hold: { forSeconds: 2 }, submissionToken: "b".repeat(32) });
+  const releaseAt = Math.ceil((Date.now() + SCHEDULED_IN_MS) / 1000) * 1000;
+  await alex.send("plus scheduled", MIRA, { ...plus, hold: { until: new Date(releaseAt).toISOString().replace(".000", "") }, submissionToken: "b".repeat(32) });
+  const waiting = (await alex.messages("sent")).find((entry) => entry.subject === "plus scheduled");
+  const early = (await mira.messages("inbox")).some((entry) => entry.subject === "plus scheduled") && Date.now() < releaseAt;
   const scheduled = await mira.received("plus scheduled");
 
   const refusal = (from: string) =>
@@ -136,13 +157,19 @@ async function probePlusAddresses(alex: Mailbox, mira: Mailbox) {
       (error: Error) => error.message,
     );
   await mira.send("reply to plus", "Alex+Orders@solace.test");
+  await mira.send("plus by bcc", MIRA, { bcc: [plus.fromEmail] });
   return {
     fromAndReturnPathMatch: delivered.from[0]?.email === plus.fromEmail && delivered["header:Return-Path:asRaw"].trim() === `<${plus.fromEmail}>`,
     heldCanBeUndone: canceled === "canceled" && undone?.from[0]?.email === plus.fromEmail,
-    scheduledKeepsSender: scheduled.from[0]?.email === plus.fromEmail,
+    scheduledKeepsSender:
+      !early &&
+      scheduled.from[0]?.email === plus.fromEmail &&
+      Object.keys(waiting?.keywords ?? {}).some((keyword) => keyword.startsWith("$solace-scheduled-")),
     unownedRefused: (await Promise.all(["mira+x@solace.test", "nobody@solace.test"].map(refusal))).every((message) => message.includes("won't send from")),
     refusedLeavesNothing: (await alex.messages("drafts")).every((entry) => entry.subject !== "unowned"),
     noIdentityLeftBehind: (await alex.identityEmails()).join() === ALEX,
+    serverNotesPlusAddress: getOriginalRecipient(await alex.received("plus by bcc")) === plus.fromEmail,
+    serverNotesNothingForTheMailbox: getOriginalRecipient(delivered) === null,
     replyArrives: (await alex.received("reply to plus")).to[0]?.email.toLowerCase() === plus.fromEmail,
   };
 }
@@ -165,8 +192,10 @@ async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, deleteAlex: ()
   const enable = (enabled: boolean) => alex.masked<SetResult>(buildMaskedAddressUpdateCall(alex.accountId, plain, { enabled }));
 
   await mira.send("masked on", address);
+  await mira.send("masked by bcc", MIRA, { bcc: [address] });
   await mira.send("expiring on", expiringAddress);
   const delivered = await alex.received("masked on");
+  const blind = await alex.received("masked by bcc");
   await alex.received("expiring on");
   await enable(false);
   const disabledRefused = await mira.refused("masked off", address);
@@ -201,6 +230,7 @@ async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, deleteAlex: ()
   return {
     clientRecognisesAddress: isMaskedMailAddress(address) && isMaskedMailAddress(expiringAddress),
     toNamesMaskedAddress: delivered.to[0]?.email === address,
+    serverNotesMaskedAddress: getOriginalRecipient(blind) === address && getOriginalRecipient(delivered) === address,
     disabledNotDelivered: disabledRefused && !subjects.includes("masked off"),
     expiredNotDelivered: expiredRefused && !subjects.includes("expiring off"),
     deletedNotDelivered: deletedRefused && !subjects.includes("masked deleted"),

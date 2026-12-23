@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import {
+  answersMaskedAddress,
   getSenderNotice,
   getSimpleLoginComposeNotice,
   listMailSenders,
@@ -71,10 +72,12 @@ export function ComposeRecipientFields({
     fromEmail: composeContext?.fromEmail,
     message: answered,
     draftFrom: mode === "draft" ? sourceMessage?.from?.[0]?.email : null,
+    draftAnswersMasked: mode === "draft" && answersMaskedAddress(identities, sourceMessage),
   });
-  // From stays with Cc and Bcc unless this message has a sender beyond the usual ones to choose or explain.
+  // From stays with Cc and Bcc unless this message was saved with one, or has a sender beyond the usual ones to choose or explain.
   const showFrom =
     showCcBcc ||
+    mode === "draft" ||
     senderNotice !== null ||
     listMailSenders(identities, composeContext?.identityId, answered).length > identities.length;
   const parsedRecipients = validateComposeRecipients({ to, cc, bcc });

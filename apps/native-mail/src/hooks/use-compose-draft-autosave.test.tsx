@@ -52,6 +52,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
       body: "Meet at the harbour",
       htmlBody: "",
       identityId: "identity-1",
+      answersMasked: true,
       draftId: "draft-1",
       setDraftId: () => undefined,
       setDraftSaveStatus: () => undefined,
@@ -93,6 +94,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
         subject: "Plans",
         ciphertext: { blobId: "sealed-draft", size: ARMORED.length },
         previousDraftId: "draft-1",
+        answersMasked: true,
       }),
     );
     expect(JSON.stringify(saved)).not.toContain("harbour");
