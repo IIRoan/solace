@@ -71,7 +71,7 @@ function VisibilityToggle({
   );
 }
 
-function MoveButton({
+export function MoveButton({
   direction,
   name,
   onMove,

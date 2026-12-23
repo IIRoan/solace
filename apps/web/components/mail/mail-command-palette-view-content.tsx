@@ -25,7 +25,9 @@ import {
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
+import { MailRulesPanel } from "./mail-rules-panel";
 import { MailSettingsHub } from "./mail-settings-hub";
+import { SenderListsPanel } from "./sender-lists-panel";
 import { MailTemplatesPanel } from "./mail-templates-panel";
 import { MailSignaturesPanel } from "./mail-signatures-panel";
 import { VacationReplySettingsPanel } from "./vacation-reply-settings-panel";
@@ -417,6 +419,14 @@ function MailPreferencesViewContent(props: MailPreferencesViewContentProps) {
   const Panel = BACK_ONLY_PANELS[currentView];
   if (Panel) {
     return <Panel goBack={goBack} identities={props.identities} />;
+  }
+
+  if (currentView === "mail-senders") {
+    return <SenderListsPanel goBack={goBack} connection={props.mailConnection} userId={props.userId} />;
+  }
+
+  if (currentView === "mail-rules") {
+    return <MailRulesPanel goBack={goBack} connection={props.mailConnection} userId={props.userId} />;
   }
 
   if (currentView === "auto-reply") {

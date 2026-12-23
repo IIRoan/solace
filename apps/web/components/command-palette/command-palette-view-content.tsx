@@ -247,6 +247,8 @@ export function CommandPaletteViewContent({
   if (
     currentView === "mail-writing" ||
     currentView === "mail-signatures" ||
+    currentView === "mail-senders" ||
+    currentView === "mail-rules" ||
     currentView === "mail-auto-reply"
   ) {
     return (

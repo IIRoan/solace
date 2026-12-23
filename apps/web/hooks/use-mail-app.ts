@@ -63,6 +63,8 @@ import {
   hasComposeHtmlBody,
   resolveOutgoingComposeBodies,
   htmlHasUnhydratedInlinePlaceholders,
+  isSealedMailboxName,
+  openMailboxNames,
 } from "@workspace/calendar-core";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
@@ -94,6 +96,7 @@ import {
   ensureMailOpenPrefetch,
 } from "@/lib/mail/mail-open-prefetch";
 import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
+import { getMailboxNameCipher } from "@/lib/mail/mailbox-name-cipher";
 import {
   loadMailVaultBackup,
   openMailVaultBackup,
@@ -338,6 +341,7 @@ export function useMailApp() {
   const attachmentHoverPreviewCacheRef = useRef(new Map<MailAttachment, MailAttachmentHoverPreview>());
   const attachmentHoverPreviewUrlsRef = useRef<Set<string>>(new Set());
   const activeMailboxRef = useRef<ActiveMailboxState | null>(null);
+  const syncQueueRef = useRef(Promise.resolve());
   const keywordReconciliation = useMailKeywordReconciliation({
     accountId: activeMailbox
       ? getPrimaryMailAccountId(activeMailbox.session)
@@ -3209,6 +3213,25 @@ export function useMailApp() {
     }
   };
 
+  /** A sync carries folder names as the server stores them, so they are opened before the list shows them. */
+  const applySyncResult = async (result: MailSyncResponse) => {
+    const { records } = result.mailbox;
+    if (!records.some(({ name }) => isSealedMailboxName(name))) {
+      handleRealtimeSync(result);
+      return;
+    }
+    const cipher = await getMailboxNameCipher().catch(() => null);
+    const opened = await openMailboxNames(records, cipher).catch(() => openMailboxNames(records, null));
+    handleRealtimeSync({ ...result, mailbox: { ...result.mailbox, records: opened } });
+  };
+
+  /** One after another, because opening a name takes time and a newer sync must not be applied before an older one. */
+  const handleSyncResult = (result: MailSyncResponse): Promise<void> => {
+    const applied = syncQueueRef.current.then(() => applySyncResult(result));
+    syncQueueRef.current = applied.catch(() => undefined);
+    return applied;
+  };
+
   const handleManualRefresh = async () => {
     if (!activeMailbox?.selectedMailboxId || isRefreshing) return;
     const mailboxId = activeMailbox.selectedMailboxId;
@@ -3270,7 +3293,7 @@ export function useMailApp() {
 
       if (accountId) {
         const result = await mailDemoApiService.syncAccount(accountId);
-        handleRealtimeSync(parseMailSyncResponse(result));
+        await handleSyncResult(parseMailSyncResponse(result));
       }
     };
     setIsRefreshing(true);
@@ -3287,7 +3310,7 @@ export function useMailApp() {
   useMailRealtime({
     accountId: realtimeAccountId,
     enabled: Boolean(activeMailbox && session?.user),
-    onSync: handleRealtimeSync,
+    onSync: handleSyncResult,
   });
 
   const handleDisconnect = async () => {

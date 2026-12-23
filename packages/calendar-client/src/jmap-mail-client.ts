@@ -7,12 +7,16 @@ import {
   toJmapTextQuery,
   isJmapServerUnavailable,
   reportReachability,
+  applyMailFilterChange,
+  assertMailFiltersSet,
   assertSuccessfulJmapResponses,
   assertVacationResponseSet,
   buildBearerAuthHeader,
   buildEmailDestroyMethodCall,
   buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
+  buildMailFiltersGetCalls,
+  buildMailFiltersSetCalls,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
@@ -28,9 +32,14 @@ import {
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  MAIL_FILTERS_OTHER_SCRIPT,
+  MAIL_FILTERS_USING,
+  MailFilterError,
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
+  parseMailFilterFolders,
+  parseMailFilters,
   parseVacationResponseGet,
   resolveMailboxSearchPageSize,
   resolveMailServerPolicy,
@@ -54,6 +63,8 @@ import {
   type JmapPgpMimeCiphertext,
   type JmapSession,
   type MailboxNameCipher,
+  type MailFilterChange,
+  type MailFilters,
   type MailServerPolicy,
   type MailServerPolicyConfig,
   type ScheduledMailSend,
@@ -714,6 +725,43 @@ export abstract class JmapMailClient {
     assertVacationResponseSet(
       this.getMethodResult<unknown>(envelope, "VacationResponse/set"),
     );
+  }
+
+  /** Sender lists and rules in the order the server applies them. */
+  async getMailFilters(session: JmapSession): Promise<MailFilters> {
+    const accountId = this.requirePrimaryAccountId(session);
+    return this.sendMailFilterCalls(session, accountId, []);
+  }
+
+  private async sendMailFilterCalls(
+    session: JmapSession,
+    accountId: string,
+    calls: JmapMethodCallLike[],
+  ): Promise<MailFilters> {
+    const cipher = await this.getMailboxNameCipher().catch(() => null);
+    const envelope = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
+    const responses = envelope.methodResponses ?? [];
+    assertMailFiltersSet(calls, responses);
+    const { list, state } = parseMailFilterFolders(responses);
+    return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
+  }
+
+  /** Applies one change to what the server holds now, not to what a screen loaded earlier, and returns the result. */
+  async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const save = async (): Promise<MailFilters> => {
+      const current = await this.getMailFilters(session);
+      if (current.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
+      let stored = current;
+      for (const calls of buildMailFiltersSetCalls(accountId, current, applyMailFilterChange(current, change))) {
+        stored = await this.sendMailFilterCalls(session, accountId, calls);
+      }
+      return stored;
+    };
+    return save().catch((error: unknown) => {
+      if (error instanceof MailFilterError && error.retry) return save();
+      throw error;
+    });
   }
 
   private emailQuery(
