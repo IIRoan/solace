@@ -196,7 +196,7 @@ function ToastItem({
           styles.card,
           animatedStyle,
           {
-            backgroundColor: theme.colors.card,
+            backgroundColor: theme.colors.popover,
             borderColor: theme.colors.border,
             borderRadius: theme.borderRadius.xl,
             ...Platform.select({

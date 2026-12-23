@@ -164,6 +164,25 @@ describe("DialogContent", () => {
     expect(footer?.querySelector("button")?.textContent).toBe("Cancel");
   });
 
+  it("draws no empty action bar when the details bring their own actions", () => {
+    act(() => {
+      root.render(
+        <Dialog open>
+          <ConfirmationDialogContent
+            title="Save a recovery kit"
+            description="Enter your password."
+            details={<button type="button">Create</button>}
+          />
+        </Dialog>,
+      );
+    });
+
+    expect(document.querySelector("[data-slot='dialog-footer']")).toBeNull();
+    expect(
+      document.querySelector("[data-slot='dialog-body']")?.className,
+    ).toContain("max-sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))]");
+  });
+
   it("uses the dedicated spotlight animation instead of generic transform classes", () => {
     act(() => {
       root.render(

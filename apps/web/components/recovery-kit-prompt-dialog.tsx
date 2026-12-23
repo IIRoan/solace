@@ -3,40 +3,40 @@
 import { useState } from "react";
 import {
   RECOVERY_KEY_ONCE_NOTICE,
-  RECOVERY_KIT_FIRST_RUN_NOTICE,
+  RECOVERY_KIT_FIRST_RUN_NOTICE_WEB,
 } from "@workspace/calendar-core/product-info";
 import {
+  ConfirmationDialogContent,
   Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
 } from "@workspace/ui/components/ui/dialog";
 import { RecoveryKitSettings } from "@/components/command-palette/recovery-kit-settings";
 import { setNewAccount } from "@/lib/new-account";
+
+function focusPassword(event: Event) {
+  event.preventDefault();
+  if (event.currentTarget instanceof HTMLElement) {
+    event.currentTarget.querySelector("input")?.focus();
+  }
+}
 
 /** Closes only from its own buttons, because the recovery key inside is shown once. */
 export function RecoveryKitPromptDialog() {
   const [isCreated, setIsCreated] = useState(false);
   return (
     <Dialog open>
-      <DialogContent
-        showClose={false}
-        className="w-[calc(100dvw-1rem)] sm:w-auto sm:max-w-md"
-      >
-        <DialogHeader>
-          <DialogTitle>Save a recovery kit</DialogTitle>
-          <DialogDescription>
-            {isCreated ? RECOVERY_KEY_ONCE_NOTICE : RECOVERY_KIT_FIRST_RUN_NOTICE}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="px-5 pb-5">
+      <ConfirmationDialogContent
+        title="Save a recovery kit"
+        description={
+          isCreated ? RECOVERY_KEY_ONCE_NOTICE : RECOVERY_KIT_FIRST_RUN_NOTICE_WEB
+        }
+        onOpenAutoFocus={focusPassword}
+        details={
           <RecoveryKitSettings
             onClose={() => setNewAccount(null)}
             onCreated={() => setIsCreated(true)}
           />
-        </div>
-      </DialogContent>
+        }
+      />
     </Dialog>
   );
 }

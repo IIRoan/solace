@@ -94,6 +94,9 @@ it("waits for the new account's keys, then goes away for good on Not now", async
   expect(dialog()).toBeNull();
   await unlock();
   expect(dialog()?.textContent).toContain("Save a recovery kit");
+  expect(dialog()?.textContent).toContain("later in Settings, under Privacy and security.");
+  expect(dialog()?.querySelector("[data-slot='dialog-body']")).not.toBeNull();
+  expect(document.activeElement).toBe(document.querySelector("input[type='password']"));
 
   await act(async () => button("Not now")?.click());
   expect(dialog()).toBeNull();

@@ -46,6 +46,9 @@ async function saveKit(security: Locator, action: string, invitePassword: string
   const recoveryKey = (await shown.textContent())?.trim() ?? "";
   expect(recoveryKey.startsWith("SR2-")).toBe(true);
   expect(recoveryKey.slice(4).replaceAll("-", "")).toHaveLength(58);
+  // The key wraps between its groups, and selecting it still gives one string.
+  await shown.click();
+  expect(await security.page().evaluate(() => getSelection()?.toString())).toBe(recoveryKey);
   if (action === "New recovery kit") {
     await expectNoSeriousViolations(security.page(), "security-recovery-kit");
   }
@@ -166,6 +169,8 @@ test("deleting an account asks for its password and removes the account", async 
   await confirm.click();
   await page.waitForURL((url) => url.pathname === "/", { timeout: 60_000 });
   await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByRole("button", { name: "Close toast" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect
     .poll(() => localAccountState(page))
     .toEqual({ devices: 0, databases: [], mailSettings: [] });

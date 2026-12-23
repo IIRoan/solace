@@ -30,13 +30,20 @@ export const RECOVERY_KIT_NOTICE =
 export const RECOVERY_KIT_RENEWAL_NOTICE =
   "Your previous recovery kit no longer works. Create a new kit and save it somewhere safe.";
 
-/** Shown once after sign-up, before the kit can be created. */
-export const RECOVERY_KIT_FIRST_RUN_NOTICE =
-  "Solace can't unlock your encrypted data if you forget your password. A recovery kit can. You can also create one later in Settings, under Security.";
+/** Where recovery kits are: native and web give that settings page different names. */
+const KIT_PAGE = "Settings, under Security.";
+const KIT_PAGE_WEB = "Settings, under Privacy and security.";
 
+const FIRST_RUN =
+  "Solace can't unlock your encrypted data if you forget your password. A recovery kit can. You can also create one later in";
+/** Shown once after sign-up, before the kit can be created. */
+export const RECOVERY_KIT_FIRST_RUN_NOTICE = `${FIRST_RUN} ${KIT_PAGE}`;
+export const RECOVERY_KIT_FIRST_RUN_NOTICE_WEB = `${FIRST_RUN} ${KIT_PAGE_WEB}`;
+
+const KIT_USED = "Your recovery kit was used up. Create a new one in";
 /** After a recovery the used kit is gone, so the next sign-in asks for a new one. */
-export const RECOVERY_KIT_USED_NOTICE =
-  "Your recovery kit was used up. Create a new one in Settings, under Security.";
+export const RECOVERY_KIT_USED_NOTICE = `${KIT_USED} ${KIT_PAGE}`;
+export const RECOVERY_KIT_USED_NOTICE_WEB = `${KIT_USED} ${KIT_PAGE_WEB}`;
 
 /** What deleting an account removes, beside the password both apps ask for first. */
 export const DELETE_ACCOUNT_NOTICE =

@@ -162,6 +162,15 @@ describe.each([
     expect(contrast(vars, fg, bg, "--background")).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("sets the signed-out notice apart from the page and keeps its text at 4.5:1", () => {
+    const tint = /bg-accent\/(\d+)/.exec(readFileSync(join(REPO, "apps/web/components/auth-notice.tsx"), "utf8"));
+    const page = parseColor(resolve(vars, "--background"), vars);
+    const [r, g, b] = parseColor(resolve(vars, "--accent"), vars);
+    const surface = composite([r, g, b, Number(tint?.[1]) / 100], page);
+    expect(ratio(surface, page)).toBeGreaterThanOrEqual(1.2);
+    expect(ratio(parseColor(resolve(vars, "--foreground"), vars), surface)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it.each(cases(WEB_NON_TEXT))("%s on %s reaches 3:1 (1.4.11)", (fg, bg) => {
     expect(contrast(vars, fg, bg, "--background")).toBeGreaterThanOrEqual(3);
   });

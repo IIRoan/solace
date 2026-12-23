@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useReducer } from "react";
+import { Fragment, useId, useReducer } from "react";
 import { Copy, Download, Printer } from "lucide-react";
 import {
   RECOVERY_KIT_NOTICE,
@@ -180,9 +180,18 @@ function ShownKit({
       </h3>
       <p
         aria-label="Recovery key"
-        className="select-all break-all rounded-lg bg-muted px-3 py-3 text-center font-mono text-[15px] tracking-wide text-foreground ring-1 ring-inset ring-border/70"
+        className="select-all rounded-lg bg-muted px-3 py-3 text-center font-mono text-[15px] tracking-wide text-foreground ring-1 ring-inset ring-border/70"
       >
-        {recoveryKey}
+        {recoveryKey.split("-").map((group, index) => (
+          <Fragment key={`${index}-${group}`}>
+            {index > 0 ? (
+              <>
+                -<wbr />
+              </>
+            ) : null}
+            {group}
+          </Fragment>
+        ))}
       </p>
       <p className="mt-2 text-[13px] leading-[1.4] text-muted-foreground">
         {RECOVERY_KIT_NOTICE}
@@ -201,7 +210,7 @@ function ShownKit({
           Print
         </PaletteButton>
       </div>
-      <label className="mt-3 flex items-start gap-2 text-[13px] text-foreground">
+      <label className="mt-3 flex cursor-pointer items-center gap-2 text-[13px] text-foreground max-md:min-h-11">
         <Checkbox
           checked={saved}
           onCheckedChange={(value) =>

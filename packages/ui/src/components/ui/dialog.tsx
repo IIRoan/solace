@@ -183,7 +183,7 @@ function DialogDescription({
   );
 }
 
-/** Keep the heading and details in one padded scroll region, with the actions in reach. */
+/** Keep the heading and details in one padded scroll region, with the actions in reach; details that bring their own actions pass none. */
 function ConfirmationDialogContent({
   title,
   description,
@@ -196,7 +196,7 @@ function ConfirmationDialogContent({
   details?: React.ReactNode;
   /** Set it to start in a field; `autoFocus` is lost when the dialog opens over another one. */
   onOpenAutoFocus?: DialogContentProps["onOpenAutoFocus"];
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   return (
     <DialogContent
@@ -212,7 +212,10 @@ function ConfirmationDialogContent({
         role="region"
         aria-label="Confirmation details"
         tabIndex={0}
-        className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm wrap-anywhere focus-visible:-outline-offset-4"
+        className={cn(
+          "min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm wrap-anywhere focus-visible:-outline-offset-4",
+          !children && "max-sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))]",
+        )}
       >
         <DialogHeader className="gap-2 p-0 text-left">
           <DialogTitle className="text-balance">{title}</DialogTitle>
@@ -222,14 +225,16 @@ function ConfirmationDialogContent({
         </DialogHeader>
         {details}
       </div>
-      <DialogFooter
-        className={cn(
-          "shrink-0 sm:flex-wrap max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]",
-          "[&>button]:h-auto [&>button]:min-h-11 [&>button]:whitespace-normal sm:pointer-fine:[&>button]:min-h-9",
-        )}
-      >
-        {children}
-      </DialogFooter>
+      {children ? (
+        <DialogFooter
+          className={cn(
+            "shrink-0 sm:flex-wrap max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]",
+            "[&>button]:h-auto [&>button]:min-h-11 [&>button]:whitespace-normal sm:pointer-fine:[&>button]:min-h-9",
+          )}
+        >
+          {children}
+        </DialogFooter>
+      ) : null}
     </DialogContent>
   );
 }
