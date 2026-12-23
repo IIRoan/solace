@@ -208,7 +208,7 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
   it("the private gate refuses a password sent as a token", async () => {
     const login = Buffer.from("ada@solace.test:derived-password").toString("base64");
     const seen = upstream.requests.length;
-    for (const Authorization of [`Bearer ${login}`, `bearer   ${login}`, `Bearer\t${login}`]) {
+    for (const Authorization of [`Bearer ${login}`, `bearer   ${login}`, `Bearer\t${login}`, `Bearer\tx ${login}`, `Bearer\tBasic ${login}`]) {
       assert.equal(await request("/jmap/session", { headers: { Authorization } }), 401, Authorization);
     }
     assert.equal(upstream.requests.length, seen);
