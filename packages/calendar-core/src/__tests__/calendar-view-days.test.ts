@@ -126,9 +126,9 @@ describe("getCalendarWeekNumber", () => {
       getCalendarWeekNumber(addDays(firstDay, week * 7)),
     );
 
-  it("gives the week holding 1 January number 53 when its Thursday is in the old year", () => {
+  it("counts the week holding 1 January to the old year when its Thursday is in December", () => {
     expect(numbers(new Date(2026, 11, 21), 3)).toEqual([52, 53, 1]);
-    expect(numbers(new Date(2020, 11, 21), 3)).toEqual([52, 53, 1]);
+    expect(numbers(new Date(2021, 11, 20), 3)).toEqual([51, 52, 1]);
   });
 
   it("gives the last days of December number 1 when their Thursday is in the new year", () => {
