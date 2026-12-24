@@ -1171,6 +1171,12 @@ export abstract class JmapMailClient {
     });
   }
 
+  /** The sealed copy of a scheduled send, by the keyword it carries; empty when it has none. */
+  async findScheduledCopy(session: JmapSession, submissionId: string): Promise<string> {
+    const sends = await this.listScheduledSends(session);
+    return sends.find((send) => send.submissionId === submissionId)?.emailId ?? "";
+  }
+
   async saveDraft(session: JmapSession, input: JmapDraft): Promise<string> {
     await this.syncMailServerPolicy(session);
 

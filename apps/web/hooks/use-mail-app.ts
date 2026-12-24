@@ -377,6 +377,8 @@ export function useMailApp() {
       ),
   );
   const composeSendInFlightRef = useRef(false);
+  /** The draft clicked last, and the compose session it may open in. */
+  const openingDraftRef = useRef<{ composeSessionId: string } | null>(null);
   const quickReplySendInFlightRef = useRef(false);
   const quickReplyScopeRef = useRef<{ messageId: string; scope: string } | null>(null);
   const [quickReplyLifetime] = useState(createMailSendScopeLifetime);
@@ -1994,29 +1996,29 @@ export function useMailApp() {
       announceRefusedRecipients(sendResult);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
       const announceSent = () => {
-        if (!isMailSendHeld(hold, Date.now()) || !sendResult.emailId) {
+        if (!isMailSendHeld(hold, Date.now())) {
           toast(sentMessage);
           return;
         }
         if ("until" in hold) {
           queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
         }
+        const { submissionId } = sendResult;
+        let copyEmailId = sendResult.emailId;
         announceHeldSend({
           hold,
-          submissionId: sendResult.submissionId,
+          submissionId,
           sentMessage,
           timezone: resolveTimezone(settings?.timezone),
           timeFormat,
-          cancel: () =>
-            mailbox.client.cancelHeldSubmission(mailbox.session, {
-              submissionId: sendResult.submissionId,
-              copyEmailId: sendResult.emailId,
-              draftsMailboxId,
-            }),
+          cancel: async () => {
+            copyEmailId = copyEmailId || (await mailbox.client.findScheduledCopy(mailbox.session, submissionId));
+            return mailbox.client.cancelHeldSubmission(mailbox.session, { submissionId, copyEmailId, draftsMailboxId });
+          },
           moveToDrafts: () =>
-            mailbox.client.moveCanceledSendToDrafts(mailbox.session, { copyEmailId: sendResult.emailId, draftsMailboxId }),
+            mailbox.client.moveCanceledSendToDrafts(mailbox.session, { copyEmailId, draftsMailboxId }),
           onCanceled: () => {
-            getMailComposeBridge()?.restoreDraft(draft, sendResult.emailId);
+            getMailComposeBridge()?.restoreDraft(draft, copyEmailId || null);
             queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
           },
         });
@@ -2240,6 +2242,8 @@ export function useMailApp() {
     if (!activeMailbox) return;
     const bridge = getMailComposeBridge();
     if (!bridge) return;
+    const opening = { composeSessionId: bridge.getComposeSessionId() };
+    openingDraftRef.current = opening;
 
     let draft = message;
     if (!messageHasLoadedBody(message)) {
@@ -2293,6 +2297,8 @@ export function useMailApp() {
       toast.error(draftSizeError);
       return;
     }
+    // A draft that was still loading never replaces what was opened meanwhile.
+    if (openingDraftRef.current !== opening || bridge.getComposeSessionId() !== opening.composeSessionId) return;
     setSelectedMessageId(null);
     bridge.openDraftEditor(draft, overrides);
   };

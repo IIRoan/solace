@@ -983,8 +983,10 @@ async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent
           return refuseSend(message, context, copies.map((email) => email.id), refusals);
         }
         const emails = await findAttemptEmails(message, context).catch(() => []);
-        const stored = context.attempt.hasSentCopy ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
-        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals), ...scheduledRelease(receipt) };
+        // The server already destroyed the submitted email of a message that has a sealed copy.
+        const { hasSentCopy } = context.attempt;
+        const stored = emails.find((email) => (email.id === receipt.emailId) !== hasSentCopy);
+        return { emailId: stored?.id ?? (hasSentCopy ? "" : receipt.emailId), threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals), ...scheduledRelease(receipt) };
       }
     }
     if (!page.ids.length || position + page.ids.length >= page.total) break;
@@ -1335,6 +1337,7 @@ export async function moveCanceledJmapCopyToDrafts(input: {
 export async function cancelHeldJmapSubmission(
   input: HeldSubmissionContext & {
     submissionId: string;
+    /** Empty when no copy was found, so there is none to move. */
     copyEmailId: string;
     draftsMailboxId: string;
     onMoveError: (error: unknown) => void;
@@ -1347,6 +1350,7 @@ export async function cancelHeldJmapSubmission(
   if (!result.success) throw findJmapResponseError(canceled, "Cancel send") ?? new Error("Could not cancel the send.");
   if (result.data.notUpdated?.[input.submissionId]?.type === "cannotUnsend") return "sent";
   if (!result.data.updated || !(input.submissionId in result.data.updated)) throw new Error("Could not cancel the send.");
+  if (!input.copyEmailId) return "canceled";
   return moveCanceledJmapCopyToDrafts(input).then(
     () => "canceled" as const,
     (error: unknown) => {

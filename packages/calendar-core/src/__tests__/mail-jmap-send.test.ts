@@ -1648,6 +1648,13 @@ describe("held sends", () => {
     expect(context.request.mock.calls.filter(([, calls]) => calls.length > 1)).toHaveLength(1);
   });
 
+  it("never names the submitted email of a message whose sealed copy it can't find, because the server destroyed it", async () => {
+    const context = queuedWithoutAnswer();
+    const scheduled = { ...external, hold: { until: daysFromNow(0.5) } };
+    await expect(sendJmapMessage(scheduled, context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage(scheduled, context)).resolves.toMatchObject({ submissionId: "queued", emailId: "" });
+  });
+
   it("calls the earlier version of an edited message scheduled, not sent, while it waits", async () => {
     const context = queuedWithoutAnswer();
     const hold = { until: daysFromNow(3) };
@@ -1664,7 +1671,7 @@ describe("held sends", () => {
     expect(await sendJmapMessage({ ...internal, hold }, context)).not.toHaveProperty("scheduledFor");
   });
 
-  function cancel(responses: { methodResponses: JmapMethodCallLike[] }[]) {
+  function cancel(responses: { methodResponses: JmapMethodCallLike[] }[], copyEmailId = "copy") {
     const request = jest.fn<JmapRequest>(async () => {
       const next = responses.shift();
       if (!next) throw new Error("unexpected request");
@@ -1672,7 +1679,7 @@ describe("held sends", () => {
     });
     const onMoveError = jest.fn();
     const result = cancelHeldJmapSubmission({
-      submissionId: "sub", copyEmailId: "copy", draftsMailboxId: "drafts", mailAccountId: "acc", submissionAccountId: "acc", request, onMoveError,
+      submissionId: "sub", copyEmailId, draftsMailboxId: "drafts", mailAccountId: "acc", submissionAccountId: "acc", request, onMoveError,
     });
     return { result, request, onMoveError };
   }
@@ -1687,6 +1694,15 @@ describe("held sends", () => {
     expect(request.mock.calls[1][1]).toEqual([["Email/set", {
       accountId: "acc", update: { copy: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"]]);
+  });
+
+  it("cancels a send without a known copy, with nothing to move", async () => {
+    const { result, request, onMoveError } = cancel([
+      { methodResponses: [["EmailSubmission/set", { updated: { sub: null } }, "c1"]] },
+    ], "");
+    await expect(result).resolves.toBe("canceled");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(onMoveError).not.toHaveBeenCalled();
   });
 
   it("reports too late without moving the copy", async () => {

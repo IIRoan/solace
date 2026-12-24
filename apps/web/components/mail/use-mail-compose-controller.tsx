@@ -12,6 +12,7 @@ import {
 } from "react";
 import { toast } from "@workspace/ui/lib/toast";
 import {
+  afterPaint,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
@@ -27,6 +28,7 @@ import {
   type MailtoDraft,
   type QuotedDateOptions,
 } from "@workspace/calendar-core";
+import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
 import { hasInsertedComposeImage, resetComposeInlineImages } from "@/lib/mail/compose-inline-images";
@@ -100,6 +102,8 @@ function patchAttachments(
   });
 }
 
+type RestoredDraft = { snapshot: ComposeDraft; draftId: string | null };
+
 export function useMailComposeController({
   identities,
   mailServerLimits,
@@ -117,6 +121,9 @@ export function useMailComposeController({
       selectedIdentityId: identities[0]?.id ?? null,
     }),
   );
+  const composeActive = state.isComposeOpen || state.isFullCompose;
+  // Messages coming back from an undone send never replace the one being written.
+  const [waitingRestores, setWaitingRestores] = useState<RestoredDraft[]>([]);
   const sendSessionIdRef = useRef<string | null>(null);
   const draftIdRef = useRef<string | null>(null);
   const baselineRef = useRef<ComposeSnapshot | null>(null);
@@ -408,7 +415,7 @@ export function useMailComposeController({
     applySeed(buildMailtoSeed(draft, identities, startIdentityId));
   };
 
-  const restoreDraft = (snapshot: ComposeDraft, draftId: string | null) => {
+  const openRestored = ({ snapshot, draftId }: RestoredDraft) => {
     resetDraftRefs();
     rememberPlainSwitch(snapshot);
     draftIdRef.current = draftId;
@@ -434,6 +441,27 @@ export function useMailComposeController({
       },
     });
   };
+
+  const restoreDraft = (snapshot: ComposeDraft, draftId: string | null) => {
+    if (!composeActive) {
+      openRestored({ snapshot, draftId });
+      return;
+    }
+    setWaitingRestores((queue) => [...queue, { snapshot, draftId }]);
+    toast("Your message opens when you close this one.");
+  };
+
+  const openWaitingRestore = useEffectEvent(() => {
+    const [next, ...rest] = waitingRestores;
+    if (!next) return;
+    setWaitingRestores(rest);
+    openRestored(next);
+  });
+  const restoreWaits = waitingRestores.length > 0;
+  useEffect(() => {
+    if (!composeActive && restoreWaits) return afterPaint(() => openWaitingRestore());
+  }, [composeActive, restoreWaits]);
+  useUnsavedWorkCheck(() => restoreWaits);
 
   // A mailto link from another tab's message arrives as an opaque fragment id, resolved once this tab's identities load.
   const mailtoLinkIdRef = useRef<string | null>(null);
