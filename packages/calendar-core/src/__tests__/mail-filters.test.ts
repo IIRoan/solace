@@ -96,12 +96,12 @@ describe("applyMailFilterChange", () => {
     expect(save(mine, RULE).rules[0]?.rule).toEqual(mine);
     expect(() => save(mine, { ...RULE, to: ["old@shop.example"] })).toThrow("has changed since you opened it, so your version wasn't saved");
     // The first answer got lost, so the same save arrives twice.
-    expect(save(RULE, mine)).toBe(two);
+    expect(save(RULE, mine)).toEqual(two);
   });
 
   it("adds the same rule once when its first answer got lost, and again when the first one is off", () => {
     const again: MailFilterChange = { type: "saveRule", id: null, rule: { ...RULE } };
-    expect(applyMailFilterChange(two, again)).toBe(two);
+    expect(applyMailFilterChange(two, again)).toEqual(two);
     const off = applyMailFilterChange(two, { type: "enableRule", id: "r0", enabled: false });
     expect(applyMailFilterChange(off, again).rules).toHaveLength(3);
   });
@@ -151,6 +151,11 @@ describe("saving", () => {
       [["x:MailRule/set", { accountId: "acct", create: { guard0: expect.anything(), guard1: expect.anything() }, update: {}, destroy: [] }, "r"]],
     ]);
     expect(remainingMailFilterCalls("acct", { ...stored, guards }, save, true)).toEqual([]);
+    // Saving a rule unchanged brings missing guards back too.
+    for (const same of [save, { ...save, id: "r9", opened: RULE } as const]) {
+      expect(remainingMailFilterCalls("acct", stored, same, false)).toEqual(remainingMailFilterCalls("acct", stored, save, true));
+      expect(remainingMailFilterCalls("acct", { ...stored, guards }, same, false)).toEqual([]);
+    }
     // Someone else deleted the rule since; that is not undone.
     expect(remainingMailFilterCalls("acct", EMPTY, save, true)).toEqual([]);
   });

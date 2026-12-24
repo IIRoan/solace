@@ -157,7 +157,7 @@ export function applyMailFilterChange(filters: MailFilters, change: MailFilterCh
   }
   if (change.type === "saveRule" && change.id === null) {
     // Saving again after an answer got lost must not add the same rule twice.
-    if (rules.some(({ enabled, rule }) => enabled && rule && sameMailRule(rule, change.rule))) return filters;
+    if (rules.some(({ enabled, rule }) => enabled && rule && sameMailRule(rule, change.rule))) return { ...filters, rules };
     if (rules.length >= MAIL_RULES_MAX) throw new MailFilterError(`You can keep up to ${MAIL_RULES_MAX} rules.`);
     rules.push({ id: NEW_RULE_ID, enabled: true, position: rules.length + 1, rule: change.rule });
     return { ...filters, rules };
@@ -167,7 +167,7 @@ export function applyMailFilterChange(filters: MailFilters, change: MailFilterCh
   if (!entry) return filters;
   if (change.type === "saveRule") {
     if (!entry.rule) throw new MailFilterError("This rule was made outside Solace, so it can't be changed here.");
-    if (sameMailRule(entry.rule, change.rule)) return filters;
+    if (sameMailRule(entry.rule, change.rule)) return { ...filters, rules };
     if (!sameMailRule(entry.rule, change.opened)) {
       throw new MailFilterError("This rule has changed since you opened it, so your version wasn't saved. Open it again to see the new version.");
     }
@@ -185,16 +185,18 @@ export function applyMailFilterChange(filters: MailFilters, change: MailFilterCh
   return { ...filters, rules };
 }
 
+/** The filters with a change the server already saved; one that no longer fits them is left out. */
+export function withSavedMailFilterChange(filters: MailFilters, change: MailFilterChange): MailFilters {
+  try {
+    return applyMailFilterChange(filters, change);
+  } catch {
+    return filters;
+  }
+}
+
 /** What a screen shows while changes are on their way; a rule's form stays open instead until the server has the rule. */
 export function withPendingMailFilterChanges(stored: MailFilters, pending: readonly MailFilterChange[]): MailFilters {
-  return pending.reduce((filters, change) => {
-    if (change.type === "saveRule") return filters;
-    try {
-      return applyMailFilterChange(filters, change);
-    } catch {
-      return filters;
-    }
-  }, stored);
+  return pending.filter(({ type }) => type !== "saveRule").reduce(withSavedMailFilterChange, stored);
 }
 
 /** What is left to save, worked out from what the server holds now; a saved rule is not saved again, only missing spam guards are put back. */

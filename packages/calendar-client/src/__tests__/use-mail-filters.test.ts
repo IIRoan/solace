@@ -152,6 +152,20 @@ describe("sender lists and rules on screen", () => {
     expect(waiting).toHaveLength(1);
   });
 
+  it("keeps a saved change on screen when the lists can't be read after it", async () => {
+    const { blocked, goOffline, run, screen, settle, toasts } = await setup();
+    await run(() => {
+      screen().setSender("eve@shop.test", "blocked");
+      screen().save({ type: "saveRule", id: null, rule: RULE });
+    });
+    goOffline();
+    await settle(0, undefined, false);
+    await settle(1, undefined, false);
+    expect(blocked()).toEqual(["eve@shop.test"]);
+    expect(screen().filters?.rules.at(-1)?.rule).toEqual(RULE);
+    expect(toasts.failed).not.toHaveBeenCalled();
+  });
+
   it("knows on every screen that a save is still running", async () => {
     const { run, screen, settle, show } = await setup();
     await run(() => screen().save({ type: "enableRule", id: "r1", enabled: false }));
