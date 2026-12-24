@@ -15,8 +15,8 @@ priv fn lock_target(user: str, calendar: str) needs { sql.Db } fails { solace.Ap
 }
 
 /// Stores one entry with its people and exceptions, under `parent` when it is an override.
-priv fn store(user: str, calendar: str, entry: EncryptedIcsEvent, parent: Option<str>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
-    let row = solace.events.EventRow.new(entry.id, user, calendar, entry.start, entry.end)
+priv fn store(user: str, calendar: str, entry: EncryptedIcsEvent, parent: Option<str>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let row = solace.events.EventRow.new(entry.id, user, calendar, entry.start.instant()?, entry.end.instant()?)
     row.seal(entry.encrypted_content, entry.encryption_key_version)
     row.external_id = .Some(entry.external_id.clone())
     row.all_day = entry.all_day
@@ -27,9 +27,10 @@ priv fn store(user: str, calendar: str, entry: EncryptedIcsEvent, parent: Option
     let people = entry.participants.clone() ?? []
     if !people.is_empty() { let _ = solace.events.sync_participants(entry.id, people, .None)? }
     let excluded = entry.excluded_dates.clone() ?? []
-    insert_exceptions([Exception { parent_event_id: entry.id.clone(), exception_date: at, kind: "deleted", modified_event_id: .None } for at in excluded])?
+    insert_exceptions([Exception { parent_event_id: entry.id.clone(), exception_date: at.instant()?, kind: "deleted", modified_event_id: .None } for at in excluded])?
     let .Some(series) = parent else { return }
-    let .Some(date) = entry.occurrence_date else { return }
+    let .Some(given) = entry.occurrence_date else { return }
+    let date = given.instant()?
     let at = solace.now()
     let _ = sql"""
         INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, modified_event_id, created_at, updated_at)

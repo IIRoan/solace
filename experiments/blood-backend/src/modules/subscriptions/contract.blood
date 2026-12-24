@@ -166,10 +166,10 @@ pub struct EncryptedIcsEvent {
     @contract.Dto(rule: external_id) pub external_id: str,
     /// Set on an override, together with `occurrenceDate`.
     @contract.Dto(rule: external_id) pub series_external_id: Option<str>,
-    pub occurrence_date: Option<solace.Instant>,
-    @contract.Dto(rule: excluded_dates) pub excluded_dates: Option<Vec<solace.Instant>>,
-    pub start: solace.Instant,
-    pub end: solace.Instant,
+    pub occurrence_date: Option<solace.GivenInstant>,
+    @contract.Dto(rule: excluded_dates) pub excluded_dates: Option<Vec<solace.GivenInstant>>,
+    pub start: solace.GivenInstant,
+    pub end: solace.GivenInstant,
     pub all_day: bool,
     @contract.Dto(rule: solace.schemas.timezone) pub timezone: str,
     /// A recurrence rule object as JSON text.

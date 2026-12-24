@@ -27,6 +27,9 @@ export const subscriptions: Scenario = {
     const work = await ada.post("/api/calendars", { body: { encryptedName: sealed("work"), color: "teal", encryptionKeyVersion: 1 }, label: "a second calendar" })
     await ada.post("/api/subscriptions/import-ics", { body: { calendarId: String(work.body.id), encryptedEvents: [row("copy", { externalId: "ext-one" })] }, label: "the same entry in another calendar" })
     await ada.get("/api/events/invitations/by-external-id?externalId=ext-one", { label: "the first of two copies" })
+    const late = "9999-12-31T23:59:59.999Z"
+    for (const [what, extra] of Object.entries({ end: { end: late }, "excluded date": { excludedDates: [late] }, "lost occurrence": { end: late, seriesExternalId: "ext-nowhere", occurrenceDate: late }, "occurrence date": { ...moved, occurrenceDate: late } }))
+      await ada.post("/api/subscriptions/import-ics", { body: { calendarId, encryptedEvents: [row(`late ${what}`, extra)] }, label: `the last hours of the year 9999: ${what}` })
 
     const at = world.at(-60)
     const feed = async (name: string, url: string, encryptedUrl: string | null, userId = ada.userId) => {

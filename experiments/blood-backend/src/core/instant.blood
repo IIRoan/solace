@@ -209,3 +209,18 @@ impl contract.Dto for Instant {
     }
     fn write(x: Self, mut out: std.bytes.Bytes) { std.json.push_str(mut out, x.iso()) }
 }
+
+/// An instant as a request names it, read when it is stored: the schema takes a few hours more than [[Instant.parse]].
+pub struct GivenInstant { text: str }
+pub fn GivenInstant.instant(g: GivenInstant) -> Instant fails { AppError } {
+    Instant.parse(g.text) ?? { fail AppError.validation("Invalid datetime") }
+}
+impl contract.Dto for GivenInstant {
+    fn shape(mut doc: contract.Doc) -> std.json.Value { contract.Dto<Instant>.shape(mut doc) }
+    fn rule() -> contract.Rule { contract.Dto<Instant>.rule() }
+    fn read(v: Option<view std.json.Value>) -> GivenInstant fails { contract.Mismatch } {
+        let .Some(.Str { value }) = v else { fail contract.Mismatch {} }
+        GivenInstant { text: value.clone() }
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { std.json.push_str(mut out, x.text) }
+}

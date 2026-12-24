@@ -246,7 +246,7 @@ const TIES: Record<string, Tie> = {
   calendars: { alike: same("isDefault", "name"), by: ["createdAt"] },
   categories: { alike: same("name"), by: ["createdAt"] },
 }
-/** Random sequences also meet writes in the same millisecond and rows PostgreSQL moved, which fixed scenarios never do. */
+/** Random sequences also meet writes in the same millisecond, rows PostgreSQL moved and trash entries, whose SQL names no order; fixed scenarios never do. */
 const ALSO_LOOSE: Record<string, Tie> = { ...TIES, corpus: { alike: () => true, by: ["id"] }, participants: { alike: () => true, by: ["email", "eventId"] } }
 function settled(items: Json[], tie: Tie): Json[] {
   const fields = (item: Json | undefined) => (item && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, Json>) : {})
@@ -263,7 +263,7 @@ export function inOrder(value: Json, loose: boolean, key = ""): Json {
   const tie = (loose ? ALSO_LOOSE : TIES)[key]
   if (Array.isArray(value)) return (tie ? settled(value, tie) : value).map((item) => inOrder(item, loose))
   if (!value || typeof value !== "object") return value
-  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, inOrder(item, loose, loose && name === "events" && ("total" in value || "categories" in value) ? "corpus" : name)]))
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, inOrder(item, loose, loose && name === "events" && ("total" in value || "categories" in value || "exceptions" in value) ? "corpus" : name)]))
 }
 
 function decoded(type: string, bytes: Uint8Array): Json {
