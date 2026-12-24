@@ -652,6 +652,7 @@ describe("useMoveCalendarEvent", () => {
 
   it("offers no Undo for a series split in two, and never rejects when the save fails", async () => {
     show(occurrence);
+    mockApi.getEvent.mockResolvedValue({ ...event, id: "series-1" });
     mockApi.editRecurringEvent.mockResolvedValueOnce({ ...occurrence, id: "series-2" });
     void probe.drag.moveEvent({ eventId: occurrence.id, ...target, resized: true });
     await settle();

@@ -26,30 +26,41 @@ use crate::state::AppState;
 
 request_schema!(ValidateRecurrenceRequest => zod::object([("rule", recurrence_rule_schema())]).strict());
 
-/// Only an edit of the whole series can take one of its occurrences along or be an Undo of such an edit.
+/// Only an edit of the whole series can take one of its occurrences along or be an Undo of such an edit, and only a split can replace one.
 fn refine_edit_scope(body: &Value, ctx: &mut RefineCtx<'_>) {
-    if body["editScope"] == RecurrenceScope::All.as_str() {
-        return;
-    }
-    for field in ["movedOccurrence", "expectedUpdatedAt"] {
-        if body.get(field).is_some() {
-            ctx.add_issue("Only an edit of all occurrences takes this.", &[field]);
+    let all = (
+        RecurrenceScope::All,
+        "Only an edit of all occurrences takes this.",
+    );
+    let split = (
+        RecurrenceScope::ThisAndFuture,
+        "Only an edit of this and future occurrences takes this.",
+    );
+    for (field, (scope, message)) in [
+        ("movedOccurrence", all),
+        ("expectedUpdatedAt", all),
+        ("detachedEventId", split),
+    ] {
+        if body.get(field).is_some() && body["editScope"] != scope.as_str() {
+            ctx.add_issue(message, &[field]);
         }
     }
 }
 
-/// The row an Undo removes is named together with its version, for one occurrence.
+/// A whole series takes its rows along by itself; the row of one occurrence is removed only by an Undo, which names its version.
 fn refine_detached_event(query: &Value, ctx: &mut RefineCtx<'_>) {
     let has = |field: &str| query.get(field).is_some();
-    if has("detachedEventId") && query["deleteScope"] != RecurrenceScope::ThisOnly.as_str() {
+    let is = |scope: RecurrenceScope| query["deleteScope"] == scope.as_str();
+    if has("detachedEventId") && is(RecurrenceScope::All) {
         ctx.add_issue(
-            "Only a delete of one occurrence takes this.",
+            "Only a delete of one or future occurrences takes this.",
             &["detachedEventId"],
         );
     }
-    if has("detachedEventId") != has("expectedUpdatedAt") {
+    let undoes = has("detachedEventId") && is(RecurrenceScope::ThisOnly);
+    if undoes != has("expectedUpdatedAt") {
         ctx.add_issue(
-            "The detached event and its version belong together.",
+            "The version belongs with the detached event of one occurrence.",
             &["expectedUpdatedAt"],
         );
     }
@@ -64,6 +75,7 @@ request_schema!(EditRecurringRequest => zod::object([
         ("start", zod::string().datetime()),
         ("end", zod::string().datetime()),
     ]).strict().optional()),
+    ("detachedEventId", zod::string().optional()),
     ("expectedUpdatedAt", zod::string().datetime().optional()),
     ("updates", zod::object([
         ("start", zod::string().optional()),

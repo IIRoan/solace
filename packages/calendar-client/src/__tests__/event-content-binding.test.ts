@@ -194,6 +194,24 @@ describe("event content binding", () => {
     expect(child).toMatchObject({ title: "Therapy", start: "2099-03-09T14:00:00.000Z" });
   });
 
+  it("gives a half that replaces an occurrence's own row the content of that row", async () => {
+    const own = stored({ id: "own", ...(await sealed("own", "Therapy at home")) });
+    const { put, service } = setup({ series: stored({ id: "series", ...(await sealed("series")) }), own });
+    put.mockResolvedValue(stored({ id: "half" }) as never);
+
+    await service.editRecurringEvent("series", {
+      editScope: "this_and_future",
+      occurrenceDate: "2099-03-09T09:00:00.000Z",
+      detachedEventId: "own",
+      updates: { start: "2099-03-09T14:00:00.000Z", end: "2099-03-09T15:00:00.000Z" },
+    });
+
+    const body = put.mock.calls[0]?.[1] as { newEventId: string; detachedEventId: string; updates: CalendarEvent };
+    expect(body.detachedEventId).toBe("own");
+    const half = await openEncryptedEvent(e2ee, keys, stored({ ...body.updates, id: body.newEventId }), true);
+    expect(half).toMatchObject({ title: "Therapy at home" });
+  });
+
   it("finishes a single-occurrence edit whose earlier try was stored but never answered", async () => {
     const conflict = { error: "Conflict", message: "Resource already exists", statusCode: 409 };
     const edit = {
@@ -218,6 +236,18 @@ describe("event content binding", () => {
       await again.service.editRecurringEvent("series", { ...edit, editScope, updates: { ...edit.updates, recurrence: rule } });
       expect((again.put.mock.calls.at(-1)?.[1] as { recurrence?: string }).recurrence).toBe(sent);
     }
+
+    // That try also removed the row the half replaces, so its content is gone.
+    const replaced = setup({ series, [edit.newEventId]: child });
+    const { get } = replaced;
+    const answer = get.getMockImplementation();
+    get.mockImplementation(async (path: string) => {
+      if (path.endsWith("own")) throw { error: "Validation", message: "Event not found", statusCode: 400 };
+      return answer?.(path) as never;
+    });
+    await expect(
+      replaced.service.editRecurringEvent("series", { ...edit, editScope: "this_and_future", detachedEventId: "own" }),
+    ).resolves.toMatchObject({ id: edit.newEventId });
 
     // Without a row under its id, the conflict is about something else.
     const other = setup({ series });

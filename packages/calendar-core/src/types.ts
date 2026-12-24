@@ -463,6 +463,8 @@ export interface EditRecurringEventRequest {
   newEventId?: string;
   /** With `all`: the occurrence the edit was made on when it has a row of its own, and its new times. */
   movedOccurrence?: Schema<"MovedOccurrence">;
+  /** With `this_and_future`: the row the occurrence of `occurrenceDate` already has, which the split-off half replaces. */
+  detachedEventId?: string;
   /** With `all`: the version of the series an Undo was made for, so one changed since is left alone. */
   expectedUpdatedAt?: string;
 }

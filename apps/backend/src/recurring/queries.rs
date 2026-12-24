@@ -1,11 +1,13 @@
 //! Series rows and their recurrence exceptions, scoped to the owner.
 
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ModelTrait, QueryFilter,
     QuerySelect, Set,
 };
 
 use crate::db::entities::{calendar_event, recurrence_exception};
+use crate::instant;
 use solace_api_types::events::RecurrenceExceptionKind;
 
 /// The owner's event, whether or not it still repeats.
@@ -57,6 +59,27 @@ pub async fn delete_exception<C: ConnectionTrait>(
     row: recurrence_exception::Model,
 ) -> Result<(), sea_orm::DbErr> {
     row.delete(db).await.map(|_| ())
+}
+
+/// Moves occurrences with rows of their own to the half a split made of their series.
+pub async fn hand_over_occurrences<C: ConnectionTrait>(
+    db: &C,
+    series: &calendar_event::Model,
+    half_id: &str,
+    ids: Vec<String>,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(calendar_event::Column::ParentEventId, Expr::value(half_id))
+        .col_expr(
+            calendar_event::Column::UpdatedAt,
+            Expr::value(instant::now()),
+        )
+        .filter(calendar_event::Column::Id.is_in(ids))
+        .filter(calendar_event::Column::ParentEventId.eq(&series.id))
+        .filter(calendar_event::Column::UserId.eq(&series.user_id))
+        .exec(db)
+        .await
+        .map(|_| ())
 }
 
 /// Replaces a series' exceptions in one go, because their dates are unique and can trade places.

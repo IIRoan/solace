@@ -26,6 +26,7 @@ type SeriesEdit = {
   occurrenceDate?: string;
   updates: Times;
   newEventId?: string;
+  detachedEventId?: string;
   expectedUpdatedAt?: string;
 };
 
@@ -231,7 +232,11 @@ function startServer() {
   });
   mockServer.getEvent.mockImplementation(async (id: string) => {
     await answerFor("detail");
-    return { ...row(id.split("_")[0] ?? id) };
+    const found = row(id.split("_")[0] ?? id);
+    const recurrenceExceptions = rows.flatMap(({ id: modifiedEventId, parentEventId, exceptionDate }) =>
+      parentEventId === found.id && exceptionDate ? [{ exceptionDate, modifiedEventId, type: "modified" }] : [],
+    );
+    return { ...found, recurrenceExceptions };
   });
   mockServer.updateEvent.mockImplementation(async (id: string, updates: Times) => {
     sent.push(["update", id, updates.title, updates.start?.slice(8, 13)]);
@@ -260,7 +265,7 @@ function startServer() {
     },
   );
   mockServer.editRecurringEvent.mockImplementation(
-    async (id: string, { editScope, occurrenceDate = "", updates, newEventId, expectedUpdatedAt }: SeriesEdit) => {
+    async (id: string, { editScope, occurrenceDate = "", updates, newEventId, detachedEventId, expectedUpdatedAt }: SeriesEdit) => {
       sent.push([editScope, occurrenceDate.slice(8, 13), updates.title, updates.start?.slice(8, 13)]);
       await answerFor("write");
       const series = row(id);
@@ -271,6 +276,7 @@ function startServer() {
         throw Object.assign(new Error("Resource already exists"), { statusCode: 409 });
       }
       if (!alone) series.until = +new Date(occurrenceDate);
+      rows = rows.filter((entry) => entry.id !== detachedEventId);
       nextRow += 1;
       const child = change(
         {
@@ -801,6 +807,17 @@ describe("undoing the move of one occurrence", () => {
     expect(onScreen().at(0)).toContain("10T10 Renamed elsewhere row-1");
     expect(onScreen()).toEqual(onServer());
   });
+});
+
+it("moves an occurrence with a row of its own and those after it to one new series, which its open sheet follows", async () => {
+  await showCalendar("weekly");
+  await move(occurrence(10), at(11, 10), "this_only");
+  await open({ type: "view", eventId: "row-1" });
+  await move("row-1", at(12, 10), "this_and_future");
+  expect(sent.at(-1)).toEqual(["this_and_future", "10T08", undefined, "12T10"]);
+  expect(timesOnScreen()).toEqual(["12T10", "12T14", "19T10"]);
+  expect(onScreen()).toEqual(onServer());
+  expect(sheetText()).toContain("details Standup 12T10");
 });
 
 it("does not undo over a move of the series on another device", async () => {

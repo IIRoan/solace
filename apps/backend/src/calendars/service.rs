@@ -232,7 +232,7 @@ pub async fn delete(
             queries::move_events(&state.db, id, &target).await?;
         } else {
             let transaction = state.db.begin().await?;
-            queries::delete_events(&transaction, id).await?;
+            queries::delete_events(&transaction, &user.id, id).await?;
             transaction.commit().await?;
         }
     }

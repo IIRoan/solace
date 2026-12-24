@@ -235,6 +235,10 @@ export function editedEventOutcome(
   if (!scope || scope === "this_only") {
     return { saved, touched: [scope ? undefined : event, saved] };
   }
+  // The half takes the place of an occurrence that had a row of its own.
+  if (scope === "this_and_future" && resolveRecurringEventTarget(event)?.detachedEventId) {
+    return { saved, touched: [undefined, saved] };
+  }
   // A split-off half starts at the edited occurrence, which the server lists under the half's own id.
   const start = new Date(times.start);
   const moved = { ...event, id: `${saved.id}_${start.toISOString()}`, start, end: new Date(times.end) };

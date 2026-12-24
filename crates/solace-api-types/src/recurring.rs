@@ -97,6 +97,10 @@ pub struct EditRecurringRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub moved_occurrence: Option<MovedOccurrence>,
+    /// With `this_and_future`: the row an earlier edit gave the occurrence of `occurrenceDate`; the new half takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub detached_event_id: Option<EventId>,
     /// With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -175,10 +179,10 @@ pub struct DeleteRecurringQuery {
     /// The occurrence instant; required for `this_only` and `this_and_future`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_date: Option<String>,
-    /// With `this_only`: the row an edit gave the occurrence, deleted with its exception so that the series shows the occurrence again.
+    /// The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_event_id: Option<String>,
-    /// That row's `updatedAt` as the edit left it; one changed since is refused.
+    /// With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_updated_at: Option<String>,
 }

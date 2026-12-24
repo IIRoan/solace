@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set, TransactionTrait,
+    TryIntoModel,
 };
 use solace_api_types::events::{Event, ParticipantInput, RecurrenceExceptionKind};
 use solace_api_types::recurring::{
@@ -25,12 +26,12 @@ use crate::events::encryption::{
     clear_plaintext, require_bound_content, resolve_invitation_content, set_ciphertext,
 };
 use crate::events::recurrence::{
-    RecurrenceError, Rule, day_of, follow_occurrences, parse_rule, validate_rule,
+    RecurrenceError, Rule, day_of, follow_occurrences, occurs_at, parse_rule, validate_rule,
 };
 use crate::events::service::{
-    assert_editable, assert_recurrence, assert_writable, invitation_event, is_attendee_invitation,
-    own_calendar, own_category, parse_instant, refuse_plaintext, refuse_synced,
-    reschedule_reminders,
+    assert_editable, assert_recurrence, assert_writable, copy_reminders, invitation_event,
+    is_attendee_invitation, own_calendar, own_category, parse_instant, refuse_plaintext,
+    refuse_synced, reschedule_reminders,
 };
 use crate::events::view::{Relations, event_dto};
 use crate::events::{participants, queries as events, trash};
@@ -101,7 +102,7 @@ pub fn patterns() -> RecurrencePatterns {
     }
 }
 
-/// A series with its participants, as `getRecurringEvent` loads it.
+/// A series, or the row of one occurrence, with its participants, as `getRecurringEvent` loads it.
 struct Series {
     row: calendar_event::Model,
     participants: Vec<(event_participant::Model, Option<user::Model>)>,
@@ -124,6 +125,13 @@ async fn with_participants<C: ConnectionTrait>(
             "This event no longer repeats. Open it again and retry.".into(),
         ));
     }
+    with_guests(db, row).await
+}
+
+async fn with_guests<C: ConnectionTrait>(
+    db: &C,
+    row: calendar_event::Model,
+) -> Result<Series, AppError> {
     let participants = events::participants_with_users(db, std::slice::from_ref(&row.id)).await?;
     Ok(Series { row, participants })
 }
@@ -359,38 +367,96 @@ pub async fn edit(
             respond(state, detached, guests, targets).await
         }
         RecurrenceScope::ThisAndFuture => {
-            let date = occurrence_date(occurrence, "this_and_future", "edit")?;
+            let date = column(occurrence_date(occurrence, "this_and_future", "edit")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
+            if !has_occurrence(&current.row, date)? {
+                return Err(just_changed());
+            }
             let recurrence = updates
                 .recurrence
                 .clone()
                 .or_else(|| current.row.recurrence.clone());
-            let row = child_row(&current.row, updates, id, child_id, recurrence, date)?;
+            let own = match &request.detached_event_id {
+                Some(own) => {
+                    let own = detached(&transaction, &current.row, date, &own.0).await?;
+                    Some(own.ok_or_else(just_changed)?)
+                }
+                // Edited or deleted on its own meanwhile, so the half would show it a second time.
+                None if queries::exception(&transaction, id, date).await?.is_some() => {
+                    return Err(just_changed());
+                }
+                None => None,
+            };
+            let own_series = match &own {
+                Some((_, row)) => Some(with_guests(&transaction, row.clone()).await?),
+                None => None,
+            };
+            // An occurrence with a row of its own is what the user edited, so the half takes over from that.
+            let source = own_series.as_ref().unwrap_or(&current);
+            let start = instant::unix_millis(own.as_ref().map_or(date, |(_, row)| row.start));
+            let row = child_row(&source.row, updates, id, child_id, recurrence, Some(start))?;
             split(&transaction, &current.row, date).await?;
             let future = events::insert(&transaction, row).await?;
+            if let Some((exception, row)) = own {
+                copy_reminders(&transaction, &row.id, &future).await?;
+                remove_detached(&transaction, exception, row).await?;
+            }
             hand_over_exceptions(&transaction, &current.row, &future, date).await?;
-            let guests = store_guests(&transaction, user, &future, updates, Some(&current)).await?;
+            let guests = store_guests(&transaction, user, &future, updates, Some(source)).await?;
             transaction.commit().await?;
             respond(state, future, guests, targets).await
         }
         RecurrenceScope::All => {
             let (transaction, current) = lock_parent(state, &user.id, id).await?;
-            refuse_changed(&current, request.expected_updated_at.as_deref())?;
             let row = series_update(&current, updates)?;
+            let (moved, expected) = (&request.moved_occurrence, &request.expected_updated_at);
+            if let Err(changed) = refuse_changed(&current, expected.as_deref()) {
+                // The HTTP client sends an Undo again when its answer was lost.
+                if is_undone(&transaction, &current, row, moved.as_ref()).await? {
+                    transaction.rollback().await?;
+                    return respond(state, current, None, targets).await;
+                }
+                return Err(changed);
+            }
             let updated = events::update(&transaction, row).await?;
             if updates.start.is_some() || updates.end.is_some() {
                 assert_ends_after_start(updated.start, updated.end)?;
             }
             follow_series(&transaction, &current, &updated).await?;
             move_reminders(&transaction, &current, &updated).await?;
-            if let Some(moved) = &request.moved_occurrence {
-                move_along(&transaction, &updated, moved, updates).await?;
+            if let Some(moved) = moved {
+                move_along(&transaction, &updated, moved, request).await?;
             }
             let guests = store_guests(&transaction, user, &updated, updates, None).await?;
             transaction.commit().await?;
             respond(state, updated, guests, targets).await
         }
     }
+}
+
+/// Whether the series and the occurrence that moved with it are already where an Undo puts them.
+async fn is_undone<C: ConnectionTrait>(
+    db: &C,
+    current: &calendar_event::Model,
+    wanted: calendar_event::ActiveModel,
+    moved: Option<&MovedOccurrence>,
+) -> Result<bool, AppError> {
+    if &wanted.try_into_model()? != current {
+        return Ok(false);
+    }
+    let Some(moved) = moved else {
+        return Ok(true);
+    };
+    let times = (
+        parse_instant(&moved.start, "start")?,
+        parse_instant(&moved.end, "end")?,
+    );
+    let own = queries::detached_occurrence(db, &current.user_id, &current.id, &moved.event_id.0);
+    Ok(own.await?.is_some_and(|row| (row.start, row.end) == times))
+}
+
+fn just_changed() -> AppError {
+    AppError::Conflict("This event was just changed. Open it again and retry.".into())
 }
 
 fn changed_again() -> AppError {
@@ -425,9 +491,7 @@ async fn lock_unmoved_parent(
 ) -> Result<(DatabaseTransaction, Series), AppError> {
     let (transaction, row) = lock_parent(state, &seen.user_id, &seen.id).await?;
     if row.start != seen.start || row.recurrence != seen.recurrence {
-        return Err(AppError::Conflict(
-            "This event was just changed. Open it again and retry.".into(),
-        ));
+        return Err(just_changed());
     }
     let current = with_participants(&transaction, row).await?;
     Ok((transaction, current))
@@ -474,16 +538,17 @@ async fn follow_series<C: ConnectionTrait>(
         .map_err(Into::into)
 }
 
-/// The exceptions after a split belong to the half it made: their occurrences are listed there now.
+/// The exceptions after a split belong to the half it made, and so do the rows they name: their occurrences are listed there now.
 async fn hand_over_exceptions<C: ConnectionTrait>(
     db: &C,
     series: &calendar_event::Model,
     half: &calendar_event::Model,
-    date: Option<i64>,
+    date: PrimitiveDateTime,
 ) -> Result<(), AppError> {
-    let (Some(rule), Some(date)) = (stored_rule(series), date) else {
+    let Some(rule) = stored_rule(series) else {
         return Ok(());
     };
+    let date = instant::unix_millis(date);
     let day = |rule: &Rule, date| day_of(rule, date).map_err(unexpandable);
     let split_day = day(&rule, date)?;
     let (mut kept, mut later) = (Vec::new(), Vec::new());
@@ -497,6 +562,8 @@ async fn hand_over_exceptions<C: ConnectionTrait>(
     if later.is_empty() {
         return Ok(());
     }
+    let own = later.iter().filter_map(|row| row.modified_event_id.clone());
+    queries::hand_over_occurrences(db, series, &half.id, own.collect()).await?;
     let half_rule = stored_rule(half).unwrap_or(rule);
     let first_day = day(&half_rule, instant::unix_millis(half.start))?;
     for row in follow(later, series, half, date)? {
@@ -516,6 +583,24 @@ async fn hand_over_exceptions<C: ConnectionTrait>(
 
 fn stored_rule(row: &calendar_event::Model) -> Option<Rule> {
     row.recurrence.as_deref().and_then(parse_rule)
+}
+
+/// Whether the series still has the occurrence a request names; false once an earlier change ended it before that day. Ending it at a day it has no occurrence on would bring back what was deleted since.
+fn has_occurrence(
+    series: &calendar_event::Model,
+    date: PrimitiveDateTime,
+) -> Result<bool, AppError> {
+    let Some(rule) = stored_rule(series) else {
+        return Ok(true);
+    };
+    let date = instant::unix_millis(date);
+    if rule.until.is_some_and(|until| until < date as f64) {
+        return Ok(false);
+    }
+    if occurs_at(instant::unix_millis(series.start), rule, date).map_err(unexpandable)? {
+        return Ok(true);
+    }
+    Err(just_changed())
 }
 
 fn unexpandable(_: RecurrenceError) -> AppError {
@@ -566,15 +651,19 @@ async fn move_along<C: ConnectionTrait>(
     db: &C,
     series: &calendar_event::Model,
     moved: &MovedOccurrence,
-    updates: &RecurringUpdates,
+    request: &EditRecurringRequest,
 ) -> Result<(), AppError> {
+    let updates = &request.updates;
     let before = queries::detached_occurrence(db, &series.user_id, &series.id, &moved.event_id.0)
         .await?
         .ok_or(AppError::EventNotFound)?;
+    refuse_changed(&before, request.expected_updated_at.as_deref())?;
     let start = parse_instant(&moved.start, "start")?;
     let end = parse_instant(&moved.end, "end")?;
     assert_ends_after_start(start, end)?;
     let mut row = before.clone().into_active_model();
+    // The answer holds only the series, so an Undo names this one version for both.
+    row.updated_at = Set(series.updated_at);
     row.start = Set(start);
     row.end = Set(end);
     if let Some(all_day) = updates.all_day {
@@ -591,8 +680,9 @@ async fn move_along<C: ConnectionTrait>(
 async fn split<C: ConnectionTrait>(
     db: &C,
     series: &calendar_event::Model,
-    date: Option<i64>,
+    date: PrimitiveDateTime,
 ) -> Result<(), AppError> {
+    let date = instant::unix_millis(date);
     if let Some(rule) = rules::split_rule(series.recurrence.as_deref(), date) {
         let mut row: calendar_event::ActiveModel = series.clone().into();
         row.recurrence = Set(Some(rule));
@@ -663,43 +753,76 @@ async fn respond(
 
 async fn delete_occurrence<C: ConnectionTrait>(
     db: &C,
-    series_id: &str,
-    exception: Option<recurrence_exception::Model>,
+    series: &calendar_event::Model,
     date: PrimitiveDateTime,
 ) -> Result<(), AppError> {
     let deleted = RecurrenceExceptionKind::Deleted;
-    match exception {
+    match queries::exception(db, &series.id, date).await? {
         Some(exception) if exception.r#type == deleted.as_str() => Ok(()),
         Some(exception) => queries::mark_exception_deleted(db, exception).await,
-        None => queries::insert_exception(db, series_id, date, deleted, None).await,
+        None if has_occurrence(series, date)? => {
+            queries::insert_exception(db, &series.id, date, deleted, None).await
+        }
+        None => Ok(()),
     }
     .map_err(Into::into)
+}
+
+/// The row an edit gave the occurrence of `date`, locked, and the exception that names it.
+async fn detached<C: ConnectionTrait>(
+    db: &C,
+    series: &calendar_event::Model,
+    date: PrimitiveDateTime,
+    id: &str,
+) -> Result<Option<(recurrence_exception::Model, calendar_event::Model)>, AppError> {
+    let exception = queries::exception(db, &series.id, date)
+        .await?
+        .filter(|row| row.modified_event_id.as_deref() == Some(id));
+    let Some(exception) = exception else {
+        return Ok(None);
+    };
+    let row = queries::detached_occurrence(db, &series.user_id, &series.id, id).await?;
+    Ok(row.map(|row| (exception, row)))
+}
+
+async fn remove_detached<C: ConnectionTrait>(
+    db: &C,
+    exception: recurrence_exception::Model,
+    row: calendar_event::Model,
+) -> Result<(), AppError> {
+    queries::delete_exception(db, exception).await?;
+    let ids = vec![row.id];
+    events::delete_reminders(db, ids.clone()).await?;
+    events::delete_notification_logs(db, Some(&row.user_id), ids.clone()).await?;
+    events::delete(db, &row.user_id, ids).await?;
+    Ok(())
 }
 
 /// Takes back the edit that gave an occurrence a row of its own: the row goes with its exception, unless either was changed since.
 async fn reattach<C: ConnectionTrait>(
     db: &C,
     series: &calendar_event::Model,
-    exception: Option<recurrence_exception::Model>,
+    date: PrimitiveDateTime,
     detached_id: &str,
     expected: Option<&str>,
 ) -> Result<(), AppError> {
-    let exception = exception
-        .filter(|row| {
-            row.modified_event_id.as_deref() == Some(detached_id)
-                && row.r#type == RecurrenceExceptionKind::Modified.as_str()
-        })
-        .ok_or_else(changed_again)?;
-    let detached = queries::detached_occurrence(db, &series.user_id, &series.id, detached_id)
-        .await?
-        .ok_or_else(changed_again)?;
-    refuse_changed(&detached, expected)?;
-    queries::delete_exception(db, exception).await?;
-    let ids = vec![detached.id];
-    events::delete_reminders(db, ids.clone()).await?;
-    events::delete_notification_logs(db, Some(&series.user_id), ids.clone()).await?;
-    events::delete(db, &series.user_id, ids).await?;
-    Ok(())
+    if let Some((exception, row)) = detached(db, series, date, detached_id).await?
+        && exception.r#type == RecurrenceExceptionKind::Modified.as_str()
+    {
+        refuse_changed(&row, expected)?;
+        return remove_detached(db, exception, row).await;
+    }
+    // The HTTP client sends an Undo again when its answer was lost.
+    let is_back = queries::exception(db, &series.id, date).await?.is_none()
+        && events::find(db, &series.user_id, detached_id)
+            .await?
+            .is_none()
+        && matches!(has_occurrence(series, date), Ok(true));
+    if is_back {
+        Ok(())
+    } else {
+        Err(changed_again())
+    }
 }
 
 /// `deleteSeries`.
@@ -721,17 +844,16 @@ pub async fn delete(
     let (message, action) = match query.delete_scope {
         RecurrenceScope::ThisOnly => {
             let date = column(occurrence_date(occurrence, "this_only", "delete")?)?;
-            let (transaction, _) = lock_unmoved_parent(state, &existing.row).await?;
-            let exception = queries::exception(&transaction, id, date).await?;
-            let done = if let Some(detached) = &query.detached_event_id {
+            let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
+            let done = if let Some(own) = &query.detached_event_id {
                 let version = query.expected_updated_at.as_deref();
-                reattach(&transaction, &existing.row, exception, detached, version).await?;
+                reattach(&transaction, &current.row, date, own, version).await?;
                 (
                     "Occurrence returned to its series",
                     RecurringDeleteAction::RestoreOccurrence,
                 )
             } else {
-                delete_occurrence(&transaction, id, exception, date).await?;
+                delete_occurrence(&transaction, &current.row, date).await?;
                 (
                     "Single occurrence deleted successfully",
                     RecurringDeleteAction::DeleteOccurrence,
@@ -741,9 +863,20 @@ pub async fn delete(
             done
         }
         RecurrenceScope::ThisAndFuture => {
-            let date = occurrence_date(occurrence, "this_and_future", "delete")?;
+            let date = column(occurrence_date(occurrence, "this_and_future", "delete")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            split(&transaction, &current.row, date).await?;
+            if let Some(own) = &query.detached_event_id {
+                if let Some((exception, row)) =
+                    detached(&transaction, &current.row, date, own).await?
+                {
+                    remove_detached(&transaction, exception, row).await?;
+                } else if events::find(&transaction, &user.id, own).await?.is_some() {
+                    return Err(just_changed());
+                }
+            }
+            if has_occurrence(&current.row, date)? {
+                split(&transaction, &current.row, date).await?;
+            }
             transaction.commit().await?;
             (
                 "Future occurrences deleted successfully",

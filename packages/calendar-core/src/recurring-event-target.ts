@@ -91,13 +91,14 @@ export function resolveRecurringEventTarget(
   return null;
 }
 
+/** The half a split made names the series it came from, but is one of its own. */
 export function isRecurringSeriesMember(
-  event: Pick<CalendarEvent, "id" | "parentEventId">,
+  event: Pick<CalendarEvent, "id" | "parentEventId" | "recurrence">,
   parentEventId: string,
 ): boolean {
   return (
     event.id === parentEventId ||
-    event.parentEventId === parentEventId ||
+    (event.parentEventId === parentEventId && !event.recurrence) ||
     event.id.startsWith(`${parentEventId}_`)
   );
 }
@@ -195,22 +196,32 @@ export function shiftRecurringSeriesTimes(input: {
   };
 }
 
-/** The rule for a series whose start moved: the days it names and its end move as far, read in the rule's own zone like the server does; null when those days cannot all move that way. */
+/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far, read in the rule's own zone like the server does; null when those days cannot all move that way. */
 export function shiftRecurrenceRule(
   recurrence: string,
   from: Date | string,
   to: Date | string,
+  seriesStart: Date | string = from,
 ): string | null {
-  const rule = RecurrenceEngine.parseRecurrenceRule(recurrence);
-  if (!rule) return recurrence;
-  const zone = rule.timezone ?? "UTC";
+  const stored = RecurrenceEngine.parseRecurrenceRule(recurrence);
+  if (!stored) return recurrence;
+  const zone = stored.timezone ?? "UTC";
   const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, zone)];
+  const rule = nameClampedDay(stored, wallClockStamp(seriesStart, zone), before);
   const named = shiftNamedDays(rule, before, after);
   if (!named) return null;
   const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], zone);
   const sameEnd = until?.getTime() === rule.until?.getTime();
-  if (sameEnd && Object.keys(named).length === 0) return recurrence;
+  if (sameEnd && rule === stored && Object.keys(named).length === 0) return recurrence;
   return JSON.stringify({ ...rule, ...named, ...(sameEnd ? {} : { until }) });
+}
+
+/** A series that starts on the 31st has its February occurrence on the 28th; a half that begins there has to name the 31st to keep it. */
+function nameClampedDay(rule: RecurrenceRule, seriesStart: number, occurrence: number): RecurrenceRule {
+  const day = new Date(seriesStart).getUTCDate();
+  const isMonthBased = rule.frequency === "monthly" || rule.frequency === "yearly";
+  const isClamped = isMonthBased && !rule.byMonthDay?.length && day !== new Date(occurrence).getUTCDate();
+  return isClamped ? { ...rule, byMonthDay: [day] } : rule;
 }
 
 /** The weekdays or dates a rule names after its first day moved; null when they would no longer be the days that far from the old ones. */
@@ -267,7 +278,12 @@ function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zo
     const lastMovedDay = lastDay(to, end + distance);
     distance += (sameLastOccurrence(before, after, lastDay(from, end), lastMovedDay) - lastMovedDay) * DAY_MS;
   }
-  return distance === 0 ? until : fromWallClock(end + distance, zone);
+  if (distance === 0) return until;
+  const moved = fromWallClock(end + distance, zone);
+  if (!countsLastDay(to, end + distance)) return moved;
+  // A time the clocks skip on the last day comes an hour later than it says.
+  const lastStart = fromWallClock(dayOf(end + distance) * DAY_MS + timeOfDay(to), zone);
+  return lastStart > moved ? lastStart : moved;
 }
 
 /** The day nearest to `lastMovedDay` that ends the moved rule on the same occurrence: a date past the end of a month falls on its last day, so the last one can move less far than the first. */

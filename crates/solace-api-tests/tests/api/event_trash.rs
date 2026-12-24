@@ -8,7 +8,7 @@ use solace_api_types::events::{
     TrashedEventList,
 };
 use solace_api_types::recurring::RecurringDeleted;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::event_fixtures::{
     FUTURE_END, FUTURE_START, calendar_id, create_event, encrypted_event, insert_plaintext_event,
@@ -388,6 +388,89 @@ async fn deleting_and_restoring_a_detached_occurrence_waits_for_an_edit_of_its_s
             .expect("request task")
             .and_then(|response| response.expect_status(200)));
     }
+}
+
+#[tokio::test]
+async fn deleting_and_restoring_an_occurrence_also_locks_the_half_a_split_gave_it_to() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(
+        &calendar,
+        "2099-03-02T09:00:00.000Z",
+        "2099-03-02T10:00:00.000Z",
+    );
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":1,"count":4}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    let half = create_event(&mut owner, &request).await.id.0;
+    let own: Event = ok(owner
+        .put(
+            &format!("/api/recurring/event/{series}"),
+            json!({
+                "editScope": "this_only",
+                "occurrenceDate": "2099-03-16T09:00:00.000Z",
+                "newEventId": hex(16),
+                "updates": {"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    let own = own.id.0;
+    for (restores, from, to) in [(false, &series, &half), (true, &half, &series)] {
+        // These transactions stand in for a split that hands the occurrence over and an edit of the half right after it.
+        let mut other_connection = PgConnection::connect_with(&app.db.connect_options())
+            .await
+            .expect("connection");
+        let mut splitting = app.db.begin().await.expect("transaction");
+        let mut editing = other_connection.begin().await.expect("transaction");
+        let mut pids: Vec<i32> = Vec::new();
+        for (transaction, id) in [(&mut splitting, from), (&mut editing, to)] {
+            let lock = "SELECT pg_backend_pid() FROM calendar_event WHERE id = $1 FOR UPDATE";
+            let pid = sqlx::query_scalar(lock).bind(id);
+            pids.push(pid.fetch_one(&mut **transaction).await.expect("lock"));
+        }
+        for hand_over in [
+            "UPDATE calendar_event SET parent_event_id = $2 WHERE parent_event_id = $1",
+            "UPDATE recurrence_exception SET parent_event_id = $2 WHERE parent_event_id = $1",
+        ] {
+            let update = sqlx::query(hand_over).bind(from).bind(to);
+            update.execute(&mut *splitting).await.expect("hand over");
+        }
+        let entries = trash(&mut owner).await;
+        let mut twin = owner.agent.clone();
+        let id = own.clone();
+        let request = tokio::spawn(async move {
+            match entries.first().filter(|_| restores) {
+                Some(entry) => {
+                    let path = format!("/api/events/trash/{}/restore", entry.id);
+                    twin.post(&path, json!({})).await
+                }
+                None => twin.delete(&format!("/api/events/{id}")).await,
+            }
+        });
+        until_blocked(&app.db, pids[0], &request).await;
+        splitting.commit().await.expect("commit");
+        until_blocked(&app.db, pids[1], &request).await;
+        assert!(!request.is_finished(), "restores: {restores}");
+        editing.commit().await.expect("commit");
+        ok(request
+            .await
+            .expect("request task")
+            .and_then(|response| response.expect_status(200)));
+    }
+    let parent: Option<String> =
+        sqlx::query_scalar("SELECT parent_event_id FROM calendar_event WHERE id = $1")
+            .bind(&own)
+            .fetch_one(&app.db)
+            .await
+            .expect("the restored occurrence");
+    assert_eq!(
+        parent.as_ref(),
+        Some(&series),
+        "it belongs to the series that holds its exception now"
+    );
+    assert_eq!(exceptions(&app.db, &series).await[0].2, Some(own));
 }
 
 #[tokio::test]

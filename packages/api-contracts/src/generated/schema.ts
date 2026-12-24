@@ -1893,9 +1893,9 @@ export interface components {
         /** @description Query of `DELETE /api/recurring/event/:id`. */
         DeleteRecurringQuery: {
             deleteScope: components["schemas"]["RecurrenceScope"];
-            /** @description With `this_only`: the row an edit gave the occurrence, deleted with its exception so that the series shows the occurrence again. */
+            /** @description The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others. */
             detachedEventId?: string | null;
-            /** @description That row's `updatedAt` as the edit left it; one changed since is refused. */
+            /** @description With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused. */
             expectedUpdatedAt?: string | null;
             /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
             occurrenceDate?: string | null;
@@ -1923,6 +1923,8 @@ export interface components {
             recoveryKitRequired?: boolean;
         };
         EditRecurringRequest: {
+            /** @description With `this_and_future`: the row an earlier edit gave the occurrence of `occurrenceDate`; the new half takes its place. */
+            detachedEventId?: components["schemas"]["EventId"];
             editScope: components["schemas"]["RecurrenceScope"];
             /** @description With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused. */
             expectedUpdatedAt?: string;
@@ -6212,9 +6214,9 @@ export interface operations {
                 deleteScope: components["schemas"]["RecurrenceScope"];
                 /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
                 occurrenceDate?: string;
-                /** @description With `this_only`: the row an edit gave the occurrence, deleted with its exception so that the series shows the occurrence again. */
+                /** @description The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others. */
                 detachedEventId?: string;
-                /** @description That row's `updatedAt` as the edit left it; one changed since is refused. */
+                /** @description With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused. */
                 expectedUpdatedAt?: string;
             };
             header?: never;

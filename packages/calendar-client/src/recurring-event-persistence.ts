@@ -17,6 +17,9 @@ type RecurringEventApi = Pick<
   "deleteEvent" | "deleteRecurringEvent" | "editRecurringEvent" | "getEvent" | "updateEvent"
 >;
 
+/** What an edit stored; one of all occurrences also tells the rule they had, which its Undo puts back. */
+export type SavedRecurringEvent = CalendarEvent & { ruleBefore?: string | null };
+
 export interface EditRecurringEventInput {
   /** The event as it was before the edit, so the original occurrence date is used. */
   event: CalendarEvent;
@@ -24,7 +27,7 @@ export interface EditRecurringEventInput {
   updates: UpdateEventRequest;
   newEventId?: string;
   /** Set when this edit takes an earlier one back: the event as it was before that edit, and what the edit stored. */
-  undoes?: { event: CalendarEvent; saved: CalendarEvent };
+  undoes?: { event: CalendarEvent; saved: SavedRecurringEvent };
 }
 
 export interface DeleteRecurringEventInput {
@@ -35,7 +38,7 @@ export interface DeleteRecurringEventInput {
 export async function persistRecurringEventEdit(
   api: RecurringEventApi,
   { event, scope, updates, newEventId, undoes }: EditRecurringEventInput,
-): Promise<CalendarEvent> {
+): Promise<SavedRecurringEvent> {
   const undone = undoes && {
     ...undoes,
     target: resolveRecurringEventTarget(undoes.event),
@@ -57,15 +60,32 @@ export async function persistRecurringEventEdit(
 
   const recurringUpdates = toRecurringEventUpdates(updates);
   const { start, end, ...rest } = recurringUpdates;
-  if (scope !== "all") {
-    // The split-off half begins at this occurrence, so the days its rule names move as far as it does.
-    const rule =
-      scope === "this_and_future" && start && !target.detachedEventId
-        ? movedRule(event, rest.recurrence, { from: event.start, to: start })
-        : {};
+  if (scope === "this_only") {
     return api.editRecurringEvent(target.parentEventId, {
       editScope: scope,
       occurrenceDate: target.occurrenceDate,
+      updates: recurringUpdates,
+      ...(newEventId ? { newEventId } : {}),
+    });
+  }
+  const readSeries = async () =>
+    target.parentEventId === event.id ? event : await api.getEvent(target.parentEventId);
+  if (scope === "this_and_future") {
+    const series = await readSeries();
+    const { detachedEventId } = target;
+    const date = detachedEventId ? originalDate(series, detachedEventId) : target.occurrenceDate;
+    // The split-off half begins at this occurrence, so the days its rule names move as far as it does.
+    const rule = date
+      ? movedRule({ recurrence: event.recurrence ?? series.recurrence }, rest.recurrence, {
+          from: date,
+          to: start ?? new Date(event.start).toISOString(),
+          seriesStart: series.start,
+        })
+      : {};
+    return api.editRecurringEvent(target.parentEventId, {
+      editScope: scope,
+      occurrenceDate: date ?? target.occurrenceDate,
+      ...(detachedEventId ? { detachedEventId } : {}),
       updates: { ...recurringUpdates, ...rule },
       ...(newEventId ? { newEventId } : {}),
     });
@@ -80,10 +100,7 @@ export async function persistRecurringEventEdit(
       updates: rest,
     });
   }
-  const series =
-    target.parentEventId === event.id
-      ? event
-      : await api.getEvent(target.parentEventId);
+  const series = await readSeries();
   const times = shiftRecurringSeriesTimes({
     series,
     occurrence: event,
@@ -92,14 +109,14 @@ export async function persistRecurringEventEdit(
     retimed,
   });
   const rule =
-    ruleBefore(series, times.start, undone?.event.recurrence) ??
+    ruleBefore(series, times.start, undone?.saved.ruleBefore) ??
     movedRule(series, rest.recurrence, {
       from: series.start,
       to: times.start,
       // An occurrence with a row of its own gets its new times by itself.
       dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
     });
-  return api.editRecurringEvent(target.parentEventId, {
+  const saved = await api.editRecurringEvent(target.parentEventId, {
     editScope: scope,
     updates: { ...rest, ...times, ...rule },
     ...(undone ? { expectedUpdatedAt: undone.expectedUpdatedAt } : {}),
@@ -107,6 +124,16 @@ export async function persistRecurringEventEdit(
       ? { movedOccurrence: movedOccurrence(event, { start, end }) }
       : {}),
   });
+  return { ...saved, ruleBefore: series.recurrence };
+}
+
+/** An occurrence with a row of its own can be on another day; the exception that names the row keeps the original date. Null once the row left this series, as after an earlier try. */
+function originalDate(
+  series: Pick<CalendarEvent, "recurrenceExceptions">,
+  detachedEventId: string,
+): string | null {
+  const own = series.recurrenceExceptions?.find(({ modifiedEventId }) => modifiedEventId === detachedEventId);
+  return own ? new Date(own.exceptionDate).toISOString() : null;
 }
 
 const DAYS_CANNOT_FOLLOW =
@@ -126,11 +153,16 @@ function ruleBefore(
 function movedRule(
   series: Pick<CalendarEvent, "recurrence">,
   chosen: string | undefined,
-  { from, to, dropped }: { from: Date | string; to?: string; dropped?: { from: Date | string; to: string } },
+  { from, to, dropped, seriesStart }: {
+    from: Date | string;
+    to?: string;
+    dropped?: { from: Date | string; to: string };
+    seriesStart?: Date | string;
+  },
 ): { recurrence?: string } {
   if (!to || !series.recurrence) return {};
   if (chosen !== undefined && !isSameRecurrenceRule(chosen, series.recurrence)) return {};
-  const recurrence = shiftRecurrenceRule(series.recurrence, from, to);
+  const recurrence = shiftRecurrenceRule(series.recurrence, from, to, seriesStart);
   if (recurrence === null || (dropped && !landsWithSeries(series.recurrence, to, dropped.from, dropped.to))) {
     throw new Error(DAYS_CANNOT_FOLLOW);
   }
@@ -160,6 +192,11 @@ export async function persistRecurringEventDelete(
   }
   if (scope === "this_only" && target.detachedEventId) {
     return (await api.deleteEvent(target.detachedEventId)).trashId ?? null;
+  }
+  if (scope === "this_and_future" && target.detachedEventId) {
+    const { parentEventId, detachedEventId } = target;
+    const date = originalDate(await api.getEvent(parentEventId), detachedEventId) ?? target.occurrenceDate;
+    return (await api.deleteRecurringEvent(parentEventId, scope, date, { detachedEventId })).trashId ?? null;
   }
   const deleted = await api.deleteRecurringEvent(
     target.parentEventId,

@@ -523,6 +523,19 @@ pub fn day_of(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
     Ok((to_rule_context(instant as f64, zone.as_ref())? / MS_PER_DAY).floor() as i64)
 }
 
+/// The same time of day the day before, in the rule's wall clock: a day the clocks change on has 23 or 25 hours.
+pub fn day_before(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    let context = to_rule_context(instant as f64, zone.as_ref())? - MS_PER_DAY;
+    Ok(from_rule_context(context, zone.as_ref())? as i64)
+}
+
+/// Whether a series that starts at `start` has an occurrence at this very instant, an excepted one included.
+pub fn occurs_at(start: i64, rule: Rule, instant: i64) -> Result<bool, RecurrenceError> {
+    Ok(instant == start
+        || !generate_instances(start, Some(rule), instant, instant, &[])?.is_empty())
+}
+
 /// The instant each excepted occurrence of `old` has in `new`, which starts at the old occurrence `from`; `None` in the list for a day that names none, and no list when `from` is no occurrence or the rule itself became another one.
 pub fn follow_occurrences(
     (old, old_start): (&Rule, i64),
@@ -530,13 +543,15 @@ pub fn follow_occurrences(
     from: i64,
     exceptions: &[i64],
 ) -> Result<Option<Vec<Option<i64>>>, RecurrenceError> {
+    // A rule that names no day repeats on the one it starts on, except a daily one.
     let shape = |rule: &Rule| {
+        let named = usize::from(rule.frequency != Frequency::Daily);
         (
             rule.frequency,
             rule.interval,
-            rule.by_week_day.len(),
-            rule.by_month_day.len(),
-            rule.by_month.len(),
+            rule.by_week_day.len().max(named),
+            rule.by_month_day.len().max(named),
+            rule.by_month.len().max(named),
         )
     };
     if shape(old) != shape(new) {
@@ -845,6 +860,19 @@ mod tests {
             Some(vec![Some(ms("2099-03-27T10:00:00Z"))])
         );
         assert_eq!(follow("2099-02-20T09:00:00Z"), None, "no occurrence");
+
+        let named = parse_rule(r#"{"frequency":"monthly","interval":1,"byMonthDay":[31]}"#);
+        let followed = follow_occurrences(
+            (&monthly, ms("2099-01-31T09:00:00Z")),
+            (&named.unwrap(), ms("2099-02-28T10:00:00Z")),
+            ms("2099-02-28T09:00:00Z"),
+            &[ms("2099-03-31T09:00:00Z")],
+        );
+        assert_eq!(
+            followed.unwrap(),
+            Some(vec![Some(ms("2099-03-31T10:00:00Z"))]),
+            "a half that names the 31st repeats as before"
+        );
     }
 
     #[test]

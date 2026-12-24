@@ -1,8 +1,8 @@
 //! Event rows and their relations, always scoped to the owner; relations load in batches by event id.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use sea_orm::sea_query::{Condition, Expr, Query, SelectStatement};
+use sea_orm::sea_query::{CaseStatement, Condition, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, Statement, Value as SqlValue,
@@ -206,23 +206,65 @@ pub async fn exceptions_by_id<C: ConnectionTrait>(
         .await
 }
 
-/// Locks the owner's series for the transaction: whatever changes their exceptions holds these rows, so no change is lost in another.
+/// The series of the selected events: a repeating event itself, or the one an occurrence of its own belongs to.
+pub fn series_of(condition: Condition) -> SelectStatement {
+    let repeats = Expr::col(calendar_event::Column::Recurrence).is_not_null();
+    Query::select()
+        .expr(
+            CaseStatement::new()
+                .case(repeats.clone(), Expr::col(calendar_event::Column::Id))
+                .finally(Expr::col(calendar_event::Column::ParentEventId)),
+        )
+        .from(calendar_event::Entity)
+        .cond_where(condition)
+        .cond_where(
+            Condition::any()
+                .add(repeats)
+                .add(calendar_event::Column::ParentEventId.is_not_null()),
+        )
+        .to_owned()
+}
+
+/// The series that hold these exceptions.
+pub fn series_of_exceptions(ids: Vec<String>) -> SelectStatement {
+    Query::select()
+        .column(recurrence_exception::Column::ParentEventId)
+        .from(recurrence_exception::Entity)
+        .cond_where(recurrence_exception::Column::Id.is_in(ids))
+        .to_owned()
+}
+
+/// Locks the owner's series that `ids` selects for the transaction, because whatever changes their exceptions holds these rows. A split it waited for can have handed an occurrence to its new half, so it asks again, and older series come first everywhere.
 pub async fn lock_series<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-    ids: Vec<String>,
+    ids: SelectStatement,
 ) -> Result<(), sea_orm::DbErr> {
-    calendar_event::Entity::find()
-        .select_only()
-        .column(calendar_event::Column::Id)
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::Id.is_in(ids))
-        .order_by_asc(calendar_event::Column::Id)
-        .lock_exclusive()
-        .into_tuple::<String>()
-        .all(db)
-        .await
-        .map(|_| ())
+    let mut held = HashSet::new();
+    loop {
+        let mut missing = HashSet::new();
+        for row in db.query_all(&ids).await? {
+            let id: String = row.try_get_by_index(0)?;
+            if !held.contains(&id) {
+                missing.insert(id);
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        calendar_event::Entity::find()
+            .select_only()
+            .column(calendar_event::Column::Id)
+            .filter(calendar_event::Column::UserId.eq(user_id))
+            .filter(calendar_event::Column::Id.is_in(missing.clone()))
+            .order_by_asc(calendar_event::Column::CreatedAt)
+            .order_by_asc(calendar_event::Column::Id)
+            .lock_exclusive()
+            .into_tuple::<String>()
+            .all(db)
+            .await?;
+        held.extend(missing);
+    }
 }
 
 pub async fn active_category<C: ConnectionTrait>(

@@ -155,7 +155,7 @@ pub async fn list(
     })
 }
 
-fn exceptions_of(relations: &Relations, series_id: &str) -> Vec<RecurrenceException> {
+pub(super) fn exceptions_of(relations: &Relations, series_id: &str) -> Vec<RecurrenceException> {
     relations
         .exceptions
         .get(series_id)

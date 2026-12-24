@@ -2075,7 +2075,7 @@ export class CalendarApiService {
         ? !hasAllContent(request.updates)
         : needsStoredContent(request.updates);
       const filled = fillContent
-        ? withStoredContent(request.updates, await this.getEvent(id))
+        ? withStoredContent(request.updates, await this.getEvent(request.detachedEventId ?? id))
         : request.updates;
       // A detached occurrence is a new event to its guests, so those invited to the series are invited to it as well.
       const inviting = newEventId
@@ -2099,7 +2099,7 @@ export class CalendarApiService {
       const failure = this.transformError(error, "Failed to edit recurring event");
       // The id is this device's own, so a row under it means an earlier try was stored and only its answer was lost.
       const stored =
-        newEventId && failure.statusCode === 409
+        newEventId && (failure.statusCode === 409 || request.detachedEventId)
           ? await this.getEvent(newEventId).catch(() => null)
           : null;
       if (!newEventId || !stored) throw failure;
@@ -2120,8 +2120,8 @@ export class CalendarApiService {
     id: string,
     deleteScope: RecurrenceDeleteScope,
     occurrenceDate?: string,
-    /** The row an edit gave this one occurrence; deleting that puts the occurrence back in the series. */
-    detached?: { detachedEventId: string; expectedUpdatedAt: string },
+    /** The row an edit gave this occurrence: with its version, deleting that puts the one occurrence back in the series. */
+    detached?: { detachedEventId: string; expectedUpdatedAt?: string },
   ): Promise<Schema<"RecurringDeleted">> {
     try {
       return await this.client.delete("/api/recurring/event/{id}", {
