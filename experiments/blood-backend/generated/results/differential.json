@@ -1,0 +1,907 @@
+{
+ "date": "2026-12-24T16:02:18.985Z",
+ "backend": "blood-release",
+ "seeds": [
+  11,
+  210
+ ],
+ "steps": 150,
+ "requests": 30000,
+ "refusedEarlier": 105,
+ "storedRows": 9594,
+ "seconds": 129,
+ "statuses": {
+  "200": 17270,
+  "204": 10,
+  "400": 7489,
+  "401": 276,
+  "403": 129,
+  "404": 3456,
+  "409": 1111,
+  "500": 25,
+  "503": 234
+ },
+ "operations": {
+  "createEvent": {
+   "requests": 3546,
+   "successes": 1626,
+   "different": 0
+  },
+  "createCategory": {
+   "requests": 793,
+   "successes": 784,
+   "different": 0
+  },
+  "importSubscriptionIcs": {
+   "requests": 1054,
+   "successes": 357,
+   "different": 0
+  },
+  "listEvents": {
+   "requests": 2303,
+   "successes": 2082,
+   "different": 0
+  },
+  "createListItem": {
+   "requests": 799,
+   "successes": 733,
+   "different": 0
+  },
+  "createCalendar": {
+   "requests": 885,
+   "successes": 874,
+   "different": 0
+  },
+  "getUploadedAvatar": {
+   "requests": 126,
+   "successes": 0,
+   "different": 0
+  },
+  "revokeInvite": {
+   "requests": 143,
+   "successes": 0,
+   "different": 0
+  },
+  "listPushDevices": {
+   "requests": 137,
+   "successes": 137,
+   "different": 0
+  },
+  "syncListItems": {
+   "requests": 706,
+   "successes": 609,
+   "different": 0
+  },
+  "getEvent": {
+   "requests": 719,
+   "successes": 452,
+   "different": 0
+  },
+  "removeProfileAvatar": {
+   "requests": 122,
+   "successes": 122,
+   "different": 0
+  },
+  "listInvites": {
+   "requests": 147,
+   "successes": 147,
+   "different": 0
+  },
+  "authorizeMailNotificationPreview": {
+   "requests": 122,
+   "successes": 14,
+   "different": 0
+  },
+  "updateSettings": {
+   "requests": 504,
+   "successes": 379,
+   "different": 0
+  },
+  "updateListItem": {
+   "requests": 775,
+   "successes": 205,
+   "different": 0
+  },
+  "putMailVaultBackup": {
+   "requests": 131,
+   "successes": 0,
+   "different": 0
+  },
+  "listCalendars": {
+   "requests": 113,
+   "successes": 113,
+   "different": 0
+  },
+  "updateEvent": {
+   "requests": 1002,
+   "successes": 311,
+   "different": 0
+  },
+  "getSession": {
+   "requests": 102,
+   "successes": 102,
+   "different": 0
+  },
+  "listTrashedEvents": {
+   "requests": 735,
+   "successes": 735,
+   "different": 0
+  },
+  "getMailTrustRecord": {
+   "requests": 129,
+   "successes": 0,
+   "different": 0
+  },
+  "getEventNotifications": {
+   "requests": 111,
+   "successes": 65,
+   "different": 0
+  },
+  "getEventSearchCorpus": {
+   "requests": 117,
+   "successes": 90,
+   "different": 0
+  },
+  "updateCalendar": {
+   "requests": 383,
+   "successes": 279,
+   "different": 0
+  },
+  "restoreTrashedEvent": {
+   "requests": 766,
+   "successes": 153,
+   "different": 0
+  },
+  "resealRetainedContent": {
+   "requests": 121,
+   "successes": 0,
+   "different": 0
+  },
+  "listSubscriptions": {
+   "requests": 133,
+   "successes": 133,
+   "different": 0
+  },
+  "setEventNotifications": {
+   "requests": 783,
+   "successes": 378,
+   "different": 0
+  },
+  "updateSubscription": {
+   "requests": 134,
+   "successes": 0,
+   "different": 0
+  },
+  "claimInvite": {
+   "requests": 127,
+   "successes": 126,
+   "different": 0
+  },
+  "sealEventEncryption": {
+   "requests": 648,
+   "successes": 247,
+   "different": 0
+  },
+  "deleteSubscription": {
+   "requests": 136,
+   "successes": 0,
+   "different": 0
+  },
+  "getInvitationByExternalId": {
+   "requests": 126,
+   "successes": 124,
+   "different": 0
+  },
+  "getMailSettings": {
+   "requests": 139,
+   "successes": 139,
+   "different": 0
+  },
+  "deleteEvent": {
+   "requests": 515,
+   "successes": 355,
+   "different": 0
+  },
+  "bulkEvents": {
+   "requests": 784,
+   "successes": 184,
+   "different": 0
+  },
+  "getSignupConfig": {
+   "requests": 118,
+   "successes": 118,
+   "different": 0
+  },
+  "getEmailAvailability": {
+   "requests": 161,
+   "successes": 161,
+   "different": 0
+  },
+  "getRetainedContent": {
+   "requests": 129,
+   "successes": 18,
+   "different": 0
+  },
+  "putE2eePassword": {
+   "requests": 127,
+   "successes": 0,
+   "different": 0
+  },
+  "lookupProfiles": {
+   "requests": 135,
+   "successes": 133,
+   "different": 0
+  },
+  "acceptListShareInvite": {
+   "requests": 131,
+   "successes": 0,
+   "different": 0
+  },
+  "sealEventReminders": {
+   "requests": 128,
+   "successes": 85,
+   "different": 0
+  },
+  "getEncryptionUpgrades": {
+   "requests": 126,
+   "successes": 126,
+   "different": 0
+  },
+  "getListsAccess": {
+   "requests": 120,
+   "successes": 120,
+   "different": 0
+  },
+  "getMailNotificationPreview": {
+   "requests": 134,
+   "successes": 0,
+   "different": 0
+  },
+  "syncMail": {
+   "requests": 129,
+   "successes": 0,
+   "different": 0
+  },
+  "respondToInvitation": {
+   "requests": 144,
+   "successes": 0,
+   "different": 0
+  },
+  "getMe": {
+   "requests": 137,
+   "successes": 137,
+   "different": 0
+  },
+  "deleteRecurringEvent": {
+   "requests": 614,
+   "successes": 248,
+   "different": 0
+  },
+  "listCategories": {
+   "requests": 135,
+   "successes": 135,
+   "different": 0
+  },
+  "deleteEventNotifications": {
+   "requests": 118,
+   "successes": 73,
+   "different": 0
+  },
+  "deleteRecoveryKit": {
+   "requests": 167,
+   "successes": 0,
+   "different": 0
+  },
+  "updateListShareSettings": {
+   "requests": 116,
+   "successes": 10,
+   "different": 0
+  },
+  "validateRecurrenceRule": {
+   "requests": 108,
+   "successes": 107,
+   "different": 0
+  },
+  "getMailPolicyHealth": {
+   "requests": 126,
+   "successes": 0,
+   "different": 0
+  },
+  "importInvitationIcs": {
+   "requests": 118,
+   "successes": 86,
+   "different": 0
+  },
+  "deleteCategory": {
+   "requests": 141,
+   "successes": 95,
+   "different": 0
+  },
+  "deleteListItem": {
+   "requests": 128,
+   "successes": 87,
+   "different": 0
+  },
+  "listRecurrencePatterns": {
+   "requests": 122,
+   "successes": 122,
+   "different": 0
+  },
+  "authorizeStalwartAdminAccess": {
+   "requests": 135,
+   "successes": 0,
+   "different": 0
+  },
+  "leaveListShare": {
+   "requests": 138,
+   "successes": 5,
+   "different": 0
+  },
+  "deleteTrashedEvent": {
+   "requests": 121,
+   "successes": 21,
+   "different": 0
+  },
+  "updateCategory": {
+   "requests": 115,
+   "successes": 78,
+   "different": 0
+  },
+  "endListShare": {
+   "requests": 138,
+   "successes": 27,
+   "different": 0
+  },
+  "getE2eeBootstrap": {
+   "requests": 129,
+   "successes": 129,
+   "different": 0
+  },
+  "getRecentContacts": {
+   "requests": 142,
+   "successes": 142,
+   "different": 0
+  },
+  "resetSettings": {
+   "requests": 146,
+   "successes": 146,
+   "different": 0
+  },
+  "deleteCalendar": {
+   "requests": 111,
+   "successes": 59,
+   "different": 0
+  },
+  "editRecurringEvent": {
+   "requests": 966,
+   "successes": 155,
+   "different": 0
+  },
+  "validateInvite": {
+   "requests": 129,
+   "successes": 129,
+   "different": 0
+  },
+  "emptyEventTrash": {
+   "requests": 131,
+   "successes": 131,
+   "different": 0
+  },
+  "createListShare": {
+   "requests": 137,
+   "successes": 104,
+   "different": 0
+  },
+  "getAuthStatus": {
+   "requests": 111,
+   "successes": 111,
+   "different": 0
+  },
+  "putRecentContacts": {
+   "requests": 112,
+   "successes": 111,
+   "different": 0
+  },
+  "getMailDirectoryKey": {
+   "requests": 121,
+   "successes": 0,
+   "different": 0
+  },
+  "getMailAccessToken": {
+   "requests": 126,
+   "successes": 0,
+   "different": 0
+  },
+  "getMailAccount": {
+   "requests": 116,
+   "successes": 116,
+   "different": 0
+  },
+  "getSettings": {
+   "requests": 103,
+   "successes": 103,
+   "different": 0
+  },
+  "getE2eeResetSnapshot": {
+   "requests": 134,
+   "successes": 134,
+   "different": 0
+  },
+  "getUser": {
+   "requests": 132,
+   "successes": 132,
+   "different": 0
+  },
+  "receiveStalwartWebhook": {
+   "requests": 142,
+   "successes": 0,
+   "different": 0
+  },
+  "createListShareInvite": {
+   "requests": 129,
+   "successes": 24,
+   "different": 0
+  },
+  "putE2eeDevice": {
+   "requests": 123,
+   "successes": 0,
+   "different": 0
+  },
+  "putMailSettings": {
+   "requests": 156,
+   "successes": 155,
+   "different": 0
+  },
+  "uploadProfileAvatar": {
+   "requests": 113,
+   "successes": 0,
+   "different": 0
+  },
+  "getMailKeyExpiryHealth": {
+   "requests": 108,
+   "successes": 0,
+   "different": 0
+  },
+  "getMailConfig": {
+   "requests": 108,
+   "successes": 108,
+   "different": 0
+  },
+  "getMailJmapHealth": {
+   "requests": 129,
+   "successes": 129,
+   "different": 0
+  },
+  "disableMailAppendEncryption": {
+   "requests": 129,
+   "successes": 0,
+   "different": 0
+  },
+  "declineInvitationIcs": {
+   "requests": 124,
+   "successes": 124,
+   "different": 0
+  },
+  "getHealth": {
+   "requests": 103,
+   "successes": 103,
+   "different": 0
+  },
+  "seedDefaultCalendars": {
+   "requests": 139,
+   "successes": 126,
+   "different": 0
+  },
+  "unregisterPushDevice": {
+   "requests": 123,
+   "successes": 123,
+   "different": 0
+  },
+  "getRecoveryKit": {
+   "requests": 140,
+   "successes": 140,
+   "different": 0
+  },
+  "getMailVaultBackup": {
+   "requests": 127,
+   "successes": 0,
+   "different": 0
+  },
+  "searchEvents": {
+   "requests": 122,
+   "successes": 113,
+   "different": 0
+  },
+  "deleteE2eeDevice": {
+   "requests": 134,
+   "successes": 0,
+   "different": 0
+  },
+  "getMailTrust": {
+   "requests": 136,
+   "successes": 136,
+   "different": 0
+  },
+  "getListShareInvite": {
+   "requests": 112,
+   "successes": 0,
+   "different": 0
+  },
+  "putMailTrust": {
+   "requests": 121,
+   "successes": 0,
+   "different": 0
+  },
+  "testConnection": {
+   "requests": 130,
+   "successes": 130,
+   "different": 0
+  },
+  "registerPushDevice": {
+   "requests": 131,
+   "successes": 120,
+   "different": 0
+  }
+ },
+ "refusals": {
+  "createEvent: 400 Invalid": 714,
+  "createEvent: 400 Expected string, received number": 6,
+  "importSubscriptionIcs: 400 Expected array, received string": 18,
+  "listEvents: 400 Invalid start date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)": 118,
+  "importSubscriptionIcs: 404 Calendar not found or not owned by user": 123,
+  "createEvent: 400 Invalid calendar or calendar does not belong to user": 586,
+  "createEvent: 400 Invalid enum value. Expected 'organizer' | 'attendee', received 'optional'": 40,
+  "createEvent: 400 End time must be after start time": 164,
+  "createEvent: 409 Resource already exists": 36,
+  "importSubscriptionIcs: 400 End must follow start": 69,
+  "importSubscriptionIcs: 400 Invalid": 283,
+  "importSubscriptionIcs: 400 Expected object, received string": 9,
+  "importSubscriptionIcs: 409 Update the app to save this event.": 79,
+  "createEvent: 409 Update the app to save this event.": 119,
+  "getUploadedAvatar: 400 Invalid": 126,
+  "revokeInvite: 404 Invite not found.": 143,
+  "authorizeMailNotificationPreview: 404 Notification preview is unavailable.": 107,
+  "createListItem: 400 Invalid": 31,
+  "updateListItem: 400 Invalid datetime": 47,
+  "putMailVaultBackup: 400 Number must be greater than or equal to 8192": 22,
+  "importSubscriptionIcs: 400 Invalid datetime": 29,
+  "getMailTrustRecord: 400 Invalid": 125,
+  "updateEvent: 400 End time must be after start time": 111,
+  "restoreTrashedEvent: 404 Trashed event not found": 608,
+  "getEvent: 400 Event not found or access denied": 265,
+  "resealRetainedContent: 409 Migrate the account key before resealing content.": 118,
+  "setEventNotifications: 400 Duplicate notification configurations are not allowed": 47,
+  "updateSubscription: 400 Number must be greater than or equal to 5": 58,
+  "sealEventEncryption: 409 Update the app to save this event.": 53,
+  "deleteSubscription: 404 Subscription not found": 131,
+  "bulkEvents: 400 Target calendar ID is required for move operation": 86,
+  "updateSubscription: 404 Subscription not found": 74,
+  "updateSettings: 409 Your settings changed on another device. Try again.": 47,
+  "getRetainedContent: 400 Both cursor fields are required.": 29,
+  "putE2eePassword: 400 Number must be greater than or equal to 1": 21,
+  "acceptListShareInvite: 404 This invite has expired or was already used": 130,
+  "updateEvent: 400 Event not found or access denied": 295,
+  "getRetainedContent: 400 String must contain at least 1 character(s)": 79,
+  "getMailNotificationPreview: 401 Unauthorized access": 134,
+  "syncMail: 403 You are not authorized to sync that mailbox.": 129,
+  "respondToInvitation: 400 This event does not have an attendee invitation for your account.": 65,
+  "deleteRecurringEvent: 400 Occurrence date is required for 'this_and_future' delete": 41,
+  "updateListItem: 404 Idea not found": 285,
+  "deleteEventNotifications: 404 Event not found or access denied": 45,
+  "deleteRecoveryKit: 404 Recovery kit not found": 167,
+  "updateListShareSettings: 404 Shared list not found": 89,
+  "listEvents: 400 Invalid end date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)": 103,
+  "updateEvent: 400 Invalid": 164,
+  "getMailPolicyHealth: 503 ": 126,
+  "updateEvent: 400 Invalid category or category does not belong to user": 17,
+  "sealEventEncryption: 400 Event not found or access denied": 237,
+  "authorizeStalwartAdminAccess: 404 Not Found": 135,
+  "bulkEvents: 400 Some events not found or access denied": 353,
+  "leaveListShare: 404 Shared list not found": 103,
+  "deleteTrashedEvent: 404 Trashed event not found": 100,
+  "endListShare: 404 Shared list not found": 111,
+  "syncListItems: 400 Invalid datetime": 88,
+  "updateListItem: 409 This idea changed; reload and try again": 222,
+  "importSubscriptionIcs: 400 Invalid enum value. Expected 'organizer' | 'attendee', received 'optional'": 11,
+  "deleteCalendar: 400 Target calendar ID is required when moving events": 4,
+  "createListItem: 409 Resource already exists": 18,
+  "sealEventEncryption: 409 The event changed on another device. Try again.": 105,
+  "deleteRecurringEvent: 400 Recurring event not found or access denied": 246,
+  "createEvent: 400 Invalid category or category does not belong to user": 104,
+  "getMailDirectoryKey: 404 No internal public key was found for that email.": 121,
+  "getMailAccessToken: 400 This Solace account does not have a provisioned mailbox yet.": 126,
+  "importSubscriptionIcs: 400 Array must contain at least 1 element(s)": 46,
+  "updateEvent: 400 Invalid calendar or calendar does not belong to user": 31,
+  "receiveStalwartWebhook: 401 Invalid webhook signature.": 142,
+  "setEventNotifications: 404 Event not found or access denied": 257,
+  "editRecurringEvent: 400 Expected object, received string": 41,
+  "validateRecurrenceRule: 400 Invalid input": 1,
+  "deleteCategory: 400 Category not found or access denied": 46,
+  "updateSettings: 400 Invalid enum value. Expected '12h' | '24h', received 'NaN'": 2,
+  "lookupProfiles: 400 Expected object, received number": 1,
+  "deleteEvent: 400 Event not found or access denied": 160,
+  "putE2eeDevice: 400 Number must be greater than or equal to 1": 10,
+  "uploadProfileAvatar: 400 Profile picture must be a square JPEG, PNG or WebP image up to 512px.": 112,
+  "putE2eePassword: 400 Only a derived auth key is accepted": 22,
+  "bulkEvents: 400 Invalid enum value. Expected 'move' | 'delete' | 'duplicate', received 'BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:": 1,
+  "respondToInvitation: 400 Event not found or access denied": 46,
+  "updateEvent: 400 Invalid enum value. Expected 'organizer' | 'attendee', received 'optional'": 12,
+  "getMailKeyExpiryHealth: 503 ": 108,
+  "importSubscriptionIcs: 400 Expected object, received boolean": 2,
+  "editRecurringEvent: 400 Recurring event not found or access denied": 314,
+  "putMailVaultBackup: 400 Number must be less than or equal to 3": 109,
+  "editRecurringEvent: 400 Invalid": 196,
+  "disableMailAppendEncryption: 404 No mailbox is linked to this account.": 129,
+  "bulkEvents: 400 Duplicate this event in the app.": 118,
+  "seedDefaultCalendars: 400 Expected array, received boolean": 1,
+  "seedDefaultCalendars: 400 Array must contain at least 1 element(s)": 7,
+  "getMailVaultBackup: 404 No encrypted vault backup was found for this mailbox.": 127,
+  "putE2eeDevice: 409 Update Solace to register this device's encryption keys.": 88,
+  "deleteE2eeDevice: 404 Encryption device not found": 134,
+  "editRecurringEvent: 409 Update the app to edit one occurrence of this event.": 82,
+  "importInvitationIcs: 400 Invalid enum value. Expected 'accepted' | 'tentative', received 'declined'": 14,
+  "createListShareInvite: 404 Shared list not found": 89,
+  "getListShareInvite: 404 This invite has expired or was already used": 111,
+  "createCalendar: 400 Expected object, received string": 1,
+  "createEvent: 400 Invalid end date format. Use ISO 8601 format": 30,
+  "updateCalendar: 400 Calendar not found or access denied": 94,
+  "createListShareInvite: 400 Invalid": 6,
+  "getEventSearchCorpus: 400 Expected number, received nan": 7,
+  "createEvent: 400 Expected object, received number": 4,
+  "importInvitationIcs: 400 Invalid enum value. Expected 'accepted' | 'tentative', received 'pending'": 14,
+  "putMailTrust: 400 Invalid": 114,
+  "deleteListItem: 404 Idea not found": 40,
+  "updateEvent: 400 Expected object, received string": 10,
+  "putE2eePassword: 400 Number must be greater than or equal to 65536": 53,
+  "updateEvent: 409 Update the app to save this event.": 20,
+  "createListItem: 404 Shared list not found": 9,
+  "editRecurringEvent: 400 Invalid calendar or calendar does not belong to user": 30,
+  "editRecurringEvent: 400 Occurrence date is required for 'this_only' edit": 57,
+  "updateSettings: 400 Invalid default calendar or calendar does not belong to user": 40,
+  "updateCategory: 400 Expected object, received boolean": 1,
+  "syncListItems: 400 Expected object, received string": 3,
+  "getEventNotifications: 404 Event not found or access denied": 46,
+  "acceptListShareInvite: 400 Expected number, received object": 1,
+  "editRecurringEvent: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 2,
+  "createEvent: 400 Invalid input": 6,
+  "putE2eePassword: 400 Number must be less than or equal to 2": 9,
+  "setEventNotifications: 400 Expected array, received string": 3,
+  "seedDefaultCalendars: 400 Expected array, received string": 3,
+  "putE2eeDevice: 400 Number must be less than or equal to 2": 23,
+  "deleteCalendar: 400 Calendar not found or access denied": 36,
+  "registerPushDevice: 400 Invalid enum value. Expected 'onl.solace.calendar' | 'onl.solace.calendar.dev' | 'onl.solace.mail' | 'onl.solace.mail.de": 11,
+  "searchEvents: 400 Expected number, received nan": 4,
+  "deleteRecurringEvent: 400 Occurrence date is required for 'this_only' delete": 47,
+  "updateSettings: 400 Expected string, received object": 1,
+  "updateListShareSettings: 409 The shared list's sections changed; reload and try again": 14,
+  "setEventNotifications: 400 Expected number, received string": 4,
+  "createListShareInvite: 409 This shared list has ended": 8,
+  "updateSettings: 400 Invalid enum value. Expected '12h' | '24h', received '-000001-01-01T00:00:00.000Z'": 1,
+  "sealEventReminders: 404 Event not found or access denied": 39,
+  "updateListItem: 400 Invalid": 3,
+  "createEvent: 400 Invalid start date format. Use ISO 8601 format": 38,
+  "createEvent: 400 Invitation content is only accepted with encrypted content and participants.": 8,
+  "createEvent: 400 Expected object, received string": 10,
+  "updateSettings: 400 Expected number, received string": 21,
+  "createListShare: 400 Invalid": 10,
+  "syncListItems: 400 Expected object, received number": 1,
+  "bulkEvents: 400 Target calendar not found or access denied": 27,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '<id 67>'": 1,
+  "getEventSearchCorpus: 400 Invalid updatedAfter date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)": 6,
+  "restoreTrashedEvent: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 3,
+  "createEvent: 400 Expected array, received string": 8,
+  "updateCategory: 400 Category not found or access denied": 36,
+  "setEventNotifications: 400 Invalid enum value. Expected 'browser' | 'email', received 'push'": 71,
+  "getMailTrustRecord: 404 Mail key record not found.": 3,
+  "updateEvent: 400 Invalid end date format. Use ISO 8601 format": 5,
+  "editRecurringEvent: 400 Occurrence date is required for 'this_and_future' edit": 51,
+  "bulkEvents: 400 Expected 'move' | 'delete' | 'duplicate', received array": 2,
+  "createCategory: 400 Color must be one of: blue, orange, violet, rose, emerald, red, cyan, lime, amber, indigo, pink, teal or a valid hex col": 2,
+  "respondToInvitation: 400 Invalid enum value. Expected 'accepted' | 'declined' | 'tentative', received 'pending'": 33,
+  "updateEvent: 400 Expected string, received null": 1,
+  "deleteRecurringEvent: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 3,
+  "getEventSearchCorpus: 400 Number must be greater than or equal to 1": 3,
+  "importSubscriptionIcs: 409 Resource already exists": 10,
+  "putE2eePassword: 400 PBKDF2 takes no parallelism parameter": 4,
+  "resealRetainedContent: 400 Expected object, received number": 1,
+  "putE2eeDevice: 400 Expected object, received string": 1,
+  "leaveListShare: 409 Stop sharing before leaving this shared list": 30,
+  "getEventSearchCorpus: 400 Expected boolean, received string": 11,
+  "updateListItem: 400 Expected object, received string": 4,
+  "createEvent: 400 Expected 'pending' | 'accepted' | 'declined' | 'tentative', received number": 1,
+  "deleteCalendar: 400 Cannot move events to the same calendar being deleted": 2,
+  "importSubscriptionIcs: 400 Expected boolean, received string": 3,
+  "deleteCalendar: 400 Cannot delete the last editable calendar. Create another calendar first.": 7,
+  "updateSettings: 400 The default calendar must be one of your editable calendars.": 2,
+  "putE2eePassword: 400 KDF algorithm must be PBKDF2-SHA-256 or Argon2id": 13,
+  "createEvent: 400 Expected string, received object": 5,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '<id 107>'": 1,
+  "createEvent: 400 Expected boolean, received number": 3,
+  "updateEvent: 400 Expected object, received boolean": 2,
+  "updateEvent: 400 Expected array, received string": 2,
+  "updateListItem: 400 Expected object, received array": 1,
+  "updateSettings: 400 Expected object, received string": 2,
+  "updateEvent: 400 Expected object, received number": 1,
+  "createListShare: 409 Stop sharing your lists before starting a new shared list": 23,
+  "updateCalendar: 400 Expected object, received string": 1,
+  "editRecurringEvent: 409 Update the app to save this event.": 14,
+  "createEvent: 400 Expected string, received boolean": 3,
+  "bulkEvents: 400 Expected string, received number": 1,
+  "bulkEvents: 400 Expected object, received array": 2,
+  "putE2eePassword: 409 Enrollment requires account key version 2.": 3,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'Etc/GMT+12'": 2,
+  "editRecurringEvent: 400 Expected object, received null": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEV": 2,
+  "editRecurringEvent: 400 Invalid category or category does not belong to user": 11,
+  "importSubscriptionIcs: 400 Invalid recurrence rule": 1,
+  "updateSettings: 400 Expected boolean, received string": 1,
+  "createEvent: 400 Expected object, received boolean": 3,
+  "setEventNotifications: 400 Expected string, received object": 1,
+  "deleteSubscription: 400 Expected boolean, received string": 4,
+  "bulkEvents: 400 Expected array, received number": 2,
+  "createEvent: 400 Number must be less than or equal to 43200": 1,
+  "importSubscriptionIcs: 400 Expected string, received object": 1,
+  "setEventNotifications: 400 Expected object, received string": 3,
+  "updateEvent: 400 Invalid start date format. Use ISO 8601 format": 4,
+  "importSubscriptionIcs: 400 Expected array, received null": 1,
+  "setEventNotifications: 400 Invalid request format": 1,
+  "getEvent: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 2,
+  "updateEvent: 400 Expected string, received boolean": 1,
+  "createEvent: 400 Expected string, received null": 2,
+  "updateEvent: 400 Expected boolean, received string": 3,
+  "createCalendar: 400 Number must be less than or equal to 2147483647": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'https://missing.invalid/feed.ics'": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '\u0000'": 2,
+  "sealEventReminders: 400 Expected object, received string": 1,
+  "putMailTrust: 409 Your saved encryption-key history changed on another device. Review it again.": 7,
+  "createEvent: 400 Expected 'pending' | 'accepted' | 'declined' | 'tentative', received array": 1,
+  "putE2eePassword: 400 Expected string, received array": 1,
+  "createEvent: 400 Expected object, received array": 1,
+  "createCategory: 400 Expected string, received number": 1,
+  "updateEvent: 400 Invitation content is only accepted with encrypted content and participants.": 1,
+  "searchEvents: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 2,
+  "bulkEvents: 400 Expected object, received number": 2,
+  "createEvent: 400 Expected number, received object": 2,
+  "sealEventEncryption: 400 Required": 1,
+  "updateSettings: 400 Invalid timezone identifier": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'unknown'": 8,
+  "setEventNotifications: 400 Expected boolean, received string": 1,
+  "createEvent: 400 Expected object, received null": 1,
+  "editRecurringEvent: 400 Expected string, received number": 1,
+  "updateCalendar: 400 The invitations calendar cannot be the default calendar.": 4,
+  "editRecurringEvent: 400 Invalid enum value. Expected 'organizer' | 'attendee', received 'optional'": 5,
+  "updateListItem: 400 Expected object, received number": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:9": 1,
+  "editRecurringEvent: 400 Expected string, received object": 1,
+  "resealRetainedContent: 400 Required": 1,
+  "setEventNotifications: 400 Expected array, received boolean": 1,
+  "importInvitationIcs: 400 Expected string, received number": 1,
+  "syncListItems: 400 Expected string, received array": 1,
+  "updateSettings: 400 Invalid enum value. Expected '12h' | '24h', received '2026-03-29T01:30:00.000Z'": 1,
+  "seedDefaultCalendars: 400 Expected boolean, received number": 1,
+  "createCategory: 400 Expected array, received object": 1,
+  "createEvent: 400 Invalid timezone identifier": 2,
+  "importSubscriptionIcs: 400 Expected number, received string": 3,
+  "importSubscriptionIcs: 400 Invalid request format": 3,
+  "importSubscriptionIcs: 400 Expected boolean, received object": 1,
+  "createEvent: 400 Expected boolean, received string": 5,
+  "uploadProfileAvatar: 400 Expected object, received string": 1,
+  "bulkEvents: 400 Expected 'move' | 'delete' | 'duplicate', received number": 1,
+  "editRecurringEvent: 400 Expected 'this_only' | 'this_and_future' | 'all', received number": 1,
+  "createCalendar: 400 Expected string, received boolean": 2,
+  "updateSettings: 400 Invalid enum value. Expected '12h' | '24h', received '0001-01-01T00:00:00.000Z'": 1,
+  "setEventNotifications: 400 Invalid enum value. Expected 'browser' | 'email', received ''; DROP TABLE \"user\"; --'": 1,
+  "lookupProfiles: 400 Expected array, received string": 1,
+  "createEvent: 400 Expected string, received array": 1,
+  "syncListItems: 400 Expected array, received object": 1,
+  "editRecurringEvent: 400 Invalid recurrence rule format": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'é́ﬁſẞİ'": 1,
+  "createListItem: 409 This shared list has ended": 4,
+  "createCalendar: 400 Expected boolean, received string": 2,
+  "createCategory: 400 Expected array, received string": 1,
+  "updateSettings: 400 Invalid enum value. Expected '12h' | '24h', received 'Mon, 05 Jan 2026 09:00:00 GMT'": 1,
+  "claimInvite: 400 Expected object, received string": 1,
+  "authorizeMailNotificationPreview: 400 Expected string, received object": 1,
+  "createCategory: 400 Expected object, received string": 2,
+  "updateCalendar: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 3,
+  "updateEvent: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 2,
+  "updateEvent: 400 Expected string, received number": 2,
+  "setEventNotifications: 400 Expected string, received array": 2,
+  "bulkEvents: 400 Invalid enum value. Expected 'move' | 'delete' | 'duplicate', received '#ff00ff'": 1,
+  "updateEvent: 400 Expected boolean, received object": 1,
+  "setEventNotifications: 400 Expected number, received boolean": 1,
+  "importInvitationIcs: 409 Update the app to save this event.": 2,
+  "updateSubscription: 400 Expected number, received string": 1,
+  "importSubscriptionIcs: 400 Expected boolean, received null": 1,
+  "deleteCalendar: 400 Invalid enum value. Expected 'delete_events' | 'move_events', received 'unknown'": 1,
+  "setEventNotifications: 400 Expected 'browser' | 'email', received boolean": 1,
+  "updateSettings: 400 Invalid working days format - must be valid JSON array": 1,
+  "updateEvent: 400 Invalid input": 1,
+  "bulkEvents: 400 Expected array, received string": 2,
+  "createCategory: 400 Expected number, received object": 1,
+  "syncListItems: 400 Invalid request format": 1,
+  "setEventNotifications: 400 Expected boolean, received number": 1,
+  "getListShareInvite: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 1,
+  "getRetainedContent: 400 Invalid enum value. Expected 'calendarName' | 'categoryName' | 'appSettings' | 'mailSettings' | 'recentContacts' | 'subs": 3,
+  "createEvent: 400 Color must be one of: blue, orange, violet, rose, emerald, red, cyan, lime, amber, indigo, pink, teal or a valid hex col": 3,
+  "createEvent: 400 Expected array, received number": 3,
+  "setEventNotifications: 400 Expected array, received number": 2,
+  "updateEvent: 400 Invalid timezone identifier": 1,
+  "sealEventEncryption: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 3,
+  "setEventNotifications: 400 Invalid": 1,
+  "importSubscriptionIcs: 400 Required": 1,
+  "setEventNotifications: 400 Expected object, received number": 1,
+  "updateEvent: 400 Expected string, received array": 1,
+  "createListShareInvite: 400 Expected object, received string": 1,
+  "createEvent: 400 Required": 2,
+  "bulkEvents: 400 Expected object, received string": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '<id 58>'": 2,
+  "createEvent: 400 Invalid recurrence rule format": 2,
+  "createEvent: 400 Expected number, received string": 4,
+  "updateListShareSettings: 409 This shared list has ended": 3,
+  "updateSettings: 400 Expected boolean, received number": 1,
+  "createCalendar: 400 Color must be one of: blue, orange, violet, rose, emerald, red, cyan, lime, amber, indigo, pink, teal or a valid hex col": 2,
+  "getInvitationByExternalId: 400 Expected boolean, received string": 2,
+  "deleteCalendar: 400 Invalid enum value. Expected 'delete_events' | 'move_events', received '\\'": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '?'": 1,
+  "resealRetainedContent: 400 Invalid enum value. Expected 'calendarName' | 'categoryName' | 'appSettings' | 'mailSettings' | 'recentContacts' | 'subs": 1,
+  "seedDefaultCalendars: 400 Color must be one of: blue, orange, violet, rose, emerald, red, cyan, lime, amber, indigo, pink, teal or a valid hex col": 1,
+  "bulkEvents: 400 Required": 1,
+  "syncListItems: 400 Expected object, received boolean": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'ada@solace.test'": 1,
+  "sealEventEncryption: 400 Expected string, received number": 1,
+  "setEventNotifications: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 3,
+  "createListItem: 400 Expected object, received string": 2,
+  "sealEventReminders: 400 Expected string, received object": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '+14:00'": 1,
+  "updateEvent: 400 Unrecognized key(s) in object: 'frequency', 'interval', 'until'": 1,
+  "createCategory: 400 Invalid request format": 1,
+  "sealEventEncryption: 400 Expected object, received number": 1,
+  "updateSettings: 400 Expected object, received boolean": 1,
+  "importSubscriptionIcs: 400 String must contain at most 120 character(s)": 1,
+  "sealEventReminders: 400 Expected string, received number": 1,
+  "updateListItem: 400 Expected number, received string": 3,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '‮abc⁦'": 2,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'a\u0000b'": 1,
+  "putE2eePassword: 400 KDF iterations must be at least 100000": 1,
+  "createEvent: 400 Invalid request format": 2,
+  "searchEvents: 400 String must contain at least 2 character(s)": 2,
+  "updateEvent: 400 Expected number, received string": 1,
+  "createCalendar: 400 Expected number, received string": 1,
+  "editRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received 'Mon, 05 Jan 2026 09:00:00 GMT'": 1,
+  "putMailSettings: 400 Expected number, received string": 1,
+  "deleteCalendar: 400 Invalid enum value. Expected 'delete_events' | 'move_events', received '<id 49>'": 1,
+  "editRecurringEvent: 400 Expected object, received boolean": 1,
+  "getMailTrustRecord: 400 Expected object, received array": 1,
+  "createListItem: 400 Number must be less than or equal to 2147483647": 1,
+  "importInvitationIcs: 400 Expected array, received string": 1,
+  "setEventNotifications: 400 Invalid enum value. Expected 'browser' | 'email', received '<id 78>'": 1,
+  "createCalendar: 400 Expected boolean, received null": 1,
+  "updateSubscription: 400 Expected number, received object": 1,
+  "createListItem: 400 Required": 1,
+  "createCalendar: 400 Expected number, received boolean": 1,
+  "updateSettings: 400 Expected object, received number": 1,
+  "putE2eeDevice: 400 Expected string, received boolean": 1,
+  "searchEvents: 400 Number must be greater than or equal to 1": 1,
+  "editRecurringEvent: 400 Expected string, received null": 1,
+  "updateCalendar: 400 Expected boolean, received number": 1,
+  "importSubscriptionIcs: 400 Expected object, received number": 1,
+  "updateEvent: 400 Invalid recurrence rule format": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '<id 24>'": 1,
+  "updateListItem: 409 This shared list has ended": 3,
+  "deleteListItem: 409 This shared list has ended": 1,
+  "sealEventReminders: 400 Expected number, received boolean": 1,
+  "deleteSubscription: 500 An unexpected error occurred. If this keeps happening, contact support and include the request id.": 1,
+  "deleteRecurringEvent: 400 Invalid enum value. Expected 'this_only' | 'this_and_future' | 'all', received '${1}'": 1,
+  "syncListItems: 400 Expected array, received number": 1,
+  "importSubscriptionIcs: 400 Expected string, received boolean": 1,
+  "putRecentContacts: 400 Expected object, received string": 1,
+  "updateCalendar: 400 Expected boolean, received string": 1,
+  "updateListItem: 400 Invalid request format": 1,
+  "setEventNotifications: 400 Number must be greater than or equal to 0": 1,
+  "setEventNotifications: 400 Expected object, received array": 1,
+  "restoreTrashedEvent: 409 Resource already exists": 2,
+  "createListShareInvite: 400 Expected string, received object": 1
+ },
+ "different": []
+}

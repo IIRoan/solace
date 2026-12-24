@@ -1,0 +1,465 @@
+{
+ "date": "2026-12-24T15:21:29.313Z",
+ "rounds": 10,
+ "atOnce": 24,
+ "seconds": 243,
+ "races": {
+  "sealed settings, all from the same copy": {
+   "rule": "one write wins and the rest hear 409",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won": 10
+    }
+   }
+  },
+  "one event id created many times": {
+   "rule": "one row, and no server error",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 rows, 1 won": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 rows, 1 won": 10
+    }
+   }
+  },
+  "default calendars seeded many times": {
+   "rule": "one set of defaults",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "1 calendars": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "1 calendars": 10
+    }
+   }
+  },
+  "several calendars made the default": {
+   "rule": "exactly one default remains",
+   "rust": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 161,
+     "500": 79
+    },
+    "seen": {
+     "3 defaults": 3,
+     "2 defaults": 4,
+     "5 defaults": 1,
+     "4 defaults": 1,
+     "1 defaults": 1
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 153,
+     "500": 87
+    },
+    "seen": {
+     "3 defaults": 3,
+     "4 defaults": 2,
+     "1 defaults": 2,
+     "2 defaults": 3
+    }
+   }
+  },
+  "one idea changed from the same version": {
+   "rule": "one change wins",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won": 10
+    }
+   }
+  },
+  "one list invitation accepted by two people": {
+   "rule": "one of them joins, and the list has two members",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "404": 230
+    },
+    "seen": {
+     "2 members": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "404": 230
+    },
+    "seen": {
+     "2 members": 10
+    }
+   }
+  },
+  "one trashed event restored many times": {
+   "rule": "it comes back once and leaves the trash",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "404": 230
+    },
+    "seen": {
+     "1 events, 0 in the trash": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "404": 230
+    },
+    "seen": {
+     "1 events, 0 in the trash": 10
+    }
+   }
+  },
+  "an event deleted while it is edited": {
+   "rule": "it is in one place, the calendar or the trash",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 79,
+     "400": 161
+    },
+    "seen": {
+     "0 events, 1 in the trash": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 64,
+     "400": 176
+    },
+    "seen": {
+     "0 events, 1 in the trash": 10
+    }
+   }
+  },
+  "a calendar deleted while events are added": {
+   "rule": "no event is left without its calendar, and no server error",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 orphans, 0 server errors": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 orphans, 0 server errors": 10
+    }
+   }
+  },
+  "a category deleted while events take it": {
+   "rule": "no event names a category that is gone, and no server error",
+   "rust": {
+    "rounds": 10,
+    "held": 6,
+    "statuses": {
+     "200": 164,
+     "500": 76
+    },
+    "seen": {
+     "0 orphans, 0 server errors": 6,
+     "0 orphans, 23 server errors": 3,
+     "0 orphans, 7 server errors": 1
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 7,
+    "statuses": {
+     "200": 171,
+     "400": 41,
+     "500": 28
+    },
+    "seen": {
+     "0 orphans, 0 server errors": 7,
+     "0 orphans, 11 server errors": 1,
+     "0 orphans, 12 server errors": 1,
+     "0 orphans, 5 server errors": 1
+    }
+   }
+  },
+  "a series split at the same occurrence": {
+   "rule": "the occurrence exists once",
+   "rust": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "12 on that day, 12 won": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "2 on that day, 12 won": 1,
+     "12 on that day, 12 won": 6,
+     "6 on that day, 12 won": 1,
+     "11 on that day, 12 won": 2
+    }
+   }
+  },
+  "a first password envelope stored many times": {
+   "rule": "one is stored, and everyone is told which",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 60
+    },
+    "seen": {
+     "1 named": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 60
+    },
+    "seen": {
+     "1 named": 10
+    }
+   }
+  },
+  "a password changed from two devices": {
+   "rule": "one change wins, and its password signs in",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "400": 30
+    },
+    "seen": {
+     "1 won, 1 passwords work": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "400": 30
+    },
+    "seen": {
+     "1 won, 1 passwords work": 10
+    }
+   }
+  },
+  "a recovery kit used many times": {
+   "rule": "it works once",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "401": 30
+    },
+    "seen": {
+     "1 won": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "401": 30
+    },
+    "seen": {
+     "1 won": 10
+    }
+   }
+  },
+  "mail trust written from the same copy": {
+   "rule": "one directory wins, with only its record",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won, 1 records": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 10,
+     "409": 230
+    },
+    "seen": {
+     "1 won, 1 records": 10
+    }
+   }
+  },
+  "one push token registered by two accounts": {
+   "rule": "it belongs to one of them",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 131,
+     "409": 109
+    },
+    "seen": {
+     "1 rows, 0 server errors": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 155,
+     "409": 85
+    },
+    "seen": {
+     "1 rows, 0 server errors": 10
+    }
+   }
+  },
+  "a limit of sixty a minute hit by ninety at once": {
+   "rule": "exactly sixty pass",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 600,
+     "429": 300
+    },
+    "seen": {
+     "60 passed": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 600,
+     "429": 300
+    },
+    "seen": {
+     "60 passed": 10
+    }
+   }
+  },
+  "an account deleted while it writes": {
+   "rule": "nothing of it stays",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 rows left, 0 server errors": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 214,
+     "409": 26
+    },
+    "seen": {
+     "0 rows left, 0 server errors": 10
+    }
+   }
+  }
+ }
+}
