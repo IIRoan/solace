@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   VACATION_REPLY_DESCRIPTION,
   VACATION_REPLY_MAX_CHARS,
   VACATION_REPLY_SERVER_NOTICE,
@@ -57,8 +57,11 @@ export function VacationReplySettingsPanel({
       ) : !vacation.supported || vacation.loadError ? (
         <PaletteEmptyState>
           {vacation.supported
-            ? getErrorMessage(vacation.loadError, "Couldn't load the auto-reply.")
+            ? mailErrorMessage(vacation.loadError, "Couldn't load the auto-reply.")
             : VACATION_REPLY_UNAVAILABLE}
+          {vacation.supported ? (
+            <PaletteButton onClick={() => vacation.reload()}>Try again</PaletteButton>
+          ) : null}
         </PaletteEmptyState>
       ) : (
         <VacationReplyForm
@@ -102,7 +105,7 @@ function VacationReplyForm({
     onSave(vacationFormToUpdate(form, timezone)).then(
       () => toast.success("Auto-reply saved."),
       (saveError: unknown) =>
-        toast.error(getErrorMessage(saveError, "Couldn't save the auto-reply.")),
+        toast.error(mailErrorMessage(saveError, "Couldn't save the auto-reply.")),
     );
   };
 

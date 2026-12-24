@@ -9,6 +9,7 @@ import {
   it,
   jest,
 } from "@jest/globals";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
 const mockNextRouter = {
@@ -207,8 +208,8 @@ jest.mock("@/hooks/use-settings", () => ({
 jest.mock("@/hooks/use-calendar-presentation", () => ({
   useCalendarPresentation: jest.fn(),
 }));
-jest.mock("@/hooks/use-recurring-move-prompt", () => ({
-  useRecurringMovePrompt: jest.fn(),
+jest.mock("@/hooks/use-move-calendar-event", () => ({
+  useMoveCalendarEvent: jest.fn(),
 }));
 jest.mock("@/hooks/use-calendar-url-sync", () => ({
   useCalendarUrlSync: () => {},
@@ -253,8 +254,10 @@ function setSession(
 describe("auth redirects with route transitions", () => {
   let container: HTMLDivElement;
   let root: Root;
+  let queryClient: QueryClient;
 
   beforeEach(() => {
+    queryClient = new QueryClient();
     mockAuthNavigationPending = false;
     mockListsHref = undefined;
     mockListsChecking = false;
@@ -286,7 +289,11 @@ describe("auth redirects with route transitions", () => {
   });
 
   function renderPage(page: React.ReactNode, strict = false) {
-    const content = <RouteTransitionProvider>{page}</RouteTransitionProvider>;
+    const content = (
+      <QueryClientProvider client={queryClient}>
+        <RouteTransitionProvider>{page}</RouteTransitionProvider>
+      </QueryClientProvider>
+    );
     act(() =>
       root.render(
         strict ? <React.StrictMode>{content}</React.StrictMode> : content,
@@ -390,6 +397,36 @@ describe("auth redirects with route transitions", () => {
     setSession(null);
     renderPage(<HomeAppClient />);
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before a sign-out from home would drop a change that is still being saved", async () => {
+    mockSignOutAndClearLocalState.mockResolvedValue(undefined);
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => new Promise(() => {}) })
+      .execute(undefined);
+    renderPage(<HomeAppClient />);
+    const press = async (label: string, scope: ParentNode = document) => {
+      const button = [...scope.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === label,
+      );
+      if (!button) throw new Error(`Missing ${label}`);
+      await act(async () => button.click());
+    };
+
+    await press("Sign out", container);
+    const question = document.querySelector('[role="dialog"]');
+    expect(question?.textContent).toContain("Sign out?");
+    expect(mockSignOutAndClearLocalState).not.toHaveBeenCalled();
+
+    await press("Cancel");
+    expect(mockSignOutAndClearLocalState).not.toHaveBeenCalled();
+
+    await press("Sign out", container);
+    const asked = document.querySelector('[role="dialog"]');
+    if (!asked) throw new Error("Missing the question");
+    await press("Sign out", asked);
+    expect(mockSignOutAndClearLocalState).toHaveBeenCalledTimes(1);
   });
 
   it("completes a pending home logout in Strict Mode without restarting the redirect", async () => {

@@ -1,4 +1,5 @@
 import {
+  describeSubmittedMail,
   sealOutgoingMessageBody,
   MAIL_KEY_CONTINUITY_ENABLED,
   type MailSealer,
@@ -51,16 +52,21 @@ export async function createMailSealer(runtime: MailRuntime): Promise<MailSealer
   return sealer;
 }
 
-export async function resolveOutgoingMessageBody(input: {
+type OutgoingContent = { plaintext: string; html?: string; mimeAttachments?: OutgoingMimeAttachment[] };
+
+/** Looks an earlier submission up without sealing or uploading anything again. */
+export async function describeSubmittedMessage(runtime: MailRuntime, content: OutgoingContent, encrypted: boolean) {
+  const { isCurrent } = await createMailSealer(runtime);
+  return describeSubmittedMail({ text: content.plaintext, html: content.html, attachments: content.mimeAttachments }, encrypted, isCurrent);
+}
+
+export async function resolveOutgoingMessageBody(input: OutgoingContent & {
   runtime: MailRuntime;
   recipients: string[];
-  plaintext: string;
-  html?: string;
-  mimeAttachments?: OutgoingMimeAttachment[];
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
   sign?: boolean;
-  onRecipientsReady?: () => void;
+  onRecipientsReady?: () => void | Promise<unknown>;
 }): Promise<OutgoingMessageBody> {
   const sealer = await createMailSealer(input.runtime);
   return sealOutgoingMessageBody({

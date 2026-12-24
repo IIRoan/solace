@@ -8,6 +8,7 @@ import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
 
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
+import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
 import { handleLogout } from "@/hooks/use-dashboard-user-actions";
 import { LISTS_PATH, type useListIdeas } from "@/hooks/use-lists";
 import { SETTINGS_PATH } from "@/lib/app-routes";
@@ -20,19 +21,25 @@ import { DoingList, KindSwitch } from "./lists-sidebar";
 function ListsHeader({ className }: { className?: string }) {
   const { data: session } = useSession();
   const router = useRouter();
+  const { requestSignOut, signOutPrompt } = useSignOutPrompt(
+    () => void handleLogout().catch(() => undefined),
+  );
   return (
-    <WorkspaceHeader
-      activeApp="lists"
-      user={{
-        name: session?.user.name || "Unknown User",
-        email: session?.user.email || "",
-        avatar: resolveAvatarUrl(session?.user.image),
-      }}
-      onLogout={() => void handleLogout().catch(() => undefined)}
-      onOpenSettings={() => router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(LISTS_PATH)}`)}
-      listsHref={LISTS_PATH}
-      className={className}
-    />
+    <>
+      <WorkspaceHeader
+        activeApp="lists"
+        user={{
+          name: session?.user.name || "Unknown User",
+          email: session?.user.email || "",
+          avatar: resolveAvatarUrl(session?.user.image),
+        }}
+        onLogout={requestSignOut}
+        onOpenSettings={() => router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(LISTS_PATH)}`)}
+        listsHref={LISTS_PATH}
+        className={className}
+      />
+      <SignOutPrompt {...signOutPrompt} />
+    </>
   );
 }
 

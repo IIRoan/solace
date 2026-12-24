@@ -1,3 +1,4 @@
+import { RecurrenceEngine, type RecurrenceRule } from "@workspace/calendar-ics/recurrence";
 import type {
   CalendarEvent,
   RecurringEventUpdates,
@@ -6,7 +7,6 @@ import type {
 import {
   getZonedDateParts,
   resolveTimezone,
-  zonedDateTimeToUtc,
 } from "./timezone";
 
 type RecurringEventLike = Pick<
@@ -90,13 +90,14 @@ export function resolveRecurringEventTarget(
   return null;
 }
 
+/** The half a split made names the series it came from, but is one of its own. */
 export function isRecurringSeriesMember(
-  event: Pick<CalendarEvent, "id" | "parentEventId">,
+  event: Pick<CalendarEvent, "id" | "parentEventId" | "recurrence">,
   parentEventId: string,
 ): boolean {
   return (
     event.id === parentEventId ||
-    event.parentEventId === parentEventId ||
+    (event.parentEventId === parentEventId && !event.recurrence) ||
     event.id.startsWith(`${parentEventId}_`)
   );
 }
@@ -130,40 +131,178 @@ export function toRecurringEventUpdates(
   return result as RecurringEventUpdates;
 }
 
-/** Applies an occurrence's time change to the series start so "all events" keeps the series anchored instead of jumping to the occurrence. */
+/** Whether changing the occurrence back also puts the others back: one changed on its own can pass on a length or time of day they did not have. */
+export function isSeriesEditReversible(
+  event: RecurringEventLike & TimedRange & { allDay?: boolean },
+  next: { start?: string; end?: string; allDay?: boolean },
+): boolean {
+  if (!resolveRecurringEventTarget(event)?.detachedEventId) return true;
+  const elapsed = ({ start, end }: TimedRange) => new Date(end).getTime() - new Date(start).getTime();
+  const isShorter = elapsed({ start: next.start ?? event.start, end: next.end ?? event.end }) < elapsed(event);
+  return !isShorter && (next.allDay ?? event.allDay) === event.allDay;
+}
+
+const DAY_MS = 86_400_000;
+const dayOf = (stamp: number) => Math.floor(stamp / DAY_MS);
+const timeOfDay = (stamp: number) => stamp - dayOf(stamp) * DAY_MS;
+
+/** Whether a series that now starts at `series` has the occurrence moved between these days where it was dropped: months differ in length, so moving both as many days can end on two dates. */
+export function landsWithSeries(
+  recurrence: string,
+  series: Date | string,
+  from: Date | string,
+  to: Date | string,
+): boolean {
+  const rule = RecurrenceEngine.parseRecurrenceRule(recurrence);
+  if (rule?.frequency !== "monthly" && rule?.frequency !== "yearly") return true;
+  const wallClock = (value: Date | string) => wallClockStamp(value, rule.timezone ?? "UTC");
+  if (dayOf(wallClock(from)) === dayOf(wallClock(to))) return true;
+  const [first, dropped] = [new Date(wallClock(series)), new Date(wallClock(to))];
+  return (
+    first.getUTCDate() === dropped.getUTCDate() &&
+    (rule.frequency === "monthly" || first.getUTCMonth() === dropped.getUTCMonth())
+  );
+}
+
+/** Moves the series as far as one of its occurrences moved, so "all events" keeps it anchored instead of jumping there; `retimed` sets a new time of day, as All day does. */
 export function shiftRecurringSeriesTimes(input: {
   series: TimedRange;
   occurrence: TimedRange;
   next: { start?: string; end?: string };
   timezone?: string | null;
+  retimed?: boolean;
 }): { start?: string; end?: string } {
-  const { series, occurrence, next } = input;
+  const { series, occurrence } = input;
   const timezone = resolveTimezone(input.timezone);
-  const result: { start?: string; end?: string } = {};
-  for (const key of ["start", "end"] as const) {
-    const value = next[key];
-    if (!value) continue;
-    const delta =
-      wallClockStamp(value, timezone) -
-      wallClockStamp(occurrence[key], timezone);
-    if (delta !== 0) {
-      const shifted = new Date(wallClockStamp(series[key], timezone) + delta);
-      const instant = zonedDateTimeToUtc(
-        {
-          year: shifted.getUTCFullYear(),
-          month: shifted.getUTCMonth() + 1,
-          day: shifted.getUTCDate(),
-          hours: shifted.getUTCHours(),
-          minutes: shifted.getUTCMinutes(),
-          seconds: shifted.getUTCSeconds(),
-        },
-        timezone,
-      );
-      instant.setUTCMilliseconds(shifted.getUTCMilliseconds());
-      result[key] = instant.toISOString();
-    }
+  const stamps = ({ start, end }: TimedRange) => {
+    const [from, to] = [wallClockStamp(start, timezone), wallClockStamp(end, timezone)];
+    return { start: from, length: to - from };
+  };
+  const elapsed = ({ start, end }: TimedRange) => new Date(end).getTime() - new Date(start).getTime();
+  const next = { start: input.next.start || occurrence.start, end: input.next.end || occurrence.end };
+  const [own, before, after] = [stamps(series), stamps(occurrence), stamps(next)];
+  const start = input.retimed
+    ? (dayOf(own.start) + dayOf(after.start) - dayOf(before.start)) * DAY_MS + timeOfDay(after.start)
+    : own.start + after.start - before.start;
+  const grown = elapsed(next) === elapsed(occurrence) ? 0 : after.length - before.length;
+  // An occurrence longer than the others can shrink by more than they last; then they take its new length.
+  const end = start + (input.retimed || own.length + grown <= 0 ? after.length : own.length + grown);
+  const moved = { start: fromWallClock(start, timezone), end: fromWallClock(end, timezone) };
+  const isNew = (key: "start" | "end") => moved[key].getTime() !== new Date(series[key]).getTime();
+  return {
+    ...(isNew("start") ? { start: moved.start.toISOString() } : {}),
+    ...(isNew("end") ? { end: moved.end.toISOString() } : {}),
+  };
+}
+
+/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far, read in the rule's own zone like the server does; null when those days cannot all move that way. */
+export function shiftRecurrenceRule(
+  recurrence: string,
+  from: Date | string,
+  to: Date | string,
+  seriesStart: Date | string = from,
+): string | null {
+  const stored = RecurrenceEngine.parseRecurrenceRule(recurrence);
+  if (!stored) return recurrence;
+  const zone = stored.timezone ?? "UTC";
+  const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, zone)];
+  const rule = nameClampedDay(stored, wallClockStamp(seriesStart, zone), before);
+  const named = shiftNamedDays(rule, before, after);
+  if (!named) return null;
+  const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], zone);
+  const sameEnd = until?.getTime() === rule.until?.getTime();
+  if (sameEnd && rule === stored && Object.keys(named).length === 0) return recurrence;
+  return JSON.stringify({ ...rule, ...named, ...(sameEnd ? {} : { until }) });
+}
+
+/** A series that starts on the 31st has its February occurrence on the 28th; a half that begins there has to name the 31st to keep it. */
+function nameClampedDay(rule: RecurrenceRule, seriesStart: number, occurrence: number): RecurrenceRule {
+  const day = new Date(seriesStart).getUTCDate();
+  const isMonthBased = rule.frequency === "monthly" || rule.frequency === "yearly";
+  const isClamped = isMonthBased && !rule.byMonthDay?.length && day !== new Date(occurrence).getUTCDate();
+  return isClamped ? { ...rule, byMonthDay: [day] } : rule;
+}
+
+/** The weekdays or dates a rule names after its first day moved; null when they would no longer be the days that far from the old ones. */
+function shiftNamedDays(
+  rule: RecurrenceRule,
+  before: number,
+  after: number,
+): Pick<RecurrenceRule, "byWeekDay" | "byMonthDay" | "byMonth"> | null {
+  const days = dayOf(after) - dayOf(before);
+  if (days === 0) return {};
+  const [first, next] = [new Date(before), new Date(after)];
+  if (rule.frequency === "daily" || rule.frequency === "weekly") {
+    const byWeekDay = rule.byWeekDay ?? [];
+    if (byWeekDay.length === 0) return {};
+    // A rule for every second week needs all its days to stay within the same weeks, which start on Monday.
+    const weeks = [first.getUTCDay(), ...byWeekDay].map((day) => Math.floor((((day + 6) % 7) + days) / 7));
+    if (rule.frequency === "weekly" && rule.interval > 1 && new Set(weeks).size > 1) return null;
+    return { byWeekDay: byWeekDay.map((day) => (((day + days) % 7) + 7) % 7) };
   }
-  return result;
+  const [byMonthDay, byMonth] = [rule.byMonthDay ?? [], rule.byMonth ?? []];
+  const monthEnd = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const namesOnlyFirst =
+    byMonthDay.length <= 1 &&
+    byMonth.length <= 1 &&
+    // A date past the end of a month falls on its last day.
+    byMonthDay.every((day) => Math.min(day, monthEnd) === first.getUTCDate()) &&
+    byMonth.every((month) => month === first.getUTCMonth() + 1);
+  if (namesOnlyFirst) {
+    return {
+      ...(byMonthDay.length > 0 ? { byMonthDay: [next.getUTCDate()] } : {}),
+      ...(byMonth.length > 0 ? { byMonth: [next.getUTCMonth() + 1] } : {}),
+    };
+  }
+  const inEveryMonth = (day: number) => day >= 1 && day <= 28;
+  const moved = byMonthDay.map((day) => day + days);
+  const sameMonth = first.getUTCMonth() === next.getUTCMonth() && first.getUTCFullYear() === next.getUTCFullYear();
+  if (!sameMonth || ![...byMonthDay, ...moved].every(inEveryMonth)) return null;
+  return byMonthDay.length > 0 ? { byMonthDay: moved } : {};
+}
+
+/** A rule and the first occurrence it counts from, in its own wall clock. */
+type AnchoredRule = readonly [rule: RecurrenceRule, start: number];
+
+/** Whole days keep the end on the day people picked; the exact distance is taken only when the last occurrence would else fall outside it, or one more inside. */
+function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zone: string): Date {
+  const [[rule, from], [, to]] = [before, after];
+  if (Number.isNaN(until.getTime()) || from === to) return until;
+  const end = wallClockStamp(until, zone);
+  const countsLastDay = (start: number, stamp = end) => timeOfDay(start) <= timeOfDay(stamp);
+  const days = dayOf(to) - dayOf(from);
+  let distance = countsLastDay(from) === countsLastDay(to) ? days * DAY_MS : to - from;
+  if (days !== 0 && (rule.frequency === "monthly" || rule.frequency === "yearly")) {
+    const lastDay = (start: number, stamp: number) => dayOf(stamp) - (countsLastDay(start, stamp) ? 0 : 1);
+    const lastMovedDay = lastDay(to, end + distance);
+    distance += (sameLastOccurrence(before, after, lastDay(from, end), lastMovedDay) - lastMovedDay) * DAY_MS;
+  }
+  const moved = distance === 0 ? until : fromWallClock(end + distance, zone);
+  if (!countsLastDay(to, end + distance)) return moved;
+  // A time the clocks skip on the last day comes an hour later than it says.
+  const lastStart = fromWallClock(dayOf(end + distance) * DAY_MS + timeOfDay(to), zone);
+  return lastStart > moved ? lastStart : moved;
+}
+
+/** The day nearest to `lastMovedDay` that ends the moved rule on the same occurrence: a date past the end of a month falls on its last day, so the last one can move less far than the first. */
+function sameLastOccurrence(
+  before: AnchoredRule,
+  after: AnchoredRule,
+  lastDay: number,
+  lastMovedDay: number,
+): number {
+  const movedDays = RecurrenceEngine.occurrenceDays(...after);
+  let [last, next] = [-Infinity, movedDays.next().value];
+  for (const day of RecurrenceEngine.occurrenceDays(...before)) {
+    if (day > lastDay) break;
+    [last, next] = [next, movedDays.next().value];
+  }
+  return Math.max(last, Math.min(lastMovedDay, next - 1));
+}
+
+/** As the recurrence engine reads it, which also settles a time the clocks skip, whatever zone the device is in. */
+function fromWallClock(stamp: number, timezone: string): Date {
+  return RecurrenceEngine.fromRuleContextDate(new Date(stamp), timezone);
 }
 
 function wallClockStamp(value: Date | string, timezone: string): number {

@@ -87,6 +87,33 @@ it.each([
   expect(onEventMove).toHaveBeenCalledWith({ eventId: event.id, start, end, resized: true });
 });
 
+it("moves an event to the next day from a screen reader's action and follows it there", async () => {
+  await act(async () => drag.handleDragEventEnd(at("09:00", "10:00")));
+  expect(drag.selectedId).toBe(event.id);
+  await act(async () => drag.handleEventAction(event.id, "move-next-day"));
+  expect(onEventMove).toHaveBeenCalledWith({
+    eventId: event.id,
+    start: "2026-08-19T07:00:00.000Z",
+    end: "2026-08-19T08:00:00.000Z",
+    resized: false,
+  });
+  expect(onDateChange).toHaveBeenCalledWith(new Date(2026, 7, 19), true);
+  expect(drag.selectedId).toBeNull();
+});
+
+it("resizes from a screen reader's action, and leaves an event it no longer knows alone", async () => {
+  await act(async () => drag.handleEventAction(event.id, "end-later"));
+  expect(onEventMove).toHaveBeenCalledWith({
+    eventId: event.id,
+    start: "2026-08-18T07:00:00.000Z",
+    end: "2026-08-18T08:15:00.000Z",
+    resized: true,
+  });
+  onEventMove.mockClear();
+  await act(async () => drag.handleEventAction("event-gone", "end-later"));
+  expect(onEventMove).not.toHaveBeenCalled();
+});
+
 it("follows swipes again after a tap when the kit never said the drag had ended", () => {
   act(() => drag.handleDragEventStart(event));
   act(() => drag.clearSelection());

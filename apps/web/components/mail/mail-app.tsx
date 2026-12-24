@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
 import { MailTrustReview } from "./mail-trust-review";
+import { MailboxUnavailable } from "./mailbox-unavailable";
 import { useMailApp } from "@/hooks/use-mail-app";
 import { useComposeDraftAutosave } from "@/hooks/use-compose-draft-autosave";
 import { useMailSyncedSettingsHydration } from "@/lib/mail/use-mail-synced-settings-hydration";
@@ -60,6 +61,7 @@ export function MailApp() {
   const isOpeningMailbox =
     Boolean(mail.session?.user) &&
     !mail.activeMailbox &&
+    !mail.mailboxOpenFailed &&
     (mail.isMailboxStatusLoading ||
       mail.isBusy ||
       !mail.hasAttemptedMailboxOpen);
@@ -74,6 +76,8 @@ export function MailApp() {
       />
     );
   }
+
+  if (mail.mailboxOpenFailed) return <MailboxUnavailable mail={mail} />;
 
   return (
     <MailComposeProvider

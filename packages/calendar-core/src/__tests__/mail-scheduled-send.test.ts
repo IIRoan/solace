@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   assertMailSendHold,
+  isMailSendHeld,
   formatScheduledSendShortTime,
   getScheduledSendPresets,
   parseScheduledSendInput,
@@ -56,12 +57,20 @@ describe("send hold caps", () => {
     expect(resolveMailSendHold({ ...base, sendAt: "2026-11-23T10:00:00Z" }).error).toMatch("7 days");
     expect(resolveMailSendHold({ ...base, hasExternalRecipients: true, sendAt: "2026-11-17T10:00:00Z" }).error).toMatch("24 hours");
     expect(resolveMailSendHold({ ...base, sendAt: "tomorrow" }).error).toBe("Invalid send time.");
+    expect(resolveMailSendHold({ ...base, sendAt: "2026-11-15T09:00:00Z", unanswered: true })).toEqual({ hold: { until: "2026-11-15T09:00:00Z" } });
   });
 
   it("sends immediately without a schedule when the server has no delayed sending", () => {
     const base = { undoSendSeconds: 5, policy: { maxDelayedSendSeconds: 0 }, hasExternalRecipients: false, now };
     expect(resolveMailSendHold(base)).toEqual({});
     expect(resolveMailSendHold({ ...base, sendAt: "2026-11-16T10:00:00Z" }).error).toBeDefined();
+  });
+
+  it("tells a message that still waits from one whose time has come", () => {
+    expect(isMailSendHeld({ until: "2026-11-15T10:05:00Z" }, now)).toBe(true);
+    expect(isMailSendHeld({ until: "2026-11-15T09:00:00Z" }, now)).toBe(false);
+    expect(isMailSendHeld({ forSeconds: 5 }, now)).toBe(true);
+    expect(isMailSendHeld(undefined, now)).toBe(false);
   });
 
   it("refuses a plaintext hold past 24 hours", () => {

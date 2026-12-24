@@ -44,6 +44,7 @@ import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { Button } from "@workspace/ui/components/ui/button";
 import { useIsMobile, useShortcutLabel } from "@workspace/ui/hooks";
 import type { JmapIdentity } from "@/lib/mail/types";
+import { composeImageHtml } from "@/lib/mail/compose-editor-utils";
 import {
   canSendCompose,
   COMPOSE_SIGNED_DESCRIPTION,
@@ -57,6 +58,7 @@ import {
   insertPlainTextSignature,
   isValidEmailAddress,
   listComposeSignatureOptions,
+  mailErrorMessage,
   parsedAddressesToEmails,
   replaceComposePlainTextSignature,
   resolveComposeSignature,
@@ -344,6 +346,8 @@ export function ComposeForm({
     setComposeHtmlBody,
     composeAttachments,
     setComposeAttachments,
+    preparingFiles,
+    whilePreparing,
     mailServerLimits,
     selectedIdentityId,
     setSelectedIdentityId,
@@ -546,10 +550,21 @@ export function ComposeForm({
     isMobile ? "w-10" : "w-14",
   );
 
+  const uploadImage = onImageUpload && (async (file: File) => {
+    const editor = editorRef.current;
+    const image = await whilePreparing(onImageUpload(file));
+    if (!image || !editor?.isDestroyed || getMailComposeBridge()?.getDraft().plainTextMode) return image;
+    // The full editor took over meanwhile, so the photo goes to its top instead of the caret that is gone.
+    setComposeHtmlBody((html) => composeImageHtml(image, file.name) + html);
+    return null;
+  });
+  const sendBlocked = isBusy || preparingFiles > 0;
+
   // Size limits apply to the re-encoded files.
   const addAttachments = (files: File[]) => {
-    prepareOutgoingImageFiles(files)
+    whilePreparing(prepareOutgoingImageFiles(files))
       .then((prepared) => {
+        if (!prepared) return;
         const accepted = pickOutgoingAttachmentFiles(prepared, {
           maxBytes: mailServerLimits.maxOutgoingAttachmentBytes,
           onReject: (error) => toast.error(error),
@@ -606,14 +621,14 @@ export function ComposeForm({
 
   function handleDrop(event: React.DragEvent) {
     const target = event.target as HTMLElement | null;
-    if (target?.closest(".ProseMirror, .tiptap")) {
+    if (!isBusy && target?.closest(".ProseMirror, .tiptap")) {
       clearDragState();
       return;
     }
     event.preventDefault();
     event.stopPropagation();
     clearDragState();
-    if (event.dataTransfer.files?.length) {
+    if (!isBusy && event.dataTransfer.files?.length) {
       addAttachments(Array.from(event.dataTransfer.files));
     }
   }
@@ -637,7 +652,7 @@ export function ComposeForm({
     skipAttachmentCheck = false,
     sendAt: string | undefined = scheduledSendAt ?? undefined,
   ) {
-    if (isBusy) return;
+    if (sendBlocked) return;
     if (!canSend) {
       setFieldFeedback((current) => ({ ...current, sendAttempted: true }));
       focusFirstInvalidField();
@@ -659,11 +674,7 @@ export function ComposeForm({
     try {
       await onSend({ skipAttachmentCheck, sendAt });
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not send the message.",
-      );
+      toast.error(mailErrorMessage(error, "Could not send the message."));
     }
   }
 
@@ -813,7 +824,7 @@ export function ComposeForm({
               size="sm"
               className="mx-1 h-7 px-2.5 text-xs aria-disabled:opacity-50"
               onClick={() => void requestSend()}
-              aria-disabled={isBusy || undefined}
+              aria-disabled={sendBlocked || undefined}
             >
               {scheduledSendAt ? <Clock size={12} /> : <Send size={12} />}
               {sendLabel}
@@ -1035,7 +1046,7 @@ export function ComposeForm({
         <RichTextEditorToolbar
           editor={formatEditor}
           disabled={isBusy}
-          onImageUpload={onImageUpload}
+          onImageUpload={uploadImage}
           onClose={() => setFormatOpen(false)}
         />
       ) : null}
@@ -1068,7 +1079,7 @@ export function ComposeForm({
           <RichTextEditor
             content={composeHtmlBody}
             onChange={setComposeHtmlBody}
-            onImageUpload={onImageUpload}
+            onImageUpload={uploadImage}
             disabled={isBusy}
             className="min-h-0 flex-1"
             errorId={visibleErrors.body ? errorId("body") : undefined}
@@ -1111,8 +1122,9 @@ export function ComposeForm({
               <button
                 type="button"
                 onClick={() => removeAttachment(file)}
+                disabled={isBusy}
                 aria-label={`Remove ${file.name}`}
-                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--bg-overlay-tertiary)] hover:text-foreground"
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--bg-overlay-tertiary)] hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
               >
                 <X className="size-3" />
               </button>
@@ -1129,7 +1141,7 @@ export function ComposeForm({
                 size="sm"
                 className={cn("h-9 gap-1.5 px-3.5 text-[13.5px] aria-disabled:opacity-50", scheduling && "rounded-r-none")}
                 onClick={() => void requestSend()}
-                aria-disabled={isBusy || undefined}
+                aria-disabled={sendBlocked || undefined}
               >
                 {scheduledSendAt ? <Clock size={14} /> : <Send size={14} />}
                 {sendLabel}

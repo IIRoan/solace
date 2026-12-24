@@ -207,5 +207,6 @@ export function useUnifiedSearch({
       calendarQuery.isFetching || mailQuery.isFetching || titleIndex.isIndexing,
     isLoading: calendarQuery.isLoading || mailQuery.isLoading,
     error: calendarQuery.error ?? mailQuery.error,
+    retryEvents: calendarQuery.isLoadingError ? () => calendarQuery.refetch() : undefined,
   };
 }

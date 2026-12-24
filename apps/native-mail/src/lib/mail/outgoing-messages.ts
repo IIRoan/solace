@@ -9,6 +9,8 @@ type OutgoingMessage = {
   draftIds: Set<string>;
   /** Reopens it as it was; null while it is being sent. */
   request: ComposeRequest | null;
+  /** The server took it, and only its copy in Drafts still has to go. */
+  sent?: boolean;
   release: () => void;
 };
 
@@ -28,8 +30,17 @@ export function addOutgoingDraft(sendScope: string, draftId: string): void {
 export function holdOutgoingMessage(queryClient: QueryClient, sendScope: string, request: ComposeRequest): void {
   const draftIds = new Set(outgoing.get(sendScope)?.draftIds);
   if (request.restore?.draftId) draftIds.add(request.restore.draftId);
+  outgoing.get(sendScope)?.release();
   const settled = new Promise<void>((release) => outgoing.set(sendScope, { draftIds, request, release }));
   runUnsavedMailWork(queryClient, () => settled).catch(() => undefined);
+}
+
+/** Its copy in Drafts stays closed until it is removed, because sending that one would send the message twice. */
+export function markOutgoingSent(sendScope: string): void {
+  const message = outgoing.get(sendScope);
+  if (!message) return;
+  message.release();
+  outgoing.set(sendScope, { draftIds: message.draftIds, request: null, sent: true, release: () => undefined });
 }
 
 export function forgetOutgoingMessage(sendScope: string): void {
@@ -49,8 +60,8 @@ export function waitingOutgoingRequest(sendScope: string): ComposeRequest | unde
   return outgoing.get(sendScope)?.request ?? undefined;
 }
 
-/** The message a draft belongs to; its `request` is null while it is being sent. */
-export function findOutgoingDraft(draftId: string): Pick<OutgoingMessage, "request"> | undefined {
+/** The message a draft belongs to; its `request` is null while it is being sent and once it was. */
+export function findOutgoingDraft(draftId: string): Pick<OutgoingMessage, "request" | "sent"> | undefined {
   return [...outgoing.values()].find((message) => message.draftIds.has(draftId));
 }
 

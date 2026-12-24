@@ -14,6 +14,7 @@ import {
   type CalendarEvent,
 } from "@workspace/calendar-core";
 import { getColorSwatchValue } from "@workspace/ui/components/calendar";
+import { Button } from "@workspace/ui/components/ui/button";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { cn } from "@workspace/ui/lib/utils";
 import { useMailEventDetails } from "@/hooks/use-mail-event-details";
@@ -23,6 +24,7 @@ import type { MessageReaderController, MessageReaderViewModel } from "@/componen
 import { describeReminder } from "./describe-message";
 import { InviteAnswer, InviteNote, RemoveCancelledButton } from "./message-reader-calendar-cards";
 import { DETAILS_ROW_CLASS, DetailsSection } from "./message-reader-details-section";
+import { MAIL_PAGE_BUTTON_CLASS } from "./mail-page";
 
 function calendarEventHref(eventId: string) {
   return `${CALENDAR_HOME_PATH}?eventId=${encodeURIComponent(eventId)}`;
@@ -91,6 +93,13 @@ function ReminderEventDetails({
       location={reminder?.location}
       struck={false}
       note={state?.details}
+      action={
+        linkedCalendarEvent.onRetry ? (
+          <Button variant="secondary" className={MAIL_PAGE_BUTTON_CLASS} onClick={linkedCalendarEvent.onRetry}>
+            Try again
+          </Button>
+        ) : null
+      }
     />
   );
 }

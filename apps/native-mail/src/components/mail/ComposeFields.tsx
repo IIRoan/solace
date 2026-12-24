@@ -27,6 +27,7 @@ type ComposeFieldsProps = RecipientProps & {
   threadReply: boolean;
   mailboxLoading: boolean;
   attachments: PendingComposeAttachment[];
+  sending: boolean;
   error: string | null;
 };
 
@@ -37,6 +38,7 @@ export function ComposeFields({
   threadReply,
   mailboxLoading,
   attachments,
+  sending,
   error,
   ...recipients
 }: ComposeFieldsProps) {
@@ -93,7 +95,7 @@ export function ComposeFields({
       )}
 
       {attachments.length > 0 ? (
-        <ComposeAttachmentList attachments={attachments} onRemove={(id) => dispatch({ type: "detach", id })} />
+        <ComposeAttachmentList attachments={attachments} sending={sending} onRemove={(id) => dispatch({ type: "detach", id })} />
       ) : null}
 
       {error ? (

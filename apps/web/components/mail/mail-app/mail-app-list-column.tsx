@@ -6,9 +6,10 @@ import { MOTION_EASING, moveFrom, slideFadeIn } from "@workspace/ui/lib/motion";
 import { toast } from "@workspace/ui/lib/toast";
 import { WorkspaceHeader } from "@workspace/ui/components/layout";
 import { SquarePen } from "lucide-react";
-import { filtersToChips, getErrorMessage } from "@workspace/calendar-core";
+import { filtersToChips, mailErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { MAIL_LIST_WIDTH_CLASS } from "./mail-reader-transition";
+import { LoadError } from "@/components/load-error";
 import { MessageList } from "@/components/mail/message-list";
 import { MailMailboxHeader } from "@/components/mail/mail-mailbox-header";
 import { MailboxMenu } from "@/components/mail/mailbox-menu";
@@ -16,6 +17,7 @@ import { MailFilterPicker } from "@/components/mail/mail-filter-picker";
 import { MailSearchSuggestions } from "@/components/mail/mail-search-suggestions";
 import { NextEventCard } from "@/components/workspace/next-event-card";
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
+import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
 import { useDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
 import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "@/components/mail/mail-app-list-chrome-state";
@@ -51,7 +53,8 @@ function useSearchSuggestionsOpen(searching: boolean) {
   return { shown: open && !searching, open: () => setOpen(true), close: () => setOpen(false), handleRegionBlur };
 }
 
-function MailSearchState({ loading, query, mailbox }: { loading: boolean; query: string; mailbox: string }) {
+function MailSearchState({ loading, query, mailbox, onRetry }: { loading: boolean; query: string; mailbox: string; onRetry: (() => void) | undefined }) {
+  if (onRetry) return <LoadError title="Couldn't search your mail" onRetry={onRetry} />;
   if (loading) {
     return <div className="flex flex-1 items-center justify-center p-8"><p className="text-sm text-muted-foreground">Searching…</p></div>;
   }
@@ -181,7 +184,7 @@ function MailAppListHeader({
         disabled: isRefreshing || isBusy,
         onClick: () =>
           void handleManualRefresh().catch((error) =>
-            toast.error(getErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
+            toast.error(mailErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
           ),
       }}
       emptyFolder={
@@ -261,6 +264,7 @@ export function MailAppListColumn({
     searchIssues,
     isSearchDebouncing,
     showSearchLoadingState,
+    retryFailedSearch,
     activeMailbox,
     filteredListMessages,
     listThreadRelatedMessages,
@@ -297,6 +301,9 @@ export function MailAppListColumn({
   const headerRef = useRef<HTMLDivElement>(null);
   const hasMailbox = Boolean(activeMailbox);
   const listsHref = useListsHref();
+  const { requestSignOut, signOutPrompt } = useSignOutPrompt(() => {
+    void handleSignOut().catch((error) => log.error("Failed to sign out", error));
+  });
   const decryptedFileIds = useDecryptedMailFiles();
   const suggestions = useSearchSuggestionsOpen(searchUiActive);
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
@@ -353,9 +360,7 @@ export function MailAppListColumn({
       <WorkspaceHeader
         activeApp="mail"
         user={user ?? { name: "User", email: "" }}
-        onLogout={() =>
-          void handleSignOut().catch((error) => log.error("Failed to sign out", error))
-        }
+        onLogout={requestSignOut}
         onOpenSettings={() => setIsPaletteOpen(true)}
         listsHref={listsHref}
         primaryAction={{
@@ -365,6 +370,7 @@ export function MailAppListColumn({
         }}
         className="pr-1 pl-3.5 md:h-[74px] md:pt-1 max-md:h-[60px] max-md:px-4"
       />
+      <SignOutPrompt {...signOutPrompt} />
       <div className="flex min-h-0 flex-1 flex-col" onBlur={suggestions.handleRegionBlur}>
         <div ref={headerRef} className="relative z-20 max-md:px-1.5">
           <MailAppListHeader
@@ -383,7 +389,7 @@ export function MailAppListColumn({
           {suggestions.shown ? <MailAppListSearchSuggestions controller={controller} /> : null}
           <div className="flex min-h-0 flex-1 flex-col" inert={suggestions.shown}>
             {showSearchLoadingState || (searchActive && shownCount === 0) ? (
-              <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} />
+              <MailSearchState loading={showSearchLoadingState} query={searchQuery} mailbox={listTitle} onRetry={retryFailedSearch} />
             ) : (
               <MessageList
                 key={activeMailbox.selectedMailboxId ?? "mailbox-list"}

@@ -173,7 +173,7 @@ pub async fn seed(config: &SeedConfig<'_>) -> Result<SeedManifest> {
                 "attributesEncrypted": true,
                 "encryptionKeyVersion": 2,
                 "participants": [{"email": users[1].email, "role": "attendee"}],
-                "invitationContent": {"title": "Planning sync"},
+                "invitationContent": {"invitees": [users[1].email], "title": "Planning sync"},
             }),
         )
         .await?

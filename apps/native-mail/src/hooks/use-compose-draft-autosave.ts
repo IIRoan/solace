@@ -9,12 +9,15 @@ import {
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
+import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { createMailSealer } from "@/lib/mail/outgoing-message-crypto";
+import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { addOutgoingDraft, startOutgoingMessage } from "@/lib/mail/outgoing-messages";
 import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { useNotKeptWarning } from "./use-not-kept-warning";
 
 const log = createLogger("native-compose-draft-autosave");
 const AUTOSAVE_DEBOUNCE_MS = 2000;
@@ -29,21 +32,25 @@ export type DraftSaveResult =
 /** What Drafts holds of a message being sent; `saved` is false when only this device's memory has its final text. */
 export type SettledDraft = { draftId: string | null; saved: boolean };
 
-type ComposeDraftAutosaveInput = {
+type DraftFields = { to: string; cc: string; bcc: string; subject: string; body: string; htmlBody: string };
+
+type ComposeDraftAutosaveInput = Omit<DraftFields, "htmlBody"> & {
+  sendScope: string;
   runtime: MailRuntime | undefined;
   enabled: boolean;
-  to: string;
-  cc: string;
-  bcc: string;
-  subject: string;
-  body: string;
-  /** The rich body; empty while composing plain text. */
+  /** Its text is not in compose yet, so storing what is there would lose it. */
+  loading?: boolean;
+  /** Empty while composing plain text. */
   htmlBody: string;
+  /** Never part of a draft, but kept on this device with a message that was brought back. */
+  attachments: PendingComposeAttachment[];
   identityId: string | null;
   /** The mail being answered came in at a masked address, which the draft keeps so it can warn again. */
   answersMasked: boolean;
   replyContext: ReplyContext | null;
   draftId: string | null;
+  /** What `draftId` already holds of a message that was brought back; null when that is not known. */
+  storedDraft?: { fields: DraftFields; identityId: string | null } | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
 };
@@ -63,40 +70,59 @@ export function hasDraftContent(
   );
 }
 
+function draftPayload(fields: DraftFields, identityId: string | null) {
+  const to = splitRecipientList(fields.to);
+  const cc = splitRecipientList(fields.cc);
+  const bcc = splitRecipientList(fields.bcc);
+  const bodies = resolveOutgoingComposeBodies({ body: fields.body, htmlBody: fields.htmlBody });
+  const key = JSON.stringify({ to, cc, bcc, subject: fields.subject, body: bodies.textBody, html: bodies.htmlBody ?? null, identityId });
+  return { to, cc, bcc, bodies, key };
+}
+
 export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const inflightSaveRef = useRef<Promise<DraftSaveResult> | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedDataRef = useRef<string>("");
+  const lastSavedDataRef = useRef<string | null>(null);
   const lastSavedDraftIdRef = useRef<string | null>(null);
   // Every copy this compose replaced; the Drafts list may show one until it is read again.
   const replacedDraftIdsRef = useRef<string[]>([]);
   const savedDraftsMailboxIdRef = useRef<string | null>(null);
   const outgoingScopeRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
+  const warnNotKept = useNotKeptWarning();
   const draftHasContent = hasDraftContent(input);
+  const latestRef = useRef(input);
+  useEffect(() => {
+    latestRef.current = input;
+  });
+
+  const lastSavedData = () => {
+    const { storedDraft } = latestRef.current;
+    return lastSavedDataRef.current ?? (storedDraft ? draftPayload(storedDraft.fields, storedDraft.identityId).key : null);
+  };
+
+  /** Updates this device's copy of a message that was brought back, always to what compose shows now, so its files and recipients belong together. */
+  const noteEdit = () => {
+    if (outgoingScopeRef.current || latestRef.current.loading) return;
+    const { sendScope, to, cc, bcc, subject, body, htmlBody, identityId, attachments, draftId } = latestRef.current;
+    const fields = { to, cc, bcc, subject, body, htmlBody };
+    const draft = { draftId: lastSavedDraftIdRef.current ?? draftId, saved: draftPayload(fields, identityId).key === lastSavedData() };
+    const note = async () => {
+      const kept = await noteOutgoingEdit(sendScope, { fields, identityId, attachments, draft }).catch(() => false);
+      if (!kept) warnNotKept(sendScope);
+    };
+    note().catch(() => undefined);
+  };
 
   const saveDraftOnce = async (htmlBody: string): Promise<DraftSaveResult> => {
     if (!draftHasContent) return { status: "empty" };
-    if (!input.runtime) return { status: "failed" };
+    if (!input.runtime || input.loading) return { status: "failed" };
 
-    const toAddresses = splitRecipientList(input.to);
-    const ccAddresses = splitRecipientList(input.cc);
-    const bccAddresses = splitRecipientList(input.bcc);
-    const bodies = resolveOutgoingComposeBodies({ body: input.body, htmlBody });
+    const { to, cc, bcc, bodies, key: payloadKey } = draftPayload({ ...input, htmlBody }, input.identityId);
     // A save queued behind an autosave runs with its render's draftId, which that autosave already replaced.
     const previousDraftId = lastSavedDraftIdRef.current ?? input.draftId;
 
-    const payloadKey = JSON.stringify({
-      to: toAddresses,
-      cc: ccAddresses,
-      bcc: bccAddresses,
-      subject: input.subject,
-      body: bodies.textBody,
-      html: bodies.htmlBody ?? null,
-      identityId: input.identityId,
-    });
-
-    if (previousDraftId && payloadKey === lastSavedDataRef.current) {
+    if (previousDraftId && payloadKey === lastSavedData()) {
       return { status: "saved", draftId: previousDraftId };
     }
 
@@ -126,9 +152,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           draftsMailboxId,
           fromEmail,
           fromName,
-          to: toAddresses,
-          cc: ccAddresses.length ? ccAddresses : undefined,
-          bcc: bccAddresses.length ? bccAddresses : undefined,
+          to,
+          cc: cc.length ? cc : undefined,
+          bcc: bcc.length ? bcc : undefined,
           subject: input.subject.trim() || "(No subject)",
           ciphertext,
           inReplyTo: input.replyContext?.inReplyTo,
@@ -166,7 +192,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           /* prior failure already surfaced */
         }
       }
-      return saveDraftOnce(sentHtml ?? input.htmlBody);
+      const result = await saveDraftOnce(sentHtml ?? input.htmlBody);
+      noteEdit();
+      return result;
     });
     inflightSaveRef.current = promise;
     promise.finally(() => {
@@ -175,6 +203,11 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
       }
     });
     return promise;
+  };
+
+  /** Called before the message being sent is written to this device, so a save that finishes later cannot put older text over it. */
+  const beginHandOff = () => {
+    outgoingScopeRef.current = input.sendScope;
   };
 
   /** Stores the HTML being sent at once instead of after the debounce, so Drafts holds the message until the server accepts it. */
@@ -233,6 +266,15 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     input.to,
   ]);
 
+  const notedAttachmentsRef = useRef(input.attachments);
+  const noteAttachments = useEffectEvent(noteEdit);
+  // At once instead of with the next save: a file that was removed must not come back, whatever happens to the app.
+  useEffect(() => {
+    if (input.loading || notedAttachmentsRef.current === input.attachments) return;
+    notedAttachmentsRef.current = input.attachments;
+    noteAttachments();
+  }, [input.attachments, input.loading]);
+
   // Each save replaces the draft id, so refresh the Drafts list once compose unmounts to reopen the latest copy.
   useEffect(
     () => () => {
@@ -251,5 +293,5 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     [queryClient],
   );
 
-  return { saveDraft, settleDraftSave, inflightSaveRef };
+  return { saveDraft, beginHandOff, settleDraftSave, inflightSaveRef };
 }

@@ -1,5 +1,6 @@
 // repo-rules-allow timezone-safe-calendar-code: formats the wall-clock picker date only; presets never derive from a UTC instant.
 import { format } from "date-fns";
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import type { RecurrenceRule } from "./types";
 
 export type RepeatPreset = {
@@ -52,6 +53,13 @@ function ruleSignature(rule: RecurrenceRule) {
     rule.count ?? null,
     rule.until ? new Date(rule.until).getTime() : null,
   ]);
+}
+
+/** Whether two stored rules repeat alike, however each was written down. */
+export function isSameRecurrenceRule(left: string, right: string): boolean {
+  if (left === right) return true;
+  const [a, b] = [left, right].map((rule) => RecurrenceEngine.parseRecurrenceRule(rule));
+  return !!a && !!b && ruleSignature(a) === ruleSignature(b);
 }
 
 export function findRepeatPreset(

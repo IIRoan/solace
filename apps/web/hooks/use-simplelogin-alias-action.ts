@@ -1,6 +1,6 @@
 import { toast } from "@workspace/ui/lib/toast";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   getSimpleLoginForward,
   SIMPLELOGIN_DONE_KEYWORD,
   type MailKeywordEdit,
@@ -81,7 +81,7 @@ export function useSimpleLoginAliasAction({
       }
       log.error("Failed to run SimpleLogin action", error);
       patchMessageKeyword(message, SIMPLELOGIN_DONE_KEYWORD, false);
-      toast.error(getErrorMessage(error, "Could not reach SimpleLogin."), { id: toastId });
+      toast.error(mailErrorMessage(error, "Could not reach SimpleLogin."), { id: toastId });
     }
   };
 }

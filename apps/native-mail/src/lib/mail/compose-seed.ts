@@ -7,6 +7,7 @@ import {
   htmlToPlainText,
   insertPlainTextSignature,
   isUneditableDraft,
+  mailErrorMessage,
   placeComposeQuote,
   plainTextToComposeHtml,
   readDraftReplyContext,
@@ -30,7 +31,6 @@ import {
   prefixSubject,
 } from "./compose-quote";
 import { type MailDecryptResult, decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
-import { mailErrorMessage } from "./mail-error-message";
 import { formatReplyAllRecipientFields } from "./mail-helpers";
 import type { MailRuntime } from "./mail-runtime";
 import {
@@ -145,7 +145,7 @@ export function planComposeSeed({
   sourceContent,
   plainTextMode,
 }: ComposeSeedInput): ComposeSeedPlan | null {
-  if (params.restore) {
+  if (params.restore?.fields) {
     return {
       kind: "fields",
       fields: params.restore.fields,

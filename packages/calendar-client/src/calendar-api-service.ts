@@ -21,6 +21,7 @@ import {
   type EncryptedNameRecord,
 } from "@workspace/e2ee";
 import {
+  CLIENT_ERROR,
   BOUND_EVENT_CONTENT_VERSION,
   eventContentAad,
   DEFAULT_CALENDARS,
@@ -244,11 +245,12 @@ function invitingGuests<T extends UpdateEventRequest>(
   };
 }
 
-const GUESTS_NOT_EMAILED: OperationWarning = {
-  code: "guests_not_emailed",
-  message:
-    "Guests weren’t emailed about this change. To invite them, remove them, save, then add them again.",
-};
+function guestsNotEmailed(someWere: boolean): OperationWarning {
+  return {
+    code: "guests_not_emailed",
+    message: `${someWere ? "Some guests" : "Guests"} weren’t emailed about this change. To invite them, remove them, save, then add them again.`,
+  };
+}
 
 /** An occurrence that became an event of its own reaches only invited guests; the rest are named by the server alone. */
 function warnOfGuestsLeftOut(
@@ -256,12 +258,15 @@ function warnOfGuestsLeftOut(
   edited: UpdateEventRequest["participants"],
 ): WithOperationWarnings<CalendarEvent> {
   // A change of only the times names no guests, but the new event still takes over those of the series.
-  const participants = edited ?? event.participants;
-  const isLeavingGuestsOut =
-    participants?.some((guest) => guest.role !== "organizer") &&
-    !edited?.some((guest) => guest.invite);
-  return isLeavingGuestsOut
-    ? { ...event, warnings: [...(event.warnings ?? []), GUESTS_NOT_EMAILED] }
+  const guests = (edited ?? event.participants ?? []).filter(
+    (guest) => guest.role !== "organizer",
+  );
+  const emailed = guests.filter((guest) => "invite" in guest && guest.invite);
+  return emailed.length < guests.length
+    ? {
+        ...event,
+        warnings: [...(event.warnings ?? []), guestsNotEmailed(emailed.length > 0)],
+      }
     : event;
 }
 
@@ -2070,7 +2075,7 @@ export class CalendarApiService {
         ? !hasAllContent(request.updates)
         : needsStoredContent(request.updates);
       const filled = fillContent
-        ? withStoredContent(request.updates, await this.getEvent(id))
+        ? withStoredContent(request.updates, await this.getEvent(request.detachedEventId ?? id))
         : request.updates;
       // A detached occurrence is a new event to its guests, so those invited to the series are invited to it as well.
       const inviting = newEventId
@@ -2094,7 +2099,7 @@ export class CalendarApiService {
       const failure = this.transformError(error, "Failed to edit recurring event");
       // The id is this device's own, so a row under it means an earlier try was stored and only its answer was lost.
       const stored =
-        newEventId && failure.statusCode === 409
+        newEventId && (failure.statusCode === 409 || request.detachedEventId)
           ? await this.getEvent(newEventId).catch(() => null)
           : null;
       if (!newEventId || !stored) throw failure;
@@ -2115,11 +2120,13 @@ export class CalendarApiService {
     id: string,
     deleteScope: RecurrenceDeleteScope,
     occurrenceDate?: string,
+    /** The row an edit gave this occurrence: with its version, deleting that puts the one occurrence back in the series. */
+    detached?: { detachedEventId: string; expectedUpdatedAt?: string },
   ): Promise<Schema<"RecurringDeleted">> {
     try {
       return await this.client.delete("/api/recurring/event/{id}", {
         path: { id },
-        query: { deleteScope, occurrenceDate },
+        query: { deleteScope, occurrenceDate, ...detached },
       });
     } catch (error) {
       throw this.transformError(error, "Failed to delete recurring event");
@@ -2778,7 +2785,7 @@ export class CalendarApiService {
     }
 
     return {
-      error: "Unknown Error",
+      error: CLIENT_ERROR,
       message:
         error instanceof Error && error.message
           ? error.message

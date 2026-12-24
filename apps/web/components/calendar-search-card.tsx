@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-calendar-search";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
+import { LoadError } from "@/components/load-error";
 import { PrivateSearchIndexPrompt } from "./command-palette/private-search-index-prompt";
 import { formatMessageDate } from "./mail/mail-helpers";
 
@@ -143,6 +144,12 @@ function SearchMessage({ searching, loading, query }: { searching: boolean; load
   );
 }
 
+function describeResults({ searching, loading, retry, rowCount }: ReturnType<typeof useCalendarSearch>): string {
+  if (!searching || retry) return "";
+  if (rowCount === 0) return loading ? "Searching…" : "No results";
+  return rowCount === 1 ? "1 result" : `${rowCount} results`;
+}
+
 /** What the search card holds, under the toolbar on wide windows and in a drawer on phones. */
 export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
   const search = useCalendarSearch({ onClose });
@@ -162,15 +169,7 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
   const listboxId = `${idPrefix}-results`;
   const optionId = (index: number) => `${idPrefix}-option-${index}`;
   const firstPastKey = search.days.find((day) => day.past)?.key;
-  const status = !search.searching
-    ? ""
-    : search.rowCount === 0
-      ? search.loading
-        ? "Searching…"
-        : "No results"
-      : search.rowCount === 1
-        ? "1 result"
-        : `${search.rowCount} results`;
+  const { retry } = search;
 
   useEffect(() => {
     listRef.current
@@ -219,7 +218,7 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
         )}
       </div>
       <p role="status" className="sr-only">
-        {status}
+        {describeResults(search)}
       </p>
       {search.rowCount > 0 ? (
         <div
@@ -267,6 +266,14 @@ export function CalendarSearchCard({ onClose }: { onClose: () => void }) {
             </div>
           ) : null}
         </div>
+      ) : retry ? (
+        <LoadError
+          title="Couldn't search your events"
+          onRetry={() => {
+            retry();
+            inputRef.current?.focus();
+          }}
+        />
       ) : (
         <SearchMessage searching={search.searching} loading={search.loading} query={search.debouncedQuery} />
       )}

@@ -41,6 +41,9 @@ export type CachedAttachment = {
 /** Viewers and share sheets need decrypted files, so they live only here and the folder is wiped at launch and on sign-out. */
 const ATTACHMENT_CACHE_DIRECTORY = `${FileSystem.cacheDirectory ?? ""}mail-attachments/`;
 
+/** Where the pickers put plaintext copies of what the user attaches; an app that ended while reading one left it there. */
+const PICKER_DIRECTORIES = ["DocumentPicker", "ImageManipulator", "ImagePicker"].map((name) => `${FileSystem.cacheDirectory ?? ""}${name}/`);
+
 const KEPT_IN_CACHE_ROOT = new Set([MAIL_OFFLINE_SNAPSHOT_FILE, TITLE_INDEX_FILE]);
 
 /** Earlier builds wrote decrypted attachments straight into the cache root, where this app otherwise keeps only the mailbox snapshot and the search index. */
@@ -78,7 +81,7 @@ const store = createSessionDataStore(async () => {
   pendingDeletes.clear();
   externalUntil.clear();
   const results = await Promise.allSettled([
-    FileSystem.deleteAsync(ATTACHMENT_CACHE_DIRECTORY, { idempotent: true }),
+    ...[ATTACHMENT_CACHE_DIRECTORY, ...PICKER_DIRECTORIES].map((folder) => FileSystem.deleteAsync(folder, { idempotent: true })),
     clearLegacyCachedAttachments(),
   ]);
   if (results.some((result) => result.status === "rejected")) {

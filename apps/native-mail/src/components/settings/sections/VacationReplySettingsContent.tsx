@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, type TextStyle } from "react-native";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   VACATION_REPLY_DESCRIPTION,
   VACATION_REPLY_MAX_CHARS,
   VACATION_REPLY_SERVER_NOTICE,
@@ -47,7 +47,7 @@ export function VacationReplySettingsContent() {
         <SheetCenteredState
           message={
             vacation.supported
-              ? getErrorMessage(vacation.loadError, "Couldn't load the auto-reply.")
+              ? mailErrorMessage(vacation.loadError, "Couldn't load the auto-reply.")
               : VACATION_REPLY_UNAVAILABLE
           }
         />
@@ -92,7 +92,7 @@ function VacationReplyForm({
     if (validateVacationForm(form)) return;
     onSave(vacationFormToUpdate(form, timezone)).then(
       () => toast("Auto-reply saved", "success"),
-      (saveError: unknown) => toast(getErrorMessage(saveError, "Couldn't save the auto-reply."), "error"),
+      (saveError: unknown) => toast(mailErrorMessage(saveError, "Couldn't save the auto-reply."), "error"),
     );
   };
 

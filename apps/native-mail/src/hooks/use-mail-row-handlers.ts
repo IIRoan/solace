@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "expo-router";
-import { canArchiveFromMailboxRole } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
-import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import { isDraftMessage } from "@/lib/mail/mail-helpers";
 import { mailMessageRoute } from "@/lib/mail-routes";
 import type { useMailMutations } from "@/lib/mail/use-mail";

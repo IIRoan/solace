@@ -18,11 +18,14 @@ import { MAIL_LAYOUT, useMailSkin, type MailSkin } from "@workspace/native-core/
 
 type ComposeAttachmentListProps = {
   attachments: PendingComposeAttachment[];
+  /** What is being sent stays what is shown. */
+  sending: boolean;
   onRemove: (id: string) => void;
 };
 
 export function ComposeAttachmentList({
   attachments,
+  sending,
   onRemove,
 }: ComposeAttachmentListProps) {
   const { theme } = useTheme();
@@ -50,8 +53,10 @@ export function ComposeAttachmentList({
           </View>
           <Pressable
             onPress={() => onRemove(attachment.id)}
-            style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
+            disabled={sending}
+            style={({ pressed }) => [styles.remove, sending && styles.disabled, pressed && styles.pressed]}
             accessibilityRole="button"
+            accessibilityState={{ disabled: sending }}
             accessibilityLabel={`Remove ${attachment.name}`}
           >
             <Feather name="x" size={14} color={skin.textTertiary} />
@@ -99,6 +104,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     },
     pressed: {
       backgroundColor: skin.pressed,
+    },
+    disabled: {
+      opacity: 0.35,
     },
   } satisfies Record<string, ViewStyle>;
 

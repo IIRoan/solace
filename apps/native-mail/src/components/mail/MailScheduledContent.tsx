@@ -1,6 +1,6 @@
 import {
   formatScheduledSendTime,
-  getErrorMessage,
+  mailErrorMessage,
   SCHEDULED_SEND_CANCELED_NOTICE,
   type ScheduledMailSend,
 } from "@workspace/calendar-core";
@@ -39,7 +39,7 @@ export function MailScheduledContent() {
         toast(result === "canceled" ? SCHEDULED_SEND_CANCELED_NOTICE : "Too late to cancel. The message was sent.", "info");
       },
       (error: unknown) => {
-        if (isSessionDataScopeCurrent(session)) toast(getErrorMessage(error, "Couldn't cancel the scheduled send."), "error");
+        if (isSessionDataScopeCurrent(session)) toast(mailErrorMessage(error, "Couldn't cancel the scheduled send."), "error");
       },
     );
   };

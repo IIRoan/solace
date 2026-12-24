@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act, type ReactNode } from "react";
+import React, { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ComposeFields } from "./ComposeFields";
 
@@ -9,11 +9,12 @@ jest.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: (message: string) => mockSpoken(message) },
   ActivityIndicator: () => null,
   Platform: { OS: "ios" },
-  Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string }) => (
-    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+  Pressable: ({ children, onPress, accessibilityLabel, disabled }: { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string; disabled?: boolean }) => (
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
       {typeof children === "function" ? children({ pressed: false }) : children}
     </button>
   ),
+  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
   Text: ({ children, accessibilityRole }: { children?: ReactNode; accessibilityRole?: string }) => <span role={accessibilityRole}>{children}</span>,
   TextInput: ({ value, placeholder, accessibilityLabel }: { value?: string; placeholder?: string; accessibilityLabel?: string }) => (
@@ -26,6 +27,7 @@ jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ theme: jest.requireActual<typeof import("@workspace/design-tokens")>("@workspace/design-tokens").nativeMailLightTheme }),
 }));
 jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
+  MAIL_LAYOUT: { hitSize: 44 },
   useMailSkin: () => ({ body: { fontSize: 15 }, meta: {}, field: "synthetic", borderPrimary: "synthetic", textTertiary: "synthetic", textSecondary: "synthetic", pressed: "synthetic" }),
 }));
 jest.mock("./ComposeRecipientField", () => ({
@@ -36,7 +38,6 @@ jest.mock("./ComposeRecipientField", () => ({
     </div>
   ),
 }));
-jest.mock("./ComposeAttachmentList", () => ({ ComposeAttachmentList: () => null }));
 
 let root: Root;
 let container: HTMLDivElement;
@@ -51,7 +52,7 @@ beforeEach(() => {
 
 afterEach(() => act(() => root.unmount()));
 
-function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@example.com", lockedTo = threadReply, error: string | null = null) {
+function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@example.com", lockedTo = threadReply, error: string | null = null, { sending = false, attachments = [] }: Partial<Pick<ComponentProps<typeof ComposeFields>, "sending" | "attachments">> = {}) {
   act(() =>
     root.render(
       <ComposeFields
@@ -71,7 +72,8 @@ function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@exa
         threadReply={threadReply}
         lockedTo={lockedTo}
         mailboxLoading={false}
-        attachments={[]}
+        attachments={attachments}
+        sending={sending}
         error={error}
       />,
     ),
@@ -101,6 +103,18 @@ it("speaks an error a reopened message arrives with, and each one after it", () 
   expect(mockSpoken.mock.calls).toEqual([["Offline"], ["Offline"]]);
 });
 
+it("keeps the files of a message that is being sent", () => {
+  const attachments = [{ id: "file", name: "plan.pdf", type: "application/pdf", size: 3, bytes: new Uint8Array(3) }];
+  const remove = () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove plan.pdf"]');
+  render(false, "bo@example.com", false, null, { sending: true, attachments });
+  act(() => remove()?.click());
+  expect(remove()?.disabled).toBe(true);
+  expect(dispatch).not.toHaveBeenCalled();
+  render(false, "bo@example.com", false, null, { attachments });
+  act(() => remove()?.click());
+  expect(dispatch).toHaveBeenCalledWith({ type: "detach", id: "file" });
+});
+
 it("keeps To editable on a reply that seeded no recipient, so a reply to your own message can still be addressed", () => {
   render(true, "", false);
   expect(container.querySelector('input[aria-label="To recipients"]')).not.toBeNull();
@@ -126,6 +140,7 @@ it("shows From, and who sees it, when a reply to a SimpleLogin forward also reac
           bcc=""
           showCcBcc={false}
           dispatch={dispatch}
+          sending={false}
           mode="reply-all"
           sourceMessage={{
             id: "m",
@@ -180,6 +195,7 @@ it("shows From, and why, when the address a message came to can't answer", () =>
           lockedTo
           mailboxLoading={false}
           attachments={[]}
+          sending={false}
           error={null}
         />,
       ),

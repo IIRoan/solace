@@ -8,15 +8,18 @@ import {
   clearMailSendAttempts,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
+  getMailSendAttemptStore,
   isMailSendScopeOpen,
   MailServerError,
   DEFAULT_MAIL_COMPOSE_SETTINGS,
   toHoldUntil,
   UNKNOWN_SUBMISSION,
   MailRecipientsRefusedError,
+  EarlierVersionSentError,
   refusedRecipientsNotice,
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
+  type ReplyContext,
   type SentJmapMessage,
 } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
@@ -35,13 +38,23 @@ import type { SettledDraft } from "./use-compose-draft-autosave";
 import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
 import { findOutgoingDraft, settleReopenedMessage } from "@/lib/mail/outgoing-messages";
 import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
+import { deviceFiles, deviceState } from "@/lib/mail/device-files.fixture";
 
 const mockSetError = jest.fn();
+const mockBeginHandOff = jest.fn();
 const mockOnHandOff = jest.fn();
 const mockOnRestore = jest.fn();
 const mockSettleDraftSave = jest.fn(async (_sentHtml: string): Promise<SettledDraft> => ({ draftId: null, saved: true }));
 type FailureToast = [string, string, { duration: null; action: { label: string; onPress: () => void } }];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The file endings of the sealed copy on the device, read once they are the ones expected or after five seconds. */
+async function storedEndings(expected: string[]): Promise<string[]> {
+  const endings = () => storedFiles().map((name) => name.split(".").at(-1) ?? "").sort();
+  const deadline = Date.now() + 5_000;
+  while (endings().join() !== expected.join() && Date.now() < deadline) await act(settle);
+  return endings();
+}
 const mockUploadBlob = jest.fn(async () => ({ blobId: "plain-blob", size: 3 }));
 
 const mockSendMessage = jest.fn(
@@ -57,6 +70,7 @@ jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
 const mockToast = jest.fn();
 const mockCancelHeldSubmission = jest.fn(async (_session: unknown, _input: unknown): Promise<HeldSubmissionCancelResult> => "canceled");
+const mockFindScheduledCopy = jest.fn(async (_session: unknown, _submissionId: string) => "sealed-copy");
 const mockMoveCanceledSendToDrafts = jest.fn(async (_session: unknown, _input: unknown) => undefined);
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
@@ -73,11 +87,33 @@ jest.mock("@/lib/mail/account-bootstrap", () => ({}));
 jest.mock("@/lib/mail/mail-crypto", () => ({}));
 jest.mock("@/lib/search/local-mail-search", () => ({}));
 jest.mock("expo-web-browser", () => ({}));
+jest.mock("expo-file-system", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").fileSystem);
+jest.mock("expo-file-system/legacy", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").legacyFileSystem);
+jest.mock("expo-secure-store", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").secureStore);
+jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
+// Sealing takes real time, so only a message in a scope as compose makes them gets a copy on the device.
+jest.mock("@/lib/mail/outgoing-message-store", () => {
+  const store = jest.requireActual<typeof import("@/lib/mail/outgoing-message-store")>("@/lib/mail/outgoing-message-store");
+  const isStored = (sendScope: string) => /^compose:[a-f0-9]{32}$/.test(sendScope);
+  return {
+    ...store,
+    saveOutgoingMessage: async (message: Parameters<typeof store.saveOutgoingMessage>[0]) => !isStored(message.sendScope) || store.saveOutgoingMessage(message),
+    noteOutgoingAttempt: async (...[sendScope, earlier]: Parameters<typeof store.noteOutgoingAttempt>) => (isStored(sendScope) ? store.noteOutgoingAttempt(sendScope, earlier) : undefined),
+  };
+});
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   resolveOutgoingMessageBody: jest.fn(async () => ({
     kind: "inline",
     textBody: "-----BEGIN PGP MESSAGE-----sealed",
     encrypted: true,
+    isCurrent: () => true,
+    contentFingerprint: "a".repeat(64),
+    sentCopyCiphertext: null,
+  })),
+  describeSubmittedMessage: jest.fn(async () => ({
+    kind: "submitted",
+    textBody: "",
+    encrypted: false,
     isCurrent: () => true,
     contentFingerprint: "a".repeat(64),
     sentCopyCiphertext: null,
@@ -91,7 +127,7 @@ jest.mock("@/lib/mail/mail-runtime", () => ({
       uploadBlob: mockUploadBlob,
       ensureEncryptOnAppendDisabled: jest.fn(async () => {}),
     },
-    session: { accounts: {}, primaryAccounts: {}, apiUrl: "" },
+    session: { accounts: {}, primaryAccounts: { "urn:ietf:params:jmap:mail": "account" }, apiUrl: "" },
     identities: [{ id: "self", email: "self@solace.test" }],
     mailboxes: [
       { id: "drafts", role: "drafts" },
@@ -127,7 +163,33 @@ const attachment: PendingComposeAttachment = {
   bytes: new Uint8Array([1, 2, 3]),
 };
 
+const STORED_SCOPE = `compose:${"b".repeat(32)}`;
+const RECEIPT = { emailId: "sent", threadId: "thread", submissionId: "receipt" };
+
+/** What the next launch finds of the messages this one left. */
+async function messagesAfterRelaunch() {
+  let messages: unknown[] = [];
+  await jest.isolateModulesAsync(async () => {
+    jest.requireActual<typeof import("@workspace/native-core/lib/session-data-lifecycle")>("@workspace/native-core/lib/session-data-lifecycle").activateSessionData("owner");
+    const store = jest.requireActual<typeof import("@/lib/mail/outgoing-message-store")>("@/lib/mail/outgoing-message-store");
+    messages = (await store.readOutgoingMessages()).messages;
+  });
+  return messages;
+}
+
+/** What the real client does to the attempt of a message the server accepts once `answered`. */
+async function submitAsTheClientDoes(input: Record<string, unknown>, answered: Promise<void>): Promise<SentJmapMessage> {
+  const attempt = getMailSendAttemptStore("account").get(String(input.sendScope), "self@solace.test");
+  Object.assign(attempt, { accountId: "account", fingerprint: "a".repeat(64), requestedAt: Date.now(), mayHaveSubmitted: true });
+  await (input.onSubmitting as () => Promise<void>)();
+  await answered;
+  attempt.acknowledged = RECEIPT;
+  return RECEIPT;
+}
+const storedFiles = () => [...deviceFiles.keys()].filter((name) => name.includes("mail-outgoing/"));
+
 function Composer({
+  sendScope = "compose:test-session",
   runtime,
   mode,
   attachments = [],
@@ -139,13 +201,16 @@ function Composer({
   flushBody,
   finalizeQuotedImages,
   sendAt,
+  replyContext = composeReplyContext({ mode }, source),
 }: {
+  replyContext?: ReplyContext | null;
+  sendScope?: string;
   runtime: MailRuntime;
   mode: ComposeMode | undefined;
   attachments?: PendingComposeAttachment[];
   recipient?: string;
   body?: string;
-  source?: JmapEmailMessage;
+  source?: JmapEmailMessage | null;
   htmlBody?: string;
   settings?: MailComposeSettings;
   flushBody?: () => Promise<string | null>;
@@ -153,9 +218,10 @@ function Composer({
   sendAt?: string;
 }) {
   const compose = useComposeSend({
-    sendScope: "compose:test-session",
+    sendScope,
     runtime,
     mode,
+    sourceMessageId: original.id,
     sourceMessage: source,
     answersMasked: mode === "draft",
     form: {
@@ -165,11 +231,12 @@ function Composer({
       subject: "Re: Plans",
       body,
       htmlBody,
-      replyContext: composeReplyContext({ mode }, source),
+      replyContext,
     },
     identityId: "self",
     composeContext: resolveComposeContext(runtime),
     settings,
+    beginHandOff: mockBeginHandOff,
     settleDraftSave: mockSettleDraftSave,
     setError: mockSetError,
     onHandOff: mockOnHandOff,
@@ -196,6 +263,7 @@ describe("native reply send headers", () => {
     clearMailSendAttempts();
     activateSessionData("owner");
     jest.clearAllMocks();
+    deviceState.room = Infinity;
     mockSettleDraftSave.mockResolvedValue({ draftId: null, saved: true });
     mockSendMessage.mockReset();
     mockSendMessage.mockResolvedValue({
@@ -228,6 +296,7 @@ describe("native reply send headers", () => {
   async function send(
     mode: ComposeMode | undefined,
     options: {
+      sendScope?: string;
       attachments?: PendingComposeAttachment[];
       doubleClick?: boolean;
       recipient?: string;
@@ -235,12 +304,13 @@ describe("native reply send headers", () => {
       sends?: number;
       maxDelayedSendSeconds?: number;
       body?: string;
-      source?: JmapEmailMessage;
+      source?: JmapEmailMessage | null;
       htmlBody?: string;
       settings?: MailComposeSettings;
       flushBody?: () => Promise<string | null>;
       finalizeQuotedImages?: (html: string) => Promise<string>;
       sendAt?: string;
+      replyContext?: ReplyContext;
     } = {},
   ) {
     const base = await buildMailRuntime();
@@ -249,6 +319,7 @@ describe("native reply send headers", () => {
       mailServerPolicy: { ...base.mailServerPolicy, maxDelayedSendSeconds: options.maxDelayedSendSeconds ?? 0 },
       client: Object.assign(base.client, {
         cancelHeldSubmission: mockCancelHeldSubmission,
+        findScheduledCopy: mockFindScheduledCopy,
         moveCanceledSendToDrafts: mockMoveCanceledSendToDrafts,
       }),
     };
@@ -256,6 +327,7 @@ describe("native reply send headers", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <Composer
+            sendScope={options.sendScope}
             runtime={runtime}
             mode={mode}
             attachments={options.attachments}
@@ -267,6 +339,7 @@ describe("native reply send headers", () => {
             flushBody={options.flushBody}
             finalizeQuotedImages={options.finalizeQuotedImages}
             sendAt={options.sendAt}
+            replyContext={options.replyContext}
           />
         </QueryClientProvider>,
       ),
@@ -276,9 +349,11 @@ describe("native reply send headers", () => {
       if (options.doubleClick) container.querySelector("button")?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(mockSendMessage).toHaveBeenCalledTimes(
-      options.expectSend === false ? 0 : (options.sends ?? 1),
-    );
+    const sends = options.expectSend === false ? 0 : (options.sends ?? 1);
+    // The message is sealed onto the device first, off this thread.
+    const deadline = Date.now() + 5_000;
+    while (mockSendMessage.mock.calls.length < sends && Date.now() < deadline) await act(settle);
+    expect(mockSendMessage).toHaveBeenCalledTimes(sends);
     return mockSendMessage.mock.calls[0]?.[1];
   }
 
@@ -299,7 +374,7 @@ describe("native reply send headers", () => {
     let ready: (() => void) | undefined;
     jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
       await new Promise<void>((resolve) => { ready = resolve; });
-      input.onRecipientsReady?.();
+      await input.onRecipientsReady?.();
       throw new Error("unreachable");
     });
     await send("reply", { expectSend: false });
@@ -308,6 +383,38 @@ describe("native reply send headers", () => {
     expect(mockOnHandOff).not.toHaveBeenCalled();
     expect(mockSendMessage).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("sends and stores nothing when another account signed in while the recipient's key was looked up", async () => {
+    let ready: (() => void) | undefined;
+    jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
+      await new Promise<void>((resolve) => { ready = resolve; });
+      await input.onRecipientsReady?.();
+      throw new Error("unreachable");
+    });
+    await send("reply", { sendScope: STORED_SCOPE, expectSend: false });
+    await closeSessionData();
+    activateSessionData("next");
+    await act(async () => { ready?.(); await settle(); });
+    expect(mockOnHandOff).not.toHaveBeenCalled();
+    expect(mockSettleDraftSave).not.toHaveBeenCalled();
+    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(storedFiles()).toEqual([]);
+  });
+
+  it("closes compose only once the message is on the device", async () => {
+    const onDevice: number[] = [];
+    mockOnHandOff.mockImplementationOnce(() => { onDevice.push(storedFiles().length); });
+    await send("reply", { sendScope: STORED_SCOPE, attachments: [attachment] });
+    expect(onDevice).toEqual([2]);
+  });
+
+  it("keeps a reply in its conversation when the original is no longer there to read", async () => {
+    mockSendMessage.mockRejectedValueOnce(new Error("Over quota"));
+    const submitted = await send("reply", { source: null, replyContext: lineage });
+    expect(submitted).toMatchObject({ inReplyTo: lineage.inReplyTo, references: lineage.references });
+    (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: "reply", messageId: "original", restore: { replyContext: lineage } });
   });
 
   it("keeps compose open with the reason when a recipient's key is refused", async () => {
@@ -336,6 +443,7 @@ describe("native reply send headers", () => {
         sendAt: null,
         answersMasked: false,
         draftId: "draft-latest",
+        draftSaved: true,
         replyContext: lineage,
         sendScope: "compose:test-session",
         error: "Over quota",
@@ -349,7 +457,8 @@ describe("native reply send headers", () => {
     const submitted = await send("draft");
     expect(submitted).toMatchObject({ answersMasked: true });
     (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
-    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: undefined, restore: { answersMasked: true } });
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ restore: { answersMasked: true } });
+    expect(mockOnRestore.mock.calls[0]?.[0].mode).toBeUndefined();
   });
 
   it("keeps the time a failed message was scheduled for", async () => {
@@ -396,7 +505,7 @@ describe("native reply send headers", () => {
     let stored: ((draft: SettledDraft) => void) | undefined;
     mockSettleDraftSave.mockImplementationOnce(() => new Promise((resolve) => { stored = resolve; }));
     jest.mocked(resolveOutgoingMessageBody).mockImplementationOnce(async (input) => {
-      input.onRecipientsReady?.();
+      await input.onRecipientsReady?.();
       throw new Error("Sealing failed");
     });
     await send("reply", { expectSend: false });
@@ -542,7 +651,8 @@ describe("native reply send headers", () => {
     const submitted = await send("draft", { source: { id: "draft", messageId: ["draft@solace.test"], ...lineage } });
     expect(submitted).toMatchObject({ inReplyTo: lineage.inReplyTo, references: lineage.references });
     (mockToast.mock.calls[0] as FailureToast)[2].action.onPress();
-    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ mode: undefined, messageId: undefined, restore: { replyContext: lineage } });
+    expect(mockOnRestore.mock.calls[0]?.[0]).toMatchObject({ restore: { replyContext: lineage } });
+    expect(mockOnRestore.mock.calls[0]?.[0].mode).toBeUndefined();
   });
 
   it.each(["forward", undefined] as const)(
@@ -664,6 +774,90 @@ describe("native reply send headers", () => {
     );
   });
 
+  it("keeps a sealed copy with its files on the device until the message is accepted and its draft is gone", async () => {
+    let accept: (() => void) | undefined;
+    mockSendMessage.mockImplementationOnce((_session, input) => submitAsTheClientDoes(input, new Promise((resolve) => { accept = resolve; })));
+    const waitForAccept = async () => {
+      const deadline = Date.now() + 5_000;
+      while (!accept && Date.now() < deadline) await act(settle);
+    };
+    const sending = send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment], expectSend: true });
+    await sending.catch(() => undefined);
+    expect(await storedEndings(["bin", "json"])).toEqual(["bin", "json"]);
+    await waitForAccept();
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([...deviceFiles.values()].map(String))).not.toMatch(/My reply|peer@solace|fixture\.txt/);
+
+    await act(async () => accept?.());
+    // Only what is needed to remove the draft is left once the server took the message.
+    expect(await storedEndings(["json"])).toEqual(["json"]);
+    await act(async () => (mockSendMessage.mock.calls[0]?.[1].onFinished as () => void)());
+    expect(await storedEndings([])).toEqual([]);
+  });
+
+  it("stops noting edits before the message is written to the device, so an older autosave cannot follow it", async () => {
+    const onDevice: number[] = [];
+    mockBeginHandOff.mockImplementationOnce(() => { onDevice.push(storedFiles().length); });
+    await send(undefined, { sendScope: STORED_SCOPE });
+    expect(onDevice).toEqual([0]);
+  });
+
+  it("sends from a full device, says to keep Solace open, and leaves what an earlier try stored", async () => {
+    // A scope of its own, because each message says this once.
+    const sendScope = `compose:${"e".repeat(32)}`;
+    mockSendMessage.mockRejectedValueOnce(new Error("Offline"));
+    await send(undefined, { sendScope, attachments: [attachment] });
+    expect(await storedEndings(["bin", "json"])).toEqual(["bin", "json"]);
+    mockToast.mockClear();
+    deviceState.room = 0;
+    await send(undefined, { sendScope, attachments: [attachment], sends: 2 });
+    expect(mockToast.mock.calls).toEqual([[expect.stringMatching(/^Keep Solace open until your message is sent\./), "error"], ["Encrypted message sent"]]);
+    expect(storedFiles().map((name) => name.split(".").at(-1)).sort()).toEqual(["bin", "json"]);
+  });
+
+  it("still submits when the device filled up since the hand-off, and marks its copy as maybe sent", async () => {
+    let answer: (() => void) | undefined;
+    mockSendMessage.mockImplementationOnce((_session, input) => {
+      deviceState.room = 0;
+      return submitAsTheClientDoes(input, new Promise((resolve) => { answer = resolve; }));
+    });
+    await send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment] });
+    expect(await storedEndings(["bin", "json", "unrecorded"])).toEqual(["bin", "json", "unrecorded"]);
+    deviceState.room = Infinity;
+    await act(async () => answer?.());
+    // Accepted, so its submission is written after all, to finish removing the draft.
+    expect(await storedEndings(["json"])).toEqual(["json"]);
+    expect(await messagesAfterRelaunch()).toMatchObject([{ mayBeOut: false, attempt: { accountId: "account", acknowledged: RECEIPT } }]);
+  });
+
+  it.each([undefined, "2099-01-01T09:00:00Z"])("keeps that an earlier version is out, and until when it waits (%p), with the message it stands for", async (until) => {
+    mockSendMessage.mockRejectedValueOnce(new EarlierVersionSentError(undefined, until));
+    await send(undefined, { sendScope: STORED_SCOPE });
+    const kept = [expect.objectContaining({ earlierVersion: { scheduledFor: until ?? null } })];
+    // Written after compose is told, so it is read until it is there.
+    let messages: unknown[] = [];
+    for (const deadline = Date.now() + 5_000; !expect.arrayContaining(kept).asymmetricMatch(messages) && Date.now() < deadline;) {
+      await act(settle);
+      messages = await messagesAfterRelaunch();
+    }
+    expect(messages).toEqual(kept);
+  });
+
+  it("only looks up a message that may be out: nothing is sealed or uploaded again, and a passed send time does not matter", async () => {
+    getMailSendAttemptStore("account").restore(STORED_SCOPE, {
+      accountId: "account", messageId: "m@solace.test", fingerprint: "a".repeat(64), submissionToken: "c".repeat(32),
+      requestedAt: Date.now(), hasSentCopy: false, acknowledged: null,
+    });
+    const submitted = await send(undefined, {
+      sendScope: STORED_SCOPE, recipient: "outside@example.com", attachments: [attachment],
+      sendAt: "2026-01-01T09:00:00Z", maxDelayedSendSeconds: 600,
+    });
+    expect(submitted).toMatchObject({ sendScope: STORED_SCOPE, contentFingerprint: "a".repeat(64), hold: { until: "2026-01-01T09:00:00Z" } });
+    expect(resolveOutgoingMessageBody).not.toHaveBeenCalled();
+    expect(mockUploadBlob).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith("Message sent");
+  });
+
   it("names who was refused when nobody got the message, also when only the second ask was answered", async () => {
     const refused = new MailRecipientsRefusedError(["gone@solace.test"], false);
     mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(refused);
@@ -674,6 +868,15 @@ describe("native reply send headers", () => {
     expect(mockOnRestore).toHaveBeenCalledWith(
       expect.objectContaining({ restore: expect.objectContaining({ fields: expect.objectContaining({ body: "My reply" }), error: message }) }),
     );
+  });
+
+  it("names who the earlier version was refused for when an edited message finds it sent", async () => {
+    mockSendMessage.mockRejectedValueOnce(new EarlierVersionSentError(["gone@solace.test"]));
+    await send(undefined);
+    expect(mockToast.mock.calls.map(([message]) => message)).toEqual([
+      "An earlier version was sent, without your last changes.",
+      refusedRecipientsNotice(["gone@solace.test"]),
+    ]);
   });
 
   it("keeps a message sent when some recipients were refused, and says who until it is dismissed", async () => {
@@ -771,6 +974,18 @@ describe("native reply send headers", () => {
     settleReopenedMessage(mockOnRestore.mock.calls[0]?.[0]);
     await act(settle);
     expect(queryClient.isMutating()).toBe(0);
+  });
+
+  it.each([["sealed-copy", "sealed-copy"], ["", null]])("looks a scheduled message's copy up by its keyword when its id is not known, found as %p", async (copyEmailId, draftId) => {
+    mockSendMessage.mockResolvedValueOnce({ emailId: "", threadId: null, submissionId: "submission" });
+    mockFindScheduledCopy.mockResolvedValueOnce(copyEmailId);
+    await send(undefined, { sendAt: toHoldUntil(new Date(Date.now() + 3_600_000)), maxDelayedSendSeconds: 604_800 });
+    const [message, , options] = mockToast.mock.calls.at(-1) as FailureToast;
+    expect(message).toMatch(/^Scheduled for /);
+    await act(async () => { options.action.onPress(); await settle(); });
+    expect(mockFindScheduledCopy).toHaveBeenCalledWith(expect.anything(), "submission");
+    expect(mockCancelHeldSubmission).toHaveBeenCalledWith(expect.anything(), { submissionId: "submission", copyEmailId, draftsMailboxId: "drafts" });
+    expect(mockOnRestore).toHaveBeenCalledWith(expect.objectContaining({ restore: expect.objectContaining({ draftId }) }));
   });
 
   it("says when it is too late to undo", async () => {

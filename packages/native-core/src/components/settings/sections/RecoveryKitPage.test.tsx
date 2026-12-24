@@ -2,6 +2,7 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Alert, type AlertButton } from "react-native";
 import {
   RECOVERY_KEY_ONCE_NOTICE,
   RECOVERY_KIT_NOTICE,
@@ -14,6 +15,10 @@ const mockReset = jest.fn();
 const mockCopy = jest.fn(async (_value: string) => true);
 const mockShare = jest.fn(async (_content: { message: string }) => ({}));
 const mockSheetLock = jest.fn();
+const mockDispatch = jest.fn();
+const mockPreventRemove = jest.fn<void, [boolean, (event: { data: { action: object } }) => void]>();
+const mockUnsavedWork = jest.fn<void, [() => boolean]>();
+let mockAuthenticated = true;
 let mockKitState: {
   data?: string;
   exists: boolean;
@@ -30,6 +35,16 @@ jest.mock("react-native", () => ({
 }));
 jest.mock("@workspace/native-core/components/BottomSheet", () => ({
   useSheetLock: (locked: boolean) => mockSheetLock(locked),
+}));
+jest.mock("expo-router", () => ({
+  useNavigation: () => ({ dispatch: mockDispatch }),
+  usePreventRemove: (...input: Parameters<typeof mockPreventRemove>) => mockPreventRemove(...input),
+}));
+jest.mock("@workspace/native-core/lib/unsaved-work", () => ({
+  useUnsavedWork: (isUnsaved: () => boolean) => mockUnsavedWork(isUnsaved),
+}));
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({
+  useAuth: () => ({ isAuthenticated: mockAuthenticated }),
 }));
 jest.mock("expo-clipboard", () => ({
   setStringAsync: (value: string) => mockCopy(value),
@@ -200,6 +215,39 @@ it("holds its drawer open from the moment a kit is asked for until its key was s
 
   show({ data: "ABCD-EFGH" });
   expect(mockSheetLock).toHaveBeenLastCalledWith(true);
+});
+
+it("asks before its own page is left with a key nobody saved, and never blocks an ended session", () => {
+  const show = (state: Partial<typeof mockKitState>) => {
+    mockKitState = { exists: false, ...state };
+    act(() => root.render(<RecoveryKitPage onRoute onClose={jest.fn()} />));
+  };
+  show({});
+  expect(mockPreventRemove.mock.lastCall?.[0]).toBe(false);
+  expect(mockUnsavedWork.mock.lastCall?.[0]()).toBe(false);
+  show({ isPending: true });
+  expect(mockPreventRemove.mock.lastCall?.[0]).toBe(true);
+  show({ data: "ABCD-EFGH" });
+  expect(mockPreventRemove.mock.lastCall?.[0]).toBe(true);
+  expect(mockUnsavedWork.mock.lastCall?.[0]()).toBe(true);
+
+  const action = { type: "GO_BACK" };
+  mockPreventRemove.mock.lastCall?.[1]({ data: { action } });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  const buttons: AlertButton[] = jest.mocked(Alert.alert).mock.lastCall?.[2] ?? [];
+  buttons.find(({ text }) => text === "Leave")?.onPress?.();
+  expect(mockDispatch).toHaveBeenCalledWith(action);
+
+  mockAuthenticated = false;
+  show({ data: "ABCD-EFGH" });
+  expect(mockPreventRemove.mock.lastCall?.[0]).toBe(false);
+  mockAuthenticated = true;
+});
+
+it("leaves the drawer's own lock to a drawer, which has no route to hold", () => {
+  mockKitState = { exists: false, data: "ABCD-EFGH" };
+  act(() => root.render(<RecoveryKitPage onClose={jest.fn()} />));
+  expect(mockPreventRemove).not.toHaveBeenCalled();
 });
 
 it("asks for a fresh kit after the encryption keys change", () => {

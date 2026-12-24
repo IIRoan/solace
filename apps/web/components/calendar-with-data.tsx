@@ -10,13 +10,14 @@ import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { useCalendarPresentation } from "@/hooks/use-calendar-presentation";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
-import { useRecurringMovePrompt } from "@/hooks/use-recurring-move-prompt";
+import { useMoveCalendarEvent } from "@/hooks/use-move-calendar-event";
 import { useDashboardUserActions } from "@/hooks/use-dashboard-user-actions";
 import { useEventDeletePrompt } from "@/hooks/use-event-delete-prompt";
 import { CalendarEventPanel } from "./calendar-event-panel";
 import { useCommandPalette } from "./command-palette-context";
 import { RecurringScopeModal } from "./command-palette/recurring-scope-modal";
 import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
+import { LoadError } from "./load-error";
 import { useCalendarWorkspaceReady } from "@/components/calendar-workspace-ready";
 import { CalendarSearchCard, preloadCalendarSearch } from "./lazy-calendar-search";
 import {
@@ -39,9 +40,7 @@ export function CalendarWithData() {
     openEventEditor,
   });
   const workspace = useCalendarWorkspaceReady();
-  const { moveRecurringEvent, scopePrompt } = useRecurringMovePrompt(
-    calendarData.editRecurringEvent,
-  );
+  const { moveEvent, scopePrompt } = useMoveCalendarEvent(calendarData);
   const {
     requestDelete,
     confirmPrompt: deleteConfirmPrompt,
@@ -78,9 +77,12 @@ export function CalendarWithData() {
           events={transformedEvents}
           loading={settingsLoading}
           eventsLoading={calendarData.eventsLoading}
-          error={calendarData.error}
-          onUpdateEvent={calendarData.updateEvent}
-          onMoveRecurringEvent={moveRecurringEvent}
+          loadError={
+            calendarData.loadFailed ? (
+              <LoadError title="Couldn't load your calendar" onRetry={calendarData.retryLoad} />
+            ) : null
+          }
+          onMoveEvent={moveEvent}
           onEventDeleteRequest={requestDelete}
           showWeekNumbers={settings?.showWeekNumbers}
           compactView={settings?.compactView}

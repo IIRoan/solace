@@ -382,6 +382,17 @@ export class RecurrenceEngine {
     return instances;
   }
 
+  /** The days a rule falls on, counted from a first occurrence given in its own wall clock, as if it never ended. */
+  static *occurrenceDays(rule: RecurrenceRule, first: number): Generator<number, never> {
+    const periods = new RulePeriods(rule, first);
+    yield periods.firstDay;
+    for (let period = 0; ; period++) {
+      for (const day of periods.days(period)) {
+        if (day > periods.firstDay) yield day;
+      }
+    }
+  }
+
   private static toRuleContextDate(date: Date, timezone?: string): Date {
     if (!timezone) {
       return new Date(date);
@@ -391,7 +402,7 @@ export class RecurrenceEngine {
     return new Date(partsToTimestamp(zonedParts, date.getUTCMilliseconds()));
   }
 
-  private static fromRuleContextDate(date: Date, timezone?: string): Date {
+  static fromRuleContextDate(date: Date, timezone?: string): Date {
     if (!timezone) {
       return new Date(date);
     }

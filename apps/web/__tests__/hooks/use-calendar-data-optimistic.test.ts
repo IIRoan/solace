@@ -9,6 +9,7 @@ jest.mock("@/lib/e2ee-notification-title", () => ({
 
 import type { CalendarEvent } from "@workspace/calendar-core";
 import {
+  findEventInCache,
   patchCachedEventTiming,
   restoreEventCache,
 } from "@/hooks/use-calendar-data";
@@ -53,12 +54,36 @@ describe("patchCachedEventTiming", () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(rangeKey, [standup, other]);
     const cancel = jest.spyOn(queryClient, "cancelQueries");
-    const setData = jest.spyOn(queryClient, "setQueriesData");
+    const setData = jest.spyOn(queryClient, "setQueryData");
 
     const context = await patchCachedEventTiming(queryClient, "event-1", { title: "Retro" });
 
     expect(cancel).not.toHaveBeenCalled();
     expect(setData).not.toHaveBeenCalled();
     expect(context).toEqual({ previous: standup, snapshot: undefined });
+  });
+
+  it("still finds the copy read last once a change was shown in every month that lists the event", async () => {
+    const queryClient = new QueryClient();
+    const [june, july] = [rangeKey, [...EVENTS_QUERY_KEY, "2026-07"]];
+    const moved = { ...standup, parentEventId: "half-1" };
+    const show = () => {
+      queryClient.setQueryData(june, [{ ...standup, parentEventId: "series-1" }], { updatedAt: 1000 });
+      queryClient.setQueryData(july, [moved], { updatedAt: 2000 });
+    };
+    show();
+    expect(findEventInCache(queryClient, "event-1")).toBe(moved);
+
+    const { snapshot } = await patchCachedEventTiming(queryClient, "event-1", { allDay: true });
+    expect(findEventInCache(queryClient, "event-1")).toEqual({ ...moved, allDay: true });
+    restoreEventCache(queryClient, snapshot);
+    expect(findEventInCache(queryClient, "event-1")).toEqual(moved);
+
+    // A month marked outdated is still read again when it is next shown, whenever it was read.
+    show();
+    await queryClient.invalidateQueries({ queryKey: july });
+    await patchCachedEventTiming(queryClient, "event-1", { allDay: true });
+    expect(findEventInCache(queryClient, "event-1")?.parentEventId).toBe("series-1");
+    expect(queryClient.getQueryState(july)?.dataUpdatedAt).toBe(0);
   });
 });

@@ -116,8 +116,20 @@ index b3e564f..acdf3cf 100644
      let nextHeight = 0;
      if (visibleRows.value) {
        nextHeight = visibleRows.value * eventHeight.value + extraHeight;
+diff --git a/src/components/EventItem.tsx b/src/components/EventItem.tsx
+index 22c267a..ccd077e 100644
+--- a/src/components/EventItem.tsx
++++ b/src/components/EventItem.tsx
+@@ -214,6 +214,7 @@ const EventItem: FC<EventItemProps> = ({
+         },
+       ]}>
+       <Pressable
++        accessible={!renderEvent}
+         style={(state) => [
+           StyleSheet.absoluteFill,
+           { opacity: state.pressed ? 0.6 : 1 },
 diff --git a/src/components/MultiDayBarItem.tsx b/src/components/MultiDayBarItem.tsx
-index 12cc627..6758fa9 100644
+index 12cc627..08ae9b9 100644
 --- a/src/components/MultiDayBarItem.tsx
 +++ b/src/components/MultiDayBarItem.tsx
 @@ -7,14 +7,16 @@ import Animated, {
@@ -219,7 +231,7 @@ index 12cc627..6758fa9 100644
  
    const _onPressEvent = () => {
      if (onPressEvent) {
-@@ -298,7 +306,17 @@ const EventItem = ({
+@@ -298,8 +306,19 @@ const EventItem = ({
    };
  
    return (
@@ -236,9 +248,11 @@ index 12cc627..6758fa9 100644
 +        },
 +      ]}>
        <TouchableOpacity
++        accessible={!renderEvent}
          activeOpacity={0.6}
          disabled={!onPressEvent}
-@@ -311,7 +329,7 @@ const EventItem = ({
+         onPress={_onPressEvent}
+@@ -311,7 +330,7 @@ const EventItem = ({
          {renderEvent ? (
            renderEvent(event, {
              width: eventWidthAnim,
@@ -247,7 +261,7 @@ index 12cc627..6758fa9 100644
            })
          ) : (
            <Text
-@@ -324,14 +342,15 @@ const EventItem = ({
+@@ -324,14 +343,15 @@ const EventItem = ({
            </Text>
          )}
        </TouchableOpacity>
@@ -266,7 +280,7 @@ index 12cc627..6758fa9 100644
      borderRadius: 2,
      paddingHorizontal: 2,
 diff --git a/src/components/SingleDayBarItem.tsx b/src/components/SingleDayBarItem.tsx
-index 9e79da7..8afd793 100644
+index 9e79da7..9231db5 100644
 --- a/src/components/SingleDayBarItem.tsx
 +++ b/src/components/SingleDayBarItem.tsx
 @@ -5,7 +5,6 @@ import type { SharedValue } from 'react-native-reanimated';
@@ -329,7 +343,7 @@ index 9e79da7..8afd793 100644
  
    const _onPressEvent = () => {
      if (onPressEvent) {
-@@ -247,8 +247,13 @@ const EventItem = ({
+@@ -247,9 +247,15 @@ const EventItem = ({
    };
  
    return (
@@ -343,9 +357,11 @@ index 9e79da7..8afd793 100644
 +        opacity: isShow ? 1 : 0,
 +      }}>
        <TouchableOpacity
++        accessible={!renderEvent}
          activeOpacity={0.6}
          disabled={!onPressEvent}
-@@ -261,7 +266,7 @@ const EventItem = ({
+         onPress={_onPressEvent}
+@@ -261,7 +267,7 @@ const EventItem = ({
          {renderEvent ? (
            renderEvent(event, {
              width: eventWidthAnim,
@@ -354,7 +370,7 @@ index 9e79da7..8afd793 100644
            })
          ) : (
            <Text
-@@ -274,7 +279,7 @@ const EventItem = ({
+@@ -274,7 +280,7 @@ const EventItem = ({
            </Text>
          )}
        </TouchableOpacity>
@@ -363,7 +379,7 @@ index 9e79da7..8afd793 100644
    );
  };
  
-@@ -323,7 +328,7 @@ const styles = StyleSheet.create({
+@@ -323,7 +329,7 @@ const styles = StyleSheet.create({
    dayItemContainer: { borderRightWidth: 1 },
    rightContainer: { flexGrow: 1 },
    eventContent: {

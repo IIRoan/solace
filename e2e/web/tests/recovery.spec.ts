@@ -37,11 +37,12 @@ function localAccountState(page: Page) {
 
 async function saveKit(security: Locator, action: string, invitePassword: string) {
   await security.getByRole("button", { name: action, exact: true }).click();
-  await security.getByLabel("Current password").fill(invitePassword);
-  await security
+  const kit = security.page().getByRole("dialog", { name: "Recovery kit", exact: true });
+  await kit.getByLabel("Current password").fill(invitePassword);
+  await kit
     .getByRole("button", { name: "Create recovery kit", exact: true })
     .click();
-  const shown = security.getByLabel("Recovery key", { exact: true });
+  const shown = kit.getByLabel("Recovery key", { exact: true });
   await expect(shown).toBeVisible();
   const recoveryKey = (await shown.textContent())?.trim() ?? "";
   expect(recoveryKey.startsWith("SR2-")).toBe(true);
@@ -52,10 +53,10 @@ async function saveKit(security: Locator, action: string, invitePassword: string
   if (action === "New kit") {
     await expectNoSeriousViolations(security.page(), "security-recovery-kit");
   }
-  await security
-    .getByRole("checkbox", { name: "I saved my recovery key" })
-    .check();
-  await security.getByRole("button", { name: "Done", exact: true }).click();
+  await security.page().keyboard.press("Escape");
+  await expect(shown).toBeVisible();
+  await kit.getByRole("checkbox", { name: "I saved my recovery key" }).check();
+  await kit.getByRole("button", { name: "Done", exact: true }).click();
   await expect(shown).toBeHidden();
   return recoveryKey;
 }

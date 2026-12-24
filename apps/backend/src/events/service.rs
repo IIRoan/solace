@@ -16,7 +16,7 @@ use super::encryption::{
     resolve_invitation_content, set_ciphertext,
 };
 use super::view::{self, Relations};
-use super::{constraints, queries, recurrence};
+use super::{constraints, listing, queries, recurrence};
 use super::{participants, rsvp, trash};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
@@ -29,7 +29,7 @@ use crate::entity_metadata::{CALENDAR_COLORS, is_valid_calendar_color};
 use crate::error::AppError;
 use crate::http::zod::{js_trim, non_blank};
 use crate::instant;
-use crate::integrations::ics::{build, export};
+use crate::integrations::ics::export;
 use crate::invitations::request;
 use crate::notifications::calculator;
 use crate::notifications::job_payload::should_schedule_event_reminder;
@@ -196,7 +196,7 @@ pub fn assert_recurrence(rule: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn parse_instant(text: &str, field: &str) -> Result<time::PrimitiveDateTime, AppError> {
+pub fn parse_instant(text: &str, field: &str) -> Result<time::PrimitiveDateTime, AppError> {
     instant::parse_js_date(text)
         .and_then(instant::from_unix_millis)
         .ok_or_else(|| {
@@ -298,6 +298,29 @@ pub async fn insert_reminder<C: sea_orm::ConnectionTrait>(
     Ok(true)
 }
 
+/// Gives an event the reminders another one has; their sealed title and lead open only under that one's id, so a client seals these anew.
+pub async fn copy_reminders<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    from: &str,
+    to: &calendar_event::Model,
+) -> Result<(), AppError> {
+    for row in queries::reminders(db, from).await? {
+        if row.is_enabled {
+            insert_reminder(
+                db,
+                &to.id,
+                to.start,
+                row.minutes_before,
+                &to.timezone,
+                Sealed::default(),
+                &row.notification_type,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 fn schedules_reminders(settings: Option<&user_settings::Model>) -> bool {
     should_schedule_event_reminder(
         settings.map(|s| s.email_notifications),
@@ -305,7 +328,7 @@ fn schedules_reminders(settings: Option<&user_settings::Model>) -> bool {
     )
 }
 
-/// `getById`: an instance id falls back to its series.
+/// `getById`: an instance id falls back to its series, which carries its exceptions so that a client can tell which occurrence a row of its own stands for.
 pub async fn get(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, AppError> {
     let mut found = queries::find(&state.db, &user.id, id).await?;
     if found.is_none() && id.contains('_') {
@@ -313,7 +336,11 @@ pub async fn get(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, 
         found = queries::find(&state.db, &user.id, parent).await?;
     }
     let found = found.ok_or(AppError::EventNotFound)?;
-    view::one(&state.db, &found).await
+    let repeats = found.recurrence.is_some();
+    let relations = Relations::load(&state.db, &[&found], repeats).await?;
+    let mut event = view::with_participants(&found, &relations)?;
+    event.recurrence_exceptions = repeats.then(|| listing::exceptions_of(&relations, &found.id));
+    Ok(event)
 }
 
 /// `getInvitationByExternalId`: the local copy of a mailed invitation, outside subscriptions.
@@ -433,7 +460,7 @@ pub async fn create(
     )
     .await?;
     let invitation = resolve_invitation_content(request.invitation_content.as_ref())
-        .map(|content| invitation_event(&event, &content))
+        .map(|content| invitation_event(&event, content))
         .transpose()?;
     let mut reminder_warning = None;
     if let Some(minutes) = reminder.filter(|m| *m > 0)
@@ -489,22 +516,26 @@ async fn invite(
     let Some(content) = content else {
         return Ok(Vec::new());
     };
-    let invitation = invitation_event(event, &content)?;
+    let invitation = invitation_event(event, content)?;
     Ok(request::send_pending(state, &event.id, synced, calendar_name, &invitation).await)
 }
 
 /// The REQUEST a new invitee is mailed: the stored event with the invitation's plaintext.
 pub fn invitation_event(
     event: &calendar_event::Model,
-    content: &InvitationContentSource,
-) -> Result<build::Event, AppError> {
-    export::to_build_event(&export::ExportEvent {
+    content: InvitationContentSource,
+) -> Result<request::Invitation, AppError> {
+    let event = export::to_build_event(&export::ExportEvent {
         title: &content.title,
         description: content.description.as_deref(),
         location: content.location.as_deref(),
         ..export_event(event, &[])
     })
-    .map_err(AppError::internal)
+    .map_err(AppError::internal)?;
+    Ok(request::Invitation {
+        event,
+        invitees: content.invitees,
+    })
 }
 
 pub async fn update(
@@ -649,13 +680,13 @@ pub async fn update(
     }
     if (start.is_some() || end.is_some() || request.reminder.is_some())
         && let Err(error) = reschedule_reminders(
-            state,
+            &state.db,
             &id,
-            request.reminder.is_some(),
-            final_reminder,
+            request.reminder.is_some().then(|| {
+                final_reminder.filter(|m| *m > 0 && schedules_reminders(settings.as_ref()))
+            }),
             final_start,
             &timezone,
-            settings.as_ref(),
         )
         .await
     {
@@ -673,17 +704,21 @@ pub async fn update(
     Ok(event)
 }
 
-/// Rebuilds the event's reminders after a time or reminder change, keeping the encrypted title and leads.
-async fn reschedule_reminders(
-    state: &AppState,
+/// Rebuilds the event's reminders after a time change, or as the one `chosen` when the edit sets it, keeping the encrypted title and leads.
+pub async fn reschedule_reminders<C: sea_orm::ConnectionTrait>(
+    db: &C,
     event_id: &str,
-    reminder_changed: bool,
-    final_reminder: Option<i32>,
+    chosen: Option<Option<i32>>,
     start: time::PrimitiveDateTime,
     timezone: &str,
-    settings: Option<&user_settings::Model>,
 ) -> Result<(), AppError> {
-    let existing = queries::reminders(&state.db, event_id).await?;
+    // Moving the event back, as Undo does, needs its reminders again.
+    if chosen.is_none() && start <= instant::now() {
+        return queries::mark_reminders_sent(db, event_id)
+            .await
+            .map_err(Into::into);
+    }
+    let existing = queries::reminders(db, event_id).await?;
     let preserved = existing
         .iter()
         .find_map(|n| n.encrypted_display_title.clone());
@@ -693,19 +728,16 @@ async fn reschedule_reminders(
             .find(|n| n.minutes_before == minutes)
             .and_then(|n| n.encrypted_lead.clone())
     };
-    let configs: Vec<(String, i32, bool, Sealed)> = if reminder_changed {
-        match final_reminder.filter(|m| *m > 0) {
-            Some(minutes) if schedules_reminders(settings) => {
-                let sealed = Sealed {
-                    title: preserved,
-                    lead: lead_for(minutes),
-                };
-                vec![("email".into(), minutes, true, sealed)]
-            }
-            _ => Vec::new(),
+    let configs: Vec<(String, i32, bool, Sealed)> = match chosen {
+        Some(None) => Vec::new(),
+        Some(Some(minutes)) => {
+            let sealed = Sealed {
+                title: preserved,
+                lead: lead_for(minutes),
+            };
+            vec![("email".into(), minutes, true, sealed)]
         }
-    } else {
-        existing
+        None => existing
             .iter()
             .map(|n| {
                 let sealed = Sealed {
@@ -722,12 +754,12 @@ async fn reschedule_reminders(
                     sealed,
                 )
             })
-            .collect()
+            .collect(),
     };
-    queries::delete_reminders(&state.db, vec![event_id.to_owned()]).await?;
+    queries::delete_reminders(db, vec![event_id.to_owned()]).await?;
     for (kind, minutes, enabled, sealed) in configs {
         if enabled {
-            insert_reminder(&state.db, event_id, start, minutes, timezone, sealed, &kind).await?;
+            insert_reminder(db, event_id, start, minutes, timezone, sealed, &kind).await?;
         }
     }
     Ok(())

@@ -14,13 +14,13 @@ import {
   type BottomSheetHandle,
 } from "@workspace/native-core/components/BottomSheet";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
+import { discardOutgoingMessage } from "@/lib/mail/outgoing-message-store";
 import type { JmapIdentity } from "@/lib/mail/types";
 import {
   answersMaskedAddress,
   continueMailSendInBackground,
   createMailSendSessionId,
   createMailSendScopeLifetime,
-  discardMailSendAttempt,
   isMailSendScopeOpen,
   composeSignatureCandidates,
   composeSignatureKind,
@@ -194,35 +194,45 @@ function ComposeSession({
     hasComposeUserContent({ to, cc, bcc, subject, body }, form.seed ?? EMPTY_COMPOSE_FIELDS) ||
     hasComposeHtmlEdits(form);
 
-  const { saveDraft, settleDraftSave } = useComposeDraftAutosave({
+  // A text that only its draft had is what that draft holds until the user edits it.
+  const storedDraft = params.restore?.fields
+    ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null }
+    : hasUserContent ? null : { fields: { to, cc, bcc, subject, body, htmlBody }, identityId: selectedIdentityId };
+  const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
+  const { closeSendSession } = sendSession;
+  const { saveDraft, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
+    sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
+    loading: form.seed === null,
     to,
     cc,
     bcc,
     subject,
     body,
     htmlBody,
+    attachments,
     identityId: selectedIdentityId,
     answersMasked,
     replyContext: form.replyContext,
     draftId: form.draftId,
+    storedDraft: params.restore?.draftSaved ? storedDraft : null,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,
   });
 
-  const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
-  const { closeSendSession } = sendSession;
   const { send, sending, canSend } = useComposeSend({
     sendScope: sendSession.scope,
     runtime,
     mode: params.mode,
+    sourceMessageId: params.messageId,
     sourceMessage,
     answersMasked,
     form,
     identityId: selectedIdentityId,
     composeContext,
     settings: composeSettings,
+    beginHandOff,
     settleDraftSave,
     setError,
     onRestore,
@@ -312,6 +322,7 @@ function ComposeSession({
               lockedTo={isThreadReply(params.mode) && Boolean(form.seed?.to.trim())}
               mailboxLoading={runtimeQuery.isLoading}
               attachments={attachments}
+              sending={sending}
               error={error}
             />
 
@@ -345,6 +356,7 @@ function ComposeSession({
               active={toolbarVisible}
               onSchedule={runtime?.mailServerPolicy.maxDelayedSendSeconds ? schedule.open : undefined}
               plainTextMode={!richBody}
+              sending={sending}
               formatState={bodyTools.formatState}
               onFormat={(format) => bodyEditorRef.current?.format(format)}
               onLink={bodyTools.openLink}
@@ -405,7 +417,7 @@ function useComposeSendSession({
   const closeSendSession = () => {
     // A draft save that finishes after the hand-off must not stop the send or close the next compose.
     if (handedOffRef.current) return;
-    discardMailSendAttempt(scope);
+    discardOutgoingMessage(scope);
     onClose();
   };
   return {

@@ -100,8 +100,14 @@ async function probeHolds(base: string, session: Session) {
     checks.cannotUnsendAfterSend = (await cancel(short.id)).error === "cannotUnsend";
 
     checks.holdUntilBeyondLimitRefused = (await submit("beyond", { HOLDUNTIL: daysFromNow(8) })).refused;
-    const scheduled = await submit("scheduled", { HOLDUNTIL: daysFromNow(6) });
+    const inSixDays = daysFromNow(6);
+    const scheduled = await submit("scheduled", { HOLDUNTIL: inSixDays });
     checks.holdUntilWithinLimitPending = scheduled.undoStatus === "pending";
+    // An unanswered send is looked up by date, which Stalwart compares with its send time, and recognized as scheduled by its hold.
+    const dueBefore = async (days: number) => (await jmap(["EmailSubmission/query", { accountId, filter: { after: daysFromNow(-2), before: daysFromNow(days) } }]))[0].ids;
+    checks.scheduledFoundBySendTime = !(await dueBefore(2)).includes(scheduled.id) && (await dueBefore(9)).includes(scheduled.id);
+    const [{ list: receipts }] = await jmap(["EmailSubmission/get", { accountId, ids: [scheduled.id], properties: ["undoStatus", "envelope"] }]);
+    checks.holdUntilReadBack = receipts[0]?.undoStatus === "pending" && JSON.stringify(receipts[0].envelope).includes(`"HOLDUNTIL":"${inSixDays}"`);
     await cancel(scheduled.id);
 
     const external = await submit("external", { HOLDFOR: "600" }, EXTERNAL, ["#submission"]);

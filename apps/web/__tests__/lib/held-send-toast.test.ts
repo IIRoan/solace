@@ -27,6 +27,7 @@ describe("announceHeldSend", () => {
       timezone: "Europe/Amsterdam",
       timeFormat: "24h",
       cancel: async () => "canceledInSent",
+      hasCopy: () => true,
       moveToDrafts,
       onCanceled,
     });
@@ -39,5 +40,25 @@ describe("announceHeldSend", () => {
     await flush();
     expect(moveToDrafts).toHaveBeenCalled();
     expect(toast).toHaveBeenLastCalledWith("Moved to Drafts.", { id: "held-send-sub", duration: 4000 });
+  });
+
+  it.each([
+    [true, "Moved to Drafts."],
+    [false, "Send canceled."],
+  ])("says what a canceled scheduled send left behind, with a copy found: %p", async (hasCopy, message) => {
+    announceHeldSend({
+      hold: { until: "2026-11-20T09:00:00Z" },
+      submissionId: "sub",
+      sentMessage: "Message sent.",
+      timezone: "Europe/Amsterdam",
+      timeFormat: "24h",
+      cancel: async () => "canceled",
+      hasCopy: () => hasCopy,
+      moveToDrafts: async () => undefined,
+      onCanceled: jest.fn(),
+    });
+    pressAction(jest.mocked(toast).mock.calls.at(-1)?.[1]);
+    await flush();
+    expect(toast).toHaveBeenLastCalledWith(message, { id: "held-send-sub", duration: 4000 });
   });
 });

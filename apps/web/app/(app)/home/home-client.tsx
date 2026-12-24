@@ -16,6 +16,7 @@ import { NavUser } from "@workspace/ui/components/navigation";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
 import { formatAddress } from "@/components/mail/mail-helpers";
+import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
 import { useInboxSummary } from "@/hooks/use-inbox-summary";
 
 import { useListsAccessChecking, useListsHref } from "@/hooks/use-lists";
@@ -92,6 +93,7 @@ export function HomeAppClient() {
       .then(finishNavigation)
       .catch(finishNavigation);
   };
+  const { requestSignOut, signOutPrompt } = useSignOutPrompt(handleSignOut);
 
   const handleOpenSettings = () => {
     router.push(`${SETTINGS_PATH}?from=${encodeURIComponent(HOME_PATH)}`);
@@ -227,10 +229,11 @@ export function HomeAppClient() {
               email: session.user.email || "",
               avatar: resolveAvatarUrl(session.user.image),
             }}
-            onLogout={handleSignOut}
+            onLogout={requestSignOut}
             onOpenSettings={handleOpenSettings}
             listsHref={listsHref}
           />
+          <SignOutPrompt {...signOutPrompt} />
         </header>
 
         <main className="my-auto flex flex-col pt-[14svh] pb-6 lg:py-8">

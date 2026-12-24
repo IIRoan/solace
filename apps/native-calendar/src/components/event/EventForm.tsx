@@ -14,6 +14,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useUnsavedWork } from "@workspace/native-core/lib/unsaved-work";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   SheetActions,
@@ -247,14 +248,15 @@ export function EventForm({
     onSubmit({ request, reminders: fields.reminders, fields });
   }, [fields, calendarId, initialValues, resolvedTimezone, onSubmit, updateUi]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      submit: handleSubmit,
-      isDirty: () => JSON.stringify(fields) !== JSON.stringify(savedFields),
-    }),
-    [fields, handleSubmit, savedFields],
+  const isDirty = useCallback(
+    () => JSON.stringify(fields) !== JSON.stringify(savedFields),
+    [fields, savedFields],
   );
+  useUnsavedWork(isDirty);
+  useImperativeHandle(ref, () => ({ submit: handleSubmit, isDirty }), [
+    handleSubmit,
+    isDirty,
+  ]);
 
   const selectedCategory = categories.find(
     (category) => category.id === categoryId,

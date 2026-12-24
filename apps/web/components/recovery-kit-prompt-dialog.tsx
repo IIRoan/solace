@@ -9,15 +9,9 @@ import {
   ConfirmationDialogContent,
   Dialog,
 } from "@workspace/ui/components/ui/dialog";
-import { RecoveryKitSettings } from "@/components/command-palette/recovery-kit-settings";
+import { RecoveryKitForm } from "@/components/command-palette/recovery-kit-settings";
+import { focusPassword } from "@/lib/focus-password";
 import { setNewAccount } from "@/lib/new-account";
-
-function focusPassword(event: Event) {
-  event.preventDefault();
-  if (event.currentTarget instanceof HTMLElement) {
-    event.currentTarget.querySelector("input")?.focus();
-  }
-}
 
 /** Closes only from its own buttons, because the recovery key inside is shown once. */
 export function RecoveryKitPromptDialog() {
@@ -31,9 +25,10 @@ export function RecoveryKitPromptDialog() {
         }
         onOpenAutoFocus={focusPassword}
         details={
-          <RecoveryKitSettings
+          <RecoveryKitForm
+            cancelLabel="Not now"
             onClose={() => setNewAccount(null)}
-            onCreated={() => setIsCreated(true)}
+            onStageChange={(stage) => setIsCreated(stage === "shown")}
           />
         }
       />

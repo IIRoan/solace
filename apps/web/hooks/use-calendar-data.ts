@@ -55,20 +55,28 @@ function hasRecurrence(
   return Boolean(event?.recurrence);
 }
 
+/** The copy in the range read last; a month out of view can still list the event as it was before its series changed. */
 export function findEventInCache(
   queryClient: QueryClient,
   id: string,
 ): CalendarEvent | null {
-  const entries = queryClient.getQueriesData<CalendarEvent[]>({
-    queryKey: EVENTS_QUERY_KEY,
-  });
-  for (const [, events] of entries) {
-    if (!Array.isArray(events)) continue;
-    for (const event of events) {
-      if (event.id === id) return event;
+  let newest: { event: CalendarEvent; readAt: number } | null = null;
+  for (const { state } of queryClient.getQueryCache().findAll({ queryKey: EVENTS_QUERY_KEY })) {
+    const events = state.data as CalendarEvent[] | undefined;
+    const event = Array.isArray(events) ? events.find((candidate) => candidate.id === id) : undefined;
+    if (event && (!newest || state.dataUpdatedAt > newest.readAt)) {
+      newest = { event, readAt: state.dataUpdatedAt };
     }
   }
-  return null;
+  return newest?.event ?? null;
+}
+
+/** Shows a change in a cached range, which still counts as read when the server last answered; an outdated one stays the oldest. */
+function showInRange(queryClient: QueryClient, key: QueryKey, events: CalendarEvent[] | undefined) {
+  const state = queryClient.getQueryState(key);
+  queryClient.setQueryData(key, events, {
+    updatedAt: state?.isInvalidated ? 0 : state?.dataUpdatedAt,
+  });
 }
 
 async function snapshotEventCache(
@@ -85,7 +93,7 @@ export function restoreEventCache(
   snapshot: EventCacheSnapshot | undefined,
 ) {
   for (const [key, data] of snapshot ?? []) {
-    queryClient.setQueryData(key, data);
+    showInRange(queryClient, key, data);
   }
 }
 
@@ -93,10 +101,15 @@ function mapCachedEvents(
   queryClient: QueryClient,
   map: (events: CalendarEvent[]) => CalendarEvent[],
 ) {
-  queryClient.setQueriesData<CalendarEvent[]>(
-    { queryKey: EVENTS_QUERY_KEY },
-    (events) => (Array.isArray(events) ? map(events) : events),
-  );
+  for (const [key, events] of queryClient.getQueriesData<CalendarEvent[]>({ queryKey: EVENTS_QUERY_KEY })) {
+    if (Array.isArray(events)) showInRange(queryClient, key, map(events));
+  }
+}
+
+/** A split gives later occurrences another series, so search must not open the ones it loaded before. */
+function invalidateSeries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: webQueryKeys.unifiedSearchCalendarCorpus() });
 }
 
 function toContentPatch(updates: UpdateEventRequest): Partial<CalendarEvent> {
@@ -208,7 +221,9 @@ export interface UseCalendarDataReturn {
   calendarsLoading: boolean;
   categoriesLoading: boolean;
 
-  error: ApiError | null;
+  /** Something the calendar needs was never loaded; `retryLoad` asks for just that again. */
+  loadFailed: boolean;
+  retryLoad: () => void;
 
   refetchEvents: (dateRange?: DateRange) => Promise<void>;
   refetchCalendars: () => Promise<Calendar[]>;
@@ -254,7 +269,7 @@ export function useCalendarData(
   const {
     events,
     eventsLoading,
-    eventsError,
+    eventsFailed,
     setMonth,
     refetchEvents,
     prefetchRange,
@@ -378,7 +393,7 @@ export function useCalendarData(
     },
     onSettled: (_data, _error, { event, scope, updates }) => {
       if (scope !== "this_only") {
-        queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+        invalidateSeries(queryClient);
         return;
       }
       invalidateEventRanges(queryClient, event.start, event.end, timezone);
@@ -413,7 +428,7 @@ export function useCalendarData(
         invalidateEventRanges(queryClient, event.start, event.end, timezone);
         return;
       }
-      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+      invalidateSeries(queryClient);
     },
   });
 
@@ -463,6 +478,13 @@ export function useCalendarData(
     return res.data || [];
   };
 
+  const retryLoad = () => {
+    const failedLists = [calendarsQuery, categoriesQuery].filter((query) => query.isLoadingError);
+    const reads = failedLists.map((query): Promise<unknown> => query.refetch());
+    if (eventsFailed) reads.push(refetchEvents());
+    Promise.all(reads).catch(() => undefined);
+  };
+
   const createEvent = (event: CreateEventRequest) => createEventMutation.mutateAsync(event);
 
   const updateEvent = (id: string, event: UpdateEventRequest) =>
@@ -504,7 +526,9 @@ export function useCalendarData(
     calendarsLoading: calendarsQuery.isLoading,
     categoriesLoading: categoriesQuery.isLoading,
 
-    error: eventsError || calendarsQuery.error || categoriesQuery.error,
+    // Events show without their categories, as on native.
+    loadFailed: eventsFailed || calendarsQuery.isLoadingError,
+    retryLoad,
 
     refetchEvents,
     refetchCalendars,

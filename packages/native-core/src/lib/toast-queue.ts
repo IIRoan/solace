@@ -1,3 +1,4 @@
+import { toastLingerMs } from "@workspace/calendar-core/toast-linger";
 import type { SessionDataScope } from "@workspace/native-core/lib/session-data-lifecycle";
 
 export type ToastVariant = "success" | "error" | "info";
@@ -26,24 +27,32 @@ export interface ToastMessage {
 }
 
 const BRIEF_MS = 3200;
-/** Long enough to read an error or reach its button, as on web. */
-const LINGER_MS = 8000;
 const MAX_TOASTS = 3;
+/** Leaves most of the screen free, and room for one passing toast, however much unsaved work is waiting. */
+const MAX_LASTING_TOASTS = 2;
 
-export function toastDuration(variant: ToastVariant, options?: ToastOptions): number | null {
+/** Long enough to read an error or reach its button, as on web. */
+export function toastDuration(message: string, variant: ToastVariant, options?: ToastOptions): number | null {
   if (options?.duration !== undefined) return options.duration;
-  return variant === "error" || options?.action ? LINGER_MS : BRIEF_MS;
+  return variant === "error" || options?.action ? toastLingerMs(message) : BRIEF_MS;
 }
 
 /** The oldest timed toasts make room; one that holds unsaved work never does. */
 export function enqueueToast(toasts: readonly ToastMessage[], next: ToastMessage): ToastMessage[] {
-  let excess = toasts.length + 1 - MAX_TOASTS;
+  let excess = shownToasts(toasts).shown.length + 1 - MAX_TOASTS;
   const kept = toasts.filter((toast) => {
     if (toast.duration === null || excess <= 0) return true;
     excess -= 1;
     return false;
   });
   return [...kept, next];
+}
+
+/** The newest toasts that stay until dismissed; the older ones wait and come up as those are dealt with. */
+export function shownToasts(toasts: readonly ToastMessage[]): { shown: ToastMessage[]; waiting: number } {
+  const lasting = toasts.filter((toast) => toast.duration === null);
+  const waiting = new Set(lasting.slice(0, -MAX_LASTING_TOASTS));
+  return { shown: toasts.filter((toast) => !waiting.has(toast)), waiting: waiting.size };
 }
 
 /** A toast can name an event or a folder and its action acts on that account, so none outlives its session. */

@@ -43,7 +43,7 @@ export function useCalendarSearch({ onClose }: { onClose: () => void }) {
   }, [query]);
 
   const searching = debouncedQuery.trim().length >= MIN_QUERY_LENGTH;
-  const { results, isFetching } = useUnifiedSearch({
+  const { results, isFetching, retryEvents } = useUnifiedSearch({
     query: debouncedQuery,
     enabled: searching,
     includeMail: true,
@@ -123,6 +123,8 @@ export function useCalendarSearch({ onClose }: { onClose: () => void }) {
     days: searching ? days : [],
     mail: searching ? mail : [],
     rowCount,
+    /** Set when nothing is shown because the events themselves failed to load. */
+    retry: searching && rowCount === 0 ? retryEvents : undefined,
     selectedIndex,
     timezone,
     onKeyDown,

@@ -781,6 +781,8 @@ export interface ComposeMessageInput {
   references?: string[];
   answersMasked?: boolean;
   hold?: MailSendHold;
+  onSubmitting?: () => Promise<void>;
+  onFinished?: () => void;
 }
 
 /** Identity plus drafts/sent mailboxes for sending, or `null` when the runtime is not ready or has no usable identity. */
@@ -1032,6 +1034,8 @@ export async function sendComposedMessage(
     htmlBody: input.htmlBody,
     identityId: context.identityId,
     previousDraftId: input.previousDraftId ?? undefined,
+    onSubmitting: input.onSubmitting,
+    onFinished: input.onFinished,
     attachments: input.attachments,
     pgpMimeCiphertext: input.pgpMimeCiphertext,
     pgpMimeMessage: input.pgpMimeMessage,

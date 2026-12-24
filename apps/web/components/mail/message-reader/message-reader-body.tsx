@@ -18,6 +18,7 @@ import {
   EventReminderMessageBodyLoading,
 } from "@/components/mail/event-reminder-message-body";
 import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-transition";
+import { LoadError } from "@/components/load-error";
 import { MessageBodyPending } from "@/components/mail/message-body-pending";
 import { HtmlEmailRenderer } from "./html-email-renderer";
 import { MailPage } from "./mail-page";
@@ -173,7 +174,7 @@ function PlainTextBody({
 
 type BodyProps = { controller: MessageReaderController; view: MessageReaderViewModel };
 
-type BodyKind = "pending" | "reminder" | "reminder-loading" | "html" | "text";
+type BodyKind = "pending" | "failed" | "reminder" | "reminder-loading" | "html" | "text";
 
 function replacesMailWithReminder(view: MessageReaderViewModel) {
   return view.shouldReplaceBodyWithEventReminder && Boolean(view.eventReminderView);
@@ -181,6 +182,7 @@ function replacesMailWithReminder(view: MessageReaderViewModel) {
 
 function resolveBodyKind(controller: MessageReaderController, view: MessageReaderViewModel): BodyKind {
   if (controller.isDecrypting || controller.isBodyLoading) return "pending";
+  if (controller.props.onRetryBody) return "failed";
   if (replacesMailWithReminder(view)) return "reminder";
   if (view.isReminderEventLoading) return "reminder-loading";
   return view.renderAsHtml ? "html" : "text";
@@ -192,6 +194,9 @@ function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
     return (
       <MessageBodyPending isDark={isDark} label={controller.isDecrypting ? undefined : "Loading message"} />
     );
+  }
+  if (kind === "failed" && controller.props.onRetryBody) {
+    return <LoadError title="Couldn't load this message" onRetry={controller.props.onRetryBody} />;
   }
   if (kind === "text") {
     return (
@@ -284,6 +289,7 @@ export function MessageReaderBody({ controller, view }: BodyProps) {
                 loading={linkedCalendarEvent.loading}
                 deleted={linkedCalendarEvent.deleted}
                 error={linkedCalendarEvent.error}
+                onRetry={linkedCalendarEvent.onRetry}
                 reminder={view.eventReminderView}
               />
             ) : null}

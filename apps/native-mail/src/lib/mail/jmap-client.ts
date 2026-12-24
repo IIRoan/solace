@@ -167,7 +167,7 @@ export class StalwartJmapClient extends JmapMailClient {
       await this.requestSessionResource(),
     );
     if (!isJmapSession(sessionPayload)) {
-      throw new Error("Mail server returned an invalid JMAP session.");
+      throw new MailServerError("Mail server returned an invalid JMAP session.");
     }
 
     return normalizeJmapSession(sessionPayload, this.baseUrl);

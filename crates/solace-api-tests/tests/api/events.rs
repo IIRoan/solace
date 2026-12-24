@@ -453,7 +453,7 @@ async fn invitation_content_needs_ciphertext_and_participants() {
     let message = "Invitation content is only accepted with encrypted content and participants.";
 
     let mut body = to_json(&encrypted_event(&calendar, FUTURE_START, FUTURE_END));
-    body["invitationContent"] = json!({"title": "Planning"});
+    body["invitationContent"] = json!({"invitees": ["guest@example.com"], "title": "Planning"});
     let error =
         ok(owner
             .post("/api/events", body)
@@ -464,7 +464,7 @@ async fn invitation_content_needs_ciphertext_and_participants() {
     let body = json!({
         "id": hex(16), "start": FUTURE_START, "end": FUTURE_END, "calendarId": calendar,
         "participants": [{"email": "guest@example.com"}],
-        "invitationContent": {"title": "Planning"},
+        "invitationContent": {"invitees": ["guest@example.com"], "title": "Planning"},
     });
     let error =
         ok(owner
@@ -475,7 +475,17 @@ async fn invitation_content_needs_ciphertext_and_participants() {
 
     let mut body = to_json(&encrypted_event(&calendar, FUTURE_START, FUTURE_END));
     body["participants"] = json!([{"email": "guest@example.com"}]);
-    body["invitationContent"] = json!({"title": ""});
+    body["invitationContent"] = json!({"title": "Planning"});
+    let error =
+        ok(owner
+            .post("/api/events", body)
+            .await
+            .expect_error(400, "Validation Error", "Required"));
+    assert_eq!(issue_paths(&error), ["invitationContent.invitees"]);
+
+    let mut body = to_json(&encrypted_event(&calendar, FUTURE_START, FUTURE_END));
+    body["participants"] = json!([{"email": "guest@example.com"}]);
+    body["invitationContent"] = json!({"invitees": ["guest@example.com"], "title": ""});
     let error = ok(owner.post("/api/events", body).await.expect_error(
         400,
         "Validation Error",
@@ -484,7 +494,8 @@ async fn invitation_content_needs_ciphertext_and_participants() {
     assert_eq!(issue_paths(&error), ["invitationContent.title"]);
     let mut body = to_json(&encrypted_event(&calendar, FUTURE_START, FUTURE_END));
     body["participants"] = json!([{"email": "guest@example.com"}]);
-    body["invitationContent"] = json!({"title": "Planning", "notes": "x"});
+    body["invitationContent"] =
+        json!({"invitees": ["guest@example.com"], "title": "Planning", "notes": "x"});
     expect_unknown_field(&owner.post("/api/events", body).await, "notes");
     assert_eq!(
         count(

@@ -59,6 +59,9 @@ function readJson(body: string): unknown {
   }
 }
 
+/** What the client calls an error of its own that it passes on in this form. */
+export const CLIENT_ERROR = "Unknown Error";
+
 /** Reads an error answer; a proxy's HTML or an unknown shape keeps only what is certain, its status. */
 export function parseApiError(
   statusCode: number,
@@ -71,7 +74,7 @@ export function parseApiError(
   const fallback =
     json === undefined ? UNEXPECTED_ANSWER_MESSAGE : statusText;
   return {
-    error: error ?? "HTTP Error",
+    error: !error || error === CLIENT_ERROR ? "HTTP Error" : error,
     message: message ?? (fallback || `HTTP ${statusCode}`),
     statusCode,
     ...(code ? { code } : {}),
@@ -89,6 +92,11 @@ export function isApiError(value: unknown): value is ApiError {
     "message" in value &&
     typeof value.message === "string"
   );
+}
+
+/** An answer the API did not write, as a gateway's; its text is not for people. */
+export function isForeignAnswer(value: unknown): value is ApiError {
+  return isApiError(value) && value.statusCode >= 400 && !value.code && value.error !== CLIENT_ERROR;
 }
 
 function hasCode(value: unknown, code: ApiErrorCode): value is ApiError {

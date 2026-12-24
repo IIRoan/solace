@@ -26,6 +26,8 @@ type SeriesEdit = {
   occurrenceDate?: string;
   updates: Times;
   newEventId?: string;
+  detachedEventId?: string;
+  expectedUpdatedAt?: string;
 };
 
 const mockToast = jest.fn<void, [string, string?, ToastOptions?]>();
@@ -160,10 +162,16 @@ type Row = CalendarEvent & { excludedDays: string[]; until?: number; exceptionDa
 let rows: Row[];
 let everyDays: number;
 let nextRow: number;
+let version = +new Date("2099-03-01T00:00:00.000Z");
 let sent: unknown[][];
 let offline: Set<string>;
 let held: Set<string>;
 let waiting: { name: string; answer: () => void; fail: () => void }[];
+
+const CHANGED_AGAIN = "This event was changed again, so this can't be undone.";
+const refuseChanged = (entry: Row, expected: string | undefined) => {
+  if (expected && iso(entry.updatedAt) !== expected) throw Object.assign(new Error(CHANGED_AGAIN), { statusCode: 409 });
+};
 
 const day = (date: Date | string) => iso(date).slice(0, 10);
 const row = (id: string): Row => {
@@ -204,7 +212,8 @@ function list(from: Date, to: Date): CalendarEvent[] {
 }
 
 function change(entry: Row, { start, end, ...updates }: Times): Row {
-  return Object.assign(entry, updates, start && { start: new Date(start) }, end && { end: new Date(end) });
+  version += 1;
+  return Object.assign(entry, updates, { updatedAt: new Date(version) }, start && { start: new Date(start) }, end && { end: new Date(end) });
 }
 
 /** Lets a request through at once, holds it until the test answers it, or fails it. */
@@ -223,7 +232,11 @@ function startServer() {
   });
   mockServer.getEvent.mockImplementation(async (id: string) => {
     await answerFor("detail");
-    return { ...row(id.split("_")[0] ?? id) };
+    const found = row(id.split("_")[0] ?? id);
+    const recurrenceExceptions = rows.flatMap(({ id: modifiedEventId, parentEventId, exceptionDate }) =>
+      parentEventId === found.id && exceptionDate ? [{ exceptionDate, modifiedEventId, type: "modified" }] : [],
+    );
+    return { ...found, recurrenceExceptions };
   });
   mockServer.updateEvent.mockImplementation(async (id: string, updates: Times) => {
     sent.push(["update", id, updates.title, updates.start?.slice(8, 13)]);
@@ -238,22 +251,32 @@ function startServer() {
     rows = rows.filter((entry) => entry.id !== id);
     return { success: true };
   });
-  mockServer.deleteRecurringEvent.mockImplementation(async (id: string, scope: string, date: string) => {
-    sent.push(["delete", scope, date.slice(8, 13)]);
-    row(id).excludedDays.push(day(date));
-    return { success: true };
-  });
+  mockServer.deleteRecurringEvent.mockImplementation(
+    async (id: string, scope: string, date: string, detached?: { detachedEventId: string; expectedUpdatedAt: string }) => {
+      sent.push(["delete", scope, date.slice(8, 13), ...(detached ? [detached.detachedEventId] : [])]);
+      await answerFor("write");
+      if (detached) {
+        refuseChanged(row(detached.detachedEventId), detached.expectedUpdatedAt);
+        rows = rows.filter((entry) => entry.id !== detached.detachedEventId);
+      } else {
+        row(id).excludedDays.push(day(date));
+      }
+      return { success: true };
+    },
+  );
   mockServer.editRecurringEvent.mockImplementation(
-    async (id: string, { editScope, occurrenceDate = "", updates, newEventId }: SeriesEdit) => {
+    async (id: string, { editScope, occurrenceDate = "", updates, newEventId, detachedEventId, expectedUpdatedAt }: SeriesEdit) => {
       sent.push([editScope, occurrenceDate.slice(8, 13), updates.title, updates.start?.slice(8, 13)]);
       await answerFor("write");
       const series = row(id);
+      refuseChanged(series, expectedUpdatedAt);
       if (editScope === "all") return { ...change(series, updates) };
       const alone = editScope === "this_only";
       if (alone && rows.some((entry) => entry.parentEventId === id && entry.exceptionDate === occurrenceDate)) {
         throw Object.assign(new Error("Resource already exists"), { statusCode: 409 });
       }
       if (!alone) series.until = +new Date(occurrenceDate);
+      rows = rows.filter((entry) => entry.id !== detachedEventId);
       nextRow += 1;
       const child = change(
         {
@@ -288,7 +311,7 @@ let showPage: (page: typeof WEEKS) => void;
 function CalendarWithSheet() {
   const [page, setPage] = React.useState(WEEKS);
   const seed = useMemo(() => readCachedEventsForRange(client, page.start, page.end), [page]);
-  const query = useCalendarScreenEvents({ ...page, enabled: true, seed });
+  const query = useCalendarScreenEvents({ page, ...page, enabled: true, seed });
   const moves = useMoveCalendarEvent("UTC");
   const [sheet, setSheet] = React.useState<{ visible: boolean; mode: EventSheetMode | null; key: number }>({
     visible: false,
@@ -748,6 +771,63 @@ it("leaves a later move alone when an older Undo is tapped", async () => {
   await pressToast("Undo", 0);
   expect(sent).toEqual([]);
   expect(timesOnScreen()).toEqual(["10T14", "12T14", "17T08"]);
+});
+
+describe("undoing the move of one occurrence", () => {
+  it("gives it back to its series, which takes it along from then on", async () => {
+    await showCalendar("weekly");
+    const before = onScreen();
+    await move(occurrence(10), at(10, 10), "this_only");
+    await pressToast("Undo");
+    expect(sent.at(-1)).toEqual(["delete", "this_only", "10T08", "row-1"]);
+    expect(lastToast()).toBe("Event moved back");
+    expect(onScreen()).toEqual(before);
+
+    await move(occurrence(17), at(18), "all");
+    expect(timesOnScreen()).toEqual(["11T08", "12T14", "18T08"]);
+    expect(onScreen()).toEqual(onServer());
+  });
+
+  it("moves one back that already had a row of its own", async () => {
+    await showCalendar("weekly");
+    await move(occurrence(10), at(10, 10), "this_only");
+    await move("row-1", at(10, 14), "this_only");
+    await pressToast("Undo");
+    expect(sent.at(-1)).toEqual(["update", "row-1", undefined, "10T10"]);
+    expect(timesOnScreen()).toEqual(["10T10", "12T14", "17T08"]);
+    expect(onScreen()).toEqual(onServer());
+  });
+
+  it("leaves it alone when it was changed on another device", async () => {
+    await showCalendar("weekly");
+    await move(occurrence(10), at(10, 10), "this_only");
+    change(row("row-1"), { title: "Renamed elsewhere" });
+    await pressToast("Undo");
+    expect(lastToast()).toBe(CHANGED_AGAIN);
+    expect(onScreen().at(0)).toContain("10T10 Renamed elsewhere row-1");
+    expect(onScreen()).toEqual(onServer());
+  });
+});
+
+it("moves an occurrence with a row of its own and those after it to one new series, which its open sheet follows", async () => {
+  await showCalendar("weekly");
+  await move(occurrence(10), at(11, 10), "this_only");
+  await open({ type: "view", eventId: "row-1" });
+  await move("row-1", at(12, 10), "this_and_future");
+  expect(sent.at(-1)).toEqual(["this_and_future", "10T08", undefined, "12T10"]);
+  expect(timesOnScreen()).toEqual(["12T10", "12T14", "19T10"]);
+  expect(onScreen()).toEqual(onServer());
+  expect(sheetText()).toContain("details Standup 12T10");
+});
+
+it("does not undo over a move of the series on another device", async () => {
+  await showCalendar("weekly");
+  await move(occurrence(10), at(10, 9), "all");
+  change(row("series"), { start: iso(at(3, 12)), end: iso(at(3, 13)) });
+  await pressToast("Undo");
+  expect(lastToast()).toBe(CHANGED_AGAIN);
+  expect(timesOnScreen()).toEqual(["10T12", "12T14", "17T12"]);
+  expect(onScreen()).toEqual(onServer());
 });
 
 describe("while one occurrence is being moved to a row of its own", () => {

@@ -531,6 +531,8 @@ pub struct ParticipantInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvitationContent {
+    /// The addresses to mail; any other new participant is stored without an invitation.
+    pub invitees: Vec<String>,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]

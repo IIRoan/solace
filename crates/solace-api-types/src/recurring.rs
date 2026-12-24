@@ -11,7 +11,7 @@ use crate::events::{InvitationContent, ParticipantInput, TrashedEventId};
 crate::text_enums!(
     RecurrenceFrequency { Daily = "daily", Weekly = "weekly", Monthly = "monthly", Yearly = "yearly" }
     RecurrenceScope { ThisOnly = "this_only", ThisAndFuture = "this_and_future", All = "all" }
-    RecurringDeleteAction { DeleteOccurrence = "delete_occurrence", DeleteFuture = "delete_future", DeleteAll = "delete_all" }
+    RecurringDeleteAction { DeleteOccurrence = "delete_occurrence", DeleteFuture = "delete_future", DeleteAll = "delete_all", RestoreOccurrence = "restore_occurrence" }
 );
 
 /// The JSON object stored (as text) in `calendar_event.recurrence`.
@@ -93,7 +93,28 @@ pub struct EditRecurringRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub new_event_id: Option<EventId>,
+    /// The occurrence an `all` edit was made on when it has a row of its own; it moves in the same step as the series.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub moved_occurrence: Option<MovedOccurrence>,
+    /// With `this_and_future`: the row an earlier edit gave the occurrence of `occurrenceDate`; the new half takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub detached_event_id: Option<EventId>,
+    /// With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expected_updated_at: Option<String>,
     pub updates: RecurringUpdates,
+}
+
+/// The new times of an occurrence that was changed on its own before; `updates` holds the series' own times.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MovedOccurrence {
+    pub event_id: EventId,
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -158,6 +179,12 @@ pub struct DeleteRecurringQuery {
     /// The occurrence instant; required for `this_only` and `this_and_future`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_date: Option<String>,
+    /// The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_event_id: Option<String>,
+    /// With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

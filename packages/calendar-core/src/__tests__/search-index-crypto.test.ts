@@ -2,7 +2,9 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { base64UrlToBytes, setBase64Decoder } from "../byte-encoding";
 import {
   bytesToBase64Url,
+  decryptLocalFile,
   decryptSearchShard,
+  encryptLocalFile,
   encryptSearchShard,
   exportLocalSearchIndexKey,
   generateLocalSearchIndexKey,
@@ -29,6 +31,16 @@ describe("private search shard crypto", () => {
     } finally {
       setBase64Decoder(null);
     }
+  });
+
+  it("opens a sealed file only whole and in the place it was sealed for", async () => {
+    const key = await generateLocalSearchIndexKey();
+    const bytes = new TextEncoder().encode("Private attachment");
+    const sealed = await encryptLocalFile(key, bytes, "file:user-1");
+    expect(Buffer.from(sealed).includes("Private")).toBe(false);
+    expect(new Uint8Array(await decryptLocalFile(key, sealed, "file:user-1"))).toEqual(new Uint8Array(bytes));
+    await expect(decryptLocalFile(key, sealed, "file:user-2")).rejects.toThrow();
+    await expect(decryptLocalFile(key, sealed.slice(0, -1), "file:user-1")).rejects.toThrow();
   });
 
   it("round-trips a shard spanning multiple base64 encoding chunks", async () => {

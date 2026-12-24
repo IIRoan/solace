@@ -5,10 +5,7 @@ export { MonthView } from "./month-view";
 export { WeekView } from "./week-view";
 export { MobileThreeDayView } from "./mobile-three-day-view";
 export { EventCalendar, type EventCalendarProps } from "./event-calendar";
-export type {
-  DraggedEventUpdate,
-  MoveRecurringCalendarEvent,
-} from "./event-calendar-mutations";
+export type { MoveCalendarEvent } from "./event-calendar-mutations";
 export { EventItem } from "./event-item";
 export { SelectedEventProvider } from "./selected-event-context";
 export {

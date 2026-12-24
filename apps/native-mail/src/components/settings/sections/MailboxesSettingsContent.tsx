@@ -4,7 +4,7 @@ import { Feather } from "@expo/vector-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   canCreateMailbox,
-  getErrorMessage,
+  mailErrorMessage,
   validateMailboxCreate,
   validateMailboxName,
 } from "@workspace/calendar-core";
@@ -85,7 +85,7 @@ export function MailboxesSettingsContent() {
       toast("Mailbox created");
       await refreshRuntime();
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to create mailbox."));
+      setError(mailErrorMessage(err, "Failed to create mailbox."));
     }
     setBusyId(null);
   };
@@ -109,7 +109,7 @@ export function MailboxesSettingsContent() {
       toast("Mailbox renamed");
       await refreshRuntime();
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to rename mailbox."));
+      setError(mailErrorMessage(err, "Failed to rename mailbox."));
     }
     setBusyId(null);
   };
@@ -134,7 +134,7 @@ export function MailboxesSettingsContent() {
                 await refreshRuntime();
               })
               .catch((err) => {
-                setError(getErrorMessage(err, "Failed to delete mailbox."));
+                setError(mailErrorMessage(err, "Failed to delete mailbox."));
               })
               .finally(() => setBusyId(null));
           },
@@ -156,7 +156,7 @@ export function MailboxesSettingsContent() {
       );
       await refreshRuntime();
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to reorder mailboxes."));
+      setError(mailErrorMessage(err, "Failed to reorder mailboxes."));
     }
     setBusyId(null);
   };
@@ -167,7 +167,7 @@ export function MailboxesSettingsContent() {
     try {
       await toggleHidden(mailbox.id);
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to update hidden mailboxes."));
+      setError(mailErrorMessage(err, "Failed to update hidden mailboxes."));
     }
     setBusyId(null);
   };

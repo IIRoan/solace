@@ -6,8 +6,8 @@ import { EMPTY_MAIL_EDITOR_FORMAT_STATE, type MailEditorFormatState } from "@wor
 import { ComposeFormatBar } from "./ComposeFormatBar";
 
 jest.mock("react-native", () => ({
-  Pressable: ({ children, onPress, onPressIn, accessibilityLabel, accessibilityState }: { children?: ReactNode; onPress?: () => void; onPressIn?: () => void; accessibilityLabel?: string; accessibilityState?: { selected?: boolean; expanded?: boolean } }) => (
-    <button type="button" aria-label={accessibilityLabel} aria-pressed={accessibilityState?.selected} aria-expanded={accessibilityState?.expanded} onClick={onPress} onMouseDown={onPressIn}>
+  Pressable: ({ children, onPress, onPressIn, disabled, accessibilityLabel, accessibilityState }: { children?: ReactNode; onPress?: () => void; onPressIn?: () => void; disabled?: boolean; accessibilityLabel?: string; accessibilityState?: { selected?: boolean; expanded?: boolean } }) => (
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} aria-pressed={accessibilityState?.selected} aria-expanded={accessibilityState?.expanded} onClick={onPress} onMouseDown={onPressIn}>
       {children}
     </button>
   ),
@@ -61,12 +61,14 @@ function render({
   formatState = EMPTY_MAIL_EDITOR_FORMAT_STATE,
   plainTextMode = false,
   active = true,
-}: { formatState?: MailEditorFormatState; plainTextMode?: boolean; active?: boolean } = {}) {
+  sending = false,
+}: { formatState?: MailEditorFormatState; plainTextMode?: boolean; active?: boolean; sending?: boolean } = {}) {
   act(() =>
     root.render(
       <ComposeFormatBar
         active={active}
         plainTextMode={plainTextMode}
+        sending={sending}
         formatState={formatState}
         onFormat={onFormat}
         onLink={onLink}
@@ -132,6 +134,16 @@ it("folds back to one row when it leaves the screen", () => {
   render({ active: false });
   render();
   expect(secondRow()?.getAttribute("aria-hidden")).toBe("true");
+});
+
+it.each([[false, ["Insert photo", "Attach file"]], [true, ["Attach file"]]])("adds nothing to a message that is being sent, in plain text %p", (plainTextMode, labels) => {
+  render({ plainTextMode, sending: true });
+  for (const label of labels) {
+    act(() => button(label)?.click());
+    expect(button(label)?.disabled).toBe(true);
+  }
+  expect(onInsertPhoto).not.toHaveBeenCalled();
+  expect(onAttach).not.toHaveBeenCalled();
 });
 
 it("keeps only attach, signature, template and schedule in plain-text compose", () => {

@@ -1,7 +1,7 @@
 import { clearActiveE2eeSession } from "@/lib/e2ee-session";
 import { jmapDownloadContract } from "../../../../packages/calendar-client/src/__tests__/jmap-download-contract";
 import { mailboxNameMigrationContract } from "../../../../packages/calendar-client/src/__tests__/mailbox-name-migration-contract";
-import { clearMailSendAttempts, discardMailSendAttempt } from "@workspace/calendar-core";
+import { clearMailSendAttempts, discardMailSendAttempt, MailServerError } from "@workspace/calendar-core";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
 
@@ -342,6 +342,29 @@ describe("StalwartJmapClient", () => {
       update: { copy1: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     });
     expect(bodies[2].methodCalls[0]).toEqual(["EmailSubmission/query", { accountId: "sub-acc", filter: { undoStatus: "pending" }, limit: 100 }, "q"]);
+  });
+
+  it("finds the sealed copy of a scheduled send by its keyword, and none when it is gone", async () => {
+    const token = "c".repeat(32);
+    let copies: unknown[] = [{ id: "sealed-copy", keywords: { [`$solace-scheduled-${token}`]: true } }];
+    const fetcher = jest.fn<(input: string, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      const [[method]] = JSON.parse(String(init?.body)).methodCalls;
+      const pending = { id: "sub1", sendAt: "2026-11-17T07:00:00Z", undoStatus: "pending", envelope: { mailFrom: { parameters: { ENVID: token } } } };
+      const methodResponses = method === "EmailSubmission/query"
+        ? [["EmailSubmission/query", { ids: ["sub1"] }, "q"], ["EmailSubmission/get", { list: [pending] }, "g"]]
+        : [["Email/query", { ids: ["sealed-copy"] }, "q"], ["Email/get", { list: copies }, "g"]];
+      return new Response(JSON.stringify({ methodResponses }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const client = new StalwartJmapClient({ baseUrl: "http://localhost:4001/api/mail/jmap", accessToken: "mail-access-token", fetcher });
+    const session: JmapSession = {
+      apiUrl: "http://localhost:4001/api/mail/jmap/jmap/",
+      accounts: { acc1: {} },
+      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1", "urn:ietf:params:jmap:submission": "sub-acc" },
+    };
+    await expect(client.findScheduledCopy(session, "sub1")).resolves.toBe("sealed-copy");
+    await expect(client.findScheduledCopy(session, "other")).resolves.toBe("");
+    copies = [];
+    await expect(client.findScheduledCopy(session, "sub1")).resolves.toBe("");
   });
 
   it("supports bearer tokens for proxied JMAP discovery", async () => {
@@ -1393,7 +1416,7 @@ describe("StalwartJmapClient", () => {
 
     it("keeps a queued send successful if its encrypted Sent copy was refused", async () => {
       const { client, fetcher } = externalClient("missing-copy");
-      await expect(client.sendMessage(session, { sendScope: "test-compose-session", ...external })).resolves.toMatchObject({ emailId: "plain-1", submissionId: "sub-1" });
+      await expect(client.sendMessage(session, { sendScope: "test-compose-session", ...external })).resolves.toMatchObject({ emailId: "", submissionId: "sub-1" });
       expect(fetcher).toHaveBeenCalledTimes(1);
     });
   });
@@ -1466,6 +1489,26 @@ describe("StalwartJmapClient", () => {
     await expect(client.discoverSession()).rejects.toThrow(
       "Mail server is unreachable — Connection refused.",
     );
+    await expect(client.discoverSession()).rejects.toBeInstanceOf(MailServerError);
+  });
+
+  it("marks what a refused upload answered as the server's text", async () => {
+    const client = new StalwartJmapClient({
+      baseUrl: "https://mail.example.com",
+      accessToken: "mail-access-token",
+      fetcher: async () => Response.json({ detail: "blob store offline" }, { status: 500 }),
+    });
+    const session: JmapSession = {
+      apiUrl: "https://mail.example.com/jmap/",
+      uploadUrl: "https://mail.example.com/upload/{accountId}",
+      accounts: { acc1: { name: "alice@solace.onl" } },
+      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1" },
+    };
+
+    await expect(client.uploadBlob(session, new Blob(["x"]), "text/plain")).rejects.toEqual(
+      new MailServerError("Blob upload failed with status 500: blob store offline"),
+    );
+    await expect(client.uploadBlob(session, new Blob(["x"]), "text/plain")).rejects.toBeInstanceOf(MailServerError);
   });
 
   describe("ensureEncryptOnAppendDisabled", () => {

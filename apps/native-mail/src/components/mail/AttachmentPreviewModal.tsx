@@ -15,7 +15,7 @@ import { Feather } from "@expo/vector-icons";
 import * as FileSystem from "expo-file-system/legacy";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
-  getErrorMessage,
+  mailErrorMessage,
   type MailAttachmentPreviewKind,
 } from "@workspace/calendar-core";
 import {
@@ -47,7 +47,7 @@ async function loadPreview(
     return {
       cached,
       textContent: null,
-      error: getErrorMessage(err, "Could not load attachment."),
+      error: mailErrorMessage(err, "Could not load attachment."),
     };
   }
 }

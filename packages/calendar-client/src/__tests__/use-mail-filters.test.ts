@@ -11,7 +11,7 @@ import { useMailFilterController, type MailFilterConnection, type MailFilterCont
 jest.mock("@workspace/calendar-core", () => ({
   ...jest.requireActual<object>("@workspace/calendar-core/mail-filters"),
   ...jest.requireActual<object>("@workspace/calendar-core/mail-sender-lists"),
-  getErrorMessage: (error: Error) => error.message,
+  mailErrorMessage: (error: Error) => error.message,
 }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

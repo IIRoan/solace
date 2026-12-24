@@ -17,6 +17,7 @@ import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { RecurringScopeModal } from "@/components/command-palette/recurring-scope-modal";
 import { useCategories } from "@/hooks/use-categories";
 import { useEventForm } from "@/hooks/use-event-form";
+import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import {
   buildEventEditorEncryptionPreview,
   isRecurringEventDeleteCandidate,
@@ -175,6 +176,7 @@ export function EventEditor({
     : true;
   const isViewMode = eventViewMode === "view" || !canEditSelectedEvent;
   const confirmsDiscard = eventForm.isDirty && !isViewMode;
+  useUnsavedWorkCheck(() => open && (confirmsDiscard || eventSaving));
   const discardGuard = useDiscardGuard(confirmsDiscard, (action) => {
     if (action === "close") {
       onOpenChange(false);

@@ -1,5 +1,6 @@
 import { sortMessagesByReceivedAt } from "./mail-list-merge";
 import {
+  describeSubmittedMail,
   guardMailKeywords,
   mergeConversationMessages,
   mergeMailMessage,
@@ -327,13 +328,25 @@ export function createMailSealer(
   return sealer;
 }
 
-export function resolveOutgoingMessageBody(input: {
+type OutgoingContent = {
   activeMailbox: ActiveMailboxState;
-  recipients: string[];
   plaintext: string;
   html?: string;
-  internalDomain: string;
   mimeAttachments?: OutgoingMimeAttachment[];
+};
+
+/** Looks an earlier submission up without sealing or uploading anything again. */
+export function describeSubmittedMessage(input: OutgoingContent, encrypted: boolean) {
+  return describeSubmittedMail(
+    { text: input.plaintext, html: input.html, attachments: input.mimeAttachments },
+    encrypted,
+    createMailSealer(input.activeMailbox).isCurrent,
+  );
+}
+
+export function resolveOutgoingMessageBody(input: OutgoingContent & {
+  recipients: string[];
+  internalDomain: string;
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
   sign?: boolean;

@@ -35,6 +35,8 @@ describe("native shell", () => {
     expect(shell).toContain("script-src 'none'");
     expect(shell).toContain('<iframe sandbox="allow-same-origin"');
     expect(shell).not.toContain("allow-scripts");
+    expect(shell).not.toContain("aria-hidden");
+    expect(buildMailReaderShellDocument({ hiddenUntilLoaded: true })).toContain('<iframe aria-hidden="true"');
   });
 
   it("passes the mail to the reader as JSON, never as script text", () => {

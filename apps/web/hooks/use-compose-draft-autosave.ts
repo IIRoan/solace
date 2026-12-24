@@ -22,6 +22,7 @@ import {
   validateOutgoingJmapMessage,
 } from "@workspace/calendar-core";
 import type { MailServerPolicy } from "@workspace/calendar-core";
+import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { createMailSealer } from "@/lib/mail/mail-app-helpers";
 
 const log = createLogger("compose-draft-autosave");
@@ -244,6 +245,17 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     void saveDraft().catch((error) => {
       log.error("Failed to auto-save draft", error);
     });
+  });
+
+  // Attachments are never part of a saved draft, so an open message that has any is always unsaved.
+  useUnsavedWorkCheck(() => {
+    if (inflightSaveRef.current) return true;
+    const bridge = getMailComposeBridge();
+    if (!composeActive || !bridge) return false;
+    return (
+      bridge.getDraft().attachments.length > 0 ||
+      (bridge.isComposeDirty() && bridge.hasUserContent())
+    );
   });
 
   const flushBeforeUnload = useEffectEvent(() => {

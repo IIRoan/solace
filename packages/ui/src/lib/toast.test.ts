@@ -41,10 +41,23 @@ describe("toast", () => {
     expect(sonnerToast).toHaveBeenCalledWith("Moved.", { ...linger, action: undo });
   });
 
-  it("lets the caller override the defaults", () => {
-    toast.error("Copied link failed.", { duration: 8000, closeButton: false });
+  it("keeps a long text up in proportion to the words of its title and description", () => {
+    const title = "word ".repeat(30);
+    const description = "word ".repeat(20);
+    toast.error(title);
+    toast.error(title, { description });
+    toast.success(title, { action: undo });
 
-    expect(sonnerToast.error).toHaveBeenCalledWith("Copied link failed.", { duration: 8000, closeButton: false });
+    expect(sonnerToast.error).toHaveBeenNthCalledWith(1, title, { ...linger, duration: 12000 });
+    expect(sonnerToast.error).toHaveBeenNthCalledWith(2, title, { ...linger, duration: 20000, description });
+    expect(sonnerToast.success).toHaveBeenCalledWith(title, { ...linger, duration: 12000, action: undo });
+  });
+
+  it("lets the caller override the defaults", () => {
+    const long = "word ".repeat(50);
+    toast.error(long, { duration: 8000, closeButton: false });
+
+    expect(sonnerToast.error).toHaveBeenCalledWith(long, { duration: 8000, closeButton: false });
   });
 
   it("leaves other toasts and methods unchanged", () => {

@@ -1,7 +1,7 @@
 import { useMutation, useMutationState, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
-  getErrorMessage,
   MAIL_FILTERS_SAVE_FAILED,
+  mailErrorMessage,
   senderChangeDone,
   senderEntryList,
   senderRemovalDone,
@@ -87,7 +87,7 @@ export function useMailFilterController<Session>(
     const isOpen = () => entry !== undefined && cached() === entry;
     void mutation.mutateAsync(change).then(
       () => (isOpen() ? onSaved?.() : undefined),
-      (error: unknown) => (isOpen() ? toasts.failed(getErrorMessage(error, MAIL_FILTERS_SAVE_FAILED)) : undefined),
+      (error: unknown) => (isOpen() ? toasts.failed(mailErrorMessage(error, MAIL_FILTERS_SAVE_FAILED)) : undefined),
     );
   };
 

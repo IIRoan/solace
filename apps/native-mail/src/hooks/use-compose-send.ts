@@ -4,29 +4,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   discardMailSendAttempt,
   hasUnansweredMailSend,
-  isEarlierVersionSent,
+  EarlierVersionSentError,
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   MailRecipientsRefusedError,
+  readMailSendRecord,
   refusedRecipientsNotice,
   canSendCompose,
   extractComposeInlineImages,
   getEmbeddedImagesSizeError,
   getOutgoingAttachmentsTotalSizeError,
+  mailErrorMessage,
   resolveOutgoingComposeBodies,
   runTasksWithConcurrencyLimit,
   selfCopyWithEmbeddedImages,
   uploadPlaintextMailAttachments,
   shouldWarnAboutMissingAttachment,
   validateComposeRecipients,
+  isMailSendHeld,
   resolveMailSendHold,
   shouldEncryptOutgoingMail,
   UNKNOWN_SUBMISSION,
   type JmapAttachmentInput,
   type MailComposeSettings,
   type OutgoingMimeAttachment,
+  type SentJmapMessage,
 } from "@workspace/calendar-core";
+import { earlierVersionNotice, MAY_BE_SENT, useFailedSend } from "./use-failed-send";
 import { useHeldSendToast } from "./use-held-send-toast";
+import { useNotKeptWarning } from "./use-not-kept-warning";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
 import { extractRecentContactEntries } from "@workspace/native-core/lib/record-recent-contacts";
@@ -35,15 +41,18 @@ import {
   isSessionDataScopeCurrent,
 } from "@workspace/native-core/lib/session-data-lifecycle";
 import type { ComposeFormState } from "@/lib/mail/compose-form";
-import { mailErrorMessage } from "@/lib/mail/mail-error-message";
 import { validateComposeInput } from "@/lib/mail/mail-helpers";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
+import { describeSubmittedMessage, resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
 import {
-  forgetOutgoingMessage,
-  holdOutgoingMessage,
-  waitingOutgoingRequest,
-} from "@/lib/mail/outgoing-messages";
+  noteOutgoingAccepted,
+  noteOutgoingAttempt,
+  noteOutgoingDraft,
+  noteOutgoingRefused,
+  removeOutgoingMessage,
+  saveOutgoingMessage,
+} from "@/lib/mail/outgoing-message-store";
+import { forgetOutgoingMessage, markOutgoingSent } from "@/lib/mail/outgoing-messages";
 import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 import type { ComposeMode, ComposeRequest, ComposeRestore } from "@/lib/mail/compose-request";
@@ -55,7 +64,7 @@ import type { SettledDraft } from "./use-compose-draft-autosave";
 
 type ReopenCompose = (
   draftId: string | null,
-  failure?: Pick<ComposeRestore, "sendScope" | "error">,
+  failure?: Pick<ComposeRestore, "sendScope" | "error" | "draftSaved">,
 ) => ComposeRequest;
 
 type HandedOffSend = { reopen: ReopenCompose; draft: Promise<SettledDraft> };
@@ -64,12 +73,15 @@ type ComposeSendInput = {
   sendScope: string;
   runtime: MailRuntime | undefined;
   mode: ComposeMode | undefined;
+  /** The message answered or forwarded. */
+  sourceMessageId: string | undefined;
   sourceMessage: JmapEmailMessage | null;
   answersMasked: boolean;
   form: ComposeFormState;
   identityId: string | null;
   composeContext: ReturnType<typeof resolveComposeContext>;
   settings: MailComposeSettings;
+  beginHandOff: () => void;
   settleDraftSave: (sentHtml: string, sendScope: string) => Promise<SettledDraft>;
   setError: (message: string | null) => void;
   /** Closes compose once nothing is left to ask; the send goes on without it. */
@@ -84,39 +96,7 @@ type ComposeSendInput = {
 
 /** Only a send slow enough to wonder about is announced while it runs. */
 const SENDING_NOTICE_DELAY_MS = 1500;
-
-const MAY_BE_SENT = {
-  toast: "Couldn't confirm your message was sent.",
-  title: "This message may have been sent",
-  advice: "Check Sent before you send it again.",
-};
-const EARLIER_VERSION_SENT = {
-  toast: "An earlier version was sent, without your last changes.",
-  title: "An earlier version was sent",
-  advice: "If you send this one too, recipients get both.",
-};
-
-type FailedSend = { sent: typeof MAY_BE_SENT | null; saved: boolean; hasAttachments: boolean };
-
-/** Asks before the last copy goes, since Drafts never holds attachments, and before a message that may be out looks unsent. */
-function confirmDismiss({ sent, saved, hasAttachments }: FailedSend, open: () => void, dismiss: () => void): void {
-  const losesContent = !saved || hasAttachments;
-  if (!sent && !losesContent) {
-    dismiss();
-    return;
-  }
-  const lossTitle = saved ? "Discard the attachments?" : "Discard this message?";
-  const kept = saved ? "Your message is in Drafts" : "It couldn't be saved to Drafts";
-  const detail = saved && hasAttachments ? `${kept}, but attachments aren't saved with drafts.` : `${kept}.`;
-  Alert.alert(
-    sent?.title ?? lossTitle,
-    sent ? `${sent.advice} ${detail}` : detail,
-    [
-      { text: "Open Message", onPress: open },
-      losesContent ? { text: "Discard", style: "destructive", onPress: dismiss } : { text: "Dismiss", onPress: dismiss },
-    ],
-  );
-}
+const CLOSED_BEFORE_SENT = "This message was closed before it was sent.";
 
 function countInlineImages(html: string): number {
   return html.match(/<img\b/gi)?.length ?? 0;
@@ -126,12 +106,14 @@ export function useComposeSend({
   sendScope,
   runtime,
   mode,
+  sourceMessageId,
   sourceMessage,
   answersMasked,
   form,
   identityId,
   composeContext,
   settings,
+  beginHandOff,
   settleDraftSave,
   setError,
   onHandOff,
@@ -143,12 +125,20 @@ export function useComposeSend({
   const { recordUsage } = useRecentContacts();
   const queryClient = useQueryClient();
   const announceHeldSend = useHeldSendToast(runtime, onRestore);
+  const holdFailedSend = useFailedSend(onRestore);
+  const warnNotKeptOnce = useNotKeptWarning();
   const preparingRef = useRef(false);
   const [preparing, setPreparing] = useState(false);
   const { to, cc, bcc, subject, body, attachments, replyContext } = form;
   const htmlBody = settings.plainTextMode ? "" : form.htmlBody;
 
-  const reportSendFailure = (err: unknown) => setError(mailErrorMessage(err, "Failed to send message"));
+  const announceRefused = ({ refusedRecipients }: Pick<SentJmapMessage, "refusedRecipients">) => {
+    if (refusedRecipients) toast(refusedRecipientsNotice(refusedRecipients), "error", { duration: null });
+  };
+  const reportSendFailure = (err: unknown) => {
+    setError(mailErrorMessage(err, "Failed to send message"));
+    if (err instanceof EarlierVersionSentError) announceRefused(err);
+  };
   /** Compose is gone, so the message waits in a toast that reopens it as it was. */
   const reportBackgroundFailure = async (err: unknown, { reopen, draft }: HandedOffSend, isSessionCurrent: () => boolean) => {
     const { draftId, saved } = await draft;
@@ -156,24 +146,12 @@ export function useComposeSend({
     const unconfirmed = isUnconfirmedMailSend(err) || hasUnansweredMailSend(sendScope);
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
-    const sent = isEarlierVersionSent(err) ? EARLIER_VERSION_SENT : maybeSent;
-    const request = reopen(draftId, { sendScope, error });
-    holdOutgoingMessage(queryClient, sendScope, request);
-    // Nothing is left to do once it was opened, failed again under a newer toast or the account signed out.
-    const ifWaiting = (act: () => void) => () => {
-      if (waitingOutgoingRequest(sendScope) === request) act();
-    };
-    const open = ifWaiting(() => onRestore(request));
-    const dismiss = ifWaiting(() => {
-      forgetOutgoingMessage(sendScope);
-      discardMailSendAttempt(sendScope);
-    });
+    const earlierVersion = err instanceof EarlierVersionSentError ? { scheduledFor: err.scheduledFor ?? null } : null;
+    const sent = earlierVersion ? earlierVersionNotice(earlierVersion.scheduledFor !== null) : maybeSent;
     const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
-    toast(sent?.toast ?? refused ?? "Couldn't send your message.", "error", {
-      duration: null,
-      action: { label: "Open", onPress: open },
-      onDismiss: ifWaiting(() => confirmDismiss({ sent, saved, hasAttachments: attachments.length > 0 }, open, dismiss)),
-    });
+    (refused ? noteOutgoingRefused(sendScope) : noteOutgoingAttempt(sendScope, earlierVersion)).catch(() => undefined);
+    holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
+    if (err instanceof EarlierVersionSentError) announceRefused(err);
   };
   const sendNow = async (sendAt?: string) => {
     if (preparingRef.current) return;
@@ -181,6 +159,11 @@ export function useComposeSend({
     setPreparing(true);
     const session = captureSessionDataScope();
     const isSessionCurrent = () => isSessionDataScopeCurrent(session);
+    const forgetStoredCopy = () => removeOutgoingMessage(sendScope).catch(() => undefined);
+    // A full disk never stops a send, and what an earlier try stored stays.
+    const warnNotKept = () => {
+      if (isSessionCurrent()) warnNotKeptOnce(sendScope);
+    };
     let handedOff: HandedOffSend | null = null;
     let sendingNotice: ReturnType<typeof setTimeout> | undefined;
     const send = async () => {
@@ -207,19 +190,22 @@ export function useComposeSend({
         allRecipients,
         runtime.config.defaultDomain,
       );
+      const unanswered = hasUnansweredMailSend(sendScope);
       const { hold, error: holdError } = resolveMailSendHold({
         sendAt,
         undoSendSeconds: settings.undoSendSeconds,
         policy: runtime.mailServerPolicy,
         hasExternalRecipients: !willEncrypt,
         now: Date.now(),
+        unanswered,
       });
       if (holdError) throw new Error(holdError);
+      const source = mode === "draft" || !mode ? null : { mode, messageId: sourceMessageId };
+      const fields = { to, cc, bcc, subject, body, htmlBody: sentHtml };
       const reopen: ReopenCompose = (draftId, failure) => ({
-        mode: mode === "draft" ? undefined : mode,
-        messageId: mode === "draft" ? undefined : sourceMessage?.id,
+        ...source,
         restore: {
-          fields: { to, cc, bcc, subject, body, htmlBody: sentHtml },
+          fields,
           attachments,
           identityId,
           sendAt: sendAt ?? null,
@@ -229,18 +215,39 @@ export function useComposeSend({
           ...failure,
         },
       });
-      const handOff = (): HandedOffSend => {
+      const isOpen = () => isSessionCurrent() && isMailSendScopeOpen(sendScope);
+      const handOff = async (): Promise<HandedOffSend> => {
         if (handedOff) return handedOff;
-        if (!isMailSendScopeOpen(sendScope)) throw new Error("This message was closed before it was sent.");
+        if (!isOpen()) throw new Error(CLOSED_BEFORE_SENT);
+        // Kept on this device before compose closes and until the server took it, so ending the app loses neither its files nor whether it may be out.
+        beginHandOff();
+        const kept = await saveOutgoingMessage({
+          sendScope,
+          mode: source?.mode ?? null,
+          messageId: source?.messageId ?? null,
+          fields,
+          identityId,
+          replyContext,
+          answersMasked,
+          sendAt: sendAt ?? null,
+          draft: { draftId: form.draftId, saved: false },
+          attachments,
+        }).catch(() => false);
+        if (!isOpen()) {
+          await forgetStoredCopy();
+          throw new Error(CLOSED_BEFORE_SENT);
+        }
         const sending: HandedOffSend = {
           reopen,
           draft: settleDraftSave(sentHtml, sendScope).catch(() => ({ draftId: form.draftId, saved: false })),
         };
         handedOff = sending;
+        sending.draft.then((stored) => noteOutgoingDraft(sendScope, stored)).catch(() => undefined);
         sendingNotice = setTimeout(() => {
           if (isSessionCurrent()) toast("Sending your message…", "info");
         }, SENDING_NOTICE_DELAY_MS);
         onHandOff();
+        if (!kept) warnNotKept();
         return sending;
       };
       // Encrypted mail keeps its images inline as data URLs, so one HTML body holds the whole message.
@@ -266,18 +273,17 @@ export function useComposeSend({
         runtime.mailServerPolicy.limits.maxOutgoingAttachmentBytes,
       );
       if (sizeError) throw new Error(sizeError);
-      const outgoing = await resolveOutgoingMessageBody({
+      const content = { plaintext, html: inline.html, mimeAttachments: mimeParts };
+      const outgoing = unanswered ? await describeSubmittedMessage(runtime, content, willEncrypt) : await resolveOutgoingMessageBody({
         runtime,
         recipients: allRecipients,
-        plaintext,
-        html: inline.html,
-        mimeAttachments: mimeParts,
+        ...content,
         // The Sent copy keeps its images embedded, like the encrypted mail.
         sentCopyContent: selfCopy.html === inline.html ? undefined : selfCopy,
         sign: settings.signOutgoingMail,
         onRecipientsReady: handOff,
       });
-      const { draft } = handOff();
+      const { draft } = await handOff();
       const {
         textBody,
         encrypted,
@@ -314,6 +320,8 @@ export function useComposeSend({
               ),
             );
 
+      // The client lets go of an accepted attempt, and what is kept on this device may lack it.
+      let submitted = readMailSendRecord(sendScope);
       const submission = {
         sendScope,
         contentFingerprint,
@@ -327,6 +335,14 @@ export function useComposeSend({
         identityId,
         // The copy stored at the hand-off leaves Drafts only once this send is accepted.
         previousDraftId: (await draft).draftId,
+        onSubmitting: () => {
+          submitted = readMailSendRecord(sendScope);
+          return noteOutgoingAttempt(sendScope).catch(warnNotKept);
+        },
+        onFinished: () => {
+          forgetOutgoingMessage(sendScope);
+          forgetStoredCopy().catch(() => undefined);
+        },
         attachments:
           uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
         pgpMimeCiphertext,
@@ -343,12 +359,13 @@ export function useComposeSend({
         .catch((err: unknown) => {
           if (!isUnconfirmedMailSend(err)) throw err;
           return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => {
-            throw isEarlierVersionSent(again) || again instanceof MailRecipientsRefusedError ? again : err;
+            throw again instanceof EarlierVersionSentError || again instanceof MailRecipientsRefusedError ? again : err;
           });
         })
         .then((receipt) => {
           clearTimeout(sendingNotice);
-          forgetOutgoingMessage(sendScope);
+          markOutgoingSent(sendScope);
+          if (submitted) noteOutgoingAccepted(sendScope, submitted, receipt).catch(() => undefined);
           discardMailSendAttempt(sendScope);
           if (!isSessionCurrent()) return;
           const recipientValidation = validateComposeRecipients({
@@ -372,16 +389,12 @@ export function useComposeSend({
             recordUsage(entries, "mail");
           }
           const sentMessage = encrypted ? "Encrypted message sent" : signedMimeMessage ? "Signed message sent" : "Message sent";
-          if (hold && receipt.emailId) {
-            announceHeldSend({
-              hold,
-              receipt,
-              reopen: reopen(receipt.emailId),
-            });
+          if (isMailSendHeld(hold, Date.now())) {
+            announceHeldSend({ hold, receipt, reopen });
           } else {
             toast(sentMessage);
           }
-          if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
+          announceRefused(receipt);
         });
     };
     const sendAndReport = () =>

@@ -75,14 +75,19 @@ function Harness({
   mailMessages?: JmapEmailMessage[];
   limitEachSource?: boolean;
 }) {
-  const { results } = useUnifiedSearch({
+  const { results, retryEvents } = useUnifiedSearch({
     query,
     includeMail: Boolean(mailMessages),
     mailMessages,
     timezone: "Europe/Amsterdam",
     ...(limitEachSource ? { limit: 1, limitEachSource } : {}),
   });
-  return <p>{results.map((result) => result.id).sort().join(",")}</p>;
+  return (
+    <>
+      <p>{results.map((result) => result.id).sort().join(",")}</p>
+      {retryEvents ? <button type="button" onClick={retryEvents}>Try again</button> : null}
+    </>
+  );
 }
 
 async function renderSearch(query: string, mailMessages?: JmapEmailMessage[], limitEachSource?: boolean) {
@@ -130,6 +135,20 @@ it("searches calendar events on the device without sending the search words", as
   expect(JSON.stringify(mockLoadCorpus.mock.calls[0]?.slice(0, 2))).not.toContain(
     "budget",
   );
+  expect(container.textContent).toBe("calendar:event-1");
+});
+
+it("reads the events again after they failed to load", async () => {
+  mockLoadCorpus.mockRejectedValueOnce(new Error("offline"));
+  await renderSearch("budget");
+  const retry = container.querySelector("button");
+  expect(retry).not.toBeNull();
+
+  await act(async () => {
+    retry?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
   expect(container.textContent).toBe("calendar:event-1");
 });
 

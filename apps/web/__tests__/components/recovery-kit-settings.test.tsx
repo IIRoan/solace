@@ -49,7 +49,7 @@ afterEach(async () => {
 });
 
 function button(label: string) {
-  return Array.from(container.querySelectorAll("button")).find(
+  return Array.from(document.querySelectorAll("button")).find(
     (element) =>
       element.textContent?.includes(label) ||
       element.getAttribute("aria-label") === label,
@@ -62,12 +62,19 @@ async function click(element: Element | undefined) {
   });
 }
 
-it("shows a new key once behind the current password, and keeps it only until saved", async () => {
-  const storageWrites = jest.spyOn(Storage.prototype, "setItem");
-  expect(container.textContent).toContain("Not set up");
+const dialog = () => document.querySelector("[role='dialog']");
 
+function submitForm() {
+  return act(async () => {
+    document
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
+
+async function submitPassword() {
   await click(button("Create kit"));
-  const password = container.querySelector<HTMLInputElement>(
+  const password = document.querySelector<HTMLInputElement>(
     "input[type='password']",
   );
   await act(async () => {
@@ -77,39 +84,91 @@ it("shows a new key once behind the current password, and keeps it only until sa
     )?.set?.call(password, "current-secret-pw");
     password?.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => {
-    container
-      .querySelector("form")
-      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await submitForm();
+}
+
+function pressEscape() {
+  return act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
   });
+}
+
+function leavingAsks() {
+  return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+it("shows a new key once behind the current password, and keeps it only until saved", async () => {
+  const storageWrites = jest.spyOn(Storage.prototype, "setItem");
+  expect(container.textContent).toContain("Not set up");
+
+  await submitPassword();
 
   expect(mockCreate).toHaveBeenCalledWith("current-secret-pw");
-  expect(container.textContent).toContain(MOCK_RECOVERY_KEY);
-  expect(container.textContent).toContain(RECOVERY_KIT_NOTICE);
-  const key = container.querySelector("[aria-label='Recovery key']");
+  expect(dialog()?.textContent).toContain(MOCK_RECOVERY_KEY);
+  expect(dialog()?.textContent).toContain(RECOVERY_KIT_NOTICE);
+  const key = dialog()?.querySelector("[aria-label='Recovery key']");
   expect(key?.innerHTML.split("<wbr>")).toEqual(MOCK_RECOVERY_KEY.split(/(?<=-)/));
   expect(key?.className).not.toContain("break-all");
   expect(button("Done")?.disabled).toBe(true);
 
-  await click(container.querySelector("[role='checkbox']") ?? undefined);
+  await click(dialog()?.querySelector("[role='checkbox']") ?? undefined);
   expect(button("Done")?.disabled).toBe(false);
   await click(button("Done"));
 
-  expect(container.textContent).not.toContain(MOCK_RECOVERY_KEY);
+  expect(dialog()).toBeNull();
   expect(document.body.textContent).not.toContain(MOCK_RECOVERY_KEY);
   expect(storageWrites).not.toHaveBeenCalled();
 });
 
+it("closes on Escape only until a kit is asked for, and on leaving the page asks first", async () => {
+  await click(button("Create kit"));
+  await pressEscape();
+  expect(dialog()).toBeNull();
+  expect(leavingAsks()).toBe(false);
+
+  let finish: (key: string) => void = () => undefined;
+  mockCreate.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  await submitPassword();
+  await pressEscape();
+  expect(button("Cancel")?.disabled).toBe(true);
+  expect(leavingAsks()).toBe(true);
+
+  await act(async () => finish(MOCK_RECOVERY_KEY));
+  await pressEscape();
+  expect(dialog()?.textContent).toContain(MOCK_RECOVERY_KEY);
+  expect(leavingAsks()).toBe(true);
+
+  const palette = jest.fn();
+  document.addEventListener("keydown", palette);
+  const pressPaletteShortcut = () =>
+    dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }));
+  pressPaletteShortcut();
+  expect(palette).not.toHaveBeenCalled();
+
+  await click(dialog()?.querySelector("[role='checkbox']") ?? undefined);
+  await click(button("Done"));
+  expect(leavingAsks()).toBe(false);
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true }));
+  expect(palette).toHaveBeenCalledTimes(1);
+  document.removeEventListener("keydown", palette);
+});
+
+it("can be closed again after the password was refused", async () => {
+  mockCreate.mockRejectedValueOnce(new Error("Wrong password"));
+  await submitPassword();
+  expect(dialog()).not.toBeNull();
+  await pressEscape();
+  expect(dialog()).toBeNull();
+});
+
 it("asks for the password before creating anything", async () => {
   await click(button("Create kit"));
-  await act(async () => {
-    container
-      .querySelector("form")
-      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
+  await submitForm();
 
   expect(mockCreate).not.toHaveBeenCalled();
-  expect(container.querySelector("[role='alert']")?.textContent).toBe(
+  expect(dialog()?.querySelector("[role='alert']")?.textContent).toBe(
     "Enter your current password.",
   );
 });

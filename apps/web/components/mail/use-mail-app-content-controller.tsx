@@ -22,7 +22,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "@workspace/ui/lib/toast";
-import { canArchiveFromMailboxRole, getErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useMailApp } from "@/hooks/use-mail-app";
@@ -96,6 +96,7 @@ export function useMailAppContentController(
     selectedConversationMessages,
     isSelectedConversationReady,
     isMessageBodyLoading,
+    retryMessageBody,
     setSelectedConversationMessageId,
     selectedMessagePlaintext,
     selectedMessageDecryptedHtml,
@@ -166,7 +167,7 @@ export function useMailAppContentController(
     enabled: Boolean(activeMailbox && session?.user),
     onRefresh: () =>
       void handleManualRefresh().catch((error) =>
-        toast.error(getErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
+        toast.error(mailErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
       ),
   });
 
@@ -249,6 +250,7 @@ export function useMailAppContentController(
     data: serverSearchResults,
     isFetching: isSearching,
     isError: isSearchError,
+    refetch: retrySearch,
   } = useMailboxSearch(
     searchActive && activeMailbox && mailboxId
       ? {
@@ -270,19 +272,20 @@ export function useMailAppContentController(
         isSearching &&
         serverSearchResults === undefined));
 
+  const searchFailed =
+    isSearchError && searchActive && !isSearchDebouncing && serverSearchResults === undefined;
+
   const listSourceMessages: JmapEmailMessage[] =
     searchUiActive || searchActive
-      ? isSearchError && searchActive && !isSearchDebouncing
-        ? (activeMailbox?.messages ?? [])
-        : serverSearchResults === undefined
-          ? []
-          : searchText && !typedOperators
-            ? mergeInlineSearchResults(
-                serverSearchResults.messages,
-                activeMailbox?.messages ?? [],
-                searchText,
-              )
-            : serverSearchResults.messages
+      ? serverSearchResults === undefined
+        ? []
+        : searchText && !typedOperators
+          ? mergeInlineSearchResults(
+              serverSearchResults.messages,
+              activeMailbox?.messages ?? [],
+              searchText,
+            )
+          : serverSearchResults.messages
       : (activeMailbox?.messages ?? []);
 
   const filteredListMessages = applyMailListViewFilter(
@@ -520,7 +523,7 @@ export function useMailAppContentController(
       compose: () => handleOpenCompose(),
       refresh: () =>
         void handleManualRefresh().catch((error) =>
-          toast.error(getErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
+          toast.error(mailErrorMessage(error, "Could not refresh mail. Check your connection and try again.")),
         ),
       closeMessage: handleCloseMessage,
       // The shortcut's keydown is already prevented, so focusing now types no "/".
@@ -652,11 +655,6 @@ export function useMailAppContentController(
     setIsFullCompose(true);
   };
 
-  const handleFullComposeSend = async (options?: Parameters<typeof handleSendMessage>[0]) => {
-    await handleSendMessage(options);
-    setIsFullCompose(false);
-  };
-
   return {
     mail,
     composeSessionId,
@@ -676,6 +674,7 @@ export function useMailAppContentController(
     searchIssues: parsedSearch.issues,
     isSearchDebouncing,
     showSearchLoadingState,
+    retryFailedSearch: searchFailed ? () => retrySearch() : undefined,
     showMobileDetailPane,
     selectedIsDraft,
     selectedMessage,
@@ -683,6 +682,7 @@ export function useMailAppContentController(
     selectedConversationMessages,
     isSelectedConversationReady,
     isMessageBodyLoading,
+    retryMessageBody,
     selectedMessagePlaintext,
     selectedMessageDecryptedHtml,
     selectedMessageDecryptedAttachments,
@@ -794,7 +794,6 @@ export function useMailAppContentController(
     handleSendMessage,
     handleComposeImageUpload,
     handleExpandCompose,
-    handleFullComposeSend,
     closeAttachmentPreview,
     handleCreateMailbox,
     handleDeleteMailbox,

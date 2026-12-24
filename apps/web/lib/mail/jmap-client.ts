@@ -16,6 +16,7 @@ import {
   type JmapMethodCallLike as JmapMethodCall,
   assertMailSendCurrent,
   JmapHttpStatusError,
+  MailServerError,
   type ScopedOutgoingJmapMessage,
   type JmapAttachmentInput,
   type JmapPgpMimeCiphertext,
@@ -378,7 +379,7 @@ export class StalwartJmapClient extends JmapMailClient {
 
     const session = await this.readSessionResource(response);
     if (!isJmapSessionRecord(session)) {
-      throw new Error("Mail server returned an unreadable JMAP session.");
+      throw new MailServerError("Mail server returned an unreadable JMAP session.");
     }
 
     return normalizeJmapSession(session, this.baseUrl);
@@ -581,7 +582,7 @@ export class StalwartJmapClient extends JmapMailClient {
         detail,
         retriedAfterUnauthorized: !allowRetry,
       });
-      throw new Error(
+      throw new MailServerError(
         formatHttpStatusError("Blob upload", response.status, detail),
       );
     }
@@ -740,7 +741,7 @@ export class StalwartJmapClient extends JmapMailClient {
 
     const envelope = await response.json();
     if (!isJmapEnvelopeRecord(envelope)) {
-      throw new Error("JMAP response was not readable.");
+      throw new MailServerError("JMAP response was not readable.");
     }
 
     return envelope;

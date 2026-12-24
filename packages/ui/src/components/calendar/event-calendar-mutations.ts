@@ -5,7 +5,6 @@ import {
   getErrorMessage,
   isApiError,
   isNetworkError,
-  resolveRecurringEventTarget,
   type TimeFormat,
 } from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
@@ -55,41 +54,60 @@ export function buildDraggedEventUpdate(
 
 export type DraggedEventUpdate = ReturnType<typeof buildDraggedEventUpdate>;
 
-/** Receives the pre-drag event so the occurrence date is the original one; resolves false when the user cancels the scope prompt. */
-export type MoveRecurringCalendarEvent = (
+/** A saved drag, with the way back to the old times, or null when a split series has none. */
+export type MovedCalendarEvent = { undo: (() => Promise<unknown>) | null };
+
+/** Receives the pre-drag event so the occurrence date is the original one; resolves null when the user cancels the scope prompt. */
+export type MoveCalendarEvent = (
   originalEvent: CalendarEvent,
   update: DraggedEventUpdate,
-) => Promise<boolean>;
+) => Promise<MovedCalendarEvent | null>;
 
 export type DraggedEventVerb = "moved" | "resized";
+
+function toastFailedDrag(error: unknown, verb: DraggedEventVerb) {
+  log.error("Failed to update event:", error);
+  const action = verb === "resized" ? "resize" : "move";
+  const [title, description] = describeEventMutationError(
+    error,
+    `Failed to ${action} event`,
+    `You don't have permission to ${action} this event`,
+  );
+  toast.error(title, { description, position: "bottom-left" });
+}
+
+function undoDraggedEvent(undo: () => Promise<unknown>, verb: DraggedEventVerb) {
+  undo().then(
+    () =>
+      toast.success(verb === "resized" ? "Event length restored" : "Event moved back", {
+        position: "bottom-left",
+      }),
+    (error: unknown) => toastFailedDrag(error, verb),
+  );
+}
 
 export async function persistDraggedCalendarEvent({
   timezone,
   timeFormat,
-  updateEvent,
-  moveRecurringEvent,
+  moveEvent,
   originalEvent,
   updatedEvent,
   verb = "moved",
 }: {
   timezone: string;
   timeFormat: TimeFormat;
-  updateEvent: (id: string, event: DraggedEventUpdate) => Promise<unknown>;
-  moveRecurringEvent?: MoveRecurringCalendarEvent;
+  moveEvent: MoveCalendarEvent;
   originalEvent?: CalendarEvent;
   updatedEvent: CalendarEvent;
   verb?: DraggedEventVerb;
 }) {
-  try {
-    const update = buildDraggedEventUpdate(updatedEvent, timezone);
-    const sourceEvent = originalEvent ?? updatedEvent;
-    if (moveRecurringEvent && resolveRecurringEventTarget(sourceEvent)) {
-      const moved = await moveRecurringEvent(sourceEvent, update);
-      if (!moved) return;
-    } else {
-      await updateEvent(updatedEvent.id, update);
-    }
-
+  const saveMove = async () => {
+    const moved = await moveEvent(
+      originalEvent ?? updatedEvent,
+      buildDraggedEventUpdate(updatedEvent, timezone),
+    );
+    if (!moved) return;
+    const { undo } = moved;
     toast.success(`Event "${updatedEvent.title}" ${verb}`, {
       description: formatInUserTimezone(
         new Date(updatedEvent.start),
@@ -97,15 +115,8 @@ export async function persistDraggedCalendarEvent({
         `MMM d, yyyy 'at' ${clockTimePattern(timeFormat)}`,
       ),
       position: "bottom-left",
+      ...(undo ? { action: { label: "Undo", onClick: () => undoDraggedEvent(undo, verb) } } : {}),
     });
-  } catch (error: unknown) {
-    log.error("Failed to update event:", error);
-    const action = verb === "resized" ? "resize" : "move";
-    const [title, description] = describeEventMutationError(
-      error,
-      `Failed to ${action} event`,
-      `You don't have permission to ${action} this event`,
-    );
-    toast.error(title, { description, position: "bottom-left" });
-  }
+  };
+  await saveMove().catch((error: unknown) => toastFailedDrag(error, verb));
 }

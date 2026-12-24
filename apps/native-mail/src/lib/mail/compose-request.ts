@@ -6,10 +6,13 @@ export type ComposeMode = "reply" | "reply-all" | "forward" | "draft";
 
 /** A sent form held in memory, to reopen compose after an undone or failed send. */
 export interface ComposeRestore {
-  fields: ComposeFields;
+  /** Null when only the draft still has the text, which the request then names. */
+  fields: ComposeFields | null;
   attachments: PendingComposeAttachment[];
   /** The copy in Drafts this message replaces. */
   draftId: string | null;
+  /** That copy holds these exact fields, so nothing is stored again until they change. */
+  draftSaved?: boolean;
   /** The conversation it answers, kept because the source may be a draft that is gone by now. */
   replyContext: ReplyContext | null;
   identityId?: string | null;

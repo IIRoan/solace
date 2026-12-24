@@ -14,7 +14,7 @@ export function buildReplyContext(message: {
   };
 }
 
-export type ReplyContext = ReturnType<typeof buildReplyContext>;
+export type ReplyContext = { threadId: string | null; inReplyTo?: string[]; references?: string[] };
 
 /** A reopened draft answers the mail its own headers name, never the draft itself. */
 export function readDraftReplyContext(draft: {

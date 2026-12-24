@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { EARLIER_VERSION, EarlierVersionSentError, getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, resolveMailServerPolicy, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
@@ -71,7 +71,7 @@ jest.mock("@workspace/logger", () => ({
 
 jest.mock("sonner", () => ({
   toast: Object.assign(jest.fn(), {
-    error: jest.fn(),
+    error: jest.fn(), loading: jest.fn(),
     dismiss: jest.fn(),
   }),
 }));
@@ -270,7 +270,7 @@ const mockJmapClient = {
     jest.fn<
       (...args: Parameters<StalwartJmapClient["getMailboxMessageFlags"]>) => Promise<any>
     >(),
-  getThreadMessages: jest.fn<(session?: unknown, threadId?: string) => Promise<any>>(),
+  getThreadMessages: jest.fn<(session: unknown, threadId: string) => Promise<any>>(),
   getIdentities: jest.fn<() => Promise<any>>(),
   sendMessage:
     jest.fn<
@@ -294,7 +294,7 @@ const mockJmapClient = {
   updateMailboxSortOrders: jest
     .fn<() => Promise<any>>()
     .mockResolvedValue(undefined),
-  getBlobAsText: jest.fn<(...args: unknown[]) => Promise<any>>(),
+  getBlobAsText: jest.fn<(session: unknown, blobId: string) => Promise<any>>(),
   downloadBlob: jest.fn<() => Promise<Blob>>(),
   bulkMoveToTrash: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMoveToMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
@@ -305,6 +305,8 @@ const mockJmapClient = {
     .mockResolvedValue(undefined),
   setMailServerPolicy: jest.fn(),
   syncMailServerPolicy: jest.fn<() => Promise<any>>(),
+  findScheduledCopy: jest.fn<StalwartJmapClient["findScheduledCopy"]>(),
+  cancelHeldSubmission: jest.fn<StalwartJmapClient["cancelHeldSubmission"]>(),
   clearCachedSession: jest.fn(),
   searchMailboxMessages: jest
     .fn<
@@ -390,12 +392,12 @@ jest.mock("@workspace/ui/components/layout", () => ({
     primaryAction,
     onLogout,
   }: {
-    primaryAction: { label: string; onClick: () => void };
+    primaryAction?: { label: string; onClick: () => void };
     onLogout: () => void;
   }) => (
     <header>
       Mail and Calendar
-      <button onClick={primaryAction.onClick} aria-label={primaryAction.label} />
+      {primaryAction ? <button onClick={primaryAction.onClick} aria-label={primaryAction.label} /> : null}
       <button onClick={onLogout} aria-label="Sign out">
         Sign out
       </button>
@@ -510,6 +512,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     decryptedHtml,
     attachments,
     onReviewSigner,
+    onRetryBody,
+    onToggleFlagged,
     conversationMessages = [],
     onReply,
     onReplyAll,
@@ -521,6 +525,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
         <output data-html={decryptedHtml ?? undefined} data-files={(attachments ?? message.attachments)?.map((file: any) => `${file.name}:${file.blobId}:${file.shownInline ? "shown" : file.unlisted ? "part" : file.content ? "read" : "file"}`).join()} data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
+        {onRetryBody ? <button type="button" onClick={onRetryBody}>Load body again</button> : null}
+        <button type="button" onClick={onToggleFlagged}>Star message</button>
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
@@ -1102,6 +1108,14 @@ describe("MailApp", () => {
     });
   }
 
+  function clickButton(label: string) {
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === label,
+    );
+    if (!button) throw new Error(`Missing ${label}`);
+    return act(async () => button.click());
+  }
+
   function enableRealRouteTransitions() {
     const { useSmoothRouter } = jest.requireActual<
       typeof import("@/hooks/use-smooth-router")
@@ -1188,6 +1202,60 @@ describe("MailApp", () => {
       expect(mockJmapClient.getBlobAsText).toHaveBeenCalledTimes(1);
       expect(mockWorkerClient.decryptMessage).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("reads an encrypted text that didn't download again, and never quotes the mail opened before it", async () => {
+    const encrypted = (id: string, subject: string, email: string) => ({
+      id,
+      threadId: `thread-${id}`,
+      subject,
+      from: [{ email }],
+      receivedAt: "2026-11-13T10:00:00Z",
+      bodyValues: {},
+      bodyStructure: {
+        type: "multipart/encrypted",
+        subParts: [
+          { type: "application/pgp-encrypted" },
+          { type: "application/octet-stream", blobId: `blob-${id}` },
+        ],
+      },
+    });
+    const messages = [encrypted("first", "First mail", "bob@solace.onl"), encrypted("second", "Second mail", "carol@solace.onl")];
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages, total: 2 });
+    mockJmapClient.getMessagesByIds.mockImplementation(async (_session: unknown, ids: string[]) =>
+      messages.filter(({ id }) => ids.includes(id)),
+    );
+    mockJmapClient.getThreadMessages.mockImplementation(async (_session: unknown, threadId: string) =>
+      messages.filter((message) => message.threadId === threadId),
+    );
+    mockWorkerClient.decryptMessage.mockImplementation(async ({ armoredMessage }: { armoredMessage: string }) => ({
+      plaintext: `Text of ${armoredMessage}`,
+      hasVerifiedSignature: false,
+      signatureVerificationState: "not_signed",
+    }));
+    let offline = false;
+    mockJmapClient.getBlobAsText.mockImplementation(async (_session: unknown, blobId: string) => {
+      if (offline) throw new TypeError("fetch failed");
+      return blobId;
+    });
+    const shown = () => container.querySelector("output[data-signature]")?.textContent;
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Second mail"));
+    await clickButton("First mail");
+    await waitForExpectation(() => expect(shown()).toBe("Text of blob-first"));
+
+    offline = true;
+    await clickButton("Second mail");
+    await waitForExpectation(() => expect(container.textContent).toContain("Load body again"));
+    expect(shown()).toBe("");
+    await clickButton("Reply");
+    await waitForExpectation(() => expect(container.querySelector("textarea")).not.toBeNull());
+    expect(container.querySelector("textarea")?.value).not.toContain("blob-first");
+
+    offline = false;
+    await clickButton("Load body again");
+    await waitForExpectation(() => expect(shown()).toBe("Text of blob-second"));
+    expect(container.textContent).not.toContain("Load body again");
   });
 
   it("quotes an encrypted HTML-only mail in a quick reply and marks its file in the list once opened", async () => {
@@ -1447,6 +1515,20 @@ describe("MailApp", () => {
     expect(mockCompleteAuthNavigation).toHaveBeenCalledTimes(1);
   });
 
+  it("asks before signing out while a reply is still being sent", async () => {
+    mockJmapClient.sendMessage.mockReturnValueOnce(new Promise(() => {}));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    await clickButton("Encrypted hello");
+    await waitForExpectation(() => expect(container.textContent).toContain("Send reply"));
+    await clickButton("Send reply");
+
+    await clickButton("Sign out");
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Sign out?");
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
   it("auto-provisions and opens the mailbox on first visit", async () => {
     mockApi.getAccountStatus.mockResolvedValueOnce({
       email: "alice@solace.onl",
@@ -1622,6 +1704,70 @@ describe("MailApp", () => {
       );
     });
     expect(container.textContent).toContain("Encrypted hello");
+  });
+
+  it.each(["getConfig", "getAccountStatus", "getAccountVaultBackup"] as const)("says Mail couldn't open when %s fails and opens it on Try again", async (request) => {
+    const answer = mockApi[request].getMockImplementation() as never;
+    mockApi[request].mockRejectedValue(new Error("offline"));
+    await renderApp();
+    await waitForExpectation(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't open your mailbox"),
+    );
+    expect(container.textContent).not.toContain("Loading…");
+    expect(container.textContent).toContain("Mail and Calendar");
+    await clickButton("Sign out");
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+
+    mockApi[request].mockImplementation(answer);
+    await clickButton("Try again");
+
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("offers a message whose text failed to load again instead of showing it as empty", async () => {
+    const answer = mockJmapClient.getMessagesByIds.getMockImplementation();
+    mockJmapClient.getMessagesByIds.mockRejectedValue(new Error("offline"));
+    mockJmapClient.getThreadMessages.mockResolvedValue([]);
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    await clickButton("Encrypted hello");
+    await waitForExpectation(() => expect(container.textContent).toContain("Load body again"));
+    // Starring changes the open conversation, which reads its missing text again.
+    const failedReads = mockJmapClient.getMessagesByIds.mock.calls.length;
+    await clickButton("Star message");
+    await waitForExpectation(() => expect(mockJmapClient.getMessagesByIds.mock.calls.length).toBeGreaterThan(failedReads));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(container.textContent).toContain("Load body again");
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    const reads = mockJmapClient.getMessagesByIds.mock.calls.length;
+
+    if (answer) mockJmapClient.getMessagesByIds.mockImplementation(answer);
+    await clickButton("Load body again");
+
+    await waitForExpectation(() => expect(container.textContent).not.toContain("Load body again"));
+    expect(mockJmapClient.getMessagesByIds.mock.calls.length).toBeGreaterThan(reads);
+    expect(container.querySelector('[data-testid="conversation-strip"]')?.textContent).toContain("Hello Alice");
+  });
+
+  it("says a mail search failed instead of showing the whole folder as its results", async () => {
+    mockJmapClient.searchMailboxMessages.mockRejectedValueOnce(new Error("offline"));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const searchInput = await openMailboxSearch();
+    await act(async () => {
+      setInputValue(searchInput, "invoice");
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    await waitForExpectation(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't search your mail"),
+    );
+    expect(container.textContent).not.toContain("Encrypted hello");
+
+    await clickButton("Try again");
+
+    await waitForExpectation(() => expect(container.textContent).toContain("No results for “invoice”"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("focuses inline search on / without inserting the slash or clearing the message list", async () => {
@@ -2995,6 +3141,35 @@ describe("MailApp", () => {
     });
   });
 
+  it("uploads nothing again for a message that may be out", async () => {
+    const button = await composeWithAttachment("peer@example.com");
+    mockJmapClient.sendMessage.mockImplementationOnce(async (_session, input) => {
+      getMailSendAttemptStore("account").restore(input.sendScope, {
+        accountId: "account", messageId: "m@solace.test", fingerprint: "a".repeat(64), submissionToken: "c".repeat(32),
+        requestedAt: Date.now(), hasSentCopy: false, acknowledged: null,
+      });
+      throw new Error(UNKNOWN_SUBMISSION);
+    });
+    const press = () =>
+      act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await press();
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+    expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
+    await waitForExpectation(() => expect(button.disabled).toBe(false));
+    const [first] = mockJmapClient.sendMessage.mock.calls;
+    mockJmapClient.uploadTextBlob.mockClear();
+    mockWorkerClient.encryptForRecipients.mockClear();
+    await press();
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
+    expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1);
+    expect(mockJmapClient.uploadTextBlob).not.toHaveBeenCalled();
+    expect(mockWorkerClient.encryptForRecipients).not.toHaveBeenCalled();
+    expect(mockJmapClient.sendMessage.mock.calls[1]?.[1].contentFingerprint).toBe(first?.[1].contentFingerprint);
+  });
+
   it("keeps a replacement compose's fields when an older send finishes", async () => {
     const button = await composeWithAttachment("bob@solace.onl");
     let finish: ((value: { emailId: string; threadId: string | null; submissionId: string }) => void) | undefined;
@@ -3019,6 +3194,53 @@ describe("MailApp", () => {
     expect(getMailComposeBridge()?.getComposeSessionId()).toBe(replacement);
     expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "Carol <carol@solace.onl>", subject: "Replacement subject", body: "Keep replacement edits" });
     expect(container.querySelector('input[placeholder="Subject"]')).not.toBeNull();
+  });
+
+  it("undoes a held send whose copy it has to look up, and never over the message being written", async () => {
+    const button = await composeWithAttachment("bob@solace.onl");
+    mockJmapClient.syncMailServerPolicy.mockResolvedValue({ ...resolveMailServerPolicy({}), maxDelayedSendSeconds: 600 });
+    mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "", threadId: null, submissionId: "queued" });
+    mockJmapClient.findScheduledCopy.mockResolvedValueOnce("sealed-copy");
+    mockJmapClient.cancelHeldSubmission.mockResolvedValueOnce("canceled");
+    await act(async () => { button.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitForExpectation(() => expect(mockToast.mock.calls.map(([title]) => title)).toContain("Sending…"));
+    const action = mockToast.mock.calls.find(([title]) => title === "Sending…")?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing Undo");
+    await act(async () => getMailComposeBridge()?.seedNewMessage({ email: "carol@solace.onl", name: "Carol" }));
+
+    await act(async () => { Reflect.apply(action.onClick, action, []); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(mockJmapClient.findScheduledCopy).toHaveBeenCalledWith(expect.anything(), "queued");
+    expect(mockJmapClient.cancelHeldSubmission).toHaveBeenCalledWith(expect.anything(), { submissionId: "queued", copyEmailId: "sealed-copy", draftsMailboxId: "drafts-1" });
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "Carol <carol@solace.onl>", attachments: [] });
+
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-message-row="mail-1"] button')?.click());
+    await waitForExpectation(() => expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Attachment proof", body: "See attached", attachments: [expect.any(File)] }));
+    expect(getMailComposeBridge()?.getDraftIdRef()).toBe("sealed-copy");
+  });
+
+  it("keeps a message in the full editor when its send fails, and lets the waiting one in only once it was sent", async () => {
+    await composeWithAttachment("bob@solace.onl");
+    const press = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await press("Expand compose");
+    await act(async () => {
+      const bridge = getMailComposeBridge();
+      if (bridge) bridge.restoreDraft({ ...bridge.getDraft(), subject: "Undone meanwhile" }, null);
+    });
+    mockJmapClient.sendMessage.mockRejectedValueOnce(new Error("The mail server refused it."));
+    await press("Send message");
+    await waitForExpectation(() => expect(mockToast.error).toHaveBeenCalledWith("The mail server refused it.", expect.anything()));
+    // Long enough for a waiting message to open.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    const subject = () => container.querySelector<HTMLInputElement>('input[placeholder="Subject"]')?.value;
+    expect(subject()).toBe("Attachment proof");
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Attachment proof", attachments: [expect.any(File)] });
+
+    await press("Send message");
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
+    await waitForExpectation(() => expect(subject()).toBe("Undone meanwhile"));
   });
 
   it("stops a stale vault before encrypting or uploading compose attachments", async () => {
@@ -3202,8 +3424,11 @@ describe("MailApp", () => {
     });
   });
 
-  it("asks to try an unanswered quick reply again in the same scope, without a draft it never had", async () => {
-    mockJmapClient.sendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
+  it("asks to try an unanswered quick reply again in the same scope, without a draft it never had or sealing it twice", async () => {
+    mockJmapClient.sendMessage.mockImplementationOnce(async (_session, input) => {
+      getMailSendAttemptStore("account").get(input.sendScope, "me@solace.test").mayHaveSubmitted = true;
+      throw new Error(UNKNOWN_SUBMISSION);
+    });
     await renderApp();
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
     const press = (label: string) =>
@@ -3214,14 +3439,38 @@ describe("MailApp", () => {
     await press("Encrypted hello");
     await press("Send reply");
     await waitForExpectation(() => expect(mockToastError.mock.calls.map(([message]) => message)).toEqual([UNKNOWN_SUBMISSION_WITHOUT_DRAFT]));
+    mockWorkerClient.encryptForRecipients.mockClear();
     await press("Send reply");
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
-    const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.sendScope);
-    expect(second).toBe(first);
+    const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => [input.sendScope, input.contentFingerprint]);
+    expect(second).toEqual(first);
+    expect(mockWorkerClient.encryptForRecipients).not.toHaveBeenCalled();
   });
 
-  it("says who will not get a sent reply until the notice is closed", async () => {
-    mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+  it("names a refused send and a failed folder load in its own words, never the mail server's", async () => {
+    mockJmapClient.sendMessage.mockRejectedValueOnce(new MailServerError("Rejected peer@solace.test [forbidden]", "forbidden"));
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const press = (label: string) =>
+      act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes(label))?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    const shown = () => mockToastError.mock.calls.map(([message]) => message);
+    await press("Encrypted hello");
+    await press("Send reply");
+    await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply."]));
+
+    mockJmapClient.getMailboxMessages.mockRejectedValueOnce(
+      new JmapHttpStatusError(502, "JMAP request failed with status 502: <html>Bad gateway</html>"),
+    );
+    await press("Junk Mail");
+    await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply.", "Could not load messages."]));
+  });
+
+  it.each([false, true])("says who will not get a reply until the notice is closed, edited after it was sent: %p", async (edited) => {
+    if (edited) mockJmapClient.sendMessage.mockRejectedValueOnce(new EarlierVersionSentError(["gone@example.com"]));
+    else mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
     await renderApp();
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
     for (const label of ["Encrypted hello", "Send reply"]) {
@@ -3231,7 +3480,10 @@ describe("MailApp", () => {
       });
     }
     await waitForExpectation(() =>
-      expect(mockToastError.mock.calls).toEqual([[refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })]]),
+      expect(mockToastError.mock.calls).toEqual([
+        ...(edited ? [[EARLIER_VERSION, expect.anything()]] : []),
+        [refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })],
+      ]),
     );
     expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1);
   });
@@ -3397,6 +3649,41 @@ describe("MailApp", () => {
       });
       expect(listRow("mail-1")).not.toBeNull();
       expect(listRow("mail-2")).toBeNull();
+    });
+
+    describe("opening drafts", () => {
+      const draft = (id: string) => ({ ...row(id, { $draft: true, $seen: true }), subject: id, to: [{ email: "ann@example.com" }] });
+      const loaded = (id: string) => ({ ...draft(id), textBody: [{ partId: "text" }], bodyValues: { text: { value: `Text of ${id}` } } });
+      const open = (id: string) => act(async () => listRow(id)?.querySelector("button")?.click());
+      const shown = () => getMailComposeBridge()?.getDraft().subject;
+
+      it("opens a draft that is already loaded in place of the one shown", async () => {
+        await openInbox([row("mail-1"), loaded("draft-1"), loaded("draft-2")]);
+        await open("draft-1");
+        await waitForExpectation(() => expect(shown()).toBe("draft-1"));
+        await open("draft-2");
+        await waitForExpectation(() => expect(shown()).toBe("draft-2"));
+      });
+
+      it.each([[["draft-1", "draft-2"]], [["draft-2", "draft-1"]]] as const)("opens the draft clicked last, loaded in the order %p", async (order) => {
+        await openInbox([row("mail-1"), draft("draft-1"), draft("draft-2")]);
+        const loading = { "draft-1": deferred<unknown[]>(), "draft-2": deferred<unknown[]>() };
+        mockJmapClient.getMessagesByIds.mockReturnValueOnce(loading["draft-1"].promise).mockReturnValueOnce(loading["draft-2"].promise);
+        await open("draft-1");
+        await open("draft-2");
+        for (const id of order) await act(async () => { loading[id].resolve([loaded(id)]); await new Promise((resolve) => setTimeout(resolve, 0)); });
+        await waitForExpectation(() => expect(shown()).toBe("draft-2"));
+      });
+
+      it("never replaces a message started while the draft was loading", async () => {
+        await openInbox([row("mail-1"), draft("draft-1")]);
+        const slow = deferred<unknown[]>();
+        mockJmapClient.getMessagesByIds.mockReturnValueOnce(slow.promise);
+        await open("draft-1");
+        await act(async () => getMailComposeBridge()?.seedNewMessage({ email: "carol@example.com", name: "Carol" }));
+        await act(async () => { slow.resolve([loaded("draft-1")]); await new Promise((resolve) => setTimeout(resolve, 0)); });
+        expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "Carol <carol@example.com>", subject: "" });
+      });
     });
 
     it("returns the oldest message to the end of the inbox on Undo", async () => {

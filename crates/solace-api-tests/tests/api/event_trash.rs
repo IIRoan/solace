@@ -8,13 +8,13 @@ use solace_api_types::events::{
     TrashedEventList,
 };
 use solace_api_types::recurring::RecurringDeleted;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::event_fixtures::{
     FUTURE_END, FUTURE_START, calendar_id, create_event, encrypted_event, insert_plaintext_event,
     insert_staging_calendar, list_events, row_snapshot,
 };
-use crate::helpers::{TestApp, TestUser, count, expect_unauthorized, hex, ok};
+use crate::helpers::{TestApp, TestUser, count, expect_unauthorized, hex, ok, until_blocked};
 
 const NOT_FOUND: &str = "Trashed event not found";
 
@@ -312,6 +312,224 @@ async fn a_detached_occurrence_restored_alone_relinks_to_its_series() {
     );
     restore(&mut owner, &trash_id).await;
     assert_eq!(exceptions(&app.db, &series.id.0).await, linked);
+
+    let trash_id = delete(&mut owner, &detached.id.0).await;
+    ok(owner
+        .put(
+            &format!("/api/recurring/event/{}", series.id),
+            json!({"editScope": "all", "updates": {"start": "2099-03-03T09:00:00.000Z", "end": "2099-03-03T10:00:00.000Z"}}),
+        )
+        .await
+        .expect_status(200));
+    restore(&mut owner, &trash_id).await;
+    assert_eq!(
+        exceptions(&app.db, &series.id.0).await,
+        [(
+            "2099-03-17T09:00:00.000Z".to_owned(),
+            "modified".to_owned(),
+            Some(detached.id.0.clone())
+        )],
+        "it stands in for the same occurrence after the series moved"
+    );
+}
+
+#[tokio::test]
+async fn deleting_and_restoring_a_detached_occurrence_waits_for_an_edit_of_its_series() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(
+        &calendar,
+        "2099-03-02T09:00:00.000Z",
+        "2099-03-02T10:00:00.000Z",
+    );
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":1,"count":4}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    let detached: Event = ok(owner
+        .put(
+            &format!("/api/recurring/event/{series}"),
+            json!({
+                "editScope": "this_only",
+                "occurrenceDate": "2099-03-16T09:00:00.000Z",
+                "newEventId": hex(16),
+                "updates": {"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    for restores in [false, true] {
+        // This transaction stands in for a move that has read the series' exceptions.
+        let mut moving = app.db.begin().await.expect("transaction");
+        let pid: i32 = sqlx::query_scalar(
+            "SELECT pg_backend_pid() FROM calendar_event WHERE id = $1 FOR UPDATE",
+        )
+        .bind(&series)
+        .fetch_one(&mut *moving)
+        .await
+        .expect("series lock");
+        let mut twin = owner.agent.clone();
+        let entries = trash(&mut owner).await;
+        let id = detached.id.0.clone();
+        let request = tokio::spawn(async move {
+            match entries.first().filter(|_| restores) {
+                Some(entry) => {
+                    let path = format!("/api/events/trash/{}/restore", entry.id);
+                    twin.post(&path, json!({})).await
+                }
+                None => twin.delete(&format!("/api/events/{id}")).await,
+            }
+        });
+        until_blocked(&app.db, pid, &request).await;
+        assert!(!request.is_finished(), "restores: {restores}");
+        moving.commit().await.expect("commit");
+        ok(request
+            .await
+            .expect("request task")
+            .and_then(|response| response.expect_status(200)));
+    }
+}
+
+#[tokio::test]
+async fn deleting_and_restoring_an_occurrence_also_locks_the_half_a_split_gave_it_to() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(
+        &calendar,
+        "2099-03-02T09:00:00.000Z",
+        "2099-03-02T10:00:00.000Z",
+    );
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":1,"count":4}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    let half = create_event(&mut owner, &request).await.id.0;
+    let own: Event = ok(owner
+        .put(
+            &format!("/api/recurring/event/{series}"),
+            json!({
+                "editScope": "this_only",
+                "occurrenceDate": "2099-03-16T09:00:00.000Z",
+                "newEventId": hex(16),
+                "updates": {"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    let own = own.id.0;
+    for (restores, from, to) in [(false, &series, &half), (true, &half, &series)] {
+        // These transactions stand in for a split that hands the occurrence over and an edit of the half right after it.
+        let mut other_connection = PgConnection::connect_with(&app.db.connect_options())
+            .await
+            .expect("connection");
+        let mut splitting = app.db.begin().await.expect("transaction");
+        let mut editing = other_connection.begin().await.expect("transaction");
+        let mut pids: Vec<i32> = Vec::new();
+        for (transaction, id) in [(&mut splitting, from), (&mut editing, to)] {
+            let lock = "SELECT pg_backend_pid() FROM calendar_event WHERE id = $1 FOR UPDATE";
+            let pid = sqlx::query_scalar(lock).bind(id);
+            pids.push(pid.fetch_one(&mut **transaction).await.expect("lock"));
+        }
+        for hand_over in [
+            "UPDATE calendar_event SET parent_event_id = $2 WHERE parent_event_id = $1",
+            "UPDATE recurrence_exception SET parent_event_id = $2 WHERE parent_event_id = $1",
+        ] {
+            let update = sqlx::query(hand_over).bind(from).bind(to);
+            update.execute(&mut *splitting).await.expect("hand over");
+        }
+        let entries = trash(&mut owner).await;
+        let mut twin = owner.agent.clone();
+        let id = own.clone();
+        let request = tokio::spawn(async move {
+            match entries.first().filter(|_| restores) {
+                Some(entry) => {
+                    let path = format!("/api/events/trash/{}/restore", entry.id);
+                    twin.post(&path, json!({})).await
+                }
+                None => twin.delete(&format!("/api/events/{id}")).await,
+            }
+        });
+        until_blocked(&app.db, pids[0], &request).await;
+        splitting.commit().await.expect("commit");
+        until_blocked(&app.db, pids[1], &request).await;
+        assert!(!request.is_finished(), "restores: {restores}");
+        editing.commit().await.expect("commit");
+        ok(request
+            .await
+            .expect("request task")
+            .and_then(|response| response.expect_status(200)));
+    }
+    let parent: Option<String> =
+        sqlx::query_scalar("SELECT parent_event_id FROM calendar_event WHERE id = $1")
+            .bind(&own)
+            .fetch_one(&app.db)
+            .await
+            .expect("the restored occurrence");
+    assert_eq!(
+        parent.as_ref(),
+        Some(&series),
+        "it belongs to the series that holds its exception now"
+    );
+    assert_eq!(exceptions(&app.db, &series).await[0].2, Some(own));
+}
+
+/// The row an edit makes of the occurrence at 09:00 on a day in March 2099, by itself or with those that follow.
+async fn child(user: &mut TestUser, series: &str, scope: &str, day: &str, hour: &str) -> String {
+    let made: Event = ok(user
+        .put(
+            &format!("/api/recurring/event/{series}"),
+            json!({
+                "editScope": scope,
+                "occurrenceDate": march(day, "09"),
+                "newEventId": hex(16),
+                "updates": {"start": march(day, hour), "end": march(day, "15"), "encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    made.id.0
+}
+
+fn march(day: &str, hour: &str) -> String {
+    format!("2099-03-{day}T{hour}:00:00.000Z")
+}
+
+#[tokio::test]
+async fn an_occurrence_and_the_half_it_belongs_to_find_each_other_in_either_order() {
+    let app = TestApp::spawn().await;
+    for occurrence_first in [true, false] {
+        let mut owner = app.user().await;
+        let calendar = calendar_id(&mut owner, "Work").await;
+        let mut request = encrypted_event(&calendar, &march("02", "09"), &march("02", "10"));
+        request.recurrence = Some(r#"{"frequency":"weekly","interval":1}"#.into());
+        let series = create_event(&mut owner, &request).await.id.0;
+        let own = child(&mut owner, &series, "this_only", "23", "14").await;
+        let mut trashed = vec![delete(&mut owner, &own).await];
+        let half = child(&mut owner, &series, "this_and_future", "16", "09").await;
+        trashed.push(delete(&mut owner, &half).await);
+
+        if !occurrence_first {
+            trashed.reverse();
+        }
+        for trash_id in trashed {
+            restore(&mut owner, &trash_id).await;
+        }
+        let name = format!("occurrence first: {occurrence_first}");
+        assert_eq!(exceptions(&app.db, &series).await, [], "{name}");
+        assert_eq!(
+            exceptions(&app.db, &half).await,
+            [(march("23", "09"), "modified".into(), Some(own))],
+            "{name}"
+        );
+        let listed = list_events(&mut owner, &march("20", "00"), &march("28", "00")).await;
+        let listed: Vec<_> = listed
+            .events
+            .into_iter()
+            .map(|event| (event.start.0, event.parent_event_id.map(|id| id.0)))
+            .collect();
+        assert_eq!(listed, [(march("23", "14"), Some(half))], "{name}");
+    }
 }
 
 #[tokio::test]
@@ -356,19 +574,7 @@ async fn an_occurrence_edited_while_its_series_is_trashed_waits_and_is_never_lef
         )
         .await
     });
-    let blocked = "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))";
-    for attempt in 0.. {
-        let waiting: i64 = sqlx::query_scalar(blocked)
-            .bind(pid)
-            .fetch_one(&app.db)
-            .await
-            .expect("blocked queries");
-        if waiting > 0 || edit.is_finished() {
-            break;
-        }
-        assert!(attempt < 1200, "the edit never reached the series");
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    until_blocked(&app.db, pid, &edit).await;
     sqlx::query("DELETE FROM calendar_event WHERE id = $1")
         .bind(&series)
         .execute(&mut *trashing)
