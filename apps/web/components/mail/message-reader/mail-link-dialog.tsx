@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { assessMailLink, describeMailLink } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import { ConfirmationDialogContent, Dialog } from "@workspace/ui/components/ui/dialog";
@@ -7,6 +8,7 @@ export type MailLinkDialogState = { open: boolean; link: OpenedMailLink };
 
 /** The link check for a plain click in a mail; `/mail/link` asks the same for a link opened in a tab of its own. */
 export function MailLinkDialog({ state: { open, link }, onClose }: { state: MailLinkDialogState; onClose: () => void }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const { title, lines } = describeMailLink(assessMailLink(link.url, link.text));
   return (
     <Dialog
@@ -23,8 +25,13 @@ export function MailLinkDialog({ state: { open, link }, onClose }: { state: Mail
           </span>
         ))}
         details={<p className="text-xs break-all text-muted-foreground">{shownMailLinkUrl(link.url)}</p>}
+        // On Cancel, so an Enter held down on the link never opens it unread.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        }}
       >
-        <Button size="sm" variant="outline" onClick={onClose}>
+        <Button ref={cancelRef} size="sm" variant="outline" onClick={onClose}>
           Cancel
         </Button>
         <Button

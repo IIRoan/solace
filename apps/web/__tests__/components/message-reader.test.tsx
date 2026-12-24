@@ -485,6 +485,7 @@ describe("MessageReader — links", () => {
 
     click(link());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Opens example.com.");
+    expect(document.activeElement?.textContent).toBe("Cancel");
     click(button("Cancel"));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(open).not.toHaveBeenCalled();
