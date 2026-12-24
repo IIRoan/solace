@@ -6,7 +6,7 @@ import {
   startOfDay,
   startOfWeek,
 } from "date-fns";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone } from "date-fns-tz";
 
 export interface ZonedDateParts {
   year: number;
@@ -106,10 +106,7 @@ function getZonedPartsFormatter(timezone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
-export function getZonedDateParts(
-  date: Date,
-  timezone: string,
-): ZonedDateParts {
+function readZonedDateParts(date: Date, timezone: string): ZonedDateParts {
   const parts: ZonedDateParts = {
     year: 0,
     month: 0,
@@ -131,24 +128,59 @@ export function getZonedDateParts(
   return parts;
 }
 
+const DAY_MS = 86_400_000;
+const MAX_CACHED_ZONE_DAYS = 8192;
+/** Offsets by zone and UTC day; null marks a day on which the zone's clock changes. */
+const zoneDayOffsets = new Map<string, Map<number, number | null>>();
+let cachedZoneDays = 0;
+
+function readZoneOffset(time: number, timezone: string): number {
+  const { year, month, day, hours, minutes, seconds } = readZonedDateParts(new Date(time), timezone);
+  return Date.UTC(year, month - 1, day, hours, minutes, seconds) - Math.floor(time / 1000) * 1000;
+}
+
+/** How far the zone's wall clock is ahead of UTC; Intl is slow, so a day that starts and ends on one offset is read once. */
+function getZoneOffset(time: number, timezone: string): number {
+  const day = Math.floor(time / DAY_MS);
+  let offset = zoneDayOffsets.get(timezone)?.get(day);
+  if (offset === undefined) {
+    const start = readZoneOffset(day * DAY_MS, timezone);
+    offset = readZoneOffset((day + 1) * DAY_MS, timezone) === start ? start : null;
+    if (cachedZoneDays >= MAX_CACHED_ZONE_DAYS) {
+      zoneDayOffsets.clear();
+      cachedZoneDays = 0;
+    }
+    const days = zoneDayOffsets.get(timezone) ?? new Map<number, number | null>();
+    zoneDayOffsets.set(timezone, days.set(day, offset));
+    cachedZoneDays++;
+  }
+  return offset ?? readZoneOffset(time, timezone);
+}
+
+export function getZonedDateParts(date: Date, timezone: string): ZonedDateParts {
+  const time = date.getTime();
+  const wall = new Date(time + getZoneOffset(time, timezone));
+  return {
+    year: wall.getUTCFullYear(),
+    month: wall.getUTCMonth() + 1,
+    day: wall.getUTCDate(),
+    hours: wall.getUTCHours(),
+    minutes: wall.getUTCMinutes(),
+    seconds: wall.getUTCSeconds(),
+  };
+}
+
+/** Never builds a device-local date: the hour the device's own clock skips would come out an hour late. */
 export function zonedDateTimeToUtc(
   parts: Pick<ZonedDateParts, "year" | "month" | "day" | "hours" | "minutes"> & {
     seconds?: number;
   },
   timezone: string,
 ): Date {
-  return fromZonedTime(
-    new Date(
-      parts.year,
-      parts.month - 1,
-      parts.day,
-      parts.hours,
-      parts.minutes,
-      parts.seconds ?? 0,
-      0,
-    ),
-    timezone,
-  );
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hours, parts.minutes, parts.seconds ?? 0);
+  if (Number.isNaN(wall)) return new Date(Number.NaN);
+  const guess = wall - getZoneOffset(wall, timezone);
+  return new Date(wall - getZoneOffset(guess, timezone));
 }
 
 export function utcToPickerDate(utc: Date, timezone: string): Date {
@@ -157,7 +189,8 @@ export function utcToPickerDate(utc: Date, timezone: string): Date {
 }
 
 export function formatWallClockTime(date: Date, timezone: string): string {
-  return formatInTimeZone(date, timezone, "HH:mm");
+  const { hours, minutes } = getZonedDateParts(date, timezone);
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
 export function formatInUserTimezone(
@@ -464,14 +497,14 @@ export function formatInstantCalendarDayKey(
   instant: Date,
   timezone?: string | null,
 ): string {
-  return formatInTimeZone(instant, resolveTimezone(timezone), "yyyy-MM-dd");
+  return formatCalendarDayKey(utcToPickerDate(instant, resolveTimezone(timezone)));
 }
 
 export function formatInstantCalendarMonthKey(
   instant: Date,
   timezone?: string | null,
 ): string {
-  return formatInTimeZone(instant, resolveTimezone(timezone), "yyyy-MM");
+  return formatCalendarMonthKey(utcToPickerDate(instant, resolveTimezone(timezone)));
 }
 
 export function parseCalendarDayKey(value: string): Date | null {

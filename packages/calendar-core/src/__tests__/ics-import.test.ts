@@ -1,3 +1,4 @@
+import ICAL from "ical.js";
 import { buildIcsCalendar, type IcsBuildEventInput } from "@workspace/calendar-ics";
 import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import { parseIcsImport } from "../ics-import";
@@ -313,6 +314,18 @@ END:VEVENT`),
       ["host@example.com", "organizer"],
       ["guest@example.com", "attendee"],
     ]);
+  });
+
+  it("looks through the file's events once, not once per event", () => {
+    const listed = jest.spyOn(ICAL.Component.prototype, "getAllSubcomponents");
+    const event = (uid: string) =>
+      `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20260601T090000Z\r\nDTEND:20260601T100000Z\r\nSUMMARY:Review\r\nEND:VEVENT`;
+    try {
+      expect(parseIcsImport(wrap(["a", "b", "c", "d"].map(event).join("\r\n")), "UTC").events).toHaveLength(4);
+      expect(listed.mock.calls.filter(([name]) => name === "vevent")).toHaveLength(1);
+    } finally {
+      listed.mockRestore();
+    }
   });
 
   it("shows a single UTC event in the calendar's zone without moving its instant", () => {

@@ -135,7 +135,42 @@ describe("getZonedDateParts", () => {
   });
 });
 
+describe("getZonedDateParts around clock changes", () => {
+  const readWithIntl = (date: Date, timeZone: string) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
+    }).formatToParts(date);
+    const read = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    return { year: read("year"), month: read("month"), day: read("day"), hours: read("hour"), minutes: read("minute"), seconds: read("second") };
+  };
+
+  it.each([
+    ["Europe/Amsterdam", "2026-03-29T01:00:00Z"],
+    ["Europe/Amsterdam", "2026-10-25T01:00:00Z"],
+    ["Australia/Lord_Howe", "2026-10-03T15:30:00Z"],
+    ["Pacific/Chatham", "2026-04-04T14:00:00Z"],
+    ["America/St_Johns", "2010-11-07T02:31:00Z"],
+  ])("agrees with Intl to the minute in %s at %s", (timezone, change) => {
+    for (let minute = -90; minute <= 90; minute++) {
+      const date = new Date(Date.parse(change) + minute * 60_000 + 7_000);
+      expect(getZonedDateParts(date, timezone)).toEqual(readWithIntl(date, timezone));
+    }
+  });
+
+  it("refuses an invalid date", () => {
+    expect(() => getZonedDateParts(new Date(Number.NaN), "Europe/Amsterdam")).toThrow(RangeError);
+    expect(zonedDateTimeToUtc({ year: Number.NaN, month: 1, day: 1, hours: 0, minutes: 0 }, "Europe/Amsterdam").getTime()).toBeNaN();
+  });
+});
+
 describe("wall-clock to UTC conversions", () => {
+  it("keeps a time in another zone that this device's own clock skips", () => {
+    expect(new Date(2026, 2, 29, 2, 30).getHours()).toBe(3);
+    const start = zonedDateTimeToUtc({ year: 2026, month: 3, day: 29, hours: 2, minutes: 30 }, "Asia/Tokyo");
+    expect(start.toISOString()).toBe("2026-03-28T17:30:00.000Z");
+    expect(formatWallClockTime(start, "Asia/Tokyo")).toBe("02:30");
+  });
+
   it("converts wall-clock times in a configured timezone to UTC", () => {
     const calendarDay = new Date(2026, 5, 16);
     const utc = wallClockToUtc(calendarDay, 9, 30, "America/New_York");
