@@ -1,4 +1,3 @@
-import * as FileSystem from "expo-file-system/legacy";
 import {
   activateSessionData,
   closeSessionData,
@@ -12,7 +11,10 @@ import {
 } from "./mail-offline-store";
 
 const mockSecureStore: Record<string, string> = {};
-const mockFiles: Record<string, string> = {};
+const mockFiles: Record<string, Uint8Array> = {};
+const mockWrite = jest.fn(async (path: string, content: Uint8Array) => {
+  mockFiles[path] = content;
+});
 
 jest.mock("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
@@ -25,13 +27,19 @@ jest.mock("expo-secure-store", () => ({
   }),
 }));
 
+jest.mock("expo-file-system", () => ({
+  File: class {
+    readonly uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    bytes = async () => mockFiles[this.uri];
+    write = async (content: Uint8Array) => mockWrite(this.uri, content);
+  },
+}));
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
   getInfoAsync: jest.fn(async (path: string) => ({ exists: path in mockFiles })),
-  readAsStringAsync: jest.fn(async (path: string) => mockFiles[path]),
-  writeAsStringAsync: jest.fn(async (path: string, value: string) => {
-    mockFiles[path] = value;
-  }),
   deleteAsync: jest.fn(async (path: string) => {
     delete mockFiles[path];
   }),
@@ -93,7 +101,8 @@ describe("mail offline store", () => {
   it("round-trips a snapshot and never writes plaintext to disk", async () => {
     await saveMailOfflineSnapshot(snapshot());
 
-    const onDisk = Object.values(mockFiles).join("");
+    const onDisk = Buffer.concat(Object.values(mockFiles)).toString("latin1");
+    expect(onDisk.length).toBeGreaterThan(0);
     expect(onDisk).not.toContain("Quarterly salary review");
     expect(onDisk).not.toContain("Decrypted salary numbers");
     expect(onDisk).not.toContain("alice@solace.onl");
@@ -106,6 +115,14 @@ describe("mail offline store", () => {
     activateSessionData("u2");
     expect(await loadMailOfflineSnapshot("u2")).toBeNull();
     expect(Object.keys(mockFiles)).toHaveLength(0);
+  });
+
+  it("reads the mailbox again when an earlier version wrote the snapshot as text", async () => {
+    await saveMailOfflineSnapshot(snapshot());
+    for (const path of Object.keys(mockFiles)) mockFiles[path] = new TextEncoder().encode('{"version":1,"algorithm":"AES-GCM"}');
+    expect(await loadMailOfflineSnapshot("u1")).toBeNull();
+    expect(Object.keys(mockFiles)).toHaveLength(0);
+    expect(Object.keys(mockSecureStore)).toHaveLength(1);
   });
 
   it("cannot be read once its key is gone", async () => {
@@ -151,9 +168,7 @@ describe("mail offline store", () => {
     const released = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    jest
-      .mocked(FileSystem.writeAsStringAsync)
-      .mockImplementationOnce(async (path, value) => {
+    mockWrite.mockImplementationOnce(async (path, value) => {
         enter();
         await released;
         mockFiles[path] = value;

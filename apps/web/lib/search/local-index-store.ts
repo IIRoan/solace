@@ -1,17 +1,5 @@
 import { invalidatePrivateSearch } from "./private-index-lifecycle";
-import {
-  decryptSearchShard,
-  encryptSearchShard,
-  generateLocalSearchIndexKey,
-  type EncryptedSearchShard,
-} from "@workspace/calendar-core";
-
-export {
-  decryptSearchShard,
-  encryptSearchShard,
-  generateLocalSearchIndexKey,
-  type EncryptedSearchShard,
-};
+import { generateLocalSearchIndexKey } from "@workspace/calendar-core";
 
 const LOCAL_SEARCH_DB_NAME = "solace-private-search";
 const LOCAL_SEARCH_STORE_NAME = "encrypted-shards";
@@ -24,7 +12,9 @@ export type SearchShardRecord = {
   id: string;
   source: "calendar" | "mail" | "title";
   accountId: string;
-  shard: EncryptedSearchShard;
+  /** New on every save, so a tab replaces only the index it read. */
+  revision: string;
+  sealed: Uint8Array<ArrayBuffer>;
 };
 
 const stores = new Set<BrowserSearchIndexStore>();
@@ -97,7 +87,7 @@ export class BrowserSearchIndexStore {
     return this.databasePromise;
   }
 
-  private async putRecord(record: SearchShardRecord, expectedIv?: string): Promise<void> {
+  private async putRecord(record: SearchShardRecord, expectedRevision?: string): Promise<void> {
     const database = await this.getDatabase();
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(
@@ -105,12 +95,12 @@ export class BrowserSearchIndexStore {
         "readwrite",
       );
       const store = transaction.objectStore(LOCAL_SEARCH_STORE_NAME);
-      if (expectedIv === undefined) {
+      if (expectedRevision === undefined) {
         store.put(record);
       } else {
         const previous = store.get(record.id);
         previous.onsuccess = () => {
-          if (previous.result?.accountId === record.accountId && previous.result?.shard?.iv === expectedIv) store.put(record);
+          if (previous.result?.accountId === record.accountId && previous.result?.revision === expectedRevision) store.put(record);
           else transaction.abort();
         };
         transaction.onabort = () => reject(new Error("Private search index changed."));
@@ -183,8 +173,8 @@ export class BrowserSearchIndexStore {
     });
   }
 
-  put(record: SearchShardRecord, expectedIv?: string): Promise<void> {
-    return this.run(() => this.putRecord(record, expectedIv));
+  put(record: SearchShardRecord, expectedRevision?: string): Promise<void> {
+    return this.run(() => this.putRecord(record, expectedRevision));
   }
   get(id: string): Promise<SearchShardRecord | null> {
     return this.run(() => this.getRecord(id));

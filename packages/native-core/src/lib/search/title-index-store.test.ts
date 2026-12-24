@@ -12,18 +12,27 @@ import {
 } from "./title-index-store";
 import { mailToTitleIndexDocument } from "@workspace/calendar-core";
 
-const mockFiles: Record<string, string> = {};
+const mockFiles: Record<string, Uint8Array | string> = {};
+const mockWrite = jest.fn(async (path: string, content: Uint8Array) => {
+  mockFiles[path] = content;
+});
 const mockKeys: Record<string, string> = {};
+jest.mock("expo-file-system", () => ({
+  File: class {
+    readonly uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    bytes = async () => mockFiles[this.uri];
+    write = async (content: Uint8Array) => mockWrite(this.uri, content);
+  },
+}));
 jest.mock("expo-file-system/legacy", () => ({
   documentDirectory: "file:///documents/",
   cacheDirectory: "file:///cache/",
   getInfoAsync: jest.fn(async (path: string) => ({
     exists: path in mockFiles,
   })),
-  readAsStringAsync: jest.fn(async (path: string) => mockFiles[path]),
-  writeAsStringAsync: jest.fn(async (path: string, value: string) => {
-    mockFiles[path] = value;
-  }),
   deleteAsync: jest.fn(async (path: string) => {
     delete mockFiles[path];
   }),
@@ -66,6 +75,15 @@ describe("native title index storage lifecycle", () => {
     ]);
   });
 
+  it("rebuilds an index an earlier version wrote as text", async () => {
+    await saveNativeTitleIndex({ accountId: "u1", documents });
+    mockFiles["file:///cache/solace-private-title-index.json"] = new TextEncoder().encode('{"version":1,"algorithm":"AES-GCM"}');
+    expect(await loadNativeTitleIndex("u1")).toEqual([]);
+    expect(Object.keys(mockFiles)).toHaveLength(0);
+    expect(await saveNativeTitleIndex({ accountId: "u1", documents })).toBe(true);
+    expect(await loadNativeTitleIndex("u1")).toEqual(documents);
+  });
+
   it("does not create a key for an absent read", async () => {
     expect(await loadNativeTitleIndex("u1")).toEqual([]);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
@@ -94,9 +112,7 @@ describe("native title index storage lifecycle", () => {
   it("waits for a physical write before removing its file", async () => {
     const entered = deferred();
     const finish = deferred();
-    jest
-      .mocked(FileSystem.writeAsStringAsync)
-      .mockImplementationOnce(async (path, value) => {
+    mockWrite.mockImplementationOnce(async (path, value) => {
         entered.resolve();
         await finish.promise;
         mockFiles[path] = value;
