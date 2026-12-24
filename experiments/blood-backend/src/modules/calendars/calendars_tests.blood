@@ -1,0 +1,151 @@
+/// Calendars through the whole API: one default, nothing lost by a partial update, and what a deletion leaves.
+namespace solace.calendars
+
+priv fn made(app: solace.web.App, who: solace.web.Client, name: str, extra: str) -> str needs { solace.System, native.Native, std.tasks.Tasks } {
+    app.send(who, "POST", "/api/calendars", "{'encryptedName':'$name','color':'blue'$extra}").at("/id")
+}
+/// The names of the caller's calendars in listing order, the default marked with a star.
+priv fn listed(app: solace.web.App, who: solace.web.Client) -> Vec<str> needs { solace.System, native.Native, std.tasks.Tasks } {
+    let answer = app.send(who, "GET", "/api/calendars", "")
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while answer.at("/calendars/$i/id") != "null" {
+        out.push("${answer.at("/calendars/$i/encryptedName")}${if answer.at("/calendars/$i/isDefault") == "true" { "*" } else { "" }}")
+        i += 1
+    }
+    out
+}
+priv fn add_event(app: solace.web.App, who: solace.web.Client, calendar: str) -> str needs { solace.System } fails { sql.Error } {
+    let id = solace.cuid()
+    app.run(sql"""
+        INSERT INTO calendar_event (id, title, start, "end", user_id, calendar_id, updated_at) VALUES ($id, '', now(), now() + interval '1 hour', ${who.id}, $calendar, now())
+        """)?
+    id
+}
+
+test "the first calendars are stored once, with one default" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let one = r#"{"encryptedName":"a","color":"blue","isDefault":true},{"encryptedName":"b","color":"red","isDefault":true}"#
+        assert app.send(ada, "POST", "/api/calendars/defaults", "{'calendars':[$one]}").status == 200
+        assert app.send(ada, "POST", "/api/calendars/defaults", "{'calendars':[{'encryptedName':'late','color':'blue'}]}").status == 200
+        let names = listed(app, ada)
+        assert names.len() == 2 && names[0] == "a*" && names[1] == "b"
+        assert app.send(ada, "POST", "/api/calendars/defaults", "{'calendars':[]}").status == 400
+        assert app.send(ada, "POST", "/api/calendars/defaults", "{'calendars':[{'encryptedName':' ','color':'blue'}]}").at("/details/issues/0/field") != ""
+    }
+}
+
+test "an update changes only what it names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let id = made(app, ada, "old", ",'encryptionKeyVersion':2")
+        // The database drops search tokens, whoever writes them.
+        app.run(sql"UPDATE calendar SET blind_index_tokens = '[]' WHERE id = $id")?
+        let at = "/api/calendars/$id"
+        let coloured = app.send(ada, "PUT", at, "{'color':'red'}")
+        assert coloured.at("/color") == "red" && coloured.at("/encryptedName") == "old" && coloured.at("/encryptionKeyVersion") == "2" && coloured.at("/isVisible") == "true"
+        assert coloured.at("/blindIndexTokens") == "null"
+        let hidden = app.send(ada, "PUT", at, "{'isVisible':false}")
+        assert hidden.at("/isVisible") == "false" && hidden.at("/color") == "red"
+        let renamed = app.send(ada, "PUT", at, "{'encryptedName':'new','encryptionKeyVersion':3}")
+        assert renamed.at("/encryptedName") == "new" && renamed.at("/encryptionKeyVersion") == "3"
+        assert renamed.at("/color") == "red" && renamed.at("/isVisible") == "false" && renamed.at("/name") == ""
+        assert app.send(ada, "PUT", at, "{}").status == 200
+        assert app.send(ada, "PUT", at, "{'color':'mauve'}").status == 400
+        assert app.send(ada, "PUT", at, "{'encryptedName':' '}").status == 400
+        assert app.send(ada, "PUT", at, "{'name':'readable'}").status == 400
+        assert app.send(ada, "GET", "/api/calendars", "").at("/calendars/0/encryptedName") == "new"
+    }
+}
+
+test "one calendar is the default, whoever asks for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let first = made(app, ada, "first", ",'isDefault':true")
+        let second = made(app, ada, "second", ",'isDefault':true")
+        let theirs = made(app, bob, "theirs", ",'isDefault':true")
+        assert app.send(ada, "PUT", "/api/calendars/$first", "{'isDefault':true}").at("/isDefault") == "true"
+        let names = listed(app, ada)
+        assert names[0] == "first*" && names[1] == "second"
+        assert listed(app, bob)[0] == "theirs*"
+        // Many devices choosing at once still leave one.
+        let ids = [first, second]
+        let answers = std.tasks.for_n_bounded<u16>(8, 8, |i| app.send(ada, "PUT", "/api/calendars/${ids[i % 2]}", "{'isDefault':true}").status)
+        assert answers.filter({ s => s != 200 }).is_empty()
+        assert app.count(sql"SELECT 1 FROM calendar WHERE user_id = ${ada.id} AND is_default")? == 1
+        assert app.send(ada, "PUT", "/api/calendars/$theirs", "{'isDefault':true}").status == 400
+        assert app.count(sql"SELECT 1 FROM calendar WHERE id = $theirs AND is_default")? == 1
+    }
+}
+
+test "a deleted calendar passes its events and its place on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let (first, second, third) = (made(app, ada, "first", ",'isDefault':true"), made(app, ada, "second", ""), made(app, ada, "third", ""))
+        let theirs = made(app, bob, "theirs", "")
+        let (moving, dying) = (add_event(app, ada, first)?, add_event(app, ada, second)?)
+        app.run(sql"INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at) VALUES (${solace.cuid()}, $dying, now(), 'deleted', now())")?
+
+        let gone = "/api/calendars/$first?action=move_events"
+        assert app.send(ada, "DELETE", gone, "").at("/message") == "Target calendar ID is required when moving events"
+        assert app.send(ada, "DELETE", "$gone&targetCalendarId=$first", "").at("/message") == "Cannot move events to the same calendar being deleted"
+        assert app.send(ada, "DELETE", "$gone&targetCalendarId=$theirs", "").at("/message") == "Target calendar not found or access denied"
+        assert app.count(sql"SELECT 1 FROM calendar_event WHERE id = $moving AND calendar_id = $first")? == 1
+
+        let moved = app.send(ada, "DELETE", "$gone&targetCalendarId=$third", "")
+        assert moved.at("/message") == "Calendar deleted successfully. 1 events moved to target calendar." && moved.at("/eventsAffected") == "1"
+        assert app.count(sql"SELECT 1 FROM calendar_event WHERE id = $moving AND calendar_id = $third")? == 1
+        // The oldest calendar left is the default now.
+        assert listed(app, ada)[0] == "second*"
+        assert app.send(ada, "DELETE", "/api/calendars/$second", "").at("/message") == "Calendar deleted successfully. 1 events were also deleted."
+        assert app.count(sql"SELECT 1 FROM calendar_event WHERE id = $dying UNION ALL SELECT 1 FROM recurrence_exception WHERE parent_event_id = $dying")? == 0
+        assert app.send(ada, "DELETE", "/api/calendars/$third", "").at("/message") == "Cannot delete the last editable calendar. Create another calendar first."
+        assert app.send(ada, "DELETE", "/api/calendars/$theirs", "").status == 400
+        assert listed(app, ada).len() == 1 && listed(app, bob).len() == 1
+    }
+}
+
+test "calendars deleted from several devices at once leave the last one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let ids: Vec<str> = []
+        for i in 0..6 { ids.push(made(app, ada, "c$i", if i == 0 { ",'isDefault':true" } else { "" })) }
+        let answers = std.tasks.for_n_bounded<u16>(6, 6, |i| app.send(ada, "DELETE", "/api/calendars/${ids[i]}", "").status)
+        assert answers.count { s => s == 200 } == 5 && answers.count { s => s == 400 } == 1
+        assert app.count(sql"SELECT 1 FROM calendar WHERE user_id = ${ada.id} AND is_default")? == 1
+    }
+}
+
+test "feeds and the hidden invitations calendar are not edited here" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let own = made(app, ada, "own", "")
+        let (feed, staging) = (solace.cuid(), solace.cuid())
+        app.run(sql"""
+            INSERT INTO calendar (id, name, color, kind, is_sync_only, is_visible, user_id, updated_at)
+            VALUES ($feed, '', 'blue', 'subscribed', true, true, ${ada.id}, now()), ($staging, 'Invitations', 'blue', 'owned', false, false, ${ada.id}, now())
+            """)?
+        assert app.send(ada, "PUT", "/api/calendars/$feed", "{'isVisible':false}").at("/isVisible") == "false"
+        assert app.send(ada, "PUT", "/api/calendars/$feed", "{'isVisible':true,'color':'red'}").status == 400
+        assert app.send(ada, "DELETE", "/api/calendars/$feed", "").status == 400
+        assert app.send(ada, "PUT", "/api/calendars/$staging", "{'isDefault':true}").at("/message") == "The invitations calendar cannot be the default calendar."
+        // The hidden calendar is no calendar to keep, nor a place for events.
+        assert app.send(ada, "DELETE", "/api/calendars/$own", "").at("/message") == "Cannot delete the last editable calendar. Create another calendar first."
+        let other = made(app, ada, "other", "")
+        let _ = add_event(app, ada, other)?
+        assert app.send(ada, "DELETE", "/api/calendars/$other?action=move_events&targetCalendarId=$staging", "").at("/message") == "Target calendar not found or access denied"
+    }
+}

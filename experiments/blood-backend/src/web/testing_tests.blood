@@ -1,0 +1,130 @@
+/// The whole API inside a test: a request passes the guard, validation, the handler and the scratch database, without a network.
+namespace solace.web
+
+const SECRET: str = "a synthetic secret of the tests in this file"
+
+/// What a server keeps between requests, on the empty database `just test` makes.
+pub struct App {
+    pub routes: Vec<Route>, pub config: solace.Config, pub pool: sql.pg.Pool, pub memories: solace.Memories,
+    pub first_syncs: solace.subscriptions.FirstSyncs, pub mail: solace.mail.Memory,
+}
+
+/// Mail points at a closed port, so a test that needs it brings its own answers.
+priv fn test_config(database: str) -> Option<solace.Config> {
+    let variables = std.sys.EnvMap.from([
+        ("BACKEND_URL", "http://localhost:4001"), ("FRONTEND_URL", "http://localhost:4100"), ("DATABASE_URL", database.clone()), ("BETTER_AUTH_SECRET", SECRET),
+        ("EMAIL_FROM", "Solace <noreply@solace.test>"), ("STALWART_BASE_URL", "http://127.0.0.1:9"), ("STALWART_DEFAULT_DOMAIN", "solace.test"),
+    ]) ?? { return .None }
+    provide { std.sys.Env.Fixed(variables) } { .Some(solace.Config.from_env() ?? { return .None }) }
+}
+
+pub fn App.open() -> App needs { std.sys.Host } fails { sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+    assert url.contains("/solace_test_blood")
+    let pool_config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage })
+    pool_config.max_size = 8
+    let config = test_config(url) ?? { fail sql.Error.Usage }
+    let pool = sql.pg.Pool.open(pool_config)?
+    errdefer pool.close()
+    provide { sql.pg.Pooled(pool) } { let _ = solace.database.migrate("migrations") ?? 0 }
+    let mail = solace.mail.Memory.open(url)?
+    errdefer mail.close()
+    let memories = solace.Memories.new() ?? { fail sql.Error.Usage }
+    App { routes: solace.routes(false).routes, config, pool, memories, first_syncs: solace.subscriptions.FirstSyncs.open(), mail }
+}
+pub fn App.close(move a: App) needs { std.sys.Host } {
+    let App { pool, memories, first_syncs, mail, .. } = move a
+    memories.release()
+    first_syncs.release()
+    mail.close()
+    pool.close()
+}
+
+/// Real hashing takes a tenth of a second, which these tests do not need.
+layer QuickHash: solace.auth.Hasher { fn derive(text: str, salt: str) -> Vec<u8> { std.crypto.hmac_sha256(salt, text).to_vec() } }
+
+pub struct Reply { pub status: u16, pub text: str, pub cookies: Vec<str> }
+
+/// The text at a JSON pointer, or the JSON of anything else.
+pub fn Reply.at(r: Reply, path: str) -> str {
+    let value = solace.jmap.pointer(std.json.Value.parse(r.text) ?? .Null, path)
+    if value.as_str() is .Some(text) { text.clone() } else { value.encode() }
+}
+
+/// Somebody who sends requests; a guest has no cookie.
+pub struct Client { pub id: str, pub email: str, pub cookie: str }
+
+pub fn guest() -> Client { Client { id: "", email: "", cookie: "" } }
+
+/// A signed-in account with nothing in it.
+pub fn App.account(a: App) -> Client needs { solace.System } fails { sql.Error } {
+    let id = solace.cuid()
+    let email = "$id@solace.test"
+    provide { sql.pg.Pooled(a.pool), solace.auth.CookieJarOf(solace.auth.Cookies.new(a.config)) } {
+        let _ = sql"INSERT INTO \"user\" (id, name, email, email_verified, created_at, updated_at) VALUES ($id, 'Test', $email, true, now(), now())".exec()?
+        let session = solace.auth.create_session(id, false)?
+        let jar = solace.auth.CookieJar.settings()
+        let name = jar.name("session_token")
+        Client { id, email, cookie: solace.split(jar.signed(name, session.token, .None), ';')[0].clone() }
+    }
+}
+
+/// An id a client proposes for a row it creates.
+pub fn proposed_id() -> str needs { std.sys.Random } { std.enc.hex_str(solace.random_bytes(16)) }
+
+/// Sends one request as the server would hand it to a worker. In `body` a `'` stands for `"`, and an empty one sends none.
+pub fn App.send(a: App, who: Client, method: str, target: str, body: str) -> Reply needs { solace.System, native.Native, std.tasks.Tasks } {
+    let cut = std.text.find(target, "?") ?? target.len()
+    let path = target[0..cut].clone()
+    let route = best_route(a.routes, method, path) ?? { return Reply { status: 404, text: "", cookies: [] } }
+    let headers: Vec<Pair> = [Pair { name: "content-type", value: "application/json" }, Pair { name: "cookie", value: who.cookie.clone() }]
+    let cx = Context {
+        method: method.clone(), path: path.clone(), query: target[std.num.min(cut + 1, target.len())..target.len()].clone(), headers,
+        params: captures(route.path, path), body: std.bytes.of_str(std.text.replace(body, "'", "\"")), request_id: "test",
+    }
+    let answer = try { provide {
+        std.Log.Null, sql.pg.Pooled(a.pool), solace.SettingsOf(a.config), solace.auth.CookieJarOf(solace.auth.Cookies.new(a.config)), QuickHash,
+        solace.Remembering(a.memories), solace.ics.SystemZones,
+    } { provide { solace.subscriptions.Running(a.first_syncs), solace.mail.Remembered(a.mail) } { answered(mut cx, route) } } } catch { std.sys.IoError { .. } => http.Response.text(500, "no time zone files") }
+    Reply { status: answer.status, text: std.text.from_utf8_lossy(answer.body.as_bytes()), cookies: cx.set_cookies.clone() }
+}
+priv fn best_route(routes: Vec<Route>, method: str, path: str) -> Option<Route> {
+    let best: Option<Route> = .None
+    for r in routes {
+        if r.method != method || !covers(r.path, path) { continue }
+        if best is .Some(b) { if solace.split(r.path, '{').len() >= solace.split(b.path, '{').len() { continue } }
+        best = .Some(r.clone())
+    }
+    best
+}
+priv fn captures(pattern: str, path: str) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    let (names, values) = (solace.split(pattern, '/'), solace.split(path, '/'))
+    for i in 0..names.len() {
+        if !names[i].starts_with("{") { continue }
+        let value = ""
+        std.enc.push_percent_decode_lossy(mut value, values[i])
+        out.push(Pair { name: names[i][1..names[i].len() - 1].clone(), value })
+    }
+    out
+}
+
+test "a request without a session is refused before anything else" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = App.open()?
+        defer app.close()
+        assert app.send(guest(), "GET", "/api/categories", "").status == 401
+        let ada = app.account()?
+        let listed = app.send(ada, "GET", "/api/categories", "")
+        assert listed.status == 200 && listed.text == "{\"categories\":[]}"
+    }
+}
+
+/// How many rows a query finds.
+pub fn App.count(a: App, query: sql.Query) -> i64 needs { solace.System } fails { sql.Error } {
+    provide { sql.pg.Pooled(a.pool) } { sql"SELECT count(*) FROM ($query) AS found".scalar<i64>()? }
+}
+/// Changes rows no route can.
+pub fn App.run(a: App, query: sql.Query) needs { solace.System } fails { sql.Error } {
+    provide { sql.pg.Pooled(a.pool) } { let _ = query.exec()? }
+}
