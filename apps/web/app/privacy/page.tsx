@@ -236,6 +236,11 @@ export default function PrivacyPage() {
               without activity. Active apps renew their registration.
             </li>
             <li>
+              A masked address is deleted when you delete it. Its random name
+              stays on a list of used names, without saying whose it was, so
+              nobody else is ever given it.
+            </li>
+            <li>
               Mail is deleted after 30 days in Trash or Spam. The mail server
               keeps delivery traces, which include IP and email addresses, for
               30 days and records of sent messages for 8 days.
@@ -342,7 +347,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 23 December 2026.</p>
+      <p className="mt-2">Last updated 24 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller

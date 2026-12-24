@@ -1,10 +1,14 @@
 //! Mailbox lifecycle uses the provisioner; account-scoped keys and settings use the owner bearer through the backend gate.
 
+use std::collections::BTreeSet;
+
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 use super::gate::StalwartGate;
+use crate::addresses::is_masked_local_part;
+use crate::db::entities::mail_directory_entry;
 use crate::state::AppState;
 
 /// The registry capabilities; mail capabilities are never requested with the provisioning token.
@@ -975,6 +979,60 @@ impl<'a> Admin<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Makes `wanted` the only masked addresses among this mailbox's aliases; the operator's own aliases stay.
+    pub async fn set_masked_aliases(
+        &self,
+        mailbox: &mail_directory_entry::Model,
+        wanted: &BTreeSet<&str>,
+    ) -> Result<(), AdminError> {
+        let id = mailbox.stalwart_account_id.as_str();
+        let account = self.account(id).await?;
+        if str_field(&account, "name") != Some(mailbox.local_part.as_str())
+            || str_field(&account, "domainId") != Some(mailbox.stalwart_domain_id.as_str())
+        {
+            return Err(AdminError::PolicyDrift);
+        }
+        let (masked, kept): (Vec<&Value>, Vec<&Value>) = account["aliases"]
+            .as_object()
+            .into_iter()
+            .flat_map(Map::values)
+            .partition(|alias| {
+                str_field(alias, "domainId") == Some(mailbox.stalwart_domain_id.as_str())
+                    && str_field(alias, "name").is_some_and(is_masked_local_part)
+            });
+        let current: BTreeSet<&str> = masked
+            .iter()
+            .filter(|alias| alias["enable"] == json!(true))
+            .filter_map(|alias| str_field(alias, "name"))
+            .collect();
+        if masked.len() == wanted.len() && current == *wanted {
+            return Ok(());
+        }
+        let made = wanted.iter().map(|name| {
+            json!({"enable": true, "name": name, "domainId": mailbox.stalwart_domain_id, "description": null})
+        });
+        let aliases: Map<String, Value> = kept
+            .into_iter()
+            .cloned()
+            .chain(made)
+            .enumerate()
+            .map(|(index, alias)| (index.to_string(), alias))
+            .collect();
+        let result = self
+            .call(
+                "x:Account/set",
+                json!({"update": {id: {"aliases": aliases}}}),
+                "c1",
+            )
+            .await?;
+        acknowledged(
+            &result,
+            id,
+            "Stalwart alias update failed.",
+            "Stalwart alias update was not acknowledged.",
+        )
     }
 
     pub async fn managed_accounts(&self, marker: &str) -> Result<Vec<Value>, AdminError> {

@@ -2,26 +2,12 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   nextMaskedAddressExpiry,
-  type JmapSession,
   type MaskedAddress,
   type MaskedAddressDraft,
-  type MaskedAddressExpiry,
 } from "@workspace/calendar-core";
-import type { JmapMailClient } from "./jmap-mail-client";
+import type { MaskedAddressesClient, NewMaskedAddress } from "./masked-addresses-client";
 
 const NO_ADDRESSES: MaskedAddress[] = [];
-
-type Connection = {
-  client: Pick<
-    JmapMailClient,
-    | "getMaskedAddresses"
-    | "createMaskedAddress"
-    | "setMaskedAddressEnabled"
-    | "updateMaskedAddressDetails"
-    | "deleteMaskedAddress"
-  >;
-  session: JmapSession;
-};
 
 /** The time to measure expiry against, moved on when the next address expires, with or without a connection. */
 function useExpiryClock(addresses: MaskedAddress[], readAt: number): number {
@@ -37,11 +23,11 @@ function useExpiryClock(addresses: MaskedAddress[], readAt: number): number {
 }
 
 /** The account's masked addresses with their labels opened; the list stays in memory only. */
-export function useMaskedAddresses(connection: Connection | null, queryKey: QueryKey) {
+export function useMaskedAddresses(client: MaskedAddressesClient | null, queryKey: QueryKey) {
   const queryClient = useQueryClient();
   const connected = () => {
-    if (!connection) throw new Error("Mail is not ready yet.");
-    return connection;
+    if (!client) throw new Error("Mail is not ready yet.");
+    return client;
   };
   const refresh = () => queryClient.invalidateQueries({ queryKey, exact: true });
   // The server may have made the change before the answer was lost; the error doesn't wait for the list.
@@ -55,48 +41,44 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
 
   const query = useQuery({
     queryKey,
-    queryFn: () => {
-      const { client, session } = connected();
-      return client.getMaskedAddresses(session);
-    },
-    enabled: connection !== null,
+    queryFn: () => connected().list(),
+    enabled: client !== null,
   });
   const addresses = query.data ?? NO_ADDRESSES;
   const now = useExpiryClock(addresses, query.dataUpdatedAt);
   const create = useMutation({
-    mutationFn: async (input: MaskedAddressDraft & { expiry: MaskedAddressExpiry }) => {
-      const { client, session } = connected();
-      return client.createMaskedAddress(session, input);
-    },
+    mutationFn: async (input: NewMaskedAddress) => connected().create(input),
     // Waits for the list, because only the server knows the address it made.
     onSuccess: refresh,
     onError: refreshAfterFailure,
   });
   const setEnabled = useMutation({
+    // One after another and shown with its turn, so a failure puts back what was on screen before it.
+    scope: { id: "masked-address-switch" },
+    // Offline it fails at once instead of waiting while the switch already shows the change.
+    networkMode: "always",
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) => {
-      const { client, session } = connected();
-      await client.setMaskedAddressEnabled(session, id, enabled);
-    },
-    onMutate: async ({ id, enabled }) => {
       await queryClient.cancelQueries({ queryKey, exact: true });
+      const shown = queryClient.getQueryData<MaskedAddress[]>(queryKey)?.find((entry) => entry.id === id);
       patchEnabled(id, enabled);
-    },
-    onError: (_error, { id, enabled }) => patchEnabled(id, !enabled),
-    onSettled: refresh,
-  });
-  const updateDetails = useMutation({
-    mutationFn: async ({ address, draft }: { address: MaskedAddress; draft: MaskedAddressDraft }) => {
-      const { client, session } = connected();
-      await client.updateMaskedAddressDetails(session, address, draft);
+      await connected()
+        .setEnabled(id, enabled)
+        .catch((error: unknown) => {
+          patchEnabled(id, shown?.enabled ?? !enabled);
+          throw error;
+        });
     },
     onSuccess: refresh,
     onError: refreshAfterFailure,
   });
+  const updateDetails = useMutation({
+    mutationFn: async ({ address, draft }: { address: MaskedAddress; draft: MaskedAddressDraft }) =>
+      connected().updateDetails(address, draft),
+    onSuccess: refresh,
+    onError: refreshAfterFailure,
+  });
   const remove = useMutation({
-    mutationFn: async (id: string) => {
-      const { client, session } = connected();
-      await client.deleteMaskedAddress(session, id);
-    },
+    mutationFn: async (id: string) => connected().remove(id),
     onSuccess: async (_result, id) => {
       await queryClient.cancelQueries({ queryKey, exact: true });
       patch((addresses) => addresses.filter((entry) => entry.id !== id));

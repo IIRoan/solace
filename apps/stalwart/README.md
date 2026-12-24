@@ -35,7 +35,7 @@ Run `bun apps/stalwart/tests/probe-mail-filters.mts` the same way before changin
 
 ## Masked addresses
 
-Every account makes and manages its own masked addresses (`x:MaskedEmail`), without administrator or provisioner rights. Stalwart allows five per account unless `maxMaskedAddresses` on the `Email` settings object says otherwise. It refuses mail to an address that is off, expired or deleted, and deleting the account deletes its addresses. An auto-reply to mail at a masked address comes from that address. Do not give a mail domain a catch-all address: mail to an expired masked address would reach it. `bun apps/stalwart/tests/probe-mail-addresses.mts --assert` checks this, and sending from plus addresses, against the built test image.
+Masked addresses are ordinary aliases of the owner's account, which the API sets with the provisioner role (`aliases` in `x:Account/set`). Stalwart refuses mail to one that is off, expired or deleted, because the API removed the alias, and it refuses an alias another account already has. Deleting the account deletes its aliases. An auto-reply to mail at a masked address comes from that address. The API manages every alias on the mail domain shaped like `k7qd.maple` and keeps the others. It writes an account's whole alias list back, and `x:Account/set` ignores `ifInState`, so an alias you add by hand in that same moment can be lost. Do not give a mail domain a catch-all address: mail to an expired masked address would reach it. `bun apps/stalwart/tests/probe-mail-addresses.mts --assert` checks this, and sending from plus addresses, against the built test image.
 
 ## Configuration and rollout
 

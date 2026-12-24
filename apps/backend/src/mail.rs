@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod maintenance;
+pub mod masked;
 pub mod proxy;
 pub mod push;
 pub(crate) mod queries;

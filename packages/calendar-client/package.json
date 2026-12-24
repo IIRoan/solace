@@ -34,6 +34,7 @@
     "./use-event-trash": "./src/use-event-trash.ts",
     "./use-lists": "./src/use-lists.ts",
     "./use-sender-logo": "./src/use-sender-logo.ts",
+    "./masked-addresses-client": "./src/masked-addresses-client.ts",
     "./use-masked-addresses": "./src/use-masked-addresses.ts",
     "./use-scheduled-mail-sends": "./src/use-scheduled-mail-sends.ts",
     "./use-categories": "./src/use-categories.ts",

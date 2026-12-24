@@ -18,6 +18,8 @@ pub use super::list_share_invite::Entity as ListShareInvite;
 pub use super::list_share_member::Entity as ListShareMember;
 pub use super::mail_directory_entry::Entity as MailDirectoryEntry;
 pub use super::mail_jmap_sync_state::Entity as MailJmapSyncState;
+pub use super::mail_masked_address::Entity as MailMaskedAddress;
+pub use super::mail_masked_address_name::Entity as MailMaskedAddressName;
 pub use super::mail_policy_monitor::Entity as MailPolicyMonitor;
 pub use super::mail_vault_backup::Entity as MailVaultBackup;
 pub use super::notification_job::Entity as NotificationJob;

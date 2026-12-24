@@ -157,7 +157,9 @@ function deliveredMaskedAddress(
   if (sentByUser) return null;
   // To and Cc can name someone else's masked address, or leave out the one a Bcc or a list used.
   const original = getOriginalRecipient(message);
-  if (original !== undefined) return isMaskedMailAddress(original) ? original : null;
+  const reached = original || getDeliveredToAddresses(message)[0]?.email?.trim().toLowerCase();
+  if (isMaskedMailAddress(reached)) return reached ?? null;
+  if (original !== undefined) return null;
   const recipients = [...(message.to ?? []), ...(message.cc ?? [])].flatMap(
     (recipient) => recipient.email?.trim().toLowerCase() || [],
   );

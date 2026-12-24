@@ -492,9 +492,7 @@ export class StalwartJmapClient extends JmapMailClient {
       this.getMethodResult<{ state?: string }>(envelope, "Mailbox/get").state,
       cipher,
     );
-    const identities =
-      this.getMethodResult<{ list?: JmapIdentity[] }>(envelope, "Identity/get")
-        .list ?? [];
+    const identities = this.readIdentities(envelope);
 
     return {
       accountSettings,

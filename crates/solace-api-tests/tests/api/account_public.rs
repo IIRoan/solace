@@ -42,6 +42,10 @@ async fn email_availability_normalizes_and_explains() {
             json!({"email": "No-Reply", "localPart": "no-reply", "domain": domain, "normalizedEmail": format!("no-reply@{domain}"), "available": false, "code": "reserved", "message": "That email address is reserved."}),
         ),
         (
+            "K7qd.maple".into(),
+            json!({"email": "K7qd.maple", "localPart": "k7qd.maple", "domain": domain, "normalizedEmail": format!("k7qd.maple@{domain}"), "available": false, "code": "reserved", "message": "That email address is reserved."}),
+        ),
+        (
             "bad handle!".into(),
             json!({"email": "bad handle!", "localPart": "bad handle!", "domain": domain, "normalizedEmail": "bad handle!", "available": false, "code": "invalid_email", "message": "Use only lowercase letters, numbers, dots, underscores, and hyphens in your Solace email."}),
         ),
@@ -324,6 +328,10 @@ async fn claims_refuse_reserved_taken_and_missing_emails() {
             "That email address already has an account.",
         ),
         ("   ".to_owned(), "A Solace email is required."),
+        (
+            format!("k7qd.maple@{}", app.env.mail_domain),
+            "That email address is reserved.",
+        ),
     ];
     for (email, reason) in cases {
         let body = ok(agent

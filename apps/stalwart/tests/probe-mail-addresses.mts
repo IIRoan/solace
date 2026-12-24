@@ -1,5 +1,4 @@
-/** Probe sending from plus addresses and the life of masked addresses, as ordinary accounts on fresh, outbound-isolated Stalwart containers. */
-import { setTimeout as sleep } from "node:timers/promises";
+/** Probe sending from plus addresses as ordinary accounts, and the aliases the API uses as masked addresses, on fresh, outbound-isolated Stalwart containers. */
 import { parseArgs } from "node:util";
 
 import {
@@ -10,31 +9,22 @@ import {
   type JmapRequest,
   type OutgoingJmapMessage,
 } from "../../../packages/calendar-core/src/mail-jmap-email-set.ts";
-import {
-  buildMaskedAddressCreateCalls,
-  buildMaskedAddressDestroyCall,
-  buildMaskedAddressGetCall,
-  buildMaskedAddressUpdateCall,
-  MASKED_ADDRESS_USING,
-} from "../../../packages/calendar-core/src/mail-masked-addresses.ts";
 import { isMaskedMailAddress } from "../../../packages/calendar-core/src/mail-sender.ts";
 import { getOriginalRecipient, type MailSimpleLoginFields } from "../../../packages/calendar-core/src/mail-simplelogin.ts";
-import { MASKED_REPLY_KEYWORD } from "../../../packages/calendar-core/src/mail-reply-identity.ts";
-import type { JmapMethodCallLike } from "../../../packages/calendar-core/src/mail-server-policy.ts";
+import { MASKED_REPLY_KEYWORD, receivedMaskedAddress } from "../../../packages/calendar-core/src/mail-reply-identity.ts";
 import { CORE, getSession, jmapClient, MAIL, PASSWORD, waitUntil, withTarget } from "./probe-subject-search.mts";
 
 const SUBMISSION = "urn:ietf:params:jmap:submission";
 const VACATION = "urn:ietf:params:jmap:vacationresponse";
-const LIMIT = 100;
-const EXPIRES_IN_MS = 12_000;
 const SCHEDULED_IN_MS = 4_000;
 const ALEX = "alex@solace.test";
 const MIRA = "mira@solace.test";
+const MASKED = "k7qd.maple";
+const KEPT = "b4rn.river";
 
-type Masked = { id: string; email: string; enable: boolean; expiresAt: string | null };
 type Message = MailSimpleLoginFields & {
   subject: string;
-  from: { email: string }[];
+  from: { name?: string | null; email: string }[];
   to: { email: string }[];
   keywords: Record<string, boolean>;
   "header:Return-Path:asRaw": string;
@@ -48,12 +38,7 @@ const MESSAGE_PROPERTIES = [
   "header:Delivered-To:asAddresses:all",
   "header:X-Original-To:asAddresses:all",
 ];
-type SetResult = {
-  created?: Record<string, { id: string }>;
-  updated?: Record<string, unknown>;
-  destroyed?: string[];
-  notCreated?: Record<string, { type: string }>;
-};
+type SetResult = { updated?: Record<string, unknown>; notUpdated?: Record<string, { type: string }> };
 
 async function openMailbox(base: string, user: string) {
   const session = await getSession(base, user);
@@ -124,16 +109,11 @@ async function openMailbox(base: string, user: string) {
       return status?.delivered === "no" && status.smtpReply.startsWith("550 5.1.1");
     });
   };
-  const masked = async <T,>(...calls: JmapMethodCallLike[]) => {
-    const { methodResponses } = await request(MASKED_ADDRESS_USING, calls);
-    return methodResponses?.[0]?.[1] as T;
-  };
-  const maskedList = async () => (await masked<{ list: Masked[] }>(buildMaskedAddressGetCall(accountId))).list;
   const identityEmails = async () => {
     const [{ list }] = await jmap(["Identity/get", { accountId }]);
     return list.map(({ email }) => email);
   };
-  return { accountId, identityId, mailbox, request, send, messages, received, masked, maskedList, identityEmails, refused };
+  return { accountId, identityId, mailbox, request, send, messages, received, identityEmails, refused };
 }
 
 type Mailbox = Awaited<ReturnType<typeof openMailbox>>;
@@ -184,76 +164,45 @@ async function probePlusAddresses(alex: Mailbox, mira: Mailbox) {
   };
 }
 
-async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, deleteAlex: () => Promise<unknown>) {
-  const create = (expiresInMs?: number) => {
-    const calls = buildMaskedAddressCreateCalls(alex.accountId, {
-      sealedDetails: "enc1.sealed",
-      expiry: expiresInMs ? "day" : "never",
-      now: Date.now() - (expiresInMs ? 86_400_000 - expiresInMs : 0),
-    });
-    return alex.masked<SetResult>(...calls);
-  };
-  const plain = (await create()).created?.new?.id ?? "";
-  const expiring = (await create(EXPIRES_IN_MS)).created?.new?.id ?? "";
-  const expiresBy = Date.now() + EXPIRES_IN_MS + 1_500;
-  const list = await alex.maskedList();
-  const address = list.find(({ id }) => id === plain)?.email ?? "";
-  const expiringAddress = list.find(({ id }) => id === expiring)?.email ?? "";
-  const enable = (enabled: boolean) => alex.masked<SetResult>(buildMaskedAddressUpdateCall(alex.accountId, plain, { enabled }));
+type Operator = {
+  setAliases: (accountId: string, names: string[]) => Promise<SetResult>;
+  deleteAccount: (accountId: string) => Promise<unknown>;
+};
 
+/** Sets aliases as `set_masked_aliases` in the API does. */
+async function probeMaskedAddresses(alex: Mailbox, mira: Mailbox, { setAliases, deleteAccount }: Operator) {
+  const address = `${MASKED}@solace.test`;
+  const kept = `${KEPT}@solace.test`;
+  await setAliases(alex.accountId, [MASKED, KEPT]);
   await mira.send("masked on", address);
   await mira.send("masked by bcc", MIRA, { bcc: [address] });
-  await mira.send("expiring on", expiringAddress);
   const delivered = await alex.received("masked on");
   const blind = await alex.received("masked by bcc");
-  await alex.received("expiring on");
-  await enable(false);
-  const disabledRefused = await mira.refused("masked off", address);
-  const others = await mira.masked<{ list?: Masked[]; type?: string }>(buildMaskedAddressGetCall(alex.accountId));
-  const taken = await mira.masked<SetResult>(buildMaskedAddressDestroyCall(mira.accountId, plain));
-  const asSender = await alex
-    .send("from masked", MIRA, { fromEmail: address, identityId: `${alex.identityId}+x` })
-    .then(() => "sent", (error: Error) => error.message);
+  const identities = await alex.identityEmails();
+  const own = [{ email: ALEX }];
+  const taken = await Promise.all(["alex", MASKED].map((name) => setAliases(mira.accountId, [name])));
 
-  await sleep(Math.max(0, expiresBy - Date.now()));
-  const expiredRefused = await mira.refused("expiring off", expiringAddress);
-  await enable(true);
+  await setAliases(alex.accountId, [KEPT]);
+  const offRefused = await mira.refused("masked off", address);
   await alex.request([CORE, VACATION], [
     ["VacationResponse/set", { accountId: alex.accountId, update: { singleton: { isEnabled: true, subject: "Away", textBody: "Probe." } } }, "0"],
   ]);
-  await mira.send("masked on again", address);
-  await alex.received("masked on again");
+  await mira.send("masked still on", kept);
+  await alex.received("masked still on");
   const autoReply = await mira.received("Away");
-
-  const room = LIMIT - (await alex.maskedList()).length;
-  const fill = await alex.masked<SetResult>([
-    "x:MaskedEmail/set",
-    { accountId: alex.accountId, create: Object.fromEntries(Array.from({ length: room }, (_, index) => [`f${index}`, {}])) },
-    "c1",
-  ]);
-  const over = await create();
-  const removed = await alex.masked<SetResult>(buildMaskedAddressDestroyCall(alex.accountId, plain));
-  const deletedRefused = await mira.refused("masked deleted", address);
-  const last = (await alex.maskedList()).find(({ enable: on, expiresAt }) => on && !expiresAt)?.email ?? "";
-  await mira.send("before account deletion", last);
-  await alex.received("before account deletion");
   const subjects = (await alex.messages("inbox")).map(({ subject }) => subject);
 
-  await deleteAlex();
-  const accountDeletionEndsThem = await mira.refused("account deleted", last);
+  await deleteAccount(alex.accountId);
   return {
-    clientRecognisesAddress: isMaskedMailAddress(address) && isMaskedMailAddress(expiringAddress),
+    clientRecognisesAddress: isMaskedMailAddress(address) && isMaskedMailAddress(kept),
     toNamesMaskedAddress: delivered.to[0]?.email === address,
-    serverNotesMaskedAddress: getOriginalRecipient(blind) === address && getOriginalRecipient(delivered) === address,
-    disabledNotDelivered: disabledRefused && !subjects.includes("masked off"),
-    expiredNotDelivered: expiredRefused && !subjects.includes("expiring off"),
-    deletedNotDelivered: deletedRefused && !subjects.includes("masked deleted"),
-    privateToTheAccount: others.list === undefined && !taken.destroyed?.length,
-    autoReplyHidesTheMailbox: autoReply.from[0]?.email === address && autoReply["header:Return-Path:asRaw"].trim() !== `<${ALEX}>`,
-    cannotSend: asSender.includes("won't send from"),
-    limitEnforced: Object.keys(fill.created ?? {}).length === room && over.notCreated?.new?.type === "overQuota",
-    deletable: removed.destroyed?.includes(plain) ?? false,
-    accountDeletionEndsThem,
+    clientFindsTheAddressOfABlindCopy: receivedMaskedAddress(own, blind) === address && receivedMaskedAddress(own, delivered) === address,
+    // Solace leaves these out of From, so this only says whether that is still needed.
+    everyAliasIsAnIdentity: [ALEX, address, kept].every((email) => identities.includes(email)),
+    noOneElseCanHaveIt: taken.every(({ notUpdated }) => notUpdated?.[mira.accountId]?.type === "primaryKeyViolation"),
+    offNotDelivered: offRefused && !subjects.includes("masked off"),
+    autoReplyHidesTheMailbox: autoReply.from[0]?.email === kept && !autoReply.from[0].name && autoReply["header:Return-Path:asRaw"].trim() !== `<${ALEX}>`,
+    accountDeletionEndsThem: await mira.refused("account deleted", kept),
   };
 }
 
@@ -264,14 +213,15 @@ const { values } = parseArgs({
   },
 });
 const passed = await withTarget(values.image, async ({ base }) => {
-  const admin = jmapClient(base, [CORE, ...MASKED_ADDRESS_USING], "admin");
+  const admin = jmapClient(base, [CORE, "urn:stalwart:jmap"], "admin");
   const [{ list: domains }] = await admin(["x:Domain/get", { ids: null }]);
   const domainId = domains.find(({ name }) => name === "solace.test")?.id ?? "";
-  // Production has no catch-all; the test domain's would accept mail to a masked address that expired.
+  // Production has no catch-all; the test domain's would accept mail to a masked address that is off.
   await admin(["x:Domain/set", { update: { [domainId]: { catchAllAddress: null } } }]);
   const account = (name: string) => ({
     "@type": "User",
     name,
+    description: `The real ${name}`,
     domainId,
     roles: { "@type": "User" },
     credentials: { 0: { "@type": "Password", secret: PASSWORD } },
@@ -279,7 +229,14 @@ const passed = await withTarget(values.image, async ({ base }) => {
   await admin(["x:Account/set", { create: { alex: account("alex"), mira: account("mira") } }]);
   const [alex, mira] = await Promise.all([openMailbox(base, ALEX), openMailbox(base, MIRA)]);
   const plus = await probePlusAddresses(alex, mira);
-  const masked = await probeMaskedAddresses(alex, mira, () => admin(["x:Account/set", { destroy: [alex.accountId] }]));
+  const masked = await probeMaskedAddresses(alex, mira, {
+    setAliases: async (accountId, names) => {
+      const aliases = Object.fromEntries(names.map((name, index) => [index, { enable: true, name, domainId, description: null }]));
+      const [result] = await admin(["x:Account/set", { update: { [accountId]: { aliases } } }]);
+      return result as SetResult; // The one call above.
+    },
+    deleteAccount: (accountId) => admin(["x:Account/set", { destroy: [accountId] }]),
+  });
   console.log(JSON.stringify({ plus, masked }, null, 2));
   return [...Object.values(plus), ...Object.values(masked)].every(Boolean);
 });

@@ -43,6 +43,8 @@ pub enum AppError {
     Forbidden(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("This account has the most masked addresses it can have.")]
+    MaskedAddressLimit,
     #[error("{message}")]
     RateLimited { message: String, retry_after: u64 },
     #[error("{message}")]
@@ -96,6 +98,7 @@ impl AppError {
             Self::AccountNotFound => ErrorCode::AccountNotFound,
             Self::Forbidden(_) => ErrorCode::Forbidden,
             Self::Conflict(_) => ErrorCode::Conflict,
+            Self::MaskedAddressLimit => ErrorCode::MaskedAddressLimit,
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::Upstream { .. } => ErrorCode::UpstreamService,
             Self::Unavailable => ErrorCode::ServiceUnavailable,
@@ -116,7 +119,7 @@ impl AppError {
                 (StatusCode::NOT_FOUND, "Not Found")
             }
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "Forbidden"),
-            Self::Conflict(_) => (StatusCode::CONFLICT, "Conflict"),
+            Self::Conflict(_) | Self::MaskedAddressLimit => (StatusCode::CONFLICT, "Conflict"),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests"),
             Self::Upstream { status, .. } => (*status, "Upstream Service Error"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
@@ -393,6 +396,13 @@ mod tests {
                 "Validation Error",
                 "Duplicate notification configurations are not allowed",
                 "DUPLICATE_REMINDERS",
+            ),
+            (
+                AppError::MaskedAddressLimit,
+                409,
+                "Conflict",
+                "This account has the most masked addresses it can have.",
+                "MASKED_ADDRESS_LIMIT",
             ),
         ];
         for (error, status, label, message, code) in cases {
