@@ -29,14 +29,9 @@ pub fn request(using: [str], move calls: Vec<std.json.Value>) -> str {
 
 /// The value at a JSON pointer such as `/created/s1/id`, or null.
 pub fn pointer(value: std.json.Value, path: str) -> std.json.Value {
-    if path.is_empty() { return value.clone() }
-    let end = std.text.find(path[1..path.len()], "/") ?? path.len() - 1
-    let step = path[1..end + 1].clone()
-    let rest = path[end + 1..path.len()].clone()
-    if value is .List { .. } { return pointer(value.at_view(std.num.parse_u64(step) ?? { return .Null }) ?? { return .Null }, rest) }
-    pointer(value.get_view(step) ?? { return .Null }, rest)
+    let .Some(found) = solace.pointer(value, path) else { return .Null }
+    found.to_owned()
 }
-pub fn text_at(value: std.json.Value, path: str) -> Option<str> { pointer(value, path).as_str() }
 
 /// The items of a list, none for anything else.
 pub fn items(value: std.json.Value) -> Vec<std.json.Value> {
@@ -85,7 +80,7 @@ pub fn with_field(object: std.json.Value, name: str, value: Option<std.json.Valu
 /// The arguments of the first response to `method`.
 pub fn result(envelope: std.json.Value, method: str) -> Option<std.json.Value> {
     for response in items(pointer(envelope, "/methodResponses")) {
-        if text_at(response, "/0") == .Some(method.clone()) { return .Some(pointer(response, "/1")) }
+        if solace.text_at(response, "/0") == .Some(method.clone()) { return .Some(pointer(response, "/1")) }
     }
     .None
 }

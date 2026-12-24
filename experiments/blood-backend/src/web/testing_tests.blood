@@ -10,7 +10,7 @@ pub struct App {
 }
 
 /// Pictures go to the local bucket; mail points at a closed port, so a test that needs it brings its own answers.
-priv fn test_config(database: str) -> Option<solace.Config> {
+pub fn test_config(database: str) -> Option<solace.Config> {
     let variables = std.sys.EnvMap.from([
         ("BACKEND_URL", "http://localhost:4001"), ("FRONTEND_URL", "http://localhost:4100"), ("DATABASE_URL", database.clone()), ("BETTER_AUTH_SECRET", SECRET),
         ("EMAIL_FROM", "Solace <noreply@solace.test>"), ("STALWART_BASE_URL", "http://127.0.0.1:9"), ("STALWART_DEFAULT_DOMAIN", "solace.test"),

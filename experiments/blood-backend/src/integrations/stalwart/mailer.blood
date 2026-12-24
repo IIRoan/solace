@@ -24,7 +24,7 @@ pub fn submit(mailer: solace.Mailer, to: str, message: solace.email.Message) -> 
         discard_unsent(mailer, session, answer)
         fail Failed { reason }
     }
-    solace.jmap.text_at(method_result(answer, "EmailSubmission/set")?, "/created/s1/id") ?? { fail Failed { reason: "Stalwart did not queue the message for delivery" } }
+    solace.text_at(method_result(answer, "EmailSubmission/set")?, "/created/s1/id") ?? { fail Failed { reason: "Stalwart did not queue the message for delivery" } }
 }
 
 priv fn mail_request(mailer: solace.Mailer, method: http.Method, url: str) -> http.ClientRequest fails { Failed } {
@@ -56,11 +56,11 @@ pub fn read_session(document: std.json.Value, base: str) -> Option<Session> {
     let accounts = solace.jmap.entries(solace.jmap.pointer(document, "/accounts"))
     let first: Option<str> = if accounts.is_empty() { .None } else { .Some(accounts[0].0.clone()) }
     let primary = solace.jmap.pointer(document, "/primaryAccounts")
-    let mail_account = solace.jmap.text_at(primary, "/$MAIL") ?? solace.jmap.text_at(primary, "/urn:stalwart:jmap") ?? first ?? { return .None }
+    let mail_account = solace.text_at(primary, "/$MAIL") ?? solace.text_at(primary, "/urn:stalwart:jmap") ?? first ?? { return .None }
     .Some(Session {
-        api_url: on_origin(solace.jmap.text_at(document, "/apiUrl"), base),
-        upload_url: on_origin(solace.jmap.text_at(document, "/uploadUrl"), base),
-        submission_account: solace.jmap.text_at(primary, "/$SUBMISSION") ?? mail_account.clone(),
+        api_url: on_origin(solace.text_at(document, "/apiUrl"), base),
+        upload_url: on_origin(solace.text_at(document, "/uploadUrl"), base),
+        submission_account: solace.text_at(primary, "/$SUBMISSION") ?? mail_account.clone(),
         mail_account,
     })
 }
@@ -109,13 +109,13 @@ priv fn send_context(mailer: solace.Mailer, session: Session) -> (str, str) need
 /// A mailbox by role, else by name, in any case.
 pub fn pick_mailbox(mailboxes: Vec<std.json.Value>, role: str) -> Option<str> {
     for key in ["/role", "/name"] {
-        for m in mailboxes { if std.text.lower(solace.jmap.text_at(m, key) ?? "") == role { return solace.jmap.text_at(m, "/id") } }
+        for m in mailboxes { if std.text.lower(solace.text_at(m, key) ?? "") == role { return solace.text_at(m, "/id") } }
     }
     .None
 }
 pub fn pick_identity(identities: Vec<std.json.Value>, from: str) -> Option<str> {
     let wanted = std.text.lower(solace.trim(from))
-    for i in identities { if std.text.lower(solace.trim(solace.jmap.text_at(i, "/email") ?? "")) == wanted { return solace.jmap.text_at(i, "/id") } }
+    for i in identities { if std.text.lower(solace.trim(solace.text_at(i, "/email") ?? "")) == wanted { return solace.text_at(i, "/id") } }
     .None
 }
 
@@ -128,7 +128,7 @@ priv fn upload(mailer: solace.Mailer, session: Session, a: solace.email.Attachme
     let answer = answer_to(request.with_header("content-type", media) ?? { fail Failed { reason: "An attachment has an unusable content type" } })?
     if !answer.is_ok() { fail Failed { reason: "Stalwart blob upload failed (${answer.status})" } }
     let uploaded = solace.jmap.body(answer)
-    let blob = solace.jmap.text_at(uploaded, "/blobId") ?? { fail Failed { reason: "Stalwart blob upload did not return a blobId" } }
+    let blob = solace.text_at(uploaded, "/blobId") ?? { fail Failed { reason: "Stalwart blob upload did not return a blobId" } }
     let size = solace.jmap.pointer(uploaded, "/size").as_u64() ?? a.content.len()
     solace.jmap.object([
         ("blobId", solace.jmap.text(blob)), ("type", solace.jmap.text(kind)), ("name", solace.jmap.text(a.filename)),
@@ -177,8 +177,8 @@ priv fn body_part(id: str, kind: str) -> std.json.Value {
 pub fn refusal(envelope: std.json.Value, context: str, queued: bool) -> Option<str> {
     let checked: u64 = 0
     for response in solace.jmap.items(solace.jmap.pointer(envelope, "/methodResponses")) {
-        let name = solace.jmap.text_at(response, "/0") ?? ""
-        if queued && name == "Email/set" && solace.jmap.text_at(response, "/2") == .Some("c2") { continue }
+        let name = solace.text_at(response, "/0") ?? ""
+        if queued && name == "Email/set" && solace.text_at(response, "/2") == .Some("c2") { continue }
         checked += 1
         let result = solace.jmap.pointer(response, "/1")
         if name == "error" { return .Some(failed_during(context, result)) }
@@ -191,7 +191,7 @@ pub fn refusal(envelope: std.json.Value, context: str, queued: bool) -> Option<s
     if checked == 0 { .Some("$context: empty JMAP response") } else { .None }
 }
 priv fn failed_during(method: str, error: std.json.Value) -> str {
-    let kind = solace.jmap.text_at(error, "/type") ?? { return "Failed during $method" }
+    let kind = solace.text_at(error, "/type") ?? { return "Failed during $method" }
     "Failed during $method [$kind]"
 }
 
@@ -202,7 +202,7 @@ priv fn method_result(envelope: std.json.Value, method: str) -> std.json.Value f
 /// A refused submission leaves its email in Drafts; it is destroyed so no copy of the mail stays behind.
 priv fn discard_unsent(mailer: solace.Mailer, session: Session, answer: std.json.Value) needs { solace.Settings, solace.System, std.Log } {
     let sent = solace.jmap.result(answer, "Email/set") ?? { return }
-    let id = solace.jmap.text_at(sent, "/created/draft1/id") ?? { return }
+    let id = solace.text_at(sent, "/created/draft1/id") ?? { return }
     let destroy = solace.jmap.object([("accountId", solace.jmap.text(session.mail_account)), ("destroy", solace.jmap.texts([id]))])
     let _ = mail_call(mailer, session, [solace.jmap.call("Email/set", destroy, "d")]) ?? {
         std.Log.warn("Unsent app mail could not be removed from Drafts", [])

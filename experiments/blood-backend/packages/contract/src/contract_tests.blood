@@ -78,3 +78,18 @@ test "JavaScript numbers, lengths and dates" {
     assert is_email("a.b+c@mail.example.com") && !is_email("a@b") && !is_email(".a@example.com") && !is_email("a@-x.com")
     assert is_url("https://example.com/x") && !is_url("not a url")
 }
+
+test "JavaScript's readings hold for any text" {
+    let pieces: Vec<str> = ["é", "😀", "\u{feff}", "\u{a0}", "\u{2003}", "\u{85}", " ", "\n", "0", "1", "9", ".", "-", "+", "e", "E", "0x", "0b", "f", "Infinity", "@", "a", ".com", "https://", ":", "/", "2026-02-20T10:00:00Z", "T", "Z", "\""]
+    verify.property(seed: 81, trials: 12000) { mut t =>
+        let text: str = ""
+        for _ in 0..t.uint_span(0, 10) { text.push(pieces[t.pick(pieces.len())]) }
+        let (short, number) = (js_trim(text), js_number(text))
+        let same = std.f64.is_nan(number) && std.f64.is_nan(js_number(short)) || number == js_number(short)
+        // A number written by JavaScript's rules reads back as itself.
+        let back = std.f64.is_nan(number) || js_number(number_text(number)) == number
+        let _ = is_url(text)
+        js_trim(short) == short && unicode_trim(unicode_trim(text)) == unicode_trim(text) && same && back && js_length(text) >= js_length(short)
+            && (!is_datetime(text) || text.ends_with("Z")) && (!is_email(text) || (std.text.is_ascii(text) && text.contains("@")))
+    }
+}

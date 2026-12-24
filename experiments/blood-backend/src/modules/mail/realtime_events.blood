@@ -8,7 +8,7 @@ priv fn moved_types(data: str) -> Option<Vec<(str, Vec<str>)>> {
     let payload = std.json.Value.parse(data) ?? { return .None }
     if !payload.is_object() { return .None }
     let out: Vec<(str, Vec<str>)> = []
-    if solace.jmap.text_at(payload, "/@type") != .Some("StateChange") { return .Some(out) }
+    if solace.text_at(payload, "/@type") != .Some("StateChange") { return .Some(out) }
     for (account_id, states) in solace.jmap.entries(solace.jmap.pointer(payload, "/changed")) {
         let types: Vec<str> = []
         for kind in WATCHED_TYPES { if states.get_view(kind) is .Some(_) { types.push(kind.clone()) } }

@@ -38,7 +38,7 @@ fn Val.js_string(v: Val) -> str {
     match v {
         .Undefined => "undefined",
         .Text(text) => text.clone(),
-        .Number(n) => if std.f64.is_finite(n) { contract.number_text(n) } else if n > 0.0 { "Infinity" } else { "-Infinity" },
+        .Number(n) => contract.number_text(n),
         .Flag(on) => if on { "true" } else { "false" },
         .Date(date) => if date.ms is .Some(ms) { iso(ms) } else { "Invalid Date" },
         .List(items) => {

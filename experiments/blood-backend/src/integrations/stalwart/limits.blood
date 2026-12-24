@@ -72,7 +72,7 @@ pub fn duration_ms(value: std.json.Value) -> Option<i64> { amount(value, TIME_UN
 pub fn default_folders(value: std.json.Value) -> Vec<solace.mail.MailDefaultFolder> {
     let out: Vec<solace.mail.MailDefaultFolder> = []
     for (role, folder) in solace.jmap.entries(value) {
-        let name = solace.trim(solace.jmap.text_at(folder, "/name") ?? "")
+        let name = solace.trim(solace.text_at(folder, "/name") ?? "")
         if name.is_empty() { continue }
         out.push(solace.mail.MailDefaultFolder {
             role: std.text.lower(role), name,

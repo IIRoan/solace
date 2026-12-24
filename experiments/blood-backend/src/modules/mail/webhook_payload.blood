@@ -37,7 +37,7 @@ priv fn read_payload(payload: std.json.Value) -> Option<(u64, Vec<Ingested>)> {
     let out: Vec<Ingested> = []
     let all = solace.jmap.items(events)
     for event in all {
-        let .Some(kind) = solace.jmap.text_at(event, "/type") else { return .None }
+        let .Some(kind) = solace.text_at(event, "/type") else { return .None }
         if !is_text(event, "id", false) || !is_text(event, "createdAt", false) { return .None }
         if kind == INGEST_EVENT && ingested(solace.jmap.pointer(event, "/data")) is .Some(mail) { out.push(mail) }
     }
@@ -83,7 +83,7 @@ priv fn addresses(data: std.json.Value, key: str, plain: bool) -> Option<Vec<str
     let out: Vec<str> = []
     for entry in entries {
         if !is_text(entry, "name", true) { return .None }
-        out.push(solace.jmap.text_at(entry, "/email") ?? { return .None })
+        out.push(solace.text_at(entry, "/email") ?? { return .None })
     }
     .Some(out)
 }

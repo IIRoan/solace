@@ -123,7 +123,7 @@ fn send_alert(key: AppleKey, device: Device, environment: str, alert: Alert, unt
     if alert.expires_at is .Some(at) { headers.push(("apns-expiration", "$at")) }
     if !alert.collapse_id.is_empty() { headers.push(("apns-collapse-id", alert.collapse_id.clone())) }
     let answer = Apple.post(Post { sandbox: environment == "sandbox", path: "/3/device/${device.token}", headers, body: alert.encode()?, until })?
-    let reason = solace.jmap.text_at(std.json.Value.parse(answer.body) ?? .Null, "/reason") ?? ""
+    let reason = solace.text_at(std.json.Value.parse(answer.body) ?? .Null, "/reason") ?? ""
     Delivery { status: answer.status, unregistered: answer.status == 410 || std.text.lower(reason) == "unregistered", reason }
 }
 

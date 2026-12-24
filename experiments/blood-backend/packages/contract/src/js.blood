@@ -152,7 +152,9 @@ priv fn coerce_number(input: Option<view std.json.Value>) -> f64 {
 
 /// How JavaScript prints a number inside a message.
 pub fn number_text(n: f64) -> str {
-    if std.f64.is_finite(n) && std.f64.trunc(n) == n && std.f64.abs(n) < 9.0e18 {
+    if std.f64.is_nan(n) { return "NaN" }
+    if !std.f64.is_finite(n) { return if n > 0.0 { "Infinity" } else { "-Infinity" } }
+    if std.f64.trunc(n) == n && std.f64.abs(n) < 9.0e18 {
         "${n.to_i64()}"
     } else {
         std.json.encode(n)

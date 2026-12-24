@@ -33,7 +33,7 @@ test "a burst becomes one change with every id once, the newest record and the n
     let sync = both_told.sync ?? { return assert false }
     assert sync.email.old_state.value == .Some("2") && sync.email.new_state == "3" && sync.email.created == ["a", "b", "c"]
     let subjects: Vec<str> = []
-    for record in sync.email.records { subjects.push(solace.jmap.text_at(record, "/subject") ?? "") }
+    for record in sync.email.records { subjects.push(solace.text_at(record, "/subject") ?? "") }
     assert subjects == ["new", "kept", "added"]
     assert sync.calendar_import.messages_scanned == 4 && sync.calendar_import.errors == ["one"]
 }

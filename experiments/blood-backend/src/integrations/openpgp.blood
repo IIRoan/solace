@@ -16,8 +16,8 @@ pub fn describe(armored: str) -> Key needs { native.Native } {
     let answer = std.json.Value.parse_bytes(native.Native.run("openpgp.describe", armored) ?? { return Key {} }) ?? { return Key {} }
     let seconds = solace.jmap.pointer(answer, "/createdAt").as_i64()
     Key {
-        fingerprint: solace.jmap.text_at(answer, "/fingerprint"),
-        public_fingerprint: solace.jmap.text_at(answer, "/publicFingerprint"),
+        fingerprint: solace.text_at(answer, "/fingerprint"),
+        public_fingerprint: solace.text_at(answer, "/publicFingerprint"),
         generation: solace.jmap.pointer(answer, "/generation").as_i64() ?? 0,
         created_at: match seconds { .Some(s) => .Some(solace.Instant { ms: s * 1000 }), .None => .None },
     }

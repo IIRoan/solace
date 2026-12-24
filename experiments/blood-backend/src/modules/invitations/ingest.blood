@@ -40,7 +40,7 @@ pub fn MailEmail.read(record: std.json.Value) -> Option<MailEmail> {
     if record.get_view("bodyStructure") is .Some(structure) { if !structure.is_null() { email.body_structure = .Some(read_part(structure)?) } }
     if record.get_view("bodyValues") is .Some(values) {
         if !values.is_object() { return .None }
-        for (part, val) in solace.jmap.entries(values) { if solace.jmap.text_at(val, "/value") is .Some(text) { email.body_values.push((part.clone(), text)) } }
+        for (part, val) in solace.jmap.entries(values) { if solace.text_at(val, "/value") is .Some(text) { email.body_values.push((part.clone(), text)) } }
     }
     .Some(email)
 }

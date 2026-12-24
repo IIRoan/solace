@@ -4,13 +4,13 @@ namespace solace.stalwart
 const SETTINGS: str = "singleton"
 
 priv fn fingerprint_of(key: std.json.Value) -> Option<str> needs { native.Native } {
-    solace.openpgp.describe(solace.jmap.text_at(key, "/key") ?? "").public_fingerprint
+    solace.openpgp.describe(solace.text_at(key, "/key") ?? "").public_fingerprint
 }
 priv fn wanted_fingerprint(armored: str) -> str needs { native.Native } fails { AdminError } {
     solace.openpgp.describe(armored).public_fingerprint ?? { fail failed("Stalwart public-key registration requires a valid public key.") }
 }
 priv fn id_of(key: std.json.Value) -> str fails { AdminError } {
-    let id = solace.jmap.text_at(key, "/id") ?? ""
+    let id = solace.text_at(key, "/id") ?? ""
     if id.is_empty() { fail failed("Stalwart public key has no id.") }
     id
 }
@@ -38,7 +38,7 @@ pub fn validate_public_key(key: std.json.Value, wanted: str, now: solace.Instant
 
 /// Whether a key expires within two weeks.
 pub fn expires_soon(key: std.json.Value, now: solace.Instant) -> bool {
-    let at = solace.Instant.parse(solace.jmap.text_at(key, "/expiresAt") ?? "") ?? { return false }
+    let at = solace.Instant.parse(solace.text_at(key, "/expiresAt") ?? "") ?? { return false }
     at.is_after(now) && !at.is_after(now.plus_days(14))
 }
 
@@ -58,8 +58,8 @@ pub fn Admin.mailbox_public_key(a: Admin, account_id: str, email: str) -> Option
     let chosen: Option<std.json.Value> = if keys.len() == 1 { .Some(keys[0].clone()) } else { .None }
     for key in keys { if names_address(key, email) { chosen = .Some(key.clone()); break } }
     let .Some(key) = chosen else { return .None }
-    let armored = solace.trim(solace.jmap.text_at(key, "/key") ?? "")
-    if armored.is_empty() || (solace.jmap.text_at(key, "/id") ?? "").is_empty() { return .None }
+    let armored = solace.trim(solace.text_at(key, "/key") ?? "")
+    if armored.is_empty() || (solace.text_at(key, "/id") ?? "").is_empty() { return .None }
     let fingerprint = fingerprint_of(key) ?? { return .None }
     validate_public_key(key, fingerprint, solace.now())?
     .Some(armored)
@@ -97,10 +97,10 @@ pub fn Admin.register_public_key(a: Admin, account_id: str, existing: Vec<std.js
 priv fn Admin.create_public_key(a: Admin, account_id: str, armored: str, wanted: str) -> str needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
     let key = solace.jmap.object([("description", solace.jmap.text("Solace mailbox OpenPGP key")), ("key", solace.jmap.text(armored))])
     let result = a.call("x:PublicKey/set", scoped(account_id, "create", solace.jmap.object([("pk1", key)])))?
-    let id = solace.jmap.text_at(result, "/created/pk1/id") ?? ""
+    let id = solace.text_at(result, "/created/pk1/id") ?? ""
     if id.is_empty() { fail failed("Stalwart public-key registration was not acknowledged.") }
     for read in a.get("x:PublicKey/get", scoped(account_id, "ids", solace.jmap.texts([id.clone()])))? {
-        if solace.jmap.text_at(read, "/id") == .Some(id.clone()) {
+        if solace.text_at(read, "/id") == .Some(id.clone()) {
             validate_public_key(read, wanted, solace.now())?
             return id
         }
@@ -121,7 +121,7 @@ priv fn Admin.destroy_public_keys(a: Admin, account_id: str, ids: Vec<str>, unac
 pub fn Admin.destroy_other_public_keys(a: Admin, account_id: str, keep_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
     let ids: Vec<str> = []
     for key in a.public_keys(account_id)? {
-        let id = solace.jmap.text_at(key, "/id") ?? ""
+        let id = solace.text_at(key, "/id") ?? ""
         if !id.is_empty() && id != keep_id { ids.push(id) }
     }
     a.destroy_public_keys(account_id, ids, "Replaced public key cleanup was not acknowledged.")?
@@ -165,7 +165,7 @@ pub fn Admin.set_sender_name(a: Admin, account_id: str, email: str, name: str) n
     let get = solace.jmap.call("Identity/get", scoped(account_id, "properties", solace.jmap.texts(["id", "email"])), "i")
     let id: str = ""
     for identity in solace.jmap.items(solace.jmap.pointer(result_of(a.request(using, [get])?, "Identity/get")?, "/list")) {
-        if id.is_empty() && (solace.jmap.text_at(identity, "/email") ?? "").eq_ignore_ascii_case(email) { id = solace.jmap.text_at(identity, "/id") ?? "" }
+        if id.is_empty() && (solace.text_at(identity, "/email") ?? "").eq_ignore_ascii_case(email) { id = solace.text_at(identity, "/id") ?? "" }
     }
     if id.is_empty() { fail failed("Mailbox sending identity is unavailable.") }
     let patch = solace.jmap.object([("name", solace.jmap.text(sender_name(name, email)))])
@@ -202,7 +202,7 @@ pub fn encryption_policy(public_key_id: str) -> std.json.Value {
 
 priv fn Admin.encryption_settings(a: Admin, account_id: str) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
     for settings in a.get("x:AccountSettings/get", scoped(account_id, "ids", solace.jmap.texts([SETTINGS])))? {
-        if solace.jmap.text_at(settings, "/id") == .Some(SETTINGS) && settings.get_view("encryptionAtRest") is .Some(held) { return held.to_owned() }
+        if solace.text_at(settings, "/id") == .Some(SETTINGS) && settings.get_view("encryptionAtRest") is .Some(held) { return held.to_owned() }
     }
     fail failed("Stalwart encryption settings readback failed.")
 }
@@ -224,7 +224,7 @@ pub fn Admin.verify_encryption_at_rest(a: Admin, account_id: str, public_key_id:
 /// Turns off encrypt-on-append in the settings Stalwart holds now, keeping their key and every other field.
 pub fn Admin.disable_append_encryption(a: Admin, account_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
     let held = a.encryption_settings(account_id)?
-    if solace.jmap.text_at(held, "/@type") != .Some("Enabled") || solace.jmap.pointer(held, "/encryptOnAppend").as_bool() != .Some(true) { return }
+    if solace.text_at(held, "/@type") != .Some("Enabled") || solace.jmap.pointer(held, "/encryptOnAppend").as_bool() != .Some(true) { return }
     let settings = solace.jmap.with_field(held, "encryptOnAppend", .Some(solace.jmap.flag(false)))
     a.set_encryption(account_id, settings, "Stalwart append-encryption update failed.", "Stalwart append-encryption update was not acknowledged.")?
     if !solace.jmap.same(a.encryption_settings(account_id)?, settings) { fail AdminError.PolicyDrift }

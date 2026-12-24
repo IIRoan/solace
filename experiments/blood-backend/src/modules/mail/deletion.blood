@@ -18,7 +18,7 @@ priv fn purge(user_id: str, mailbox: Entry) needs { solace.Settings, solace.Syst
     let linked = solace.trim(mailbox.stalwart_account_id)
     if !linked.is_empty() { admin.delete_account(linked)? }
     let holder = admin.find_account(mailbox.local_part, mailbox.stalwart_domain_id)? ?? { return }
-    let remote = solace.trim(solace.jmap.text_at(holder, "/id") ?? "")
+    let remote = solace.trim(solace.text_at(holder, "/id") ?? "")
     if remote.is_empty() || remote == linked { return }
     if !admin.is_managed(remote, solace.stalwart.managed_marker(user_id))? {
         fail solace.stalwart.AdminError.Failed { message: "Refusing to delete an unrelated mailbox holding the old address." }
@@ -31,7 +31,7 @@ priv fn delete_orphans(user_id: str) needs { sql.Db, solace.Settings, solace.Sys
     let admin = provisioner()
     let accounts = try { admin.managed_accounts(solace.stalwart.managed_marker(user_id))? } catch { e => fail upstream(e) }
     for account in accounts {
-        let id = solace.jmap.text_at(account, "/id") ?? { continue }
+        let id = solace.text_at(account, "/id") ?? { continue }
         if entry_by_account(id)? is .Some(_) { continue }
         try { admin.delete_account(id)? } catch { e => fail upstream(e) }
     }

@@ -28,7 +28,7 @@ priv fn mail_call(box: Owned, method: str, arguments: Vec<(str, std.json.Value)>
     }
     if solace.jmap.result(envelope, method) is .Some(found) { return found }
     let .Some(problem) = solace.jmap.result(envelope, "error") else { fail solace.AppError.internal("Stalwart JMAP response did not include $method.") }
-    let kind = solace.jmap.text_at(problem, "/type") ?? "error"
+    let kind = solace.text_at(problem, "/type") ?? "error"
     fail solace.AppError.internal("Stalwart JMAP $method failed ($kind).")
 }
 
@@ -51,7 +51,7 @@ priv fn both(a: Vec<str>, b: Vec<str>) -> Vec<str> {
 }
 
 priv fn received_at(record: std.json.Value) -> Option<solace.Instant> {
-    let .Some(text) = solace.jmap.text_at(record, "/receivedAt") else { return .None }
+    let .Some(text) = solace.text_at(record, "/receivedAt") else { return .None }
     solace.Instant.parse(text)
 }
 
@@ -62,7 +62,7 @@ priv fn newest_first(mut records: Vec<std.json.Value>) {
 
 priv fn ids_of(records: Vec<std.json.Value>) -> Vec<str> {
     let out: Vec<str> = []
-    for r in records { if solace.jmap.text_at(r, "/id") is .Some(id) { out.push(id) } }
+    for r in records { if solace.text_at(r, "/id") is .Some(id) { out.push(id) } }
     out
 }
 
@@ -84,8 +84,8 @@ priv fn collect_changes(box: Owned, kind: str, since: str) -> Changes
     let all = Changes { old_state: "", new_state: since.clone(), created: [], updated: [], destroyed: [] }
     for _ in 0..MAX_CHANGE_PAGES {
         let page = mail_call(box, "$kind/changes", [("sinceState", solace.jmap.text(all.new_state)), ("maxChanges", std.json.Value.from_i64(200))])?
-        all.old_state = solace.jmap.text_at(page, "/oldState") ?? ""
-        all.new_state = solace.jmap.text_at(page, "/newState") ?? ""
+        all.old_state = solace.text_at(page, "/oldState") ?? ""
+        all.new_state = solace.text_at(page, "/newState") ?? ""
         all.created.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/created")))
         all.updated.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/updated")))
         all.destroyed.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/destroyed")))
@@ -145,7 +145,7 @@ priv fn object_changes(box: Owned, kind: str, properties: [str], since: str) -> 
     collection(changes, objects(box, kind, both(changes.created, changes.updated), properties)?)
 }
 
-priv fn state_of(answer: std.json.Value) -> str { solace.jmap.text_at(answer, "/state") ?? "" }
+priv fn state_of(answer: std.json.Value) -> str { solace.text_at(answer, "/state") ?? "" }
 
 /// Stores today's states and reports only mail of the last five minutes.
 priv fn initialize(box: Owned) -> MailSyncResult

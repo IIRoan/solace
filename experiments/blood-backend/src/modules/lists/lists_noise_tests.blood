@@ -1,0 +1,29 @@
+/// Pages and links of the open web.
+namespace solace.lists
+
+test "any page and any link give a preview or nothing" {
+    let own: Vec<str> = [
+        "<title>", "</title>", "<meta property=\"og:title\" content=\"", "<meta name=description content='", "\">", "<script type=\"application/ld+json\">", "</script>", "{\"@type\":\"Recipe\",\"name\":\"", "\"}",
+        "&amp;", "&#x1F600;", "&#xD800;", "&#99999999999;", "&nbsp;", "&#", "PT1H20M", "PT999999999H", "P1D", "/title/tt0111161/", "MovieTheater", "EVCharger", "é</title>",
+    ]
+    let page = std.url.parse("https://www.example.com/a") ?? { assert false; return }
+    verify.property(seed: 51, trials: 5000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let reading = read_page(page, "$text${solace.noise(mut t, own)}")
+        let _ = decode_entities(text)
+        let _ = category_label(text)
+        let _ = first_chars(text, 5)
+        let minutes = iso_minutes(text) ?? 1
+        let link = if (try std.url.parse(text)).ok() is .Some(url) { site_of(url) } else { "" }
+        minutes > 0 && !link.starts_with("www.") && reading.image_url != .Some("") && contract.js_length(first_chars(text, 5)) <= 10
+    }
+}
+
+test "no link reaches a private host" {
+    let own: Vec<str> = ["http://", "https://", "webcal://", "WEBCAL:", "127.0.0.1", "10.0.0.1", "[::1]", "0x7f.1", "localhost", "localhost.", "example.com", "user:pass@", "2130706433", "169.254.169.254", ".internal", ":80"]
+    verify.property(seed: 52, trials: 8000) { mut t =>
+        let url = (try solace.fetch.checked(solace.noise(mut t, own))).ok() ?? { return true }
+        let host = std.text.lower(url.host)
+        (url.scheme == "http" || url.scheme == "https") && !http.is_private(host) && host != "localhost" && host != "localhost." && !host.ends_with(".internal") && url.username().is_empty()
+    }
+}

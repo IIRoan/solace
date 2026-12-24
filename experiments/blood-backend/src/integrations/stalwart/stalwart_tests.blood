@@ -57,11 +57,11 @@ test "app mail is submitted to one recipient and destroyed once queued" {
     assert solace.jmap.pointer(draft, "/mailboxIds/d").as_bool() == .Some(true)
     assert solace.jmap.pointer(draft, "/keywords").encode() == r#"{"$seen":true,"$draft":true}"#
     assert solace.jmap.pointer(draft, "/from").encode() == r#"[{"name":"Solace","email":"noreply@solace.test"}]"#
-    assert solace.jmap.text_at(draft, "/bodyValues/html/value") == .Some("<p>HTML</p>")
-    assert solace.jmap.text_at(draft, "/messageId/0") == .Some("solace-reminder.abc@solace.test")
+    assert solace.text_at(draft, "/bodyValues/html/value") == .Some("<p>HTML</p>")
+    assert solace.text_at(draft, "/messageId/0") == .Some("solace-reminder.abc@solace.test")
     assert solace.jmap.same(solace.jmap.pointer(draft, "/attachments/0"), part)
     let submission = solace.jmap.pointer(calls[1], "/1")
-    assert solace.jmap.text_at(submission, "/accountId") == .Some("sub")
+    assert solace.text_at(submission, "/accountId") == .Some("sub")
     assert solace.jmap.pointer(submission, "/onSuccessDestroyEmail").encode() == "[\"#s1\"]"
     assert solace.jmap.pointer(submission, "/create/s1/envelope/rcptTo").encode() == r#"[{"email":"friend@example.com"}]"#
     let plain = send_calls(MAILER, session(), "d", "id1", "friend@example.com", solace.email.Message { subject: "Hi", text: "Text", html: "" }, [])

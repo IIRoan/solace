@@ -21,7 +21,7 @@ enum Finding { Sound, Drift, ExpiredKey, Unavailable }
 
 /// The user id in an account's marker, if Solace wrote it.
 priv fn marker_owner(account: std.json.Value, prefix: str) -> Option<str> {
-    let text = solace.jmap.text_at(account, "/description") ?? ""
+    let text = solace.text_at(account, "/description") ?? ""
     if !text.starts_with(prefix) { return .None }
     let owner = text[prefix.len()..text.len()].clone()
     if owner.is_empty() || owner.len() > 200 { return .None }
@@ -32,7 +32,7 @@ priv fn marker_owner(account: std.json.Value, prefix: str) -> Option<str> {
     .Some(owner)
 }
 priv fn staged_owner(account: std.json.Value) -> Option<str> { marker_owner(account, solace.stalwart.STAGED) }
-priv fn created_ms(account: std.json.Value) -> Option<i64> { solace.Instant.parse(solace.jmap.text_at(account, "/createdAt") ?? "").map({ move t => t.ms }) }
+priv fn created_ms(account: std.json.Value) -> Option<i64> { solace.Instant.parse(solace.text_at(account, "/createdAt") ?? "").map({ move t => t.ms }) }
 
 /// Staged, still denied mail and created before `cutoff`.
 pub fn is_old_stage(account: std.json.Value, cutoff: i64) -> bool {
@@ -107,7 +107,7 @@ priv fn clean_stages(mut report: Report) needs { sql.Db, Process, solace.Setting
     let cutoff = started.plus_minutes(0 - STAGED_HOURS * 60).ms
     let accounts = try { provisioner().managed_account_metadata()? } catch { e => fail solace.AppError.internal(e.text()) }
     let ids: Vec<str> = []
-    for a in accounts { if solace.jmap.text_at(a, "/id") is .Some(id) { ids.push(id) } }
+    for a in accounts { if solace.text_at(a, "/id") is .Some(id) { ids.push(id) } }
     if ids.len() != accounts.len() { report.incomplete = true }
     let known = Map.new<str, bool>()
     for id in sql"SELECT stalwart_account_id FROM mail_directory_entry WHERE stalwart_account_id IN (SELECT jsonb_array_elements_text(${solace.jmap.texts(ids).encode()}::jsonb))".query_as<AccountId>()? {
@@ -115,7 +115,7 @@ priv fn clean_stages(mut report: Report) needs { sql.Db, Process, solace.Setting
     }
     let tried: u64 = 0
     for account in accounts {
-        let id = solace.jmap.text_at(account, "/id") ?? { continue }
+        let id = solace.text_at(account, "/id") ?? { continue }
         let orphan = may_be_orphan(account, cutoff) && !known.contains(id)
         let deleted = false
         if is_old_stage(account, cutoff) {
@@ -145,7 +145,7 @@ priv fn clean_stage(owner: str, account_id: str, cutoff: i64, mut report: Report
     try {
         let .Some(latest) = admin.managed_stage(account_id, solace.stalwart.managed_marker(owner))? else { return false }
         if !is_old_stage(latest, cutoff) { return false }
-        let email = solace.jmap.text_at(latest, "/emailAddress") ?? { report.incomplete = true; return false }
+        let email = solace.text_at(latest, "/emailAddress") ?? { report.incomplete = true; return false }
         let secret = solace.stalwart.bridge_secret(solace.Settings.config().bridge_hmac_key, owner, email)?
         admin.set_password(account_id, secret)?
         if !solace.stalwart.Admin.owner(owner_login(email, secret)?.token).mailbox_is_empty(account_id)? { return false }

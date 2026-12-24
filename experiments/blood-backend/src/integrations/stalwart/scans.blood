@@ -27,7 +27,7 @@ pub fn Admin.managed_accounts(a: Admin, marker: str) -> Vec<std.json.Value> need
     let records = a.call("x:Account/get", solace.jmap.object([("ids", solace.jmap.pointer(result, "/ids")), ("properties", solace.jmap.texts(["id", "description"]))]))?
     let accounts = solace.jmap.items(solace.jmap.pointer(records, "/list"))
     let answered = Map.new<str, bool>()
-    for account in accounts { if solace.jmap.text_at(account, "/id") is .Some(id) { answered.insert(id, true) } }
+    for account in accounts { if solace.text_at(account, "/id") is .Some(id) { answered.insert(id, true) } }
     for gone in solace.jmap.strings(solace.jmap.pointer(records, "/notFound")) { answered.insert(gone.clone(), true) }
     let complete = answered.len() == ids.len()
     for id in ids { if answered.get_view(id) is .None { complete = false } }
@@ -48,7 +48,7 @@ pub fn Admin.managed_account_metadata(a: Admin) -> Vec<std.json.Value> needs { s
             ("position", std.json.Value.from_u64(position)), ("limit", std.json.Value.from_u64(PAGE)), ("calculateTotal", solace.jmap.flag(true)),
         ]))?
         let total = solace.jmap.pointer(result, "/total").as_u64() ?? { fail failed("Stalwart account scan total is missing.") }
-        let current = solace.jmap.text_at(result, "/queryState") ?? { fail failed("Stalwart account scan state is missing.") }
+        let current = solace.text_at(result, "/queryState") ?? { fail failed("Stalwart account scan state is missing.") }
         if total > MAX_ACCOUNTS || solace.jmap.pointer(result, "/position").as_u64() != .Some(position) || (position > 0 && state != current) {
             fail failed("Stalwart account scan changed or exceeded its bounded limit.")
         }

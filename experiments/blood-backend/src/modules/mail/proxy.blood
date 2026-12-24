@@ -106,7 +106,7 @@ fn upstream_request(config: solace.Config, cx: solace.web.Context, method: http.
 fn method_calls(body: [u8]) -> Vec<str> {
     let names: Vec<str> = []
     let value = solace.strict_json(std.bytes.to_str(body) ?? "") ?? { return names }
-    for call in solace.jmap.items(solace.jmap.pointer(value, "/methodCalls")) { if solace.jmap.text_at(call, "/0") is .Some(name) { names.push(name) } }
+    for call in solace.jmap.items(solace.jmap.pointer(value, "/methodCalls")) { if solace.text_at(call, "/0") is .Some(name) { names.push(name) } }
     names
 }
 

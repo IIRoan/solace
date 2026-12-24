@@ -18,6 +18,7 @@ priv fn overflows(v: std.json.Value) -> bool {
 /// The value a JSON Pointer such as `/data/items/0` names; keys hold no `/` or `~`.
 pub fn pointer(v: std.json.Value, path: str) -> Option<view std.json.Value> from { v } {
     if path.is_empty() { return .Some(v) }
+    if !path.starts_with("/") { return .None }
     let rest = path[1..path.len()]
     let end = std.text.find(rest, "/") ?? rest.len()
     let key = rest[0..end]

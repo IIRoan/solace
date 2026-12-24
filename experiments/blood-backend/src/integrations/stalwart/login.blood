@@ -39,13 +39,13 @@ pub fn Admin.ensure_oauth_redirect(a: Admin, uri: str) needs { solace.Settings, 
     let ids = solace.jmap.pointer(a.call("x:OAuthClient/query", solace.jmap.object([]))?, "/ids")
     let client: std.json.Value = .Null
     if ids.is_array() && ids.len() > 0 {
-        for c in a.get("x:OAuthClient/get", solace.jmap.object([("ids", ids)]))? { if solace.jmap.text_at(c, "/clientId") == .Some(BRIDGE_CLIENT) { client = c.clone() } }
+        for c in a.get("x:OAuthClient/get", solace.jmap.object([("ids", ids)]))? { if solace.text_at(c, "/clientId") == .Some(BRIDGE_CLIENT) { client = c.clone() } }
     }
     if client.is_null() { fail failed("Stalwart has no OAuth client for the mail bridge.") }
     for scope in ["/scopes/mail", "/scopes/settings"] {
         if solace.jmap.pointer(client, scope).as_bool() != .Some(true) { fail failed("Stalwart mail bridge must allow mail and settings scopes.") }
     }
-    let id = solace.jmap.text_at(client, "/id") ?? ""
+    let id = solace.text_at(client, "/id") ?? ""
     if id.is_empty() { fail failed("Stalwart OAuth client has no id.") }
     if member(solace.jmap.pointer(client, "/redirectUris"), uri).as_bool() == .Some(true) { return }
     let path = std.text.replace(std.text.replace(uri, "~", "~0"), "/", "~1")
@@ -54,7 +54,7 @@ pub fn Admin.ensure_oauth_redirect(a: Admin, uri: str) needs { solace.Settings, 
     // The patch is idempotent; Stalwart can reject concurrent writes to this shared client.
     for attempt in 0..RETRIES + 1 {
         let answer = a.request(REGISTRY, [set.clone()])?
-        let busy = solace.jmap.text_at(solace.jmap.result(answer, "error") ?? .Null, "/type") == .Some("serverUnavailable")
+        let busy = solace.text_at(solace.jmap.result(answer, "error") ?? .Null, "/type") == .Some("serverUnavailable")
         if !busy || attempt == RETRIES {
             acknowledged(result_of(answer, "x:OAuthClient/set")?, id, "Stalwart OAuth client update failed.", "Stalwart OAuth client update was not acknowledged.")?
             return
@@ -88,7 +88,7 @@ pub fn owner_bearer(account: str, secret: str) -> Bearer needs { solace.Settings
     let payload = solace.jmap.body(answer)
     if refuses_owner(answer.status, payload) { fail AdminError.OwnerAuthRefused }
     if !answer.is_ok() { fail AdminError.Status { code: answer.status } }
-    if solace.jmap.text_at(payload, "/type") == .Some("failure") { fail AdminError.LoginRejected }
+    if solace.text_at(payload, "/type") == .Some("failure") { fail AdminError.LoginRejected }
     if !truthy(payload) { fail failed("Stalwart mailbox login is unavailable.") }
     let code = authorization_code(payload, uri, state) ?? { fail failed("Stalwart mailbox login was rejected.") }
     let exchange = form([("grant_type", "authorization_code"), ("client_id", BRIDGE_CLIENT), ("redirect_uri", uri), ("code", code), ("code_verifier", verifier)])
@@ -97,7 +97,7 @@ pub fn owner_bearer(account: str, secret: str) -> Bearer needs { solace.Settings
     let granted = solace.jmap.body(exchanged)
     if refuses_owner(exchanged.status, granted) { fail AdminError.OwnerAuthRefused }
     if !exchanged.is_ok() { fail AdminError.Status { code: exchanged.status } }
-    let token = solace.jmap.text_at(granted, "/access_token") ?? ""
+    let token = solace.text_at(granted, "/access_token") ?? ""
     if token.is_empty() { fail failed("Stalwart mailbox token exchange failed.") }
     Bearer { token, expires_in: seconds(granted, "/expires_in"), expires_at: seconds(granted, "/expires_at") }
 }
@@ -120,14 +120,14 @@ priv fn login_request(account: str, secret: str, uri: str, challenge: str, state
 /// Whether Stalwart refused the owner, rather than failed.
 pub fn refuses_owner(status: u16, payload: std.json.Value) -> bool {
     if status == 401 || status == 403 || status == 404 { return true }
-    let error = solace.jmap.text_at(payload, "/error") ?? ""
+    let error = solace.text_at(payload, "/error") ?? ""
     status == 400 && (error == "invalid_grant" || error == "invalidGrant" || error == "access_denied" || error == "accessDenied")
 }
 
 /// The code of a login answer, only from our callback with our state and each given once.
 pub fn authorization_code(payload: std.json.Value, uri: str, state: str) -> Option<str> {
-    if solace.jmap.text_at(payload, "/type") != .Some("authenticated") { return .None }
-    let location = std.url.parse(solace.jmap.text_at(payload, "/location") ?? "") ?? { return .None }
+    if solace.text_at(payload, "/type") != .Some("authenticated") { return .None }
+    let location = std.url.parse(solace.text_at(payload, "/location") ?? "") ?? { return .None }
     let expected = std.url.parse(uri) ?? { return .None }
     if location.origin() != expected.origin() || location.userinfo != expected.userinfo || location.path != expected.path || location.fragment != expected.fragment { return .None }
     let codes: Vec<str> = []

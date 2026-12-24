@@ -47,3 +47,29 @@ test "damaged feeds end in a result" {
         assert read > 1000
     }
 }
+
+test "single values end in a result, whatever characters they hold" {
+    let pieces: Vec<str> = [
+        "é", "日本", "😀", "\u{a0}", " ", "\"", "\\n", "\\", ";", ":", ",", "=", "(", ")", "UTC", "GMT", "+01:00", "-0530", "+1", "W. Europe Standard Time", "Europe/Amsterdam", "tzone://Microsoft/Utc", "FREQ=", "DAILY", "BYDAY=", "MO",
+        "-1", "UNTIL=", "20260601", "T090000", "Z", "RSCALE=", "SKIP=", "BYSETPOS=", "COUNT=", "9999999999999999999", "mailto:", "MAILTO:Ada@solace.test", "TZID=", "2026-06-01",
+    ]
+    provide { std.sys.SystemFs, SystemZones } {
+        verify.property(seed: 91, trials: 12000) { mut t =>
+            let text: str = ""
+            for _ in 0..t.uint_span(0, 9) { text.push(pieces[t.pick(pieces.len())]) }
+            let _ = resolve_tzid(text)
+            let _ = iana_zone(text)
+            let _ = offset_label_minutes(text)
+            let _ = normalize_timezone(text)
+            let _ = parse_date(text)
+            let _ = yearly_rule(text)
+            let _ = basic_date_time(text)
+            let _ = read_params(split(text, ';'), KEY)
+            let _ = read_line("DTSTART;$text")
+            if (try read_timed_rule(text, "Europe/Amsterdam")).ok() is .Some(options) { let _ = recurrence_rule(options) }
+            if (try read_all_day_rule(text)).ok() is .Some(options) { let _ = recurrence_rule(options) }
+            let address = normalize_email(text)
+            std.text.join(split(text, ':'), ":") == text && std.text.lower(address) == address
+        }
+    }
+}

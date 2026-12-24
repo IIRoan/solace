@@ -4,7 +4,7 @@ namespace solace
 const SEARCH: regex.CompileOptions = regex.CompileOptions {}
 const EMAIL: Option<regex.Matcher> = (try regex.Matcher.compile("[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}", SEARCH)).ok()
 const ENCODED_EMAIL: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)[a-z0-9._%+-]+%40[a-z0-9.-]+\\.[a-z]{2,}", SEARCH)).ok()
-const BEARER: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)Bearer\\s+[a-z0-9._~+/=-]+", SEARCH)).ok()
+const BEARER: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)Bearer\\s+[a-z0-9._~+/=@%-]+", SEARCH)).ok()
 const URL: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)https?://[^\\s\"'<>]+", SEARCH)).ok()
 
 /// Every match of `pattern` replaced; a pattern that did not compile hides the whole text.
@@ -25,8 +25,9 @@ pub fn hide(pattern: Option<regex.Matcher>, text: str, instead: str) -> str {
 
 /// Free-form text without emails, bearer tokens and URLs.
 pub fn redact_pii(text: str) -> str {
-    let plain = hide(ENCODED_EMAIL, hide(EMAIL, text, "[email]"), "[email]")
-    hide(URL, hide(BEARER, plain, "Bearer [redacted]"), "[url]")
+    // Addresses go last: one written right against a token or a link would take the word that marks it.
+    let marked = hide(BEARER, hide(URL, text, "[url]"), "Bearer [redacted]")
+    hide(ENCODED_EMAIL, hide(EMAIL, marked, "[email]"), "[email]")
 }
 
 /// A request target without its query string and without emails in its path.

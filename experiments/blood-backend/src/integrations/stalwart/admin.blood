@@ -98,7 +98,7 @@ priv fn truthy(value: std.json.Value) -> bool {
 
 /// The description of a `/set` error, unless it is empty.
 priv fn description_of(error: std.json.Value) -> Option<str> {
-    let text = solace.jmap.text_at(error, "/description") ?? ""
+    let text = solace.text_at(error, "/description") ?? ""
     if text.is_empty() { .None } else { .Some(text) }
 }
 

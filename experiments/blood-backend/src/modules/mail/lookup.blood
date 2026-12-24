@@ -8,9 +8,9 @@ const LOOKUP_PROPERTIES: [str; 8] = ["id", "threadId", "mailboxIds", "from", "su
 priv struct Found { id: str, message_ids: Vec<str>, from: Option<str>, exact: bool }
 
 priv fn found_in(email: std.json.Value, exact: bool) -> Option<Found> {
-    let id = solace.jmap.text_at(email, "/id") ?? ""
+    let id = solace.text_at(email, "/id") ?? ""
     if id.is_empty() { return .None }
-    .Some(Found { id, message_ids: solace.jmap.strings(solace.jmap.pointer(email, "/messageId")), from: solace.jmap.text_at(email, "/from/0/email"), exact })
+    .Some(Found { id, message_ids: solace.jmap.strings(solace.jmap.pointer(email, "/messageId")), from: solace.text_at(email, "/from/0/email"), exact })
 }
 
 /// A Message-ID without its angle brackets, in lower case.
@@ -42,7 +42,7 @@ priv fn find_ingested(box: Owned, event: Ingested) -> Option<Found> needs { sql.
         if !ids.is_empty() {
             let named = objects(box, "Email", ids, ["id", "subject", "receivedAt", "messageId"])?
             let lowered = std.text.lower(subject)
-            for email in named { if same_text(solace.jmap.text_at(email, "/subject"), lowered) { return found_in(email, false) } }
+            for email in named { if same_text(solace.text_at(email, "/subject"), lowered) { return found_in(email, false) } }
             return if named.is_empty() { .None } else { found_in(named[0], false) }
         }
     }
@@ -51,6 +51,6 @@ priv fn find_ingested(box: Owned, event: Ingested) -> Option<Found> needs { sql.
     latest.retain(|email| received_at(email) is .Some(at) && at.ms >= cutoff)
     if latest.is_empty() { return .None }
     for email in latest { if !wanted.is_empty() && has_message_id(email, wanted) { return found_in(email, false) } }
-    if event.from is .Some(from) { for email in latest { if same_text(solace.jmap.text_at(email, "/from/0/email"), from) { return found_in(email, false) } } }
+    if event.from is .Some(from) { for email in latest { if same_text(solace.text_at(email, "/from/0/email"), from) { return found_in(email, false) } } }
     found_in(latest[0], false)
 }
