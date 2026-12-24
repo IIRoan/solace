@@ -63,20 +63,21 @@ function DeleteRuleDialog({
   onConfirm: () => void;
   children: ReactElement;
 }) {
-  const [open, setOpen] = useState(false);
+  // Held from the moment it opened, so it deletes the rule as it was then or not at all.
+  const [confirm, setConfirm] = useState<{ run: () => void } | null>(null);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={confirm !== null} onOpenChange={(open) => setConfirm(open ? { run: onConfirm } : null)}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <ConfirmationDialogContent
         title="Delete this rule?"
         description={`${title}. New mail is no longer sorted by it.`}
       >
-        <PaletteButton onClick={() => setOpen(false)}>Keep rule</PaletteButton>
+        <PaletteButton onClick={() => setConfirm(null)}>Keep rule</PaletteButton>
         <PaletteButton
           variant="destructive"
           onClick={() => {
-            setOpen(false);
-            onConfirm();
+            setConfirm(null);
+            confirm?.run();
           }}
         >
           Delete rule
@@ -124,7 +125,7 @@ export function MailRulesPanel({
             stored
               ? () => {
                   close();
-                  save({ type: "deleteRule", id: stored.id });
+                  save({ type: "deleteRule", id: stored.id, opened: stored.rule });
                 }
               : undefined
           }
@@ -187,7 +188,7 @@ function MailRuleRow({
   save: MailFiltersController["save"];
   onEdit: (rule: MailRule) => void;
 }) {
-  const { id, enabled, rule } = entry;
+  const { id, enabled, rule, foreign } = entry;
   const title = rule ? mailRuleTitle(rule) : FOREIGN_MAIL_RULE_TITLE;
   const note = mailRuleNote(entry, filters);
   const name = `rule ${index + 1}`;
@@ -227,7 +228,7 @@ function MailRuleRow({
       )}
       <span className="flex shrink-0 items-center gap-1 pb-1.5 sm:pb-0">
         {rule ? null : (
-          <DeleteRuleDialog title={title} onConfirm={() => save({ type: "deleteRule", id })}>
+          <DeleteRuleDialog title={title} onConfirm={() => save({ type: "deleteRule", id, opened: foreign })}>
             <button
               type="button"
               aria-label={`Delete ${name}`}
@@ -369,7 +370,7 @@ function MailRuleFormView({
         deleteAction={
           opened && onDelete ? (
             <DeleteRuleDialog title={mailRuleTitle(opened)} onConfirm={onDelete}>
-              <PaletteButton variant="destructive" className="mr-auto">
+              <PaletteButton variant="destructive" className="mr-auto" disabled={saving}>
                 Delete
               </PaletteButton>
             </DeleteRuleDialog>
