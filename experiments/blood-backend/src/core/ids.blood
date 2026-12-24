@@ -1,0 +1,76 @@
+/// Identifiers and keyed digests.
+namespace solace
+
+const ALPHANUMERIC: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const BASE36: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+const URL_SAFE: str = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+
+/// The operating system's random bytes; a machine without entropy cannot serve anything safely.
+pub fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } {
+    let found = (try std.sys.Random.bytes(n)).ok()
+    assert found is .Some(_)
+    found ?? []
+}
+
+/// `n` characters, each drawn evenly from `alphabet`.
+pub fn random_text(n: u64, alphabet: str) -> str needs { std.sys.Random } {
+    let out: str = ""
+    let size = alphabet.len()
+    let limit = 256 - 256 % size
+    while out.len() < n {
+        let bytes = random_bytes(n * 2)
+        for i in 0..bytes.len() {
+            let b = bytes[i].to_u64()
+            if b < limit && out.len() < n { out.push(alphabet[b % size..b % size + 1]) }
+        }
+    }
+    out
+}
+
+/// A random UUID.
+pub fn uuid() -> str needs { std.sys.Random } {
+    let found = (try std.Uuid.v4()).ok()
+    assert found is .Some(_)
+    (found ?? std.Uuid.nil()).text()
+}
+
+/// Better Auth's `generateId`: 32 letters and digits.
+pub fn generate_id() -> str needs { std.sys.Random } { random_text(32, ALPHANUMERIC) }
+
+priv fn base36(n: i64) -> str {
+    if n == 0 { return "0" }
+    let out: str = ""
+    let rest = n
+    while rest > 0 {
+        let d = (rest % 36).to_u64()
+        out = BASE36[d..d + 1].concat(out)
+        rest /= 36
+    }
+    out
+}
+
+/// A cuid v1, the id format of every row Solace creates: `c`, the time and random blocks.
+pub fn cuid() -> str needs { std.sys.Random, std.sys.Clock } {
+    "c${base36(now().ms)}${random_text(16, BASE36)}"
+}
+
+/// `hex(HMAC-SHA-256(secret, text))`.
+pub fn keyed_hash(secret: str, text: str) -> str { std.enc.hex_32(std.crypto.hmac_sha256(secret, text)) }
+pub fn sha256_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
+
+/// Compares secrets without revealing where they differ.
+pub fn same_secret(a: str, b: str) -> bool { std.crypto.ct_eq(a, b) }
+
+pub fn is_blank(s: str) -> bool { std.text.trim_view(s).is_empty() }
+pub fn split(s: str, separator: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == separator {
+            out.push(s[from..i].clone())
+            from = i + 1
+        }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}

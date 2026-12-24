@@ -1,0 +1,119 @@
+namespace solace
+
+test "instants print and read like toISOString" {
+    let at = Instant.parse("2026-03-29T00:59:59.123Z") ?? { assert false; return }
+    assert at.iso() == "2026-03-29T00:59:59.123Z"
+    assert at.plus_minutes(1).iso() == "2026-03-29T01:00:59.123Z"
+    assert at.plus_days(-29).iso() == "2026-02-28T00:59:59.123Z"
+    assert (Instant.parse("2026-03-29T02:30:00+02:00") ?? { assert false; return }).iso() == "2026-03-29T00:30:00.000Z"
+    assert Instant.parse("2026-02-30T00:00:00Z") is .None
+    assert Instant.parse("yesterday") is .None
+}
+
+test "years outside 0001 to 9999 follow ECMAScript in text and PostgreSQL in the database" {
+    assert Instant.parse("-000000-01-01T00:00:00Z") is .None && Instant.parse("+010000-01-01T00:00:00Z") is .None
+    assert Instant.parse("-000001-02-30") is .None && Instant.parse("-00001") is .None
+    for (text, stored) in [
+        ("+002026-03-29T01:00:00.000Z", "2026-03-29 01:00:00.000"), ("0001-01-01", "0001-01-01 00:00:00.000"),
+        ("0000-02-29T01:02:03.004Z", "0001-02-29 01:02:03.004 BC"), ("-000001-12-31T23:59:59.999Z", "0002-12-31 23:59:59.999 BC"),
+    ] {
+        let at = Instant.parse(text) ?? { assert false; return }
+        assert sql.ToVal.to_val(at)? is .Text(written) && written == stored
+        let back: Instant = sql.FromVal.from_val(sql.Val.Text(stored.clone()))?
+        assert back == at
+    }
+}
+
+test "PostgreSQL writes only the fraction it needs" {
+    for (text, iso) in [("2026-10-14 16:29:30", "2026-10-14T16:29:30.000Z"), ("2026-10-14 16:29:30.5", "2026-10-14T16:29:30.500Z"), ("1969-12-31 23:59:59.05", "1969-12-31T23:59:59.050Z"), ("2026-10-14 16:29:30.535+00", "2026-10-14T16:29:30.535Z")] {
+        let at: Instant = sql.FromVal.from_val(sql.Val.Text(text.clone()))?
+        assert at.iso() == iso
+    }
+    for bad in ["", "2026-10-14", "2026-13-14 16:29:30", "2026-10-14 16:29:30.x"] {
+        assert (try sql.FromVal.from_val<Instant>(sql.Val.Text(bad.clone()))).is_err() || bad == "2026-10-14"
+    }
+}
+
+test "an instant stays 26 hours short of either end of the calendar" {
+    assert (Instant.parse("9999-12-30T22:00:00.999Z") ?? { assert false; return }).ms == 253_402_207_200_999
+    assert (Instant.parse("-009999-01-02T01:59:59Z") ?? { assert false; return }).ms == -377_705_023_201_000
+    assert Instant.parse("9999-12-30T22:00:01Z") is .None && Instant.parse("9999-12-31") is .None && Instant.parse("-009999-01-01") is .None
+}
+
+test "the other ways to write an instant read like the reference's" {
+    for (text, iso) in [
+        ("Mon, 05 Jan 2026 09:00:00 GMT", "2026-01-05T09:00:00.000Z"), ("5 jan 99 20:44 +0100 (Berlin)", "1999-01-05T19:44:00.000Z"), ("mon, 5 Jan 26 19:09 EST", "2026-01-06T00:09:00.000Z"),
+        ("20240310 140424+01", "2024-03-10T13:04:24.000Z"), ("2026-03-30t09", "2026-03-30T09:00:00.000Z"), ("2016-12-31T23:59:60Z", "2016-12-31T23:59:59.000Z"),
+        ("2024-06-15T05:59:10+01:00:30", "2024-06-15T04:58:40.000Z"), ("2026-03-02T06:15+01:00[Europe/Amsterdam][u-ca=iso8601]", "2026-03-02T05:15:00.000Z"),
+        ("+002026-01-05T09:00:00.1239999999Z", "2026-01-05T09:00:00.123Z"), ("1969-12-31T23:59:58,9999Z", "1969-12-31T23:59:59.000Z"), ("9999-12-30T21:30:00-01:00", "9999-12-30T21:30:00.000Z"),
+    ] {
+        assert (Instant.parse(text) ?? { assert false; return }).iso() == iso
+    }
+    for text in ["Tue, 05 Jan 2026 09:00:00 GMT", "5 Jan 2026 09:00", "2026-0105", "2026-01-05T09:0000", "2026-01-05T24:00:00Z", "2026-01-05T09:00:00+26:00", "2026-01-05T09:00Z[!u-ca=iso8601]", "2026-01-05Z", "2026-01-05T09:00:00,1234567890Z"] {
+        assert Instant.parse(text) is .None
+    }
+}
+
+test "text that is no date is refused wherever its characters fall" {
+    let date: str = "2026-01-05T09:00:00.000+01:00"
+    for at in 0..date.len() + 1 {
+        assert Instant.parse("${date[0..at]}é${date[at..date.len()]}") is .None
+        assert offset_minutes("${date[0..at]}é") is .None
+    }
+}
+
+test "every millisecond survives a round trip through text" {
+    verify.property(seed: 1, trials: 500) { mut t =>
+        let at = Instant { ms: t.uint_span(0, 4_102_444_800_000).to_i64() }
+        match Instant.parse(at.iso()) { .Some(back) => back.ms == at.ms, .None => false }
+    }
+}
+
+test "floor division rounds towards negative infinity" {
+    verify.property(seed: 2, trials: 500) { mut t =>
+        let a = t.uint_span(0, 2_000_000).to_i64() - 1_000_000
+        let b = t.uint_span(1, 5_000).to_i64()
+        floor_div(a, b) * b + floor_mod(a, b) == a && floor_mod(a, b) >= 0 && floor_mod(a, b) < b
+    }
+}
+
+test "addresses are read the way mail clients write them" {
+    assert solace.addresses.normalize("  Ada@Solace.TEST ") == "ada@solace.test"
+    assert solace.addresses.parse_recipient("Ada L <Ada@solace.test>") == "ada@solace.test"
+    assert solace.addresses.is_simple_email("ada@solace.test")
+    for bad in ["ada", "@solace.test", "ada@", "a da@solace.test", "ada@solace"] { assert !solace.addresses.is_simple_email(bad) }
+}
+
+test "logs keep neither addresses nor query strings" {
+    assert !redact_pii("mail from ada@solace.test failed").contains("ada@")
+    assert !sanitize_url("/api/account/invite/validate?token=secret").contains("secret")
+    assert log_ref("ada@solace.test") == log_ref("ada@solace.test")
+    assert log_ref("ada@solace.test") != log_ref("bob@solace.test")
+}
+
+test "client ids are 32 lowercase hex digits" {
+    assert solace.schemas.is_client_id("0123456789abcdef0123456789abcdef")
+    for bad in ["", "0123456789ABCDEF0123456789abcdef", "0123456789abcdef0123456789abcde", "0123456789abcdef0123456789abcdeg"] { assert !solace.schemas.is_client_id(bad) }
+}
+
+test "minted ids never repeat" (seed: u64) {
+    provide { std.sys.Random.Live, std.sys.Clock.Live } {
+        let seen = Map.new<str, bool>()
+        for _ in 0..500 {
+            let id = cuid()
+            assert id.len() == 25 && id.starts_with("c")
+            assert !seen.contains(id)
+            seen.insert(id, true)
+        }
+    }
+}
+
+test "an unexpected failure answers without its cause" {
+    let body = AppError.internal("relation missing at 10.0.0.1").body("r1", Instant { ms: 0 }).encode()
+    assert !body.contains("relation") && body.contains("\"requestId\":\"r1\"") && body.contains("1970-01-01T00:00:00.000Z")
+}
+
+test "a request's JSON is as strict as the reference's parser" {
+    for text in ["\"\\ud83d\\udc69\"", "\"\\\\ud800\"", "1.0", "-0", "1e-400", "{\"a\":1,\"a\":2}"] { assert strict_json(text) is .Some(_) }
+    for text in ["\"\\ud800\"", "\"\\uDC69\"", "[\"\\ud83d\\ud83d\"]", "1e400", "{\"a\":[-1e400],\"a\":1}", "01", ""] { assert strict_json(text) is .None }
+}

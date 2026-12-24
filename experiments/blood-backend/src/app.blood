@@ -1,0 +1,159 @@
+/// The modules, their routes and the services behind them.
+namespace solace
+
+const HEALTH: u32 = 0
+const AUTH: u32 = 1
+const CATEGORIES: u32 = 2
+const UNKNOWN_AUTH: u32 = 3
+const PUBLIC: u32 = 4
+const PASSKEYS: u32 = 5
+const ONE_TIME_TOKENS: u32 = 6
+const INVITES: u32 = 7
+const ACCOUNT: u32 = 8
+const PROFILES: u32 = 9
+const E2EE: u32 = 10
+const SETTINGS: u32 = 11
+const BLOBS: u32 = 12
+const PUSH: u32 = 13
+const SUBSCRIPTIONS: u32 = 14
+const SENDER_LOGOS: u32 = 15
+const CALENDARS: u32 = 16
+const EVENTS: u32 = 17
+const RECURRING: u32 = 18
+const NOTIFICATIONS: u32 = 19
+const LISTS: u32 = 20
+const LIST_LOOKUPS: u32 = 21
+const RIFTBOUND: u32 = 22
+const MAIL: u32 = 23
+const ADMIN_ACCESS: u32 = 24
+const INVITATIONS: u32 = 25
+const MAIL_UPDATES: u32 = 26
+const MAIL_WEBHOOK: u32 = 27
+const MAIL_PROXY: u32 = 28
+
+/// What handlers may reach on this machine: the clock, randomness, the network and time zone files.
+pub layer System = { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.SystemFs }
+
+/// Every route, and with `documents` the OpenAPI document of the same definitions.
+pub fn routes(documents: bool) -> web.Table {
+    let t = web.Table.new(documents)
+    t.component<web.ErrorResponse>()
+    t.module(HEALTH, "Health")
+    health.Health.register(mut t)
+    t.component<health.MailHealthFailure>()
+    t.module(AUTH, "Auth")
+    auth.Auth.register(mut t)
+    t.component<auth.AuthError>()
+    t.component<auth.SignUpResponse>()
+    t.component<auth.SignInResponse>()
+    t.module(PASSKEYS, "Auth")
+    auth.Passkeys.register(mut t)
+    t.component<auth.PasskeyUpdated>()
+    t.component<auth.OkFlag>()
+    t.module(ONE_TIME_TOKENS, "Auth")
+    auth.OneTimeTokens.register(mut t)
+    t.component<auth.OneTimeToken>()
+    t.module(CATEGORIES, "Categories")
+    categories.Categories.register(mut t)
+    t.module(MAIL, "Mail")
+    mail.Mail.register(mut t)
+    t.module(ADMIN_ACCESS, "Mail")
+    mail.AdminAccess.register(mut t)
+    t.module(MAIL_UPDATES, "Mail")
+    mail.Updates.register(mut t)
+    t.component<mail.MailSyncQuery>()
+    t.component<mail.MailChangedEvent>()
+    t.module(MAIL_WEBHOOK, "Internal")
+    mail.Webhook.register(mut t)
+    t.component<mail.StalwartWebhookError>()
+    t.module(CALENDARS, "Calendars")
+    calendars.Calendars.register(mut t)
+    t.component<calendars.DeleteCalendarQuery>()
+    t.module(EVENTS, "Events")
+    events.Events.register(mut t)
+    t.component<events.EventListQuery>()
+    t.component<events.EventSearchQuery>()
+    t.component<events.EventSearchCorpusQuery>()
+    t.module(INVITATIONS, "Events")
+    invitations.Invitations.register(mut t)
+    t.component<invitations.InvitationByExternalIdQuery>()
+    t.module(RECURRING, "Recurring")
+    recurring.Recurring.register(mut t)
+    t.component<recurring.DeleteRecurringQuery>()
+    t.module(NOTIFICATIONS, "Notifications")
+    notifications.Notifications.register(mut t)
+    t.module(INVITES, "Invites")
+    invites.Invites.register(mut t)
+    t.module(ACCOUNT, "Account")
+    account.Account.register(mut t)
+    t.component<account.EmailAvailabilityQuery>()
+    t.component<account.InviteTokenQuery>()
+    t.module(PROFILES, "Profiles")
+    profiles.Profiles.register(mut t)
+    t.component<profiles.AvatarSizeQuery>()
+    t.module(E2EE, "E2EE")
+    e2ee.E2ee.register(mut t)
+    t.module(SETTINGS, "Settings")
+    settings.Settings.register(mut t)
+    t.module(BLOBS, "Settings")
+    settings.Blobs.register(mut t)
+    t.module(PUSH, "Push")
+    push.Push.register(mut t)
+    t.component<push.MailNotificationPreviewRequest>()
+    t.module(SUBSCRIPTIONS, "Calendar Subscriptions")
+    subscriptions.Subscriptions.register(mut t)
+    t.component<subscriptions.DeleteSubscriptionQuery>()
+    t.module(SENDER_LOGOS, "Mail")
+    mail.SenderLogos.register(mut t)
+    t.module(LISTS, "Lists")
+    lists.Lists.register(mut t)
+    t.module(LIST_LOOKUPS, "Lists")
+    lists.ListLookups.register(mut t)
+    t.module(RIFTBOUND, "Riftbound")
+    riftbound.Riftbound.register(mut t)
+    t.module(PUBLIC, "Public")
+    health.Public.register(mut t)
+    t.any(UNKNOWN_AUTH, "/api/auth/*rest")
+    for path in ["/.well-known/jmap", "/jmap", "/jmap/download/{account}/{blob}/{name}", "/jmap/*rest"] { t.any(MAIL_PROXY, "/api/mail/jmap$path") }
+    t
+}
+
+/// Calls the operation a matched route names.
+pub fn dispatch(module: u32, operation: u32, mut cx: web.Context) -> http.Response
+    needs { sql.Db, Settings, Memory, auth.CookieJar, auth.Hasher, native.Native, subscriptions.Process, mail.Process, std.tasks.Tasks, std.Log, System } fails { AppError, sql.Error } {
+    if module == HEALTH { return provide { health.Live } { health.Health.serve(operation, mut cx)? } }
+    if module == AUTH { return provide { auth.Live } { auth.Auth.serve(operation, mut cx)? } }
+    if module == PASSKEYS { return provide { auth.PasskeysLive } { auth.Passkeys.serve(operation, mut cx)? } }
+    if module == ONE_TIME_TOKENS { return provide { auth.OneTimeTokensLive } { auth.OneTimeTokens.serve(operation, mut cx)? } }
+    if module == CATEGORIES { return provide { categories.Live } { categories.Categories.serve(operation, mut cx)? } }
+    if module == MAIL { return provide { mail.Live } { mail.Mail.serve(operation, mut cx)? } }
+    if module == ADMIN_ACCESS { return provide { mail.AdminGate } { mail.AdminAccess.serve(operation, mut cx)? } }
+    if module == MAIL_UPDATES { return provide { mail.UpdatesLive } { mail.Updates.serve(operation, mut cx)? } }
+    if module == MAIL_WEBHOOK { return provide { mail.Deliveries } { mail.Webhook.serve(operation, mut cx)? } }
+    if module == CALENDARS { return provide { calendars.Live } { calendars.Calendars.serve(operation, mut cx)? } }
+    if module == EVENTS { return provide { events.Live } { events.Events.serve(operation, mut cx)? } }
+    if module == INVITATIONS { return provide { invitations.Live } { invitations.Invitations.serve(operation, mut cx)? } }
+    if module == RECURRING { return provide { recurring.Live } { recurring.Recurring.serve(operation, mut cx)? } }
+    if module == NOTIFICATIONS { return provide { notifications.Live } { notifications.Notifications.serve(operation, mut cx)? } }
+    if module == INVITES { return provide { invites.Live } { invites.Invites.serve(operation, mut cx)? } }
+    if module == ACCOUNT { return provide { account.Live } { account.Account.serve(operation, mut cx)? } }
+    if module == PROFILES { return provide { profiles.Live } { profiles.Profiles.serve(operation, mut cx)? } }
+    if module == E2EE { return provide { e2ee.Live } { e2ee.E2ee.serve(operation, mut cx)? } }
+    if module == SETTINGS { return provide { settings.Live } { settings.Settings.serve(operation, mut cx)? } }
+    if module == BLOBS { return provide { settings.StoredBlobs } { settings.Blobs.serve(operation, mut cx)? } }
+    if module == SENDER_LOGOS { return provide { mail.SenderLogosLive } { mail.SenderLogos.serve(operation, mut cx)? } }
+    if module == PUSH { return provide { push.Live } { push.Push.serve(operation, mut cx)? } }
+    if module == SUBSCRIPTIONS { return provide { fetch.Online } { provide { subscriptions.Live } { subscriptions.Subscriptions.serve(operation, mut cx)? } } }
+    if module == LISTS { return provide { lists.Live } { lists.Lists.serve(operation, mut cx)? } }
+    if module == LIST_LOOKUPS { return provide { fetch.Online, lists.LookupsLive } { lists.ListLookups.serve(operation, mut cx)? } }
+    if module == RIFTBOUND { return provide { fetch.Online, riftbound.Live } { riftbound.Riftbound.serve(operation, mut cx)? } }
+    if module == MAIL_PROXY { return mail.relay(mut cx)? }
+    if module == PUBLIC { return provide { health.PublicPages } { health.Public.serve(operation, mut cx) } }
+    // Better Auth's router answers paths it does not know with an empty 404.
+    http.Response.empty(404)
+}
+
+/// Whatever no route matches.
+pub fn fallback(mut cx: web.Context) -> http.Response needs { std.Log, std.sys.Clock } {
+    web.failed(mut cx, if cx.path.starts_with("/api/mail/jmap/jmap/") { mail.unroutable(cx) } else { AppError.not_found("Not Found") })
+}

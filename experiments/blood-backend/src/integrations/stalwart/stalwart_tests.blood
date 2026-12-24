@@ -1,0 +1,172 @@
+namespace solace.stalwart
+
+const MAILER: solace.Mailer = solace.Mailer { base_url: "https://mail.solace.test", username: "noreply@solace.test", password: "p", from: "noreply@solace.test", from_name: "Solace" }
+const PUBLIC_KEY: str = """
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEas9+0xYJKwYBBAHaRw8BAQdAVowfEzFw0MqEhce7WzHjEHTRbo3mmrpR
+o55oqx3wIZnNIVNvbGFjZSBUZXN0IDEgPHRlc3QxQHNvbGFjZS50ZXN0PsLA
+EwQTFgoAhQWCas9+0wMLCQcJENABjxff9AWsRRQAAAAAABwAIHNhbHRAbm90
+YXRpb25zLm9wZW5wZ3Bqcy5vcmeVOVDBHR80peEPBPqEJ+//a9HvVW3QPKNg
+6AASRys1IQUVCggODAQWAAIBAhkBApsDAh4BFiEEzc4iXwlRWgFWu+y30AGP
+F9/0BawAAOm7AP9ro+yr4GB9yDFSqKMjHgMkSlU5VCIEKCd6IvRZ8czt3gD6
+Az+iSccql8+Igb2IeXLpiU2IrVCNAxaslJysNwr1bQbOOARqz37TEgorBgEE
+AZdVAQUBAQdAH9r5Ky6ENsgClq0JlbxgnsSiia/UgJ0fPL4DRIp/VTEDAQgH
+wr4EGBYKAHAFgmrPftMJENABjxff9AWsRRQAAAAAABwAIHNhbHRAbm90YXRp
+b25zLm9wZW5wZ3Bqcy5vcmcHXcg2HrEhvIiUHSVAu21fy8rOVZJmodD9BBYg
+FMuANwKbDBYhBM3OIl8JUVoBVrvst9ABjxff9AWsAACHGgEA8aQKQGTQVyLN
+UcYWg4xNEC7Vobu/govFnH1eRWEpQqkBAMlFH1eo2VW1fW64FE+M0sgoYkzX
++Uh+aUfwY/qFiTsJ
+=j4d6
+-----END PGP PUBLIC KEY BLOCK-----
+"""
+
+priv fn value(json: str) -> std.json.Value { std.json.Value.parse(json) ?? .Null }
+priv fn session() -> Session {
+    Session { api_url: "https://mail.solace.test/jmap/", upload_url: "https://mail.solace.test/jmap/upload/{accountId}/", mail_account: "acc", submission_account: "sub" }
+}
+
+test "advertised hosts move onto the configured origin and keep template braces" {
+    assert on_origin(.Some("http://stalwart.internal:8080/jmap/"), "https://mail.solace.test") == "https://mail.solace.test/jmap/"
+    assert on_origin(.None, "https://mail.solace.test") == "https://mail.solace.test/jmap/"
+    assert on_origin(.Some("http://internal:8080/jmap/upload/{accountId}/"), "https://mail.solace.test") == "https://mail.solace.test/jmap/upload/{accountId}/"
+    assert upload_url("https://m/jmap/upload/{accountId}/", "a b") == "https://m/jmap/upload/a%20b/"
+    assert upload_url("https://m/jmap/upload/%7BaccountId%7D/", "c") == "https://m/jmap/upload/c/"
+}
+
+test "a session needs a mail account and may submit from another" {
+    let read = read_session(value(r#"{"apiUrl":"http://x.internal/jmap/","primaryAccounts":{"urn:ietf:params:jmap:mail":"acc","urn:ietf:params:jmap:submission":"sub"}}"#), "https://mail.solace.test")
+    assert read is .Some(s) && s.mail_account == "acc" && s.submission_account == "sub" && s.api_url == "https://mail.solace.test/jmap/"
+    assert read_session(value(r#"{"apiUrl":"http://x.internal/jmap/"}"#), "https://mail.solace.test") is .None
+}
+
+test "drafts and the sending identity are found in any case" {
+    let mailboxes: Vec<std.json.Value> = [value(r#"{"id":"1","role":"Inbox"}"#), value(r#"{"id":"2","name":"DRAFTS"}"#), value(r#"{"id":"3","role":"SENT"}"#)]
+    assert pick_mailbox(mailboxes, "drafts") == .Some("2")
+    assert pick_mailbox(mailboxes, "sent") == .Some("3")
+    let identities: Vec<std.json.Value> = [value(r#"{"id":"i1","email":" NoReply@Solace.test "}"#)]
+    assert pick_identity(identities, "noreply@solace.test") == .Some("i1")
+    assert pick_identity(identities, "other@solace.test") is .None
+}
+
+test "app mail is submitted to one recipient and destroyed once queued" {
+    let message = solace.email.Message { subject: "Hi", text: "Text", html: "<p>HTML</p>", message_id: .Some("solace-reminder.abc@solace.test") }
+    let part = value(r#"{"blobId":"b1","type":"text/calendar; method=REQUEST","name":"invite.ics","size":3,"disposition":"attachment"}"#)
+    let calls = send_calls(MAILER, session(), "d", "id1", "friend@example.com", message, [part.clone()])
+    let draft = solace.jmap.pointer(calls[0], "/1/create/draft1")
+    assert solace.jmap.pointer(draft, "/mailboxIds/d").as_bool() == .Some(true)
+    assert solace.jmap.pointer(draft, "/keywords").encode() == r#"{"$seen":true,"$draft":true}"#
+    assert solace.jmap.pointer(draft, "/from").encode() == r#"[{"name":"Solace","email":"noreply@solace.test"}]"#
+    assert solace.jmap.text_at(draft, "/bodyValues/html/value") == .Some("<p>HTML</p>")
+    assert solace.jmap.text_at(draft, "/messageId/0") == .Some("solace-reminder.abc@solace.test")
+    assert solace.jmap.same(solace.jmap.pointer(draft, "/attachments/0"), part)
+    let submission = solace.jmap.pointer(calls[1], "/1")
+    assert solace.jmap.text_at(submission, "/accountId") == .Some("sub")
+    assert solace.jmap.pointer(submission, "/onSuccessDestroyEmail").encode() == "[\"#s1\"]"
+    assert solace.jmap.pointer(submission, "/create/s1/envelope/rcptTo").encode() == r#"[{"email":"friend@example.com"}]"#
+    let plain = send_calls(MAILER, session(), "d", "id1", "friend@example.com", solace.email.Message { subject: "Hi", text: "Text", html: "" }, [])
+    assert solace.jmap.pointer(plain[0], "/1/create/draft1/messageId").is_null()
+    assert solace.jmap.pointer(plain[0], "/1/create/draft1/attachments").is_null()
+}
+
+test "a refusal names the method and type only, and a failed cleanup never resends queued mail" {
+    let refused = value(r#"{"methodResponses":[["Email/set",{"created":{"draft1":{"id":"e1"}}},"c1"],["EmailSubmission/set",{"notCreated":{"s1":{"type":"forbiddenToSend","description":"secret"}}},"c2"]]}"#)
+    assert refusal(refused, "Send", true) == .Some("Failed during EmailSubmission/set [forbiddenToSend]")
+    let queued = value(r#"{"methodResponses":[["Email/set",{"created":{}},"c1"],["EmailSubmission/set",{"created":{"s1":{"id":"q"}}},"c2"],["Email/set",{"notDestroyed":{"e1":{"type":"notFound"}}},"c2"]]}"#)
+    assert refusal(queued, "Send", true) is .None
+    assert refusal(queued, "Send", false) == .Some("Failed during Email/set [notFound]")
+    assert refusal(value(r#"{"methodResponses":[]}"#), "Send", true) == .Some("Send: empty JMAP response")
+}
+
+test "the bridge secret stays byte-identical to the reference" {
+    let secret = bridge_secret(.Some("solace-test-mail-bridge-hmac-local-0001"), "ar4Ag8MmriHudJFR5kZyWvOB0VqoiWSy", " Probe4@solace.test")?
+    assert secret == "6ANM1pRRqlml0QlZnkIJh5Pt_0zbBzvmSgmd71DtVH4"
+    assert !(try bridge_secret(.None, "u", "a@solace.test")).is_ok()
+    assert !(try bridge_secret(.Some("??"), "u", "a@solace.test")).is_ok()
+}
+
+test "base64 secrets decode as Buffer.from does" {
+    assert lenient_base64("QUJD=RA==") == b"ABC"
+    assert lenient_base64("QU\nJD") == b"ABC"
+    assert lenient_base64("Zm9v.YmFy") == b"foobar"
+    assert lenient_base64("Q").is_empty()
+    assert lenient_base64("-_-_") == [0xfb, 0xff, 0xbf]
+    assert lenient_base64("Zm9vYg==Zm9v") == b"foob"
+}
+
+const CALLBACK: str = "https://api.solace.test/api/mail/oauth/callback"
+priv fn code(place: str) -> Option<str> {
+    authorization_code(solace.jmap.object([("type", solace.jmap.text("authenticated")), ("location", solace.jmap.text(place))]), CALLBACK, "expected")
+}
+test "a login code is taken only from our callback with our state" {
+    assert code("$CALLBACK?code=secret&state=expected") == .Some("secret")
+    for place in [
+        "https://evil.test/api/mail/oauth/callback?code=secret&state=expected", "https://api.solace.test/elsewhere?code=secret&state=expected",
+        "http://api.solace.test/api/mail/oauth/callback?code=secret&state=expected", "$CALLBACK?code=secret&state=wrong",
+        "$CALLBACK?code=secret&state=expected&state=other", "$CALLBACK?code=secret&code=other&state=expected", "$CALLBACK?code=&state=expected",
+        "$CALLBACK?code=secret&state=expected&error=access_denied", "$CALLBACK?code=secret&state=expected#fragment",
+    ] { assert code(place) is .None }
+}
+
+test "owner refusals are told apart from retryable failures" {
+    assert refuses_owner(401, .Null) && refuses_owner(403, .Null) && refuses_owner(404, .Null)
+    assert refuses_owner(400, value(r#"{"error":"invalid_grant"}"#))
+    assert !refuses_owner(400, value(r#"{"error":"slow_down"}"#)) && !refuses_owner(503, .Null)
+}
+
+test "sizes, durations and folders read like calendar-core" {
+    assert size_bytes(value("50000000")) == .Some(50_000_000)
+    assert size_bytes(value("\" 1.5KiB \"")) == .Some(1536)
+    assert size_bytes(value("\"10\"")) == .Some(10)
+    assert size_bytes(value("\"10tb\"")) is .None && size_bytes(value("-1")) is .None
+    assert duration_ms(value("\"1h\"")) == .Some(3_600_000)
+    assert duration_ms(value("3600000")) == .Some(3_600_000) && duration_ms(value("\"5w\"")) is .None
+    assert default_folders(value("{}")).len() == 4
+    let named = default_folders(value(r#"{"Inbox":{"name":" In ","create":false},"x":{"name":""}}"#))
+    assert named.len() == 1 && named[0].role == "inbox" && named[0].name == "In" && !named[0].create && named[0].subscribe
+    let limits = read_limits(.Null, value(r#"{"maxUploadSize":"75mb"}"#))
+    assert contract.encode(limits) == r#"{"maxBlobUploadBytes":75000000,"maxAttachmentSizeBytes":null,"maxMessageSizeBytes":null}"#
+}
+
+test "sender names have no controls and fit the identity byte limit" {
+    assert sender_name("  Alice\r\nExample\0\t ", "a@solace.test") == "Alice Example"
+    assert sender_name("\r\n\0\u{7f}", "a@solace.test") == "a@solace.test"
+    assert sender_name(std.text.repeat("a", 300), "a@solace.test") == std.text.repeat("a", 254)
+    assert sender_name(std.text.repeat("🚀", 100), "a@solace.test") == std.text.repeat("🚀", 63)
+    assert sender_name(std.text.repeat("é", 200), "a@solace.test") == std.text.repeat("é", 127)
+}
+
+test "receiving is denied by an explicit denial or a missing grant, and activation removes either" {
+    let merged = value(r#"{"permissions":{"@type":"Merge","disabledPermissions":{"emailReceive":true}}}"#)
+    let replaced = value(r#"{"permissions":{"@type":"Replace","enabledPermissions":{"authenticate":true}}}"#)
+    assert receiving_denied(merged) && receiving_denied(replaced)
+    assert !receiving_denied(value(r#"{"permissions":{"@type":"Inherit"}}"#))
+    for account in [merged, replaced] {
+        assert !receiving_denied(solace.jmap.object([("permissions", receiving(solace.jmap.pointer(account, "/permissions"))?)]))
+    }
+    assert !(try receiving(value(r#"{"@type":"Inherit"}"#))).is_ok()
+}
+
+test "malformed envelopes read as empty" {
+    assert envelope(value(r#"{"methodResponses":[["a",{},"c"]],"other":1}"#)).encode() == r#"{"methodResponses":[["a",{},"c"]]}"#
+    assert envelope(value(r#"{"methodResponses":[["a",{}]]}"#)).encode() == "{}"
+    assert envelope(value("[1]")).encode() == "{}"
+}
+
+priv fn usable(warnings: str, expires: str) -> bool needs { native.Native } {
+    let key = solace.jmap.object([("key", solace.jmap.text(PUBLIC_KEY)), ("warnings", value(warnings)), ("expiresAt", value(expires))])
+    let now = solace.Instant.parse("2026-11-10T00:00:00Z") ?? { return false }
+    (try validate_public_key(key, solace.openpgp.describe(PUBLIC_KEY).public_fingerprint ?? "", now)).is_ok()
+}
+test "a registered key must be the committed one, unexpired and carry only advisory warnings" {
+    provide { native.Library, native.Rust } {
+        let wanted = solace.openpgp.describe(PUBLIC_KEY).public_fingerprint ?? ""
+        assert wanted.len() == 40
+        let now = solace.Instant.parse("2026-11-10T00:00:00Z") ?? solace.Instant { ms: 0 }
+        assert usable("[]", "null") && usable("[\"addressMismatch\"]", "null") && usable("[\"expiresSoon\"]", "\"2026-11-10T00:05:00Z\"")
+        assert !usable("[\"expired\"]", "null") && !usable("[\"unknownFutureWarning\"]", "null") && !usable("[\"expiresSoon\"]", "null")
+        assert !usable("[]", "\"2026-11-10T00:00:00Z\"") && !usable("[]", "\"invalid\"") && !usable("null", "null")
+        assert !(try validate_public_key(solace.jmap.object([("key", solace.jmap.text(PUBLIC_KEY)), ("warnings", value("[]"))]), "OTHER", now)).is_ok()
+        assert expires_soon(value(r#"{"expiresAt":"2026-11-20T00:00:00Z"}"#), now) && !expires_soon(value(r#"{"expiresAt":"2026-12-10T00:00:00Z"}"#), now)
+    }
+}

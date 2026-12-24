@@ -1,0 +1,45 @@
+/// Log text without personal data.
+namespace solace
+
+const SEARCH: regex.CompileOptions = regex.CompileOptions {}
+const EMAIL: Option<regex.Matcher> = (try regex.Matcher.compile("[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}", SEARCH)).ok()
+const ENCODED_EMAIL: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)[a-z0-9._%+-]+%40[a-z0-9.-]+\\.[a-z]{2,}", SEARCH)).ok()
+const BEARER: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)Bearer\\s+[a-z0-9._~+/=-]+", SEARCH)).ok()
+const URL: Option<regex.Matcher> = (try regex.Matcher.compile("(?i)https?://[^\\s\"'<>]+", SEARCH)).ok()
+
+/// Every match of `pattern` replaced; a pattern that did not compile hides the whole text.
+pub fn hide(pattern: Option<regex.Matcher>, text: str, instead: str) -> str {
+    let .Some(m) = pattern else { return "[redacted]" }
+    let out: str = ""
+    let from: u64 = 0
+    let found = regex.find_all(m, text)
+    for i in 0..found.len() {
+        let span = found[i]
+        out.push(text[from..span.lo])
+        out.push(instead)
+        from = span.hi
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// Free-form text without emails, bearer tokens and URLs.
+pub fn redact_pii(text: str) -> str {
+    let plain = hide(ENCODED_EMAIL, hide(EMAIL, text, "[email]"), "[email]")
+    hide(URL, hide(BEARER, plain, "Bearer [redacted]"), "[url]")
+}
+
+/// A request target without its query string and without emails in its path.
+pub fn sanitize_url(target: str) -> str {
+    let cut = std.text.find(target, "?") ?? target.len()
+    let shown = redact_pii(target[0..cut])
+    if cut < target.len() { shown.push("?[redacted]") }
+    shown
+}
+
+/// A short stable reference for correlating logs without the raw value.
+pub fn log_ref(value: str) -> str {
+    let normalized = std.text.lower(std.text.trim(value))
+    if normalized.is_empty() { return "empty" }
+    sha256_hex(normalized)[0..12].clone()
+}

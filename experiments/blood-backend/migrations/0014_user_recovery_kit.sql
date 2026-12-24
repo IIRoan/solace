@@ -1,0 +1,1 @@
+CREATE TABLE user_recovery_kit (user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON UPDATE CASCADE ON DELETE CASCADE, auth_key_hash TEXT NOT NULL, wrapped_account_key TEXT NOT NULL, wrapped_search_key TEXT NOT NULL, key_version INTEGER NOT NULL, created_at TIMESTAMP(3) NOT NULL);

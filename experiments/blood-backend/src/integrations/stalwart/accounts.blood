@@ -1,0 +1,255 @@
+/// Mailbox accounts: created denied receiving under an owner marker, activated once their key is committed, and deleted with their owner.
+namespace solace.stalwart
+
+pub const STAGED: str = "Solace managed mailbox v1:"
+pub const ACTIVATED: str = "Solace activated mailbox v1:"
+
+/// The description a mailbox of `user_id` carries until it is activated.
+pub fn managed_marker(user_id: str) -> str { "$STAGED$user_id" }
+priv fn activated_marker(marker: str) -> str { std.text.replace(marker, STAGED, ACTIVATED) }
+priv fn description(account: std.json.Value) -> str { solace.jmap.text_at(account, "/description") ?? "" }
+priv fn is_marked(account: std.json.Value) -> bool { description(account).starts_with(STAGED) || description(account).starts_with(ACTIVATED) }
+
+pub struct CreatedAccount {
+    pub account_id: str,
+    /// False when it is a stage of the same owner that an earlier try left.
+    pub created: bool,
+}
+
+priv fn ensure_managed_owner(account: std.json.Value, marker: str) fails { AdminError } {
+    let held = description(account)
+    if !marker.starts_with(STAGED) || (held != marker && held != activated_marker(marker)) {
+        fail failed("Stalwart mailbox ownership marker does not match; refusing adoption.")
+    }
+}
+
+pub fn receiving_denied(account: std.json.Value) -> bool {
+    match solace.jmap.text_at(account, "/permissions/@type") ?? "" {
+        "Merge" => solace.jmap.pointer(account, "/permissions/disabledPermissions/emailReceive").as_bool() == .Some(true),
+        "Replace" => solace.jmap.pointer(account, "/permissions/enabledPermissions/emailReceive").as_bool() != .Some(true),
+        _ => false,
+    }
+}
+
+priv fn ensure_managed_staging(account: std.json.Value, marker: str) fails { AdminError } {
+    ensure_managed_owner(account, marker)?
+    if !receiving_denied(account) || description(account) != marker {
+        fail failed("Stalwart mailbox is not staged with receiving denied; refusing provisioning.")
+    }
+}
+
+/// The id of the domain with this name.
+pub fn Admin.resolve_domain(a: Admin, name: str) -> str needs { solace.Settings, solace.System } fails { AdminError } {
+    let wanted = solace.addresses.normalize(name)
+    let ids = solace.jmap.pointer(a.call("x:Domain/query", solace.jmap.object([]))?, "/ids")
+    for domain in a.get("x:Domain/get", solace.jmap.object([("ids", if ids.is_array() { ids } else { solace.jmap.texts([]) })]))? {
+        if solace.addresses.normalize(solace.jmap.text_at(domain, "/name") ?? "") != wanted { continue }
+        if solace.jmap.text_at(domain, "/id") is .Some(id) { return id }
+    }
+    fail failed("Stalwart domain '$name' was not found.")
+}
+
+/// Creates the mailbox denied receiving, or takes over the stage an earlier try of the same owner left.
+pub fn Admin.create_account(a: Admin, local_part: str, secret: str, domain_id: str, marker: str) -> CreatedAccount needs { solace.Settings, solace.System, std.Log } fails { AdminError } {
+    let requested = solace.addresses.normalize(local_part)
+    if a.find_account(requested, domain_id)? is .Some(existing) {
+        ensure_managed_staging(existing, marker)?
+        let id = solace.jmap.text_at(existing, "/id") ?? ""
+        std.Log.info("Reusing existing Stalwart account for mailbox provisioning", [.Str("existing_account_id", id)])
+        a.update_password(id, solace.jmap.pointer(existing, "/credentials"), secret)?
+        return CreatedAccount { account_id: id, created: false }
+    }
+    let result = a.call("x:Account/set", solace.jmap.object([("create", solace.jmap.object([("user1", new_account(local_part, secret, domain_id, marker))]))]))?
+    let created_id = solace.jmap.text_at(result, "/created/user1/id") ?? ""
+    let refused = solace.jmap.pointer(result, "/notCreated/user1")
+    let id = if created_id.is_empty() { recovered_account_id(refused) } else { created_id.clone() }
+    if id.is_empty() { fail failed("Stalwart account creation failed: ${description_of(refused) ?? "Unknown error"}") }
+    let verified = a.account(id)?
+    let name = solace.jmap.text_at(verified, "/name") ?? ""
+    let domain = solace.jmap.text_at(verified, "/domainId") ?? ""
+    if solace.addresses.normalize(name) != requested {
+        std.Log.error("Stalwart createAccount resolved to a different mailbox name", [.Str("returned_account_id", id)])
+        fail failed("Stalwart returned a mismatched mailbox after account creation. Requested local part '$requested' but resolved '$name'.")
+    }
+    if domain != domain_id {
+        std.Log.error("Stalwart createAccount resolved to a different domain id", [.Str("returned_account_id", id)])
+        fail failed("Stalwart returned a mismatched domain id after account creation. Requested '$domain_id' but resolved '$domain'.")
+    }
+    ensure_managed_staging(verified, marker)?
+    a.update_password(id, solace.jmap.pointer(verified, "/credentials"), secret)?
+    CreatedAccount { account_id: id, created: !created_id.is_empty() }
+}
+
+priv fn typed(name: str) -> std.json.Value { solace.jmap.object([("@type", solace.jmap.text(name))]) }
+
+priv fn new_account(local_part: str, secret: str, domain_id: str, marker: str) -> std.json.Value {
+    let none = solace.jmap.object([])
+    solace.jmap.object([
+        ("@type", solace.jmap.text("User")),
+        ("aliases", none.clone()),
+        ("credentials", solace.jmap.object([("0", password(none, secret))])),
+        ("encryptionAtRest", typed("Disabled")),
+        ("memberGroupIds", none.clone()),
+        ("name", solace.jmap.text(local_part)),
+        ("domainId", solace.jmap.text(domain_id)),
+        ("permissions", solace.jmap.object([
+            ("@type", solace.jmap.text("Merge")), ("enabledPermissions", none.clone()),
+            ("disabledPermissions", solace.jmap.object([("emailReceive", solace.jmap.flag(true))])),
+        ])),
+        ("quotas", none.clone()),
+        ("roles", typed("User")),
+        ("description", solace.jmap.text(marker)),
+    ])
+}
+
+/// A password credential holding `secret`, with the other fields of the one it replaces.
+priv fn password(existing: std.json.Value, secret: str) -> std.json.Value {
+    let ips = solace.jmap.pointer(existing, "/allowedIps")
+    let kept = solace.jmap.with_field(solace.jmap.with_field(existing, "credentialId", .None), "createdAt", .None)
+    kept = solace.jmap.with_field(kept, "@type", .Some(solace.jmap.text("Password")))
+    kept = solace.jmap.with_field(kept, "secret", .Some(solace.jmap.text(secret)))
+    kept = solace.jmap.with_field(kept, "expiresAt", .Some(.Null))
+    solace.jmap.with_field(kept, "allowedIps", .Some(if ips.is_object() || ips.is_array() { ips } else { solace.jmap.object([]) }))
+}
+
+/// Replaces the password credential in place, keeping every other credential.
+priv fn Admin.update_password(a: Admin, account_id: str, credentials: std.json.Value, secret: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let key: str = "0"
+    let existing: std.json.Value = .Null
+    for (name, credential) in solace.jmap.entries(credentials) {
+        if existing.is_null() && solace.jmap.text_at(credential, "/@type") == .Some("Password") {
+            key = name.clone()
+            existing = credential.clone()
+        }
+    }
+    let patch = solace.jmap.object([("credentials/$key", password(existing, secret))])
+    acknowledged(a.call("x:Account/set", update(.None, account_id, patch))?, account_id,
+        "Stalwart account password update failed.", "Stalwart account password update was not acknowledged.")?
+}
+
+pub fn Admin.set_password(a: Admin, account_id: str, secret: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.account(account_id)?
+    a.update_password(account_id, solace.jmap.pointer(account, "/credentials"), secret)?
+}
+
+/// A `primaryKeyViolation` on `email` names the account that already holds the mailbox.
+priv fn recovered_account_id(error: std.json.Value) -> str {
+    if solace.jmap.text_at(error, "/type") != .Some("primaryKeyViolation") { return "" }
+    for property in solace.jmap.strings(solace.jmap.pointer(error, "/properties")) {
+        if property == "email" { return std.text.trim(solace.jmap.text_at(error, "/objectId/id") ?? "") }
+    }
+    ""
+}
+
+/// The account holding this mailbox name in the domain.
+pub fn Admin.find_account(a: Admin, local_part: str, domain_id: str) -> Option<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    let name = solace.addresses.normalize(local_part)
+    let filter = solace.jmap.object([("name", solace.jmap.text(name)), ("domainId", solace.jmap.text(domain_id))])
+    let id = solace.jmap.text_at(a.call("x:Account/query", solace.jmap.object([("filter", filter)]))?, "/ids/0") ?? ""
+    if id.is_empty() { return .None }
+    let account = a.account(id)?
+    let matches = solace.addresses.normalize(solace.jmap.text_at(account, "/name") ?? "") == name && solace.jmap.text_at(account, "/domainId") == .Some(domain_id.clone())
+    if matches { .Some(account) } else { .None }
+}
+
+priv fn Admin.account_if_exists(a: Admin, account_id: str) -> Option<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    let found = a.get("x:Account/get", solace.jmap.object([("ids", solace.jmap.texts([account_id.clone()]))]))?
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+priv fn Admin.account(a: Admin, account_id: str) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
+    a.account_if_exists(account_id)? ?? { fail failed("Stalwart account lookup failed after account creation for id '$account_id'.") }
+}
+
+/// Deletes the account; one that is already gone counts as deleted.
+pub fn Admin.delete_account(a: Admin, account: str) needs { solace.Settings, solace.System, std.Log } fails { AdminError } {
+    let id = std.text.trim(account)
+    if id.is_empty() { fail failed("Stalwart account deletion requires a non-empty account id.") }
+    let result = a.call("x:Account/set", solace.jmap.object([("destroy", solace.jmap.texts([id.clone()]))]))?
+    let refused = member(solace.jmap.pointer(result, "/notDestroyed"), id)
+    if truthy(refused) {
+        if solace.jmap.text_at(refused, "/type") == .Some("notFound") { return }
+        fail failed(description_of(refused) ?? "Stalwart account deletion failed.")
+    }
+    for destroyed in solace.jmap.strings(solace.jmap.pointer(result, "/destroyed")) {
+        if destroyed == id {
+            std.Log.info("Deleted Stalwart account", [.Str("account_id", id)])
+            return
+        }
+    }
+    if a.account_if_exists(id)? is .Some(_) { fail failed("Stalwart account deletion was not acknowledged.") }
+    std.Log.info("Stalwart account already absent before deletion", [.Str("account_id", id)])
+}
+
+pub fn Admin.ensure_staging(a: Admin, account_id: str, marker: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    ensure_managed_staging(a.account(account_id)?, marker)?
+}
+
+pub fn Admin.needs_activation(a: Admin, account_id: str, marker: str) -> bool needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.account(account_id)?
+    if description(account) != marker { return false }
+    ensure_managed_owner(account, marker)?
+    receiving_denied(account)
+}
+
+/// Lets a staged mailbox receive, and marks it activated.
+pub fn Admin.activate_account(a: Admin, account_id: str, marker: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.account(account_id)?
+    ensure_managed_owner(account, marker)?
+    if !receiving_denied(account) { return }
+    if description(account) != marker { fail failed("Quarantined mailbox requires operator recovery.") }
+    let active = activated_marker(marker)
+    let patch = solace.jmap.object([("permissions", receiving(solace.jmap.pointer(account, "/permissions"))?), ("description", solace.jmap.text(active))])
+    acknowledged(a.call("x:Account/set", update(.None, account_id, patch))?, account_id,
+        "Stalwart mailbox activation failed.", "Stalwart mailbox activation was not acknowledged.")?
+    let read = a.account(account_id)?
+    ensure_managed_owner(read, marker)?
+    if receiving_denied(read) || description(read) != active { fail failed("Stalwart mailbox is still denied receiving.") }
+}
+
+/// `permissions` with receiving allowed.
+pub fn receiving(permissions: std.json.Value) -> std.json.Value fails { AdminError } {
+    let kind = solace.jmap.text_at(permissions, "/@type") ?? { fail failed("Stalwart mailbox permissions are missing.") }
+    match kind {
+        "Merge" => {
+            let disabled = solace.jmap.pointer(permissions, "/disabledPermissions")
+            if !disabled.is_object() { fail failed("Stalwart mailbox receiving denial is missing.") }
+            solace.jmap.with_field(permissions, "disabledPermissions", .Some(solace.jmap.with_field(disabled, "emailReceive", .None)))
+        },
+        "Replace" => {
+            let enabled = solace.jmap.pointer(permissions, "/enabledPermissions")
+            if !enabled.is_object() { fail failed("Stalwart mailbox permissions are malformed.") }
+            solace.jmap.with_field(permissions, "enabledPermissions", .Some(solace.jmap.with_field(enabled, "emailReceive", .Some(solace.jmap.flag(true)))))
+        },
+        _ => fail failed("Stalwart mailbox permissions cannot be activated."),
+    }
+}
+
+/// The owner's staged mailbox, unless it is gone, activated or someone else's.
+pub fn Admin.managed_stage(a: Admin, account_id: str, marker: str) -> Option<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.account_if_exists(account_id)? ?? { return .None }
+    if (try ensure_managed_staging(account, marker)).is_ok() { .Some(account) } else { .None }
+}
+
+/// Whether Solace made this account; one marked for another owner fails.
+pub fn Admin.is_managed(a: Admin, account_id: str, marker: str) -> bool needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.account(account_id)?
+    if !is_marked(account) { return false }
+    ensure_managed_owner(account, marker)?
+    true
+}
+
+/// Fails with `PolicyDrift` unless the account still holds this name and domain.
+pub fn Admin.verify_binding(a: Admin, account_id: str, local_part: str, domain_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let account = a.committed("x:Account/get", solace.jmap.object([("ids", solace.jmap.texts([account_id.clone()]))]), account_id, "Stalwart account binding is unavailable.")?
+    let name = solace.jmap.text_at(account, "/name") ?? { fail failed("Stalwart account binding is unavailable.") }
+    let domain = solace.jmap.text_at(account, "/domainId") ?? { fail failed("Stalwart account binding is unavailable.") }
+    if name != local_part || domain != domain_id { fail AdminError.PolicyDrift }
+}
+
+/// The record the directory committed to: one Stalwart reports as not found has drifted, any other gap is a failure.
+pub fn Admin.committed(a: Admin, method: str, arguments: std.json.Value, id: str, missing: str) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
+    let result = a.call(method, arguments)?
+    for record in solace.jmap.items(solace.jmap.pointer(result, "/list")) { if solace.jmap.text_at(record, "/id") == .Some(id.clone()) { return record.clone() } }
+    for gone in solace.jmap.strings(solace.jmap.pointer(result, "/notFound")) { if gone == id { fail AdminError.PolicyDrift } }
+    fail failed(missing)
+}

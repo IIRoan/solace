@@ -1,0 +1,37 @@
+namespace solace
+
+test "memories expire, are forgotten and give way when room runs out" {
+    let memories = Memories.new()?
+    defer memories.release()
+    provide { std.sys.Clock.Test } {
+        provide { Remembering(memories) } {
+            Memory.remember("a", "1", 60)
+            Memory.remember("b", "2", 5_000_000_000_000_000_000)
+            Memory.remember("never", "3", 0)
+            assert Memory.recall("a") == .Some("1")
+            assert Memory.recall("never") is .None
+            Memory.forget("a")
+            assert Memory.recall("a") is .None
+            Memory.remember("a", "4", 60)
+            std.sys.Clock.Test.advance(std.time.millis(61_000))
+            assert Memory.recall("a") is .None
+            assert Memory.recall("b") == .Some("2")
+            let half = "x".repeat(9_000_000)
+            Memory.remember("big", half, 60)
+            Memory.remember("bigger", half, 60)
+            assert Memory.recall("big") is .None
+            assert Memory.recall("bigger") is .Some(_)
+        }
+    }
+}
+
+test "pointers read objects and lists and miss quietly" {
+    let v = std.json.Value.parse("{\"a\":{\"b\":[1,{\"c\":\"x\"}]},\"n\":2.5}")?
+    assert text_at(v, "/a/b/1/c") == .Some("x")
+    assert int_at(v, "/a/b/0") == .Some(1)
+    assert number_at(v, "/n") == .Some(2.5)
+    assert list_at(v, "/a/b").len() == 2
+    assert text_at(v, "/a/b/2/c") is .None
+    assert text_at(v, "/a/b/x") is .None
+    assert list_at(v, "/a").is_empty()
+}

@@ -1,0 +1,190 @@
+/// Typed configuration from the environment, parsed once at boot.
+namespace solace
+
+@derive(Copy, Eq)
+pub enum SameSite { Lax, Strict, None }
+
+/// Better Auth writes the attribute capitalized; the step-up cookie writes it in lower case.
+pub fn SameSite.text(s: SameSite) -> str { match s { .Lax => "Lax", .Strict => "Strict", .None => "None" } }
+
+pub struct Bucket {
+    pub name: str,
+    pub endpoint: str,
+    pub r#region: str,
+    pub access_key_id: str,
+    pub secret_access_key: str,
+}
+pub struct Mailer {
+    pub base_url: str,
+    pub username: str,
+    pub password: str,
+    pub from: str,
+    pub from_name: str,
+}
+pub struct Igdb { pub client_id: str, pub client_secret: str }
+pub struct AppleMaps { pub team_id: str, pub key_id: str, pub private_key: str }
+
+pub struct Config {
+    pub port: u16,
+    pub backend_url: str,
+    pub frontend_url: str,
+    pub app_url: Option<str>,
+    pub is_production: bool,
+    pub same_site: SameSite,
+    pub cookie_prefix: Option<str>,
+    pub mobile_callback_url: str,
+    pub trusted_origins: Vec<str>,
+    pub passkey_origin: str,
+    pub auth_secret: str,
+    pub database_url: str,
+    pub pool_size: u64,
+    pub stalwart_base_url: str,
+    pub mail_domain: str,
+    pub provision_token: str,
+    pub noreply_email: str,
+    pub mailer: Option<Mailer>,
+    pub webhook_secret: Option<str>,
+    pub gate_key: Option<str>,
+    pub admin_user_ids: Vec<str>,
+    pub admin_gate_key: Option<str>,
+    pub mail_receipt_polling: bool,
+    pub calendar_sync: bool,
+    pub mail_maintenance: bool,
+    pub bridge_hmac_key: Option<str>,
+    pub avatar_bucket: Option<Bucket>,
+    pub igdb: Option<Igdb>,
+    pub apple_maps: Option<AppleMaps>,
+}
+
+/// Why the configuration is unusable, naming the variable and never its value.
+pub struct ConfigError { pub reason: str }
+
+/// The Stalwart accounts that everybody's requests share.
+@derive(Copy)
+pub enum Lane { Noreply, Provisioner }
+/// Calls this process keeps in flight per lane: half of what Stalwart allows an account, because other processes use it too.
+const LANE_CALLS: u64 = 16
+/// Relayed mail requests under way at once: fewer than the workers, so that a silent mail server leaves some for everything else.
+const RELAYED_CALLS: u64 = 24
+
+/// The parsed configuration and the lanes to Stalwart, provided once at boot.
+pub shareable service Settings {
+    fn config() -> Config
+    /// Waits for room in `lane`, so that a burst queues here and does not outlast the resends; ends with [[Settings.leave]].
+    fn enter(lane: Lane)
+    fn leave(lane: Lane)
+    /// Whether a mail request may be relayed now; ends with [[Settings.end_relay]].
+    fn begin_relay() -> bool
+    fn end_relay()
+}
+pub layer SettingsOf(c: Config): Settings {
+    let noreply: std.sync.Semaphore = std.sync.Semaphore.new(LANE_CALLS)
+    let provisioner: std.sync.Semaphore = std.sync.Semaphore.new(LANE_CALLS)
+    let relayed: std.sync.Semaphore = std.sync.Semaphore.new(RELAYED_CALLS)
+    fn config() -> Config { c.clone() }
+    fn enter(lane: Lane) { match lane { .Noreply => noreply.acquire(1), .Provisioner => provisioner.acquire(1) } }
+    fn leave(lane: Lane) { match lane { .Noreply => noreply.release(1), .Provisioner => provisioner.release(1) } }
+    fn begin_relay() -> bool { relayed.try_acquire(1) }
+    fn end_relay() { relayed.release(1) }
+}
+
+/// An empty variable counts as unset.
+fn set(name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.sys.Env.var(name) ?? ""
+    if value.is_empty() { .None } else { .Some(value) }
+}
+fn trimmed(name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.text.trim(set(name) ?? "")
+    if value.is_empty() { .None } else { .Some(value) }
+}
+priv fn required(name: str) -> str needs { std.sys.Env } fails { ConfigError } {
+    set(name) ?? { fail ConfigError { reason: "$name must be set." } }
+}
+priv fn csv(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in split(value, ',') {
+        let entry = std.text.trim(part)
+        if !entry.is_empty() { out.push(entry) }
+    }
+    out
+}
+priv fn truthy(name: str) -> bool needs { std.sys.Env } { let v = set(name) ?? ""; v == "1" || v == "true" }
+priv fn falsy(name: str) -> bool needs { std.sys.Env } { let v = set(name) ?? ""; v == "0" || v == "false" }
+
+/// A sender's bare address from `Name <address>`, `address (comment)` or an address.
+pub fn sender_address(input: str) -> Option<str> {
+    let raw = std.text.trim(input)
+    let open = std.text.rfind(raw, "<") ?? raw.len()
+    let close = std.text.rfind(raw, ">") ?? 0
+    if open < close {
+        let inner = std.text.trim(raw[open + 1..close])
+        return if inner.contains("@") { .Some(inner) } else { .None }
+    }
+    for part in split(raw, ' ') { if part.contains("@") { return .Some(part.clone()) } }
+    .None
+}
+
+priv fn trim_slashes(s: str) -> str {
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == '/' { n -= 1 }
+    s[0..n].clone()
+}
+
+pub fn Config.from_env() -> Config needs { std.sys.Env } fails { ConfigError } {
+    let is_production = set("NODE_ENV") == .Some("production")
+    let backend_url = required("BACKEND_URL")?
+    let app_url = set("NEXT_PUBLIC_APP_URL")
+    let frontend_url = set("FRONTEND_URL") ?? app_url.clone() ?? { fail ConfigError { reason: "FRONTEND_URL must be set." } }
+    let port = std.num.parse_u16(set("PORT") ?? "4001") ?? { fail ConfigError { reason: "PORT is not a valid value." } }
+    let from_raw = trimmed("EMAIL_FROM") ?? set("AUTH_EMAIL_FROM") ?? set("AUTH_RESET_EMAIL_FROM") ?? { fail ConfigError { reason: "EMAIL_FROM must be set." } }
+    let noreply_email = sender_address(from_raw) ?? { fail ConfigError { reason: "EMAIL_FROM is not a valid value." } }
+    let stalwart_base_url = required("STALWART_BASE_URL")?
+    let auth_secret = set("BETTER_AUTH_SECRET") ?? ""
+    if std.text.trim(auth_secret).len() < 32 {
+        if is_production { fail ConfigError { reason: "BETTER_AUTH_SECRET must be set to at least 32 characters in production." } }
+        if is_blank(auth_secret) { auth_secret = "default-dev-secret-change-in-production" }
+    }
+    let pool_size = std.num.parse_u64(set("DATABASE_POOL_SIZE") ?? "10") ?? 0
+    if pool_size == 0 { fail ConfigError { reason: "DATABASE_POOL_SIZE is not a valid value." } }
+    let mailer: Option<Mailer> = if trimmed("STALWART_JMAP_USERNAME") is .Some(username) && set("STALWART_JMAP_PASSWORD") is .Some(password) {
+        .Some(Mailer {
+            base_url: trim_slashes(set("STALWART_JMAP_URL") ?? stalwart_base_url.clone()), username, password,
+            from: noreply_email.clone(), from_name: trimmed("EMAIL_FROM_NAME") ?? "Solace",
+        })
+    } else { .None }
+    let avatar_bucket: Option<Bucket> = if trimmed("AVATAR_BUCKET") is .Some(name) && trimmed("AVATAR_BUCKET_ENDPOINT") is .Some(endpoint)
+        && trimmed("AVATAR_BUCKET_ACCESS_KEY_ID") is .Some(access_key_id) && trimmed("AVATAR_BUCKET_SECRET_ACCESS_KEY") is .Some(secret_access_key) {
+        .Some(Bucket { name, endpoint, r#region: trimmed("AVATAR_BUCKET_REGION") ?? "auto", access_key_id, secret_access_key })
+    } else { .None }
+    let igdb: Option<Igdb> = if trimmed("IGDB_CLIENT_ID") is .Some(client_id) && trimmed("IGDB_CLIENT_SECRET") is .Some(client_secret) {
+        .Some(Igdb { client_id, client_secret })
+    } else { .None }
+    let apple_maps: Option<AppleMaps> = if trimmed("APPLE_MAPS_TEAM_ID") is .Some(team_id) && trimmed("APPLE_MAPS_KEY_ID") is .Some(key_id)
+        && trimmed("APPLE_MAPS_PRIVATE_KEY") is .Some(raw) {
+        .Some(AppleMaps { team_id, key_id, private_key: std.text.replace(raw, "\\n", "\n") })
+    } else { .None }
+    Config {
+        port, is_production,
+        passkey_origin: set("PASSKEY_ORIGIN") ?? app_url.clone() ?? frontend_url.clone(),
+        backend_url, frontend_url, app_url,
+        same_site: match set("AUTH_COOKIE_SAME_SITE") ?? "" { "strict" => .Strict, "none" => .None, _ => .Lax },
+        cookie_prefix: trimmed("AUTH_COOKIE_PREFIX"),
+        mobile_callback_url: set("MOBILE_AUTH_CALLBACK_URL") ?? set("NEXT_PUBLIC_MOBILE_AUTH_CALLBACK_URL") ?? "solace://api/auth",
+        trusted_origins: csv(set("TRUSTED_ORIGINS") ?? ""),
+        auth_secret,
+        database_url: required("DATABASE_URL")?,
+        pool_size, stalwart_base_url,
+        mail_domain: required("STALWART_DEFAULT_DOMAIN")?,
+        provision_token: trimmed("STALWART_PROVISION_TOKEN") ?? "",
+        noreply_email, mailer,
+        webhook_secret: trimmed("STALWART_WEBHOOK_SECRET"),
+        gate_key: trimmed("STALWART_GATE_KEY"),
+        admin_user_ids: csv(set("STALWART_ADMIN_USER_IDS") ?? ""),
+        admin_gate_key: trimmed("STALWART_ADMIN_GATE_KEY"),
+        mail_receipt_polling: truthy("MAIL_RECEIPT_POLLING"),
+        calendar_sync: !falsy("CALENDAR_SYNC"),
+        mail_maintenance: truthy("MAIL_MAINTENANCE_ENABLED") || (is_production && !falsy("MAIL_MAINTENANCE_ENABLED")),
+        bridge_hmac_key: trimmed("MAIL_BRIDGE_HMAC_KEY"),
+        avatar_bucket, igdb, apple_maps,
+    }
+}

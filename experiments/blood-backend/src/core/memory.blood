@@ -1,0 +1,40 @@
+/// Public answers and app tokens this process keeps for a while, shared by every request.
+namespace solace
+
+const MEMORY_BYTES: u64 = 16_777_216
+/// No answer or token is worth keeping longer.
+const LONGEST: i64 = 31_536_000
+
+pub struct Memories { priv all: std.sync.Shared<std.sync.Mutex<cache.Cache<str, str>>> }
+
+/// An empty memory; whoever makes it releases it.
+pub fn Memories.new() -> Memories fails { cache.Error } {
+    Memories { all: std.sync.Shared.new_mutex(cache.Cache.new<str, str>(cache.Config { max_weight: MEMORY_BYTES })?) }
+}
+pub fn Memories.release(move m: Memories) {
+    let Memories { all } = move m
+    std.sync.Shared.release_mutex(move all)
+}
+
+pub shareable service Memory {
+    /// What was last remembered under `key`, until its time is up or room was needed.
+    fn recall(key: str) -> Option<str>
+    fn remember(key: str, value: str, seconds: i64)
+    fn forget(key: str)
+}
+
+priv fn cache_time() -> u64 needs { std.sys.Clock } { std.num.max(std.time.wall_ns(), 0).to_u64() }
+
+pub layer Remembering(memories: Memories): Memory needs { std.sys.Clock } {
+    fn recall(key: str) -> Option<str> {
+        let at = cache_time()
+        std.sync.Shared.with_mutex(memories.all, { mut c => c.get_at(key, at) })
+    }
+    fn remember(key: str, value: str, seconds: i64) {
+        if seconds <= 0 { return }
+        let at = cache_time()
+        let ttl = std.num.min(seconds, LONGEST).to_u64() * 1_000_000_000
+        std.sync.Shared.with_mutex(memories.all, { mut c => { let _ = c.put_weighted_with_ttl(key.clone(), value.clone(), key.len() + value.len() + 64, ttl, at) } })
+    }
+    fn forget(key: str) { std.sync.Shared.with_mutex(memories.all, { mut c => { let _ = c.remove(key) } }) }
+}

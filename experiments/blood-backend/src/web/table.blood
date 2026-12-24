@@ -1,0 +1,250 @@
+/// The operations every module registers: routes for the server and paths for OpenAPI.
+namespace solace.web
+
+pub struct Route {
+    pub method: str,
+    pub path: str,
+    /// The module and the operation inside it, which `solace.dispatch` calls.
+    pub module: u32,
+    pub operation: u32,
+    /// Whether the auth guard runs first.
+    pub guarded: bool,
+}
+
+pub struct Table {
+    pub routes: Vec<Route>,
+    pub document: contract.Doc,
+    /// Off when serving, so starting up builds no schemas.
+    pub documents: bool,
+    priv module: u32,
+    priv tag: str,
+    /// `paths` in the order they were first registered.
+    priv paths: Vec<str>,
+    /// Each path's operations as `method` and operation object.
+    priv operations: Vec<PathOperation>,
+    priv open: Option<Draft>,
+}
+
+struct PathOperation { path: str, method: str, value: std.json.Value }
+
+/// The operation being described.
+struct Draft {
+    path: str,
+    method: str,
+    tag: str,
+    id: str,
+    about: str,
+    status: u16,
+    errors: str,
+    parameters: Vec<std.json.Value>,
+    body: Option<std.json.Value>,
+    body_required: bool,
+    content: Option<std.json.Value>,
+    media: str,
+}
+
+pub fn Table.new(documents: bool) -> Table {
+    Table { routes: [], document: contract.Doc.new(), documents, module: 0, tag: "", paths: [], operations: [], open: .None }
+}
+
+/// Starts the next module; its index is what `solace.dispatch` matches.
+pub fn Table.module(mut t: Table, module: u32, tag: str) {
+    t.module = module
+    t.tag = tag.clone()
+}
+
+/// Serves `path` with every method, undocumented; the module's operation 0 answers.
+pub fn Table.any(mut t: Table, module: u32, path: str) {
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+        t.routes.push(Route { method: method.clone(), path: path.clone(), module, operation: 0, guarded: false })
+    }
+}
+
+priv fn text_value(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+/// What an operation's attribute says beyond its method and path.
+pub struct Route.Options {
+    pub status: u16,
+    pub guarded: bool,
+    /// Documented answers by status: `404`, `401:AuthError` for a body, `404=No picture` for a description.
+    pub errors: str,
+    pub tag: str,
+    pub media: str,
+    /// The component of a body the operation reads itself.
+    pub reads: str,
+    /// Better Auth's and the proxy's routes are not part of the document.
+    pub hidden: bool,
+}
+
+pub fn Table.begin(mut t: Table, operation: u32, method: str, path: str, id: str, about: str, o: Route.Options) {
+    t.routes.push(Route { method: method.clone(), path: path.clone(), module: t.module, operation, guarded: o.guarded })
+    if !t.documents || o.hidden { return }
+    t.open = .Some(Draft {
+        path: path.clone(), method: std.text.ascii_lower_str(method), tag: if o.tag.is_empty() { t.tag.clone() } else { o.tag.clone() },
+        id: id.clone(), about: about.clone(), status: o.status, errors: o.errors.clone(), parameters: [], body: if o.reads.is_empty() { .None } else { .Some(contract.reference(o.reads)) }, body_required: true,
+        content: .None, media: if o.media.is_empty() { "application/json" } else { o.media.clone() },
+    })
+}
+
+/// A parameter is left out rather than null, names no scalar component but an enum, and its description stays with the component.
+priv fn without_null(schema: std.json.Value, document: contract.Doc) -> std.json.Value {
+    if schema.get_view("oneOf") is .Some(.List { items }) {
+        let path = (items.get(0).get("$$ref") ?? .Null).as_str() ?? ""
+        if document.component(path) is .Some(scalar) { return without_null(scalar, document) }
+    }
+    if schema.get_view("$$ref") is .Some(.Str { value }) {
+        if document.component(value) is .Some(scalar) { if scalar.get_view("enum") is .None { return without_null(scalar, document) } }
+    }
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let o = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "description" { continue }
+        o.push(keys[i], if keys[i] == "type" && values[i] is .List { items } { items.get(0).clone() } else { values[i].clone() })
+    }
+    o.finish()
+}
+
+/// `T`'s members as parameters in `place`.
+priv fn Table.parameters<T: contract.Dto>(mut t: Table, place: str) {
+    if t.open is .None { return }
+    let scratch = contract.Doc.new()
+    let shape = T.shape(mut scratch)
+    let name = (shape.get("$$ref") ?? .Null).as_str() ?? ""
+    let schema = scratch.component(name) ?? { return }
+    scratch.move_scalars(mut t.document)
+    let found: Vec<std.json.Value> = []
+    if schema.get_view("properties") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let required = false
+            if schema.get_view("required") is .Some(.List { items }) {
+                for k in 0..items.len() { if items.get(k) is .Str { value } { if value == keys[i] { required = true } } }
+            }
+            let o = std.json.object()
+            o.push("name", text_value(keys[i]))
+            o.push("in", text_value(place))
+            o.push("required", .Bool { value: required })
+            o.push("schema", without_null(values[i], t.document))
+            found.push(o.finish())
+        }
+    }
+    if std.mem.replace(mut t.open, .None) is .Some(draft) {
+        for p in move found { draft.parameters.push(p) }
+        t.open = .Some(draft)
+    }
+}
+
+pub fn Table.path<T: contract.Dto>(mut t: Table) { t.parameters<T>("path") }
+pub fn Table.query<T: contract.Dto>(mut t: Table) { t.parameters<T>("query") }
+
+pub fn Table.body<T: contract.Dto>(mut t: Table) {
+    if t.open is .None { return }
+    let shape = T.shape(mut t.document)
+    if std.mem.replace(mut t.open, .None) is .Some(draft) {
+        draft.body = .Some(if T.may_be_absent() { contract.or_null_shape(shape) } else { shape })
+        draft.body_required = !T.may_be_absent()
+        t.open = .Some(draft)
+    }
+}
+
+pub fn Table.returns<T: contract.Dto>(mut t: Table) {
+    if t.open is .None { return }
+    let shape = T.shape(mut t.document)
+    if std.mem.replace(mut t.open, .None) is .Some(draft) {
+        draft.content = .Some(shape)
+        t.open = .Some(draft)
+    }
+}
+
+/// Documents a DTO no operation's body or answer names.
+pub fn Table.component<T: contract.Dto>(mut t: Table) {
+    if t.documents { let _ = T.shape(mut t.document) }
+}
+
+priv fn content_of(media: str, schema: std.json.Value) -> std.json.Value {
+    let inner = std.json.object()
+    inner.push("schema", schema)
+    let content = std.json.object()
+    content.push(media, inner.finish())
+    content.finish()
+}
+
+pub fn Table.end(mut t: Table) {
+    let .Some(d) = std.mem.replace(mut t.open, .None) else { return }
+    let o = std.json.object()
+    o.push("tags", contract.json_list([text_value(d.tag)]))
+    if !d.about.is_empty() { o.push("summary", text_value(d.about)) }
+    o.push("operationId", text_value(d.id))
+    if !d.parameters.is_empty() { o.push("parameters", contract.json_list(d.parameters.clone())) }
+    if d.body is .Some(body) {
+        let b = std.json.object()
+        b.push("content", content_of("application/json", body))
+        if d.body_required { b.push("required", .Bool { value: true }) }
+        o.push("requestBody", b.finish())
+    }
+    let responses = std.json.object()
+    let ok = std.json.object()
+    if d.content is .Some(schema) {
+        ok.push("content", content_of(d.media, schema))
+    } else if d.media != "application/json" {
+        let raw = std.json.object()
+        raw.push("type", text_value("string"))
+        ok.push("content", content_of(d.media, raw.finish()))
+    }
+    let answers: Vec<(str, std.json.Value)> = []
+    for e in solace.split(d.errors, ',') {
+        if e.is_empty() { continue }
+        let (named, described) = (solace.split(std.text.trim(e), ':'), solace.split(std.text.trim(e), '='))
+        if described.len() == 2 && described[0] == "${d.status}" {
+            ok.push("description", text_value(described[1]))
+            continue
+        }
+        let r = std.json.object()
+        if described.len() == 2 { r.push("description", text_value(described[1])) }
+        if named.len() == 2 { r.push("content", content_of("application/json", contract.reference(named[1]))) }
+        answers.push((if described.len() == 2 { described[0].clone() } else { named[0].clone() }, r.finish()))
+    }
+    responses.push("${d.status}", ok.finish())
+    for (status, answer) in answers { responses.push(status, answer) }
+    o.push("responses", responses.finish())
+    let known = false
+    for p in t.paths { if p == d.path { known = true } }
+    if !known { t.paths.push(d.path.clone()) }
+    t.operations.push(PathOperation { path: d.path.clone(), method: d.method.clone(), value: o.finish() })
+}
+
+/// The OpenAPI document of everything registered.
+pub fn Table.openapi(t: Table) -> std.json.Value {
+    let paths = std.json.object()
+    for p in t.paths {
+        let item = std.json.object()
+        for o in t.operations { if o.path == p { item.push(o.method, o.value) } }
+        paths.push(p, item.finish())
+    }
+    let info = std.json.object()
+    info.push("title", text_value("Solace API"))
+    info.push("description", text_value("The Solace calendar and mail API."))
+    let license = std.json.object()
+    license.push("name", text_value("AGPL-3.0-only"))
+    license.push("identifier", text_value("AGPL-3.0-only"))
+    info.push("license", license.finish())
+    info.push("version", text_value("0.1.0"))
+    let components = std.json.object()
+    components.push("schemas", t.document.components())
+    let o = std.json.object()
+    o.push("openapi", text_value("3.1.0"))
+    o.push("info", info.finish())
+    o.push("paths", paths.finish())
+    o.push("components", components.finish())
+    o.finish()
+}
+
+/// The `lib/errors.ts` envelope; `requestId` is absent on the auth guard's 401/403.
+@derive(contract.Dto)
+pub struct ErrorResponse {
+    pub error: str,
+    pub message: str,
+    @contract.Dto(schema: "\"minimum\":0") pub status_code: i32,
+    pub details: Option<std.json.Value>,
+    pub request_id: Option<contract.Nullable<str>>,
+    pub timestamp: solace.Instant,
+}

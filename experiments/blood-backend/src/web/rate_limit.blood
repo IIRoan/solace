@@ -1,0 +1,32 @@
+/// Fixed and sliding windows shared by every API process through the `rate_limit` table, keyed by an HMAC.
+namespace solace.web
+
+@derive(sql.Row, Copy)
+struct Counter { count: i32, last_request: i64 }
+
+/// Counts one request; the seconds to wait when it is over the limit.
+pub fn consume(key: str, max: i64, window: i64, sliding: bool) -> Option<i64> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now().ms
+    let start = at - window * 1000
+    // In ON CONFLICT … SET, column references are the values before the update.
+    let row = sql"""
+        INSERT INTO rate_limit (key, count, last_request) VALUES ($key, 1, $at)
+        ON CONFLICT (key) DO UPDATE SET
+        count = CASE WHEN rate_limit.last_request <= $start THEN 1 ELSE LEAST(rate_limit.count + 1, ${max + 1}) END,
+        last_request = CASE WHEN rate_limit.last_request <= $start OR ($sliding AND rate_limit.count < $max) THEN $at ELSE rate_limit.last_request END
+        RETURNING count, last_request
+        """.returning_one<Counter>()?
+    if row.count.to_i64() <= max { return .None }
+    let wait = row.last_request + window * 1000 - at
+    .Some(std.num.max(solace.floor_div(wait + 999, 1000), 1))
+}
+
+/// Fails with 429 once `key` was used more than `per_minute` times this minute in `store`.
+pub fn limit(store: str, key: str, per_minute: i64) needs { sql.Db, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    limit_in(store, key, per_minute, 60)?
+}
+
+pub fn limit_in(store: str, key: str, max: i64, window: i64) needs { sql.Db, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let hashed = solace.keyed_hash(solace.Settings.config().auth_secret, "$store|$key")
+    if consume(hashed, max, window, false)? is .Some(wait) { fail solace.AppError.rate_limited(wait.to_u64()) }
+}

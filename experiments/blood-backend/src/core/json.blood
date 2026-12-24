@@ -1,0 +1,52 @@
+/// Reading parts of other services' JSON; what is missing or of another type reads as nothing.
+namespace solace
+
+/// A request's JSON, refused where the package is laxer than the reference's: half a UTF-16 pair, and numbers no `f64` holds.
+pub fn strict_json(text: str) -> Option<std.json.Value> {
+    let doc = std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject }) ?? { return .None }
+    let value = doc.to_value()
+    if overflows(value) { .None } else { .Some(value) }
+}
+
+priv fn overflows(v: std.json.Value) -> bool {
+    if v is .Number { .. } { return !(v.as_f64() ?? std.f64.INFINITY).is_finite() }
+    let items = match v { .List { items } => items, .Object { values, .. } => values, _ => return false }
+    for i in 0..items.len() { if overflows(items.get(i)) { return true } }
+    false
+}
+
+/// The value a JSON Pointer such as `/data/items/0` names; keys hold no `/` or `~`.
+pub fn pointer(v: std.json.Value, path: str) -> Option<view std.json.Value> from { v } {
+    if path.is_empty() { return .Some(v) }
+    let rest = path[1..path.len()]
+    let end = std.text.find(rest, "/") ?? rest.len()
+    let key = rest[0..end]
+    let step = if v is .List { .. } { v.at_view(std.num.parse_u64(key) ?? std.u64.MAX) } else { v.get_view(key) }
+    let .Some(inner) = step else { return .None }
+    pointer(inner, rest[end..rest.len()])
+}
+
+pub fn text_at(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(found) = pointer(v, path) else { return .None }
+    found.as_str()
+}
+pub fn int_at(v: std.json.Value, path: str) -> Option<i64> {
+    let .Some(found) = pointer(v, path) else { return .None }
+    found.as_i64()
+}
+pub fn number_at(v: std.json.Value, path: str) -> Option<f64> {
+    let .Some(found) = pointer(v, path) else { return .None }
+    found.as_f64()
+}
+
+/// The elements of a list, or none for anything else.
+pub fn list_at(v: std.json.Value, path: str) -> Vec<std.json.Value> {
+    let .Some(.List { items }) = pointer(v, path) else { return [] }
+    [items.get(i).clone() for i in 0..items.len()]
+}
+
+/// An integer that fits the wire's `int32`.
+pub fn small_at(v: std.json.Value, path: str) -> Option<i32> {
+    let .Some(n) = int_at(v, path) else { return .None }
+    if n < std.i32.MIN.to_i64() || n > std.i32.MAX.to_i64() { .None } else { .Some(n.to_i32()) }
+}

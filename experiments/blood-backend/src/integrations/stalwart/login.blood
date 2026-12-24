@@ -1,0 +1,150 @@
+/// Bearers for a mailbox: its derived password logs in with an authorization code and PKCE, as the first-party bridge client.
+namespace solace.stalwart
+
+pub const BRIDGE_CLIENT: str = "solace-mail-bridge"
+const BRIDGE_SCOPES: str = "urn:ietf:params:oauth:scope:mail urn:stalwart:oauth:scope:settings"
+
+pub struct Bearer {
+    pub token: str,
+    pub expires_in: Option<i64>,
+    /// Epoch seconds.
+    pub expires_at: Option<i64>,
+}
+
+pub fn redirect_uri(config: solace.Config) -> str { "${solace.email.without_slash(config.backend_url)}/api/mail/oauth/stalwart/callback" }
+
+/// HMAC-SHA-256 of `userId:email:mail-bridge:v1`; it must stay byte-identical or every mailbox login breaks.
+pub fn bridge_secret(key: Option<str>, user_id: str, email: str) -> str fails { AdminError } {
+    let .Some(encoded) = key else { fail failed("MAIL_BRIDGE_HMAC_KEY is not configured on this server. Set it to a permanent random base64 secret.") }
+    let secret = lenient_base64(encoded)
+    if secret.is_empty() { fail failed("MAIL_BRIDGE_HMAC_KEY is not a valid base64 secret.") }
+    std.enc.base64_str(std.crypto.hmac_sha256(secret, "$user_id:${solace.addresses.normalize(email)}:mail-bridge:v1"), .UrlNoPad)
+}
+
+/// `Buffer.from(key, "base64")`: both alphabets, other characters skipped, stops at `=`, leftover bits dropped.
+pub fn lenient_base64(input: str) -> Vec<u8> {
+    let digits: str = ""
+    for i in 0..std.text.find(input, "=") ?? input.len() {
+        let c = input.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '+' || c == '/' { digits.push(input[i..i + 1]) }
+        if c == '-' { digits.push("+") }
+        if c == '_' { digits.push("/") }
+    }
+    if digits.len() % 4 == 1 { digits = digits[0..digits.len() - 1].clone() }
+    std.enc.base64_decode_vec_with(digits, .StandardNoPad, .Lenient) ?? []
+}
+
+/// Adds this backend's callback to the plan-registered bridge client; creating it here would make it third-party.
+pub fn Admin.ensure_oauth_redirect(a: Admin, uri: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let ids = solace.jmap.pointer(a.call("x:OAuthClient/query", solace.jmap.object([]))?, "/ids")
+    let client: std.json.Value = .Null
+    if ids.is_array() && ids.len() > 0 {
+        for c in a.get("x:OAuthClient/get", solace.jmap.object([("ids", ids)]))? { if solace.jmap.text_at(c, "/clientId") == .Some(BRIDGE_CLIENT) { client = c.clone() } }
+    }
+    if client.is_null() { fail failed("Stalwart has no OAuth client for the mail bridge.") }
+    for scope in ["/scopes/mail", "/scopes/settings"] {
+        if solace.jmap.pointer(client, scope).as_bool() != .Some(true) { fail failed("Stalwart mail bridge must allow mail and settings scopes.") }
+    }
+    let id = solace.jmap.text_at(client, "/id") ?? ""
+    if id.is_empty() { fail failed("Stalwart OAuth client has no id.") }
+    if member(solace.jmap.pointer(client, "/redirectUris"), uri).as_bool() == .Some(true) { return }
+    let path = std.text.replace(std.text.replace(uri, "~", "~0"), "/", "~1")
+    let set = solace.jmap.call("x:OAuthClient/set", update(.None, id, solace.jmap.object([("redirectUris/$path", solace.jmap.flag(true))])), "c1")
+    let pause: i64 = 50
+    // The patch is idempotent; Stalwart can reject concurrent writes to this shared client.
+    for attempt in 0..RETRIES + 1 {
+        let answer = a.request(REGISTRY, [set.clone()])?
+        let busy = solace.jmap.text_at(solace.jmap.result(answer, "error") ?? .Null, "/type") == .Some("serverUnavailable")
+        if !busy || attempt == RETRIES {
+            acknowledged(result_of(answer, "x:OAuthClient/set")?, id, "Stalwart OAuth client update failed.", "Stalwart OAuth client update was not acknowledged.")?
+            return
+        }
+        pause = back_off(pause)
+    }
+}
+
+priv fn random_url_text() -> str needs { std.sys.Random } { std.enc.base64_str(solace.random_bytes(32), .UrlNoPad) }
+
+priv fn form(pairs: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for (name, value) in pairs {
+        if !out.is_empty() { out.push("&") }
+        std.url.encode_form(mut out, name)
+        out.push("=")
+        std.url.encode_form(mut out, value)
+    }
+    out
+}
+
+/// Logs in as the mailbox and exchanges the code for its bearer.
+pub fn owner_bearer(account: str, secret: str) -> Bearer needs { solace.Settings, solace.System } fails { AdminError } {
+    let config = solace.Settings.config()
+    let base = base_url(config)
+    let uri = redirect_uri(config)
+    let verifier = random_url_text()
+    let state = solace.uuid()
+    let login = login_request(account, secret, uri, std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad), state)
+    let answer = post(http.ClientRequest.post("$base/api/auth").with_json_body(login.encode()))?
+    let payload = solace.jmap.body(answer)
+    if refuses_owner(answer.status, payload) { fail AdminError.OwnerAuthRefused }
+    if !answer.is_ok() { fail AdminError.Status { code: answer.status } }
+    if solace.jmap.text_at(payload, "/type") == .Some("failure") { fail AdminError.LoginRejected }
+    if !truthy(payload) { fail failed("Stalwart mailbox login is unavailable.") }
+    let code = authorization_code(payload, uri, state) ?? { fail failed("Stalwart mailbox login was rejected.") }
+    let exchange = form([("grant_type", "authorization_code"), ("client_id", BRIDGE_CLIENT), ("redirect_uri", uri), ("code", code), ("code_verifier", verifier)])
+    let request = http.ClientRequest.post("$base/auth/token").with_text_body(exchange).with_header("content-type", "application/x-www-form-urlencoded") ?? { fail AdminError.Unreachable }
+    let exchanged = post(move request)?
+    let granted = solace.jmap.body(exchanged)
+    if refuses_owner(exchanged.status, granted) { fail AdminError.OwnerAuthRefused }
+    if !exchanged.is_ok() { fail AdminError.Status { code: exchanged.status } }
+    let token = solace.jmap.text_at(granted, "/access_token") ?? ""
+    if token.is_empty() { fail failed("Stalwart mailbox token exchange failed.") }
+    Bearer { token, expires_in: seconds(granted, "/expires_in"), expires_at: seconds(granted, "/expires_at") }
+}
+priv fn seconds(granted: std.json.Value, path: str) -> Option<i64> {
+    let n = solace.jmap.pointer(granted, path).as_i64() ?? -1
+    if n >= 0 { .Some(n) } else { .None }
+}
+
+priv fn login_request(account: str, secret: str, uri: str, challenge: str, state: str) -> std.json.Value {
+    let query = form([
+        ("client_id", BRIDGE_CLIENT), ("redirect_uri", uri.clone()), ("response_type", "code"), ("state", state.clone()), ("scope", BRIDGE_SCOPES),
+        ("code_challenge", challenge.clone()), ("code_challenge_method", "S256"),
+    ])
+    solace.jmap.object([
+        ("type", solace.jmap.text("authCode")), ("accountName", solace.jmap.text(account)), ("accountSecret", solace.jmap.text(secret)),
+        ("query", solace.jmap.text(query)), ("consent", solace.jmap.flag(true)),
+    ])
+}
+
+/// Whether Stalwart refused the owner, rather than failed.
+pub fn refuses_owner(status: u16, payload: std.json.Value) -> bool {
+    if status == 401 || status == 403 || status == 404 { return true }
+    let error = solace.jmap.text_at(payload, "/error") ?? ""
+    status == 400 && (error == "invalid_grant" || error == "invalidGrant" || error == "access_denied" || error == "accessDenied")
+}
+
+/// The code of a login answer, only from our callback with our state and each given once.
+pub fn authorization_code(payload: std.json.Value, uri: str, state: str) -> Option<str> {
+    if solace.jmap.text_at(payload, "/type") != .Some("authenticated") { return .None }
+    let location = std.url.parse(solace.jmap.text_at(payload, "/location") ?? "") ?? { return .None }
+    let expected = std.url.parse(uri) ?? { return .None }
+    if location.origin() != expected.origin() || location.userinfo != expected.userinfo || location.path != expected.path || location.fragment != expected.fragment { return .None }
+    let codes: Vec<str> = []
+    let states: Vec<str> = []
+    for pair in solace.split(location.query ?? "", '&') {
+        let cut = std.text.find(pair, "=") ?? pair.len()
+        let name: str = ""
+        std.enc.push_percent_decode_form_lossy(mut name, pair[0..cut])
+        let value: str = ""
+        if cut < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[cut + 1..pair.len()]) }
+        match name {
+            "error" => return .None,
+            "code" => codes.push(value),
+            "state" => states.push(value),
+            _ => (),
+        }
+    }
+    if codes.len() != 1 || codes[0].is_empty() || states.len() != 1 || states[0] != state { return .None }
+    .Some(codes[0].clone())
+}

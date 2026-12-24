@@ -1,0 +1,96 @@
+/// Building JMAP calls and reading their answers.
+namespace solace.jmap
+
+pub fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+pub fn flag(value: bool) -> std.json.Value { .Bool { value } }
+
+pub fn object(entries: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for (name, value) in entries { o.push(name, value) }
+    o.finish()
+}
+
+/// A list of strings.
+pub fn texts(values: [str]) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for v in values { out.push(text(v)) }
+    contract.json_list(move out)
+}
+
+/// One method call.
+pub fn call(method: str, arguments: std.json.Value, id: str) -> std.json.Value {
+    contract.json_list([text(method), arguments.clone(), text(id)])
+}
+
+/// The body of one API request.
+pub fn request(using: [str], move calls: Vec<std.json.Value>) -> str {
+    object([("using", texts(using)), ("methodCalls", contract.json_list(move calls))]).encode()
+}
+
+/// The value at a JSON pointer such as `/created/s1/id`, or null.
+pub fn pointer(value: std.json.Value, path: str) -> std.json.Value {
+    if path.is_empty() { return value.clone() }
+    let end = std.text.find(path[1..path.len()], "/") ?? path.len() - 1
+    let step = path[1..end + 1].clone()
+    let rest = path[end + 1..path.len()].clone()
+    if value is .List { .. } { return pointer(value.at_view(std.num.parse_u64(step) ?? { return .Null }) ?? { return .Null }, rest) }
+    pointer(value.get_view(step) ?? { return .Null }, rest)
+}
+pub fn text_at(value: std.json.Value, path: str) -> Option<str> { pointer(value, path).as_str() }
+
+/// The items of a list, none for anything else.
+pub fn items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+/// The entries of an object in order, none for anything else.
+pub fn entries(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if value is .Object { keys, values } { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) } }
+    out
+}
+
+/// The strings of a list; anything else in it is left out.
+pub fn strings(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items(value) { if item.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+/// Equal JSON whatever the order of an object's members.
+pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    if a is .Object { keys, values } {
+        if !b.is_object() || b.len() != keys.len() { return false }
+        for i in 0..keys.len() { if !same(values[i], b.get_view(keys[i]) ?? { return false }) { return false } }
+        return true
+    }
+    if a is .List { items } {
+        if !b.is_array() || b.len() != items.len() { return false }
+        for i in 0..items.len() { if !same(items[i], b.at_view(i) ?? { return false }) { return false } }
+        return true
+    }
+    a == b
+}
+
+/// A copy of `object` with `name` set last, or left out without a value.
+pub fn with_field(object: std.json.Value, name: str, value: Option<std.json.Value>) -> std.json.Value {
+    let o = std.json.object()
+    for (key, held) in entries(object) { if key != name { o.push(key, held) } }
+    if value is .Some(v) { o.push(name, v) }
+    o.finish()
+}
+
+/// The arguments of the first response to `method`.
+pub fn result(envelope: std.json.Value, method: str) -> Option<std.json.Value> {
+    for response in items(pointer(envelope, "/methodResponses")) {
+        if text_at(response, "/0") == .Some(method.clone()) { return .Some(pointer(response, "/1")) }
+    }
+    .None
+}
+
+/// The body of an answer, null when it is not JSON.
+pub fn body(answer: http.ClientResponse) -> std.json.Value {
+    std.json.Value.parse(std.bytes.to_str(answer.body) ?? "") ?? .Null
+}

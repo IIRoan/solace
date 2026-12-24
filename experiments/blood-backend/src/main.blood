@@ -1,0 +1,191 @@
+/// `solace serve | jobs | notifications | migrate | grant-lists <user id> | openapi | routes`; without a command it migrates, serves and runs the jobs in one process, for local development.
+namespace solace.main
+
+/// Handlers block their thread on the database, Stalwart and mailbox locks. More of them shield quick requests from slow ones but cost throughput and memory: 160 answer half as many a second in twice the memory.
+const WORKERS: u64 = 32
+/// Clients and proxies reuse a connection after a minute and more, and phones read large answers slowly; only a request that stalls half-way is cut off soon.
+const CONNECTION: http.Config = http.Config { max_body: solace.web.HARD_BODY_LIMIT, idle_ms: 600_000, read_progress_ms: 30_000, write_ms: 300_000 }
+/// A request may take five minutes, so no statement or idle transaction outlives one.
+const SESSION: str = "-c statement_timeout=300000 -c idle_in_transaction_session_timeout=300000"
+const MIGRATION_POLL: u64 = 2_000
+/// A job may finish what it is doing; one that takes longer is cut off, which every job survives as it survives a crash.
+const WIND_DOWN_NS: u64 = 10_000_000_000
+/// Streamed answers come only from the configured mail server, which may be private and plain HTTP.
+const RELAY: http.PipeConfig = http.PipeConfig { client: http.ClientReactorConfig { allow_http: true, allow_private_ips: true } }
+/// The mail server's address is looked up on the event loop, so it is remembered this long.
+const ADDRESS_NS: u64 = 30_000_000_000
+
+priv enum Stopped { Config { reason: str }, Database, Server }
+
+priv fn open_pool(url: str, size: u64) -> sql.pg.Pool needs { std.sys.Host } fails { Stopped } {
+    let connection = pg.Config.from_url(url) ?? { fail Stopped.Database }
+    connection.options = SESSION
+    let pool = sql.pg.PoolConfig.from_pg(connection)
+    pool.max_size = size
+    pool.idle_ttl_ns = 300_000_000_000
+    pool.acquire_timeout_ms = 10_000
+    sql.pg.Pool.open(pool) ?? { fail Stopped.Database }
+}
+
+/// Runs the parts of this process until SIGINT or SIGTERM: answering requests, the background jobs, or both.
+priv fn run(serving: bool, working: bool) needs { std.sys.Host, std.tasks.Tasks, native.Native, solace.ics.Zones } fails { Stopped } {
+    let config = try { solace.Config.from_env()? } catch { solace.ConfigError { reason } => fail Stopped.Config { reason } }
+    if config.apple_maps is .Some(app) && solace.lists.signed(app.private_key, "") is .None {
+        fail Stopped.Config { reason: "APPLE_MAPS_PRIVATE_KEY is not a valid value." }
+    }
+    let db = open_pool(config.database_url, config.pool_size)?
+    defer db.close()
+    let format: log.Stderr.Format = if config.is_production { .Json } else { .Text }
+    provide { std.Log.Null } { provide { log.Stderr(log.Stderr.Config { format }) } { await_migrations(db)? } }
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) ?? { fail Stopped.Server }
+    defer { signals.close() ?? () }
+    let mail = solace.mail.Memory.open(config.database_url) ?? { fail Stopped.Database }
+    defer mail.close()
+    let memories = solace.Memories.new() ?? { fail Stopped.Server }
+    defer memories.release()
+    let first_syncs = solace.subscriptions.FirstSyncs.open()
+    defer first_syncs.release()
+    let (stop, stopped) = (std.tasks.CancelSource.new(), std.tasks.CancelSource.new())
+    defer stop.close()
+    defer stopped.close()
+    let ok = provide { std.Log.Null } { provide { log.Stderr(log.Stderr.Config { format }), solace.SettingsOf(config), solace.auth.CookieJarOf(solace.auth.Cookies.new(config)), solace.auth.Scrypt, solace.Remembering(memories), solace.subscriptions.Running(first_syncs), solace.mail.Remembered(mail) } {
+        scope {
+            let jobs = fork { if working { work(config, db, stop.token()) } }
+            let clean = if serving { (try serve(config, db, first_syncs, signals)).is_ok() } else { std.Log.info("Jobs are running", []); signalled(signals) }
+            std.Log.info("Shutting down", [])
+            stop.cancel()
+            let deadline = fork { if !stopped.token().wait_timeout(WIND_DOWN_NS) { std.sys.Process.exit(if clean { 0 } else { 1 }) } }
+            jobs.join_ok()
+            stopped.cancel()
+            deadline.join_ok()
+            clean
+        }
+    } }
+    if !ok { fail Stopped.Server }
+}
+
+/// Waits for a signal; false when waiting is impossible.
+priv fn signalled(signals: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    loop { if (std.sys.Signals.wait(signals, .None) ?? { return false }) == .None { continue } else { return true } }
+}
+
+/// Work besides answering requests, each on its own thread; every job may run in several processes at once.
+priv fn work(config: solace.Config, db: sql.pg.Pool, stop: std.tasks.CancelToken)
+    needs { solace.Settings, solace.subscriptions.Process, solace.mail.Process, native.Native, std.tasks.Tasks, std.Log, solace.System } {
+    provide { sql.pg.Pooled(db) } {
+        scope {
+            let syncing = fork { if config.calendar_sync { provide { solace.fetch.Online } { solace.subscriptions.run_scheduler(stop) } } }
+            let monitoring = fork { if config.mail_maintenance { solace.mail.keep_monitoring(stop) } }
+            let deleting = fork { solace.account.keep_retrying_deletions(stop) }
+            syncing.join_ok()
+            monitoring.join_ok()
+            deleting.join_ok()
+        }
+    }
+}
+
+/// Answers requests until a signal, then drains those in flight.
+priv fn serve(config: solace.Config, db: sql.pg.Pool, first_syncs: solace.subscriptions.FirstSyncs, signals: std.sys.SignalWatcher)
+    needs { std.sys.Host, solace.Settings, solace.Memory, solace.auth.CookieJar, solace.auth.Hasher, native.Native, solace.subscriptions.Process, solace.mail.Process, std.tasks.Tasks, std.Log } fails { Stopped } {
+    let workers = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: 512 }, workers: WORKERS }) ?? { fail Stopped.Server }
+    defer workers.release()
+    let lookups = std.crypto.SipKey.random() ?? { fail Stopped.Server }
+    let limits = http.ServerConfig { port: config.port, config: CONNECTION }
+    let (srv, handle) = http.BoundServer.bind(limits) ?? { fail Stopped.Server }
+    defer handle.release()
+    let front = solace.web.Front.new(config)
+    let streams = solace.mail.Streams.open(handle) ?? { srv.close(); fail Stopped.Server }
+    defer streams.release()
+    let table = solace.routes(false)
+    std.Log.info("Solace API listening", [.Uint("port", config.port.to_u64())])
+    let ok = provide { http.SseHub.None, solace.web.Worker(table.routes, front, db, streams) } {
+        scope {
+            let running = fork { workers.run() }
+            defer workers.close()
+            let syncing = fork { provide { solace.fetch.Online } { first_syncs.run(db) } }
+            defer first_syncs.close()
+            let streaming = fork { streams.run(db) }
+            defer streams.stop()
+            let clean: bool = provide { http.WorkerLane.FromPool(workers) } {
+                provide { http.DnsLookup } { provide { http.HostLookup.CachedWithKey(lookups, ADDRESS_NS) } {
+                    provide { solace.web.Site(table.routes, front, streams), http.Ticker.None, http.PipeLane.Live(RELAY) } {
+                        try { srv.run_on_signals(signals)?; true } catch {
+                            std.sys.IoError { kind, .. } => { let reason = "$kind"; std.Log.error("The server loop failed", [.Str("reason", reason)]); false },
+                            _ => { std.Log.error("The server loop failed", [.Str("reason", "two routes conflict")]); false },
+                        }
+                    }
+                } }
+            }
+            streams.stop()
+            streaming.join_ok()
+            workers.close()
+            running.join_ok()
+            first_syncs.close()
+            syncing.join_ok()
+            clean
+        }
+    }
+    if !ok { fail Stopped.Server }
+}
+
+priv fn migrations_dir() -> str needs { std.sys.Host } { std.sys.Env.var("MIGRATIONS_DIR") ?? "migrations" }
+
+/// The release step migrates; every other process waits for it.
+priv fn await_migrations(db: sql.pg.Pool) needs { std.sys.Host, std.Log } fails { Stopped } {
+    let announced = false
+    loop {
+        let pending = provide { sql.pg.Pooled(db) } { solace.database.pending(migrations_dir())? } catch {
+            solace.database.Failed { reason } => fail Stopped.Config { reason },
+        }
+        if pending == 0 { return }
+        if !announced { std.Log.info("Waiting for the release to apply migrations", [.Uint("pending", pending)]) }
+        announced = true
+        std.time.sleep(std.time.millis(MIGRATION_POLL.to_i64()))
+    }
+}
+
+priv fn migrate() needs { std.sys.Host } fails { Stopped } {
+    let url = std.sys.Env.var("DATABASE_URL") ?? ""
+    let db = open_pool(url, 1)?
+    defer db.close()
+    let applied = provide { sql.pg.Pooled(db) } { solace.database.migrate(migrations_dir())? } catch {
+        solace.database.Failed { reason } => fail Stopped.Config { reason },
+    }
+    std.sys.Stdio.eprintln("Applied $applied migrations")
+}
+
+/// Shows Lists to one account, for an operator.
+priv fn grant_lists(user_id: str) needs { std.sys.Host } fails { Stopped } {
+    let db = open_pool(std.sys.Env.var("DATABASE_URL") ?? "", 1)?
+    defer db.close()
+    provide { sql.pg.Pooled(db) } { solace.lists.grant_access(user_id)? } catch {
+        _ => fail Stopped.Config { reason: "Lists access was not granted; check the user id." },
+    }
+    std.sys.Stdio.eprintln("Granted Lists")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let command = if args.is_empty() { "" } else { args[0].clone() }
+    provide { std.tasks.PoolTasks, native.Library, native.Rust } {
+        try {
+            match command {
+                "" => { migrate()?; provide { solace.ics.SystemZones } { run(true, true)? } }
+                "serve" => provide { solace.ics.SystemZones } { run(true, false)? },
+                "jobs" => provide { solace.ics.SystemZones } { run(false, true)? },
+                "notifications" => notifications(args[1..args.len()].to_vec())?,
+                "migrate" => migrate()?,
+                "grant-lists" if args.len() == 2 => grant_lists(args[1])?,
+                "openapi" => std.sys.Stdio.write_out("${solace.routes(true).openapi().encode()}\n") ?? { fail Stopped.Server },
+                "routes" => for r in solace.routes(false).routes { std.sys.Stdio.write_out("${r.method} ${r.path}\n") ?? { fail Stopped.Server } },
+                other => fail Stopped.Config { reason: "Unknown command $other; use serve, jobs, notifications, migrate, grant-lists <user id>, openapi or routes." },
+            }
+            0
+        } catch {
+            Stopped.Config { reason } => { std.sys.Stdio.eprintln(reason); 1 },
+            Stopped.Database => { std.sys.Stdio.eprintln("The database is unreachable."); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("The time zone database is missing."); 1 },
+            Stopped.Server => { std.sys.Stdio.eprintln("The server stopped with an error."); 1 },
+        }
+    }
+}

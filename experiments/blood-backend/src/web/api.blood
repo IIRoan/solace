@@ -1,0 +1,59 @@
+/// `@derive(web.Api)` turns a service whose operations are endpoints into its routes, dispatch and documentation.
+///
+/// ```blood
+/// @derive(solace.web.Api)
+/// pub service Categories {
+///     /// The caller's categories.
+///     @solace.web.get(path: "/api/categories")
+///     fn list_categories(user: solace.web.User) -> Vec<Category> fails { solace.AppError, sql.Error }
+/// }
+/// ```
+///
+/// A parameter's name says where it comes from: `user` is the authenticated caller, `path`, `query` and `body`
+/// are validated DTOs, and `cx` is the whole request. The guard answers before validation does.
+/// Markers take `path`, `status` (200), `id` (the operation's name in camelCase), `errors`, `tag`, `media`, `reads`
+/// for the DTO of a body the operation reads from `cx` itself, and `hidden` for routes the document leaves out.
+namespace solace.web
+
+pub trait get {}
+pub trait post {}
+pub trait put {}
+pub trait patch {}
+pub trait delete {}
+
+@deriver(derive_api, outputs: ["fn {T}.register", "fn {T}.serve"], uses: [
+    get, post, put, patch, delete,
+    User, Context, Table, http.Response, std.Vec,
+    solace.web.internal.begin,
+    solace.web.internal.path_of,
+    solace.web.internal.query_of,
+    solace.web.internal.body_of,
+    solace.web.internal.returns,
+    solace.web.internal.end,
+    solace.web.internal.signed_in,
+    solace.web.internal.read_path,
+    solace.web.internal.read_query,
+    solace.web.internal.read_body,
+    solace.web.internal.json,
+    solace.web.internal.empty,
+    solace.web.internal.no_operation,
+])
+pub trait Api {}
+
+// What derived code calls.
+
+pub fn solace.web.internal.begin(mut t: Table, operation: u32, method: str, path: str, id: str, about: str, status: u16, guarded: bool, errors: str, tag: str, media: str, reads: str, hidden: bool) {
+    t.begin(operation, method, path, id, about, Route.Options { status, guarded, errors: errors.clone(), tag: tag.clone(), media: media.clone(), reads: reads.clone(), hidden })
+}
+pub fn solace.web.internal.path_of<T: contract.Dto>(mut t: Table) { t.path<T>() }
+pub fn solace.web.internal.query_of<T: contract.Dto>(mut t: Table) { t.query<T>() }
+pub fn solace.web.internal.body_of<T: contract.Dto>(mut t: Table) { t.body<T>() }
+pub fn solace.web.internal.returns<T: contract.Dto>(mut t: Table) { t.returns<T>() }
+pub fn solace.web.internal.end(mut t: Table) { t.end() }
+pub fn solace.web.internal.signed_in(cx: Context) -> User fails { solace.AppError } { cx.signed_in()? }
+pub fn solace.web.internal.read_path<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } { cx.read_path<T>()? }
+pub fn solace.web.internal.read_query<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } { cx.read_query<T>()? }
+pub fn solace.web.internal.read_body<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } { cx.read_body<T>()? }
+pub fn solace.web.internal.json<T: contract.Dto>(status: u16, x: T) -> http.Response { json<T>(status, x) }
+pub fn solace.web.internal.empty(status: u16) -> http.Response { http.Response.empty(status) }
+pub fn solace.web.internal.no_operation() -> http.Response { http.Response.empty(404) }
