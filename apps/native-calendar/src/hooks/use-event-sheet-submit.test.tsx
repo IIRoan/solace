@@ -15,6 +15,7 @@ const mockToast = jest.fn<void, [string, string?, ToastOptions?]>();
 const mockApi = {
   createEvent: jest.fn<Promise<CalendarEvent>, [object, string]>(),
   updateEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
+  getEvent: jest.fn<Promise<CalendarEvent>, [string]>(),
   editRecurringEvent: jest.fn<Promise<CalendarEvent>, [string, { newEventId?: string }]>(),
   updateEventNotifications: jest.fn(),
 };
@@ -250,6 +251,7 @@ it("keeps the form open when the event it edits is not loaded", async () => {
 
 it("saves an occurrence again under the id its failed try proposed", async () => {
   const occurrence = { ...event, id: "series-1_1970-01-01T00:00:00.000Z", parentEventId: "series-1", isRecurringInstance: true };
+  mockApi.getEvent.mockResolvedValue({ ...event, id: "series-1" });
   mockApi.editRecurringEvent.mockRejectedValue(new Error("offline"));
   open({ type: "edit", eventId: occurrence.id, scope: "this_only" }, occurrence);
   await act(async () => submit(submission));

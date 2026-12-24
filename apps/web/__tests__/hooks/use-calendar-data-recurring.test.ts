@@ -81,6 +81,7 @@ describe("persistRecurringEventEdit", () => {
   });
 
   it("splits the series for this and following events", async () => {
+    api.getEvent.mockResolvedValue({ id: "series-1", start: "2026-06-01T09:00:00.000Z" } as never);
     await persistRecurringEventEdit({
       event: occurrence,
       scope: "this_and_future",
@@ -223,13 +224,112 @@ describe("persistRecurringEventEdit", () => {
   });
 
   it("lets the days of this and following events move with the first of them", async () => {
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 1, byWeekDay: [1] });
+    api.getEvent.mockResolvedValue({ id: "series-1", start: "2026-06-01T09:00:00.000Z", recurrence } as never);
     await persistRecurringEventEdit({
-      event: { ...occurrence, recurrence: JSON.stringify({ frequency: "weekly", interval: 1, byWeekDay: [1] }) },
+      event: { ...occurrence, recurrence },
       scope: "this_and_future",
       updates: { start: "2026-06-09T09:00:00.000Z", end: "2026-06-09T09:30:00.000Z" },
     });
     const { updates } = api.editRecurringEvent.mock.calls[0]?.[1] ?? {};
     expect(JSON.parse(updates?.recurrence ?? "{}")).toMatchObject({ byWeekDay: [2] });
+  });
+
+  describe("on a device that still has the rule from before another one ended the series", () => {
+    const loaded = { frequency: "weekly", interval: 1, byWeekDay: [1] };
+    const ended = { ...loaded, until: "2026-06-28T09:00:00.000Z" };
+    const event = { ...occurrence, recurrence: JSON.stringify(loaded) };
+    const saved = async (scope: "this_and_future" | "all", updates: object) => {
+      await persistRecurringEventEdit({ event, scope, updates: { recurrence: JSON.stringify(loaded), ...updates }, newEventId: "half" });
+      const rule = api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence;
+      return rule === undefined ? undefined : JSON.parse(rule);
+    };
+    const stored = (rule: object) =>
+      api.getEvent.mockResolvedValue({ id: "series-1", start: "2026-06-01T09:00:00.000Z", end: "2026-06-01T09:30:00.000Z", recurrence: JSON.stringify(rule) } as never);
+
+    it.each(["this_and_future", "all"] as const)("keeps that end when %s get another title or day", async (scope) => {
+      stored(ended);
+      await expect(saved(scope, { title: "Renamed" })).resolves.toBeUndefined();
+      api.editRecurringEvent.mockClear();
+      const tuesday = { start: "2026-06-09T09:00:00.000Z", end: "2026-06-09T09:30:00.000Z" };
+      await expect(saved(scope, tuesday)).resolves.toEqual({ ...ended, byWeekDay: [2], until: "2026-06-29T09:00:00.000Z" });
+    });
+
+    it("saves a rule that was chosen as it was chosen", async () => {
+      stored(ended);
+      const chosen = { ...loaded, interval: 2 };
+      await expect(saved("this_and_future", { recurrence: JSON.stringify(chosen) })).resolves.toEqual(chosen);
+    });
+
+    it("never gives the half the end an earlier try gave the series", async () => {
+      stored({ ...loaded, until: "2026-06-07T09:00:00.000Z" });
+      const tuesday = { start: "2026-06-09T09:00:00.000Z", end: "2026-06-09T09:30:00.000Z" };
+      await expect(saved("this_and_future", tuesday)).resolves.toEqual({ ...loaded, byWeekDay: [2] });
+    });
+
+    it.each(["this_and_future", "all"] as const)("reads the series again when %s are changed from its first occurrence", async (scope) => {
+      stored(ended);
+      const first = { ...event, id: "series-1", parentEventId: null, start: new Date("2026-06-01T09:00:00.000Z") } as CalendarEvent;
+      await persistRecurringEventEdit({ event: first, scope, updates: { start: "2026-06-02T09:00:00.000Z", end: "2026-06-02T09:30:00.000Z" } });
+      const rule = api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence;
+      expect(JSON.parse(rule ?? "{}")).toMatchObject({ until: "2026-06-29T09:00:00.000Z" });
+    });
+  });
+
+  it("splits a monthly series on the days it had, counted from its own start", async () => {
+    const recurrence = JSON.stringify({ frequency: "monthly", interval: 1, until: "2027-03-28T23:59:59.000Z" });
+    api.getEvent.mockResolvedValue({ id: "series-1", start: "2027-01-31T09:00:00.000Z", recurrence } as never);
+    await persistRecurringEventEdit({
+      event: { ...occurrence, id: "series-1_2027-02-28T09:00:00.000Z", recurrence, start: new Date("2027-02-28T09:00:00.000Z") },
+      scope: "this_and_future",
+      updates: { title: "Renamed" },
+    });
+    const { updates } = api.editRecurringEvent.mock.calls[0]?.[1] ?? {};
+    expect(JSON.parse(updates?.recurrence ?? "{}")).toEqual({ ...JSON.parse(recurrence), byMonthDay: [31] });
+  });
+
+  describe("from an occurrence with a row of its own", () => {
+    // Moved by itself from Monday 8 to Wednesday 10 June.
+    const own = { ...occurrence, id: "exception-1", isRecurringInstance: false, start: new Date("2026-06-10T14:00:00.000Z"), end: new Date("2026-06-10T14:30:00.000Z") };
+    const series = {
+      id: "series-1",
+      start: "2026-06-01T09:00:00.000Z",
+      recurrence: JSON.stringify({ frequency: "weekly", interval: 1, byWeekDay: [1] }),
+      recurrenceExceptions: [{ exceptionDate: "2026-06-08T09:00:00.000Z", modifiedEventId: "exception-1", type: "modified" }],
+    };
+    const place = { occurrenceDate: "2026-06-08T09:00:00.000Z", detachedEventId: "exception-1" };
+    const dropped = { start: "2026-06-11T14:00:00.000Z", end: "2026-06-11T14:30:00.000Z" };
+
+    it("splits the series at its original date and lets the new half replace the row", async () => {
+      api.getEvent.mockResolvedValue(series as never);
+      await persistRecurringEventEdit({ event: own, scope: "this_and_future", updates: dropped, newEventId: "half" });
+      expect(api.editRecurringEvent).toHaveBeenCalledWith("series-1", {
+        editScope: "this_and_future",
+        ...place,
+        newEventId: "half",
+        updates: { ...dropped, recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[4]}' },
+      });
+    });
+
+    it("leaves the rule of the half alone when an earlier try already made it", async () => {
+      api.getEvent.mockResolvedValue({ ...series, start: "2026-05-31T09:00:00.000Z", recurrence: '{"frequency":"monthly","interval":1,"until":"2026-06-07T09:00:00.000Z"}', recurrenceExceptions: [] } as never);
+      await persistRecurringEventEdit({ event: own, scope: "this_and_future", updates: dropped, newEventId: "half" });
+      expect(api.editRecurringEvent.mock.calls[0]?.[1]).toMatchObject({ detachedEventId: "exception-1", updates: dropped });
+      expect(api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence).toBeUndefined();
+    });
+
+    it("deletes it with those that follow its original date", async () => {
+      api.getEvent.mockResolvedValue(series as never);
+      api.deleteRecurringEvent.mockResolvedValue({ success: true } as never);
+      await persistRecurringEventDelete({ event: own, scope: "this_and_future" });
+      expect(api.deleteRecurringEvent).toHaveBeenCalledWith("series-1", "this_and_future", place.occurrenceDate, { detachedEventId: "exception-1" });
+    });
+
+    it("deletes nothing by the day it is shown on once its series no longer names it", async () => {
+      api.getEvent.mockResolvedValue({ ...series, recurrenceExceptions: [] } as never);
+      await expect(persistRecurringEventDelete({ event: own, scope: "this_and_future" })).rejects.toThrow("This event was just changed. Open it again and retry.");
+      expect(api.deleteRecurringEvent).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses to drop a monthly event where its moved series would not land", async () => {
@@ -286,6 +386,83 @@ describe("persistRecurringEventEdit", () => {
 
     expect(api.updateEvent).toHaveBeenCalledWith("exception-1", moveUpdates);
     expect(api.editRecurringEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("undoing a move of a repeating event", () => {
+  const updatedAt = new Date("2026-06-01T08:01:00.000Z");
+  const expectedUpdatedAt = updatedAt.toISOString();
+  const back = { start: "2026-06-08T09:00:00.000Z", end: "2026-06-08T09:30:00.000Z" };
+  const row = { ...occurrence, id: "exception-1", isRecurringInstance: false, start: new Date(moveUpdates.start), end: new Date(moveUpdates.end), updatedAt };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    api.editRecurringEvent.mockResolvedValue({ id: "result" } as never);
+    api.updateEvent.mockResolvedValue({ id: "result" } as never);
+  });
+
+  it("gives an occurrence the move made a row for back to its series", async () => {
+    await expect(
+      persistRecurringEventEdit({ event: row, scope: "this_only", updates: back, undoes: { event: occurrence, saved: row } }),
+    ).resolves.toBe(occurrence);
+    expect(api.deleteRecurringEvent).toHaveBeenCalledWith("series-1", "this_only", "2026-06-08T09:00:00.000Z", {
+      detachedEventId: "exception-1",
+      expectedUpdatedAt,
+    });
+    expect(api.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row of an occurrence that had one before the move", async () => {
+    const event = { ...row, start: occurrence.start, end: occurrence.end };
+    await persistRecurringEventEdit({ event: row, scope: "this_only", updates: back, undoes: { event, saved: row } });
+    expect(api.updateEvent).toHaveBeenCalledWith("exception-1", back);
+    expect(api.deleteRecurringEvent).not.toHaveBeenCalled();
+  });
+
+  const monthly = (fields: object) => JSON.stringify({ frequency: "monthly", interval: 1, ...fields });
+  /** Moves the 31 January of a monthly series to 1 February, then back. */
+  const undoMonthly = async (stored: string, before: string) => {
+    const january = { ...occurrence, id: "series-1", parentEventId: null, isRecurringInstance: false, recurrence: before, start: new Date("2027-01-31T09:00:00.000Z"), end: new Date("2027-01-31T10:00:00.000Z") };
+    const saved = { ...january, recurrence: stored, start: new Date("2027-02-01T09:00:00.000Z"), end: new Date("2027-02-01T10:00:00.000Z"), updatedAt, ruleBefore: before };
+    const updates = { start: january.start.toISOString(), end: january.end.toISOString() };
+    api.getEvent.mockResolvedValueOnce(saved);
+    await persistRecurringEventEdit({ event: saved, scope: "all", updates, undoes: { event: january, saved } });
+    return api.editRecurringEvent.mock.calls[0]![1];
+  };
+
+  it("names the version it was made for and puts the exact rule back", async () => {
+    const before = monthly({ byMonthDay: [31], until: "2027-02-28T23:59:59.000Z" });
+    const stored = monthly({ byMonthDay: [1], until: "2027-03-01T23:59:59.000Z" });
+    await expect(undoMonthly(stored, before)).resolves.toEqual({
+      editScope: "all",
+      expectedUpdatedAt,
+      updates: { start: "2027-01-31T09:00:00.000Z", end: "2027-01-31T10:00:00.000Z", recurrence: before },
+    });
+  });
+
+  it("puts the exact rule back after a move made on an occurrence with a row of its own", async () => {
+    const before = monthly({ byMonthDay: [31] });
+    const february = { ...occurrence, id: "series-1", parentEventId: null, isRecurringInstance: false, recurrence: before, start: new Date("2027-02-28T09:00:00.000Z"), end: new Date("2027-02-28T10:00:00.000Z") };
+    const own = { ...occurrence, id: "exception-1", isRecurringInstance: false, recurrence: null, start: new Date("2027-03-31T12:00:00.000Z"), end: new Date("2027-03-31T13:00:00.000Z") };
+    const forth = { start: "2027-04-01T12:00:00.000Z", end: "2027-04-01T13:00:00.000Z" };
+    api.getEvent.mockResolvedValueOnce(february as never);
+    api.editRecurringEvent.mockImplementation(async (_id, { updates }) => ({ ...february, ...updates, updatedAt }) as never);
+    const saved = await persistRecurringEventEdit({ event: own, scope: "all", updates: forth });
+    expect(saved.recurrence).toBe(monthly({ byMonthDay: [1] }));
+
+    api.getEvent.mockResolvedValueOnce(saved);
+    const updates = { start: own.start.toISOString(), end: own.end.toISOString() };
+    const moved = { ...own, start: new Date(forth.start), end: new Date(forth.end) };
+    await persistRecurringEventEdit({ event: moved, scope: "all", updates, undoes: { event: own, saved } });
+    expect(api.editRecurringEvent.mock.calls[1]![1]).toMatchObject({
+      expectedUpdatedAt,
+      updates: { start: "2027-02-28T09:00:00.000Z", end: "2027-02-28T10:00:00.000Z", recurrence: before },
+    });
+  });
+
+  it("never puts a rule back that the move did not start from", async () => {
+    const { updates } = await undoMonthly(monthly({ interval: 2 }), monthly({}));
+    expect(updates.recurrence).toBeUndefined();
   });
 });
 

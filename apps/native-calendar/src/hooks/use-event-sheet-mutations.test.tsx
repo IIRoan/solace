@@ -24,6 +24,7 @@ const mockApi = {
   updateEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
   getEvent: jest.fn<Promise<CalendarEvent>, [string]>(),
   editRecurringEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
+  deleteRecurringEvent: jest.fn<Promise<{ success: boolean }>, [string, string, string?, object?]>(),
   updateCalendar: jest.fn(),
   updateEventNotifications: jest.fn(),
   respondToInvitation: jest.fn<Promise<CalendarEvent>, [string, string]>(),
@@ -480,6 +481,7 @@ describe("changes to an event whose identity an earlier one replaces", () => {
   it("changes the row a series' first occurrence moved to, and the series itself for a change to all", async () => {
     const first = { ...event, id: "series-1", recurrence: "weekly" };
     show(first);
+    mockApi.getEvent.mockResolvedValue(first);
     mockApi.editRecurringEvent.mockResolvedValue({ ...event, id: "child-1", parentEventId: "series-1", start: at(10), end: at(11) });
     mockApi.updateEvent.mockResolvedValue({ ...event, id: "child-1", parentEventId: "series-1" });
     await drop(first.id, 10, "this_only");
@@ -561,6 +563,27 @@ describe("changes to an event whose identity an earlier one replaces", () => {
     expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
   });
 
+  it("reads the details of a series' own rows again once it is split, because they can belong to the new half", async () => {
+    show(occurrence);
+    const details = ["detached-1", "detached-2", "series-1"].map((id) => QUERY_KEYS.eventDetail(id));
+    const [later, split, series] = [
+      { ...event, id: "detached-1", parentEventId: "series-1" },
+      { ...event, id: "detached-2", parentEventId: "series-1", recurrence: null },
+      { ...event, id: "series-1", recurrence: "weekly", recurrenceExceptions: [{ exceptionDate: at(8).toISOString(), modifiedEventId: "detached-2", type: "modified" }] } as CalendarEvent,
+    ];
+    const outdated = () => details.map((key) => client.getQueryState(key)?.isInvalidated);
+    const half = { ...event, id: "half-1", recurrence: "weekly" };
+    mockApi.getEvent.mockResolvedValue(series);
+    mockApi.editRecurringEvent.mockResolvedValue(half);
+    for (const opened of [occurrence, split]) {
+      details.forEach((key, index) => client.setQueryData(key, [later, split, series][index]));
+      expect(outdated()).toEqual([false, false, false]);
+      await act(async () => probe.update.mutateAsync({ ...editOf({}), event: opened, editScope: "this_and_future", newEventId: "half-1" }));
+      await settle();
+      expect(outdated()).toEqual([true, true, true]);
+    }
+  });
+
   it("leaves the next account nothing to wait for", async () => {
     mockApi.updateEvent.mockReturnValue(held<CalendarEvent>().answer);
     await drop(event.id, 10);
@@ -621,11 +644,12 @@ describe("useMoveCalendarEvent", () => {
     expect(shown(occurrence.id)?.start).toEqual(at(8));
   });
 
-  it("moves only the chosen occurrence, then puts its own row back on Undo", async () => {
-    const detached = { ...occurrence, id: "detached-1", isRecurringInstance: false, start: at(10), end: at(11) };
+  it("moves only the chosen occurrence, then gives it back to its series on Undo", async () => {
+    const updatedAt = at(7);
+    const detached = { ...occurrence, id: "detached-1", isRecurringInstance: false, start: at(10), end: at(11), updatedAt };
     show(occurrence);
     mockApi.editRecurringEvent.mockResolvedValue(detached);
-    mockApi.updateEvent.mockResolvedValue(event);
+    mockApi.deleteRecurringEvent.mockResolvedValue({ success: true });
     void probe.drag.moveEvent({ eventId: occurrence.id, ...target, resized: false });
     await settle();
     await act(async () => probe.drag.answerScope("this_only"));
@@ -639,15 +663,18 @@ describe("useMoveCalendarEvent", () => {
     expect(shown("detached-1")?.start).toEqual(at(10));
 
     await act(async () => mockToast.mock.calls.at(-1)?.[2]?.action?.onPress());
-    expect(mockApi.updateEvent).toHaveBeenLastCalledWith("detached-1", {
-      start: at(8).toISOString(),
-      end: at(9).toISOString(),
-      timezone: "UTC",
+    expect(mockApi.deleteRecurringEvent).toHaveBeenLastCalledWith("series-1", "this_only", occurrenceDate, {
+      detachedEventId: "detached-1",
+      expectedUpdatedAt: updatedAt.toISOString(),
     });
+    expect(mockApi.updateEvent).not.toHaveBeenCalled();
+    expect(shown("detached-1")).toBeUndefined();
+    expect(shown(occurrence.id)?.start).toEqual(at(8));
   });
 
   it("offers no Undo for a series split in two, and never rejects when the save fails", async () => {
     show(occurrence);
+    mockApi.getEvent.mockResolvedValue({ ...event, id: "series-1" });
     mockApi.editRecurringEvent.mockResolvedValueOnce({ ...occurrence, id: "series-2" });
     void probe.drag.moveEvent({ eventId: occurrence.id, ...target, resized: true });
     await settle();

@@ -235,6 +235,10 @@ export function editedEventOutcome(
   if (!scope || scope === "this_only") {
     return { saved, touched: [scope ? undefined : event, saved] };
   }
+  // The half takes the place of an occurrence that had a row of its own.
+  if (scope === "this_and_future" && resolveRecurringEventTarget(event)?.detachedEventId) {
+    return { saved, touched: [undefined, saved] };
+  }
   // A split-off half starts at the edited occurrence, which the server lists under the half's own id.
   const start = new Date(times.start);
   const moved = { ...event, id: `${saved.id}_${start.toISOString()}`, start, end: new Date(times.end) };
@@ -290,6 +294,7 @@ export function settleEventWrite(
   followOccurrence(queryClient, write, outcome);
   if (writes.series.has(write.key)) {
     writes.changed.set(write.key, { at: Date.now(), eventId: event.id });
+    writes.written.add(write.key);
   }
   if (saved && write.key === event.id && isLatestEventWrite(write)) {
     write.key = saved.id;
@@ -313,7 +318,10 @@ function readWrittenEvents(queryClient: QueryClient, writes: PendingWrites): voi
     invalidateWrittenEvent(queryClient, touched),
     queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.eventDetailsRoot(),
-      predicate: ({ queryKey }) => written.has(storedEventId(String(queryKey[1]))),
+      // An occurrence with a row of its own can belong to another half once its series is split.
+      predicate: ({ queryKey, state }) =>
+        written.has(storedEventId(String(queryKey[1]))) ||
+        written.has((state.data as CalendarEvent | undefined)?.parentEventId ?? ""),
     }),
   ]).then(() => {
     // A write made meanwhile stopped this refetch, so its own one frees the series.

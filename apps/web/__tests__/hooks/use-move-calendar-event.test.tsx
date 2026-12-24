@@ -184,11 +184,12 @@ describe("useMoveCalendarEvent", () => {
       event: saved,
       scope: "this_only",
       updates: timesOf(before),
+      undoes: { event: occurrence, saved },
     });
   });
 
   it("moves a whole series back through the occurrence that was dragged", async () => {
-    const { undo } = await drop(occurrence, "all");
+    const { saved, undo } = await drop(occurrence, "all");
     queryClient.setQueryData(KEY, [
       { ...occurrence, ...movedTimes, id: `series-1_${update.start}` },
     ]);
@@ -199,6 +200,7 @@ describe("useMoveCalendarEvent", () => {
       event: { ...occurrence, start: movedTimes.start, end: movedTimes.end },
       scope: "all",
       updates: timesOf(before),
+      undoes: { event: occurrence, saved },
     });
   });
 
@@ -211,6 +213,7 @@ describe("useMoveCalendarEvent", () => {
       event: saved,
       scope: "all",
       updates: timesOf(before),
+      undoes: { event: seriesRow, saved },
     });
   });
 

@@ -100,11 +100,15 @@ pub async fn count_events<C: ConnectionTrait>(
         .await
 }
 
+/// Moves the calendar's events in the owner's transaction, their series locked first like every other change of them.
 pub async fn move_events<C: ConnectionTrait>(
     db: &C,
+    user_id: &str,
     from: &str,
     to: &calendar::Model,
 ) -> Result<(), sea_orm::DbErr> {
+    let within = Condition::all().add(calendar_event::Column::CalendarId.eq(from));
+    events::lock_series(db, user_id, events::series_of(within)).await?;
     calendar_event::Entity::update_many()
         .col_expr(
             calendar_event::Column::CalendarId,
@@ -124,16 +128,15 @@ pub async fn move_events<C: ConnectionTrait>(
         .map(|_| ())
 }
 
-/// The calendar's events with their recurrence exceptions.
+/// The calendar's events with their recurrence exceptions, in the owner's transaction.
 pub async fn delete_events<C: ConnectionTrait>(
     db: &C,
+    user_id: &str,
     calendar_id: &str,
 ) -> Result<(), sea_orm::DbErr> {
-    events::delete_exceptions_of(
-        db,
-        events::ids_where(Condition::all().add(calendar_event::Column::CalendarId.eq(calendar_id))),
-    )
-    .await?;
+    let within = || Condition::all().add(calendar_event::Column::CalendarId.eq(calendar_id));
+    events::lock_series(db, user_id, events::series_of(within())).await?;
+    events::delete_exceptions_of(db, events::ids_where(within())).await?;
     calendar_event::Entity::delete_many()
         .filter(calendar_event::Column::CalendarId.eq(calendar_id))
         .exec(db)

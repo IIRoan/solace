@@ -1,3 +1,4 @@
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import {
   isRecurringSeriesMember,
   isSeriesEditReversible,
@@ -89,6 +90,8 @@ describe("isRecurringSeriesMember", () => {
     expect(isRecurringSeriesMember({ id: "series-10" }, "series-1")).toBe(
       false,
     );
+    const half = { id: "half", parentEventId: "series-1", recurrence: "FREQ=WEEKLY" };
+    expect(isRecurringSeriesMember(half, "series-1")).toBe(false);
   });
 });
 
@@ -293,6 +296,79 @@ describe("shiftRecurrenceRule", () => {
     ["several dates to another month", { frequency: "monthly", byMonthDay: [1, 15] }, "2026-05-31T09:00:00.000Z"],
   ])("says so when the move would take %s", (_name, fields, to) => {
     expect(shiftRecurrenceRule(rule(fields), monday, to)).toBeNull();
+  });
+
+  it.each([
+    ["the 31st to the 30th", { frequency: "monthly", until: "2027-02-28T23:59:59.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T23:59:59.000Z"],
+    ["the 28th to the 29th", { frequency: "monthly", until: "2027-02-27T23:59:59.000Z" }, "2027-01-28", "2027-01-29", "2027-02-27T23:59:59.000Z"],
+    ["the named 31st to the 30th", { frequency: "monthly", byMonthDay: [31], until: "2027-02-28T23:59:59.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T23:59:59.000Z"],
+    ["the 31st to the 30th, ending at a start", { frequency: "monthly", until: "2027-02-28T09:00:00.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T09:00:00.000Z"],
+    ["a leap day to the day before", { frequency: "yearly", until: "2029-02-28T23:59:59.000Z" }, "2028-02-29", "2028-02-28", "2029-02-28T23:59:59.000Z"],
+  ])("keeps the last occurrence of a series moved from %s", (_name, fields, from, to, until) => {
+    const at = (day: string) => `${day}T09:00:00.000Z`;
+    expect(shifted(rule(fields), at(to), at(from)).until).toBe(until);
+  });
+
+  it("never adds or drops an occurrence of a series that ends on a date", () => {
+    const starts = (recurrence: string, start: Date) =>
+      RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2040-01-01T00:00:00.000Z")).length;
+    const day = 86_400_000;
+    for (const fields of [{ frequency: "monthly" }, { frequency: "monthly", interval: 2 }, { frequency: "yearly", byMonth: [1, 2] }]) {
+      for (const first of ["2027-01-28", "2027-01-31", "2028-02-29"]) {
+        for (let last = 0; last < 40; last += 1) {
+          for (const days of [-3, -1, 1, 2]) {
+            const from = new Date(`${first}T09:00:00.000Z`);
+            const to = new Date(from.getTime() + days * day);
+            const until = new Date(from.getTime() + (last * 19 + 0.3) * day).toISOString();
+            const before = rule({ ...fields, timezone: "America/New_York", until });
+            const after = shiftRecurrenceRule(before, from, to);
+            if (after === null) continue;
+            expect([before, days, starts(after, to)]).toEqual([before, days, starts(before, from)]);
+          }
+        }
+      }
+    }
+  });
+
+  describe("for the half that begins at a shorter month's last day", () => {
+    const at = (day: string) => `${day}T09:00:00.000Z`;
+    const occurrences = (recurrence: string, first: string) => {
+      const start = new Date(at(first));
+      return RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2032-12-31T00:00:00.000Z"))
+        .map(({ date }) => date.toISOString().slice(0, 10));
+    };
+
+    it.each([
+      ["monthly", "2027-01-31", "2027-02-28", "2027-03-28T23:59:59.000Z"],
+      ["monthly", "2027-01-30", "2027-02-28", "2027-05-29T23:59:59.000Z"],
+      ["yearly", "2028-02-29", "2029-02-28", "2032-02-28T23:59:59.000Z"],
+    ])("keeps the days of a %s series from %s split at %s", (frequency, first, split, until) => {
+      const before = rule({ frequency, until });
+      const kept = shiftRecurrenceRule(before, at(split), at(split), at(first)) ?? "";
+      expect(occurrences(kept, split)).toEqual(occurrences(before, first).filter((day) => day >= split));
+    });
+
+    it("moves as many occurrences as there were", () => {
+      const moved = shiftRecurrenceRule(rule({ frequency: "monthly", until: "2027-03-28T23:59:59.000Z" }), at("2027-02-28"), at("2027-02-27"), at("2027-01-31")) ?? "";
+      expect(occurrences(moved, "2027-02-27")).toEqual(["2027-02-27"]);
+    });
+
+    it("leaves the rule alone when the half begins on the day the series names", () => {
+      const before = rule({ frequency: "monthly", until: "2027-05-28T23:59:59.000Z" });
+      expect(shiftRecurrenceRule(before, at("2027-03-31"), at("2027-03-31"), at("2027-01-31"))).toBe(before);
+    });
+  });
+
+  it.each([
+    ["the day moved", "monthly", "2027-01-27T01:30:00.000Z", "2027-01-28T01:30:00.000Z", "2027-03-27T02:00:00.000Z"],
+    ["only the time moved", "daily", "2027-03-26T00:30:00.000Z", "2027-03-26T01:30:00.000Z", "2027-03-28T01:00:00.000Z"],
+  ])("keeps a last occurrence at a time the clocks skip that day when %s", (_name, frequency, from, to, until) => {
+    // Amsterdam skips 02:00 to 03:00 on 28 March 2027, so 02:30 comes at 03:30 there.
+    const before = rule({ frequency, timezone: "Europe/Amsterdam", until });
+    const after = shiftRecurrenceRule(before, from, to) ?? "";
+    const count = (recurrence: string, start: Date) =>
+      RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2028-01-01T00:00:00.000Z")).length;
+    expect([count(before, new Date(from)), count(after, new Date(to))]).toEqual([3, 3]);
   });
 
   it("leaves a rule it cannot read alone", () => {

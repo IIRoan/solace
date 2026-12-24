@@ -517,19 +517,63 @@ pub fn generate_instances(
 /// Occurrences one move follows, about 137 years of a daily event.
 const MAX_FOLLOWED: usize = 50_000;
 
-/// The instant each excepted occurrence of `old` has in `new`, counted from the first; `None` in the list for a day that names none, and no list when the rule itself became another one.
+/// The day an instant falls on in the rule's wall clock, counted from 1970.
+pub fn day_of(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    Ok((to_rule_context(instant as f64, zone.as_ref())? / MS_PER_DAY).floor() as i64)
+}
+
+/// The time of day of a series that starts at `start`, on the day `days` after that of `instant`: the clocks can move one occurrence away from it.
+pub fn at_series_time(
+    rule: &Rule,
+    start: i64,
+    instant: i64,
+    days: i64,
+) -> Result<i64, RecurrenceError> {
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    let time = to_rule_context(start as f64, zone.as_ref())?.rem_euclid(MS_PER_DAY);
+    let context = ((day_of(rule, instant)? + days) * DAY_MS) as f64 + time;
+    Ok(from_rule_context(context, zone.as_ref())? as i64)
+}
+
+/// Whether a series that starts at `start` has not ended before the day of `instant`, which need not be one of its days.
+pub fn reaches(start: i64, rule: &Rule, instant: i64) -> Result<bool, RecurrenceError> {
+    let last = at_series_time(rule, start, instant, 0)?;
+    if rule.until.is_some_and(|until| until < last as f64) {
+        return Ok(false);
+    }
+    let Some(count) = rule.count else {
+        return Ok(true);
+    };
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    let periods = Periods::new(rule, to_rule_context(start as f64, zone.as_ref())?);
+    let day = day_of(rule, instant)?;
+    let mut counted = periods.occurrences().take(count.ceil() as usize);
+    Ok(counted.any(|occurrence| occurrence >= day))
+}
+
+/// Whether a series that starts at `start` has an occurrence at this very instant, an excepted one included.
+pub fn occurs_at(start: i64, rule: Rule, instant: i64) -> Result<bool, RecurrenceError> {
+    Ok(instant == start
+        || !generate_instances(start, Some(rule), instant, instant, &[])?.is_empty())
+}
+
+/// The instant each excepted occurrence of `old` has in `new`, which starts at the old occurrence `from`; `None` in the list for a day that names none, and no list when `from` is no occurrence or the rule itself became another one.
 pub fn follow_occurrences(
     (old, old_start): (&Rule, i64),
     (new, new_start): (&Rule, i64),
+    from: i64,
     exceptions: &[i64],
 ) -> Result<Option<Vec<Option<i64>>>, RecurrenceError> {
+    // A rule that names no day repeats on the one it starts on, except a daily one.
     let shape = |rule: &Rule| {
+        let named = usize::from(rule.frequency != Frequency::Daily);
         (
             rule.frequency,
             rule.interval,
-            rule.by_week_day.len(),
-            rule.by_month_day.len(),
-            rule.by_month.len(),
+            rule.by_week_day.len().max(named),
+            rule.by_month_day.len().max(named),
+            rule.by_month.len().max(named),
         )
     };
     if shape(old) != shape(new) {
@@ -539,18 +583,20 @@ pub fn follow_occurrences(
     let (old_zone, new_zone) = (zone(old)?, zone(new)?);
     let days = exceptions
         .iter()
-        .map(|exception| {
-            Ok(
-                (to_rule_context(*exception as f64, old_zone.as_ref())? / MS_PER_DAY).floor()
-                    as i64,
-            )
-        })
+        .map(|exception| day_of(old, *exception))
         .collect::<Result<Vec<i64>, RecurrenceError>>()?;
     let last = days.iter().copied().max().unwrap_or(i64::MIN);
     let before = Periods::new(old, to_rule_context(old_start as f64, old_zone.as_ref())?);
     let after = Periods::new(new, to_rule_context(new_start as f64, new_zone.as_ref())?);
-    let followed: HashMap<i64, i64> = before
+    let first = day_of(old, from)?;
+    let mut later = before
         .occurrences()
+        .skip_while(|day| *day < first)
+        .peekable();
+    if later.peek() != Some(&first) {
+        return Ok(None);
+    }
+    let followed: HashMap<i64, i64> = later
         .zip(after.occurrences())
         .take(MAX_FOLLOWED)
         .take_while(|(day, _)| *day <= last)
@@ -736,6 +782,7 @@ mod tests {
             follow_occurrences(
                 (&old_rule, ms(old.1)),
                 (&new_rule, ms(new.1)),
+                ms(old.1),
                 &dates.iter().map(|date| ms(date)).collect::<Vec<_>>(),
             )
             .unwrap()
@@ -812,8 +859,41 @@ mod tests {
         let start = ms("2099-03-02T09:00:00Z");
         let far = ms("2999-03-02T09:00:00Z");
         assert_eq!(
-            follow_occurrences((&never, start), (&never, start + DAY_MS), &[far]).unwrap(),
+            follow_occurrences((&never, start), (&never, start + DAY_MS), start, &[far]).unwrap(),
             Some(vec![None])
+        );
+    }
+
+    #[test]
+    fn exceptions_follow_a_series_split_at_a_later_occurrence() {
+        // The 31st of a shorter month is its last day, which the new half counts from.
+        let monthly = parse_rule(r#"{"frequency":"monthly","interval":1}"#).unwrap();
+        let follow = |from: &str| {
+            follow_occurrences(
+                (&monthly, ms("2099-01-31T09:00:00Z")),
+                (&monthly, ms("2099-02-27T10:00:00Z")),
+                ms(from),
+                &[ms("2099-03-31T09:00:00Z")],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            follow("2099-02-28T09:00:00Z"),
+            Some(vec![Some(ms("2099-03-27T10:00:00Z"))])
+        );
+        assert_eq!(follow("2099-02-20T09:00:00Z"), None, "no occurrence");
+
+        let named = parse_rule(r#"{"frequency":"monthly","interval":1,"byMonthDay":[31]}"#);
+        let followed = follow_occurrences(
+            (&monthly, ms("2099-01-31T09:00:00Z")),
+            (&named.unwrap(), ms("2099-02-28T10:00:00Z")),
+            ms("2099-02-28T09:00:00Z"),
+            &[ms("2099-03-31T09:00:00Z")],
+        );
+        assert_eq!(
+            followed.unwrap(),
+            Some(vec![Some(ms("2099-03-31T10:00:00Z"))]),
+            "a half that names the 31st repeats as before"
         );
     }
 

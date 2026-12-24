@@ -16,7 +16,7 @@ use super::encryption::{
     resolve_invitation_content, set_ciphertext,
 };
 use super::view::{self, Relations};
-use super::{constraints, queries, recurrence};
+use super::{constraints, listing, queries, recurrence};
 use super::{participants, rsvp, trash};
 use crate::addresses::is_reserved_system_email;
 use crate::auth::guard::RouteUser;
@@ -298,6 +298,29 @@ pub async fn insert_reminder<C: sea_orm::ConnectionTrait>(
     Ok(true)
 }
 
+/// Gives an event the reminders another one has; their sealed title and lead open only under that one's id, so a client seals these anew.
+pub async fn copy_reminders<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    from: &str,
+    to: &calendar_event::Model,
+) -> Result<(), AppError> {
+    for row in queries::reminders(db, from).await? {
+        if row.is_enabled {
+            insert_reminder(
+                db,
+                &to.id,
+                to.start,
+                row.minutes_before,
+                &to.timezone,
+                Sealed::default(),
+                &row.notification_type,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 fn schedules_reminders(settings: Option<&user_settings::Model>) -> bool {
     should_schedule_event_reminder(
         settings.map(|s| s.email_notifications),
@@ -305,7 +328,7 @@ fn schedules_reminders(settings: Option<&user_settings::Model>) -> bool {
     )
 }
 
-/// `getById`: an instance id falls back to its series.
+/// `getById`: an instance id falls back to its series, which carries its exceptions so that a client can tell which occurrence a row of its own stands for.
 pub async fn get(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, AppError> {
     let mut found = queries::find(&state.db, &user.id, id).await?;
     if found.is_none() && id.contains('_') {
@@ -313,7 +336,11 @@ pub async fn get(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, 
         found = queries::find(&state.db, &user.id, parent).await?;
     }
     let found = found.ok_or(AppError::EventNotFound)?;
-    view::one(&state.db, &found).await
+    let repeats = found.recurrence.is_some();
+    let relations = Relations::load(&state.db, &[&found], repeats).await?;
+    let mut event = view::with_participants(&found, &relations)?;
+    event.recurrence_exceptions = repeats.then(|| listing::exceptions_of(&relations, &found.id));
+    Ok(event)
 }
 
 /// `getInvitationByExternalId`: the local copy of a mailed invitation, outside subscriptions.
