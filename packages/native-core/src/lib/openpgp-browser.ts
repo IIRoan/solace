@@ -1,5 +1,5 @@
 /// <reference path="./openpgp-dist.d.ts" />
-import * as openpgp from "openpgp/dist/openpgp.min.mjs";
+import * as openpgp from "openpgp/dist/openpgp.mjs";
 import { applyHermesPacketListPatch } from "./openpgp-hermes-patch";
 
 // TODO(crypto-maintainers): remove when OpenPGP's AES-GCM handles React Native's missing userAgent.
@@ -16,4 +16,4 @@ if (globalThis.navigator && typeof globalThis.navigator.userAgent !== "string") 
 
 applyHermesPacketListPatch(openpgp.PacketList);
 
-export * from "openpgp/dist/openpgp.min.mjs";
+export * from "openpgp/dist/openpgp.mjs";

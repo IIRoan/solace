@@ -82,6 +82,7 @@
   "patchedDependencies": {
     "@howljs/calendar-kit@2.5.6": "patches/@howljs%2Fcalendar-kit@2.5.6.patch",
     "better-auth@1.7.15": "patches/better-auth@1.7.15.patch",
-    "expo-image-picker@58.0.10": "patches/expo-image-picker@58.0.10.patch"
+    "expo-image-picker@58.0.10": "patches/expo-image-picker@58.0.10.patch",
+    "@protontech/openpgp@6.3.1": "patches/@protontech%2Fopenpgp@6.3.1.patch"
   }
 }
