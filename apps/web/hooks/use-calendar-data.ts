@@ -97,6 +97,18 @@ export function restoreEventCache(
   }
 }
 
+/** Puts the lists back and reads them again, because another change may have landed since they were copied. */
+function undoEventChange(queryClient: QueryClient, snapshot: EventCacheSnapshot | undefined) {
+  if (!snapshot) return;
+  restoreEventCache(queryClient, snapshot);
+  queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+}
+
+/** Restarts the reads a change cancelled, or a month it did not touch would never finish loading. */
+function resumeEventReads(queryClient: QueryClient) {
+  queryClient.refetchQueries({ queryKey: EVENTS_QUERY_KEY, type: "active", stale: true, fetchStatus: "idle" });
+}
+
 function mapCachedEvents(
   queryClient: QueryClient,
   map: (events: CalendarEvent[]) => CalendarEvent[],
@@ -330,7 +342,7 @@ export function useCalendarData(
       calendarApiService.updateEvent(id, event),
     onMutate: ({ id, event }) => patchCachedEventTiming(queryClient, id, event),
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSuccess: (_data, { id, event }, context) => {
       if (hasRecurrence(event)) {
@@ -356,6 +368,7 @@ export function useCalendarData(
         queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
       }
     },
+    onSettled: () => resumeEventReads(queryClient),
   });
 
   const deleteEventMutation = useMutation({
@@ -367,7 +380,7 @@ export function useCalendarData(
       return { cached, snapshot };
     },
     onError: (_error, _id, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSuccess: (_data, _id, { cached }) => {
       if (cached?.externalId) {
@@ -387,6 +400,7 @@ export function useCalendarData(
     },
     // Not returned: the delete is done, and reading the whole trash again must not keep its panel open.
     onSettled: () => {
+      resumeEventReads(queryClient);
       invalidateEventTrash(queryClient);
     },
   });
@@ -410,7 +424,7 @@ export function useCalendarData(
       return { snapshot };
     },
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSettled: (_data, _error, { event, scope, updates }) => {
       if (scope !== "this_only") {
@@ -426,6 +440,7 @@ export function useCalendarData(
           timezone,
         );
       }
+      resumeEventReads(queryClient);
     },
   });
 
@@ -441,12 +456,13 @@ export function useCalendarData(
       return { snapshot };
     },
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSettled: (_data, _error, { event, scope }) => {
       invalidateEventTrash(queryClient);
       if (scope === "this_only") {
         invalidateEventRanges(queryClient, event.start, event.end, timezone);
+        resumeEventReads(queryClient);
         return;
       }
       invalidateSeries(queryClient);
