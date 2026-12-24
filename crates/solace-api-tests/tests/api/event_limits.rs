@@ -325,6 +325,19 @@ async fn listings_bound_tiny_rows_and_related_content_before_loading_them() {
         &owner.get(path).await,
         "Too many events in this date range. Request a shorter range.",
     );
+    sqlx::query("UPDATE event_participant SET display_name = NULL WHERE event_id = $1")
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    ok(owner.get(path).await.expect_status(200));
+    // A feed's event has no sealed content, only plain text.
+    sqlx::query("UPDATE calendar_event SET encrypted_content = NULL, description = repeat('x', 17 * 1024 * 1024) WHERE id = $1")
+        .bind(&id).execute(&app.db).await.unwrap();
+    expect_plain_error(
+        &owner.get(path).await,
+        "Too many events in this date range. Request a shorter range.",
+    );
 }
 
 #[tokio::test]

@@ -55,6 +55,9 @@ export interface E2eeProvider {
   /** Captures this unlock instance; false after sign-out, account switch or replacement keys. */
   captureSessionGuard(): Promise<() => boolean>;
 
+  /** True when the account replaced its key before, so stored content may still need the earlier one. */
+  holdsRetiredKey(): Promise<boolean>;
+
   /** Opaque encrypted migration cursor, scoped to this device/account; never user preferences. */
   readRetainedContentProgress(isCurrent: () => boolean): Promise<string | null>;
   compareAndReplaceRetainedContentProgress(
@@ -159,6 +162,10 @@ export class NoopE2eeProvider implements E2eeProvider {
 
   async captureSessionGuard(): Promise<() => boolean> {
     return () => false;
+  }
+
+  async holdsRetiredKey(): Promise<boolean> {
+    return false;
   }
 
   async readRetainedContentProgress(

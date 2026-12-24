@@ -1,7 +1,7 @@
 name: Stop checks for closed pull requests
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   cancel:
-    if: github.event.pull_request.head.repo != null
+    # Forks and Dependabot get a read-only token here, so their runs finish by themselves.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -34,7 +35,7 @@ jobs:
           # GitHub often returns an empty pull_requests array once the branch is merged.
           ids=$(gh api -X GET --paginate "$repo/actions/runs" -f event=pull_request -f "branch=$HEAD_REF" -f per_page=100 |
             jq -r '.workflow_runs[] | select(
-              .event == "pull_request" and .status != "completed" and
+              .event == "pull_request" and .status != "completed" and .id != (env.GITHUB_RUN_ID | tonumber) and
               .head_repository.id == (env.HEAD_REPO | tonumber) and .head_branch == env.HEAD_REF and
               .created_at <= env.CLOSED_AT and all(.pull_requests[]; .number == (env.PR | tonumber))
             ) | .id')

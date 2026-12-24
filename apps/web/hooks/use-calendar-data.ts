@@ -5,7 +5,6 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { eachMonthOfInterval } from "date-fns";
 import { webQueryKeys } from "@/lib/query-keys";
 import { calendarsQueryOptions } from "@/lib/calendar-query-options";
 import { calendarApiService } from "@/lib/calendar-api-service";
@@ -26,12 +25,12 @@ import {
   isRecurringSeriesMember,
   resolveRecurringEventTarget,
   resolveTimezone,
-  utcToPickerDate,
   type DeleteCalendarAction,
   type RecurrenceDeleteScope,
   type RecurrenceEditScope,
 } from "@workspace/calendar-core";
 import { invalidateEventTrash } from "@workspace/calendar-client/event-trash-query-options";
+import { invalidateEventRangesTouching } from "@workspace/calendar-client/use-event-trash";
 import {
   persistRecurringEventDelete as deleteRecurringWith,
   persistRecurringEventEdit as editRecurringWith,
@@ -39,8 +38,8 @@ import {
   type EditRecurringEventInput,
 } from "@workspace/calendar-client";
 import {
+  eventsQueryRange,
   useCalendarEventsLoader,
-  monthKey,
   type DateRange,
 } from "./use-calendar-events-loader";
 
@@ -96,6 +95,18 @@ export function restoreEventCache(
   for (const [key, data] of snapshot ?? []) {
     showInRange(queryClient, key, data);
   }
+}
+
+/** Puts the lists back and reads them again, because another change may have landed since they were copied. */
+function undoEventChange(queryClient: QueryClient, snapshot: EventCacheSnapshot | undefined) {
+  if (!snapshot) return;
+  restoreEventCache(queryClient, snapshot);
+  queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+}
+
+/** Restarts the reads a change cancelled, or a month it did not touch would never finish loading. */
+function resumeEventReads(queryClient: QueryClient) {
+  queryClient.refetchQueries({ queryKey: EVENTS_QUERY_KEY, type: "active", stale: true, fetchStatus: "idle" });
 }
 
 function mapCachedEvents(
@@ -186,6 +197,7 @@ export function persistRecurringEventDelete(
   return deleteRecurringWith(calendarApiService, input);
 }
 
+/** Refreshes every loaded list a single event can be in: its month, the neighbours padded with its days, and the upcoming and day lists. */
 export function invalidateEventRanges(
   queryClient: QueryClient,
   start?: Date | string | null,
@@ -197,13 +209,12 @@ export function invalidateEventRanges(
     return;
   }
   const resolvedTimezone = resolveTimezone(timezone);
-  const startDate = new Date(start);
-  for (const month of eachMonthOfInterval({
-    start: utcToPickerDate(startDate, resolvedTimezone),
-    end: utcToPickerDate(end ? new Date(end) : startDate, resolvedTimezone),
-  })) {
-    queryClient.invalidateQueries({ queryKey: webQueryKeys.monthEvents(monthKey(month)) });
-  }
+  // A refetch that fails shows in its own query.
+  invalidateEventRangesTouching(
+    queryClient,
+    { start: new Date(start), end: new Date(end ?? start) },
+    (queryKey) => eventsQueryRange(queryKey, resolvedTimezone),
+  ).catch(() => undefined);
 }
 
 interface UseCalendarDataOptions {
@@ -331,7 +342,7 @@ export function useCalendarData(
       calendarApiService.updateEvent(id, event),
     onMutate: ({ id, event }) => patchCachedEventTiming(queryClient, id, event),
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSuccess: (_data, { id, event }, context) => {
       if (hasRecurrence(event)) {
@@ -357,12 +368,21 @@ export function useCalendarData(
         queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
       }
     },
+    onSettled: () => resumeEventReads(queryClient),
   });
 
   const deleteEventMutation = useMutation({
     mutationFn: (id: string) => calendarApiService.deleteEvent(id),
-    onSuccess: (_data, id) => {
+    onMutate: async (id) => {
       const cached = findEventInCache(queryClient, id);
+      const snapshot = await snapshotEventCache(queryClient);
+      mapCachedEvents(queryClient, (events) => events.filter((candidate) => candidate.id !== id));
+      return { cached, snapshot };
+    },
+    onError: (_error, _id, context) => {
+      undoEventChange(queryClient, context?.snapshot);
+    },
+    onSuccess: (_data, _id, { cached }) => {
       if (cached?.externalId) {
         void queryClient.invalidateQueries({
           queryKey: invitationByExternalIdQueryKey(cached.externalId),
@@ -378,7 +398,11 @@ export function useCalendarData(
       }
       invalidateEventRanges(queryClient, cached.start, cached.end, timezone);
     },
-    onSettled: () => invalidateEventTrash(queryClient),
+    // Not returned: the delete is done, and reading the whole trash again must not keep its panel open.
+    onSettled: () => {
+      resumeEventReads(queryClient);
+      invalidateEventTrash(queryClient);
+    },
   });
 
   const editRecurringEventMutation = useMutation({
@@ -400,7 +424,7 @@ export function useCalendarData(
       return { snapshot };
     },
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSettled: (_data, _error, { event, scope, updates }) => {
       if (scope !== "this_only") {
@@ -416,6 +440,7 @@ export function useCalendarData(
           timezone,
         );
       }
+      resumeEventReads(queryClient);
     },
   });
 
@@ -431,12 +456,13 @@ export function useCalendarData(
       return { snapshot };
     },
     onError: (_error, _input, context) => {
-      restoreEventCache(queryClient, context?.snapshot);
+      undoEventChange(queryClient, context?.snapshot);
     },
     onSettled: (_data, _error, { event, scope }) => {
       invalidateEventTrash(queryClient);
       if (scope === "this_only") {
         invalidateEventRanges(queryClient, event.start, event.end, timezone);
+        resumeEventReads(queryClient);
         return;
       }
       invalidateSeries(queryClient);

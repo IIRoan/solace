@@ -39,9 +39,8 @@ request_schema!(EventSearchQuery => zod::object([
 .strict());
 
 request_schema!(EventSearchCorpusQuery => zod::object([
-    ("limit", optional_query_int(Some(1), Some(200))),
-    ("offset", optional_query_int(Some(0), Some(zod::MAX_SAFE_INTEGER))),
-    ("updatedAfter", zod::string().optional()),
+    ("limit", optional_query_int(Some(1), Some(1000))),
+    ("afterId", zod::string().min(1).max(255).optional()),
     ("readableInvitations", optional_query_boolean()),
     ("includeExceptions", optional_query_boolean()),
 ])

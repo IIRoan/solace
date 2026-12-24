@@ -9,8 +9,8 @@ import {
   unknownPrivateSearchCoverage,
   withPrivateSearchBodyCoverage,
   type PrivateSearchCoverage,
-  decryptSearchShard,
-  encryptSearchShard,
+  decryptLocalJson,
+  encryptLocalJson,
   calendarTitleDocuments,
   refreshMailBodyExcerpts,
   runTasksWithConcurrencyLimit,
@@ -198,17 +198,13 @@ export async function loadPrivateTitleIndex(
     if (!record) return EMPTY_SNAPSHOT;
 
     const cached = owner.session && owner.snapshots.get(owner.session);
-    if (owner.isCurrent() && cached &&
-        cached.shard.version === record.shard.version &&
-        cached.shard.algorithm === record.shard.algorithm &&
-        cached.shard.iv === record.shard.iv &&
-        cached.shard.ciphertext === record.shard.ciphertext) {
+    if (owner.isCurrent() && cached && cached.revision === record.revision) {
       return cached.snapshot;
     }
-    const payload = await decryptSearchShard<TitleIndexShardPayload>(
+    const payload = await decryptLocalJson<TitleIndexShardPayload>(
       key,
-      record.shard,
-      { additionalData: titleIndexAdditionalData(accountId) },
+      record.sealed,
+      titleIndexAdditionalData(accountId),
     );
 
     const coverage = parsePrivateSearchCoverage(payload.coverage);
@@ -221,7 +217,7 @@ export async function loadPrivateTitleIndex(
       coverage,
     };
     if (owner.session && owner.isCurrent()) owner.snapshots.set(owner.session, {
-      shard: record.shard, snapshot,
+      revision: record.revision, snapshot,
     });
     return snapshot;
   } catch {
@@ -280,18 +276,17 @@ export async function rebuildPrivateTitleIndex(input: {
   };
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   const key = await store.getOrCreateKey();
-  const shard = await encryptSearchShard(key, payload, {
-    additionalData: titleIndexAdditionalData(input.accountId),
-    itemCount: documents.length,
-  });
+  const sealed = await encryptLocalJson(key, payload, titleIndexAdditionalData(input.accountId));
+  const revision = crypto.randomUUID();
 
   if (!request.isCurrent()) throw new Error("Private search was cancelled.");
   await store.put({
     id: TITLE_INDEX_SHARD_ID,
     source: "title",
     accountId: input.accountId,
-    shard,
-  }, backfill?.shard.iv);
+    revision,
+    sealed,
+  }, backfill?.revision);
 
   const snapshot = {
     documents,
@@ -302,7 +297,7 @@ export async function rebuildPrivateTitleIndex(input: {
     coverage,
   };
   if (owner.session && request.isCurrent()) {
-    owner.snapshots.set(owner.session, { shard, snapshot: { ...snapshot, loadedBodies: 0 } });
+    owner.snapshots.set(owner.session, { revision, snapshot: { ...snapshot, loadedBodies: 0 } });
   }
   return snapshot;
 }

@@ -61,7 +61,7 @@ export async function encryptLocalFile(key: CryptoKey, content: Uint8Array, addi
   const ciphertext = await requireSubtle().encrypt(
     { name: AES_GCM_ALGORITHM.name, iv, additionalData: textEncoder.encode(additionalData) },
     key,
-    Uint8Array.from(content),
+    new Uint8Array(content),
   );
   const sealed = new Uint8Array(IV_BYTES + ciphertext.byteLength);
   sealed.set(iv);
@@ -71,11 +71,21 @@ export async function encryptLocalFile(key: CryptoKey, content: Uint8Array, addi
 
 export async function decryptLocalFile(key: CryptoKey, sealed: Uint8Array, additionalData: string): Promise<Uint8Array<ArrayBuffer>> {
   const plaintext = await requireSubtle().decrypt(
-    { name: AES_GCM_ALGORITHM.name, iv: Uint8Array.from(sealed.subarray(0, IV_BYTES)), additionalData: textEncoder.encode(additionalData) },
+    { name: AES_GCM_ALGORITHM.name, iv: new Uint8Array(sealed.subarray(0, IV_BYTES)), additionalData: textEncoder.encode(additionalData) },
     key,
-    Uint8Array.from(sealed.subarray(IV_BYTES)),
+    new Uint8Array(sealed.subarray(IV_BYTES)),
   );
   return new Uint8Array(plaintext);
+}
+
+export async function encryptLocalJson(key: CryptoKey, value: unknown, additionalData: string): Promise<Uint8Array<ArrayBuffer>> {
+  return encryptLocalFile(key, textEncoder.encode(JSON.stringify(value)), additionalData);
+}
+
+export async function decryptLocalJson<T>(key: CryptoKey, sealed: Uint8Array, additionalData: string): Promise<T> {
+  const plaintext = await decryptLocalFile(key, sealed, additionalData);
+  // repo-rules-allow typescript-untrusted-input: plaintext is AES-GCM authenticated on-device data written by encryptLocalJson; callers catch failures and rebuild it.
+  return JSON.parse(textDecoder.decode(plaintext)) as T;
 }
 
 export async function encryptSearchShard<T>(

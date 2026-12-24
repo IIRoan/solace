@@ -10,6 +10,7 @@ import {
   mailErrorMessage,
   placeComposeQuote,
   plainTextToComposeHtml,
+  prefixSubject,
   readDraftReplyContext,
   resolveMessageReplyRecipients,
   type ComposeTextFields,
@@ -28,7 +29,6 @@ import {
   buildReplyBody,
   buildReplyHtml,
   formatAddressList,
-  prefixSubject,
 } from "./compose-quote";
 import { type MailDecryptResult, decryptMailMessage, decryptPgpMimeMessage } from "./mail-crypto";
 import { formatReplyAllRecipientFields } from "./mail-helpers";

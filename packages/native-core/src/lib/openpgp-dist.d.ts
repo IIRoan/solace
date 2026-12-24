@@ -1,3 +1,3 @@
-declare module "openpgp/dist/openpgp.min.mjs" {
+declare module "openpgp/dist/openpgp.mjs" {
   export * from "openpgp";
 }

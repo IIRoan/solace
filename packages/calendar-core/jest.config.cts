@@ -1,3 +1,6 @@
+// A device zone with clock changes that differs from the account zones under test; CI machines run on UTC, which hides mix-ups.
+process.env.TZ = "Europe/Amsterdam";
+
 module.exports = {
   displayName: "calendar-core",
   rootDir: ".",

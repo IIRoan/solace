@@ -243,7 +243,7 @@ describe("CalendarApiService encryption wrappers", () => {
   });
 
   it("lists readable invitation copies through the corpus with no search words", async () => {
-    client.get.mockResolvedValue({ events: [], total: 0, nextOffset: null } as never);
+    client.get.mockResolvedValue({ events: [], nextAfterId: null } as never);
 
     await service.getEventSearchCorpus({ readableInvitations: true, limit: 100 });
 

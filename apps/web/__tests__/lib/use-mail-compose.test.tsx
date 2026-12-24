@@ -26,15 +26,15 @@ jest.mock("sonner", () => ({
 const mockToast = jest.mocked(toast);
 const fallbackMailServerLimits = resolveMailServerLimits({});
 
-function ComposeProbe({
-  onReady,
-}: {
-  onReady: (value: ReturnType<typeof useMailCompose>) => void;
-}) {
+type ComposeProbeValue = ReturnType<typeof useMailCompose> &
+  Pick<ReturnType<typeof useMailComposeChrome>, "requestComposeClose">;
+
+function ComposeProbe({ onReady }: { onReady: (value: ComposeProbeValue) => void }) {
   const compose = useMailCompose();
+  const { requestComposeClose } = useMailComposeChrome();
   React.useEffect(() => {
-    onReady(compose);
-  }, [compose, onReady]);
+    onReady({ ...compose, requestComposeClose });
+  }, [compose, requestComposeClose, onReady]);
   return null;
 }
 
@@ -126,7 +126,7 @@ describe("useMailCompose", () => {
   }
 
   it("updates draft fields and exposes them via the bridge", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
 
     await act(async () => {
       root.render(
@@ -159,7 +159,7 @@ describe("useMailCompose", () => {
   });
 
   it("applies an html body updater to the latest body, as quoted image loading does", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     await act(async () => {
       root.render(
         <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
@@ -179,7 +179,7 @@ describe("useMailCompose", () => {
   });
 
   it("switches one message between rich and plain text without losing edits or the rich body", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     await act(async () => {
       root.render(
         <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
@@ -211,7 +211,7 @@ describe("useMailCompose", () => {
 
   it("gives a draft opened as plain text its rich body back when switched to rich unedited", async () => {
     localStorage.setItem("mail:composeSettings", JSON.stringify({ plainTextMode: true }));
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     try {
       await act(async () => {
         root.render(
@@ -238,7 +238,7 @@ describe("useMailCompose", () => {
   });
 
   it("counts an inserted image as content even when the text matches the seed", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     await act(async () => {
       root.render(
         <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
@@ -266,7 +266,7 @@ describe("useMailCompose", () => {
   });
 
   it("resetDraft clears compose state", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
 
     await act(async () => {
       root.render(
@@ -299,7 +299,7 @@ describe("useMailCompose", () => {
   });
 
   it("clearCompose wipes fields without closing chrome", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const chrome: { current: ReturnType<typeof useMailComposeChrome> | null } = { current: null };
 
     await act(async () => {
@@ -382,7 +382,7 @@ describe("useMailCompose", () => {
   });
 
   it("closes a clean saved draft immediately and offers discard", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness("draft-1");
 
     await act(async () => {
@@ -431,7 +431,7 @@ describe("useMailCompose", () => {
   });
 
   it("saves a dirty draft before closing", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness("draft-9");
     const afterClose = jest.fn();
 
@@ -462,7 +462,7 @@ describe("useMailCompose", () => {
   });
 
   it("closes an untouched new compose without saving a draft", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness("draft-9");
 
     await act(async () => {
@@ -495,7 +495,7 @@ describe("useMailCompose", () => {
   });
 
   it("discards an autosaved draft once its content is cleared", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness("draft-9");
 
     await act(async () => {
@@ -531,7 +531,7 @@ describe("useMailCompose", () => {
   });
 
   it("keeps compose open when the draft save fails", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness(null);
 
     await act(async () => {
@@ -563,7 +563,7 @@ describe("useMailCompose", () => {
   });
 
   it("keeps an attachment-only draft open until closing is confirmed", async () => {
-    let latest: ReturnType<typeof useMailCompose> | null = null;
+    let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness(null);
 
     await act(async () => {

@@ -1,4 +1,3 @@
-import type { EncryptedSearchShard } from "@workspace/calendar-core";
 import { getActiveE2eeSession, type ActiveE2eeSession } from "@/lib/e2ee-session";
 import { isPrivateContentIndexEnabled } from "./private-index-flags";
 
@@ -6,7 +5,7 @@ import type { PrivateTitleIndexSnapshot } from "./private-title-index";
 
 function createSnapshotCache() {
   return new WeakMap<ActiveE2eeSession, {
-    shard: EncryptedSearchShard;
+    revision: string;
     snapshot: PrivateTitleIndexSnapshot;
   }>();
 }

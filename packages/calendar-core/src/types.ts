@@ -25,13 +25,12 @@ export const AgendaDaysToShow = 30;
 
 export interface EventSearchCorpusResult {
   events: CalendarEvent[];
-  total: number;
-  nextOffset: number | null;
+  nextAfterId: string | null;
 }
 
 export interface EventSearchCorpusParams {
   limit?: number;
-  offset?: number;
+  afterId?: string;
   readableInvitations?: boolean;
   /** Series carry `recurrenceExceptions`, which a calendar export needs. */
   includeExceptions?: boolean;

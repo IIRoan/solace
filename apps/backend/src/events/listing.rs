@@ -372,7 +372,7 @@ async fn participant_map<C: ConnectionTrait>(
         .collect())
 }
 
-/// `searchCorpus`: the owner's events by `updatedAt`, in pages, for the on-device index.
+/// `searchCorpus`: the owner's events by id, in pages, for the on-device index.
 pub async fn search_corpus(
     state: &AppState,
     user: &RouteUser,
@@ -382,26 +382,13 @@ pub async fn search_corpus(
         .limit
         .filter(|limit| *limit != 0)
         .unwrap_or(100)
-        .clamp(1, 200);
-    let offset = query.offset.unwrap_or(0).max(0);
-    let updated_after = query
-        .updated_after
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(|text| {
-            instant_or(
-                text,
-                "Invalid updatedAfter date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)",
-            )
-        })
-        .transpose()?;
-    let (rows, total) = queries::corpus_page(
+        .clamp(1, 1000);
+    let (rows, next_after_id) = queries::corpus_page(
         &state.db,
         &user.id,
-        updated_after,
+        query.after_id.as_deref(),
         query.readable_invitations == Some(true),
-        u64::try_from(limit).unwrap_or(100),
-        u64::try_from(offset).unwrap_or(0),
+        usize::try_from(limit).unwrap_or(100),
     )
     .await?;
     let with_exceptions = query.include_exceptions == Some(true);
@@ -417,11 +404,8 @@ pub async fn search_corpus(
             Ok(event)
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    let total = i64::try_from(total).unwrap_or(i64::MAX);
-    let consumed = offset + i64::try_from(events.len()).unwrap_or(0);
     Ok(EventSearchCorpus {
         events,
-        total,
-        next_offset: (consumed < total).then_some(consumed),
+        next_after_id,
     })
 }

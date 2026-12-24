@@ -8,6 +8,7 @@ import {
   LOCAL_DEVICE_PUBLIC_KEY,
   encryptEventContentRequest,
   encryptNameRequest,
+  getLegacyAccountKeys,
   hydrateEncryptedName,
   openEncryptedEvent,
   openEncryptedEvents,
@@ -626,6 +627,11 @@ export function createNativeE2eeProvider({
       if (session) progressSessionCurrent(session, generation);
       return () =>
         getSession() === session && progressSessionCurrent(session, generation);
+    },
+
+    async holdsRetiredKey(): Promise<boolean> {
+      const session = await waitForSession();
+      return session !== null && getLegacyAccountKeys(session.accountKey).length > 0;
     },
 
     async readRetainedContentProgress(

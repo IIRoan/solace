@@ -17,8 +17,7 @@ const event = (id: string, calendarId: string): CalendarEvent => ({
 function corpusApi() {
   const getEventSearchCorpus = jest.fn(async (_params: EventSearchCorpusParams) => ({
     events: [event("a", "work"), event("b", "home"), event("c", "feed")],
-    total: 3,
-    nextOffset: null,
+    nextAfterId: null,
   }));
   return { getEventSearchCorpus };
 }

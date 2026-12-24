@@ -275,8 +275,7 @@ describe("upgradeStoredEncryption", () => {
       ensureSealedUserSettings: jest.fn(async () => true),
       getEventSearchCorpus: jest.fn(async () => ({
         events: [],
-        total: 0,
-        nextOffset: null,
+        nextAfterId: null,
       })),
       sealImportedInvitationIfNeeded: jest.fn(async (e: CalendarEvent) => e),
       resealEventAttributes: jest.fn(async (id: string) => {

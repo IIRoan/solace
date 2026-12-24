@@ -5,8 +5,28 @@ import type {
 } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
 
-const PAGE_SIZE = 200;
+const PAGE_SIZE = 1000;
 const SEAL_BATCH_SIZE = 4;
+
+interface CorpusPage<T> {
+  events: T[];
+  nextAfterId: string | null;
+}
+
+/** Reads the corpus to its end, each page behind the last event of the one before. */
+export async function readCorpusPages<T>(
+  readPage: (page: { limit: number; afterId?: string }) => Promise<CorpusPage<T>>,
+  signal?: AbortSignal,
+): Promise<T[]> {
+  const events: T[] = [];
+  let afterId: string | undefined;
+  do {
+    const page = await readPage({ limit: PAGE_SIZE, afterId });
+    events.push(...page.events);
+    afterId = page.nextAfterId ?? undefined;
+  } while (afterId && !signal?.aborted);
+  return events;
+}
 
 /** Every page of the owner's events, decrypted on the device, so searching them sends no words to the server. */
 export async function loadEventSearchCorpus(
@@ -14,17 +34,10 @@ export async function loadEventSearchCorpus(
   params: Pick<EventSearchCorpusParams, "readableInvitations" | "includeExceptions"> = {},
   signal?: AbortSignal,
 ): Promise<CalendarEvent[]> {
-  const events: CalendarEvent[] = [];
-  let offset = 0;
-  do {
-    const page = await api.getEventSearchCorpus(
-      { ...params, limit: PAGE_SIZE, offset },
-      signal,
-    );
-    events.push(...page.events);
-    offset = page.nextOffset ?? -1;
-  } while (offset >= 0 && !signal?.aborted);
-  return events;
+  return readCorpusPages(
+    (page) => api.getEventSearchCorpus({ ...params, ...page }, signal),
+    signal,
+  );
 }
 
 /** Seals every invitation copy the server still stores readable; one that fails waits for the next start. */

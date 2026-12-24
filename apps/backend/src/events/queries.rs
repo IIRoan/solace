@@ -76,7 +76,7 @@ pub const LIST_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 pub const LIST_OVER_BUDGET: &str = "Too many events in this date range. Request a shorter range.";
 const MAX_LIST_ROWS: i64 = 10_000;
 
-/// Measures the snapshot before loading content, including relations and calendar metadata; the caller holds a repeatable-read transaction.
+/// Estimates the snapshot from column lengths, never the content itself, before loading it with its relations and calendar metadata; the caller holds a repeatable-read transaction.
 pub async fn listed_in_range<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
@@ -88,7 +88,11 @@ pub async fn listed_in_range<C: ConnectionTrait>(
         db.get_database_backend(),
         r#"
         WITH listed AS MATERIALIZED (
-            SELECT id FROM calendar_event
+            SELECT id, calendar_id, category_id, 1000 + octet_length(title)
+                + COALESCE(octet_length(encrypted_content), 0) + COALESCE(octet_length(description), 0)
+                + COALESCE(octet_length(location), 0) + COALESCE(octet_length(recurrence), 0)
+                + COALESCE(octet_length(external_id), 0) AS bytes
+            FROM calendar_event
             WHERE user_id = $1 AND (
                 recurrence IS NOT NULL
                 OR (parent_event_id IS NULL AND (
@@ -97,25 +101,28 @@ pub async fn listed_in_range<C: ConnectionTrait>(
                 ))
                 OR (parent_event_id IS NOT NULL AND start BETWEEN $2 AND $3)
             ) LIMIT $4
+        ), keys AS MATERIALIZED (
+            SELECT COALESCE(array_agg(id), '{}') AS events, array_agg(DISTINCT calendar_id) AS calendars,
+                array_agg(DISTINCT category_id) AS categories FROM listed
         ), inventory AS (
-            SELECT octet_length(to_jsonb(e)::text) AS bytes
-                FROM calendar_event e JOIN listed l ON e.id = l.id
+            SELECT bytes FROM listed
             UNION ALL
-            SELECT octet_length(to_jsonb(p)::text) + octet_length(COALESCE(to_jsonb(u)::text, ''))
-                FROM event_participant p JOIN listed l ON p.event_id = l.id
-                LEFT JOIN "user" u ON u.id = p.user_id
+            SELECT 800 + octet_length(p.email) + COALESCE(octet_length(p.display_name), 0)
+                    + COALESCE(octet_length(u.name) + octet_length(u.email) + octet_length(COALESCE(u.image, '')), 0)
+                FROM event_participant p LEFT JOIN "user" u ON u.id = p.user_id
+                WHERE p.event_id = ANY((SELECT events FROM keys)::text[])
             UNION ALL
-            SELECT octet_length(to_jsonb(e)::text)
-                FROM recurrence_exception e JOIN listed l ON e.parent_event_id = l.id
+            SELECT 300 FROM recurrence_exception
+                WHERE parent_event_id = ANY((SELECT events FROM keys)::text[])
             UNION ALL
-            SELECT octet_length(to_jsonb(c)::text) FROM calendar c WHERE user_id = $1
-                OR id IN (SELECT e.calendar_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            SELECT octet_length(to_jsonb(c)::text) FROM calendar c
+                WHERE user_id = $1 OR id = ANY((SELECT calendars FROM keys)::text[])
             UNION ALL
-            SELECT octet_length(to_jsonb(c)::text) FROM event_category c WHERE (user_id = $1 AND is_active)
-                OR id IN (SELECT e.category_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            SELECT octet_length(to_jsonb(c)::text) FROM event_category c
+                WHERE (user_id = $1 AND is_active) OR id = ANY((SELECT categories FROM keys)::text[])
             LIMIT $4
         )
-        SELECT ARRAY(SELECT id FROM listed) AS ids, count(*) AS rows,
+        SELECT (SELECT events FROM keys) AS ids, count(*) AS rows,
             COALESCE(sum(bytes), 0)::bigint AS bytes FROM inventory
         "#,
         [user_id.into(), start.into(), end.into(), (MAX_LIST_ROWS + 1).into()],
@@ -500,11 +507,7 @@ pub async fn move_to_calendar<C: ConnectionTrait>(
 }
 
 /// The corpus filter: the owner's events, minus invitations the owner declined as an attendee, or only the invitation copies still readable.
-fn corpus_condition(
-    user_id: &str,
-    updated_after: Option<time::PrimitiveDateTime>,
-    readable_invitations: bool,
-) -> Condition {
+fn corpus_condition(user_id: &str, readable_invitations: bool) -> Condition {
     use calendar_event::Column;
     if readable_invitations {
         return Condition::all()
@@ -533,34 +536,70 @@ fn corpus_condition(
         .filter(event_participant::Column::Role.ne("organizer"))
         .filter(event_participant::Column::Status.eq("declined"))
         .into_query();
-    let mut condition = Condition::all()
+    Condition::all()
         .add(Column::UserId.eq(user_id))
-        .add(Column::Id.not_in_subquery(declined));
-    if let Some(after) = updated_after {
-        condition = condition.add(Column::UpdatedAt.gt(after));
-    }
-    condition
+        .add(Column::Id.not_in_subquery(declined))
 }
 
+/// How many invitation copies `corpus_page` would list as still readable.
+pub async fn count_readable_invitations<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<u64, sea_orm::DbErr> {
+    calendar_event::Entity::find()
+        .filter(corpus_condition(user_id, true))
+        .count(db)
+        .await
+}
+
+const CORPUS_PAGE_BYTES: i64 = 4 * 1024 * 1024;
+const CORPUS_ROW_BYTES: &str = "(COALESCE(octet_length(encrypted_content), 0) + COALESCE(octet_length(description), 0) \
+    + (SELECT count(*) * 800 FROM event_participant p WHERE p.event_id = calendar_event.id))::bigint";
+
+/// A page of the corpus and the id the next one starts behind; it holds `limit` events, or fewer once their content passes `CORPUS_PAGE_BYTES`.
 pub async fn corpus_page<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-    updated_after: Option<time::PrimitiveDateTime>,
+    after_id: Option<&str>,
     readable_invitations: bool,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<calendar_event::Model>, u64), sea_orm::DbErr> {
-    let condition = corpus_condition(user_id, updated_after, readable_invitations);
-    tokio::try_join!(
-        calendar_event::Entity::find()
-            .filter(condition.clone())
-            .order_by_asc(calendar_event::Column::UpdatedAt)
-            .order_by_asc(calendar_event::Column::Id)
-            .limit(limit)
-            .offset(offset)
-            .all(db),
-        calendar_event::Entity::find().filter(condition).count(db),
-    )
+    limit: usize,
+) -> Result<(Vec<calendar_event::Model>, Option<String>), sea_orm::DbErr> {
+    use calendar_event::Column;
+    let mut condition = corpus_condition(user_id, readable_invitations);
+    if let Some(after_id) = after_id {
+        condition = condition.add(Column::Id.gt(after_id));
+    }
+    let listed: Vec<(String, i64)> = calendar_event::Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .expr(Expr::cust(CORPUS_ROW_BYTES))
+        .filter(condition)
+        .order_by_asc(Column::Id)
+        .limit(limit as u64 + 1)
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut room = CORPUS_PAGE_BYTES;
+    let page: Vec<&str> = listed
+        .iter()
+        .take(limit)
+        .take_while(|(_, bytes)| {
+            let fits = room > 0;
+            room -= bytes;
+            fits
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let next = (page.len() < listed.len())
+        .then(|| page.last().map(ToString::to_string))
+        .flatten();
+    let rows = calendar_event::Entity::find()
+        .filter(Column::UserId.eq(user_id))
+        .filter(Column::Id.is_in(page))
+        .order_by_asc(Column::Id)
+        .all(db)
+        .await?;
+    Ok((rows, next))
 }
 
 /// A search hit with its calendar's and category's labels.

@@ -672,11 +672,11 @@ export function useMailComposeController({
     composeAnswersMasked: state.composeReplyContext?.answersMasked ?? false,
     quotedAttachments: state.quotedAttachments,
     openNewCompose,
-    composeSessionId: state.composeSessionId,
-    requestComposeClose,
   };
 
   const chromeValue = {
+    composeSessionId: state.composeSessionId,
+    requestComposeClose,
     isComposeOpen: state.isComposeOpen,
     setIsComposeOpen: (open: boolean) => {
       dispatch({ type: "patch", patch: { isComposeOpen: open } });

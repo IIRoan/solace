@@ -1599,6 +1599,24 @@ describe("MessageReader — reply bar", () => {
     expect(textarea).not.toBeNull();
   });
 
+  it("leaves the open mail's document alone while a reply is typed", () => {
+    render({ decryptedHtml: '<p>Read <a href="https://news.example.com/a">this</a></p>', readState: "decrypted" });
+    expandReplyBar();
+    const frameDocument = () => container.querySelector("iframe")?.getAttribute("srcdoc");
+    const opened = frameDocument();
+    expect(opened).toContain("Read");
+    const textarea = container.querySelector<HTMLTextAreaElement>("textarea[aria-label*='Reply to']");
+    if (!textarea) throw new Error("The reply field did not open");
+    for (const value of ["T", "Th", "Tha"]) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(textarea.value).toBe(value);
+      expect(frameDocument()).toBe(opened);
+    }
+  });
+
   it("shows sender name in reply bar aria-label", () => {
     render();
     expandReplyBar();

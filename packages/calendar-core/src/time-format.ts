@@ -1,5 +1,4 @@
-import { formatInTimeZone } from "date-fns-tz";
-import { resolveTimezone } from "./timezone";
+import { formatWallClockTime, getZonedDateParts, resolveTimezone } from "./timezone";
 
 export type TimeFormat = "12h" | "24h";
 
@@ -15,13 +14,15 @@ export function clockTimePattern(timeFormat: TimeFormat): string {
   return timeFormat === "24h" ? "HH:mm" : "h:mm a";
 }
 
-/** Uses date-fns patterns instead of Intl `hour12`, which Hermes ignores alongside `timeStyle`. */
+/** Built from the parts instead of Intl `hour12`, which Hermes ignores alongside `timeStyle`. */
 export function formatClockTime(
   date: Date,
   timezone: string,
   timeFormat: TimeFormat,
 ): string {
-  return formatInTimeZone(date, timezone, clockTimePattern(timeFormat));
+  if (timeFormat === "24h") return formatWallClockTime(date, timezone);
+  const { hours, minutes } = getZonedDateParts(date, timezone);
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
 }
 
 export function formatDateTimeLabel(

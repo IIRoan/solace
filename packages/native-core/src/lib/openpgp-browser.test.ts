@@ -1,4 +1,4 @@
-jest.mock("openpgp/dist/openpgp.min.mjs", () => ({ PacketList: class {} }));
+jest.mock("openpgp/dist/openpgp.mjs", () => ({ PacketList: class {} }));
 jest.mock("./openpgp-hermes-patch", () => ({
   applyHermesPacketListPatch: jest.fn(),
 }));
