@@ -446,7 +446,7 @@ async fn an_invitee_the_mail_server_refuses_is_reported_and_the_others_are_invit
     let calendar = calendar_id(&mut owner, "Work").await;
     let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
     request.participants = Some(vec![participant(&refused), participant(&invited)]);
-    request.invitation_content = Some(invitation("Planning"));
+    request.invitation_content = Some(invitation("Planning", &[&refused, &invited]));
     let event = create_event(&mut owner, &request).await;
 
     let warnings = event.warnings.expect("a warning for the refused invitee");

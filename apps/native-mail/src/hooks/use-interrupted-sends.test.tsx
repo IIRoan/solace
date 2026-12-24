@@ -288,6 +288,16 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockToast.mock.calls).toEqual([["Your message was sent."], [refusedRecipientsNotice(["gone@solace.test"]), "error", { duration: null }]]);
   });
 
+  it("names who was refused when the others got the version before its last edits", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
+    });
+    await launch({ online: true, accepted: true, delivered: { "peer@solace.test": "yes", "gone@solace.test": "no" } });
+    await until(() => mockToast.mock.calls.length > 1);
+    expect(mockToast.mock.calls.map(([text]) => text)).toEqual(["An earlier version was sent, without your last changes.", refusedRecipientsNotice(["gone@solace.test"])]);
+  });
+
   it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);

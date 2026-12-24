@@ -770,9 +770,12 @@ export function isUnconfirmedMailSend(error: unknown): boolean {
   return error instanceof Error && error.message === UNKNOWN_SUBMISSION;
 }
 
-/** The message went out as it was before its last edits, which were not sent. */
-export function isEarlierVersionSent(error: unknown): boolean {
-  return error instanceof Error && error.message === EARLIER_VERSION;
+/** The message went out as it was before its last edits, but not to the recipients named here. */
+export class EarlierVersionSentError extends Error {
+  constructor(readonly refusedRecipients?: string[]) {
+    super(EARLIER_VERSION);
+    this.name = "EarlierVersionSentError";
+  }
 }
 
 function joinAddresses(addresses: string[]): string {
@@ -1104,7 +1107,7 @@ async function performSend(
     if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
     if (attempt.fingerprint !== fingerprint) {
       startAttemptOver(attempt);
-      throw new Error(EARLIER_VERSION);
+      throw new EarlierVersionSentError(receipt.refusedRecipients);
     }
     await finishAcceptedSend(message, context);
     return receipt;

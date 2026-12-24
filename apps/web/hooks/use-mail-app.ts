@@ -23,6 +23,7 @@ import {
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
+  EarlierVersionSentError,
   refusedRecipientsNotice,
   type SentJmapMessage,
   completeMailSendAttempt,
@@ -286,7 +287,7 @@ const PROTECTED_ROLES = new Set([
 ]);
 
 /** Stays until it is closed: no bounce follows, and the confirmation shown over it passes. */
-function announceRefusedRecipients({ refusedRecipients }: SentJmapMessage): void {
+function announceRefusedRecipients({ refusedRecipients }: Pick<SentJmapMessage, "refusedRecipients">): void {
   if (refusedRecipients) toast.error(refusedRecipientsNotice(refusedRecipients), { duration: Infinity });
 }
 
@@ -2091,6 +2092,7 @@ export function useMailApp() {
         isReply: Boolean(composeReplyContext),
       });
       toast.error(mailErrorMessage(error, "Could not send the message."));
+      if (error instanceof EarlierVersionSentError) announceRefusedRecipients(error);
     }).finally(() => {
       composeSendInFlightRef.current = false;
       setIsBusy(false);
@@ -2510,6 +2512,7 @@ export function useMailApp() {
       });
       const shown = isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
       toast.error(mailErrorMessage(shown, "Could not send reply."));
+      if (shown instanceof EarlierVersionSentError) announceRefusedRecipients(shown);
       throw shown;
     }).finally(() => {
       quickReplySendInFlightRef.current = false;

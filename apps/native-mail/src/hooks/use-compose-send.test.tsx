@@ -15,6 +15,7 @@ import {
   toHoldUntil,
   UNKNOWN_SUBMISSION,
   MailRecipientsRefusedError,
+  EarlierVersionSentError,
   refusedRecipientsNotice,
   type HeldSubmissionCancelResult,
   type MailComposeSettings,
@@ -786,6 +787,15 @@ describe("native reply send headers", () => {
     expect(mockOnRestore).toHaveBeenCalledWith(
       expect.objectContaining({ restore: expect.objectContaining({ fields: expect.objectContaining({ body: "My reply" }), error: message }) }),
     );
+  });
+
+  it("names who the earlier version was refused for when an edited message finds it sent", async () => {
+    mockSendMessage.mockRejectedValueOnce(new EarlierVersionSentError(["gone@solace.test"]));
+    await send(undefined);
+    expect(mockToast.mock.calls.map(([message]) => message)).toEqual([
+      "An earlier version was sent, without your last changes.",
+      refusedRecipientsNotice(["gone@solace.test"]),
+    ]);
   });
 
   it("keeps a message sent when some recipients were refused, and says who until it is dismissed", async () => {

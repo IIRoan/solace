@@ -89,12 +89,15 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
     if (!isCurrent()) return;
     const refused = answer instanceof MailRecipientsRefusedError ? answer.message : null;
     const receipt = answer instanceof MailRecipientsRefusedError ? null : answer;
+    const announceRefused = () => {
+      if (receipt?.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
+    };
     if (receipt && !edited) {
       markOutgoingSent(sendScope);
       discardMailSendAttempt(sendScope);
       if (!onlyDraftLeft(message)) {
         toast("Your message was sent.");
-        if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
+        announceRefused();
       }
       await noteOutgoingAccepted(sendScope, receipt);
       return;
@@ -122,6 +125,7 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
       },
       { sent, refused, saved: draft.saved, hasAttachments: attachments.length > 0 },
     );
+    announceRefused();
   };
 
   const settleAll = useEffectEvent(async (mailbox: MailRuntime | undefined) => {

@@ -178,13 +178,14 @@ test("mail under a replaced key opens on a fresh device by password and by recov
     await expectNoSeriousViolations(device, "mail-older-keys");
 
     await security.getByRole("button", { name: "Create kit", exact: true }).click();
-    await security.getByLabel("Current password").fill(olderPassword);
-    await security.getByRole("button", { name: "Create recovery kit", exact: true }).click();
+    const kit = device.getByRole("dialog", { name: "Recovery kit", exact: true });
+    await kit.getByLabel("Current password").fill(olderPassword);
+    await kit.getByRole("button", { name: "Create recovery kit", exact: true }).click();
     // Written after this browser's sweep, so only a kit that also holds the earlier account key can open it.
     const { content: lateIdea } = await account.addOldIdea("Playwright late idea");
-    const recoveryKey = (await security.getByLabel("Recovery key", { exact: true }).textContent())?.trim() ?? "";
-    await security.getByRole("checkbox", { name: "I saved my recovery key" }).check();
-    await security.getByRole("button", { name: "Done", exact: true }).click();
+    const recoveryKey = (await kit.getByLabel("Recovery key", { exact: true }).textContent())?.trim() ?? "";
+    await kit.getByRole("checkbox", { name: "I saved my recovery key" }).check();
+    await kit.getByRole("button", { name: "Done", exact: true }).click();
 
     await independentClient(recovering, "192.0.2.225");
     const recovered = await recovering.newPage();
